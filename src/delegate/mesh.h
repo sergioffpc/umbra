@@ -8,6 +8,7 @@
 #ifndef UMBRA_DELEGATE_MESH_H_
 #define UMBRA_DELEGATE_MESH_H_
 
+#include <Imath/ImathVec.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
@@ -57,8 +58,9 @@ struct SourceMesh {
   // Its points at the frame.
   pxr::VtValue points;
   // The motion samples of its points, each as long as `points`, when they
-  // move within the shutter; none otherwise.
-  std::vector<pxr::VtVec3fArray> point_motion;
+  // move within the shutter, converted to Imath's as Hydra gives them; none
+  // otherwise.
+  std::vector<std::vector<Imath::V3f>> point_motion;
   std::vector<SourcePrimvar> primvars;
   host::Sidedness sidedness = host::Sidedness::kSingleSided;
 };
@@ -121,7 +123,7 @@ struct ConvertedMesh {
 [[nodiscard]] std::expected<std::vector<host::HostBuffer<host::Float3>>,
                             std::string>
 ConvertPoints(const pxr::VtValue& points,
-              std::span<const pxr::VtVec3fArray> motion,
+              std::span<const std::vector<Imath::V3f>> motion,
               double meters_per_unit);
 
 // How ReadPrimvars gives an indexed primvar.

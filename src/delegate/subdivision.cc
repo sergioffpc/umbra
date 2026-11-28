@@ -3,6 +3,7 @@
 
 #include "subdivision.h"
 
+#include <Imath/ImathVec.h>
 #include <opensubdiv/bfr/parameterization.h>
 #include <opensubdiv/bfr/refinerSurfaceFactory.h>
 #include <opensubdiv/bfr/surface.h>
@@ -33,8 +34,8 @@
 
 #include "dicing.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/render_data.h"
+#include "umbra/device/transforms.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -54,7 +55,6 @@ template <typename T>
 const T& ElementOf(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
 }
-using device::Vector3;
 // A value of a primvar: at most 16 numbers, those of a 4x4 matrix.
 using Value = std::array<float, 16>;
 
@@ -265,14 +265,13 @@ class Stencil {
 
   [[nodiscard]] device::Float3 Position(
       std::span<const device::Float3> points) const {
-    const Vector3 sum = Weigh(position_, points);
-    return {.x = sum.x, .y = sum.y, .z = sum.z, .padding = 0.0F};
+    return {.value = Weigh(position_, points), .padding = 0.0F};
   }
 
   // The unit normal, from the derivatives over `points`.
-  [[nodiscard]] Vector3 Normal(std::span<const device::Float3> points) const {
-    return device::Normalize(
-        device::Cross(Weigh(du_, points), Weigh(dv_, points)));
+  [[nodiscard]] Imath::V3f Normal(
+      std::span<const device::Float3> points) const {
+    return Weigh(du_, points).cross(Weigh(dv_, points)).normalized();
   }
 
   // The weighted sum of `values`, `components` numbers per control point:
@@ -293,13 +292,14 @@ class Stencil {
 
  private:
   // The weighted sum of the control points of `points`.
-  [[nodiscard]] Vector3 Weigh(const std::vector<float>& weights,
-                              std::span<const device::Float3> points) const {
-    Vector3 sum;
+  [[nodiscard]] Imath::V3f Weigh(const std::vector<float>& weights,
+                                 std::span<const device::Float3> points) const {
+    Imath::V3f sum(0.0F);
     for (std::size_t control = 0; control < controls_.size(); ++control) {
       const float weight = weights.at(control);
-      const device::Float3& point =
-          ElementOf(points, static_cast<std::size_t>(controls_.at(control)));
+      const Imath::V3f& point =
+          ElementOf(points, static_cast<std::size_t>(controls_.at(control)))
+              .value;
       sum.x += weight * point.x;
       sum.y += weight * point.y;
       sum.z += weight * point.z;
@@ -412,7 +412,7 @@ class Refiner {
   std::vector<EdgePoints> edge_points_;
   // The positions of the points at the frame, in world space.
   std::vector<device::Float3> frame_;
-  std::vector<Point3> world_;
+  std::vector<Imath::V3d> world_;
   // The longest triangle edge of each face, in pixels.
   std::vector<double> face_longest_;
   Refinement out_;
@@ -431,16 +431,17 @@ double Refiner::EdgePixels(int edge) {
   const bfr::Parameterization parameterization =
       surfaces_.vertex.GetParameterization();
   double pixels = 0.0;
-  Point3 previous{};
+  Imath::V3d previous(0.0);
   for (int sample = 0; sample <= kEdgeSamples; ++sample) {
     Uv parameter{};
     parameterization.GetEdgeCoord(
         edge, static_cast<float>(sample) / static_cast<float>(kEdgeSamples),
         parameter.data());
     surfaces_.vertex_stencil.At(surfaces_.vertex, parameter);
-    const Point3 world =
-        ToWorld(dicing.viewpoint.object_to_world,
-                surfaces_.vertex_stencil.Position(surface_->cage.points));
+    const Imath::V3d world = device::TransformPoint(
+        dicing.viewpoint.object_to_world,
+        Imath::V3d(
+            surfaces_.vertex_stencil.Position(surface_->cage.points).value));
     if (sample > 0) {
       pixels +=
           PixelLength(dicing.scale, dicing.viewpoint.eye, previous, world);
@@ -601,7 +602,8 @@ void Refiner::EvaluatePoint(std::uint32_t point, const Uv& parameter) {
   const Stencil& stencil = surfaces_.vertex_stencil;
   const device::Float3 frame = stencil.Position(cage.points);
   frame_.at(point) = frame;
-  world_.at(point) = ToWorld(surface_->dicing.viewpoint.object_to_world, frame);
+  world_.at(point) = device::TransformPoint(
+      surface_->dicing.viewpoint.object_to_world, Imath::V3d(frame.value));
   if (cage.point_motion.empty()) {
     out_.points.front().at(point) = frame;
   }
@@ -620,7 +622,8 @@ void Refiner::EvaluatePoint(std::uint32_t point, const Uv& parameter) {
 }
 
 void Refiner::EvaluateCorner(const Uv& parameter) {
-  const Vector3 normal = surfaces_.vertex_stencil.Normal(surface_->cage.points);
+  const Imath::V3f normal =
+      surfaces_.vertex_stencil.Normal(surface_->cage.points);
   out_.normals.insert(out_.normals.end(), {normal.x, normal.y, normal.z});
   for (std::size_t channel = 0; channel < surfaces_.face_varying.size();
        ++channel) {
@@ -642,7 +645,7 @@ void Refiner::EvaluateCorner(const Uv& parameter) {
 void Refiner::GrowPoints(std::size_t count) {
   const std::size_t total = frame_.size() + count;
   frame_.resize(total);
-  world_.resize(total);
+  world_.resize(total, Imath::V3d(0.0));
   for (std::vector<device::Float3>& sample : out_.points) {
     sample.resize(total);
   }

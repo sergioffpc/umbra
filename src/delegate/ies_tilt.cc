@@ -3,8 +3,10 @@
 
 #include "ies_tilt.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -22,8 +24,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-#include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -244,19 +244,16 @@ std::expected<IesTilt, std::string> ParseIesTiltFile(std::string_view text) {
   return ParseData(text, Rest::kNothing);
 }
 
-double IesInclination(const device::Matrix& light_to_world, UpAxis up_axis) {
-  // For row vectors, -Z turns to the opposite of the matrix's third row.
-  const std::array<double, 3> nadir = {
-      -light_to_world.at(8),
-      -light_to_world.at(9),
-      -light_to_world.at(10),
-  };
-  const double length = std::hypot(nadir.at(0), nadir.at(1), nadir.at(2));
+double IesInclination(const Imath::M44d& light_to_world, UpAxis up_axis) {
+  // The nadir, -Z, in world space.
+  Imath::V3d nadir(0.0);
+  light_to_world.multDirMatrix(Imath::V3d(0.0, 0.0, -1.0), nadir);
+  const double length = nadir.length();
   if (!(length > 0.0)) {
     return 0.0;
   }
   // The nadir's component along the down direction.
-  const double down = -(up_axis == UpAxis::kY ? nadir.at(1) : nadir.at(2));
+  const double down = -(up_axis == UpAxis::kY ? nadir.y : nadir.z);
   const double cosine = std::clamp(down / length, -1.0, 1.0);
   return std::acos(cosine) * 180.0 / std::numbers::pi;
 }

@@ -1,28 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The vectors and matrices of Gf, OpenUSD's math library, as the numbers
-// umbra holds them in: their components, and transforms row-major, in
-// meters.
+// The vectors, quaternions and matrices of Gf, OpenUSD's math library, as
+// the numbers umbra holds them in: their components, or Imath's types, which
+// ImathOf converts them to where Hydra hands them over
+// (docs/adr/0019-imath-is-the-math-framework.md).
 
 #ifndef UMBRA_DELEGATE_GF_H_
 #define UMBRA_DELEGATE_GF_H_
 
-#include <pxr/base/gf/matrix4d.h>
-#include <pxr/pxr.h>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathQuat.h>
+#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cstddef>
-#include <span>
 
-#include "host_copy.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
-
-namespace pxr = PXR_NS;
 
 // The components of a Gf vector of 2, 3 or 4 (GfVec2i, GfVec3f, GfVec4d,
 // ...), as T, read from its named fields.
@@ -65,17 +63,42 @@ std::array<T, N> Components(const Matrix& matrix) {
   return components;
 }
 
-// A transform with no unit, row-major, for row vectors.
-[[nodiscard]] std::array<double, 16> RowMajor(const pxr::GfMatrix4d& transform);
+// A Gf vector of 3 (GfVec3f, GfVec3d, GfVec3h) converted to Imath's, in
+// double.
+template <typename Vector>
+  requires(Vector::dimension == 3)
+Imath::V3d ImathOf(const Vector& vector) {
+  const std::array<double, 3> components = Components<double, 3>(vector);
+  return {components.at(0), components.at(1), components.at(2)};
+}
 
-// `matrix`, row-major, as Gf holds it: RowMajor undone.
-[[nodiscard]] pxr::GfMatrix4d GfMatrixOf(const host::Matrix& matrix);
+// A Gf quaternion (GfQuath, GfQuatf, GfQuatd) converted to Imath's, in
+// double.
+template <typename Quaternion>
+  requires requires(const Quaternion& quaternion) {
+    quaternion.GetReal();
+    quaternion.GetImaginary();
+  }
+Imath::Quatd ImathOf(const Quaternion& quaternion) {
+  return {
+      static_cast<double>(quaternion.GetReal()),
+      ImathOf(quaternion.GetImaginary()),
+  };
+}
 
-// The motion samples of a transform in scene units, each in meters:
-// row-major, for row vectors, its translation (the last row) scaled by
-// `meters_per_unit`.
-[[nodiscard]] host::HostBuffer<host::Matrix> TransformsInMeters(
-    std::span<const pxr::GfMatrix4d> transforms, double meters_per_unit);
+// A 4x4 Gf matrix (GfMatrix4f, GfMatrix4d) converted to Imath's, in double:
+// a transform for row vectors, as Gf's is.
+template <typename Matrix>
+  requires(Matrix::numRows == 4 && Matrix::numColumns == 4)
+Imath::M44d ImathOf(const Matrix& matrix) {
+  const std::array<double, 16> values = Components<double, 16>(matrix);
+  return {
+      values.at(0),  values.at(1),  values.at(2),  values.at(3),
+      values.at(4),  values.at(5),  values.at(6),  values.at(7),
+      values.at(8),  values.at(9),  values.at(10), values.at(11),
+      values.at(12), values.at(13), values.at(14), values.at(15),
+  };
+}
 
 }  // namespace umbra::delegate::internal
 

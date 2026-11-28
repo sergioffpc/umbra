@@ -72,6 +72,15 @@ if(UMBRA_GPU_ENABLED)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
   set(CMAKE_CUDA_EXTENSIONS OFF)
   enable_language(CUDA)
+  # Imath's half.h, outside nvcc's device pass, includes <x86intrin.h> on
+  # x86-64 (or <immintrin.h> with F16C), whose clang 23 headers call builtins
+  # that nvcc's front end does not know. CUDA sources predefine the include
+  # guards of those headers, so that nvcc's host pass never reads them, and
+  # are compiled without F16C, so that half.h takes its conversions without
+  # intrinsics. The C++ targets keep their -march and the intrinsics.
+  add_compile_options(
+    "$<$<COMPILE_LANGUAGE:CUDA>:-D__X86INTRIN_H;-D__IMMINTRIN_H>"
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-mno-f16c>)
   find_package(CUDAToolkit REQUIRED)
 
   add_library(umbra_optix INTERFACE)

@@ -3,6 +3,7 @@
 
 #include "instancer.h"
 
+#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/quatd.h>
@@ -38,6 +39,7 @@
 #include "host_copy.h"
 #include "material.h"
 #include "mesh.h"
+#include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
 #include "sync_counter.h"
@@ -48,31 +50,11 @@
 namespace umbra::delegate::internal {
 namespace {
 
-using Matrix = pxr::GfMatrix4d;
-
-Matrix Translation(const pxr::GfVec3d& translation) {
-  Matrix matrix(1.0);
-  matrix.SetTranslate(translation);
-  return matrix;
-}
-
-Matrix Rotation(const pxr::GfQuatd& rotation) {
-  Matrix matrix(1.0);
-  matrix.SetRotate(rotation);
-  return matrix;
-}
-
-Matrix Scale(const pxr::GfVec3d& scale) {
-  Matrix matrix(1.0);
-  matrix.SetScale(scale);
-  return matrix;
-}
-
 // The elements of `value`, an array of one of Ts, each made a matrix by
 // `make`; none for a value of another type.
 template <typename... Ts, typename Make>
-std::vector<Matrix> Matrices(const pxr::VtValue& value, const Make& make) {
-  std::vector<Matrix> matrices;
+std::vector<Imath::M44d> Matrices(const pxr::VtValue& value, const Make& make) {
+  std::vector<Imath::M44d> matrices;
   const auto take = [&]<typename T> {
     if (!value.IsHolding<pxr::VtArray<T>>()) {
       return false;
@@ -102,7 +84,7 @@ constexpr std::array kParts = {
 };
 
 // One part of the placement of each instance, as a transform.
-using PartTransforms = std::vector<Matrix>;
+using PartTransforms = std::vector<Imath::M44d>;
 // The samples of each part, in the order of kParts.
 using PartSamples = std::array<TimedSamples<PartTransforms>, kParts.size()>;
 
@@ -127,21 +109,22 @@ PartTransforms TransformsOf(Part part, const pxr::VtValue& value) {
   switch (part) {
     case Part::kTransforms:
       return Matrices<pxr::GfMatrix4d, pxr::GfMatrix4f>(
-          value, [](const auto& matrix) { return Matrix(matrix); });
+          value, [](const auto& matrix) { return ImathOf(matrix); });
     case Part::kScales:
       return Matrices<pxr::GfVec3f, pxr::GfVec3d, pxr::GfVec3h>(
-          value, [](const auto& scale) { return Scale(pxr::GfVec3d(scale)); });
+          value, [](const auto& scale) -> Imath::M44d {
+            return Imath::M44d().setScale(ImathOf(scale));
+          });
     case Part::kRotations:
       return Matrices<pxr::GfQuath, pxr::GfQuatf, pxr::GfQuatd>(
-          value, [](const auto& rotation) {
-            return Rotation(pxr::GfQuatd(rotation));
-          });
+          value,
+          [](const auto& rotation) { return ImathOf(rotation).toMatrix44(); });
     case Part::kTranslations:
       break;
   }
   return Matrices<pxr::GfVec3f, pxr::GfVec3d, pxr::GfVec3h>(
-      value, [](const auto& translation) {
-        return Translation(pxr::GfVec3d(translation));
+      value, [](const auto& translation) -> Imath::M44d {
+        return Imath::M44d().setTranslation(ImathOf(translation));
       });
 }
 
@@ -188,13 +171,13 @@ bool HasChangingCount(const PartSamples& samples) {
 
 // The transform of each instance, from the parts of its placement at one
 // time. An instance a part is too short for has the identity in it.
-std::vector<Matrix> InstanceTransforms(
+std::vector<Imath::M44d> InstanceTransforms(
     const std::array<PartTransforms, kParts.size()>& parts) {
   std::size_t count = 0;
   for (const PartTransforms& part : parts) {
     count = std::max(count, part.size());
   }
-  std::vector<Matrix> transforms(count, Matrix(1.0));
+  std::vector<Imath::M44d> transforms(count, Imath::M44d());
   for (const PartTransforms& part : parts) {
     for (std::size_t i = 0; i < part.size(); ++i) {
       transforms.at(i) *= part.at(i);
@@ -204,8 +187,8 @@ std::vector<Matrix> InstanceTransforms(
 }
 
 // The transform of each instance at `time`.
-std::vector<Matrix> InstanceTransformsAt(const PartSamples& samples,
-                                         double time) {
+std::vector<Imath::M44d> InstanceTransformsAt(const PartSamples& samples,
+                                              double time) {
   std::array<PartTransforms, kParts.size()> parts;
   for (std::size_t part = 0; part < kParts.size(); ++part) {
     parts.at(part) = ValueAt(samples.at(part), time, BlendTransformArrays);
@@ -220,7 +203,7 @@ std::vector<TransformMotion> InstanceMotion(const PartSamples& samples,
                                             std::size_t count) {
   std::vector<TransformMotion> motion;
   for (std::size_t index = 0; index < count; ++index) {
-    const std::vector<Matrix> transforms =
+    const std::vector<Imath::M44d> transforms =
         InstanceTransformsAt(samples, UniformTime(shutter, index, count));
     motion.resize(std::max(motion.size(), transforms.size()));
     for (std::size_t instance = 0; instance < transforms.size(); ++instance) {
@@ -357,8 +340,8 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
     shutter = {};
     parts = SampleParts(delegate, GetId(), shutter);
   }
-  const pxr::GfMatrix4d frame = delegate.GetInstancerTransform(GetId());
-  const TimedSamples<pxr::GfMatrix4d> transform =
+  const Imath::M44d frame = ImathOf(delegate.GetInstancerTransform(GetId()));
+  const TimedSamples<Imath::M44d> transform =
       SampleTransform(delegate, GetId(), frame, shutter);
   MotionSampleCount count = CountMotionSamples(transform.times, shutter);
   for (const auto& part : parts) {

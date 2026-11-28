@@ -3,6 +3,7 @@
 
 find_package(pxr CONFIG REQUIRED)
 find_package(OpenSubdiv 3.6 CONFIG REQUIRED)
+find_package(Imath 3.2 CONFIG REQUIRED)
 
 # OpenUSD's IES parser, pxrIES (Cycles' LM-63 parser and USD's photometric
 # layer), which OpenUSD builds only into hdEmbree and does not install: umbra
@@ -40,7 +41,6 @@ umbra_add_module(
   denoiser.cc
   device_threads.cc
   dicing.cc
-  gf.cc
   host_copy.cc
   hydra.cc
   ies_profile.cc
@@ -69,6 +69,7 @@ umbra_add_module(
   ext::oidn
   ext::usd
   LINK
+  Imath::Imath
   tf
   gf
   vt

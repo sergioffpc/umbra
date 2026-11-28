@@ -3,6 +3,7 @@
 
 #include "umbra/device/film.h"
 
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -14,7 +15,6 @@
 
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/device.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
@@ -129,9 +129,9 @@ TEST(WritePixelTest, WritesTheChannelsEachVarTakesAndZeroBeyond) {
 // A camera that looks down -Z through a 4×4 image.
 CameraModel TestCamera() {
   return {
-      .resolution = {.x = 4.0F, .y = 4.0F},
-      .screen_min = {.x = -1.0F, .y = -1.0F},
-      .screen_size = {.x = 2.0F, .y = 2.0F},
+      .resolution = {4.0F, 4.0F},
+      .screen_min = {-1.0F, -1.0F},
+      .screen_size = {2.0F, 2.0F},
       .near = 0.1F,
       .far = 100.0F,
   };
@@ -161,7 +161,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
     const bool first = traced % 2 == 1;
     return FirstHit{
         .distance = first ? 1.0F : 3.0F,
-        .normal = first ? Vector3{.x = 1.0F} : Vector3{.y = 1.0F},
+        .normal =
+            first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 1.0F, 0.0F),
     };
   };
   const PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
@@ -191,7 +192,8 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   int traced = 0;
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
-    return traced == 2 ? FirstHit{} : FirstHit{.distance = 1.0F, .normal = {}};
+    return traced == 2 ? FirstHit{}
+                       : FirstHit{.distance = 1.0F, .normal = Imath::V3f(0.0F)};
   };
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHit);
 }
@@ -207,7 +209,7 @@ TEST(PlaceholderPixelTest, TakesOneSampleAtLeast) {
   int traced = 0;
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
-    return FirstHit{.distance = 2.0F, .normal = {}};
+    return FirstHit{.distance = 2.0F, .normal = Imath::V3f(0.0F)};
   };
   EXPECT_FLOAT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 2.0F);
   EXPECT_EQ(traced, 1);

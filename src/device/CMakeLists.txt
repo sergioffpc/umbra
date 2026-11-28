@@ -2,6 +2,9 @@
 # Copyright The Umbra Authors
 
 find_package(OpenQMC CONFIG REQUIRED)
+# Imath, the math framework, called directly by every module
+# (docs/adr/0019-imath-is-the-math-framework.md).
+find_package(Imath 3.2 CONFIG REQUIRED)
 
 umbra_add_module(
   device
@@ -15,6 +18,7 @@ umbra_add_module(
   DEPENDS
   core
   LINK
+  Imath::Imath
   OpenQMC::OpenQMC)
 
 # The single-source code, compiled by nvcc too, though nothing runs it yet:
@@ -25,7 +29,8 @@ if(UMBRA_GPU_ENABLED)
   add_library(umbra_device_kernels OBJECT single_source_check.cu)
   target_include_directories(umbra_device_kernels PRIVATE
                              "${PROJECT_SOURCE_DIR}/include")
-  target_link_libraries(umbra_device_kernels PRIVATE OpenQMC::OpenQMC)
+  target_link_libraries(umbra_device_kernels PRIVATE Imath::Imath
+                                                     OpenQMC::OpenQMC)
   target_compile_options(umbra_device_kernels PRIVATE
                          --expt-relaxed-constexpr -Werror=all-warnings)
 endif()

@@ -38,8 +38,12 @@ Sources (`src/delegate/`):
   rprims of the types umbra does not take, which are only counted.
 - `mesh.h`, `instancer.h`, `light.h`, `material.h`: the prims' sync into
   their host copies (`host_copy.h`).
-- `gf.h`: Gf's vectors and matrices as the numbers the host copies hold:
-  their components, and transforms row-major, in meters.
+- `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
+  copies hold: their components, or Imath's types (`ImathOf`), which the
+  delegate converts what Hydra hands over to and computes with past that
+  read (docs/adr/0019-imath-is-the-math-framework.md).
+- `meters.h`: lengths in the stage's units in meters, as the host copies
+  hold them.
 - `scene_index.h`: a prim's data source in the terminal scene index, for
   what the scene delegate API does not give.
 - `commit.h`, `views.h`: the commit of the host copies to the devices, as

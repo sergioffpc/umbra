@@ -9,6 +9,8 @@
 #ifndef UMBRA_DELEGATE_RENDER_SETTINGS_H_
 #define UMBRA_DELEGATE_RENDER_SETTINGS_H_
 
+#include <Imath/ImathMatrix.h>
+
 #include <array>
 #include <cstdint>
 #include <string>
@@ -88,12 +90,12 @@ struct RenderProduct {
   DepthOfField depth_of_field = DepthOfField::kEnabled;
   // The samples each pixel takes, umbra:samplesPerPixel: at least 1.
   std::uint32_t samples_per_pixel = 64;
-  // Its camera's transforms at the frame, in meters, row-major for row
-  // vectors, as OpenEXR's worldToCamera and worldToNDC give them: to the
-  // camera's own space, and to the NDC of its screen window, (0, 0) at the
-  // top left and (1, 1) at the bottom right once divided by w.
-  device::Matrix world_to_camera{};
-  device::Matrix world_to_ndc{};
+  // Its camera's transforms at the frame, in meters, for row vectors, as
+  // OpenEXR's worldToCamera and worldToNDC give them: to the camera's own
+  // space, and to the NDC of its screen window, (0, 0) at the top left and
+  // (1, 1) at the bottom right once divided by w.
+  Imath::M44d world_to_camera;
+  Imath::M44d world_to_ndc;
   // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which
   // the conform policy kAdjustPixelAspectRatio gives.
   float file_pixel_aspect_ratio = 1.0F;

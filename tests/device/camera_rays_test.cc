@@ -3,6 +3,8 @@
 
 #include "umbra/device/camera_rays.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -11,31 +13,25 @@
 #include <span>
 
 #include "umbra/device/device.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device {
 namespace {
 
-constexpr Matrix kIdentity{
-    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-    0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-};
-
-// The identity, translated by `x` along X.
-constexpr Matrix TranslatedX(double x_offset) {
-  Matrix matrix = kIdentity;
-  matrix.at(12) = x_offset;
+// The identity, translated by `x_offset` along X.
+constexpr Imath::M44d TranslatedX(double x_offset) {
+  Imath::M44d matrix;
+  matrix.setTranslation(Imath::V3d(x_offset, 0.0, 0.0));
   return matrix;
 }
 
-constexpr std::array<Matrix, 1> kStill{kIdentity};
+constexpr std::array<Imath::M44d, 1> kStill{};
 
 // A perspective camera at the origin, looking down -Z, with an aperture
 // twice as wide as it is high and a focal length of 1: its screen window,
 // at a distance of 1, spans 2 by 1.
-Camera PinholeCamera(std::span<const Matrix> camera_to_world = kStill) {
+Camera PinholeCamera(std::span<const Imath::M44d> camera_to_world = kStill) {
   return {
       .id = CameraId{0},
       .path = "/cam",
@@ -84,18 +80,18 @@ FrameParameters FrameOf(const Image& image) {
 // The samples of a pixel's top left corner, with the lens's center and the
 // shutter's middle.
 constexpr CameraSamples kTopLeft{
-    .filter = {.x = -0.5F, .y = -0.5F},
-    .lens = {.x = 0.5F, .y = 0.5F},
+    .filter = {-0.5F, -0.5F},
+    .lens = {0.5F, 0.5F},
     .time = 0.5F,
 };
 // The samples of a pixel's bottom right corner.
 constexpr CameraSamples kBottomRight{
-    .filter = {.x = 0.5F, .y = 0.5F},
-    .lens = {.x = 0.5F, .y = 0.5F},
+    .filter = {0.5F, 0.5F},
+    .lens = {0.5F, 0.5F},
     .time = 0.5F,
 };
 
-void ExpectVector(Vector3 actual, Vector3 expected) {
+void ExpectVector(const Imath::V3f& actual, const Imath::V3f& expected) {
   EXPECT_NEAR(actual.x, expected.x, 1e-6F);
   EXPECT_NEAR(actual.y, expected.y, 1e-6F);
   EXPECT_NEAR(actual.z, expected.z, 1e-6F);
@@ -118,11 +114,11 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
       RayAt(PinholeCamera(), frame, resolution.at(0) - 1, resolution.at(1) - 1,
             kBottomRight);
 
-  ExpectVector(top_left.origin, {});
+  ExpectVector(top_left.origin, Imath::V3f(0.0F));
   ExpectVector(top_left.direction,
-               Normalize({.x = -0.5F * width, .y = 0.5F * height, .z = -1.0F}));
+               Imath::V3f(-0.5F * width, 0.5F * height, -1.0F).normalized());
   ExpectVector(bottom_right.direction,
-               Normalize({.x = 0.5F * width, .y = -0.5F * height, .z = -1.0F}));
+               Imath::V3f(0.5F * width, -0.5F * height, -1.0F).normalized());
 }
 
 TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
@@ -132,8 +128,8 @@ TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
 
   const CameraRay ray = RayAt(PinholeCamera(), frame, 1, 1, kBottomRight);
 
-  ExpectVector(ray.origin, {});
-  ExpectVector(ray.direction, {.z = -1.0F});
+  ExpectVector(ray.origin, Imath::V3f(0.0F));
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
 }
 
 TEST(GenerateRayTest, ExpandsTheApertureToATallerImage) {
@@ -191,7 +187,7 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
 
   const CameraRay ray = RayAt(PinholeCamera(), FrameOf(image), 0, 0, kTopLeft);
 
-  ExpectVector(ray.direction, Normalize({.x = -1.0F, .y = 0.5F, .z = -1.0F}));
+  ExpectVector(ray.direction, Imath::V3f(-1.0F, 0.5F, -1.0F).normalized());
 }
 
 TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
@@ -202,7 +198,7 @@ TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
 
   const CameraRay ray = RayAt(camera, frame, 3, 0, kBottomRight);
 
-  ExpectVector(ray.direction, Normalize({.x = 0.5F, .y = 0.25F, .z = -1.0F}));
+  ExpectVector(ray.direction, Imath::V3f(0.5F, 0.25F, -1.0F).normalized());
 }
 
 TEST(GenerateRayTest, ClipsToTheClippingRange) {
@@ -228,8 +224,8 @@ TEST(GenerateRayTest, ProjectsOrthographically) {
 
   const CameraRay ray = RayAt(camera, frame, 0, 0, kTopLeft);
 
-  ExpectVector(ray.origin, {.x = -2.0F, .y = 0.5F});
-  ExpectVector(ray.direction, {.z = -1.0F});
+  ExpectVector(ray.origin, {-2.0F, 0.5F, 0.0F});
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
   EXPECT_FLOAT_EQ(ray.t_min, 0.5F);
 }
 
@@ -247,28 +243,28 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
   // The lens's edge on +X.
   const CameraSamples samples{
-      .filter = {.x = 0.5F, .y = 0.5F},
-      .lens = {.x = 1.0F, .y = 0.5F},
+      .filter = {0.5F, 0.5F},
+      .lens = {1.0F, 0.5F},
       .time = 0.5F,
   };
 
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
 
-  ExpectVector(ray.origin, {.x = 0.5F});
-  ExpectVector(ray.direction, Normalize({.x = -0.5F, .z = -10.0F}));
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
+  ExpectVector(ray.direction, Imath::V3f(-0.5F, 0.0F, -10.0F).normalized());
 }
 
 TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
 
-  for (const Point2 lens : {
-           Point2{.x = 0.1F, .y = 0.2F},
-           Point2{.x = 0.9F, .y = 0.4F},
-           Point2{.x = 0.3F, .y = 0.95F},
+  for (const Imath::V2f& lens : {
+           Imath::V2f(0.1F, 0.2F),
+           Imath::V2f(0.9F, 0.4F),
+           Imath::V2f(0.3F, 0.95F),
        }) {
     const CameraSamples samples{
-        .filter = {.x = -0.5F, .y = -0.5F},
+        .filter = {-0.5F, -0.5F},
         .lens = lens,
         .time = 0.5F,
     };
@@ -277,7 +273,7 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
     // (-10, 10, -10).
     const float distance = -10.0F / ray.direction.z;
     ExpectVector(ray.origin + (distance * ray.direction),
-                 {.x = -10.0F, .y = 10.0F, .z = -10.0F});
+                 {-10.0F, 10.0F, -10.0F});
   }
 }
 
@@ -286,20 +282,23 @@ TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
   frame.depth_of_field = DepthOfField::kDisabled;
   const CameraSamples samples{
-      .filter = {.x = 0.5F, .y = 0.5F},
-      .lens = {.x = 1.0F, .y = 0.5F},
+      .filter = {0.5F, 0.5F},
+      .lens = {1.0F, 0.5F},
       .time = 0.5F,
   };
 
   const CameraRay ray = RayAt(LensCamera(), frame, 1, 1, samples);
 
-  ExpectVector(ray.origin, {});
-  ExpectVector(ray.direction, {.z = -1.0F});
+  ExpectVector(ray.origin, Imath::V3f(0.0F));
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
 }
 
 // A camera that moves from x = 0 when the shutter opens to x = 2 when it
 // closes.
-constexpr std::array<Matrix, 2> kMoving{TranslatedX(0.0), TranslatedX(2.0)};
+constexpr std::array<Imath::M44d, 2> kMoving{
+    TranslatedX(0.0),
+    TranslatedX(2.0),
+};
 
 TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
   FrameParameters frame =
@@ -310,7 +309,7 @@ TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
 
   const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
 
-  ExpectVector(ray.origin, {.x = 0.5F});
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
   EXPECT_FLOAT_EQ(ray.time, 0.25F);
 }
 
@@ -325,24 +324,22 @@ TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
 
   const CameraRay ray = RayAt(PinholeCamera(kMoving), frame, 1, 1, samples);
 
-  ExpectVector(ray.origin, {.x = 0.5F});
+  ExpectVector(ray.origin, {0.5F, 0.0F, 0.0F});
   EXPECT_FLOAT_EQ(ray.time, 0.25F);
 }
 
 TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   // A camera scaled twice: its clipping range is twice as far in the world.
-  Matrix scaled = kIdentity;
-  scaled.at(0) = 2.0;
-  scaled.at(5) = 2.0;
-  scaled.at(10) = 2.0;
-  const std::array<Matrix, 1> camera_to_world{scaled};
+  Imath::M44d scaled;
+  scaled.setScale(2.0);
+  const std::array<Imath::M44d, 1> camera_to_world{scaled};
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
 
   const CameraRay ray =
       RayAt(PinholeCamera(camera_to_world), frame, 1, 1, kBottomRight);
 
-  ExpectVector(ray.direction, {.z = -1.0F});
+  ExpectVector(ray.direction, {0.0F, 0.0F, -1.0F});
   EXPECT_FLOAT_EQ(ray.t_min, 1.0F);
 }
 

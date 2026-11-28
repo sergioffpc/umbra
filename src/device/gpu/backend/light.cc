@@ -3,6 +3,7 @@
 
 #include "light.h"
 
+#include <Imath/ImathBox.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -99,16 +100,16 @@ LightRecord RecordOf(const device::Light& light) {
 }
 
 // The GAS of a light whose shape has `bounds`: one custom primitive.
-Result<void> BuildLightGas(const device::ShapeBounds& bounds, GpuLight& held,
+Result<void> BuildLightGas(const Imath::Box3f& bounds, GpuLight& held,
                            const Gpu& gpu) {
   const std::array boxes = {
       OptixAabb{
-          .minX = bounds.lower.x,
-          .minY = bounds.lower.y,
-          .minZ = bounds.lower.z,
-          .maxX = bounds.upper.x,
-          .maxY = bounds.upper.y,
-          .maxZ = bounds.upper.z,
+          .minX = bounds.min.x,
+          .minY = bounds.min.y,
+          .minZ = bounds.min.z,
+          .maxX = bounds.max.x,
+          .maxY = bounds.max.y,
+          .maxZ = bounds.max.z,
       },
   };
   auto uploaded =

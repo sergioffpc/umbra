@@ -40,6 +40,17 @@ and OptiX only through their bridges, `umbra::ext::cuda` and
 The programs call OptiX's device intrinsics directly
 (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
 
+The single-source code calls Imath, whose `half.h` includes
+`<x86intrin.h>` (or `<immintrin.h>` with F16C) in nvcc's host pass, the
+pass that compiles a `.cu` file's host code with clang. clang 23's
+intrinsic headers call builtins that nvcc's front end does not know, so
+every CUDA source predefines their include guards, `__X86INTRIN_H` and
+`__IMMINTRIN_H`, and is compiled with `-mno-f16c`, so that `half.h` takes
+its conversions without intrinsics (`cmake/UmbraCuda.cmake`). The C++
+targets keep their intrinsics. The workaround can go once nvcc's front end
+reads the intrinsic headers of the clang it is given, or Imath stops
+including them outside the device pass.
+
 Each device the module creates has its own stream and OptiX context, and
 holds in the GPU's memory, by id, in the id tables of
 `umbra/device/id_table.h`, what the commits gave it: the arrays of

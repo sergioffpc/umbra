@@ -8,6 +8,7 @@
 #ifndef UMBRA_DEVICE_GPU_BACKEND_HELD_H_
 #define UMBRA_DEVICE_GPU_BACKEND_HELD_H_
 
+#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 
 #include <array>
@@ -45,7 +46,7 @@ struct HeldPrimvar {
 
 // The 3x4 rows of `matrix` for column vectors, as OptiX takes a transform:
 // `matrix` is for row vectors.
-[[nodiscard]] std::array<float, 12> RowsOf(const device::Matrix& matrix);
+[[nodiscard]] std::array<float, 12> RowsOf(const Imath::M44d& matrix);
 
 // Where each instance of a prim is in a GPU's memory: the first key and the
 // number of keys of each, and every key, as RowsOf gives it.

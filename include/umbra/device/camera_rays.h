@@ -10,6 +10,10 @@
 #ifndef UMBRA_DEVICE_CAMERA_RAYS_H_
 #define UMBRA_DEVICE_CAMERA_RAYS_H_
 
+#include <Imath/ImathFun.h>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -18,11 +22,11 @@
 #include <numbers>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pixel_filter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/device/single_source.h"
+#include "umbra/device/transforms.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -37,17 +41,17 @@ inline constexpr std::size_t kMaxCameraSamples = 16;
 // A camera as GenerateRay reads it, for one render product.
 struct CameraModel {
   Projection projection = Projection::kPerspective;
-  // The camera-to-world transform, one per motion sample, equally spaced
-  // over the shutter: `samples` of them.
-  std::array<Affine, kMaxCameraSamples> camera_to_world{};
+  // The camera-to-world transform, for row vectors, one per motion sample,
+  // equally spaced over the shutter: `samples` of them.
+  std::array<Imath::M44f, kMaxCameraSamples> camera_to_world{};
   std::uint32_t samples = 1;
   // The resolution of the image: its width and height in pixels.
-  Point2 resolution;
+  Imath::V2f resolution{0.0F};
   // The bottom left of the screen window, in camera space, and its size: on
   // the plane at a distance of 1 for a perspective camera, in meters for an
   // orthographic one.
-  Point2 screen_min;
-  Point2 screen_size;
+  Imath::V2f screen_min{0.0F};
+  Imath::V2f screen_size{0.0F};
   // The lens's radius, in meters, and the distance in focus: 0 for a
   // pinhole.
   float lens_radius = 0.0F;
@@ -71,24 +75,25 @@ struct CameraModel {
 // The projection of `camera`, its aperture conformed to `image`, from its
 // own space to the NDC of OpenEXR's worldToNDC: the screen window from
 // (0, 0) at its top left to (1, 1) at its bottom right, once divided by w,
-// and the clipping range from 0 to 1 in z. Row-major, for row vectors, as
-// Matrix is.
-[[nodiscard]] Matrix CameraToNdc(const Camera& camera, const Image& image);
+// and the clipping range from 0 to 1 in z. For row vectors, as every
+// transform is.
+[[nodiscard]] Imath::M44d CameraToNdc(const Camera& camera, const Image& image);
 
 // The samples, from 0 to 1, that a camera ray takes.
 struct CameraSamples {
-  // Its offset from its pixel's center, from the pixel filter.
-  FilterOffset filter;
+  // Its offset from its pixel's center, in pixels, x to the right and y
+  // down, from the pixel filter.
+  Imath::V2f filter{0.0F};
   // Where it leaves the lens.
-  Point2 lens;
+  Imath::V2f lens{0.0F};
   // When it is cast, within the shutter.
   float time = 0.0F;
 };
 
 // A ray in world space, in meters, with a direction of unit length.
 struct CameraRay {
-  Vector3 origin;
-  Vector3 direction;
+  Imath::V3f origin{0.0F};
+  Imath::V3f direction{0.0F};
   // The distances along it within the clipping range.
   float t_min = 0.0F;
   float t_max = 0.0F;
@@ -100,25 +105,25 @@ namespace camera_rays_internal {
 
 // The point of the unit disk at `uniform`, by Shirley and Chiu's concentric
 // mapping.
-UMBRA_HOST_DEVICE inline Point2 ConcentricDisk(Point2 uniform)
+UMBRA_HOST_DEVICE inline Imath::V2f ConcentricDisk(const Imath::V2f& uniform)
     UMBRA_NONBLOCKING {
   constexpr float kQuarterPi = 0.25F * std::numbers::pi_v<float>;
   const float across = (2.0F * uniform.x) - 1.0F;
   const float down = (2.0F * uniform.y) - 1.0F;
   if (across == 0.0F && down == 0.0F) {
-    return {};
+    return Imath::V2f(0.0F);
   }
   const bool wide = std::fabs(across) > std::fabs(down);
   const float radius = wide ? across : down;
   const float angle =
       wide ? kQuarterPi * (down / across)
            : (2.0F * kQuarterPi) - (kQuarterPi * (across / down));
-  return {.x = radius * std::cos(angle), .y = radius * std::sin(angle)};
+  return {radius * std::cos(angle), radius * std::sin(angle)};
 }
 
 // The camera-to-world transform of `model` at `time`, from 0 to 1.
-UMBRA_HOST_DEVICE inline Affine CameraToWorld(const CameraModel& model,
-                                              float time) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline Imath::M44f CameraToWorld(
+    const CameraModel& model, float time) UMBRA_NONBLOCKING {
   if (model.samples <= 1) {
     return model.camera_to_world.front();
   }
@@ -128,52 +133,50 @@ UMBRA_HOST_DEVICE inline Affine CameraToWorld(const CameraModel& model,
   const std::uint32_t index = floor < last ? floor : last;
   // Device code has no at(); the index stays below `samples`.
   const auto* const before = std::next(model.camera_to_world.begin(), index);
-  return Lerp(*before, *std::next(before),
-              position - static_cast<float>(index));
+  return Imath::lerp(*before, *std::next(before),
+                     position - static_cast<float>(index));
 }
 
 // The point of the screen window, in camera space, that the sample of
 // `filter` at the pixel at `column` and `row` sees.
-UMBRA_HOST_DEVICE inline Point2 ScreenPoint(
+UMBRA_HOST_DEVICE inline Imath::V2f ScreenPoint(
     const CameraModel& model, std::int32_t column, std::int32_t row,
-    FilterOffset filter) UMBRA_NONBLOCKING {
+    const Imath::V2f& filter) UMBRA_NONBLOCKING {
   // The sample's NDC: y up from the bottom.
   const float ndc_x =
       (static_cast<float>(column) + 0.5F + filter.x) / model.resolution.x;
   const float ndc_y =
       1.0F - ((static_cast<float>(row) + 0.5F + filter.y) / model.resolution.y);
   return {
-      .x = model.screen_min.x + (ndc_x * model.screen_size.x),
-      .y = model.screen_min.y + (ndc_y * model.screen_size.y),
+      model.screen_min.x + (ndc_x * model.screen_size.x),
+      model.screen_min.y + (ndc_y * model.screen_size.y),
   };
 }
 
 // A ray in camera space, its direction of any length.
 struct LocalRay {
-  Vector3 origin;
-  Vector3 direction;
+  Imath::V3f origin{0.0F};
+  Imath::V3f direction{0.0F};
 };
 
 // The ray in camera space through `screen`, from the point of the lens at
 // `lens`.
 UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
-    const CameraModel& model, Point2 screen, Point2 lens) UMBRA_NONBLOCKING {
+    const CameraModel& model, const Imath::V2f& screen,
+    const Imath::V2f& lens) UMBRA_NONBLOCKING {
   if (model.projection == Projection::kOrthographic) {
     return {
-        .origin = {.x = screen.x, .y = screen.y, .z = 0.0F},
-        .direction = {.x = 0.0F, .y = 0.0F, .z = -1.0F},
+        .origin = {screen.x, screen.y, 0.0F},
+        .direction = {0.0F, 0.0F, -1.0F},
     };
   }
-  const Vector3 pinhole{.x = screen.x, .y = screen.y, .z = -1.0F};
+  const Imath::V3f pinhole(screen.x, screen.y, -1.0F);
   if (model.lens_radius <= 0.0F) {
-    return {.origin = {}, .direction = pinhole};
+    return {.origin = Imath::V3f(0.0F), .direction = pinhole};
   }
-  const Point2 disk = ConcentricDisk(lens);
-  const Vector3 origin{
-      .x = model.lens_radius * disk.x,
-      .y = model.lens_radius * disk.y,
-      .z = 0.0F,
-  };
+  const Imath::V2f disk = ConcentricDisk(lens);
+  const Imath::V3f origin(model.lens_radius * disk.x,
+                          model.lens_radius * disk.y, 0.0F);
   // Towards where the pinhole ray meets the plane in focus.
   return {
       .origin = origin,
@@ -197,13 +200,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   using camera_rays_internal::ScreenPoint;
   const LocalRay local = CameraSpaceRay(
       model, ScreenPoint(model, column, row, samples.filter), samples.lens);
-  const Vector3 direction = Normalize(local.direction);
+  const Imath::V3f direction = local.direction.normalized();
   const float time = model.motion_blur == MotionBlur::kEnabled
                          ? samples.time
                          : model.frame_time;
-  const Affine camera_to_world = CameraToWorld(model, time);
-  const Vector3 world_direction = TransformVector(camera_to_world, direction);
-  const float scale = Length(world_direction);
+  const Imath::M44f camera_to_world = CameraToWorld(model, time);
+  Imath::V3f world_direction(0.0F);
+  camera_to_world.multDirMatrix(direction, world_direction);
+  const float scale = world_direction.length();
   // The clipping planes are across the camera's axis, from its origin.
   const float axial = -direction.z;
   return {

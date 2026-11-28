@@ -3,75 +3,104 @@
 
 #include "motion.h"
 
-#include <pxr/base/gf/matrix3d.h>
+#include <Imath/ImathFun.h>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathMatrixAlgo.h>
+#include <Imath/ImathQuat.h>
+#include <Imath/ImathVec.h>
 #include <pxr/base/gf/matrix4d.h>
-#include <pxr/base/gf/quatd.h>
-#include <pxr/base/gf/rotation.h>
-#include <pxr/base/gf/vec3d.h>
-#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
-#include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
+#include "gf.h"
 #include "host_copy.h"
 #include "motion_samples.h"
 
 namespace umbra::delegate::internal {
 namespace {
 
+// The least magnitude of the determinant of a transform's linear part that
+// is not singular, as OpenUSD's GfMatrix4d::Factor takes it.
+constexpr double kSingular = 1e-10;
+
 // A transform as scale (with shear), rotation and translation, applied in
 // that order to row vectors.
 struct Decomposed {
-  pxr::GfMatrix3d stretch;
-  pxr::GfQuatd rotation;
-  pxr::GfVec3d translation;
+  Imath::M33d stretch;
+  Imath::Quatd rotation;
+  Imath::V3d translation;
 };
 
-// `transform` decomposed, or none when it is singular.
-std::optional<Decomposed> Decompose(const pxr::GfMatrix4d& transform) {
-  pxr::GfMatrix4d scale_orientation(1.0);
-  pxr::GfVec3d scale(0.0);
-  pxr::GfMatrix4d rotation(1.0);
-  pxr::GfVec3d translation(0.0);
-  pxr::GfMatrix4d projection(1.0);
-  if (!transform.Factor(&scale_orientation, &scale, &rotation, &translation,
-                        &projection)) {
+// The linear part of `transform`: its upper 3x3.
+Imath::M33d LinearPart(const Imath::M44d& transform) {
+  Imath::M33d linear;
+  for (auto&& [target, source] :
+       std::views::zip(std::span(linear.x), std::span(transform.x))) {
+    std::ranges::copy(std::span(source).first<3>(), std::span(target).begin());
+  }
+  return linear;
+}
+
+// `transform` decomposed, or none when it is singular. Its rotation is the
+// polar decomposition's, the closest to its linear part, from the linear
+// part's singular value decomposition; a mirroring transform leaves an
+// improper rotation, whose mirror goes into the stretch instead. It is the
+// decomposition OpenUSD's GfMatrix4d::Factor makes, which motion blur
+// blended with before Imath, so that a transform blends as it did. Imath
+// has none: extractSHRT and extractAndRemoveScalingAndShear orthogonalize
+// the axes in turn (Gram-Schmidt), whose rotation differs from the polar
+// one under shear or non-uniform scale, and they throw on a singular
+// transform unless told not to.
+std::optional<Decomposed> Decompose(const Imath::M44d& transform) {
+  const Imath::M33d linear = LinearPart(transform);
+  if (std::abs(linear.determinant()) < kSingular) {
     return std::nullopt;
   }
-  pxr::GfMatrix3d proper = rotation.ExtractRotationMatrix();
-  // A mirroring transform leaves an improper rotation: its mirror goes into
-  // the stretch instead.
-  if (proper.GetDeterminant() < 0.0) {
+  Imath::M33d left;
+  Imath::V3d singular(0.0);
+  Imath::M33d right;
+  Imath::jacobiSVD(linear, left, singular, right);
+  Imath::M33d proper = left * right.transposed();
+  if (proper.determinant() < 0.0) {
     proper *= -1.0;
   }
   return Decomposed{
-      .stretch = transform.ExtractRotationMatrix() * proper.GetTranspose(),
-      .rotation = proper.ExtractRotation().GetQuat(),
-      .translation = translation,
+      .stretch = linear * proper.transposed(),
+      .rotation = Imath::extractQuat(Imath::M44d(proper, Imath::V3d(0.0))),
+      .translation = transform.translation(),
   };
 }
 
-pxr::GfMatrix4d Recompose(const Decomposed& parts) {
-  pxr::GfMatrix3d rotation(1.0);
-  rotation.SetRotate(parts.rotation);
-  pxr::GfMatrix4d transform(1.0);
-  transform.SetTransform(parts.stretch * rotation, parts.translation);
-  return transform;
+Imath::M44d Recompose(const Decomposed& parts) {
+  return {parts.stretch * parts.rotation.toMatrix33(), parts.translation};
+}
+
+// `samples`, which Hydra gives, as Imath's.
+TimedSamples<Imath::M44d> MatricesOf(
+    const TimedSamples<pxr::GfMatrix4d>& samples) {
+  TimedSamples<Imath::M44d> converted{.times = samples.times, .values = {}};
+  converted.values.reserve(samples.values.size());
+  for (const pxr::GfMatrix4d& value : samples.values) {
+    converted.values.push_back(ImathOf(value));
+  }
+  return converted;
 }
 
 // Equally spaced samples, from 0 to 1, as timed samples.
-TimedSamples<pxr::GfMatrix4d> Unit(const TransformMotion& motion) {
-  TimedSamples<pxr::GfMatrix4d> samples;
+TimedSamples<Imath::M44d> Unit(const TransformMotion& motion) {
+  TimedSamples<Imath::M44d> samples;
   const std::size_t count = motion.size();
   for (std::size_t index = 0; index < count; ++index) {
     samples.times.push_back(count == 1 ? 0.0F
@@ -94,8 +123,8 @@ TransformMotion ResampleUniform(const TransformMotion& motion,
 
 }  // namespace
 
-pxr::GfMatrix4d BlendTransforms(const pxr::GfMatrix4d& start,
-                                const pxr::GfMatrix4d& end, double weight) {
+Imath::M44d BlendTransforms(const Imath::M44d& start, const Imath::M44d& end,
+                            double weight) {
   if (start == end) {
     return start;
   }
@@ -105,21 +134,19 @@ pxr::GfMatrix4d BlendTransforms(const pxr::GfMatrix4d& start,
     return (start * (1.0 - weight)) + (end * weight);
   }
   // The shortest arc: q and -q are the same rotation.
-  const pxr::GfQuatd last_rotation =
-      pxr::GfDot(first->rotation, last->rotation) < 0.0 ? last->rotation * -1.0
-                                                        : last->rotation;
   return Recompose({
       .stretch = (first->stretch * (1.0 - weight)) + (last->stretch * weight),
-      .rotation = pxr::GfSlerp(weight, first->rotation, last_rotation),
+      .rotation =
+          Imath::slerpShortestArc(first->rotation, last->rotation, weight),
       .translation =
           (first->translation * (1.0 - weight)) + (last->translation * weight),
   });
 }
 
-std::vector<pxr::GfMatrix4d> BlendTransformArrays(
-    const std::vector<pxr::GfMatrix4d>& start,
-    const std::vector<pxr::GfMatrix4d>& end, double weight) {
-  std::vector<pxr::GfMatrix4d> blended;
+std::vector<Imath::M44d> BlendTransformArrays(
+    const std::vector<Imath::M44d>& start, const std::vector<Imath::M44d>& end,
+    double weight) {
+  std::vector<Imath::M44d> blended;
   const std::size_t count = std::min(start.size(), end.size());
   blended.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
@@ -128,18 +155,14 @@ std::vector<pxr::GfMatrix4d> BlendTransformArrays(
   return blended;
 }
 
-pxr::VtVec3fArray BlendPoints(const pxr::VtVec3fArray& start,
-                              const pxr::VtVec3fArray& end, double weight) {
+std::vector<Imath::V3f> BlendPoints(const std::vector<Imath::V3f>& start,
+                                    const std::vector<Imath::V3f>& end,
+                                    double weight) {
   const auto end_weight = static_cast<float>(weight);
-  const float start_weight = 1.0F - end_weight;
-  pxr::VtVec3fArray blended;
+  std::vector<Imath::V3f> blended;
   blended.reserve(std::min(start.size(), end.size()));
   for (const auto& [first, last] : std::views::zip(start, end)) {
-    // GfVec3f scales by doubles: the components are blended as floats.
-    blended.push_back(
-        pxr::GfVec3f((first.x * start_weight) + (last.x * end_weight),
-                     (first.y * start_weight) + (last.y * end_weight),
-                     (first.z * start_weight) + (last.z * end_weight)));
+    blended.push_back(Imath::lerp(first, last, end_weight));
   }
   return blended;
 }
@@ -157,15 +180,15 @@ TransformMotion ComposeMotion(const TransformMotion& inner,
   return composed;
 }
 
-TimedSamples<pxr::GfMatrix4d> SampleTransform(pxr::HdSceneDelegate& delegate,
-                                              const pxr::SdfPath& prim_id,
-                                              const pxr::GfMatrix4d& frame,
-                                              const host::Shutter& shutter) {
+TimedSamples<Imath::M44d> SampleTransform(pxr::HdSceneDelegate& delegate,
+                                          const pxr::SdfPath& prim_id,
+                                          const Imath::M44d& frame,
+                                          const host::Shutter& shutter) {
   if (IsMotionBlurred(shutter)) {
     pxr::HdTimeSampleArray<pxr::GfMatrix4d, kMaxMotionSamples> sampled;
     delegate.SampleTransform(prim_id, static_cast<float>(shutter.open),
                              static_cast<float>(shutter.close), &sampled);
-    TimedSamples<pxr::GfMatrix4d> samples = FromArray(sampled);
+    TimedSamples<Imath::M44d> samples = MatricesOf(FromArray(sampled));
     if (!samples.values.empty()) {
       return samples;
     }
@@ -183,10 +206,10 @@ TimedSamples<pxr::VtValue> SamplePrimvar(pxr::HdSceneDelegate& delegate,
   return FromArray(sampled);
 }
 
-SampledTransform ResampleTransform(const TimedSamples<pxr::GfMatrix4d>& samples,
-                                   const pxr::GfMatrix4d& frame,
+SampledTransform ResampleTransform(const TimedSamples<Imath::M44d>& samples,
+                                   const Imath::M44d& frame,
                                    const host::Shutter& shutter) {
-  Motion<pxr::GfMatrix4d> motion = MotionOf(samples, shutter, BlendTransforms);
+  Motion<Imath::M44d> motion = MotionOf(samples, shutter, BlendTransforms);
   if (motion.samples.empty()) {
     return {.motion = {frame}, .outcome = MotionOutcome::kSampled};
   }
@@ -196,20 +219,20 @@ SampledTransform ResampleTransform(const TimedSamples<pxr::GfMatrix4d>& samples,
 SampledTransform SampleTransformMotion(pxr::HdSceneDelegate& delegate,
                                        const pxr::SdfPath& prim_id,
                                        const host::Shutter& shutter) {
-  const pxr::GfMatrix4d frame = delegate.GetTransform(prim_id);
+  const Imath::M44d frame = ImathOf(delegate.GetTransform(prim_id));
   return ResampleTransform(SampleTransform(delegate, prim_id, frame, shutter),
                            frame, shutter);
 }
 
-pxr::GfMatrix4d TransformAtFrame(const TransformMotion& motion,
-                                 const host::Shutter& shutter) {
+Imath::M44d TransformAtFrame(const TransformMotion& motion,
+                             const host::Shutter& shutter) {
   if (motion.empty()) {
-    return pxr::GfMatrix4d(1.0);
+    return {};
   }
   if (motion.size() == 1 || !IsMotionBlurred(shutter)) {
     return motion.front();
   }
-  TimedSamples<pxr::GfMatrix4d> samples{.times = {}, .values = motion};
+  TimedSamples<Imath::M44d> samples{.times = {}, .values = motion};
   samples.times.reserve(motion.size());
   for (std::size_t index = 0; index < motion.size(); ++index) {
     samples.times.push_back(

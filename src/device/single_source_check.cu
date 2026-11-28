@@ -9,7 +9,6 @@
 
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/film.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/pixel_filter.h"
 #include "umbra/device/sampler.h"

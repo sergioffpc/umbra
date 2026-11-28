@@ -13,6 +13,8 @@
 #ifndef UMBRA_DELEGATE_IES_TILT_H_
 #define UMBRA_DELEGATE_IES_TILT_H_
 
+#include <Imath/ImathMatrix.h>
+
 #include <cstdint>
 #include <expected>
 #include <string>
@@ -21,7 +23,6 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -77,7 +78,7 @@ enum class UpAxis : std::uint8_t { kY, kZ };
 // `light_to_world`: the angle between the nadir of its profile, its -Z axis,
 // in world space, and the stage's down direction, the opposite of `up_axis`. 0
 // when its -Z axis has no length.
-[[nodiscard]] double IesInclination(const device::Matrix& light_to_world,
+[[nodiscard]] double IesInclination(const Imath::M44d& light_to_world,
                                     UpAxis up_axis);
 
 // The factor that `tilt` gives at `inclination`, in degrees: linear between

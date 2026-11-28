@@ -12,6 +12,9 @@
 #ifndef UMBRA_DEVICE_PIXEL_FILTER_H_
 #define UMBRA_DEVICE_PIXEL_FILTER_H_
 
+#include <Imath/ImathFun.h>
+#include <Imath/ImathVec.h>
+
 #include <cmath>
 #include <numbers>
 
@@ -25,12 +28,6 @@ namespace umbra::device {
 // The width of the filter, in pixels: it reaches half of it on each side of
 // a pixel's center.
 inline constexpr float kPixelFilterWidth = 1.5F;
-
-// An offset from a pixel's center, in pixels, x to the right and y down.
-struct FilterOffset {
-  float x = 0.0F;
-  float y = 0.0F;
-};
 
 namespace pixel_filter_internal {
 
@@ -57,11 +54,6 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
   return integral / kA0;
 }
 
-// `value` within 0 and 1.
-UMBRA_HOST_DEVICE inline float Saturate(float value) UMBRA_NONBLOCKING {
-  return std::fmin(std::fmax(value, 0.0F), 1.0F);
-}
-
 }  // namespace pixel_filter_internal
 
 // The density of the filter's distribution along one axis, per pixel, at
@@ -85,14 +77,13 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
     UMBRA_NONBLOCKING {
   using pixel_filter_internal::Cumulative;
   using pixel_filter_internal::kA0;
-  using pixel_filter_internal::Saturate;
   using pixel_filter_internal::Window;
   constexpr int kIterations = 32;
   constexpr float kTolerance = 1e-7F;
   float low = 0.0F;
   float high = 1.0F;
   // Where the sample lies, from 0 to 1 across the filter's width.
-  float across = Saturate(uniform);
+  float across = Imath::clamp(uniform, 0.0F, 1.0F);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
     const float error = Cumulative(across) - uniform;
     if (error > 0.0F) {
@@ -114,12 +105,12 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
   return (across - 0.5F) * kPixelFilterWidth;
 }
 
-// The offset from a pixel's center of a sample whose uniforms, from 0 to 1,
-// are `uniform_x` and `uniform_y`: each axis sampled apart, the filter
-// being separable.
-UMBRA_HOST_DEVICE [[nodiscard]] inline FilterOffset SamplePixelFilter(
+// The offset from a pixel's center, in pixels, x to the right and y down,
+// of a sample whose uniforms, from 0 to 1, are `uniform_x` and `uniform_y`:
+// each axis sampled apart, the filter being separable.
+UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::V2f SamplePixelFilter(
     float uniform_x, float uniform_y) UMBRA_NONBLOCKING {
-  return {.x = SamplePixelFilter(uniform_x), .y = SamplePixelFilter(uniform_y)};
+  return {SamplePixelFilter(uniform_x), SamplePixelFilter(uniform_y)};
 }
 
 }  // namespace umbra::device

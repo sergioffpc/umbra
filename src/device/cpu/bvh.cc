@@ -3,6 +3,7 @@
 
 #include "bvh.h"
 
+#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_buffer.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_device.h>
@@ -208,7 +209,7 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
   rtcSetGeometryTimeStepCount(
       geometry, static_cast<unsigned int>(instance.object_to_world.size()));
   unsigned int step = 0;
-  for (const device::Matrix& transform : instance.object_to_world) {
+  for (const Imath::M44d& transform : instance.object_to_world) {
     const std::array<float, 16> floats = EmbreeMatrix(transform);
     rtcSetGeometryTransform(geometry, step, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR,
                             floats.data());

@@ -3,6 +3,7 @@
 
 #include "umbra/device/pixel_filter.h"
 
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 namespace umbra::device {
@@ -68,7 +69,7 @@ TEST(SamplePixelFilterTest, FollowsTheDensity) {
 }
 
 TEST(SamplePixelFilterTest, SamplesEachAxisApart) {
-  const FilterOffset offset = SamplePixelFilter(0.25F, 0.75F);
+  const Imath::V2f offset = SamplePixelFilter(0.25F, 0.75F);
 
   EXPECT_FLOAT_EQ(offset.x, SamplePixelFilter(0.25F));
   EXPECT_FLOAT_EQ(offset.y, SamplePixelFilter(0.75F));

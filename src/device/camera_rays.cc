@@ -3,6 +3,9 @@
 
 #include "umbra/device/camera_rays.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -10,30 +13,11 @@
 #include <span>
 
 #include "umbra/device/device.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device {
 namespace {
-
-// The row of `matrix` at `row`, as a vector.
-Vector3 RowOf(const Matrix& matrix, std::size_t row) {
-  return {
-      .x = static_cast<float>(matrix.at(row * 4)),
-      .y = static_cast<float>(matrix.at((row * 4) + 1)),
-      .z = static_cast<float>(matrix.at((row * 4) + 2)),
-  };
-}
-
-Affine AffineOf(const Matrix& matrix) {
-  return {
-      .x_axis = RowOf(matrix, 0),
-      .y_axis = RowOf(matrix, 1),
-      .z_axis = RowOf(matrix, 2),
-      .translation = RowOf(matrix, 3),
-  };
-}
 
 // When the frame is within `shutter`, from 0 when it opens to 1 when it
 // closes, at its nearer end for a frame outside it; 0 for a shutter that
@@ -47,7 +31,8 @@ float FrameTime(const Shutter& shutter) {
 
 // The screen window of `camera` over `image`: its bottom left and size, on
 // the plane at a distance of 1 for a perspective camera.
-std::array<Point2, 2> ScreenWindowOf(const Camera& camera, const Image& image) {
+std::array<Imath::V2f, 2> ScreenWindowOf(const Camera& camera,
+                                         const Image& image) {
   const ConformedAperture conformed =
       ConformAperture(camera.aperture, image.resolution,
                       static_cast<double>(image.pixel_aspect_ratio),
@@ -62,11 +47,9 @@ std::array<Point2, 2> ScreenWindowOf(const Camera& camera, const Image& image) {
   const double width = conformed.aperture.at(0);
   const double height = conformed.aperture.at(1);
   return {
-      Point2{
-          .x = scaled(camera.aperture_offset.at(0) - (0.5 * width)),
-          .y = scaled(camera.aperture_offset.at(1) - (0.5 * height)),
-      },
-      Point2{.x = scaled(width), .y = scaled(height)},
+      Imath::V2f(scaled(camera.aperture_offset.at(0) - (0.5 * width)),
+                 scaled(camera.aperture_offset.at(1) - (0.5 * height))),
+      Imath::V2f(scaled(width), scaled(height)),
   };
 }
 
@@ -101,7 +84,7 @@ double DepthOf(const ScreenDepth& window) {
 // The projection to NDC of an orthographic camera: NDC's y runs down from
 // its top. x' = (x - min_x) / width, y' = (min_y + height - y) / height,
 // z' = (-z - near) / depth, w = 1.
-Matrix OrthographicToNdc(const ScreenDepth& window) {
+Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
   const double depth = DepthOf(window);
   return {
       1.0 / window.width,
@@ -126,7 +109,7 @@ Matrix OrthographicToNdc(const ScreenDepth& window) {
 // The projection to NDC of a perspective camera, on the plane at a distance
 // of 1: x / -z, y / -z; w = -z, and z' / w runs from 0 at the near plane to
 // 1 at the far one.
-Matrix PerspectiveToNdc(const ScreenDepth& window) {
+Imath::M44d PerspectiveToNdc(const ScreenDepth& window) {
   const double depth = DepthOf(window);
   return {
       1.0 / window.width,
@@ -152,15 +135,15 @@ Matrix PerspectiveToNdc(const ScreenDepth& window) {
 
 CameraModel MakeCameraModel(const Camera& camera,
                             const FrameParameters& frame) {
-  const std::array<Point2, 2> screen = ScreenWindowOf(camera, frame.image);
+  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, frame.image);
   CameraModel model{
       .projection = camera.projection,
       .camera_to_world = {},
       .samples = 1,
       .resolution =
           {
-              .x = static_cast<float>(frame.image.resolution.at(0)),
-              .y = static_cast<float>(frame.image.resolution.at(1)),
+              static_cast<float>(frame.image.resolution.at(0)),
+              static_cast<float>(frame.image.resolution.at(1)),
           },
       .screen_min = screen.at(0),
       .screen_size = screen.at(1),
@@ -172,16 +155,18 @@ CameraModel MakeCameraModel(const Camera& camera,
       .frame_time = FrameTime(frame.shutter),
   };
   SetLens(camera, frame.depth_of_field, model);
-  const std::span<const Matrix> transforms = camera.camera_to_world.first(
+  const std::span<const Imath::M44d> transforms = camera.camera_to_world.first(
       std::min(camera.camera_to_world.size(), kMaxCameraSamples));
-  std::ranges::transform(transforms, model.camera_to_world.begin(), AffineOf);
+  std::ranges::transform(
+      transforms, model.camera_to_world.begin(),
+      [](const Imath::M44d& transform) { return Imath::M44f(transform); });
   model.samples =
       static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1));
   return model;
 }
 
-Matrix CameraToNdc(const Camera& camera, const Image& image) {
-  const std::array<Point2, 2> screen = ScreenWindowOf(camera, image);
+Imath::M44d CameraToNdc(const Camera& camera, const Image& image) {
+  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, image);
   const ScreenDepth window{
       .min_x = static_cast<double>(screen.at(0).x),
       .min_y = static_cast<double>(screen.at(0).y),

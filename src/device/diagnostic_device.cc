@@ -3,6 +3,8 @@
 
 #include "umbra/device/diagnostic_device.h"
 
+#include <Imath/ImathMatrix.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,6 +31,7 @@
 #include "umbra/device/device.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
+#include "umbra/device/transforms.h"
 
 namespace umbra::device {
 namespace {
@@ -43,7 +46,7 @@ using Digest = std::uint64_t;
 class Hasher {
  public:
   // Hashes the number of `values`, then their bytes: those of a type with
-  // no padding, or Float3's, which is always zero.
+  // no padding.
   template <typename T>
   void Span(std::span<const T> values) {
     static_assert(std::is_trivially_copyable_v<T>);
@@ -51,11 +54,34 @@ class Hasher {
     Raw(std::as_bytes(values));
   }
 
+  // Hashes the number of `points`, then their components and their
+  // padding, which is always zero.
+  void Span(std::span<const Float3> points) {
+    Value(points.size());
+    for (const Float3& point : points) {
+      Value(point.value.x);
+      Value(point.value.y);
+      Value(point.value.z);
+      Value(point.padding);
+    }
+  }
+
+  // Hashes the number of `matrices`, then their elements.
+  void Span(std::span<const Imath::M44d> matrices) {
+    Value(matrices.size());
+    for (const Imath::M44d& matrix : matrices) {
+      Value(matrix);
+    }
+  }
+
   template <typename T>
   void Value(const T& value) {
     static_assert(std::is_trivially_copyable_v<T>);
     Raw(std::as_bytes(std::span<const T, 1>(&value, 1)));
   }
+
+  // Hashes the elements of `matrix`, row by row.
+  void Value(const Imath::M44d& matrix) { Value(RowMajor<double>(matrix)); }
 
   void Text(std::string_view text) {
     Span(std::span<const char>(text.data(), text.size()));
