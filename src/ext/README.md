@@ -62,7 +62,9 @@ Rules:
   copy of their type_info.
 - A bridge is the only code that includes the headers of its library,
   except OpenUSD's, which the render delegate includes too, and Embree's,
-  which the CPU device includes too.
+  which the CPU device includes too. Imath, the math framework, has no
+  bridge: every module includes it
+  (`docs/adr/0019-imath-is-the-math-framework.md`).
 - Its public headers expose only umbra types, never the library's, except
   the OpenUSD bridge's `stage.h`, which hands the render delegate the stage
   it opens, the Embree bridge's `owners.h`, `errors.h`,

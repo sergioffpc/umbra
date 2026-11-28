@@ -3,6 +3,8 @@
 
 #include "mesh_prim.h"
 
+#include <Imath/ImathVec.h>
+#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
@@ -127,10 +129,20 @@ TimedSamples<pxr::VtValue> SampleComputedPoints(
   return FromArray(found->second);
 }
 
+// `points`, which Hydra gives, converted to Imath's.
+std::vector<Imath::V3f> ImathPointsOf(const pxr::VtVec3fArray& points) {
+  std::vector<Imath::V3f> converted;
+  converted.reserve(points.size());
+  for (const pxr::GfVec3f& point : points) {
+    converted.emplace_back(point.x, point.y, point.z);
+  }
+  return converted;
+}
+
 // The motion samples of the points of the mesh at `prim_id`, whose points at
 // the frame are `frame`, over `shutter`: none when their count changes within
 // it. They are sampled from the output of `computed` when they are computed.
-Motion<pxr::VtVec3fArray> SamplePoints(
+Motion<std::vector<Imath::V3f>> SamplePoints(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const std::optional<pxr::HdExtComputationPrimvarDescriptor>& computed,
     const pxr::VtValue& frame, const host::Shutter& shutter) {
@@ -142,7 +154,7 @@ Motion<pxr::VtVec3fArray> SamplePoints(
           ? SampleComputedPoints(delegate, *computed, shutter)
           : SamplePrimvar(delegate, prim_id, pxr::HdTokens->points, shutter);
   const std::size_t count = frame.UncheckedGet<pxr::VtVec3fArray>().size();
-  TimedSamples<pxr::VtVec3fArray> samples{
+  TimedSamples<std::vector<Imath::V3f>> samples{
       .times = sampled.times,
       .values = {},
   };
@@ -151,7 +163,8 @@ Motion<pxr::VtVec3fArray> SamplePoints(
         value.UncheckedGet<pxr::VtVec3fArray>().size() != count) {
       return {.samples = {}, .outcome = MotionOutcome::kTopologyChanges};
     }
-    samples.values.push_back(value.UncheckedGet<pxr::VtVec3fArray>());
+    samples.values.push_back(
+        ImathPointsOf(value.UncheckedGet<pxr::VtVec3fArray>()));
   }
   return MotionOf(samples, shutter, BlendPoints);
 }
@@ -415,7 +428,7 @@ SourceMesh MeshPrim::ReadSource(pxr::HdSceneDelegate& delegate) {
       .sidedness = IsDoubleSided(&delegate) ? host::Sidedness::kDoubleSided
                                             : host::Sidedness::kSingleSided,
   };
-  Motion<pxr::VtVec3fArray> motion =
+  Motion<std::vector<Imath::V3f>> motion =
       SamplePoints(delegate, GetId(), computed, source.points, *shutter_);
   source.point_motion = std::move(motion.samples);
   points_outcome_ = motion.outcome;
@@ -469,7 +482,7 @@ MeshPrim::PointsConversion MeshPrim::ConvertPointsAlone(
   const std::optional<pxr::HdExtComputationPrimvarDescriptor> computed =
       ComputedPointsOf(delegate, GetId());
   const pxr::VtValue frame = PointsAtFrame(delegate, GetId(), computed);
-  Motion<pxr::VtVec3fArray> motion =
+  Motion<std::vector<Imath::V3f>> motion =
       SamplePoints(delegate, GetId(), computed, frame, *shutter_);
   if (motion.outcome != points_outcome_) {
     return PointsConversion::kWholeNeeded;

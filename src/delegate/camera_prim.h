@@ -7,7 +7,7 @@
 #ifndef UMBRA_DELEGATE_CAMERA_PRIM_H_
 #define UMBRA_DELEGATE_CAMERA_PRIM_H_
 
-#include <pxr/base/gf/matrix4d.h>
+#include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -70,14 +70,14 @@ class CameraPrim final : public pxr::HdCamera {
   // It, in meters, with the motion samples of its transform
   // `camera_to_world`, in scene units.
   [[nodiscard]] host::Camera Converted(
-      std::span<const pxr::GfMatrix4d> camera_to_world) const;
+      std::span<const Imath::M44d> camera_to_world) const;
 
   SyncCounter* UMBRA_NULLABLE counter_;
   double meters_per_unit_;
   Changed changed_ = Changed::kNo;
   // The samples of its transform over its own shutter, in scene units: its
   // transform at the frame alone when that shutter spans no interval.
-  TimedSamples<pxr::GfMatrix4d> transform_samples_;
+  TimedSamples<Imath::M44d> transform_samples_;
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
   host::Camera camera_;
 };

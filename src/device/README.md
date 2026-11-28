@@ -11,12 +11,19 @@ on it and never the reverse: the CPU device is `umbra::device::cpu`
 (`src/device/cpu/`), and the GPU device `umbra::device::gpu`
 (`src/device/gpu/`).
 
+Its points, vectors, matrices and boxes are Imath's
+(`docs/adr/0019-imath-is-the-math-framework.md`): the single-source code
+calls Imath directly, whose functions nvcc compiles for the GPU too, and
+converts to a device's own layout, such as OptiX's `float3`, where it
+crosses to it.
+
 Public headers (`include/umbra/device/`):
 
 - `render_data.h`: the views of what a device builds its render data from:
   prototypes with their instances, lights, cameras, material networks and
   textures, each named by a dense id per kind. Each attribute is one array:
-  points are `Float3` at a 16-byte stride, one array per motion sample, and
+  points are `Float3`, an Imath `V3f` padded to a 16-byte stride, one array
+  per motion sample, transforms are Imath's `M44d`, for row vectors, and
   every numeric array is aligned to 16 bytes.
 - `change_set.h`: the change set of a commit, the prims added, updated and
   removed by id, with the change flags of an updated prototype.
@@ -53,8 +60,10 @@ Public headers (`include/umbra/device/`):
   window, the pixels whose centers lie in its dataWindowNDC, the quantity
   each of its render vars holds (color, depth, normal and albedo), and how a
   camera's aperture conforms to it.
-- `geometry.h`: points, vectors and affine transforms, row vectors as in
-  OpenUSD, for single-source code.
+- `transforms.h`: what umbra does with Imath's transforms that Imath has
+  no function for: `TransformPoint`, a point's affine image, single-source,
+  and `RowMajor`, a transform's numbers row by row, which Embree's, OptiX's
+  and OpenEXR's layouts are built from.
 - `camera_rays.h`: the camera model a device makes once per product, and
   `GenerateRay`, single-source, the ray through a pixel at its samples: the
   pixel filter's offset, the point of a thin lens and the time within the

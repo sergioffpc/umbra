@@ -9,6 +9,7 @@
 #ifndef UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
 #define UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
 
+#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 
 #include <array>
@@ -106,7 +107,7 @@ struct GpuCamera {
   HeldPlacements placements;
   // The camera, without its path, its camera_to_world empty.
   device::Camera parameters;
-  std::vector<device::Matrix> camera_to_world;
+  std::vector<Imath::M44d> camera_to_world;
 };
 
 // The camera `held` holds, as the host made it.

@@ -3,7 +3,7 @@
 
 #include "commit_products.h"
 
-#include <pxr/base/gf/matrix4d.h>
+#include <Imath/ImathMatrix.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderSettings.h>
 #include <pxr/usd/sdf/path.h>
@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -25,7 +26,6 @@
 #include "commit.h"
 #include "commit_cameras.h"
 #include "commit_warnings.h"
-#include "gf.h"
 #include "host_copy.h"
 #include "hydra.h"
 #include "outputs.h"
@@ -204,9 +204,40 @@ std::expected<std::uint32_t, Error> SamplesPerPixel(
       });
 }
 
+// Gives `product` its file's pixel aspect ratio and the transforms of its
+// camera, `at_frame`, at the frame. Fails with kInvalidArgument, naming
+// `owner`, when the camera's transform is singular: its determinant is 0 or
+// not finite, so that it has no inverse to be the product's worldToCamera.
+std::expected<void, Error> PlaceCamera(RenderProduct& product,
+                                       const host::Camera& at_frame,
+                                       std::string_view owner) {
+  const Imath::M44d& camera_to_world = at_frame.camera_to_world.at(0);
+  const double determinant = camera_to_world.determinant();
+  if (!std::isfinite(determinant) || determinant == 0.0) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("{}: the transform of its camera {} at the frame is "
+                          "singular",
+                          owner, at_frame.path)));
+  }
+  const device::Camera view =
+      ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
+  const Imath::M44d world_to_camera = camera_to_world.inverse();
+  product.world_to_camera = world_to_camera;
+  product.world_to_ndc =
+      world_to_camera * device::CameraToNdc(view, ImageOf(product));
+  product.file_pixel_aspect_ratio = static_cast<float>(
+      device::ConformAperture(at_frame.aperture, product.resolution,
+                              static_cast<double>(product.pixel_aspect_ratio),
+                              product.aspect_ratio_conform_policy)
+          .pixel_aspect_ratio);
+  return {};
+}
+
 // Gives `product` the pixels of its data window, its file's pixel aspect
 // ratio and its camera's transforms at the frame, from `camera`. Fails with
-// kInvalidArgument, naming `owner`, when its data window holds no pixel.
+// kInvalidArgument, naming `owner`, when its data window holds no pixel or
+// its camera's transform is singular.
 std::expected<void, Error> Frame(RenderProduct& product,
                                  const CameraPrim& camera,
                                  std::string_view owner) {
@@ -222,22 +253,7 @@ std::expected<void, Error> Frame(RenderProduct& product,
             product.data_window_ndc.at(2), product.data_window_ndc.at(3),
             product.resolution.at(0), product.resolution.at(1))));
   }
-  const host::Camera at_frame = camera.AtFrame();
-  const device::Camera view =
-      ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
-  const device::Image image = ImageOf(product);
-  const pxr::GfMatrix4d world_to_camera =
-      GfMatrixOf(at_frame.camera_to_world.at(0)).GetInverse();
-  const pxr::GfMatrix4d camera_to_ndc =
-      GfMatrixOf(device::CameraToNdc(view, image));
-  product.world_to_camera = RowMajor(world_to_camera);
-  product.world_to_ndc = RowMajor(world_to_camera * camera_to_ndc);
-  product.file_pixel_aspect_ratio = static_cast<float>(
-      device::ConformAperture(at_frame.aperture, product.resolution,
-                              static_cast<double>(product.pixel_aspect_ratio),
-                              product.aspect_ratio_conform_policy)
-          .pixel_aspect_ratio);
-  return {};
+  return PlaceCamera(product, camera.AtFrame(), owner);
 }
 
 }  // namespace

@@ -3,13 +3,12 @@
 
 #include "ies_tilt.h"
 
+#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
 
 #include <format>
 #include <string>
 #include <string_view>
-
-#include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -50,21 +49,18 @@ TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
   EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 120.0), 0.8F);
 }
 
-// Row-major, for row vectors.
-constexpr device::Matrix kIdentity = {
-    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-    0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-};
+// Transforms for row vectors.
+constexpr Imath::M44d kIdentity{};
 
 // A rotation by 90 degrees about X: -Z turns to +Y.
-constexpr device::Matrix kRotateXBy90 = {
+constexpr Imath::M44d kRotateXBy90{
     1.0, 0.0,  0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
     0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 };
 
 // A rotation by -90 degrees about X: -Z turns to -Y. Scaled by 2 and
 // translated, which change nothing.
-constexpr device::Matrix kRotateXByMinus90 = {
+constexpr Imath::M44d kRotateXByMinus90{
     2.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0,
     0.0, 2.0, 0.0, 0.0, 5.0, 6.0, 7.0,  1.0,
 };
@@ -72,7 +68,7 @@ constexpr device::Matrix kRotateXByMinus90 = {
 // A rotation by 60 degrees about Y: -Z turns to (-sin 60, 0, -cos 60).
 constexpr double kCos60 = 0.5;
 constexpr double kSin60 = 0.8660254037844386;
-constexpr device::Matrix kRotateYBy60 = {
+constexpr Imath::M44d kRotateYBy60{
     kCos60, 0.0, -kSin60, 0.0, 0.0, 0.0, 1.0, 0.0,
     kSin60, 0.0, kCos60,  0.0, 0.0, 0.0, 0.0, 1.0,
 };
@@ -93,9 +89,12 @@ TEST(IesInclinationTest, FollowsTheLightsRotation) {
 }
 
 TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
-  device::Matrix flat = kIdentity;
-  flat.at(10) = 0.0;
-  EXPECT_EQ(IesInclination(flat, UpAxis::kY), 0.0);
+  // Flattened along Z.
+  constexpr Imath::M44d kFlat{
+      1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+  };
+  EXPECT_EQ(IesInclination(kFlat, UpAxis::kY), 0.0);
 }
 
 // The header of a profile, before its TILT line.

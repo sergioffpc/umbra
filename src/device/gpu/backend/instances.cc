@@ -3,6 +3,7 @@
 
 #include "instances.h"
 
+#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -33,13 +34,10 @@ using ext::cuda::Replace;
 namespace {
 
 // The identity, for an instance that gives no transform.
-constexpr device::Matrix kIdentity = {
-    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-    0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-};
+constexpr Imath::M44d kIdentity{};
 
 // The record of `kind` placed by `matrix` that points to `handle`.
-OptixInstance RecordOf(const device::Matrix& matrix, RecordKind kind,
+OptixInstance RecordOf(const Imath::M44d& matrix, RecordKind kind,
                        OptixTraversableHandle handle) {
   OptixInstance record{};
   std::ranges::copy(RowsOf(matrix), std::begin(record.transform));
@@ -94,7 +92,7 @@ std::vector<std::byte> TransformsOf(
     Put(bytes, offset + offsetof(OptixMatrixMotionTransform, motionOptions),
         MotionOptions(keys));
     std::size_t key_offset = offset + kKeysOffset;
-    for (const device::Matrix& matrix : instance->object_to_world) {
+    for (const Imath::M44d& matrix : instance->object_to_world) {
       Put(bytes, key_offset, RowsOf(matrix));
       key_offset += kKeyBytes;
     }

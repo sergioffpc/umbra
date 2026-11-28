@@ -3,37 +3,34 @@
 
 #include "umbra/ext/embree/conversions.h"
 
+#include <Imath/ImathBox.h>
+#include <Imath/ImathMatrix.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
 
 #include <array>
-#include <cstddef>
 #include <span>
 
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
-#include "umbra/device/render_data.h"
+#include "umbra/device/transforms.h"
 
 namespace umbra::ext::embree {
 
-std::array<float, 16> EmbreeMatrix(const device::Matrix& matrix) {
-  std::array<float, 16> floats{};
-  for (std::size_t index = 0; index < floats.size(); ++index) {
-    floats.at(index) = static_cast<float>(matrix.at(index));
-  }
-  return floats;
+std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix) {
+  return device::RowMajor<float>(matrix);
 }
 
-RTCBounds EmbreeBounds(const device::ShapeBounds& bounds) {
+RTCBounds EmbreeBounds(const Imath::Box3f& bounds) {
   return {
-      .lower_x = bounds.lower.x,
-      .lower_y = bounds.lower.y,
-      .lower_z = bounds.lower.z,
+      .lower_x = bounds.min.x,
+      .lower_y = bounds.min.y,
+      .lower_z = bounds.min.z,
       .align0 = 0.0F,
-      .upper_x = bounds.upper.x,
-      .upper_y = bounds.upper.y,
-      .upper_z = bounds.upper.z,
+      .upper_x = bounds.max.x,
+      .upper_y = bounds.max.y,
+      .upper_z = bounds.max.z,
       .align1 = 0.0F,
   };
 }
@@ -48,8 +45,8 @@ std::span<const int> Lanes(const int* valid, unsigned int count)
 
 device::ShapeRay ShapeRayOf(const RTCRay& ray) [[clang::nonblocking]] {
   return {
-      .origin = {.x = ray.org_x, .y = ray.org_y, .z = ray.org_z},
-      .direction = {.x = ray.dir_x, .y = ray.dir_y, .z = ray.dir_z},
+      .origin = {ray.org_x, ray.org_y, ray.org_z},
+      .direction = {ray.dir_x, ray.dir_y, ray.dir_z},
       .t_min = ray.tnear,
       .t_max = ray.tfar,
   };

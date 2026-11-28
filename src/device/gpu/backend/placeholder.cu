@@ -7,6 +7,7 @@
 // other programs find the first hit: a triangle's, or a light shape's, which
 // an intersection program meets in the light's own space.
 
+#include <Imath/ImathVec.h>
 #include <optix.h>
 
 #include <cstdint>
@@ -14,7 +15,6 @@
 #include "launch.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/film.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/light_shapes.h"
 
 extern "C" {
@@ -24,14 +24,12 @@ __constant__ umbra::device::gpu::backend::LaunchParams params;
 namespace umbra::device::gpu::backend {
 namespace {
 
-using device::Vector3;
-
-__device__ float3 Float3Of(Vector3 vector) {
+__device__ float3 Float3Of(const Imath::V3f& vector) {
   return make_float3(vector.x, vector.y, vector.z);
 }
 
-__device__ Vector3 VectorOf(float3 vector) {
-  return {.x = vector.x, .y = vector.y, .z = vector.z};
+__device__ Imath::V3f V3fOf(float3 vector) {
+  return {vector.x, vector.y, vector.z};
 }
 
 // The first hit of `ray` in the IAS.
@@ -48,9 +46,9 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
       .distance = __uint_as_float(distance),
       .normal =
           {
-              .x = __uint_as_float(normal_x),
-              .y = __uint_as_float(normal_y),
-              .z = __uint_as_float(normal_z),
+              __uint_as_float(normal_x),
+              __uint_as_float(normal_y),
+              __uint_as_float(normal_z),
           },
   };
 }
@@ -58,12 +56,10 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
 // Reports the hit at the current distance, whose normal in object space is
 // `normal`: in world space, of unit length, facing the ray.
 __device__ void ReportHit(float3 normal) {
-  const Vector3 world = device::Normalize(
-      VectorOf(optixTransformNormalFromObjectToWorldSpace(normal)));
-  const Vector3 faced =
-      device::Dot(world, VectorOf(optixGetWorldRayDirection())) > 0.0F
-          ? -1.0F * world
-          : world;
+  const Imath::V3f world =
+      V3fOf(optixTransformNormalFromObjectToWorldSpace(normal)).normalized();
+  const Imath::V3f faced =
+      world.dot(V3fOf(optixGetWorldRayDirection())) > 0.0F ? -world : world;
   optixSetPayload_0(__float_as_uint(optixGetRayTmax()));
   optixSetPayload_1(__float_as_uint(faced.x));
   optixSetPayload_2(__float_as_uint(faced.y));
@@ -106,28 +102,23 @@ extern "C" __global__ void __miss__placeholder() {}
 extern "C" __global__ void __closesthit__triangle() {
   float3 vertices[3];
   optixGetTriangleVertexData(vertices);
-  const umbra::device::Vector3 first{
-      .x = vertices[1].x - vertices[0].x,
-      .y = vertices[1].y - vertices[0].y,
-      .z = vertices[1].z - vertices[0].z,
-  };
-  const umbra::device::Vector3 second{
-      .x = vertices[2].x - vertices[0].x,
-      .y = vertices[2].y - vertices[0].y,
-      .z = vertices[2].z - vertices[0].z,
-  };
-  umbra::device::gpu::backend::ReportHit(umbra::device::gpu::backend::Float3Of(
-      umbra::device::Cross(first, second)));
+  const Imath::V3f first(vertices[1].x - vertices[0].x,
+                         vertices[1].y - vertices[0].y,
+                         vertices[1].z - vertices[0].z);
+  const Imath::V3f second(vertices[2].x - vertices[0].x,
+                          vertices[2].y - vertices[0].y,
+                          vertices[2].z - vertices[0].z);
+  umbra::device::gpu::backend::ReportHit(
+      umbra::device::gpu::backend::Float3Of(first.cross(second)));
 }
 
 extern "C" __global__ void __intersection__light_shape() {
   const auto* const shapes =
       reinterpret_cast<const umbra::device::LightShape*>(params.light_shapes);
   const umbra::device::ShapeRay ray{
-      .origin =
-          umbra::device::gpu::backend::VectorOf(optixGetObjectRayOrigin()),
+      .origin = umbra::device::gpu::backend::V3fOf(optixGetObjectRayOrigin()),
       .direction =
-          umbra::device::gpu::backend::VectorOf(optixGetObjectRayDirection()),
+          umbra::device::gpu::backend::V3fOf(optixGetObjectRayDirection()),
       .t_min = optixGetRayTmin(),
       .t_max = optixGetRayTmax(),
   };

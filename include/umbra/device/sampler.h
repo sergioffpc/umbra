@@ -21,7 +21,6 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -62,7 +61,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraSamples DrawCameraSamples(
       .drawSample<1>(time.data());
   return {
       .filter = SamplePixelFilter(filter.front(), filter.back()),
-      .lens = {.x = lens.front(), .y = lens.back()},
+      .lens = {lens.front(), lens.back()},
       .time = time.front(),
   };
 }

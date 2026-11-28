@@ -11,6 +11,8 @@
 #ifndef UMBRA_DELEGATE_HOST_COPY_H_
 #define UMBRA_DELEGATE_HOST_COPY_H_
 
+#include <Imath/ImathMatrix.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +43,6 @@ using device::ColorAlpha;
 using device::DomeTextureFormat;
 using device::Emission;
 using device::Float3;
-using device::Matrix;
 using device::Normalization;
 using device::PrimvarRate;
 using device::Projection;
@@ -132,7 +133,7 @@ struct MaterialNetwork {
 // A placement of a mesh or of a light.
 struct Instance {
   // The object-to-world transform, in meters, one per motion sample.
-  HostBuffer<Matrix> object_to_world;
+  HostBuffer<Imath::M44d> object_to_world;
   // Its own primvars, constant, one value each.
   std::vector<Primvar> primvars;
 };
@@ -226,10 +227,7 @@ struct Light {
     std::optional<Texture> texture;
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
     // The rotation from the dome's own frame to the light's space.
-    Matrix orientation{
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-        0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    };
+    Imath::M44d orientation;
     // Its portals, by the ids the commit assigns.
     HostBuffer<device::LightId> portals;
   };
@@ -258,7 +256,7 @@ struct Camera {
   std::string path;
   Projection projection = Projection::kPerspective;
   // The camera-to-world transform, one per motion sample.
-  HostBuffer<Matrix> camera_to_world;
+  HostBuffer<Imath::M44d> camera_to_world;
   double focal_length = 0.0;
   std::array<double, 2> aperture{};
   std::array<double, 2> aperture_offset{};

@@ -3,6 +3,8 @@
 
 #include "mesh.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <pxr/base/gf/half.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/traits.h>
@@ -52,7 +54,6 @@
 #include "host_copy.h"
 #include "subdivision.h"
 #include "umbra/core/log.h"
-#include "umbra/device/geometry.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -510,9 +511,7 @@ HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
   points.reserve(source.size());
   for (const pxr::GfVec3f& point : source) {
     points.push_back({
-        .x = point.x * scale,
-        .y = point.y * scale,
-        .z = point.z * scale,
+        .value = {point.x * scale, point.y * scale, point.z * scale},
         .padding = 0.0F,
     });
   }
@@ -529,40 +528,46 @@ std::expected<HostBuffer<host::Float3>, std::string> PointsInMeters(
   return InMeters(value.UncheckedGet<pxr::VtVec3fArray>(), meters_per_unit);
 }
 
+// `source`, points in scene units, in meters.
+HostBuffer<host::Float3> InMeters(std::span<const Imath::V3f> source,
+                                  double meters_per_unit) {
+  const auto scale = static_cast<float>(meters_per_unit);
+  HostBuffer<host::Float3> points;
+  points.reserve(source.size());
+  for (const Imath::V3f& point : source) {
+    points.push_back({.value = point * scale, .padding = 0.0F});
+  }
+  return points;
+}
+
 // The motion samples of the points of a mesh, `motion`, each in meters.
 std::vector<HostBuffer<host::Float3>> MotionInMeters(
-    std::span<const pxr::VtVec3fArray> motion, double meters_per_unit) {
+    std::span<const std::vector<Imath::V3f>> motion, double meters_per_unit) {
   std::vector<HostBuffer<host::Float3>> samples;
   samples.reserve(motion.size());
-  for (const pxr::VtVec3fArray& sample : motion) {
+  for (const std::vector<Imath::V3f>& sample : motion) {
     samples.push_back(InMeters(sample, meters_per_unit));
   }
   return samples;
-}
-
-// The point of `point`, without its padding.
-device::Vector3 PointOf(const host::Float3& point) {
-  return {.x = point.x, .y = point.y, .z = point.z};
 }
 
 // Smooth per-vertex normals: the unit sum of the area-weighted normals of
 // the triangles around each point; zero for a point on none.
 host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
                             const HostBuffer<host::Triangle>& triangles) {
-  std::vector<device::Vector3> sums(points.size(), device::Vector3{});
+  std::vector<Imath::V3f> sums(points.size(), Imath::V3f(0.0F));
   for (const auto& [first, second, third] : triangles) {
-    const device::Vector3 origin = PointOf(points.at(first));
-    const device::Vector3 normal =
-        device::Cross(PointOf(points.at(second)) - origin,
-                      PointOf(points.at(third)) - origin);
+    const Imath::V3f& origin = points.at(first).value;
+    const Imath::V3f normal = (points.at(second).value - origin)
+                                  .cross(points.at(third).value - origin);
     for (const std::uint32_t vertex : {first, second, third}) {
-      sums.at(vertex) = sums.at(vertex) + normal;
+      sums.at(vertex) += normal;
     }
   }
   HostBuffer<float> numbers;
   numbers.reserve(sums.size() * 3);
-  for (const device::Vector3& sum : sums) {
-    const device::Vector3 normal = device::Normalize(sum);
+  for (const Imath::V3f& sum : sums) {
+    const Imath::V3f normal = sum.normalized();
     numbers.insert(numbers.end(), {normal.x, normal.y, normal.z});
   }
   return {
@@ -944,7 +949,7 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
 subdivision::Dicing DicingOf(const DicingView& view,
                              std::span<const host::Float3> frame,
                              std::span<const host::Instance> instances) {
-  std::vector<std::span<const host::Matrix>> transforms;
+  std::vector<std::span<const Imath::M44d>> transforms;
   transforms.reserve(instances.size());
   for (const host::Instance& instance : instances) {
     transforms.emplace_back(instance.object_to_world);
@@ -1088,7 +1093,7 @@ std::expected<ConvertedMesh, std::string> RefineMesh(
 }
 
 std::expected<std::vector<HostBuffer<host::Float3>>, std::string> ConvertPoints(
-    const pxr::VtValue& points, std::span<const pxr::VtVec3fArray> motion,
+    const pxr::VtValue& points, std::span<const std::vector<Imath::V3f>> motion,
     double meters_per_unit) {
   if (!motion.empty()) {
     return MotionInMeters(motion, meters_per_unit);

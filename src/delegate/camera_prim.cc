@@ -3,7 +3,7 @@
 
 #include "camera_prim.h"
 
-#include <pxr/base/gf/matrix4d.h>
+#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/range1f.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -16,6 +16,7 @@
 
 #include "gf.h"
 #include "host_copy.h"
+#include "meters.h"
 #include "motion.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
@@ -39,14 +40,14 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   };
   // A fallback camera, which has no path, has no samples to give.
   transform_samples_ =
-      SampleTransform(*scene_delegate, GetId(), GetTransform(),
+      SampleTransform(*scene_delegate, GetId(), ImathOf(GetTransform()),
                       GetId().IsEmpty() ? host::Shutter{} : shutter);
   changed_ = Changed::kYes;
   CountSync(counter_, GetId());
 }
 
 host::Camera CameraPrim::Converted(
-    std::span<const pxr::GfMatrix4d> camera_to_world) const {
+    std::span<const Imath::M44d> camera_to_world) const {
   // Lengths are in scene units, the apertures and focal length too once
   // Hydra has read them.
   const auto meters = [this](float length) {
@@ -79,18 +80,19 @@ host::Camera CameraPrim::Converted(
 
 void CameraPrim::Place(const host::Shutter& shutter) {
   const SampledTransform camera_to_world =
-      ResampleTransform(transform_samples_, GetTransform(), shutter);
+      ResampleTransform(transform_samples_, ImathOf(GetTransform()), shutter);
   motion_outcome_ = camera_to_world.outcome;
   camera_ = Converted(camera_to_world.motion);
 }
 
 host::Camera CameraPrim::Sampled(const host::Shutter& shutter) const {
   return Converted(
-      ResampleTransform(transform_samples_, GetTransform(), shutter).motion);
+      ResampleTransform(transform_samples_, ImathOf(GetTransform()), shutter)
+          .motion);
 }
 
 host::Camera CameraPrim::AtFrame() const {
-  const std::array<pxr::GfMatrix4d, 1> at_frame{GetTransform()};
+  const std::array<Imath::M44d, 1> at_frame{ImathOf(GetTransform())};
   return Converted(at_frame);
 }
 

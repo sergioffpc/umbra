@@ -3,6 +3,7 @@
 
 #include "held.h"
 
+#include <Imath/ImathMatrix.h>
 #include <driver_types.h>
 
 #include <array>
@@ -18,6 +19,7 @@
 #include "support.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
+#include "umbra/device/transforms.h"
 #include "umbra/ext/cuda/owners.h"
 
 namespace umbra::device::gpu::backend {
@@ -68,12 +70,13 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
       .transform([&] { return std::move(held); });
 }
 
-std::array<float, 12> RowsOf(const device::Matrix& matrix) {
+std::array<float, 12> RowsOf(const Imath::M44d& matrix) {
+  // Its first three columns, transposed.
+  const std::array<float, 16> numbers = device::RowMajor<float>(matrix);
   std::array<float, 12> rows{};
   for (std::size_t row = 0; row < 3; ++row) {
     for (std::size_t column = 0; column < 4; ++column) {
-      rows.at((row * 4) + column) =
-          static_cast<float>(matrix.at((column * 4) + row));
+      rows.at((row * 4) + column) = numbers.at((column * 4) + row);
     }
   }
   return rows;
@@ -89,7 +92,7 @@ Result<HeldPlacements> UploadPlacements(
         .first = static_cast<std::uint32_t>(keys.size()),
         .count = static_cast<std::uint32_t>(instance.object_to_world.size()),
     });
-    for (const device::Matrix& matrix : instance.object_to_world) {
+    for (const Imath::M44d& matrix : instance.object_to_world) {
       keys.push_back(RowsOf(matrix));
     }
   }

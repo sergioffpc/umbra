@@ -8,6 +8,7 @@
 # library, and optixInit loads the driver's OptiX runtime. It goes to lib/ of
 # the build tree, next to bin/umbra.
 
+find_package(Imath 3.2 CONFIG REQUIRED)
 find_package(OpenQMC CONFIG REQUIRED)
 
 umbra_add_loadable_module(umbra_device_gpu_backend
@@ -21,7 +22,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           "${PROJECT_SOURCE_DIR}/src/device/film.cc"
           "${PROJECT_SOURCE_DIR}/src/device/image.cc"
   HEADERS core device
-  LINK umbra::ext::cuda umbra::ext::optix OpenQMC::OpenQMC)
+  LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC)
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu
   LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
@@ -33,6 +34,6 @@ umbra_add_optix_programs(umbra_device_gpu_backend SOURCES placeholder.cu
                          FUNCTION PlaceholderPrograms
                          NAMESPACE umbra::device::gpu::backend)
 target_link_libraries(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
-                      OpenQMC::OpenQMC)
+                      Imath::Imath OpenQMC::OpenQMC)
 target_compile_options(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
                        --expt-relaxed-constexpr -Werror=all-warnings)

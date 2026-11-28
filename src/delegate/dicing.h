@@ -10,7 +10,9 @@
 #ifndef UMBRA_DELEGATE_DICING_H_
 #define UMBRA_DELEGATE_DICING_H_
 
-#include <array>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -23,9 +25,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal::subdivision {
-
-// A point in world space, in meters.
-using Point3 = std::array<double, 3>;
 
 // The most segments an edge is cut into, whatever its length on screen: it
 // bounds the triangles of a surface that reaches the camera.
@@ -48,17 +47,11 @@ struct ImageScale {
 // Where a surface is seen from: the transform of its closest instance, and
 // the position of the camera then.
 struct Viewpoint {
-  // Object-to-world, in meters, row-major, for row vectors.
-  device::Matrix object_to_world{
-      1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-      0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-  };
-  Point3 eye{};
+  // Object-to-world, in meters, for row vectors: the identity by default.
+  Imath::M44d object_to_world;
+  // In world space, in meters.
+  Imath::V3d eye{0.0};
 };
-
-// `point`, in object space, in world space through `object_to_world`.
-[[nodiscard]] Point3 ToWorld(const device::Matrix& object_to_world,
-                             const device::Float3& point);
 
 // The length in pixels of the segment from `from` to `until`, in world space,
 // seen from `eye` through `scale`: for a perspective camera, its length
@@ -66,8 +59,9 @@ struct Viewpoint {
 // faced the camera; for an orthographic one, its length. Foreshortening is
 // ignored, so that a surface seen at a grazing angle, or in a reflection,
 // is diced as finely as one that faces the camera.
-[[nodiscard]] double PixelLength(const ImageScale& scale, const Point3& eye,
-                                 const Point3& from, const Point3& until);
+[[nodiscard]] double PixelLength(const ImageScale& scale, const Imath::V3d& eye,
+                                 const Imath::V3d& from,
+                                 const Imath::V3d& until);
 
 // The segments an edge `pixels` long is cut into so that each is at most
 // `dicing_rate` pixels long: at least 1, at most kMaxEdgeRate.
@@ -82,8 +76,8 @@ struct Viewpoint {
 // origin.
 [[nodiscard]] Viewpoint ClosestViewpoint(
     std::span<const device::Float3> points,
-    std::span<const std::span<const device::Matrix>> instances,
-    std::span<const Point3> eyes);
+    std::span<const std::span<const Imath::M44d>> instances,
+    std::span<const Imath::V3d> eyes);
 
 }  // namespace umbra::delegate::internal::subdivision
 
@@ -95,7 +89,7 @@ namespace umbra::delegate::internal {
 // position when there is no camera: every edge is then one segment.
 struct DicingView {
   subdivision::ImageScale scale;
-  std::vector<subdivision::Point3> eyes;
+  std::vector<Imath::V3d> eyes;
   double rate = 1.0;
 
   friend bool operator==(const DicingView&, const DicingView&) = default;

@@ -3,6 +3,7 @@
 
 #include "light.h"
 
+#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
@@ -269,13 +270,14 @@ host::Light::Dome Reader::Dome() {
       .texture = Texture(),
       .format = DomeFormat(
           params_->Get(pxr::HdLightTokens->textureFormat, pxr::TfToken())),
+      .orientation = Imath::M44d(),
       .portals = {},
   };
   // A DomeLight_1 aligns its pole as its poleAxis says, with the stage's
   // up axis for "scene"; a DomeLight's pole is +Y.
   const pxr::VtValue offset = params_->Value(pxr::HdLightTokens->domeOffset);
   if (offset.IsHolding<pxr::GfMatrix4d>()) {
-    dome.orientation = RowMajor(offset.UncheckedGet<pxr::GfMatrix4d>());
+    dome.orientation = ImathOf(offset.UncheckedGet<pxr::GfMatrix4d>());
   }
   return dome;
 }
@@ -445,10 +447,10 @@ host::HostBuffer<float> TiltFactors(
   }
   factors.reserve(instances.size());
   for (const FlatInstance& instance : instances) {
-    const pxr::GfMatrix4d at_frame =
-        TransformAtFrame(instance.transforms, shutter);
     factors.push_back(IesTiltFactor(
-        *profile->tilt, IesInclination(RowMajor(at_frame), up_axis)));
+        *profile->tilt,
+        IesInclination(TransformAtFrame(instance.transforms, shutter),
+                       up_axis)));
   }
   return factors;
 }

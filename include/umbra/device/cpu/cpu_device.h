@@ -8,6 +8,8 @@
 #ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
 #define UMBRA_DEVICE_CPU_CPU_DEVICE_H_
 
+#include <Imath/ImathVec.h>
+
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -18,8 +20,6 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
-#include "umbra/device/geometry.h"
-#include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -28,8 +28,8 @@ namespace umbra::device::cpu {
 // A ray in world space, in meters. Its direction need not be of unit
 // length: distances along it are in units of its direction.
 struct Ray {
-  device::Float3 origin;
-  device::Float3 direction;
+  Imath::V3f origin{0.0F};
+  Imath::V3f direction{0.0F};
   // When it is cast, from 0 when the shutter opens to 1 when it closes.
   float time = 0.0F;
   // The nearest and the farthest distances it meets something at.
@@ -56,7 +56,7 @@ struct Hit {
   float distance = 0.0F;
   // The geometric normal there, in world space, of unit length, facing the
   // ray.
-  device::Vector3 normal;
+  Imath::V3f normal{0.0F};
 };
 
 // The CPU device of a NUMA node, "cpu<node>". Everything it does runs on

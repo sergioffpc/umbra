@@ -4,15 +4,15 @@
 // Motion within the shutter (docs/adr/0012-umbra-is-a-hydra-renderer.md):
 // the samples Hydra gives of a transform or of points, those within the
 // shutter and those that bracket it, resampled to equally spaced times over
-// the shutter, as the host copies hold them.
+// the shutter, as the host copies hold them. Transforms are converted to
+// Imath's as Hydra gives them (docs/adr/0019-imath-is-the-math-framework.md).
 
 #ifndef UMBRA_DELEGATE_MOTION_H_
 #define UMBRA_DELEGATE_MOTION_H_
 
-#include <pxr/base/gf/matrix4d.h>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <pxr/base/tf/token.h>
-#include <pxr/base/vt/array.h>
-#include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
@@ -36,24 +36,24 @@ namespace pxr = PXR_NS;
 // scale (with shear), rotation and translation: the scale and translation
 // linearly and the rotation along the shortest arc. Linear per element for a
 // singular transform.
-[[nodiscard]] pxr::GfMatrix4d BlendTransforms(const pxr::GfMatrix4d& start,
-                                              const pxr::GfMatrix4d& end,
-                                              double weight);
+[[nodiscard]] Imath::M44d BlendTransforms(const Imath::M44d& start,
+                                          const Imath::M44d& end,
+                                          double weight);
 
 // Each transform of `start` blended with that of `end`.
-[[nodiscard]] std::vector<pxr::GfMatrix4d> BlendTransformArrays(
-    const std::vector<pxr::GfMatrix4d>& start,
-    const std::vector<pxr::GfMatrix4d>& end, double weight);
+[[nodiscard]] std::vector<Imath::M44d> BlendTransformArrays(
+    const std::vector<Imath::M44d>& start, const std::vector<Imath::M44d>& end,
+    double weight);
 
-// The points `weight` of the way from `start` to `end`, linearly; `start`
-// and `end` are as long as each other.
-[[nodiscard]] pxr::VtVec3fArray BlendPoints(const pxr::VtVec3fArray& start,
-                                            const pxr::VtVec3fArray& end,
-                                            double weight);
+// The points `weight` of the way from `start` to `end`, linearly, in float;
+// `start` and `end` are as long as each other.
+[[nodiscard]] std::vector<Imath::V3f> BlendPoints(
+    const std::vector<Imath::V3f>& start, const std::vector<Imath::V3f>& end,
+    double weight);
 
 // A transform's motion samples, equally spaced over the shutter: one when
 // it does not move.
-using TransformMotion = std::vector<pxr::GfMatrix4d>;
+using TransformMotion = std::vector<Imath::M44d>;
 
 // `inner` placed by `outer`, sample by sample, the one with fewer samples
 // resampled to the count of the other.
@@ -79,9 +79,9 @@ TimedSamples<T> FromArray(
 // The samples Hydra gives of the transform of the prim at `prim_id` over
 // `shutter`: `frame`, its transform at the frame, alone at time 0 when the
 // shutter spans no interval or Hydra gives none.
-[[nodiscard]] TimedSamples<pxr::GfMatrix4d> SampleTransform(
+[[nodiscard]] TimedSamples<Imath::M44d> SampleTransform(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
-    const pxr::GfMatrix4d& frame, const host::Shutter& shutter);
+    const Imath::M44d& frame, const host::Shutter& shutter);
 
 // The samples Hydra gives of the primvar `name` of the prim at `prim_id` over
 // `shutter`, which spans an interval; none when it has no such primvar.
@@ -99,7 +99,7 @@ struct SampledTransform {
 // `frame`, its value at the frame, alone when there is no motion blur or it
 // does not move.
 [[nodiscard]] SampledTransform ResampleTransform(
-    const TimedSamples<pxr::GfMatrix4d>& samples, const pxr::GfMatrix4d& frame,
+    const TimedSamples<Imath::M44d>& samples, const Imath::M44d& frame,
     const host::Shutter& shutter);
 
 // The motion samples of the transform of the prim at `prim_id` over
@@ -113,8 +113,8 @@ struct SampledTransform {
 // `motion`, at the frame: blended between the samples that bracket it, the
 // one at the end of the shutter nearest to the frame when the shutter does
 // not span it; the identity when there is none.
-[[nodiscard]] pxr::GfMatrix4d TransformAtFrame(const TransformMotion& motion,
-                                               const host::Shutter& shutter);
+[[nodiscard]] Imath::M44d TransformAtFrame(const TransformMotion& motion,
+                                           const host::Shutter& shutter);
 
 }  // namespace umbra::delegate::internal
 

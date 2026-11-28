@@ -8,6 +8,8 @@
 #ifndef UMBRA_DEVICE_CPU_COPIES_H_
 #define UMBRA_DEVICE_CPU_COPIES_H_
 
+#include <Imath/ImathMatrix.h>
+
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -58,11 +60,11 @@ class UMBRA_OWNER Storage {
 
   std::tuple<Pool<char>, Pool<device::Float3>, Pool<device::Triangle>,
              Pool<std::uint32_t>, Pool<std::int32_t>, Pool<float>,
-             Pool<device::Matrix>, Pool<device::Primvar>,
-             Pool<device::Instance>, Pool<std::span<const device::Float3>>,
-             Pool<device::MaterialId>, Pool<device::MaterialNode>,
-             Pool<device::Parameter>, Pool<device::Connection>,
-             Pool<std::string_view>, Pool<device::LightId>>
+             Pool<Imath::M44d>, Pool<device::Primvar>, Pool<device::Instance>,
+             Pool<std::span<const device::Float3>>, Pool<device::MaterialId>,
+             Pool<device::MaterialNode>, Pool<device::Parameter>,
+             Pool<device::Connection>, Pool<std::string_view>,
+             Pool<device::LightId>>
       pools_;
 };
 

@@ -3,6 +3,8 @@
 
 #include "umbra/device/gpu/module.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -28,24 +30,19 @@ namespace umbra::device::gpu {
 namespace {
 
 using device::Float3;
-using device::Matrix;
 using device::Triangle;
 
 // A translation by (x, y, z), for row vectors.
-constexpr Matrix Translation(double x_offset, double y_offset,
-                             double z_offset) {
-  return {
-      1.0,      0.0,      0.0,      0.0,  //
-      0.0,      1.0,      0.0,      0.0,  //
-      0.0,      0.0,      1.0,      0.0,  //
-      x_offset, y_offset, z_offset, 1.0,
-  };
+Imath::M44d Translation(double x_offset, double y_offset, double z_offset) {
+  Imath::M44d matrix;
+  matrix.setTranslation(Imath::V3d(x_offset, y_offset, z_offset));
+  return matrix;
 }
 
 // A rotation by `angle` radians about X, then a translation, for row
 // vectors.
-Matrix RotationX(double angle, double x_offset, double y_offset,
-                 double z_offset) {
+Imath::M44d RotationX(double angle, double x_offset, double y_offset,
+                      double z_offset) {
   const double cosine = std::cos(angle);
   const double sine = std::sin(angle);
   return {
@@ -58,14 +55,14 @@ Matrix RotationX(double angle, double x_offset, double y_offset,
 
 // A unit cube around the origin.
 constexpr std::array<Float3, 8> kCubePoints = {
-    Float3{.x = -0.5F, .y = -0.5F, .z = -0.5F},
-    Float3{.x = 0.5F, .y = -0.5F, .z = -0.5F},
-    Float3{.x = 0.5F, .y = 0.5F, .z = -0.5F},
-    Float3{.x = -0.5F, .y = 0.5F, .z = -0.5F},
-    Float3{.x = -0.5F, .y = -0.5F, .z = 0.5F},
-    Float3{.x = 0.5F, .y = -0.5F, .z = 0.5F},
-    Float3{.x = 0.5F, .y = 0.5F, .z = 0.5F},
-    Float3{.x = -0.5F, .y = 0.5F, .z = 0.5F},
+    Float3{.value = {-0.5F, -0.5F, -0.5F}},
+    Float3{.value = {0.5F, -0.5F, -0.5F}},
+    Float3{.value = {0.5F, 0.5F, -0.5F}},
+    Float3{.value = {-0.5F, 0.5F, -0.5F}},
+    Float3{.value = {-0.5F, -0.5F, 0.5F}},
+    Float3{.value = {0.5F, -0.5F, 0.5F}},
+    Float3{.value = {0.5F, 0.5F, 0.5F}},
+    Float3{.value = {-0.5F, 0.5F, 0.5F}},
 };
 constexpr std::array<Triangle, 12> kCubeTriangles = {
     Triangle{0, 2, 1}, Triangle{0, 3, 2}, Triangle{4, 5, 6}, Triangle{4, 6, 7},
@@ -75,10 +72,10 @@ constexpr std::array<Triangle, 12> kCubeTriangles = {
 
 // A ground quad, 20 meters wide, at y = 0.
 constexpr std::array<Float3, 4> kGroundPoints = {
-    Float3{.x = -10.0F, .y = 0.0F, .z = -10.0F},
-    Float3{.x = -10.0F, .y = 0.0F, .z = 10.0F},
-    Float3{.x = 10.0F, .y = 0.0F, .z = 10.0F},
-    Float3{.x = 10.0F, .y = 0.0F, .z = -10.0F},
+    Float3{.value = {-10.0F, 0.0F, -10.0F}},
+    Float3{.value = {-10.0F, 0.0F, 10.0F}},
+    Float3{.value = {10.0F, 0.0F, 10.0F}},
+    Float3{.value = {10.0F, 0.0F, -10.0F}},
 };
 constexpr std::array<Triangle, 2> kGroundTriangles = {
     Triangle{0, 1, 2},
@@ -89,7 +86,7 @@ constexpr std::array<Triangle, 2> kGroundTriangles = {
 constexpr std::array<Float3, 8> Raised(float height) {
   std::array<Float3, 8> points = kCubePoints;
   for (Float3& point : points) {
-    point.y += height;
+    point.value.y += height;
   }
   return points;
 }
@@ -178,7 +175,7 @@ class Scene {
   }
 
   static device::Light Light(std::uint32_t number, std::string_view path,
-                             device::Light::Shape shape,
+                             const device::Light::Shape& shape,
                              std::span<const device::Instance> instances) {
     device::Light light;
     light.id = device::LightId{number};
@@ -188,7 +185,7 @@ class Scene {
     return light;
   }
 
-  std::vector<Matrix> still_, other_, moving_, origin_, deforming_at_,
+  std::vector<Imath::M44d> still_, other_, moving_, origin_, deforming_at_,
       sphere_at_, rect_at_, camera_at_;
   std::vector<device::Instance> cube_instances_, ground_instances_,
       deforming_instances_, sphere_instances_, rect_instances_;

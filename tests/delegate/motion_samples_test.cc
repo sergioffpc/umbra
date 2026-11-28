@@ -3,6 +3,7 @@
 
 #include "motion_samples.h"
 
+#include <Imath/ImathFun.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -77,9 +78,7 @@ TEST(CountMotionSamplesTest, ResamplesDownMoreTimesWithinTheShutter) {
 }
 
 // The value `weight` of the way from `start` to `end`.
-double Lerp(double start, double end, double weight) {
-  return (start * (1.0 - weight)) + (end * weight);
-}
+constexpr auto kLerp = Imath::lerp<double, double>;
 
 TEST(MotionOfTest, HasTheValueAtTheFrameAmongItsSamples) {
   // A value authored on whole frames that peaks at the frame.
@@ -88,7 +87,7 @@ TEST(MotionOfTest, HasTheValueAtTheFrameAmongItsSamples) {
       .values = {0.0, 1.0, 0.0},
   };
 
-  const Motion<double> motion = MotionOf(samples, kCentered, Lerp);
+  const Motion<double> motion = MotionOf(samples, kCentered, kLerp);
 
   EXPECT_EQ(motion.samples, (std::vector<double>{0.75, 1.0, 0.75}));
 }
@@ -99,7 +98,7 @@ TEST(MotionOfTest, HasNoSamplesForAStillValue) {
       .values = {2.0, 2.0, 2.0},
   };
 
-  EXPECT_TRUE(MotionOf(samples, kCentered, Lerp).samples.empty());
+  EXPECT_TRUE(MotionOf(samples, kCentered, kLerp).samples.empty());
 }
 
 }  // namespace

@@ -12,10 +12,15 @@
 // Each attribute is one array: points are Float3 elements at a 16-byte
 // stride, one array per motion sample, and triangles three uint32 indices
 // each. Every numeric array starts at a multiple of kBufferAlignment, so
-// that Embree and OptiX read it in place.
+// that Embree and OptiX read it in place. Transforms are Imath's M44d, for
+// row vectors, their translation, in meters, the last row
+// (docs/adr/0019-imath-is-the-math-framework.md).
 
 #ifndef UMBRA_DEVICE_RENDER_DATA_H_
 #define UMBRA_DEVICE_RENDER_DATA_H_
+
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 
 #include <array>
 #include <cstddef>
@@ -42,21 +47,18 @@ enum class MaterialId : std::uint32_t {};
 enum class CameraId : std::uint32_t {};
 enum class TextureId : std::uint32_t {};
 
-// A point or a vector, at a 16-byte stride: the fourth float is padding.
+// A point or a vector, at a 16-byte stride, as Embree and OptiX read it:
+// its value, then a float of padding.
 struct alignas(16) Float3 {
-  float x = 0.0F;
-  float y = 0.0F;
-  float z = 0.0F;
+  Imath::V3f value{0.0F};
   float padding = 0.0F;
 };
 static_assert(sizeof(Float3) == 16);
+static_assert(offsetof(Float3, value) == 0);
+static_assert(offsetof(Float3, padding) == 3 * sizeof(float));
 
 // A triangle, as the indices of its three points.
 using Triangle = std::array<std::uint32_t, 3>;
-
-// A transform, row-major, for row vectors: the translation, in meters, is
-// the last row.
-using Matrix = std::array<double, 16>;
 
 // How a camera projects onto its aperture.
 enum class Projection : std::uint8_t {
@@ -102,7 +104,7 @@ struct Primvar {
 struct Instance {
   // The object-to-world transform, one per motion sample: more than one only
   // when it moves.
-  std::span<const Matrix> object_to_world;
+  std::span<const Imath::M44d> object_to_world;
   // Its own primvars, constant, one value each: they take the place of the
   // prototype's of the same name.
   std::span<const Primvar> primvars;
@@ -343,10 +345,7 @@ struct Light {
     // its texture maps as its format says, to the light's space: the
     // alignment of its pole with the stage's up axis, when the stage asks
     // for it.
-    Matrix orientation{
-        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-        0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
-    };
+    Imath::M44d orientation;
     // The portals that guide its sampling: lights the device holds, whose
     // shape is a Portal.
     std::span<const LightId> portals;
@@ -406,7 +405,7 @@ struct Camera {
   Projection projection = Projection::kPerspective;
   // The camera-to-world transform, one per motion sample. The camera looks
   // down its -Z axis, +Y up.
-  std::span<const Matrix> camera_to_world;
+  std::span<const Imath::M44d> camera_to_world;
   double focal_length = 0.0;
   // The aperture, horizontal then vertical, and its offset from the axis.
   std::array<double, 2> aperture{};

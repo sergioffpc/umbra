@@ -13,6 +13,8 @@
 #ifndef UMBRA_DEVICE_FILM_H_
 #define UMBRA_DEVICE_FILM_H_
 
+#include <Imath/ImathVec.h>
+
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -20,7 +22,6 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
@@ -134,7 +135,7 @@ UMBRA_HOST_DEVICE inline void WritePixel(
 // world space, of unit length, facing the ray.
 struct FirstHit {
   float distance = kNoHit;
-  Vector3 normal;
+  Imath::V3f normal{0.0F};
 };
 
 // What the pixels of a product are sampled with: its camera model, the
@@ -154,20 +155,19 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     const Trace& trace) UMBRA_NONBLOCKING {
   const std::uint32_t samples =
       sampling.samples_per_pixel > 0 ? sampling.samples_per_pixel : 1U;
-  Vector3 color;
-  Vector3 normal;
+  Imath::V3f color(0.0F);
+  Imath::V3f normal(0.0F);
   float depth = 0.0F;
   for (std::uint32_t index = 0; index < samples; ++index) {
     const Sampler sampler(column, row, 0, static_cast<int>(index),
                           sampling.sampler_cache);
     const CameraRay ray =
         GenerateRay(*sampling.camera, column, row, DrawCameraSamples(sampler));
-    color = color +
-            ((0.5F * ray.direction) + Vector3{.x = 0.5F, .y = 0.5F, .z = 0.5F});
+    color += (0.5F * ray.direction) + Imath::V3f(0.5F);
     const FirstHit hit = trace(ray);
     if (hit.distance != kNoHit) {
       depth += hit.distance;
-      normal = normal + hit.normal;
+      normal += hit.normal;
     } else {
       depth = kNoHit;
     }

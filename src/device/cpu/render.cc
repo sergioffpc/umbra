@@ -22,26 +22,19 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
-#include "umbra/device/geometry.h"
 #include "umbra/device/image.h"
-#include "umbra/device/render_data.h"
 #include "umbra/device/sampler.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
-
-// `vector` as Embree's rays hold it.
-device::Float3 Float3Of(device::Vector3 vector) [[clang::nonblocking]] {
-  return {.x = vector.x, .y = vector.y, .z = vector.z};
-}
 
 // The first hit of `ray` in what `device` traces.
 device::FirstHit TraceFirstHit(const CpuDevice& device,
                                const device::CameraRay& ray)
     [[clang::nonblocking]] {
   const std::optional<Hit> hit = device.Intersect({
-      .origin = Float3Of(ray.origin),
-      .direction = Float3Of(ray.direction),
+      .origin = ray.origin,
+      .direction = ray.direction,
       .time = ray.time,
       .t_min = ray.t_min,
       .t_max = ray.t_max,

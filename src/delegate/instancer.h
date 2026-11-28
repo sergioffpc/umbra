@@ -10,7 +10,7 @@
 #ifndef UMBRA_DELEGATE_INSTANCER_H_
 #define UMBRA_DELEGATE_INSTANCER_H_
 
-#include <pxr/base/gf/matrix4d.h>
+#include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/changeTracker.h>
 #include <pxr/imaging/hd/instancer.h>
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -37,9 +37,9 @@ namespace pxr = PXR_NS;
 
 // An instance of a prototype, through every level of instancing above it.
 struct FlatInstance {
-  // The instance-to-world transform, in scene units, row-major, for row
-  // vectors, one per motion sample: those of the instancers, composed.
-  TransformMotion transforms{pxr::GfMatrix4d(1.0)};
+  // The instance-to-world transform, in scene units, for row vectors, one
+  // per motion sample: those of the instancers, composed.
+  TransformMotion transforms{Imath::M44d()};
   // Its own primvars, one value each: the innermost instancer's first.
   std::vector<host::Primvar> primvars;
 };
@@ -90,7 +90,7 @@ class InstancerPrim final : public pxr::HdInstancer {
   Synced synced_ = Synced::kNotSynced;
   Visibility visibility_ = Visibility::kVisible;
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
-  TransformMotion transform_{pxr::GfMatrix4d(1.0)};
+  TransformMotion transform_{Imath::M44d()};
   // The transform of each instance, in the instancer's space, by index, one
   // per motion sample.
   std::vector<TransformMotion> instance_transforms_;
