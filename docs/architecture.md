@@ -209,29 +209,44 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
 
 ```text
 umbra render scene.usda                                     apps/umbra
-  open the stage                                            ext::usd
+  open the stage                          [load]            ext::usd
   for each frame:
-    sync the prims that changed into host copies            delegate
-      (subdivision surfaces are diced here)
-    commit the change set to every device                   delegate
+    sync the prims that changed into host [sync]            delegate
+      copies (subdivision surfaces are diced here)
+    commit the change set to every device [commit]          delegate
       each device updates its render data in its own memory device::cpu, device::gpu
     for each render product:
-      the devices take sample passes from one counter and   device::cpu, device::gpu
-        render them into their films
+      the devices take sample passes from [render]          device::cpu, device::gpu
+        one counter and render them into their films
       the display thread merges copies of the films and     delegate
         shows the whole image (tev)                         apps/umbra
-      the films are merged into the render buffers          delegate
-      the denoised color is denoised from the whole image   delegate
-      the product is written as an OpenEXR file             apps/umbra
+      the films are merged into the       [merge, no line]  delegate
+        render buffers
+      the denoised color is denoised from [denoise]         delegate
+        the whole image
+      the product is written as an        [write]           apps/umbra
+        OpenEXR file
+    the frame's summary line                                delegate
+  the render's summary line, for more than one frame        delegate
 ```
 
 The first frame builds the chain of Hydra scene indices from the stage to
 the render index; every later frame only moves that chain to its time, so
-only what varies over time syncs again. A frame's progress shows on stderr
-as phases: loading the stage, syncing the scene, then each product's render
-and denoise. Each of them is timed where it runs, from its start to its end,
-by the `ProgressPhase` of core that writes its line
-([0023](adr/0023-phases-are-timed-and-reported.md)).
+only what varies over time syncs again.
+
+Each bracketed step is a phase, timed once where it runs, from its start to
+its end, by the `ProgressPhase` of core that writes its line on stderr
+([0023](adr/0023-phases-are-timed-and-reported.md)); the merge's writes
+none. The sync's phase ends in the committer, as the commit's begins, so
+each has its own time. As a phase ends, its time and sizes go into the
+frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
+session owns: the session fills the load, the sync and the commit, the
+render pass each product's render, merge and denoise, and `apps/umbra` each
+product's write, all after the devices have returned, never from their
+render. Once the products are written, the session reads the host's peak
+RSS and logs the frame's summary from those figures, and after the last
+frame, for more than one, the render's: its whole time, the load's, and
+each other phase's mean per frame.
 
 ### A commit
 

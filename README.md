@@ -208,6 +208,23 @@ stdout but results, such as the listing of `umbra devices`. Errors, warnings
 and the progress of the render are always shown; `-q` (`--quiet`) shows
 errors only.
 
+Each phase of a render ends with its time and how much work it was, and
+each frame with a summary of its phases and the peak memory umbra held:
+
+```text
+Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
+Syncing scene: 100% (13/13 prims), 15 ms, done.
+Committing scene: 100% (2/2 devices), 4 ms, done.
+Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Writing cornell_box.exr: 100% (1/1 files), 267 ms, done.
+Frame 1: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
+```
+
+A render of more than one frame ends with one more line: its whole time,
+from loading the stage to writing the last file, the time of loading the
+stage, and each other phase's mean per frame.
+
 `UMBRA_LOG` adds the details of umbra's work, for diagnosing a problem. It
 is a comma-separated list of entries, each a level for every component or
 `<component>=<level>` for one, and optionally `:<destination>`:

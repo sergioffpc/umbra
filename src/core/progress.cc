@@ -12,7 +12,12 @@
 //    it in place, otherwise it writes a line when the work reaches a further
 //    tenth of the total, below 100%.
 // 3. Finish or Fail stops the timer thread, which wakes at once through its
-//    stop token, and writes the phase's last line.
+//    stop token, and writes the phase's last line. Finish reads the clock
+//    first, so that the time it gives excludes the writing of the line.
+//
+// A phase whose line is ProgressLine::kNone is shown nowhere, as when
+// progress is hidden: it starts no timer thread, and costs its two reads of
+// the clock.
 
 #include "umbra/core/progress.h"
 
@@ -24,6 +29,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <mutex>
 #include <stop_token>
 #include <string>
@@ -80,11 +86,14 @@ ProgressPhase::ProgressPhase(std::string_view name, std::string_view unit,
     : ProgressPhase(name, unit, kUnknownTotal, rate) {}
 
 ProgressPhase::ProgressPhase(std::string_view name, std::string_view unit,
-                             std::uint64_t total, ProgressRate rate)
+                             std::uint64_t total, ProgressRate rate,
+                             ProgressLine line)
     : name_(name),
       unit_(unit),
       rate_(rate),
-      output_(ConfiguredOutput().load(std::memory_order_relaxed)),
+      output_(line == ProgressLine::kNone
+                  ? Output::kHidden
+                  : ConfiguredOutput().load(std::memory_order_relaxed)),
       start_(std::chrono::steady_clock::now()),
       total_(total) {
   if (output_ == Output::kHidden) {
@@ -174,18 +183,33 @@ void ProgressPhase::End(std::string_view line) {
   }
 }
 
-void ProgressPhase::Finish() {
-  if (state_ == State::kEnded) {
-    return;
-  }
-  const std::uint64_t done = done_.load(std::memory_order_relaxed);
+std::uint64_t ProgressPhase::Work() const {
   const std::uint64_t total = total_.load(std::memory_order_relaxed);
+  return total == kUnknownTotal ? done_.load(std::memory_order_relaxed) : total;
+}
+
+std::chrono::duration<double> ProgressPhase::Finish(
+    std::initializer_list<PhaseSize> sizes) {
+  if (state_ == State::kEnded) {
+    return elapsed_;
+  }
+  elapsed_ = std::chrono::steady_clock::now() - start_;
+  if (output_ == Output::kHidden) {
+    state_ = State::kEnded;
+    return elapsed_;
+  }
   // A finished phase did all its work: shown as total/total, or as the
   // count when it never knew a total.
-  const std::uint64_t all = total == kUnknownTotal ? done : total;
-  const std::chrono::duration<double> elapsed =
-      std::chrono::steady_clock::now() - start_;
-  End(std::format("{}, {}, done.", Status(all, all), FormatDuration(elapsed)));
+  const std::uint64_t all = Work();
+  std::string line =
+      std::format("{}, {}", Status(all, all), FormatDuration(elapsed_));
+  for (const PhaseSize& size : sizes) {
+    line += size.unit == SizeUnit::kBytes
+                ? std::format(", {}", FormatBytes(size.value))
+                : std::format(", {} {}", FormatCount(size.value), size.noun);
+  }
+  End(line + ", done.");
+  return elapsed_;
 }
 
 void ProgressPhase::Fail() {

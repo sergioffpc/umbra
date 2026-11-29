@@ -2,21 +2,28 @@
 // Copyright The Umbra Authors
 //
 // The progress of umbra's work on stderr, one line per phase
-// (docs/adr/0002-cli-diagnostics-on-stderr.md):
+// (docs/adr/0002-cli-diagnostics-on-stderr.md), and the one measurement of
+// each phase's time (docs/adr/0023-phases-are-timed-and-reported.md):
 //
-//   Loading stage: 100% (3/3 layers), 0.4 s, done.
-//   Syncing scene:  42% (2.10M/5.00M prims) | 1.2 Mprims/s, ETA 2.4 s
+//   Loading stage: 100% (3/3 layers), 412 ms, 1,204 prims, done.
+//   Syncing scene:  42% (2,100,000/5,000,000 prims) | 1.2 Mprims/s, ETA 2.40 s
 //
 // A phase is a ProgressPhase: it shows its name, the work done and, once it
 // knows it, the total, in its unit. Work is added from any thread through an
 // atomic counter, which neither allocates nor locks; a timer thread of the
 // phase formats and writes the line. On a terminal the line is redrawn in
 // place, at most every 100 ms; otherwise a line is written at every 10%. A
-// phase ends with its "done." or "failed." line.
+// phase ends with its "done." or "failed." line; the "done." line adds the
+// phase's time and the few sizes that say how much work it was, and the
+// time is handed back to the caller, which keeps it in the frame
+// statistics (include/umbra/delegate/frame_statistics.h). The line, the
+// summaries and the report thus show one time per phase, measured by two
+// reads of the clock. A phase that writes no line (the merge of the films)
+// is timed the same way.
 //
 //   core::ProgressPhase phase("Syncing scene", "prims", prims.size());
 //   tbb::parallel_for(..., [&](...) { ...; phase.Add(1); });
-//   phase.Finish();
+//   const auto time = phase.Finish({{.value = meshes, .noun = "meshes"}});
 
 #ifndef UMBRA_CORE_PROGRESS_H_
 #define UMBRA_CORE_PROGRESS_H_
@@ -24,6 +31,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <stop_token>
 #include <string>
@@ -54,6 +62,34 @@ enum class ProgressRate : std::uint8_t {
   kShown,
 };
 
+// Whether a phase writes a line at all.
+enum class ProgressLine : std::uint8_t {
+  // It writes its line, unless progress is hidden.
+  kWritten,
+  // It writes none, whatever the progress, and is only timed: a phase too
+  // short for a user to notice.
+  kNone,
+};
+
+// How a size on a phase's "done." line is written.
+enum class SizeUnit : std::uint8_t {
+  // A count, followed by its noun: "1,204 prims" (FormatCount).
+  kCount,
+  // Bytes, in binary units: "31.6 MiB" (FormatBytes).
+  kBytes,
+};
+
+// One of the sizes a phase's "done." line shows after its time: how much
+// work the phase was.
+struct PhaseSize {
+  // The count, or the bytes.
+  std::uint64_t value = 0;
+  // What a count counts, as written after it ("prims"); unused for bytes.
+  std::string_view noun;
+  // How the value is written.
+  SizeUnit unit = SizeUnit::kCount;
+};
+
 // Configures the process's progress: hidden, or shown in place when stderr
 // is a terminal and at every 10% otherwise. Call it once, at startup, before
 // a phase begins. Progress is hidden until it is called.
@@ -76,7 +112,8 @@ class ProgressPhase {
   // A phase of `total` units of work, `name` and `unit` as they show in its
   // line ("Syncing scene", "prims").
   ProgressPhase(std::string_view name, std::string_view unit,
-                std::uint64_t total, ProgressRate rate = ProgressRate::kHidden);
+                std::uint64_t total, ProgressRate rate = ProgressRate::kHidden,
+                ProgressLine line = ProgressLine::kWritten);
   ProgressPhase(const ProgressPhase&) = delete;
   ProgressPhase& operator=(const ProgressPhase&) = delete;
   ProgressPhase(ProgressPhase&&) = delete;
@@ -96,10 +133,18 @@ class ProgressPhase {
     done_.fetch_add(count, std::memory_order_relaxed);
   }
 
+  // The work a finished phase shows done: its total once it knows one,
+  // else what Add counted.
+  [[nodiscard]] std::uint64_t Work() const;
+
   // Ends the phase with its "done." line: all its work is done, so the line
-  // shows the total, whatever Add counted, and the time the phase took. Does
-  // nothing once the phase has ended.
-  void Finish();
+  // shows the total, whatever Add counted, the time the phase took, then
+  // `sizes`, at most two or three, so that the line still reads at a
+  // glance. Gives that time, from the construction to this call, for the
+  // caller to keep; once the phase has ended, writes nothing and gives the
+  // time it ended with, zero for a failed phase.
+  std::chrono::duration<double> Finish(
+      std::initializer_list<PhaseSize> sizes = {});
 
   // Ends the phase with its "failed." line, at the work done so far. Does
   // nothing once the phase has ended.
@@ -155,6 +200,8 @@ class ProgressPhase {
   State state_ = State::kRunning;
   // When the phase began, for its rate, time left and duration.
   std::chrono::steady_clock::time_point start_;
+  // The time Finish measured; zero until then, and for a failed phase.
+  std::chrono::duration<double> elapsed_{};
   // The work done, added from any thread; relaxed, since it orders nothing.
   std::atomic<std::uint64_t> done_{0};
   // The total work, or kUnknownTotal; relaxed, as done_.

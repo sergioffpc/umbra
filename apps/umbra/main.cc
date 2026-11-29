@@ -46,7 +46,9 @@
 //    devices or resolve, show and create the chosen ones.
 // 7. Open a render session on the scene with those devices and the tev
 //    display, if any, work out its frames, and render and write each
-//    frame's products in turn, stopping at the first failure.
+//    frame's products in turn, stopping at the first failure. Each frame
+//    ends with its summary line, and a render of several frames with the
+//    render's (docs/adr/0023-phases-are-timed-and-reported.md).
 
 #include <algorithm>
 #include <array>
@@ -59,6 +61,7 @@
 #include <memory>
 #include <optional>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -77,6 +80,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/version.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/ocio/ocio.h"
@@ -411,18 +415,27 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
   return request;
 }
 
-// Renders `frame` in `session` and writes its products.
+// Renders `frame` in `session`, writes its products, each as a phase of the
+// render, "Writing <file>", which keeps its time in the frame's statistics,
+// and ends the frame.
 std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
                                           std::optional<double> frame) {
   if (auto rendered = session.RenderFrame(frame); !rendered.has_value()) {
     return rendered;
   }
-  for (const umbra::delegate::RenderedProduct& product : session.Rendered()) {
+  for (const auto& [product, statistics] :
+       std::views::zip(session.Rendered(), session.statistics().products)) {
+    // The phase ends, failed, before the error is reported.
+    umbra::core::ProgressPhase phase(
+        std::format("Writing {}", product.product->file), "files", 1);
     if (auto written = umbra::WriteProduct(product, frame);
         !written.has_value()) {
       return written;
     }
+    phase.Add(1);
+    statistics.write = {.time = phase.Finish(), .files = 1};
   }
+  session.EndFrame();
   return {};
 }
 
@@ -452,6 +465,7 @@ int RenderFrames(const RenderRequest& request,
       return Failure(rendered.error());
     }
   }
+  (*session)->EndRender();
   return kExitSuccess;
 }
 

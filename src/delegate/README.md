@@ -21,11 +21,16 @@ Public headers (`include/umbra/delegate/`):
   its noise clearing as the sample passes go.
 - `render_settings.h`: the render settings, render products and render vars
   the render uses, as the delegate reads them from the stage.
+- `frame_statistics.h`: the figures of a render: each phase's time and
+  sizes, per frame and per render product, and the host's peak RSS, which
+  the session keeps as each phase ends.
 
 Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `frame_summary.h`: the info lines that sum up a frame and a render of
+  several frames, and the host's peak RSS.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then

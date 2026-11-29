@@ -8,15 +8,15 @@
 //    the lights over it.
 // 2. Prepare keeps the render index.
 // 3. Execute, after the commit, returns at once if the commit failed (the
-//    session reports its error); otherwise it calls the on-committed
-//    callback, which ends the sync's progress phase, and renders.
+//    session reports its error); otherwise it renders.
 // 4. Render creates a render pass for each product index not seen before;
 //    then, for each product in turn, Bind compares the product's buffer
 //    layout with the one its buffers were made for, and makes new buffers,
 //    set to 0, and a new pass state binding them only when it differs;
 //    the denoiser is created on the first product that needs it; and the
-//    product's pass renders into the bound buffers. The first product that
-//    fails stops the frame.
+//    product's pass renders into the bound buffers, keeping its figures in
+//    the product's statistics. The first product that fails stops the
+//    frame.
 
 #include "render_task.h"
 
@@ -39,7 +39,6 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -53,6 +52,7 @@
 #include "render_pass.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 
@@ -132,16 +132,14 @@ pxr::HdRenderPassAovBindingVector BindingsOf(const BufferLayout& layout,
 
 RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
                        DenoiseDevice denoise_device,
+                       FrameStatistics& statistics,
                        Display* UMBRA_NULLABLE display)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
       settings_(std::move(settings)),
       denoise_device_(std::move(denoise_device)),
+      statistics_(&statistics),
       display_(display) {}
-
-void RenderTask::SetOnCommitted(std::function<void()> on_committed) {
-  on_committed_ = std::move(on_committed);
-}
 
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
@@ -166,9 +164,6 @@ void RenderTask::Execute(pxr::HdTaskContext* /*context*/) {
   if (committed == nullptr) {
     result_ = std::nullopt;
     return;
-  }
-  if (on_committed_) {
-    on_committed_();
   }
   result_ = Render(*committed);
 }
@@ -207,6 +202,11 @@ std::expected<void, core::Error> RenderTask::Render(
   buffers_.resize(products.size());
   layouts_.resize(products.size());
   states_.resize(products.size());
+  statistics_->products.assign(products.size(), ProductStatistics());
+  for (const auto& [product, statistics] :
+       std::views::zip(products, statistics_->products)) {
+    statistics.file = product.file;
+  }
   // The passes of earlier frames are kept; only a product index not seen
   // before gets a new one. Its collection is Hydra's formality: the devices
   // render what the commit gave them.
@@ -256,7 +256,8 @@ std::expected<void, core::Error> RenderTask::RenderOne(
     return std::unexpected(denoiser.error());
   }
   RenderPass& pass = *passes_.at(index);
-  pass.SetProduct(product, committed.frame, *denoiser, display_);
+  pass.SetProduct(product, committed.frame, statistics_->products.at(index),
+                  *denoiser, display_);
   pass.Execute(states_.at(index), render_tags_);
   return pass.TakeResult();
 }

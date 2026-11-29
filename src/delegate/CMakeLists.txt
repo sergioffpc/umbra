@@ -41,6 +41,7 @@ umbra_add_module(
   denoiser.cc
   device_threads.cc
   dicing.cc
+  frame_summary.cc
   host_copy.cc
   hydra.cc
   ies_profile.cc

@@ -20,8 +20,11 @@
 // 4. Every device renders on its own host thread until the counter is
 //    exhausted; the pass waits for all of them. A counter with passes
 //    never taken means no device could render, which fails the pass.
-//    Then it merges the host films into the render buffers, in the
-//    devices' order, and shows them once more.
+//    Its phase ends there, and the merge, a phase with no line, merges the
+//    host films into the render buffers, in the devices' order, and shows
+//    them once more. Each phase keeps its time, as its ProgressPhase
+//    measured it, in the product's statistics, once the devices have
+//    returned.
 // 5. If the product has a denoisedColor var, the color is denoised from
 //    the albedo and the normal into the first such buffer, which is copied
 //    into the others; the display is updated once more, whole.
@@ -65,6 +68,7 @@
 #include "umbra/core/floating_point.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
@@ -197,8 +201,7 @@ struct DeviceRender {
 
 // Renders `render`'s product on every device at once, each on a host
 // thread of its own, while `feed`'s display, if any, shows it from a thread
-// of its own; once every device is done, merges their films into the render
-// buffers, in their order, and shows them. Fails as OnEachDevice does, or
+// of its own, until every device is done. Fails as OnEachDevice does, or
 // with kUnavailable when no device took the product's passes.
 std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
                                            const DisplayFeed& feed) {
@@ -225,11 +228,47 @@ std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
                           feed.product->file, Names(render.devices),
                           render.devices.size() == 1 ? "takes" : "take")));
   }
+  return {};
+}
+
+// The pixels of `product`'s data window.
+std::uint64_t PixelsOf(const RenderProduct& product) {
+  return static_cast<std::uint64_t>(product.window.width()) *
+         static_cast<std::uint64_t>(product.window.height());
+}
+
+// Merges `feed`'s films into the render buffers, in the devices' order, and
+// shows them on its display, if any, as a phase with no line; gives its
+// time.
+MergeStatistics Merge(const DisplayFeed& feed) {
   const FilmMerge& merge = feed.merge;
+  core::ProgressPhase phase(std::format("Merging {}", feed.product->file),
+                            "films", merge.films.size(),
+                            core::ProgressRate::kHidden,
+                            core::ProgressLine::kNone);
   device::MergeFilms(merge.films, *merge.layout, merge.vars);
   if (feed.display != nullptr) {
     feed.display->Update(feed.product->window);
   }
+  return {.time = phase.Finish()};
+}
+
+// Renders `render`'s product as RenderOnDevices does, in `phase`, which it
+// ends, then merges its films; keeps both phases' figures in `statistics`.
+std::expected<void, Error> RenderAndMerge(const DeviceRender& render,
+                                          const DisplayFeed& feed,
+                                          core::ProgressPhase& phase,
+                                          ProductStatistics& statistics) {
+  if (auto rendered = RenderOnDevices(render, feed); !rendered.has_value()) {
+    return rendered;
+  }
+  const std::uint64_t pixels = PixelsOf(*feed.product);
+  statistics.render = {
+      .time = phase.Finish({{.value = pixels, .noun = "pixels"}}),
+      .samples_per_pixel = render.passes->count(),
+      .pixels = pixels,
+  };
+  statistics.merge = Merge(feed);
   return {};
 }
 
@@ -387,10 +426,12 @@ RenderPass::RenderPass(pxr::HdRenderIndex* index,
 
 void RenderPass::SetProduct(const RenderProduct& product,
                             const device::FrameParameters& frame,
+                            ProductStatistics& statistics,
                             Denoiser* UMBRA_NULLABLE denoiser,
                             Display* UMBRA_NULLABLE display) {
   product_ = &product;
   frame_ = &frame;
+  statistics_ = &statistics;
   denoiser_ = denoiser;
   display_ = display;
 }
@@ -424,7 +465,7 @@ void RenderPass::_Execute(const pxr::HdRenderPassStateSharedPtr& state,
 
 std::expected<void, Error> RenderPass::Render(
     std::span<const device::FilmVar> vars, std::span<const RenderedVar> shown) {
-  if (product_ == nullptr || frame_ == nullptr) {
+  if (product_ == nullptr || frame_ == nullptr || statistics_ == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kInternal, "the render pass has no product"));
   }
@@ -456,35 +497,30 @@ std::expected<void, Error> RenderPass::Render(
       .vars = shown,
       .merge = {.films = films, .layout = &layout, .vars = vars},
   };
-  if (auto rendered = RenderOnDevices(render, feed); !rendered.has_value()) {
-    return rendered;
-  }
-  phase.Finish();
-  return {};
+  return RenderAndMerge(render, feed, phase, *statistics_);
 }
 
 std::expected<void, Error> RenderPass::Denoise(const DenoiseBuffers& buffers) {
   if (buffers.outputs.empty()) {
     return {};
   }
-  if (product_ == nullptr || denoiser_ == nullptr || buffers.color == nullptr ||
-      buffers.albedo == nullptr || buffers.normal == nullptr) {
+  if (product_ == nullptr || statistics_ == nullptr || denoiser_ == nullptr ||
+      buffers.color == nullptr || buffers.albedo == nullptr ||
+      buffers.normal == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kInternal,
               "the render pass has no denoiser or no buffer to denoise"));
   }
   const RenderProduct& product = *product_;
-  const std::int32_t width = product.window.width();
-  const std::int32_t height = product.window.height();
+  const std::uint64_t pixels = PixelsOf(product);
   // The phase ends, failed, before the error is reported.
-  core::ProgressPhase phase(
-      std::format("Denoising {}", product.file), "pixels",
-      static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height));
+  core::ProgressPhase phase(std::format("Denoising {}", product.file), "pixels",
+                            pixels);
   RenderBuffer& output = *buffers.outputs.front();
   if (auto denoised = denoiser_->Denoise(
           {
-              .width = width,
-              .height = height,
+              .width = product.window.width(),
+              .height = product.window.height(),
               .color = buffers.color->pixels(),
               .albedo = buffers.albedo->pixels(),
               .normal = buffers.normal->pixels(),
@@ -500,7 +536,8 @@ std::expected<void, Error> RenderPass::Denoise(const DenoiseBuffers& buffers) {
   for (RenderBuffer* const other : buffers.outputs | std::views::drop(1)) {
     std::ranges::copy(output.pixels(), other->pixels().begin());
   }
-  phase.Finish();
+  statistics_->denoise =
+      DenoiseStatistics{.time = phase.Finish(), .pixels = pixels};
   return {};
 }
 
