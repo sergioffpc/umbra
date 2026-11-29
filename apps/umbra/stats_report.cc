@@ -58,6 +58,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/delegate/frame_statistics.h"
@@ -100,22 +101,33 @@ Value FrameOf(std::optional<double> frame) {
   return *frame;
 }
 
+// The array of `value_of` of each of `items`, in their order.
+template <typename Item, typename ValueOf>
+Value ArrayOf(const std::vector<Item>& items, const ValueOf& value_of) {
+  Array array;
+  array.reserve(items.size());
+  for (const Item& item : items) {
+    array.push_back(value_of(item));
+  }
+  return array;
+}
+
+// A device of the run: its name, and its model, null when unknown.
+Value ReportDeviceOf(const ReportDevice& device) {
+  return Object{
+      {.name = "name", .value = device.name},
+      {.name = "model", .value = TextOrNull(device.model)},
+  };
+}
+
 // The run's identity, with the render settings prim of `settings_path`.
 Value RunOf(const RunIdentity& run, const std::string& settings_path) {
-  Array devices;
-  devices.reserve(run.devices.size());
-  for (const ReportDevice& device : run.devices) {
-    devices.emplace_back(Object{
-        {.name = "name", .value = device.name},
-        {.name = "model", .value = TextOrNull(device.model)},
-    });
-  }
   return Object{
       {.name = "umbra", .value = run.umbra},
       {.name = "commit", .value = TextOrNull(run.commit)},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = settings_path},
-      {.name = "devices", .value = std::move(devices)},
+      {.name = "devices", .value = ArrayOf(run.devices, ReportDeviceOf)},
   };
 }
 
@@ -214,14 +226,9 @@ Value DeviceCommitOf(const delegate::DeviceCommitStatistics& device) {
 
 // The commit: its time, and each device's, in the devices' order.
 Value CommitOf(const delegate::CommitStatistics& commit) {
-  Array devices;
-  devices.reserve(commit.by_device.size());
-  for (const delegate::DeviceCommitStatistics& device : commit.by_device) {
-    devices.emplace_back(DeviceCommitOf(device));
-  }
   return Object{
       {.name = "seconds", .value = Seconds(commit.time)},
-      {.name = "devices", .value = std::move(devices)},
+      {.name = "devices", .value = ArrayOf(commit.by_device, DeviceCommitOf)},
   };
 }
 
@@ -238,15 +245,10 @@ Value DeviceRenderOf(const delegate::DeviceRenderStatistics& device) {
 // A product's render: its time, its samples per pixel, and each device's
 // part, in the devices' order.
 Value RenderOf(const delegate::RenderStatistics& render) {
-  Array devices;
-  devices.reserve(render.devices.size());
-  for (const delegate::DeviceRenderStatistics& device : render.devices) {
-    devices.emplace_back(DeviceRenderOf(device));
-  }
   return Object{
       {.name = "seconds", .value = Seconds(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
-      {.name = "devices", .value = std::move(devices)},
+      {.name = "devices", .value = ArrayOf(render.devices, DeviceRenderOf)},
   };
 }
 
@@ -300,11 +302,6 @@ Value ProductOf(const delegate::ProductStatistics& product) {
 Value LineOf(const RunIdentity& run, const std::string& settings_path,
              const delegate::LoadStatistics& load,
              const delegate::FrameStatistics& frame) {
-  Array products;
-  products.reserve(frame.products.size());
-  for (const delegate::ProductStatistics& product : frame.products) {
-    products.push_back(ProductOf(product));
-  }
   return Object{
       {.name = "schema", .value = kSchema},
       {.name = "run", .value = RunOf(run, settings_path)},
@@ -314,7 +311,7 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
       {.name = "peak_rss_bytes", .value = frame.peak_rss_bytes},
       {.name = "sync", .value = SyncOf(frame.sync)},
       {.name = "commit", .value = CommitOf(frame.commit)},
-      {.name = "products", .value = std::move(products)},
+      {.name = "products", .value = ArrayOf(frame.products, ProductOf)},
   };
 }
 
