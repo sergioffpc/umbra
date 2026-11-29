@@ -33,6 +33,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -69,6 +70,54 @@ std::expected<std::uint16_t, Error> ParsePort(std::string_view text) {
                           text)));
   }
   return static_cast<std::uint16_t>(port);
+}
+
+// The host and port of the text after "tev:", unparsed.
+struct HostPort {
+  // Empty for the default host; an IPv6 host without its brackets.
+  std::string_view host;
+  // The text after the colon that ends the host, if there is one.
+  std::optional<std::string_view> port;
+};
+
+// The kInvalidArgument error of a malformed host in --display's `text`, for
+// the reason `why`.
+Error InvalidHost(std::string_view text, std::string_view why) {
+  return {ErrorCode::kInvalidArgument,
+          std::format("invalid host in --display 'tev:{}': {}", text, why)};
+}
+
+// The host and port of `text`, "[<host>][:<port>]". An IPv6 address has
+// colons of its own, so it goes in brackets, "[::1]:14158", as in a URL
+// (RFC 3986, section 3.2.2); without them the colon that ends the host
+// would be ambiguous, so more than one colon outside brackets is refused.
+// The brackets are dropped, since getaddrinfo takes the bare address.
+std::expected<HostPort, Error> SplitHostPort(std::string_view text) {
+  HostPort parts;
+  std::string_view after = text;
+  if (text.starts_with('[')) {
+    const std::size_t close = text.find(']');
+    if (close == std::string_view::npos || close == 1) {
+      return std::unexpected(
+          InvalidHost(text, "a bracketed host is '[<address>]'"));
+    }
+    parts.host = text.substr(1, close - 1);
+    after = text.substr(close + 1);
+    if (!after.empty() && !after.starts_with(':')) {
+      return std::unexpected(
+          InvalidHost(text, "only ':<port>' may follow ']'"));
+    }
+  } else if (std::ranges::count(text, ':') > 1) {
+    return std::unexpected(
+        InvalidHost(text, "an IPv6 host goes in brackets, as '[::1]'"));
+  } else {
+    parts.host = text.substr(0, text.find(':'));
+    after = text.substr(parts.host.size());
+  }
+  if (!after.empty()) {
+    parts.port = after.substr(1);
+  }
+  return parts;
 }
 
 // Waits until `descriptor` can be written to, for at most kTevTimeoutMs: 0,
@@ -173,6 +222,15 @@ std::expected<int, Error> Connect(const TevAddress& address) {
   return connected;
 }
 
+// `address` as --display names it, "<host>:<port>", with an IPv6 host back
+// in the brackets SplitHostPort took off, so that the port stands apart.
+std::string Endpoint(const TevAddress& address) {
+  if (address.host.contains(':')) {
+    return std::format("[{}]:{}", address.host, address.port);
+  }
+  return std::format("{}:{}", address.host, address.port);
+}
+
 // How many channels of `var` have a name and are shown: its first ones.
 std::size_t ShownChannels(const delegate::RenderedVar& var) {
   return ChannelNames(var.var->source, var.var->channels).size();
@@ -194,16 +252,15 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
   if (text.size() <= kTev.size()) {
     return address;
   }
-  const std::string_view rest = text.substr(kTev.size() + 1);
-  // The last colon splits the host from the port: "tev:host" has no port,
-  // and "tev::9000" keeps the default host.
-  const std::size_t colon = rest.rfind(':');
-  const std::string_view host = rest.substr(0, colon);
-  if (!host.empty()) {
-    address.host = host;
+  const auto parts = SplitHostPort(text.substr(kTev.size() + 1));
+  if (!parts.has_value()) {
+    return std::unexpected(parts.error());
   }
-  if (colon != std::string_view::npos) {
-    const auto port = ParsePort(rest.substr(colon + 1));
+  if (!parts->host.empty()) {
+    address.host = parts->host;
+  }
+  if (parts->port.has_value()) {
+    const auto port = ParsePort(*parts->port);
     if (!port.has_value()) {
       return std::unexpected(port.error());
     }
@@ -254,9 +311,9 @@ void TevDisplay::ConnectOnce() {
   const auto connected = Connect(address_);
   if (!connected.has_value()) {
     connection_ = Connection::kClosed;
-    UMBRA_LOG_WARNING(
-        kCore, "cannot reach tev at {}:{} ({}); rendering without it",
-        address_.host, address_.port, connected.error().message());
+    UMBRA_LOG_WARNING(kCore,
+                      "cannot reach tev at {} ({}); rendering without it",
+                      Endpoint(address_), connected.error().message());
     return;
   }
   socket_ = *connected;
@@ -268,8 +325,8 @@ void TevDisplay::Send() {
   while (!left.empty()) {
     const std::expected<std::size_t, int> sent = SendSome(socket_, left);
     if (!sent.has_value()) {
-      UMBRA_LOG_WARNING(kCore, "lost tev at {}:{} ({}); rendering without it",
-                        address_.host, address_.port,
+      UMBRA_LOG_WARNING(kCore, "lost tev at {} ({}); rendering without it",
+                        Endpoint(address_),
                         std::generic_category().message(sent.error()));
       Close();
       return;
