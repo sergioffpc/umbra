@@ -79,7 +79,7 @@ shows the direction of the camera rays (see the README's Status).
 | --- | --- |
 | User | The command and its options in; on stderr, the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)); the exit status. |
 | USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
-| OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in config when `$OCIO` is not set. |
+| OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
 | OpenEXR files | Each render product of each frame, one layer per render var. |
 | tev | Each product's tiles as they finish, over tev's TCP protocol. |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
@@ -350,9 +350,10 @@ logic stays outside the bridges
 
 ACEScg is the reference color space. OpenColorIO, through its bridge,
 converts every color the delegate syncs from the color space it was authored
-in, with the config `$OCIO` names or OpenColorIO's built-in one
-([0007](adr/0007-spectral-rendering-from-acescg.md)). Color spaces and the
-transforms between them are explained in `include/umbra/ext/ocio/ocio.h`.
+in, with the config `$OCIO` names or OpenColorIO's built-in CG config
+([0007](adr/0007-spectral-rendering-from-acescg.md)). Color spaces, the
+config and the transforms between them are explained in
+`include/umbra/ext/ocio/ocio.h`.
 
 ### Materials
 

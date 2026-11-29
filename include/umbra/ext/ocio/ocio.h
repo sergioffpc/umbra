@@ -3,7 +3,10 @@
 //
 // The bridge to OpenColorIO, umbra's color management: its diagnostics go to
 // umbra's log as the ocio component, and the process's current config is the
-// one $OCIO names or, without it, OpenColorIO's built-in default config.
+// one $OCIO names or, without it, OpenColorIO's built-in ACES
+// computer-graphics (CG) config, ocio://cg-config-latest: the newest one
+// the OpenColorIO release ships, with ACEScg and the scene-linear and
+// texture color spaces scenes are authored in.
 // ACEScg is the reference color space
 // (docs/adr/0007-spectral-rendering-from-acescg.md). This file owns color
 // spaces, the reference color space and the transforms between them.
