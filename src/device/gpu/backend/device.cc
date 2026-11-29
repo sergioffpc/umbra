@@ -295,7 +295,7 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
   const ext::cuda::BufferCounts before = ext::cuda::CountsOf(ordinal_);
   last_commit_ = {};
   tally_ = {};
-  Result<void> committed = Apply(changes);
+  Result<void> committed = UploadAndBuild(changes);
   const ext::cuda::BufferCounts after = ext::cuda::CountsOf(ordinal_);
   last_commit_.held_bytes = after.held_bytes;
   last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
@@ -309,7 +309,7 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
   return committed;
 }
 
-Result<void> ModuleDevice::Apply(const device::ChangeSet& changes) {
+Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
   if (auto current = MakeCurrent(); !current.has_value()) {
     return current;
   }
@@ -328,7 +328,12 @@ Result<void> ModuleDevice::Apply(const device::ChangeSet& changes) {
         return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
                           kCamera, upload_camera);
       })
-      .and_then([&] { return BuildIas(); })
+      .and_then([&] {
+        const auto start = std::chrono::steady_clock::now();
+        Result<void> built = BuildIas();
+        last_commit_.top_level_time = std::chrono::steady_clock::now() - start;
+        return built;
+      })
       .and_then([&] { return UploadLightShapes(changes.ids.lights); })
       .and_then([&] {
         return ext::cuda::Synchronize(stream_.get(), "the commit failed");
@@ -407,13 +412,6 @@ Result<void> ModuleDevice::ApplyPrototypes(
 }
 
 Result<void> ModuleDevice::BuildIas() {
-  const auto start = std::chrono::steady_clock::now();
-  Result<void> built = BuildIasUntimed();
-  last_commit_.top_level_time = std::chrono::steady_clock::now() - start;
-  return built;
-}
-
-Result<void> ModuleDevice::BuildIasUntimed() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
   last_commit_.top_level_instances = total;

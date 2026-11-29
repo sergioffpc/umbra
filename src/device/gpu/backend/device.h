@@ -108,15 +108,14 @@ class ModuleDevice {
       const device::PrototypeChanges& changes, std::uint32_t count);
   // Rebuilds the IAS from the instance records of every prototype, then of
   // every light with a shape; empties it when there are none. Counts its
-  // instances and its time into the last commit's figures, and not into
-  // the tally of GAS builds.
+  // instances into the last commit's figures, and not into the tally of
+  // GAS builds; its caller times it.
   [[nodiscard]] backend::Result<void> BuildIas();
-  // Rebuilds the IAS as BuildIas does, and counts its instances, but not
-  // its time.
-  [[nodiscard]] backend::Result<void> BuildIasUntimed();
-  // Applies `changes`, as Commit does, but for the figures Commit counts
-  // around it.
-  [[nodiscard]] backend::Result<void> Apply(const device::ChangeSet& changes);
+  // Uploads what `changes` gives into the GPU's memory and builds its
+  // acceleration structures from it, timing the IAS's build: the work of
+  // Commit, which counts the rest of the figures around it.
+  [[nodiscard]] backend::Result<void> UploadAndBuild(
+      const device::ChangeSet& changes);
   // Uploads the shape of each light, by light id, for `lights` ids, which
   // the intersection program reads by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);

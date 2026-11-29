@@ -429,9 +429,9 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
 }
 
 // The report of --stats, open, and the run it reports.
-struct Report {
+struct RunReport {
   // The file the lines go to.
-  umbra::StatsReport file;
+  umbra::StatsReport report;
   // What every line says of the run.
   umbra::RunIdentity run;
 };
@@ -442,7 +442,7 @@ struct Report {
 // debug, ends the frame and writes its line to `report`, if any.
 std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
                                           std::optional<double> frame,
-                                          Report* UMBRA_NULLABLE report) {
+                                          RunReport* UMBRA_NULLABLE report) {
   if (auto rendered = session.RenderFrame(frame); !rendered.has_value()) {
     return rendered;
   }
@@ -477,14 +477,14 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
   if (report == nullptr) {
     return {};
   }
-  return report->file.Write(report->run, session);
+  return report->report.Write(report->run, session);
 }
 
 // Renders each frame `request` renders of its scene on `devices`, writes
 // its products, and writes each frame's line to `report`, if any.
 int RenderFrames(const RenderRequest& request,
                  const umbra::devices::CreatedDevices& devices,
-                 Report* UMBRA_NULLABLE report) {
+                 RunReport* UMBRA_NULLABLE report) {
   // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
   if (request.display.has_value()) {
@@ -513,9 +513,9 @@ int RenderFrames(const RenderRequest& request,
 
 // What the report says of a render of `request` on `chosen`, among
 // `hardware`: umbra's version and commit, the scene and the devices.
-umbra::RunIdentity RunOf(const RenderRequest& request,
-                         const umbra::devices::Hardware& hardware,
-                         std::span<const umbra::devices::RenderDevice> chosen) {
+umbra::RunIdentity IdentityOf(
+    const RenderRequest& request, const umbra::devices::Hardware& hardware,
+    std::span<const umbra::devices::RenderDevice> chosen) {
   umbra::RunIdentity run{
       .umbra = std::string(umbra::core::Version()),
       .commit = ShortCommit(umbra::core::GetBuildInfo().commit),
@@ -545,13 +545,13 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   }
   // The report is opened, and truncated, before anything slow, so that a
   // file that cannot be written stops the render before the stage loads.
-  std::optional<Report> report;
+  std::optional<RunReport> report;
   if (request.stats.has_value()) {
     auto file = umbra::StatsReport::Open(*request.stats);
     if (!file.has_value()) {
       return Failure(file.error());
     }
-    report.emplace(std::move(*file), RunOf(request, *hardware, *chosen));
+    report.emplace(std::move(*file), IdentityOf(request, *hardware, *chosen));
   }
   if (global.Count("quiet") == 0) {
     PrintRenderBlock(*hardware, *chosen);
