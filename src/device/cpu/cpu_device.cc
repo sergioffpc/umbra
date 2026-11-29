@@ -106,7 +106,7 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
 
 std::expected<void, Error> CpuDevice::Render(
     const device::FrameParameters& frame, device::PassCounter& passes,
-    device::HostFilm& film) {
+    device::HostFilm& film, device::BatchLog& batches) {
   State& state = *state_;
   const std::optional<device::CameraModel> camera = device::FrameCameraModel(
       state.held.cameras, frame,
@@ -134,7 +134,7 @@ std::expected<void, Error> CpuDevice::Render(
         .sampler_cache = state.film.sampler_cache.data(),
     };
     status = internal::RenderBatches(
-        inputs, frame, passes, film,
+        inputs, frame, {.counter = &passes, .log = &batches}, film,
         {.layout = &*layout, .film = state.film.planes});
   });
   return status;

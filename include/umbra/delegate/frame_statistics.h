@@ -23,9 +23,10 @@
 //     CommitStatistics   devices
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
-//       MergeStatistics
-//       DenoiseStatistics  pixels                     if it denoises
-//       WriteStatistics    files
+//         DeviceRenderStatistics  passes              once per device
+//       MergeStatistics    films, bytes
+//       DenoiseStatistics  pixels, device             if it denoises
+//       WriteStatistics    files, bytes, vars, channels, compression
 
 #ifndef UMBRA_DELEGATE_FRAME_STATISTICS_H_
 #define UMBRA_DELEGATE_FRAME_STATISTICS_H_
@@ -75,6 +76,22 @@ struct CommitStatistics {
   std::uint64_t devices = 0;
 };
 
+// One device's part of a product's render: the passes it took from the
+// counter every device shares, which balances the load by having a faster
+// device come back for more (include/umbra/device/device.h).
+struct DeviceRenderStatistics {
+  // The device's name ("cpu0", "gpu0").
+  std::string name;
+  // The sample passes it rendered: the devices' passes add up to the
+  // product's samples per pixel, and each one's share of them is its share
+  // of the work.
+  std::uint64_t passes = 0;
+  // Its time rendering, on the host thread that drives it: from its first
+  // batch taken to its film handed to the host, the slowest device's being
+  // about the render's.
+  PhaseTime time{};
+};
+
 // The render of a product: its sample passes, taken by every device from
 // one counter (include/umbra/device/device.h).
 struct RenderStatistics {
@@ -84,6 +101,8 @@ struct RenderStatistics {
   std::uint64_t samples_per_pixel = 0;
   // The pixels of the product's data window.
   std::uint64_t pixels = 0;
+  // One per device of the render, in their order.
+  std::vector<DeviceRenderStatistics> devices;
 };
 
 // The merge of a product's films, one per device, into its render buffers,
@@ -92,6 +111,11 @@ struct RenderStatistics {
 struct MergeStatistics {
   // Its time: every film merged, and the display updated once more.
   PhaseTime time{};
+  // The films merged: those of the devices that rendered a pass.
+  std::uint64_t films = 0;
+  // The bytes those films hold in host memory, every plane of each: what
+  // the merge reads.
+  std::uint64_t bytes = 0;
 };
 
 // The denoise of a product's color from its albedo and normal
@@ -102,6 +126,9 @@ struct DenoiseStatistics {
   PhaseTime time{};
   // The pixels denoised: the whole data window.
   std::uint64_t pixels = 0;
+  // Where Open Image Denoise ran: the GPU's name ("gpu0"), or "cpu" for
+  // every core of the host.
+  std::string device;
 };
 
 // The write of a product's file.
@@ -110,6 +137,14 @@ struct WriteStatistics {
   PhaseTime time{};
   // The files written.
   std::uint64_t files = 0;
+  // The bytes of the files written, as they lie on disk: compressed.
+  std::uint64_t bytes = 0;
+  // The product's vars, each a layer of the file.
+  std::uint64_t vars = 0;
+  // The channels of every layer.
+  std::uint64_t channels = 0;
+  // How the file's pixels are compressed, as OpenImageIO names it ("zip").
+  std::string compression;
 };
 
 // The phases of one render product of a frame.

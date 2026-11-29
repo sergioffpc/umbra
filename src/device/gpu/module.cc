@@ -168,10 +168,12 @@ class ModuleBackedDevice final : public device::Device {
   // Takes batches of kPassesPerLaunch passes, renders each in one launch
   // and waits for it before it takes the next, then has the module copy
   // the film into `film`: after every batch when `frame` asks for it, and
-  // otherwise once, after the last.
+  // otherwise once, after the last. The loop runs here, on the host thread
+  // that drives the GPU, so each batch is recorded into `batches` on this
+  // side of the module, and no record crosses it.
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
-      device::HostFilm& film) override {
+      device::HostFilm& film, device::BatchLog& batches) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
@@ -183,7 +185,7 @@ class ModuleBackedDevice final : public device::Device {
     // The passes the film holds: n of its running means.
     std::uint64_t rendered = 0;
     auto result = passes.ForEachBatch(
-        kPassesPerLaunch,
+        kPassesPerLaunch, batches,
         [&](const device::PassBatch& batch) -> std::expected<void, Error> {
           if (auto launched =
                   ResultOf(api_->render_passes(held_, batch, rendered));

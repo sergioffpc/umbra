@@ -141,7 +141,7 @@ class CpuDevice final : public device::Device {
   // kInvalidArgument when `frame` has more vars than kMaxFilmPlanes.
   [[nodiscard]] std::expected<void, core::Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
-      device::HostFilm& film) override;
+      device::HostFilm& film, device::BatchLog& batches) override;
 
   // What `ray` meets first, at its time, among the prototypes and the
   // shaped lights committed; none when it meets nothing, or after a commit

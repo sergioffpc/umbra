@@ -19,6 +19,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/session.h"
+#include "umbra/ext/oiio/oiio.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -28,9 +29,10 @@ namespace umbra {
 // product's path: each var a layer of half or float channels, as its type
 // asks, named as channels.h names them; worldToCamera, worldToNDC, the file's
 // pixel aspect ratio, the software ("umbra <version>") and, unless `frame` is
-// none (the default time), the frame as attributes. Fails with kUnavailable
-// when the file cannot be written, the file left as it was.
-[[nodiscard]] std::expected<void, core::Error> WriteProduct(
+// none (the default time), the frame as attributes. Gives the file's bytes
+// on disk and its channels. Fails with kUnavailable when the file cannot be
+// written, the file left as it was.
+[[nodiscard]] std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
     const delegate::RenderedProduct& rendered, std::optional<double> frame);
 
 }  // namespace umbra

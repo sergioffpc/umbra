@@ -29,7 +29,7 @@
 
 namespace umbra {
 
-std::expected<void, core::Error> WriteProduct(
+std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
     const delegate::RenderedProduct& rendered, std::optional<double> frame) {
   using ext::oiio::ChannelFormat;
   const delegate::RenderProduct& product = *rendered.product;

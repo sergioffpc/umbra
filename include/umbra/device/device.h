@@ -63,6 +63,7 @@
 #define UMBRA_DEVICE_DEVICE_H_
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -155,6 +156,59 @@ struct FrameParameters {
   FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
 };
 
+// One batch of passes a device rendered, as it recorded it: what a trace
+// of the render lists once the render has returned.
+struct BatchRecord {
+  // The number of its first pass.
+  std::uint32_t first = 0;
+  // Its passes.
+  std::uint32_t passes = 0;
+  // Its time on the device's thread: from taking it to the end of its
+  // render, its film's copy for a display included.
+  std::chrono::steady_clock::duration time{};
+};
+
+// The batches one device renders of a product, recorded into records made
+// before its render starts: a device renders at most one batch per pass,
+// since a batch holds at least one, so a log as large as the product's
+// samples per pixel never fills. Recording a batch is two reads of the
+// clock and a store into the device's own log, which the host reads once
+// the device has returned (docs/adr/0023-phases-are-timed-and-reported.md);
+// an empty log records nothing and reads no clock, for a render nobody
+// traces.
+class BatchLog {
+ public:
+  // A log that records nothing.
+  BatchLog() = default;
+  // A log of room for `capacity` batches, which it allocates now.
+  explicit BatchLog(std::size_t capacity) : records_(capacity) {}
+
+  // Whether it records the batches: whether it has room for any.
+  [[nodiscard]] bool IsRecording() const [[clang::nonblocking]] {
+    return !records_.empty();
+  }
+
+  // Keeps `record` after those already kept; drops it once full.
+  void Record(const BatchRecord& record) [[clang::nonblocking]] {
+    if (count_ < records_.size()) {
+      std::span(records_).subspan(count_, 1).front() = record;
+      ++count_;
+    }
+  }
+
+  // The batches recorded, in the order the device rendered them.
+  [[nodiscard]] std::span<const BatchRecord> records() const
+      UMBRA_LIFETIMEBOUND {
+    return std::span(records_).first(count_);
+  }
+
+ private:
+  // Every record it has room for, made with the log.
+  std::vector<BatchRecord> records_;
+  // How many of `records_` are kept.
+  std::size_t count_ = 0;
+};
+
 // The passes of a render product, and the counter devices take them from
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
 // passes numbered from 0 to the product's samples per pixel, which devices
@@ -195,17 +249,27 @@ class PassCounter {
   }
 
   // Takes batches of `size` passes until none is left, and has `render`
-  // render each, a PassBatch, into a std::expected<void, E>, then counts it
-  // into the progress: it stops at the first batch `render` fails to
-  // render, and returns its failure. It is the loop every device renders a
-  // product with, on the thread that drives it; `size` is that kind of
-  // device's batch size.
+  // render each, a PassBatch, into a std::expected<void, E>, then records
+  // it into `log`, when it records, and counts it into the progress: it
+  // stops at the first batch `render` fails to render, and returns its
+  // failure. It is the loop every device renders a product with, on the
+  // thread that drives it; `size` is that kind of device's batch size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
-      std::uint32_t size, const Render& render) {
+      std::uint32_t size, BatchLog& log, const Render& render) {
+    const bool recording = log.IsRecording();
     for (PassBatch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
+      const auto start = recording ? std::chrono::steady_clock::now()
+                                   : std::chrono::steady_clock::time_point();
       if (auto rendered = render(batch); !rendered.has_value()) {
         return rendered;
+      }
+      if (recording) {
+        log.Record({
+            .first = batch.first,
+            .passes = batch.size(),
+            .time = std::chrono::steady_clock::now() - start,
+        });
       }
       if (progress_ != nullptr) {
         progress_->Add(batch.size());
@@ -339,10 +403,12 @@ class Device {
   // its last batch or, as `frame` asks for a display, after every batch
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   // Other devices take the other passes at the same time. A device that
-  // takes no pass leaves `film` with none. Fails with the cause when it
-  // cannot: the render then stops.
+  // takes no pass leaves `film` with none. Each batch it renders goes into
+  // `batches`, when it records, as PassCounter::ForEachBatch records it.
+  // Fails with the cause when it cannot: the render then stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Render(
-      const FrameParameters& frame, PassCounter& passes, HostFilm& film) = 0;
+      const FrameParameters& frame, PassCounter& passes, HostFilm& film,
+      BatchLog& batches) = 0;
 };
 
 }  // namespace umbra::device

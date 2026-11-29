@@ -128,32 +128,58 @@ Value CommitOf(const delegate::CommitStatistics& commit) {
   };
 }
 
-// A product's render: its time and the sample passes rendered.
+// One device's part of a product's render: its name, its passes and its
+// time rendering.
+Value DeviceRenderOf(const delegate::DeviceRenderStatistics& device) {
+  return Object{
+      {.name = "name", .value = device.name},
+      {.name = "passes", .value = device.passes},
+      {.name = "seconds", .value = Seconds(device.time)},
+  };
+}
+
+// A product's render: its time, its samples per pixel, and each device's
+// part, in the devices' order.
 Value RenderOf(const delegate::RenderStatistics& render) {
+  Array devices;
+  devices.reserve(render.devices.size());
+  for (const delegate::DeviceRenderStatistics& device : render.devices) {
+    devices.emplace_back(DeviceRenderOf(device));
+  }
   return Object{
       {.name = "seconds", .value = Seconds(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
+      {.name = "devices", .value = std::move(devices)},
   };
 }
 
-// A product's merge of its films: its time.
+// A product's merge of its films: its time, the films merged and the bytes
+// they hold.
 Value MergeOf(const delegate::MergeStatistics& merge) {
   return Object{
       {.name = "seconds", .value = Seconds(merge.time)},
+      {.name = "films", .value = merge.films},
+      {.name = "bytes", .value = merge.bytes},
   };
 }
 
-// A product's denoise: its time.
+// A product's denoise: its time and where it ran.
 Value DenoiseOf(const delegate::DenoiseStatistics& denoise) {
   return Object{
       {.name = "seconds", .value = Seconds(denoise.time)},
+      {.name = "device", .value = denoise.device},
   };
 }
 
-// A product's write: its time.
+// A product's write: its time, the file's bytes on disk, its vars and
+// channels, and how its pixels are compressed.
 Value WriteOf(const delegate::WriteStatistics& write) {
   return Object{
       {.name = "seconds", .value = Seconds(write.time)},
+      {.name = "bytes", .value = write.bytes},
+      {.name = "vars", .value = write.vars},
+      {.name = "channels", .value = write.channels},
+      {.name = "compression", .value = write.compression},
   };
 }
 

@@ -20,11 +20,16 @@
 // 4. Every device renders on its own host thread until the counter is
 //    exhausted; the pass waits for all of them. A counter with passes
 //    never taken means no device could render, which fails the pass.
+//    Each device's thread reads the clock before and after the device's
+//    render, and the device records each batch it renders into a log of
+//    its own, made before the render starts, when the batches are traced.
 //    Its phase ends there, and the merge, a phase with no line, merges the
 //    host films into the render buffers, in the devices' order, and shows
 //    them once more. Each phase keeps its time, as its ProgressPhase
 //    measured it, in the product's statistics, once the devices have
-//    returned.
+//    returned; so does each device's passes and time, which a debug line
+//    gives with its share of the product's passes, and each batch, which a
+//    trace line gives, all written after the render, never from it.
 // 5. If the product has a denoisedColor var, the color is denoised from
 //    the albedo and the normal into the first such buffer, which is copied
 //    into the others; the display is updated once more, whole.
@@ -66,6 +71,8 @@
 #include "render_vars.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
+#include "umbra/core/log.h"
+#include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/frame_statistics.h"
@@ -177,15 +184,27 @@ std::string Names(std::span<device::Device* const> devices) {
   return names;
 }
 
-// The film of `device` among `films`, one per device of `devices`, in
-// their order.
-device::HostFilm& FilmOf(std::span<device::Device* const> devices,
-                         std::span<device::HostFilm> films,
-                         const device::Device& device) {
-  const auto index = std::ranges::distance(devices.begin(),
-                                           std::ranges::find(devices, &device));
-  return films.subspan(static_cast<std::size_t>(index), 1).front();
+// The position of `device` among `devices`.
+std::size_t IndexOf(std::span<device::Device* const> devices,
+                    const device::Device& device) {
+  return static_cast<std::size_t>(std::ranges::distance(
+      devices.begin(), std::ranges::find(devices, &device)));
 }
+
+// The element of `items` at `index`, which is within it.
+template <typename T>
+T& At(std::span<T> items, std::size_t index) {
+  return items.subspan(index, 1).front();
+}
+
+// What one device's thread keeps of its render, besides its film: written
+// by that thread only, and read once every device has returned.
+struct DeviceRun {
+  // The batches the device rendered, when they are traced.
+  device::BatchLog batches;
+  // Its time rendering, between two reads of the clock on its thread.
+  std::chrono::steady_clock::duration time{};
+};
 
 // A product's render on its devices: what each device's host thread reads.
 struct DeviceRender {
@@ -197,6 +216,8 @@ struct DeviceRender {
   device::PassCounter* passes;
   // One host film per device, in their order, which it hands its film to.
   std::span<device::HostFilm> films;
+  // One run per device, in their order.
+  std::span<DeviceRun> runs;
 };
 
 // Renders `render`'s product on every device at once, each on a host
@@ -212,8 +233,13 @@ std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
   }
   auto rendered =
       OnEachDevice(render.devices, [&render](device::Device& device) {
-        return device.Render(*render.frame, *render.passes,
-                             FilmOf(render.devices, render.films, device));
+        const std::size_t index = IndexOf(render.devices, device);
+        DeviceRun& run = At(render.runs, index);
+        const auto start = std::chrono::steady_clock::now();
+        auto result = device.Render(*render.frame, *render.passes,
+                                    At(render.films, index), run.batches);
+        run.time = std::chrono::steady_clock::now() - start;
+        return result;
       });
   shown.reset();
   if (!rendered.has_value()) {
@@ -237,9 +263,130 @@ std::uint64_t PixelsOf(const RenderProduct& product) {
          static_cast<std::uint64_t>(product.window.height());
 }
 
+// Whether the devices record their batches: only when trace lines exist,
+// in a debug build, and the device component's are shown. Otherwise each
+// device's log is empty, and records nothing.
+bool ShouldRecordBatches() {
+#ifdef NDEBUG
+  return false;
+#else
+  return core::IsLogEnabled(core::LogComponent::kDevice,
+                            core::LogLevel::kTrace);
+#endif
+}
+
+// The passes `film` averages, read under its lock.
+std::uint64_t PassesOf(const device::HostFilm& film) {
+  std::uint64_t passes = 0;
+  film.Read([&passes](const device::FilmView& view) { passes = view.passes; });
+  return passes;
+}
+
+// Each of `parts`, which add up to `whole`, as a whole percentage of it,
+// the percentages adding up to 100: each is rounded down, and the points
+// left go one each to the parts that lost the most in the rounding
+// (largest remainder), so that the lines of the parts sum as they do.
+std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
+                                         std::uint64_t whole) {
+  constexpr std::uint64_t kHundred = 100;
+  std::vector<std::uint64_t> percentages(parts.size(), 0);
+  if (whole == 0) {
+    return percentages;
+  }
+  // What each part loses in the rounding down, in hundredths of `whole`.
+  const auto remainder = [&parts, whole](std::size_t index) {
+    return At(parts, index) * kHundred % whole;
+  };
+  std::vector<std::size_t> order(parts.size());
+  std::uint64_t given = 0;
+  for (std::size_t index = 0; index < parts.size(); ++index) {
+    At(std::span(percentages), index) = At(parts, index) * kHundred / whole;
+    given += At(std::span(percentages), index);
+    At(std::span(order), index) = index;
+  }
+  std::ranges::stable_sort(order,
+                           [&remainder](std::size_t left, std::size_t right) {
+                             return remainder(left) > remainder(right);
+                           });
+  for (const std::size_t index : order) {
+    if (given >= kHundred || remainder(index) == 0) {
+      break;
+    }
+    ++At(std::span(percentages), index);
+    ++given;
+  }
+  return percentages;
+}
+
+// Each device's part of `render`'s product, from its film and its run, in
+// the devices' order; logs each at debug, with its share of the product's
+// passes, then each batch it recorded at trace.
+std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
+                                              const RenderProduct& product) {
+  std::vector<DeviceRenderStatistics> devices;
+  devices.reserve(render.devices.size());
+  std::vector<std::uint64_t> passes;
+  passes.reserve(render.devices.size());
+  for (std::size_t index = 0; index < render.devices.size(); ++index) {
+    devices.push_back({
+        .name = std::string(At(render.devices, index)->name()),
+        .passes = PassesOf(At(render.films, index)),
+        .time = At(render.runs, index).time,
+    });
+    passes.push_back(devices.back().passes);
+  }
+  const std::vector<std::uint64_t> shares =
+      PercentagesOf(passes, render.passes->count());
+  for (std::size_t index = 0; index < devices.size(); ++index) {
+    const DeviceRenderStatistics& device = At(std::span(devices), index);
+    UMBRA_LOG_DEBUG(kDevice, "render {} {}: {} passes ({}%) in {}",
+                    product.file, device.name, core::FormatCount(device.passes),
+                    At(std::span(shares), index),
+                    core::FormatDuration(device.time));
+    for (const device::BatchRecord& batch :
+         At(render.runs, index).batches.records()) {
+      UMBRA_LOG_TRACE(kDevice, "render {} {}: batch from pass {}, {} {} in {}",
+                      product.file, device.name, batch.first, batch.passes,
+                      batch.passes == 1 ? "pass" : "passes",
+                      core::FormatDuration(batch.time));
+    }
+  }
+  return devices;
+}
+
+// Counts into `statistics` the films of `films` a merge takes in, and the
+// bytes they hold: a film of no pass, which MergeFilms leaves out, is not
+// counted.
+void CountFilms(std::span<const device::HostFilm> films,
+                MergeStatistics& statistics) {
+  const auto count = [&statistics](const device::FilmView& view) {
+    if (view.passes > 0) {
+      ++statistics.films;
+      statistics.bytes += view.means.size_bytes();
+    }
+  };
+  for (const device::HostFilm& film : films) {
+    film.Read(count);
+  }
+}
+
+// One run for each of `devices` devices rendering a product of `passes`
+// passes, made before any device renders: each log with room for one batch
+// per pass, the most a device can render, when the batches are recorded,
+// and none otherwise.
+std::vector<DeviceRun> RunsOf(std::size_t devices, std::uint32_t passes) {
+  std::vector<DeviceRun> runs(devices);
+  if (ShouldRecordBatches()) {
+    for (DeviceRun& run : runs) {
+      run.batches = device::BatchLog(passes);
+    }
+  }
+  return runs;
+}
+
 // Merges `feed`'s films into the render buffers, in the devices' order, and
 // shows them on its display, if any, as a phase with no line; gives its
-// time.
+// time, and the films merged and their bytes, which it logs at debug.
 MergeStatistics Merge(const DisplayFeed& feed) {
   const FilmMerge& merge = feed.merge;
   core::ProgressPhase phase(std::format("Merging {}", feed.product->file),
@@ -250,7 +397,14 @@ MergeStatistics Merge(const DisplayFeed& feed) {
   if (feed.display != nullptr) {
     feed.display->Update(feed.product->window);
   }
-  return {.time = phase.Finish()};
+  MergeStatistics statistics{.time = phase.Finish(), .films = 0, .bytes = 0};
+  // Counted after the phase, so that its time is the merge's alone.
+  CountFilms(merge.films, statistics);
+  UMBRA_LOG_DEBUG(kDevice, "merge {}: {} {}, {}, {}", feed.product->file,
+                  statistics.films, statistics.films == 1 ? "film" : "films",
+                  core::FormatBytes(statistics.bytes),
+                  core::FormatDuration(statistics.time));
+  return statistics;
 }
 
 // Renders `render`'s product as RenderOnDevices does, in `phase`, which it
@@ -267,6 +421,7 @@ std::expected<void, Error> RenderAndMerge(const DeviceRender& render,
       .time = phase.Finish({{.value = pixels, .noun = "pixels"}}),
       .samples_per_pixel = render.passes->count(),
       .pixels = pixels,
+      .devices = DevicesOf(render, *feed.product),
   };
   statistics.merge = Merge(feed);
   return {};
@@ -485,11 +640,13 @@ std::expected<void, Error> RenderPass::Render(
   device::PassCounter passes(frame.samples_per_pixel, &phase);
   phase.SetTotal(passes.count());
   std::vector<device::HostFilm> films(devices_.size());
+  std::vector<DeviceRun> runs = RunsOf(devices_.size(), passes.count());
   const DeviceRender render{
       .devices = devices_,
       .frame = &frame,
       .passes = &passes,
       .films = films,
+      .runs = runs,
   };
   const DisplayFeed feed{
       .display = display_,
@@ -536,8 +693,8 @@ std::expected<void, Error> RenderPass::Denoise(const DenoiseBuffers& buffers) {
   for (RenderBuffer* const other : buffers.outputs | std::views::drop(1)) {
     std::ranges::copy(output.pixels(), other->pixels().begin());
   }
-  statistics_->denoise =
-      DenoiseStatistics{.time = phase.Finish(), .pixels = pixels};
+  statistics_->denoise.emplace(phase.Finish(), pixels,
+                               std::string(denoiser_->device()));
   return {};
 }
 

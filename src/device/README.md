@@ -35,7 +35,9 @@ Public headers (`include/umbra/device/`):
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
   `PassCounter::ForEachBatch` is the loop every device takes its batches
-  with, which counts each batch in the product's progress phase. A device
+  with, which counts each batch in the product's progress phase and, when
+  the device's `BatchLog` records, keeps its first pass, passes and time
+  there, for the trace the render pass writes after the render. A device
   hands its film and its count of passes to a `HostFilm`, after its last
   batch or, for a display, after every batch, and `MergeFilms` merges the
   devices' films into the render buffers, the mean of their means weighted

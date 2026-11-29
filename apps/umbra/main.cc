@@ -437,8 +437,9 @@ struct Report {
 };
 
 // Renders `frame` in `session`, writes its products, each as a phase of the
-// render, "Writing <file>", which keeps its time in the frame's statistics,
-// ends the frame and writes its line to `report`, if any.
+// render, "Writing <file>", which keeps its time and the bytes written in
+// the frame's statistics and logs its vars, channels and compression at
+// debug, ends the frame and writes its line to `report`, if any.
 std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
                                           std::optional<double> frame,
                                           Report* UMBRA_NULLABLE report) {
@@ -450,12 +451,27 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
     // The phase ends, failed, before the error is reported.
     umbra::core::ProgressPhase phase(
         std::format("Writing {}", product.product->file), "files", 1);
-    if (auto written = umbra::WriteProduct(product, frame);
-        !written.has_value()) {
-      return written;
+    const auto written = umbra::WriteProduct(product, frame);
+    if (!written.has_value()) {
+      return std::unexpected(written.error());
     }
     phase.Add(1);
-    statistics.write = {.time = phase.Finish(), .files = 1};
+    const umbra::core::PhaseSize bytes{
+        .value = written->bytes,
+        .noun = "",
+        .unit = umbra::core::SizeUnit::kBytes,
+    };
+    statistics.write = {
+        .time = phase.Finish({bytes}),
+        .files = 1,
+        .bytes = written->bytes,
+        .vars = product.vars.size(),
+        .channels = written->channels,
+        .compression = std::string(umbra::ext::oiio::kExrCompression),
+    };
+    UMBRA_LOG_DEBUG(kOiio, "write {}: {} vars, {} channels, {} compression",
+                    product.product->file, statistics.write.vars,
+                    statistics.write.channels, statistics.write.compression);
   }
   session.EndFrame();
   if (report == nullptr) {

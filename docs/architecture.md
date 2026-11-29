@@ -244,11 +244,17 @@ frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
 session owns: the session fills the load, the sync and the commit, the
 render pass each product's render, merge and denoise, and `apps/umbra` each
 product's write, all after the devices have returned, never from their
-render. Once the products are written, the session reads the host's peak
-RSS and logs the frame's summary from those figures, and after the last
-frame, for more than one, the render's: its whole time, the load's, and
-each other phase's mean per frame. With `--stats`, `apps/umbra` then
-writes the frame's line of the JSON Lines report
+render. Each device's passes come from its host film, and its time from
+two reads of the clock around its render on the thread that drives it; when
+the device component is traced, in a debug build, each device also records
+every batch it renders into a `BatchLog` of its own, made before the render
+starts, which the render pass lists once the devices have returned. The
+GPU's batch loop runs in the loader, on the host, so no record crosses the
+module's boundary. Once the products are written, the session reads the
+host's peak RSS and logs the frame's summary from those figures, and after
+the last frame, for more than one, the render's: its whole time, the
+load's, and each other phase's mean per frame. With `--stats`, `apps/umbra`
+then writes the frame's line of the JSON Lines report
 (`apps/umbra/stats_report.h`) from the same figures, the load's and the
 run's identity included, serialized by `ext::json` and written to the file
 in one `write(2)`; the file is opened, and truncated, before the stage

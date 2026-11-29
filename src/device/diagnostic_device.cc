@@ -1763,7 +1763,7 @@ std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
 
 std::expected<void, Error> DiagnosticDevice::Render(
     const FrameParameters& /*frame*/, PassCounter& /*passes*/,
-    HostFilm& /*film*/) {
+    HostFilm& /*film*/, BatchLog& /*batches*/) {
   return {};
 }
 

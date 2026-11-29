@@ -14,9 +14,11 @@ Public headers (`include/umbra/device/gpu/`):
   through the module. Its host thread takes a product's sample passes from
   the counter in batches of `kPassesPerLaunch`, has the module render each
   batch in one launch over the whole data window and waits for it before it
-  takes the next, then has the module copy the film into host memory: once
-  after the last batch, or after every batch for a display. The module is
-  looked up in `lib/` next to the `bin/` directory of the executable.
+  takes the next, so each batch is recorded on the host, into the device's
+  `BatchLog` when it records, then has the module copy the film into host
+  memory: once after the last batch, or after every batch for a display.
+  The module is looked up in `lib/` next to the `bin/` directory of the
+  executable.
 - `module_abi.h`: the table of functions the module exports through its one C
   symbol, `umbra_gpu_module`, with its ABI version. The loader hands the
   module umbra's log function through it, so the module logs as the `gpu`

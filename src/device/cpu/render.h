@@ -81,13 +81,22 @@ struct FilmTarget {
   std::span<float> film;
 };
 
-// Renders the batches of passes it takes from `passes`, on the arena it
-// runs in, into `target`, and writes the film into `host` after every
-// batch or once after the last, as `frame` asks. Returns when the counter
-// has no pass left; fails as PassCounter::ForEachBatch does.
+// Where a device takes its batches of passes from, and records them.
+struct BatchSource {
+  // The counter every device of the product takes passes from.
+  device::PassCounter* counter;
+  // The device's own log of the batches it renders.
+  device::BatchLog* log;
+};
+
+// Renders the batches of passes it takes from `passes`' counter, recording
+// each into its log, on the arena it runs in, into `target`, and writes the
+// film into `host` after every batch or once after the last, as `frame`
+// asks. Returns when the counter has no pass left; fails as
+// PassCounter::ForEachBatch does.
 [[nodiscard]] std::expected<void, core::Error> RenderBatches(
     const RenderInputs& inputs, const device::FrameParameters& frame,
-    device::PassCounter& passes, device::HostFilm& host,
+    const BatchSource& passes, device::HostFilm& host,
     const FilmTarget& target);
 
 }  // namespace umbra::device::cpu::internal

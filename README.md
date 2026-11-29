@@ -217,7 +217,7 @@ Syncing scene: 100% (13/13 prims), 15 ms, done.
 Committing scene: 100% (2/2 devices), 4 ms, done.
 Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
-Writing cornell_box.exr: 100% (1/1 files), 267 ms, done.
+Writing cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
 Frame 1: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
 ```
 
@@ -243,6 +243,20 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
 - **Destinations**: a file descriptor from 2 to 9, or the absolute path of a
   file the messages are appended to. A destination that cannot be opened
   stops umbra before any work starts.
+
+At `debug`, each product's render also gives each device's sample passes,
+its share of them and its time, then the merge of the devices' films, and
+the write the file's vars, channels and compression:
+
+```text
+debug: device: render cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
+debug: device: merge cornell_box.exr: 2 films, 22.0 MiB, 38 ms
+debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression
+```
+
+At `trace`, each device's line is followed by each batch of passes it
+rendered: its first pass, its passes and its time.
 
 When reporting a problem, run with `UMBRA_LOG=debug` and attach what it
 prints.
@@ -280,10 +294,13 @@ reading:
  "sync": {"seconds": 0.014, "prims": 13},
  "commit": {"seconds": 0.004},
  "products": [{"file": "cornell_box.exr", "pixels": 262144,
-               "render": {"seconds": 1.68, "samples_per_pixel": 256},
-               "merge": {"seconds": 0.031},
-               "denoise": {"seconds": 0.174},
-               "write": {"seconds": 0.393}}]}
+               "render": {"seconds": 1.68, "samples_per_pixel": 256,
+                          "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
+                                      {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
+               "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
+               "denoise": {"seconds": 0.174, "device": "gpu0"},
+               "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
+                         "compression": "zip"}}]}
 ```
 
 Sizes and counts are integers, and times are seconds as numbers. A field's
@@ -311,9 +328,17 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].pixels` | The pixels the product renders, and denoises. |
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
+| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up to `samples_per_pixel`, and the `seconds` it spent rendering. |
 | `products[].merge.seconds` | The time of merging the devices' images into the product's. |
+| `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
+| `products[].merge.bytes` | The bytes those images hold. |
 | `products[].denoise.seconds` | The time of denoising the product; `denoise` is absent for a product that does not denoise. |
+| `products[].denoise.device` | Where the product was denoised: a GPU's name (`gpu0`), or `cpu`. |
 | `products[].write.seconds` | The time of writing the product's file. |
+| `products[].write.bytes` | The size of the file written, on disk. |
+| `products[].write.vars` | The product's render vars, each a layer of the file. |
+| `products[].write.channels` | The channels of every layer of the file. |
+| `products[].write.compression` | How the file's pixels are compressed: `zip`. |
 
 Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does

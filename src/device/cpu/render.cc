@@ -139,13 +139,13 @@ void PrepareFilm(Film& film, const device::FilmLayout& layout,
 
 std::expected<void, core::Error> RenderBatches(
     const RenderInputs& inputs, const device::FrameParameters& frame,
-    device::PassCounter& passes, device::HostFilm& host,
+    const BatchSource& passes, device::HostFilm& host,
     const FilmTarget& target) {
   const bool mirrored = frame.mirroring == device::FilmMirroring::kEveryBatch;
   // The passes the film holds: n of its running means.
   std::uint64_t rendered = 0;
-  auto result = passes.ForEachBatch(
-      kPassesPerBatch,
+  auto result = passes.counter->ForEachBatch(
+      kPassesPerBatch, *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
         const BatchJob job{
             .device = inputs.device,

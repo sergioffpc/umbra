@@ -68,10 +68,10 @@ class DiagnosticDevice final : public Device {
       const ChangeSet& changes) override;
 
   // Renders nothing, and takes no pass: returns at once, leaving `film`
-  // with none.
+  // with none and `batches` empty.
   [[nodiscard]] std::expected<void, core::Error> Render(
-      const FrameParameters& frame, PassCounter& passes,
-      HostFilm& film) override;
+      const FrameParameters& frame, PassCounter& passes, HostFilm& film,
+      BatchLog& batches) override;
 
   // What it keeps of the prims it holds: a table per kind, by id, of their
   // paths, sizes, references and digests, never their values. Public, and
