@@ -82,6 +82,7 @@ def Xform "World"
         def Mesh "floor"
         {
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(552.8, 0, 0), (0, 0, 0), (0, 0, 559.2), (549.6, 0, 559.2)]
@@ -89,6 +90,7 @@ def Xform "World"
         def Mesh "ceiling"
         {
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(556, 548.8, 0), (556, 548.8, 559.2), (0, 548.8, 559.2), (0, 548.8, 0)]
@@ -96,6 +98,7 @@ def Xform "World"
         def Mesh "back_wall"
         {
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(549.6, 0, 559.2), (0, 0, 559.2), (0, 548.8, 559.2), (556, 548.8, 559.2)]
@@ -106,6 +109,7 @@ def Xform "World"
         {
             rel material:binding = </World/materials/red>
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(552.8, 0, 0), (549.6, 0, 559.2), (556, 548.8, 559.2), (556, 548.8, 0)]
@@ -116,6 +120,7 @@ def Xform "World"
         {
             rel material:binding = </World/materials/green>
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points = [(0, 0, 559.2), (0, 0, 0), (0, 548.8, 0), (0, 548.8, 559.2)]
@@ -123,6 +128,7 @@ def Xform "World"
         def Mesh "short_block"
         {
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4, 4, 4, 4, 4]
             int[] faceVertexIndices = [0, 1, 2, 3, 4, 0, 3, 7, 7, 3, 2, 6, 6, 2, 1, 5, 5, 1, 0, 4]
             point3f[] points = [
@@ -132,6 +138,7 @@ def Xform "World"
         def Mesh "tall_block"
         {
             uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
             int[] faceVertexCounts = [4, 4, 4, 4, 4]
             int[] faceVertexIndices = [0, 1, 2, 3, 4, 0, 3, 7, 7, 3, 2, 6, 6, 2, 1, 5, 5, 1, 0, 4]
             point3f[] points = [
