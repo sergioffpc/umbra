@@ -8,15 +8,18 @@
 [![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-FE5196?logo=conventionalcommits&logoColor=white)](https://www.conventionalcommits.org/en/v1.0.0/)
 [![Written with Claude](https://img.shields.io/badge/written%20with-Claude-D97757?logo=claude&logoColor=white)](#about-this-project)
 
-Umbra is a physically based, spectral path tracer for USD scenes. It renders
-through Hydra, so it reads what a USD stage holds as Hydra syncs it, and it
-renders on every CPU NUMA node and NVIDIA GPU of the machine at once, each
-from its own memory. Every color it reads is converted into ACEScg.
-Lights are physical: every light lights everything, and the artistic
-controls USD offers are ignored, with a warning. Each render product is
-written as an OpenEXR file, its color can be denoised with Open Image
-Denoise, and the frames can be watched in [tev](https://github.com/Tom94/tev)
-as they render.
+Umbra is a physically based path tracer for USD scenes, run from the command
+line. Give it a USD stage, and it renders the render products the stage's
+render settings describe, frame by frame, writing each one as an OpenEXR
+file with its color, albedo, normals, depth and denoised color. It renders
+on every CPU and NVIDIA GPU of the machine at once, or on the ones you
+choose, and you can watch the frames fill in, tile by tile, in
+[tev](https://github.com/Tom94/tev). Its lights behave as real lights do:
+every light lights everything, and the artistic controls USD offers (light
+linking, diffuse and specular multipliers, …) are ignored, with a warning.
+
+How umbra works inside is described in
+[docs/architecture.md](docs/architecture.md).
 
 ## About this project
 
@@ -117,26 +120,51 @@ licenses.
 
 ## Usage
 
+`umbra help` lists the commands, and `umbra help <command>` every option of
+one. The sections below show the options each task needs.
+
+### Rendering a scene
+
 ```sh
-umbra devices                              # the devices umbra can render on
-umbra render scene.usda                    # render on every device
-umbra render scene.usda --devices=cpu0,gpu0
-umbra render scene.usda --frames=1..24     # a range of frames
-umbra render scene.usda --display=tev      # watch the frames in a running tev
-umbra version --build-options
+umbra render scene.usda
 ```
 
-A render writes its render products into the directory it runs in, and
-reports its progress, warnings and errors on stderr; `-q` shows errors only,
-and `UMBRA_LOG` adds debug or trace messages. `umbra help` lists the
-commands, and `umbra help <command>` every option of one.
-
+A render writes its render products into the directory it runs in, named as
+the stage's render settings say (see [Preparing a scene](#preparing-a-scene)),
+and shows on stderr the devices it renders on and the progress of each phase.
 The repository's reference scene, the Cornell box, renders a 512×512 image
-with its color, albedo, normal, depth and denoised color:
+with its color, albedo, normal, depth and denoised color into
+`cornell_box.exr`:
 
 ```sh
 umbra render tests/scenes/cornell_box.usda
 ```
+
+`--settings=<prim>` renders with another RenderSettings prim than the one
+the stage names.
+
+### Choosing the devices
+
+```sh
+umbra devices                                  # the devices umbra can render on
+umbra render scene.usda --devices=cpu0,gpu0    # render on these only
+```
+
+A device is a CPU NUMA node (`cpu0`, `cpu1`, …) or an NVIDIA GPU (`gpu0`,
+`gpu1`, …). `umbra devices` lists every CPU node and every GPU, and says
+which GPUs umbra can use. By default a render uses every CPU node and every
+usable GPU, and they share each frame's work.
+
+### Rendering a range of frames
+
+```sh
+umbra render scene.usda --frames=1..24             # time codes 1 to 24, both included
+umbra render scene.usda --frames=12                # one frame
+umbra render scene.usda --frames=1..24 --step=2    # every other time code
+```
+
+By default, a render covers the stage's start to end time codes. Put `$F4`
+in a product's name to write each frame to its own file.
 
 ### Watching a render
 
@@ -168,6 +196,43 @@ umbra render scene.usda --display=tev:127.0.0.1:9000
 
 If umbra cannot reach tev, or tev stops answering for a second, umbra warns
 once and keeps rendering without showing the frames.
+
+### Messages and logging
+
+umbra writes its messages to stderr, one line each, and nothing else to
+stdout but results, such as the listing of `umbra devices`. Errors, warnings
+and the progress of the render are always shown; `-q` (`--quiet`) shows
+errors only.
+
+`UMBRA_LOG` adds the details of umbra's work, for diagnosing a problem. It
+is a comma-separated list of entries, each a level for every component or
+`<component>=<level>` for one, and optionally `:<destination>`:
+
+```sh
+UMBRA_LOG=debug umbra render scene.usda                # debug messages of everything
+UMBRA_LOG=debug,gpu=trace umbra render scene.usda      # and trace messages of the GPU
+UMBRA_LOG=usd=debug:/tmp/usd.log umbra render scene.usda   # appended to a file
+UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
+```
+
+- **Levels**: `debug`, and `trace`, which only debug builds have; the
+  release image is a release build.
+- **Components**: `core`, `device`, `gpu`, `usd`, `osl`, `oiio`, `ocio`,
+  `oidn`, `vdb`, `osd` and `embree`.
+- **Destinations**: a file descriptor from 2 to 9, or the absolute path of a
+  file the messages are appended to. A destination that cannot be opened
+  stops umbra before any work starts.
+
+When reporting a problem, run with `UMBRA_LOG=debug` and attach what it
+prints.
+
+### Exit status
+
+| Status | Meaning |
+| --- | --- |
+| 0 | Success. |
+| 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
+| 2 | Usage error: an unknown command or option, a bad value, or a bad `UMBRA_LOG`. |
 
 ## Preparing a scene
 
@@ -217,7 +282,8 @@ What umbra renders:
 
 ## Contributing
 
-To develop umbra, read [CONTRIBUTING.md](CONTRIBUTING.md), and follow the
+To develop umbra, read [CONTRIBUTING.md](CONTRIBUTING.md) and
+[docs/architecture.md](docs/architecture.md), and follow the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security vulnerabilities as
 described in [SECURITY.md](SECURITY.md). Notable changes are listed in
 [CHANGELOG.md](CHANGELOG.md).

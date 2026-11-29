@@ -22,8 +22,8 @@ Closes #
 
 - [ ] The branch follows git flow naming (`feature/*`, `bugfix/*`, `release/X.Y.Z`, `hotfix/X.Y.Z`, kebab-case)
 - [ ] Every commit is a signed Conventional Commit, signed off under the DCO (`git commit -s`)
-- [ ] `python3 -m forge lint` and `python3 -m forge check` pass inside the devcontainer
+- [ ] `python3 -m forge check-all` passes inside the devcontainer
 - [ ] Every new source file carries the Apache-2.0 SPDX header
 - [ ] Every unsafe region and NOLINT is justified (`// SAFETY:` comment, named check with a reason)
 - [ ] Breaking changes are marked with `!` or a `BREAKING CHANGE:` footer
-- [ ] Documentation and module READMEs are updated where needed
+- [ ] Documentation is updated where needed: `docs/architecture.md` for modules, flows, boundaries or deployment; the README for what users see; `CONTRIBUTING.md` for how umbra is developed; module READMEs
