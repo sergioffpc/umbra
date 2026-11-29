@@ -56,6 +56,10 @@ GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
+# The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
+# under.
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"
+
 
 class Option(enum.Enum):
     """The command-line options that a command may take."""
@@ -109,8 +113,8 @@ class Options:
         output: The file that sbom writes.
         pushed: The pushed image by digest, IMAGE@DIGEST, for sign and
             tag-image.
-        tags: The image's references to create, comma-separated, for
-            tag-image.
+        tags: The image's references, comma-separated: those to create, for
+            tag-image; those to verify, for verify-image.
         layer: The image layer, for layer-image and checkout-submodules.
         touch: Whether checkout-submodules gives the files of each
             submodule its commit time.
@@ -553,15 +557,46 @@ def tag_image(options: Options) -> list[Step]:
     """Returns the step that tags a pushed image in its registry.
 
     Each tag points to the pushed manifest itself, so that the image checked,
-    signed and attested by digest is the one the tags name.
+    signed and attested by digest is the one the tags name. From a single
+    source, imagetools would otherwise wrap the manifest in a new, unsigned
+    image index; --prefer-index=false copies the manifest as it is.
     """
     tags = [tag for tag in options.tags.split(",") if tag]
     flags = [flag for tag in tags for flag in ("--tag", tag)]
     return [
         Program(
-            ["docker", "buildx", "imagetools", "create", *flags, options.pushed]
+            [
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "--prefer-index=false",
+                *flags,
+                options.pushed,
+            ]
         )
     ]
+
+
+def verify_image(options: Options) -> list[Step]:
+    """Returns the steps that verify the signature of each tag of an image.
+
+    Each tag is verified as users verify it, by tag, so that a tag naming
+    anything but the signed manifest fails. The certificate must carry the
+    identity of the GitHub Actions workflow run at its ref, and the issuer of
+    GitHub Actions' OIDC tokens.
+    """
+    server = os.environ["GITHUB_SERVER_URL"]
+    workflow = os.environ["GITHUB_WORKFLOW_REF"]
+    identity = f"{server}/{workflow}"
+    flags = [
+        "--certificate-identity",
+        identity,
+        "--certificate-oidc-issuer",
+        OIDC_ISSUER,
+    ]
+    tags = [tag for tag in options.tags.split(",") if tag]
+    return [Program(["cosign", "verify", *flags, tag]) for tag in tags]
 
 
 def layer_image(options: Options) -> list[Step]:
@@ -876,6 +911,13 @@ COMMANDS = (
         tag_image,
         (Option.PUSHED, Option.TAGS),
         details=("Each reference points to the image's manifest itself."),
+    ),
+    Command(
+        "verify-image",
+        "Verify the cosign signature of an image by each given reference,"
+        " under the identity of the GitHub Actions workflow run (CI).",
+        verify_image,
+        (Option.TAGS,),
     ),
     Command(
         "layer-image",
