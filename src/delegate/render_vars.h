@@ -25,6 +25,28 @@
 // surface ("st", its texture coordinates). Its dataType gives the number
 // of channels of a primvar var.
 //
+// Channels. A channel is one number per pixel, under a name. A pixel of an
+// image holds a list of channels, not one color: a photograph holds three,
+// R, G and B, and often A, its alpha; an OpenEXR file holds as many as it
+// is given, each named. A var takes the channels its quantity needs: four
+// for color (R, G, B and the alpha A), three for the albedo (R, G, B) and
+// for the normal (X, Y, Z), one for depth (Z). A product with those four
+// vars holds eleven channels per pixel, color.R to depth.Z.
+//
+// The channels beyond the color are what lets a product serve more than
+// display. The denoiser removes the color's noise better given the albedo
+// and the normal, which tell it a true edge or texture from noise (see
+// src/delegate/denoiser.h); a compositor adds fog or depth of field from
+// the depth, or relights a little from the normal, without rendering
+// again; and a wrong normal or albedo shows a bug the color hides.
+//
+// A var's channels live in a render buffer, float32 with 1 to 4 channels
+// per pixel (see src/delegate/render_pass.h), so a var whose quantity has
+// more components is left out. The file stores each channel as a 16-bit
+// half or a 32-bit float (see ChannelType in
+// include/umbra/delegate/render_settings.h), and names it as
+// apps/umbra/channels.h does.
+//
 // What each quantity is. Every value is per pixel, the mean of the pixel's
 // samples, placed by the pixel filter (see
 // include/umbra/device/pixel_filter.h); all but the color are taken at the
