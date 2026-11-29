@@ -34,6 +34,13 @@
 // 5. If the product has a denoisedColor var, the color is denoised from
 //    the albedo and the normal into the first such buffer, which is copied
 //    into the others; the display is updated once more, whole.
+//
+// Sources:
+// - Michel L. Balinski and H. Peyton Young, "Fair Representation: Meeting
+//   the Ideal of One Man, One Vote", Yale University Press, 1982;
+//   Hamilton's method, of largest remainders, which rounds the devices'
+//   shares of a product's passes in their debug lines to whole
+//   percentages adding up to 100, a tie going to the earlier device.
 
 #include "render_pass.h"
 
@@ -286,7 +293,8 @@ std::uint64_t PassesOf(const device::HostFilm& film) {
 // Each of `parts`, which add up to `whole`, as a whole percentage of it,
 // the percentages adding up to 100: each is rounded down, and the points
 // left go one each to the parts that lost the most in the rounding
-// (largest remainder), so that the lines of the parts sum as they do.
+// (Hamilton's method; see the sources above), so that the lines of the
+// parts sum as they do.
 std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
                                          std::uint64_t whole) {
   constexpr std::uint64_t kHundred = 100;
