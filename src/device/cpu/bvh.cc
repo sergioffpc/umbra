@@ -6,6 +6,16 @@
 // them. See src/device/cpu/trace.h for the two levels and how a ray traces
 // them, and include/umbra/device/accel_update.h for build versus refit.
 //
+// Every scene is robust. Two triangles that share an edge meet along a line
+// of zero width, so a ray that crosses the edge exactly is decided by the
+// last bits of a floating-point computation. Embree's default trades those
+// bits for speed: rounding in its triangle test and in its box tests can
+// put the crossing point just outside both triangles, and the ray slips
+// through a closed mesh as if through a crack. A robust scene gives up the
+// optimisations that reduce arithmetic accuracy and traverses its BVH
+// robustly, so such rays hit the mesh. It costs some speed, and makes a
+// diced mesh, whose faces share their edges exactly, closed to rays.
+//
 // How each is built:
 //
 // 1. A prototype: a scene with one triangle geometry, its points shared in
@@ -24,6 +34,10 @@
 //    the id of its placement's index.
 //
 // After each commit, Embree's error on the thread says whether it failed.
+//
+// Sources:
+// - Intel, "Embree API Reference", https://www.embree.org/api.html;
+//   rtcSetSceneFlags, RTC_SCENE_FLAG_ROBUST.
 
 #include "bvh.h"
 
@@ -182,20 +196,31 @@ Status AttachLight(RTCDevice device, RTCScene scene,
   return {};
 }
 
+// A new scene on `device`, robust (see this file's description); null when
+// Embree cannot create one, whose error the caller's build then reports.
+Scene NewRobustScene(RTCDevice device) {
+  Scene scene(rtcNewScene(device));
+  if (scene.get() != nullptr) {
+    rtcSetSceneFlags(scene.get(), RTC_SCENE_FLAG_ROBUST);
+  }
+  return scene;
+}
+
 }  // namespace
 
 std::expected<Scene, Error> BuildPrototype(RTCDevice device,
                                            const device::Prototype& prototype,
                                            BvhKind kind) {
-  Scene scene(rtcNewScene(device));
+  Scene scene = NewRobustScene(device);
   if (scene.get() == nullptr) {
     return std::unexpected(BuildError(device, prototype.path));
   }
   if (kind == BvhKind::kRefittable) {
     // Embree builds each geometry's BVH apart, with its own quality, only
-    // at the scene's low quality.
+    // in a dynamic scene at low quality. Dynamic joins the robust flag.
     rtcSetSceneBuildQuality(scene.get(), RTC_BUILD_QUALITY_LOW);
-    rtcSetSceneFlags(scene.get(), RTC_SCENE_FLAG_DYNAMIC);
+    rtcSetSceneFlags(scene.get(),
+                     rtcGetSceneFlags(scene.get()) | RTC_SCENE_FLAG_DYNAMIC);
   }
   if (!prototype.triangles.empty()) {
     AttachTriangles(device, scene.get(), prototype, kind);
@@ -223,7 +248,7 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
 
 std::expected<Scene, Error> BuildLight(RTCDevice device,
                                        device::LightShape& shape) {
-  Scene scene(rtcNewScene(device));
+  Scene scene = NewRobustScene(device);
   if (scene.get() == nullptr) {
     return std::unexpected(BuildError(device, "a light"));
   }
@@ -239,7 +264,7 @@ std::expected<Scene, Error> BuildLight(RTCDevice device,
 }
 
 TopLevel::TopLevel(RTCDevice device)
-    : device_(device), scene_(rtcNewScene(device)) {}
+    : device_(device), scene_(NewRobustScene(device)) {}
 
 void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
                    const Placement& placement) {
