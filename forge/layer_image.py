@@ -109,6 +109,7 @@ LAYERS = {
                     "OpenColorIO",
                     "fmt",
                     "robin-map",
+                    "json",
                     "libtiff",
                     "pugixml",
                     "ptex",

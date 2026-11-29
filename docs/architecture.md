@@ -128,7 +128,7 @@ own, and other operating systems or GPU vendors.
        ▼                            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
-│       ocio, osl, opensubdiv, openvdb                                 │
+│       ocio, osl, opensubdiv, openvdb, json                           │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ core  errors, log and progress, CPU topology, NUMA memory policy,    │

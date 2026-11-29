@@ -49,6 +49,9 @@
 !third_party/config/robin-map.cmake
 !third_party/patches/robin-map/
 !third_party/robin-map/
+!third_party/config/json.cmake
+!third_party/patches/json/
+!third_party/json/
 !third_party/config/libtiff.cmake
 !third_party/patches/libtiff/
 !third_party/libtiff/

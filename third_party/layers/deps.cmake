@@ -3,9 +3,9 @@
 #
 # Layer "deps": the libraries umbra builds against (GoogleTest, Google
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
-# pystring, OpenColorIO, MaterialX, {fmt}, robin-map, libtiff, pugixml, Ptex,
-# OpenImageIO, OpenVDB, OSL, OpenUSD and Open Image Denoise), built with the
-# toolchain image's clang.
+# pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json, libtiff,
+# pugixml, Ptex, OpenImageIO, OpenVDB, OSL, OpenUSD and Open Image Denoise),
+# built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for x86-64-v3, without exceptions where the project allows it, and finds
 # the libraries next to it through RUNPATH ($ORIGIN).
@@ -79,8 +79,8 @@ endif()
 # the install prefix (under the staging directory when there is one). Each
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
-  yaml-cpp pystring OpenColorIO fmt robin-map libtiff pugixml ptex OpenImageIO
-  openvdb OpenShadingLanguage MaterialX OpenUSD oidn)
+  yaml-cpp pystring OpenColorIO fmt robin-map json libtiff pugixml ptex
+  OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
@@ -161,13 +161,14 @@ ExternalProject_Add_Step(oneTBB tsan
 # the layer is.
 #
 # A header-only dependency compiles nothing and so writes no compile database.
-# The layer writes one for it instead, with an entry per header under the
-# directory named by umbra_deps_headers_<name>, each parsed as a C++ header
-# with the flags umbra compiles it with.
+# The layer writes one for it instead, with an entry per header (.h or .hpp)
+# under the directory named by umbra_deps_headers_<name>, each parsed as a C++
+# header with the flags umbra compiles it with.
 set(umbra_deps_index "${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}/share/clangd/deps.idx")
-set(umbra_deps_header_only openqmc robin-map)
+set(umbra_deps_header_only openqmc robin-map json)
 set(umbra_deps_headers_openqmc include)
 set(umbra_deps_headers_robin-map include)
+set(umbra_deps_headers_json include)
 set(umbra_deps_databases "")
 foreach(dependency IN LISTS umbra_deps)
   if(NOT dependency IN_LIST umbra_deps_header_only)
@@ -177,7 +178,8 @@ foreach(dependency IN LISTS umbra_deps)
   endif()
   ExternalProject_Get_Property(${dependency} SOURCE_DIR)
   set(include_dir "${SOURCE_DIR}/${umbra_deps_headers_${dependency}}")
-  file(GLOB_RECURSE headers LIST_DIRECTORIES false "${include_dir}/*.h")
+  file(GLOB_RECURSE headers LIST_DIRECTORIES false "${include_dir}/*.h"
+       "${include_dir}/*.hpp")
   list(SORT headers)
   set(entries "")
   foreach(header IN LISTS headers)
