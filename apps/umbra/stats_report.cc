@@ -197,11 +197,9 @@ Value SyncOf(const delegate::SyncStatistics& sync) {
 // include/umbra/device/commit_figures.h).
 Value DeviceCommitOf(const delegate::DeviceCommitStatistics& device) {
   const device::CommitFigures& figures = device.figures;
-  const delegate::PhaseTime time =
-      figures.copy_time + figures.structures_time + figures.top_level_time;
   return Object{
       {.name = "name", .value = device.name},
-      {.name = "seconds", .value = Seconds(time)},
+      {.name = "seconds", .value = Seconds(figures.time())},
       {.name = "held_bytes", .value = figures.held_bytes},
       {.name = "copied_bytes", .value = figures.copied_bytes},
       {.name = "copy_seconds", .value = Seconds(figures.copy_time)},

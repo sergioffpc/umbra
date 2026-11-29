@@ -305,8 +305,7 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
   const std::uint64_t built = tally_.refits + tally_.builds;
   const std::uint64_t gases = CountGases(prototypes_) + CountGases(lights_);
   last_commit_.structures_kept = gases > built ? gases - built : 0;
-  last_commit_.copy_time =
-      (Clock::now() - start) - tally_.time - last_commit_.top_level_time;
+  last_commit_.SetTotalTime(Clock::now() - start);
   return committed;
 }
 

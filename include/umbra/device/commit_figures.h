@@ -71,6 +71,19 @@ struct CommitFigures {
   std::uint64_t top_level_instances = 0;
   // The time of the top level's build.
   std::chrono::duration<double> top_level_time{};
+
+  // The commit's whole time: its copies', its structures' and its top
+  // level's, which add up to it.
+  [[nodiscard]] std::chrono::duration<double> time() const {
+    return copy_time + structures_time + top_level_time;
+  }
+
+  // Sets copy_time to what `total`, the commit's whole time on the host's
+  // clock, leaves once structures_time and top_level_time are counted, so
+  // that time() gives `total` back.
+  void SetTotalTime(std::chrono::duration<double> total) {
+    copy_time = total - structures_time - top_level_time;
+  }
 };
 
 }  // namespace umbra::device

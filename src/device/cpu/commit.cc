@@ -533,8 +533,7 @@ Status Commit(Held& held, const device::ChangeSet& changes, RTCDevice device,
   }
   const Clock::time_point end = Clock::now();
   figures.top_level_time = end - built;
-  figures.copy_time =
-      (end - start) - figures.structures_time - figures.top_level_time;
+  figures.SetTotalTime(end - start);
   CountCommit(held, changes, figures);
   LogCommit(name, held, changes);
   return {};
