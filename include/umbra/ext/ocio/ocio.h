@@ -27,6 +27,26 @@
 // D65, (0.3127, 0.3290). A raw space is no color at all (normals,
 // roughness, masks): its values are not converted.
 //
+// A renderer computes in a linear space because light is linear. The
+// radiance reaching a point is the sum of the radiance each light and each
+// surface sends it; a surface reflects the radiance it receives scaled by
+// its reflectance; a pixel is the mean of its samples. Sums, products and
+// means give the right light only on values proportional to it. On encoded
+// values they do not: the sRGB value 0.5 decodes to 0.214, about a fifth of
+// the light of 1.0, not half, so a mean of encoded samples, a filtered
+// texture or a light added to an encoded color would come out too dark or
+// too bright. Every encoded value is therefore decoded before any
+// arithmetic touches it.
+//
+// A renderer also computes in one space, because the same triple names
+// different colors in spaces of different primaries. The pure red of sRGB,
+// (1, 0, 0), is about (0.61, 0.07, 0.02) in ACEScg, whose own (1, 0, 0) is a
+// far more saturated red. Adding or multiplying a triple of one space with
+// a triple of another mixes two different meanings of red, green and blue,
+// and the result is no color either space would give. Every color is
+// therefore converted into the one space the renderer computes in, as soon
+// as it is read.
+//
 // Between two linear spaces a color converts by a 3 × 3 matrix: each space
 // has a matrix M that takes its RGB to CIE XYZ, built from its primaries
 // and white point, and RGB_dst = M_dst⁻¹ · A · M_src · RGB_src, with A a
