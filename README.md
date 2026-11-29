@@ -13,7 +13,7 @@ line. Give it a USD stage, and it renders the render products the stage's
 render settings describe, frame by frame, writing each one as an OpenEXR
 file with its color, albedo, normals, depth and denoised color. It renders
 on every CPU and NVIDIA GPU of the machine at once, or on the ones you
-choose, and you can watch the frames fill in, tile by tile, in
+choose, and you can watch the frames clear up, pass by pass, in
 [tev](https://github.com/Tom94/tev). Its lights behave as real lights do:
 every light lights everything, and the artistic controls USD offers (light
 linking, diffuse and specular multipliers, …) are ignored, with a warning.
@@ -169,7 +169,8 @@ in a product's name to write each frame to its own file.
 ### Watching a render
 
 Umbra can show its frames in [tev](https://github.com/Tom94/tev) as they
-render, tile by tile. Start tev first, then render with `--display=tev`:
+render, the whole image from the first samples on, its noise clearing as
+more samples come in. Start tev first, then render with `--display=tev`:
 
 ```sh
 tev </dev/null &                                       # listens on 127.0.0.1:14158
@@ -183,8 +184,9 @@ instead.
 
 Each render product of each frame opens as an image in tev, named after its
 file and with the channels of its OpenEXR file, one layer per render var
-(`color`, `albedo`, `normal`, …). Its tiles fill in as the devices finish
-them. The OpenEXR files are written as usual.
+(`color`, `albedo`, `normal`, …). It shows the whole image a few times a
+second, the mean of the samples rendered so far, until every sample is in.
+The OpenEXR files are written as usual.
 
 A tev that listens elsewhere is named in full, as `--display=tev:<host>` or
 `--display=tev:<host>:<port>`. An IPv6 host goes in brackets, as

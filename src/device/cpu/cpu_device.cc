@@ -15,15 +15,14 @@
 //    replaced.
 // 2. Render makes the product's camera model from the camera it holds, plans
 //    the film's layout, then, on the arena, readies the film and the
-//    sampler's cache and renders the tiles it takes, one batch of as many
-//    tiles as the arena has threads at a time (src/device/cpu/render.h).
+//    sampler's cache and renders the batches of passes it takes, each over
+//    every pixel, and hands its film to the host (src/device/cpu/render.h).
 // 3. Intersect traces one ray through the top level of the last commit.
 
 #include "umbra/device/cpu/cpu_device.h"
 
 #include <embree4/rtcore_device.h>
 
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -106,7 +105,8 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
 }
 
 std::expected<void, Error> CpuDevice::Render(
-    const device::FrameParameters& frame, device::TileQueue& tiles) {
+    const device::FrameParameters& frame, device::PassCounter& passes,
+    device::HostFilm& film) {
   State& state = *state_;
   const std::optional<device::CameraModel> camera = device::FrameCameraModel(
       state.held.cameras, frame,
@@ -125,22 +125,17 @@ std::expected<void, Error> CpuDevice::Render(
   }
   Status status;
   // On the arena: the film and the sampler's cache are first touched, so
-  // allocated, on the node, and the tiles render on its threads.
+  // allocated, on the node, and the passes render on its threads.
   state.arena.Execute([&] {
     internal::PrepareFilm(state.film, *layout, state.name);
     const internal::RenderInputs inputs{
         .device = this,
-        .sampling =
-            {
-                .camera = &*camera,
-                .sampler_cache = state.film.sampler_cache.data(),
-                .samples_per_pixel = frame.samples_per_pixel,
-            },
-        // One tile per thread of the arena in each batch.
-        .batch_size = static_cast<std::uint64_t>(state.arena.concurrency()),
+        .camera = &*camera,
+        .sampler_cache = state.film.sampler_cache.data(),
     };
     status = internal::RenderBatches(
-        inputs, frame, tiles, {.layout = &*layout, .film = state.film.planes});
+        inputs, frame, passes, film,
+        {.layout = &*layout, .film = state.film.planes});
   });
   return status;
 }

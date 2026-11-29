@@ -10,9 +10,9 @@
 // shaped light, in object space, and a top level that instances them in
 // world space, with one transform per motion sample. See
 // src/device/cpu/trace.h for how Embree traces a ray, and
-// include/umbra/device/device.h for devices, frames and tiles. A device is
-// one NUMA node so that its threads read only memory attached to their
-// node; see include/umbra/core/cpu_topology.h.
+// include/umbra/device/device.h for devices, frames and sample passes. A device
+// is one NUMA node so that its threads read only memory attached to their node;
+// see include/umbra/core/cpu_topology.h.
 
 #ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
 #define UMBRA_DEVICE_CPU_CPU_DEVICE_H_
@@ -94,10 +94,11 @@ struct Hit {
 // intersect. A top-level BVH, rebuilt at every commit, instances them,
 // with one transform per motion sample of an instance that moves.
 //
-// It renders a product with a placeholder integrator: one tile per thread
-// of its arena in each batch it takes, each sample of a pixel a primary
-// ray, cast against its BVHs, and its pixels the mean of their samples, as
-// the single-source placeholder pixel of umbra/device/film.h gives them:
+// It renders a product with a placeholder integrator: a few sample passes
+// in each batch it takes, spread over every pixel across the threads of its
+// arena, each sample of a pixel a primary ray, cast against its BVHs, and
+// its pixels the running mean of their samples, as the single-source
+// placeholder pixel and film of umbra/device/film.h give them:
 // the color 0.5·d + 0.5 of the ray's world direction d, with an alpha of 1;
 // the depth of the first hit, in meters, +∞ where there is none; its
 // geometric normal in world space, facing the ray, 0 where there is none;
@@ -139,7 +140,8 @@ class CpuDevice final : public device::Device {
   // Fails with kInternal when it holds no camera of `frame`'s id, and with
   // kInvalidArgument when `frame` has more vars than kMaxFilmPlanes.
   [[nodiscard]] std::expected<void, core::Error> Render(
-      const device::FrameParameters& frame, device::TileQueue& tiles) override;
+      const device::FrameParameters& frame, device::PassCounter& passes,
+      device::HostFilm& film) override;
 
   // What `ray` meets first, at its time, among the prototypes and the
   // shaped lights committed; none when it meets nothing, or after a commit

@@ -64,7 +64,7 @@ shows the direction of the camera rays (see the README's Status).
   IES profiles, .oso shaders)       Hydra          │              │     product and frame
                                                    │              │
   $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
-                                                   └──────┬───────┘     tiles over TCP
+                                                   └──────┬───────┘     images over TCP
                                                           │
                                          renders on       │
                           ┌───────────────────────────────┼─────────────┐
@@ -81,7 +81,7 @@ shows the direction of the camera rays (see the README's Status).
 | USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
 | OpenEXR files | Each render product of each frame, one layer per render var. |
-| tev | Each product's tiles as they finish, over tev's TCP protocol. |
+| tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
@@ -142,9 +142,9 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams its tiles to tev. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders. | `apps/umbra/main.cc` |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `device` | The `Device` interface, the views of render data and change sets it is handed, the tile counter, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
+| `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
@@ -163,8 +163,9 @@ module depends on `device`, never the reverse.
   settings)            surfaces diced)        already holds)
                                                    │
  render task ── per product ─► render pass ─► render buffers ─► denoiser
-                                (frame                          (Open Image
-                                 parameters, tile counter)       Denoise)
+                                (frame          (merged         (Open Image
+                                 parameters,     films)          Denoise)
+                                 pass counter)
 ```
 
 - **Prims** convert what Hydra hands them into **host copies**, in umbra's
@@ -178,8 +179,9 @@ module depends on `device`, never the reverse.
   sync, and renders each render product through a **render pass** after the
   commit.
 - The **render pass** creates the render buffers of the product's render
-  vars, hands every device the frame parameters and a fresh tile counter,
-  and runs the **denoiser** once the devices have finished.
+  vars, hands every device the frame parameters and a fresh pass counter,
+  merges the devices' films into the render buffers once they have
+  finished, and runs the **denoiser** on them.
 
 ### Level 2: inside a device
 
@@ -188,14 +190,16 @@ module depends on `device`, never the reverse.
  (views of     (ids      (in the       (per prototype, per       │
   host copies)  applied)  device's      light shape, one top     │
                           memory)       level)                   ▼
- tile counter ─► render tiles into the film ─► copy each tile into the
-                 (camera rays, sampler,         render buffers, mark it
-                  trace, integrator)            final for the display
+ pass counter ─► render a batch of passes ─► after the last batch (or
+                 into the film's running       every batch, for a display):
+                 means (camera rays,           copy the film and its count
+                 sampler, trace, integrator)   of passes to the host
 ```
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
-renders tiles on its arena's threads; the GPU device builds OptiX GAS and
-IAS, and renders a batch of tiles per launch. Both run the same
+renders a few passes per batch over every pixel on its arena's threads; the
+GPU device builds OptiX GAS and IAS, and renders a batch of passes per
+launch over the whole data window. Both run the same
 single-source code for camera rays, the pixel filter, the sampler and the
 film, compiled by clang for the CPU and by nvcc for the GPU.
 
@@ -212,10 +216,11 @@ umbra render scene.usda                                     apps/umbra
     commit the change set to every device                   delegate
       each device updates its render data in its own memory device::cpu, device::gpu
     for each render product:
-      the devices take tiles from one counter and render    device::cpu, device::gpu
-        them into their film
-      each finished tile is copied into the render buffers  device::cpu, device::gpu
-        and shown on the display (tev)                      apps/umbra
+      the devices take sample passes from one counter and   device::cpu, device::gpu
+        render them into their films
+      the display thread merges copies of the films and     delegate
+        shows the whole image (tev)                         apps/umbra
+      the films are merged into the render buffers          delegate
       the denoised color is denoised from the whole image   delegate
       the product is written as an OpenEXR file             apps/umbra
 ```
@@ -247,22 +252,30 @@ Every device commits on a host thread of its own, at the same time. The
 change set is read only during the commit: after it, a device holds
 everything it renders from, and reads nothing else while it renders.
 
-### Tiles from one counter
+### Sample passes from one counter
 
 ```text
- render pass: tile counter = 0, tiles of 64×64 pixels over the data window
+ render pass: pass counter = 0, up to the product's samples per pixel
 
- cpu0 ── take batch ─► render ─► copy into render buffers ─► take batch ─► …
- cpu1 ── take batch ─► render ─► copy into render buffers ─► …
- gpu0 ── take batch (≈1 Mpixel, one launch) ─► render ─► copy ─► …
-                                                   │
-                         display thread ◄──────────┘ tile final: send to tev
+ cpu0 ── take batch (a few passes) ─► render into its film ─► take batch ─► …
+ cpu1 ── take batch (a few passes) ─► render into its film ─► …
+ gpu0 ── take batch (one launch) ─► render into its film ─► …
+              │ with a display: copy each film to the host after every batch
+              ▼
+ display thread: every 250 ms, merge the copies, send the whole image to tev
+
+ counter exhausted ─► each device hands its film and count of passes to the
+                      host ─► render pass merges them, weighted by count,
+                      in device order, into the render buffers
 ```
 
-Each device takes batches of tiles from the same atomic counter until none
-is left, so a faster device simply takes more. A tile is final once a device
-has copied it into the render buffers; the display, on a host thread of its
-own, sends it to tev from there.
+A sample pass is one sample of every pixel; pass s draws sample s of each
+pixel's sequence, so a pass computes the same on any device. Each device
+takes batches of passes from the same atomic counter until the product's
+samples per pixel are taken, the last batch cut there, so a faster device
+simply takes more. Each film holds the running mean of its device's samples;
+the merge weighs each by its count of passes, which makes the mean of every
+sample. On one device the image is the same bit for bit from run to run.
 
 ## 7. Deployment view
 
@@ -318,9 +331,9 @@ kind of prim let every device hold its prims in flat tables.
 ### The hot path
 
 Everything that allocates (copies, acceleration structures, films,
-samplers' caches) happens at the commit or at a device's first render. From
-the moment a device takes a tile to its copy into the render buffers, its
-functions are declared `[[clang::nonblocking]]`: clang rejects a call to
+samplers' caches) happens at the commit or at a device's first render.
+Within a batch of sample passes, from its first pixel to its last, a
+device's functions are declared `[[clang::nonblocking]]`: clang rejects a call to
 anything not declared so, and the `check-rtsan` preset fails if one
 allocates, locks or blocks at run time
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares

@@ -23,8 +23,9 @@ namespace umbra::device {
 
 // Calls every single-source entry point once per thread: a camera ray from
 // the sampler's samples, its intersection with a light's shape, the pixel
-// filter's density and sampling, and a placeholder pixel written into a
-// film of 32 × 1 pixels at `out`.
+// filter's density and sampling, and a placeholder pixel of one pass taken
+// into a film of 32 × 1 pixels at `out`, whose running means it then
+// updates.
 __global__ void CallSingleSource(const CameraModel* model, const void* cache,
                                  const LightShape* shape,
                                  const FilmLayout* layout, float* out) {
@@ -42,14 +43,18 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
   out[threadIdx.x] = hit.distance + PixelFilterDensity(ray.time) +
                      SamplePixelFilter(ray.time, ray.time).x;
   const PixelSampling sampling{
-      .camera = model, .sampler_cache = cache, .samples_per_pixel = 1};
+      .camera = model,
+      .sampler_cache = cache,
+      .passes = {.first = 0, .end = 1},
+  };
   const auto trace = [&](const CameraRay&) {
     return FirstHit{.distance = hit.distance, .normal = hit.normal};
   };
   const PixelWindow window{.x_min = 0, .y_min = 0, .x_end = 32, .y_end = 1};
-  WritePixel(PlaceholderPixel(sampling, column, 0, trace),
-             PixelIndex(window, column, 0), *layout,
-             {out, TileRowOffset(window, window, 1, 1)});
+  AccumulatePixel(PlaceholderPixel(sampling, column, 0, trace),
+                  {.before = 1, .batch = sampling.passes.size()},
+                  PixelIndex(window, column, 0), *layout,
+                  {out, PixelIndex(window, window.x_end - 1, 0) + 1});
 }
 
 }  // namespace umbra::device

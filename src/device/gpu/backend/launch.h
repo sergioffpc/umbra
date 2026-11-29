@@ -5,9 +5,9 @@
 // writes it and the programs (placeholder.cu) read it: plain data, with the
 // GPU's addresses as integers, so that the same bytes mean the same thing
 // to clang's host code and to nvcc's device code. The host writes it into
-// the GPU's memory once per render product; OptiX copies it into the
-// programs' constant memory at each launch. See pipeline.h for how a launch
-// runs the programs.
+// the GPU's memory before each launch, which renders one batch of sample
+// passes; OptiX copies it into the programs' constant memory. See
+// pipeline.h for how a launch runs the programs.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
 #define UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
@@ -25,10 +25,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
-// The parameters of a launch, which renders a batch of tiles: one thread per
-// pixel of a tile, one tile per layer of the launch. The launch index
-// (x, y, z) is the pixel (x, y) of the tile `tiles[z]`, from its top-left
-// corner; threads past a tile's right or bottom edge do nothing.
+// The parameters of a launch, which renders a batch of sample passes over
+// the whole data window: one thread per pixel, the launch index (x, y) the
+// pixel (x, y) from the window's top-left corner, which draws one sample
+// per pass of the batch and takes their mean into its running mean.
 struct LaunchParams {
   // The camera model of the product's camera, which makes each sample's ray
   // (include/umbra/device/camera_rays.h).
@@ -43,19 +43,18 @@ struct LaunchParams {
   // for a light without one. The intersection program indexes it with the
   // instance id, which is the light's id.
   CUdeviceptr light_shapes = 0;
-  // The tiles of the launch: a device::PixelWindow each, as many as the
-  // launch's depth, in pixels of the image.
-  CUdeviceptr tiles = 0;
   // The film: `layout.floats` floats, each plane laid out as its render
   // buffer.
   CUdeviceptr film = 0;
   // Where each render var's plane lies in the film, and its channels
   // (include/umbra/device/film.h).
   device::FilmLayout layout;
-  // The data window, which the film covers.
+  // The data window, which the film covers and the launch spans.
   device::PixelWindow window;
-  // The samples each pixel averages; 0 is taken as 1.
-  std::uint32_t samples_per_pixel = 1;
+  // The passes of the batch: each pixel draws one sample per pass.
+  device::PassBatch passes{};
+  // The passes the film holds before the batch: n of its running means.
+  std::uint64_t rendered = 0;
 };
 
 }  // namespace umbra::device::gpu::backend

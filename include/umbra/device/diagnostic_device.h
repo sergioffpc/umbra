@@ -67,9 +67,11 @@ class DiagnosticDevice final : public Device {
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const ChangeSet& changes) override;
 
-  // Renders nothing, and takes no tile: returns at once.
+  // Renders nothing, and takes no pass: returns at once, leaving `film`
+  // with none.
   [[nodiscard]] std::expected<void, core::Error> Render(
-      const FrameParameters& frame, TileQueue& tiles) override;
+      const FrameParameters& frame, PassCounter& passes,
+      HostFilm& film) override;
 
   // What it keeps of the prims it holds: a table per kind, by id, of their
   // paths, sizes, references and digests, never their values. Public, and

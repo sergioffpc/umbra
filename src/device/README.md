@@ -30,16 +30,18 @@ Public headers (`include/umbra/device/`):
 - `device.h`: the `Device` interface, which commits a change set into the
   device's own memory and renders a render product from it, and the frame
   parameters a device receives for each product besides render data: its
-  image, its samples per pixel and the render buffers of the vars it
-  renders. `TileQueue` is the counter every device takes the product's
-  tiles from, in batches, 64×64 pixels of its data window each. A device finishes each tile once it has copied it
-  into the render buffers, which marks its pixels final for a display and
-  counts it in the product's progress phase
-  (docs/adr/0014-frames-render-in-tiles-from-one-counter.md,
-  docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
-  `TileQueue::ForEachBatch` is the loop every device takes its batches
-  with, and `DeviceName` names every device, `cpu<node>` and
-  `gpu<ordinal>`.
+  image, its samples per pixel, the vars it renders and when it copies its
+  film to the host. `PassCounter` is the counter every device takes the
+  product's sample passes from, in batches, each pass one sample of every
+  pixel of its data window, the last batch cut at the samples per pixel;
+  `PassCounter::ForEachBatch` is the loop every device takes its batches
+  with, which counts each batch in the product's progress phase. A device
+  hands its film and its count of passes to a `HostFilm`, after its last
+  batch or, for a display, after every batch, and `MergeFilms` merges the
+  devices' films into the render buffers, the mean of their means weighted
+  by their passes, in the devices' order
+  (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+  `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
 - `id_table.h`: header-only, for the GPU module too. `IdTable`, the prims
   of one kind a device holds by id, each at an address that stays put
   until its id is removed, and `ApplyIds`, how every device applies the
@@ -81,20 +83,23 @@ Public headers (`include/umbra/device/`):
 - `film.h`: the film every device renders a product into, single-source.
   `PlanFilm` lays out one float32 plane per render var, at most
   `kMaxFilmPlanes`, each as its var's render buffer, into a `FilmLayout` of
-  fixed capacity, which a GPU reads as plain data. `PixelIndex` and
-  `TileRowOffset` find a pixel and a tile's row in a plane and its render
-  buffer, `WritePixel` writes a pixel into each plane, and
-  `PlaceholderPixel`, a template over the device's trace of a camera ray,
-  is the placeholder integrator's pixel: the mean over its samples of the
-  color 0.5·direction + 0.5 with alpha 1, the depth of the first hit, +∞
-  where a ray meets nothing, and its geometric normal.
+  fixed capacity, which a GPU reads as plain data. `PixelIndex` finds a
+  pixel in a plane and its render buffer. Each plane holds the running mean
+  of the device's samples: `UpdateMean` takes the mean of a batch of
+  passes into it, weighted by the batch's samples, and `AccumulatePixel`
+  does so for a pixel in each plane. `PlaceholderPixel`, a template over
+  the device's trace of a camera ray, is the placeholder integrator's
+  pixel over a `PassBatch`: the mean over the batch's samples, pass s
+  drawing sample s, of the color 0.5·direction + 0.5 with alpha 1, the
+  depth of the first hit, +∞ where a ray meets nothing, and its geometric
+  normal.
 - `single_source.h`: `UMBRA_HOST_DEVICE`, which marks the functions written
   once for the CPU and the GPU: clang compiles them for the CPU devices, and
   nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares those of the hot
   path `[[clang::nonblocking]]` for clang, and nothing for nvcc. `single_source_check.cu` calls them from a
   kernel, for nvcc to compile them whenever the GPU module builds; nothing
   runs it.
-- `diagnostic_device.h`: a device that renders nothing, takes no tile, and checks each
+- `diagnostic_device.h`: a device that renders nothing, takes no pass, and checks each
   change set it receives instead, against what it holds from the commits
   before: ids in range, an id removed or updated held and an id added free,
   an update carrying only the members its change flags name,

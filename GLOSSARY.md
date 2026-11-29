@@ -46,22 +46,26 @@ renders motion blur and depth of field, the samples per pixel and the render
 buffers to fill
 (docs/adr/0013-devices-render-from-their-own-memory.md).
 
-**Tile**:
-A block of 64×64 pixels of a render product's data window, smaller on its
-right and bottom edges: the unit of work devices take, in batches, from
-the counter they share while the product renders
-(docs/adr/0014-frames-render-in-tiles-from-one-counter.md).
+**Sample pass**:
+One sample of every pixel of a render product's data window; pass s draws
+sample s of each pixel's sequence. The unit of work devices take, in
+batches, from the counter they share while the product renders, until the
+product's samples per pixel are taken
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 **Film**:
-Where a device renders its tiles, in its own memory: float32 values of
-every render var over a render product's data window, from which the device
-copies each tile into the render buffers as soon as it has rendered it
-(docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
+Where a device renders its sample passes, in its own memory: the running
+mean, in float32, of the samples it has rendered of every render var over a
+render product's data window, with its count of passes. Once the devices
+are done, the films are merged into the render buffers, weighted by their
+counts
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 **Display**:
-What shows the render products while they render, tile by tile, from a host
-thread of its own: tev, with `--display`
-(docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
+What shows the render products while they render, the whole data window
+every few hundred milliseconds, merged from copies of the devices' films,
+from a host thread of its own: tev, with `--display`
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 ## What umbra renders
 

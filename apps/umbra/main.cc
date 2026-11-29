@@ -27,9 +27,9 @@
 //
 // The render itself belongs to the render delegate, which syncs the stage
 // into host copies and commits them to every device (see
-// src/delegate/hydra.h); the devices render each product in tiles (see
-// include/umbra/device/device.h), the render vars it holds are described
-// in src/delegate/render_vars.h and the denoise in
+// src/delegate/hydra.h); the devices render each product in sample passes
+// (see include/umbra/device/device.h), the render vars it holds are
+// described in src/delegate/render_vars.h and the denoise in
 // src/delegate/denoiser.h.
 //
 // 1. Set the main thread's floating-point state (subnormals flushed to

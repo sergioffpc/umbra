@@ -4,9 +4,10 @@
 // The interface every device implements
 // (docs/adr/0013-devices-render-from-their-own-memory.md), the frame
 // parameters a device receives for each render product besides its render
-// data, and the counter devices take the product's tiles from
-// (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). This file
-// owns the theory of devices, frames and tiles.
+// data, the counter devices take the product's sample passes from, and the
+// films they hand the host
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
+// file owns the theory of devices, frames and sample passes.
 //
 // A device is what a render runs on: the cores of one NUMA node, or one
 // GPU. Reading memory across sockets, or over the PCIe bus, is slower than
@@ -24,31 +25,39 @@
 // render data (see include/umbra/device/accel_update.h). Then the render
 // pass renders the frame's render products one at a time, giving every
 // device the product's frame parameters: the shutter, the camera, the
-// image, the samples per pixel and the render buffers to fill.
+// image, the samples per pixel and the render vars to fill.
 //
 // Every device of the render works on the same render product at once, on
-// different pixels. The product's data window is cut into tiles of
-// kTileSize × kTileSize pixels, numbered row by row, and the devices take
-// tiles from one shared atomic counter, the next tile to render. A device
-// takes a batch of consecutive tiles with one fetch_add of the batch's
-// size, renders them, and comes back for more until the counter passes the
-// last tile. This balances the load without measuring anything: a device
-// twice as fast comes back twice as often, and so renders twice the tiles,
-// and the devices finish within about one batch of each other. A batch
-// amortises the one atomic operation over many tiles, so the counter is
-// touched once per batch, outside the hot path, and is the only data the
-// devices share while a product renders. Each kind of device takes batches
-// of its own size, large enough to fill its hardware.
+// different samples of every pixel. A sample pass is one sample of every
+// pixel of the data window, and pass s draws sample s of each pixel's
+// sequence (see include/umbra/device/sampler.h), so a pass computes the
+// same whichever device renders it. The devices take passes from one shared
+// atomic counter, the next pass to render: a device takes a batch of
+// consecutive passes with one fetch_add of the batch's size, renders them,
+// and comes back for more until the counter reaches the product's samples
+// per pixel; the last batch is cut there, so the product renders exactly
+// the samples it asks for. This balances the load without measuring
+// anything: a device twice as fast comes back twice as often, and so renders
+// twice the passes, and the devices finish within about one batch of each
+// other. A batch amortises the one atomic operation over every pixel of
+// several passes, so the counter is touched once per batch, outside the hot
+// path, and is the only data the devices share while a product renders.
+// Each kind of device takes batches of its own size, large enough to fill
+// its hardware.
 //
-// No tile depends on another: each sample counts for its own pixel only,
-// with weight 1, since the pixel filter is sampled rather than splatted
-// (see include/umbra/device/pixel_filter.h). A tile's pixels are final as
-// soon as its device has rendered it, so the device copies the tile from
-// its own film (see include/umbra/device/film.h) into the render buffers
-// right away, without a lock, since no two devices render the same tile,
-// and marks it finished. A display may then show it while the other tiles
-// render (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
-// The order in which tiles render does not change the image.
+// Each sample counts for its own pixel only, with weight 1, since the pixel
+// filter is sampled rather than splatted (see
+// include/umbra/device/pixel_filter.h). So a pixel's value is the mean of
+// its samples, whatever device drew them, and each device's film holds the
+// running mean of the samples it has rendered, with its count of passes (see
+// include/umbra/device/film.h). Once the counter is exhausted, each device
+// hands its film to the host, and the render pass merges the films into the
+// render buffers: each value the mean of the devices' means weighted by
+// their counts, which is the mean of all the samples. It merges them in a
+// fixed order, so the same counts give the same image; one device gives the
+// same image bit for bit from run to run. A display, when there is one, has
+// each device also copy its film to the host after every batch, and shows
+// the merge of those copies while the passes go.
 
 #ifndef UMBRA_DEVICE_DEVICE_H_
 #define UMBRA_DEVICE_DEVICE_H_
@@ -58,6 +67,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <mutex>
 #include <new>
 #include <span>
 #include <string>
@@ -69,6 +79,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 
@@ -93,8 +104,8 @@ struct Shutter {
 };
 
 // A render var a device renders, and the render buffer it fills. The
-// render buffer is host memory the render pass owns; every device writes
-// the tiles it renders into it, and no two devices write the same pixel.
+// render buffer is host memory the render pass owns, which no device
+// writes: the render pass merges the devices' films into it (MergeFilms).
 struct FilmVar {
   // The quantity the var holds (see include/umbra/device/image.h).
   VarSource source = VarSource::kColor;
@@ -105,6 +116,16 @@ struct FilmVar {
   // the render product's file, which may be fewer or more than the var's
   // quantity has (see include/umbra/device/film.h).
   std::uint32_t channels = 1;
+};
+
+// When a device copies its film to the host while it renders a product.
+enum class FilmMirroring : std::uint8_t {
+  // Once, after its last batch, for the merge: a render without a display
+  // copies no film before it.
+  kAtTheEnd,
+  // After every batch, for a display to show the passes rendered so far;
+  // the copy after the last batch is the one the merge reads.
+  kEveryBatch,
 };
 
 // What a device renders a render product with, besides its render data:
@@ -128,136 +149,149 @@ struct FrameParameters {
   // whose Monte Carlo estimate is the pixel's value (see
   // include/umbra/device/sampler.h).
   std::uint32_t samples_per_pixel = 1;
-  // The render vars it renders, each into its render buffer.
+  // The render vars it renders, each a plane of its film.
   std::span<const FilmVar> vars;
+  // When it copies its film to the host.
+  FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
 };
 
-// The width and height of a tile, in pixels: the tiles on the right and
-// bottom edges of a data window that is not a multiple of it are smaller.
-inline constexpr std::int32_t kTileSize = 64;
-
-// The tiles of a render product's data window, and the counter devices take
-// them from (docs/adr/0014-frames-render-in-tiles-from-one-counter.md): the
-// window cut into tiles of kTileSize pixels, smaller on its right and bottom
-// edges, numbered row by row from its top left. Devices take tiles in
-// batches, one atomic add per batch, until none is left, and finish each
-// tile once its pixels are in the render buffers, which counts it into the
-// product's progress. One queue serves one render product: the render pass
-// makes it as the product starts and gives it to every device.
-class TileQueue {
+// The passes of a render product, and the counter devices take them from
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
+// passes numbered from 0 to the product's samples per pixel, which devices
+// take in batches, one atomic add per batch, until none is left, counting
+// each batch into the product's progress once it is rendered. One counter
+// serves one render product: the render pass makes it as the product
+// starts and gives it to every device.
+class PassCounter {
  public:
-  // The first tile of a batch, and the tile after its last: the half-open
-  // range [first, end) of tile numbers.
-  struct Batch {
-    // The number of its first tile.
-    std::uint64_t first = 0;
-    // The number after its last tile, at most count().
-    std::uint64_t end = 0;
+  // The counter of `samples_per_pixel` passes, at least 1, whose devices
+  // count the passes they render into `progress`, if any.
+  explicit PassCounter(std::uint32_t samples_per_pixel,
+                       core::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
 
-    // Whether it holds no tile, which Take returns once the queue is
-    // exhausted.
-    [[nodiscard]] bool IsEmpty() const { return end <= first; }
-  };
+  // The number of passes: the product's samples per pixel.
+  [[nodiscard]] std::uint32_t count() const { return count_; }
 
-  // The queue of the tiles of `window`, whose devices count the tiles they
-  // finish into `progress`, if any.
-  //
-  // Each device copies each tile it renders into the render buffers as soon
-  // as the tile is rendered, then calls Finish: a tile IsFinished once its
-  // pixels in the render buffers are final, which a display may read while
-  // the other tiles render
-  // (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
-  explicit TileQueue(const PixelWindow& window,
-                     core::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
+  // The passes taken: at most count(). It may grow while it is read, as
+  // other threads take passes.
+  [[nodiscard]] std::uint32_t taken() const;
 
-  // The number of tiles.
-  [[nodiscard]] std::uint64_t count() const { return count_; }
-
-  // The tiles taken: at most count(). It may grow while it is read, as
-  // other threads take tiles.
-  [[nodiscard]] std::uint64_t taken() const;
-
-  // Takes the next `size` tiles, fewer at the end, none once every tile is
-  // taken. Callable from any thread: no two calls return the same tile.
-  [[nodiscard]] Batch Take(std::uint64_t size) [[clang::nonblocking]] {
-    // Relaxed: the counter only hands out tile numbers, and publishes no
+  // Takes the next `size` passes, fewer at the end, none once every pass
+  // is taken. Callable from any thread: no two calls return the same pass.
+  [[nodiscard]] PassBatch Take(std::uint32_t size) [[clang::nonblocking]] {
+    // Relaxed: the counter only hands out pass numbers, and publishes no
     // data another thread reads. Once it passes count(), later calls keep
-    // adding to it and get nothing.
+    // adding to it and get nothing; 64 bits keep it from wrapping around.
     const std::uint64_t first =
         next_.fetch_add(size, std::memory_order_relaxed);
     if (first >= count_) {
       return {.first = count_, .end = count_};
     }
+    const std::uint64_t end = first + size;
     return {
-        .first = first,
-        .end = first + size < count_ ? first + size : count_,
+        .first = static_cast<std::uint32_t>(first),
+        .end = end < count_ ? static_cast<std::uint32_t>(end) : count_,
     };
   }
 
-  // The pixels of tile `tile`. Callable on the hot path: it neither
-  // allocates nor locks.
-  [[nodiscard]] PixelWindow TileWindow(std::uint64_t tile) const
-      [[clang::nonblocking]];
-
-  // Marks tile `tile` finished, its pixels in the render buffers final, and
-  // counts it into the progress. Callable from any thread, once per tile, on
-  // the hot path: it neither allocates nor locks.
-  void Finish(std::uint64_t tile) [[clang::nonblocking]] {
-    // Release: the tile's pixels, written into the render buffers before
-    // it, are visible to any thread whose acquire load in IsFinished sees
-    // the flag.
-    std::span(finished_).subspan(tile, 1).front().store(
-        1, std::memory_order_release);
-    if (progress_ != nullptr) {
-      progress_->Add(1);
-    }
-  }
-
-  // Whether tile `tile` is finished: once it is, the pixels of its window in
-  // the render buffers are final, and the thread that saw it may read them.
-  [[nodiscard]] bool IsFinished(std::uint64_t tile) const {
-    return std::span(finished_).subspan(tile, 1).front().load(
-               std::memory_order_acquire) != 0;
-  }
-
-  // Takes batches of `size` tiles until none is left, and has `render`
-  // render each, a Batch, into a std::expected<void, E>: it stops at the
-  // first batch `render` fails to render, and returns its failure. It is the
-  // loop every device renders a product with, on the thread that drives it;
-  // `size` is that kind of device's batch size.
+  // Takes batches of `size` passes until none is left, and has `render`
+  // render each, a PassBatch, into a std::expected<void, E>, then counts it
+  // into the progress: it stops at the first batch `render` fails to
+  // render, and returns its failure. It is the loop every device renders a
+  // product with, on the thread that drives it; `size` is that kind of
+  // device's batch size.
   template <typename Render>
-  [[nodiscard]] std::invoke_result_t<const Render&, Batch> ForEachBatch(
-      std::uint64_t size, const Render& render) {
-    for (Batch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
+  [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
+      std::uint32_t size, const Render& render) {
+    for (PassBatch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
       if (auto rendered = render(batch); !rendered.has_value()) {
         return rendered;
+      }
+      if (progress_ != nullptr) {
+        progress_->Add(batch.size());
       }
     }
     return {};
   }
 
  private:
-  // The next tile to take, on a cache line of its own: every device's
+  // The next pass to take, on a cache line of its own: every device's
   // thread writes it, and sharing its line with the fields below, which
   // are only read, would make each of those reads miss the cache after
   // every Take (false sharing).
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint64_t> next_{0};
-  // The data window the tiles cut, in pixel coordinates.
-  alignas(std::hardware_destructive_interference_size) PixelWindow window_;
-  // The tiles in each row of tiles: the window's width over kTileSize,
-  // rounded up.
-  std::uint64_t columns_ = 0;
-  // The tiles of the window, columns_ times the rows of tiles.
-  std::uint64_t count_ = 0;
-  // What Finish counts each tile into; null when nothing shows progress.
-  // Not owned: it outlives the queue.
+  // The passes of the product.
+  alignas(std::hardware_destructive_interference_size) std::uint32_t count_;
+  // What ForEachBatch counts each batch into; null when nothing shows
+  // progress. Not owned: it outlives the counter.
   core::ProgressPhase* UMBRA_NULLABLE progress_;
-  // Whether each tile is finished, by tile number: 0 until Finish stores 1.
-  // One byte per tile, allocated when the queue is made, outside the hot
-  // path.
-  std::vector<std::atomic<std::uint8_t>> finished_;
 };
+
+// A film as the host reads it, from a HostFilm: the running mean of every
+// render var, laid out as the product's FilmLayout, and the passes they
+// average.
+struct FilmView {
+  // The means, plane after plane (see include/umbra/device/film.h).
+  std::span<const float> means;
+  // The passes they average; 0 when the device rendered none, and its
+  // means are then meaningless.
+  std::uint64_t passes = 0;
+};
+
+// A device's film in host memory, which the device writes from its own
+// thread and the render pass, or the display's thread, reads: a GPU's
+// through a device-to-host copy. A lock guards it, which a device takes
+// once per copy of its film, outside the hot path, so a reader never sees
+// half a copy. One serves one device for one render product.
+class HostFilm {
+ public:
+  // Replaces what it holds with a film of `floats` floats averaging
+  // `passes` passes, which `copy`, callable as
+  // std::expected<void, core::Error>(std::span<float>), writes into the
+  // span of `floats` floats it is given, under the lock. When `copy` fails
+  // it holds no pass, and the failure is returned. It allocates when it
+  // grows, on the device's thread.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> Write(std::uint64_t floats,
+                                                       std::uint64_t passes,
+                                                       const Copier& copy)
+      UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    means_.resize(static_cast<std::size_t>(floats));
+    std::expected<void, core::Error> copied = copy(std::span<float>(means_));
+    passes_ = copied.has_value() ? passes : 0;
+    return copied;
+  }
+
+  // Has `read`, callable as void(const FilmView&), read what it holds,
+  // under the lock: the view is valid during the call only.
+  template <typename Reader>
+  void Read(const Reader& read) const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    read(FilmView{.means = means_, .passes = passes_});
+  }
+
+ private:
+  // Held while the film is written or read.
+  mutable std::mutex mutex_;
+  // The film's means, as large as its layout's floats.
+  std::vector<float> means_ UMBRA_GUARDED_BY(mutex_);
+  // The passes they average.
+  std::uint64_t passes_ UMBRA_GUARDED_BY(mutex_) = 0;
+};
+
+// Merges `films`, the devices' films of a product laid out as `layout`, in
+// their order, into the render buffers of `vars`, in the order of the
+// layout's planes: each value the mean of the films' means weighted by
+// their passes, which is the mean of every sample they hold. A film of no
+// pass is left out, and the first film taken in is copied as it is, so one
+// device gives its own film bit for bit. Returns the passes merged; when
+// none, the render buffers are left as they were. Host code, outside the
+// hot path.
+std::uint64_t MergeFilms(std::span<const HostFilm> films,
+                         const FilmLayout& layout,
+                         std::span<const FilmVar> vars);
 
 // What a device runs on, which its name starts with.
 enum class DeviceKind : std::uint8_t {
@@ -299,14 +333,16 @@ class Device {
       const ChangeSet& changes) = 0;
 
   // Renders the render product `frame` describes, from what it committed:
-  // takes batches of tiles from `tiles` until none is left, renders them
-  // into its own film, copies each tile into the render buffers of
-  // `frame`'s vars as soon as it is rendered, and finishes it in `tiles`
-  // (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md). Other
-  // devices take the other tiles at the same time. Fails with the cause when
-  // it cannot: the render then stops.
+  // takes batches of passes from `passes` until none is left and renders
+  // each into its own film, as a running mean over the passes it renders,
+  // then writes its film and its count of passes into `film`, once after
+  // its last batch or, as `frame` asks for a display, after every batch
+  // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+  // Other devices take the other passes at the same time. A device that
+  // takes no pass leaves `film` with none. Fails with the cause when it
+  // cannot: the render then stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Render(
-      const FrameParameters& frame, TileQueue& tiles) = 0;
+      const FrameParameters& frame, PassCounter& passes, HostFilm& film) = 0;
 };
 
 }  // namespace umbra::device

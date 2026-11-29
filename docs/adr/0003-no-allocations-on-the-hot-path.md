@@ -32,6 +32,11 @@ library's.
   allocates a tile, under a lock, on each miss; a larger cache makes misses
   rarer but not absent. The GPU path uploads its textures before rendering
   and has no such exception.
+- A device renders a render product in batches of sample passes
+  (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
+  hot path is a batch, from its first pixel to its last. Taking a batch from
+  the counter the devices share and copying a film to the host, under a
+  lock a display's thread may hold, happen between batches, outside it.
 - Diagnostics on the hot path are trace messages, which exist only in debug
   builds (docs/adr/0002-cli-diagnostics-on-stderr.md); a message that formats
   a string allocates.

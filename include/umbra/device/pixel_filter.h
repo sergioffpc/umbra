@@ -43,9 +43,10 @@
 // p(x) = f(x) / ∫ f, the filter normalized. The Monte Carlo estimator of I
 // (see include/umbra/device/sampler.h) is then (1/N) Σᵢ f(Xᵢ) L(Xᵢ) /
 // (p(Xᵢ) ∫ f) = (1/N) Σᵢ L(Xᵢ): every sample weighs 1, and counts for its
-// own pixel alone. A pixel's value is the plain mean of its samples, so a
-// tile needs no margin of its neighbors' samples and devices render tiles
-// independently (docs/adr/0014-frames-render-in-tiles-from-one-counter.md).
+// own pixel alone. A pixel's value is the plain mean of its samples, so
+// devices render the passes of a pixel's samples independently and their
+// films merge with the passes' counts as the only weights
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 // A sample weight of 1 requires p ≥ 0, so the filter must be non-negative,
 // which Blackman-Harris is; a filter with negative lobes, such as
 // Mitchell-Netravali, could not be sampled this way.

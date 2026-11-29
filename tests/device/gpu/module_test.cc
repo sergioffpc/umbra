@@ -37,6 +37,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -228,9 +229,9 @@ class Scene {
   std::vector<device::Camera> cameras_;
 };
 
-// The image: 200 × 130 pixels, so that its right and bottom tiles are
-// partial (tiles are 64 × 64), and the devices' handling of a tile's edge is
-// compared too.
+// The image: 200 × 130 pixels, neither side a power of two, so that the
+// devices' indexing of a data window whose rows are not aligned is compared
+// too.
 constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
 // The pixels of the image.
 constexpr std::size_t kPixels =
@@ -245,8 +246,9 @@ struct Buffers {
 };
 
 // Renders the scene committed to `device` into new buffers, with the
-// device alone taking every tile, at 4 samples per pixel over a shutter
-// from −0.25 to 0.25.
+// device alone taking every pass, at 4 samples per pixel over a shutter
+// from −0.25 to 0.25, and its film merged into the buffers as the render
+// pass merges it.
 Buffers Render(device::Device& device) {
   Buffers buffers;
   const std::array vars = {
@@ -276,10 +278,16 @@ Buffers Render(device::Device& device) {
       .samples_per_pixel = 4,
       .vars = vars,
   };
-  device::TileQueue tiles(frame.image.window);
-  const auto rendered = device.Render(frame, tiles);
+  device::PassCounter passes(frame.samples_per_pixel);
+  std::array<device::HostFilm, 1> films;
+  const auto rendered = device.Render(frame, passes, films.front());
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
-  EXPECT_EQ(tiles.taken(), tiles.count());
+  EXPECT_EQ(passes.taken(), passes.count());
+  const auto layout = device::PlanFilm(frame);
+  EXPECT_TRUE(layout.has_value());
+  EXPECT_EQ(
+      device::MergeFilms(films, layout.value_or(device::FilmLayout()), vars),
+      passes.count());
   return buffers;
 }
 

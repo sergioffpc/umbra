@@ -17,7 +17,8 @@ Public headers (`include/umbra/delegate/`):
 
 - `session.h`: the API a render opens: `OpenSession` opens a stage into a
   `Session`, which renders it frame by frame on the devices, and `Display`
-  is what shows the products while they render, tile by tile.
+  is what shows the products while they render, the whole image at once,
+  its noise clearing as the sample passes go.
 - `render_settings.h`: the render settings, render products and render vars
   the render uses, as the delegate reads them from the stage.
 

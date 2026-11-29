@@ -2,15 +2,18 @@
 // Copyright The Umbra Authors
 //
 // Tests of the film (see include/umbra/device/film.h): its layout, the
-// indexing of its pixels, and the placeholder integrator's pixel.
+// indexing of its pixels, the running mean its pixels hold, and the
+// placeholder integrator's pixel.
 //
 // The layout is right when every plane starts where the one before ends
 // and takes w·h·c floats, and when a pixel's index counts row by row from
-// the data window's top left, overscan included: then a tile's rows are
-// the runs a device copies into the render buffers. A pixel's value is
-// right when it is the mean of its samples, each of weight 1, which is
-// what filter importance sampling makes the Monte Carlo estimate; the tests
-// trace with a stand-in whose hits they choose, so the mean is known.
+// the data window's top left, overscan included: then a plane and its
+// render buffer hold a pixel at the same index. A pixel's value is right
+// when it is the mean of its samples, each of weight 1, which is what
+// filter importance sampling makes the Monte Carlo estimate, whether they
+// come in one batch of passes or in several, taken in by the running mean;
+// the tests trace with a stand-in whose hits they choose, so the mean is
+// known.
 
 #include "umbra/device/film.h"
 
@@ -18,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -106,15 +110,45 @@ TEST(PixelIndexTest, CountsRowByRowFromTheWindowsTopLeft) {
   EXPECT_EQ(PixelIndex(window, 5, 4), 47U);
 }
 
-TEST(TileRowOffsetTest, IsTheFirstFloatOfTheTilesRow) {
-  const PixelWindow window{.x_min = -2, .y_min = -1, .x_end = 6, .y_end = 5};
-  const PixelWindow tile{.x_min = 2, .y_min = 3, .x_end = 4, .y_end = 5};
-  // The pixel (2, 4) is the fifth of the sixth row: 5·8 + 4 = 44.
-  EXPECT_EQ(TileRowOffset(window, tile, 4, 3), 132U);
-  EXPECT_EQ(TileRowOffset(window, tile, 3, 1), 36U);
+// With n = 0 the mean is the batch's, whatever the film held before, even
+// an infinite depth or a NaN left by another product.
+TEST(UpdateMeanTest, IsTheBatchsMeanOverNoSample) {
+  const PassCounts first{.before = 0, .batch = 4};
+  EXPECT_EQ(UpdateMean(-7.0F, 0.25F, first), 0.25F);
+  EXPECT_EQ(UpdateMean(kNoHit, 0.25F, first), 0.25F);
+  EXPECT_EQ(UpdateMean(std::nanf(""), 0.25F, first), 0.25F);
 }
 
-TEST(WritePixelTest, WritesTheChannelsEachVarTakesAndZeroBeyond) {
+// A batch of m samples counts m / (n + m): 1 sample of mean 4 and 3 of
+// mean 0 average to 1, and 3 of mean 4 with 1 of mean 0 to 3.
+TEST(UpdateMeanTest, WeighsTheBatchByItsSamples) {
+  EXPECT_EQ(UpdateMean(4.0F, 0.0F, {.before = 1, .batch = 3}), 1.0F);
+  EXPECT_EQ(UpdateMean(4.0F, 0.0F, {.before = 3, .batch = 1}), 3.0F);
+  EXPECT_EQ(UpdateMean(2.0F, 6.0F, {.before = 2, .batch = 2}), 4.0F);
+}
+
+TEST(UpdateMeanTest, KeepsTheMeanForAnEmptyBatch) {
+  EXPECT_EQ(UpdateMean(2.0F, 9.0F, {.before = 5, .batch = 0}), 2.0F);
+}
+
+// A constant stays exactly constant, as an alpha of 1 must.
+TEST(UpdateMeanTest, KeepsAConstantExact) {
+  float mean = 1.0F;
+  for (std::uint64_t before = 1; before < 100; before += 3) {
+    mean = UpdateMean(mean, 1.0F, {.before = before, .batch = 3});
+  }
+  EXPECT_EQ(mean, 1.0F);
+}
+
+// The mean of samples one of which is infinite is infinite: a depth is
+// kNoHit once any ray misses, whichever batch missed.
+TEST(UpdateMeanTest, StaysInfiniteOnceASampleIs) {
+  EXPECT_EQ(UpdateMean(kNoHit, 2.0F, {.before = 4, .batch = 4}), kNoHit);
+  EXPECT_EQ(UpdateMean(2.0F, kNoHit, {.before = 4, .batch = 4}), kNoHit);
+  EXPECT_EQ(UpdateMean(kNoHit, kNoHit, {.before = 4, .batch = 4}), kNoHit);
+}
+
+TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
   const std::array vars = {
       // Color into three channels: alpha is dropped.
       VarOf(VarSource::kColor, 3),
@@ -131,7 +165,8 @@ TEST(WritePixelTest, WritesTheChannelsEachVarTakesAndZeroBeyond) {
       .depth = 5.0F,
       .normal = {0.0F, 1.0F, 0.0F},
   };
-  WritePixel(value, 1, layout, film);
+  // The first batch: the film takes the value as it is.
+  AccumulatePixel(value, {.before = 0, .batch = 2}, 1, layout, film);
   const std::vector<float> expected = {
       -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
       -1.0F, -1.0F, 5.0F,  0.0F,              // depth
@@ -139,6 +174,18 @@ TEST(WritePixelTest, WritesTheChannelsEachVarTakesAndZeroBeyond) {
       -1.0F, -1.0F, -1.0F, 0.0F, 0.0F, 0.0F,  // albedo
   };
   EXPECT_EQ(film, expected);
+}
+
+// A second batch as large as the first halves the way to its value.
+TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
+  const std::array vars = {VarOf(VarSource::kDepth, 1)};
+  const FilmLayout layout = Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film(layout.floats, 0.0F);
+  AccumulatePixel({.color = {}, .depth = 2.0F, .normal = {}},
+                  {.before = 0, .batch = 4}, 0, layout, film);
+  AccumulatePixel({.color = {}, .depth = 4.0F, .normal = {}},
+                  {.before = 4, .batch = 4}, 0, layout, film);
+  EXPECT_EQ(film, std::vector<float>{3.0F});
 }
 
 // A camera that looks down -Z through a 4×4 image.
@@ -167,7 +214,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
-      .samples_per_pixel = 4,
+      .passes = {.first = 0, .end = 4},
   };
   int traced = 0;
   float towards = 0.0F;
@@ -206,7 +253,7 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
-      .samples_per_pixel = 3,
+      .passes = {.first = 0, .end = 3},
   };
   int traced = 0;
   const auto trace = [&traced](const CameraRay&) {
@@ -217,21 +264,56 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHit);
 }
 
-TEST(PlaceholderPixelTest, TakesOneSampleAtLeast) {
+// The RGB color of the pixel's samples over `passes`, with every ray
+// hitting.
+std::array<float, 3> ColorOver(const PassBatch& passes) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
   const PixelSampling sampling{
       .camera = &camera,
       .sampler_cache = cache.data(),
-      .samples_per_pixel = 0,
+      .passes = passes,
+  };
+  const auto trace = [](const CameraRay&) {
+    return FirstHit{.distance = 1.0F, .normal = Imath::V3f(0.0F)};
+  };
+  const PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);
+  return {value.color.at(0), value.color.at(1), value.color.at(2)};
+}
+
+// Pass s draws sample s of the pixel's sequence, whichever batch holds it:
+// the running mean of two batches, [0, 3) then [3, 8), is the mean of the
+// eight samples drawn in one, up to rounding.
+TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
+  const std::array<float, 3> whole = ColorOver({.first = 0, .end = 8});
+  const std::array<float, 3> first = ColorOver({.first = 0, .end = 3});
+  const std::array<float, 3> rest = ColorOver({.first = 3, .end = 8});
+  for (std::size_t channel = 0; channel < whole.size(); ++channel) {
+    const float merged = UpdateMean(first.at(channel), rest.at(channel),
+                                    {.before = 3, .batch = 5});
+    EXPECT_NEAR(merged, whole.at(channel), 1e-6F);
+  }
+  // A later batch draws other samples than the first.
+  EXPECT_NE(ColorOver({.first = 0, .end = 1}),
+            ColorOver({.first = 1, .end = 2}));
+}
+
+// An empty batch traces nothing and gives zeros, which UpdateMean ignores.
+TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
+  const CameraModel camera = TestCamera();
+  const std::vector<std::byte> cache = SamplerCache();
+  const PixelSampling sampling{
+      .camera = &camera,
+      .sampler_cache = cache.data(),
+      .passes = {.first = 4, .end = 4},
   };
   int traced = 0;
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
     return FirstHit{.distance = 2.0F, .normal = Imath::V3f(0.0F)};
   };
-  EXPECT_FLOAT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 2.0F);
-  EXPECT_EQ(traced, 1);
+  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 0.0F);
+  EXPECT_EQ(traced, 0);
 }
 
 }  // namespace

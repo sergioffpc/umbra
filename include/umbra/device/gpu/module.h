@@ -6,8 +6,9 @@
 // installed, and which describes the GPUs the CUDA runtime sees.
 //
 // A GPU is a device of its own, gpu<ordinal>, which commits into the GPU's
-// memory and renders the tiles it takes from the counter every device
-// shares; see include/umbra/device/device.h for devices, frames and tiles,
+// memory and renders the sample passes it takes from the counter every
+// device shares; see include/umbra/device/device.h for devices, frames and
+// sample passes,
 // and src/device/gpu/backend/pipeline.h for how a GPU traces rays with
 // OptiX. Each GPU is attached to a NUMA node, which the loader reads from
 // sysfs; see include/umbra/core/cpu_topology.h.
@@ -98,8 +99,9 @@ class UMBRA_OWNER Module {
   // A device on the usable GPU of CUDA ordinal `ordinal`, named
   // gpu<ordinal>, which commits into the GPU's memory and renders through
   // the module: the module must stay loaded while it lives. It renders a
-  // product in batches of kTilesPerLaunch tiles, one launch each, and
-  // copies each batch into the render buffers once it is rendered. Fails with
+  // product in batches of kPassesPerLaunch sample passes, one launch each
+  // over the whole data window, and copies its film into host memory once
+  // the counter is exhausted, or after every batch for a display. Fails with
   // kUnavailable, and the cause, when the GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<device::Device>, core::Error>
   CreateDevice(int ordinal) const UMBRA_LIFETIMEBOUND;

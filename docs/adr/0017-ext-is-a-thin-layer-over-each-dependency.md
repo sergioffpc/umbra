@@ -70,8 +70,8 @@ Each module's namespace follows its path.
 | Path | Namespace | What it holds |
 |---|---|---|
 | `src/delegate` | `umbra::delegate` | Hydra's render delegate: its prims, host copies, commit, render task, pass and buffers; the denoise, IES profiles and subdivision refinement; the API a render opens: `OpenSession`, `Session`, `Display` |
-| `src/device` | `umbra::device` | the `Device` interface, the tile queue, the frame parameters and the single-source code |
-| `src/device/cpu` | `umbra::device::cpu` | the CPU device: its arenas, NUMA placement, BVHs and tiles |
+| `src/device` | `umbra::device` | the `Device` interface, the pass counter, the frame parameters, the merge of films and the single-source code |
+| `src/device/cpu` | `umbra::device::cpu` | the CPU device: its arenas, NUMA placement, BVHs and sample passes |
 | `src/device/gpu` | `umbra::device::gpu` | the GPU device and the OptiX module it loads at run time |
 | `src/ext/<dep>` | `umbra::ext::<dep>` | the bridge over `<dep>` |
 

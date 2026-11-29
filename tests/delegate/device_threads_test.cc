@@ -58,8 +58,8 @@ class RecordingDevice final : public device::Device {
 
   // Renders nothing: these tests commit only.
   [[nodiscard]] std::expected<void, Error> Render(
-      const device::FrameParameters& /*frame*/,
-      device::TileQueue& /*tiles*/) override {
+      const device::FrameParameters& /*frame*/, device::PassCounter& /*passes*/,
+      device::HostFilm& /*film*/) override {
     return {};
   }
 

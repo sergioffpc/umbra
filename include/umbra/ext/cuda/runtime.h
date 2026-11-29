@@ -111,8 +111,8 @@ template <typename... Args>
 // A copy of `rows` rows of `row_bytes` bytes, from `from`, whose rows lie
 // `from_pitch` bytes apart, into `to`, whose rows lie `to_pitch` bytes
 // apart, as `kind` says which memory each is in.
-// A pitched copy moves a rectangle out of a larger one: a tile out of a
-// film, or one field out of an array of records.
+// A pitched copy moves a rectangle out of a larger one: a film's plane,
+// row by row, or one field out of an array of records.
 struct Copy2D {
   // The first byte written, and the bytes from one written row to the next.
   void* UMBRA_NULLABLE to = nullptr;

@@ -6,11 +6,11 @@
 //
 // Each device works from its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md) and parallelizes
-// inside itself, a CPU device
-// over its NUMA node's cores and a GPU over its own; what the host adds is
-// one thread per device that drives it, so that all devices commit, or
-// render a product's tiles, at once, and the call returns when the slowest
-// is done (see include/umbra/device/device.h). Each thread first sets the
+// inside itself, a CPU device over its NUMA node's cores and a GPU over its
+// own; what the host adds is one thread per device that drives it, so that
+// all devices commit, or render a product's sample passes, at once, and the
+// call returns when the slowest is done (see
+// include/umbra/device/device.h). Each thread first sets the
 // floating point modes every thread of the render shares, denormals
 // flushed to zero (see include/umbra/core/floating_point.h).
 

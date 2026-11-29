@@ -7,8 +7,9 @@
 // with --devices, and they are created here; `umbra devices` lists them
 // (see device_listing.h).
 //
-// A device renders a render product's tiles from render data in its own
-// memory, taking them from a counter every device of the render shares.
+// A device renders a render product's sample passes from render data in
+// its own memory, taking them from a counter every device of the render
+// shares.
 // See include/umbra/device/device.h. The CPU topology behind the cpu
 // devices is described in include/umbra/core/cpu_topology.h.
 

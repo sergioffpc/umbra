@@ -3,10 +3,10 @@
 //
 // The film a device renders a product into, in its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md): one plane per
-// render var, float32, each laid out as the var's render buffer, which the
-// device copies each tile into once it is rendered
-// (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md). The
-// film's layout, its pixels and the placeholder integrator's pixel are
+// render var, float32, each laid out as the var's render buffer, holding the
+// running mean of the samples the device has rendered of each pixel
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The
+// film's layout, the running mean and the placeholder integrator's pixel are
 // single-source, and never allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
@@ -18,20 +18,29 @@
 // left is (x₀, y₀) is the pixel of index (y − y₀)·w + (x − x₀), and its
 // channels start at that index times c. The planes follow one another, so
 // the whole film is one array of floats. The render buffers are laid out the
-// same way, plane for plane, so a tile's row in a plane is one run of
-// contiguous floats in both, and finishing a tile copies one run per row
-// and per plane with no conversion.
+// same way, plane for plane, so the merge of the devices' films into them
+// (include/umbra/device/device.h) reads and writes the same index in both,
+// with no conversion.
 //
 // Accumulation. A pixel's value is the Monte Carlo estimate of the image
 // filtered by the pixel filter (see include/umbra/device/sampler.h and
 // include/umbra/device/pixel_filter.h): since the filter is importance
 // sampled, every sample weighs 1, and the estimate is the plain mean of
-// the pixel's N samples, (1/N) Σᵢ Lᵢ. The integrator sums its samples as it
-// takes them, all N in one go, and writes the mean into the film once:
-// the film holds finished pixels, never running sums.
+// the pixel's N samples, (1/N) Σᵢ Lᵢ. A device renders a pixel's samples in
+// batches of sample passes: the integrator sums the m samples of a batch in
+// registers and takes in their mean x once, updating the mean μ of the n
+// samples the film already holds to
+//
+//   μ' = μ + (x − μ)·m / (n + m),
+//
+// the mean of all n + m. A running mean keeps the film as small as a mean
+// and as precise at a million samples as at ten, where a float32 sum would
+// lose the low bits of every sample added to a large total. The same update
+// merges the films of several devices, each film a batch of the passes its
+// device rendered.
 //
 // The integrator is a placeholder: it traces each camera ray to its first
-// hit and writes, rather than radiance (the flux a ray carries per unit
+// hit and takes, rather than radiance (the flux a ray carries per unit
 // projected area and solid angle, in W/(m²·sr); see src/delegate/light.h), the
 // color 0.5·ω + 0.5 of the ray's unit direction ω, each channel in [0, 1], the
 // distance to the first hit and the hit's geometric normal.
@@ -39,6 +48,7 @@
 #ifndef UMBRA_DEVICE_FILM_H_
 #define UMBRA_DEVICE_FILM_H_
 
+#include <Imath/ImathFun.h>
 #include <Imath/ImathVec.h>
 
 #include <array>
@@ -109,16 +119,58 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t PixelIndex(
          static_cast<std::uint64_t>(column - window.x_min);
 }
 
-// The first float of `tile`'s pixels on `row`, in a plane of `channels`
-// over `window`, and in its var's render buffer, which is laid out alike.
-UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t TileRowOffset(
-    const PixelWindow& window, const PixelWindow& tile, std::int32_t row,
-    std::uint32_t channels) UMBRA_NONBLOCKING {
-  return PixelIndex(window, tile.x_min, row) * channels;
+// A batch of sample passes: the half-open range [first, end) of pass
+// numbers. Pass s draws sample s of every pixel's sequence (see
+// PlaceholderPixel), so a batch is the same work on any device.
+struct PassBatch {
+  // The number of its first pass.
+  std::uint32_t first;
+  // The number after its last pass.
+  std::uint32_t end;
+
+  // Whether it holds no pass.
+  UMBRA_HOST_DEVICE [[nodiscard]] bool IsEmpty() const UMBRA_NONBLOCKING {
+    return end <= first;
+  }
+  // The passes it holds, m.
+  UMBRA_HOST_DEVICE [[nodiscard]] std::uint32_t size() const UMBRA_NONBLOCKING {
+    return IsEmpty() ? 0U : end - first;
+  }
+};
+
+// The counts of a running mean's update: n, the samples the mean holds, and
+// m, those of the batch it takes in.
+struct PassCounts {
+  // The samples averaged so far, n.
+  std::uint64_t before = 0;
+  // The samples of the batch, m.
+  std::uint64_t batch = 0;
+};
+
+// The mean of n + m samples, from `mean`, μ, the mean of the first n, and
+// `batch`, x, the mean of the other m, as `counts` gives n and m:
+// μ + (x − μ)·m / (n + m). With n = 0 it is x, whatever μ held before, so a
+// film need not be cleared between products; with m = 0 it is μ. An
+// infinite mean stays infinite, as the mean of samples one of which is
+// infinite is: a depth is kNoHit once any sample's ray meets nothing.
+UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
+    float mean, float batch, const PassCounts& counts) UMBRA_NONBLOCKING {
+  if (counts.batch == 0) {
+    return mean;
+  }
+  if (counts.before == 0 || !Imath::finitef(batch)) {
+    return batch;
+  }
+  if (!Imath::finitef(mean)) {
+    return mean;
+  }
+  const float weight = static_cast<float>(counts.batch) /
+                       static_cast<float>(counts.before + counts.batch);
+  return mean + ((batch - mean) * weight);
 }
 
-// The values of a pixel the placeholder integrator renders, each the mean
-// of its samples.
+// The values of a pixel the placeholder integrator renders over a batch,
+// each the mean of the batch's samples.
 struct PixelValue {
   // The mean of 0.5·ω + 0.5 over the samples' unit world directions ω, RGB
   // each in [0, 1], then an alpha of 1.
@@ -149,14 +201,14 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
   return {};
 }
 
-// Writes `value`, the pixel of index `pixel` in the data window (see
-// PixelIndex), into each plane of `layout` in `film`: the first channels
-// of its source, as many as the plane takes, and 0 in those it has beyond
-// them, so that RGB drops the alpha of a color and a 2-channel depth
-// gets 0 in its second.
-UMBRA_HOST_DEVICE inline void WritePixel(
-    const PixelValue& value, std::uint64_t pixel, const FilmLayout& layout,
-    std::span<float> film) UMBRA_NONBLOCKING {
+// Takes `value`, the mean of a batch of the pixel of index `pixel` in the
+// data window (see PixelIndex), into each plane of `layout` in `film`, as
+// UpdateMean does with `counts`: the first channels of its source, as many
+// as the plane takes, and 0 in those it has beyond them, so that RGB drops
+// the alpha of a color and a 2-channel depth holds 0 in its second.
+UMBRA_HOST_DEVICE inline void AccumulatePixel(
+    const PixelValue& value, const PassCounts& counts, std::uint64_t pixel,
+    const FilmLayout& layout, std::span<float> film) UMBRA_NONBLOCKING {
   for (const FilmPlane& plane : layout.Planes()) {
     const std::span<float> out =
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
@@ -164,11 +216,11 @@ UMBRA_HOST_DEVICE inline void WritePixel(
     auto next = out.begin();
     for (const float channel :
          given.first(given.size() < out.size() ? given.size() : out.size())) {
-      *next = channel;
+      *next = UpdateMean(*next, channel, counts);
       ++next;
     }
     for (; next != out.end(); ++next) {
-      *next = 0.0F;
+      *next = UpdateMean(*next, 0.0F, counts);
     }
   }
 }
@@ -182,33 +234,34 @@ struct FirstHit {
   Imath::V3f normal{0.0F};
 };
 
-// What the pixels of a product are sampled with. It points into the
-// device's own memory, and lives for the product's render.
+// What the pixels of a batch are sampled with. It points into the device's
+// own memory, and lives for the batch's render.
 struct PixelSampling {
   // The product's camera model.
   const CameraModel* camera;
   // The device's sampler cache, initialized (see
   // include/umbra/device/sampler.h).
   const void* sampler_cache;
-  // The samples each pixel takes, N; 0 is taken as 1.
-  std::uint32_t samples_per_pixel;
+  // The passes of the batch: each pixel draws one sample per pass.
+  PassBatch passes;
 };
 
-// The placeholder integrator's value of the pixel at `column` and `row`,
-// whose camera rays `trace`, callable as FirstHit(const CameraRay&), finds
-// the first hits of; at least one sample, whatever `sampling` asks. Sample
-// i draws from the sampler of (column, row, frame 0, index i), so a pixel
-// gets the same samples on every device.
+// The placeholder integrator's value of the pixel at `column` and `row` over
+// the passes of `sampling`, whose camera rays `trace`, callable as
+// FirstHit(const CameraRay&), finds the first hits of: the mean of the
+// batch's samples, summed in registers. Pass s draws from the sampler of
+// (column, row, frame 0, index s), so a pixel gets the same samples on
+// every device, whichever renders the pass. An empty batch gives zeros,
+// which UpdateMean then ignores.
 template <typename Trace>
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     const PixelSampling& sampling, std::int32_t column, std::int32_t row,
     const Trace& trace) UMBRA_NONBLOCKING {
-  const std::uint32_t samples =
-      sampling.samples_per_pixel > 0 ? sampling.samples_per_pixel : 1U;
   Imath::V3f color(0.0F);
   Imath::V3f normal(0.0F);
   float depth = 0.0F;
-  for (std::uint32_t index = 0; index < samples; ++index) {
+  for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
+       ++index) {
     // The sampler of sample `index` of this pixel: the PMJ02 sequence's
     // index-th point, randomized for this pixel.
     const Sampler sampler(column, row, 0, static_cast<int>(index),
@@ -227,7 +280,8 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     }
   }
   // Every sample weighs 1 (filter importance sampling): the mean.
-  const float scale = 1.0F / static_cast<float>(samples);
+  const std::uint32_t samples = sampling.passes.size();
+  const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
   return {
       .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
       .depth = scale * depth,
