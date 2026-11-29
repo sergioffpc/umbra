@@ -117,6 +117,19 @@ std::optional<LogComponent> ParseComponent(std::string_view name) {
       std::ranges::distance(kComponentNames.begin(), found));
 }
 
+// The components a filter may name, read from kComponentNames so that the
+// error and ParseComponent cannot drift: "core, gpu, ... and <the last>".
+std::string ComponentList() {
+  std::string list;
+  for (const std::string_view name : kComponentNames) {
+    if (!list.empty()) {
+      list += name == kComponentNames.back() ? " and " : ", ";
+    }
+    list += name;
+  }
+  return list;
+}
+
 // The error of a filter entry UMBRA_LOG rejects, quoting it and saying why.
 Error BadEntry(std::string_view entry, std::string_view reason) {
   return {ErrorCode::kInvalidArgument,
@@ -201,9 +214,7 @@ std::expected<void, Error> ApplyEntry(std::string_view entry,
       split.component.and_then(ParseComponent);
   if (split.component.has_value() && !component.has_value()) {
     return std::unexpected(
-        BadEntry(entry,
-                 "components are core, gpu, usd, osl, oiio, ocio, vdb, osd, "
-                 "embree and device"));
+        BadEntry(entry, std::format("components are {}", ComponentList())));
   }
   Apply(split, *level, component, filter);
   return {};
