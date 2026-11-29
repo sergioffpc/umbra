@@ -228,7 +228,10 @@ umbra render scene.usda                                     apps/umbra
 The first frame builds the chain of Hydra scene indices from the stage to
 the render index; every later frame only moves that chain to its time, so
 only what varies over time syncs again. A frame's progress shows on stderr
-as phases: loading the stage, syncing the scene, then each product.
+as phases: loading the stage, syncing the scene, then each product's render
+and denoise. Each of them is timed where it runs, from its start to its end,
+by the `ProgressPhase` of core that writes its line
+([0023](adr/0023-phases-are-timed-and-reported.md)).
 
 ### A commit
 
@@ -348,6 +351,9 @@ level and component with `UMBRA_LOG`; stdout carries only results. umbra
 exits with 0 on success, 1 on failure and 2 on a usage error
 ([0002](adr/0002-cli-diagnostics-on-stderr.md)). Libraries' own diagnostics
 are routed into the same log by their bridges, each as its component.
+How each phase of a render is timed and reported, at info, at debug and in
+a JSON Lines report, is decided in
+[0023](adr/0023-phases-are-timed-and-reported.md).
 
 ### Bridges to third-party libraries
 

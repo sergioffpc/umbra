@@ -160,11 +160,11 @@ times within the shutter, for a prim that moves
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
 **Phase**:
-One step of a render that umbra times and reports: loading the stage, the
+One part of a render that umbra times and reports: loading the stage, the
 sync, the commit, and for each render product its render, merge, denoise
 and write. Loading the stage happens once; the others happen once per
 frame (docs/adr/0023-phases-are-timed-and-reported.md).
-_Avoid:_ stage, step
+_Avoid:_ stage or step for a phase
 
 ## Color
 
