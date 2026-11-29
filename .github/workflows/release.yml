@@ -147,3 +147,8 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: python3 -m forge tag-image "${IMAGE}@${DIGEST}" "${TAGS}"
+
+      # Each tag verified by tag, as the README verifies it: a tag that names
+      # anything but the signed manifest fails the release.
+      - name: Verify the tags
+        run: python3 -m forge verify-image "${TAGS}"

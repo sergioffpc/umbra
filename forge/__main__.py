@@ -101,7 +101,7 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
     tags.add_argument(
         "tags",
         metavar="TAGS",
-        help="the references to create, comma-separated, e.g."
+        help="the image's references, comma-separated, e.g."
         " ghcr.io/o/umbra:1.2.3,ghcr.io/o/umbra:latest",
     )
     layer = argparse.ArgumentParser(add_help=False)
