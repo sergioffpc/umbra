@@ -6,8 +6,9 @@
 //
 // 1. An instancer's sync samples each placement part (transforms, scales,
 //    rotations, translations) over the shutter, each sample an array of one
-//    matrix per instance. If any part's count of instances changes among
-//    its samples, the whole instancer is sampled at the frame alone.
+//    matrix per instance, each rotation made a unit quaternion first. If
+//    any part's count of instances changes among its samples, the whole
+//    instancer is sampled at the frame alone.
 // 2. The motion sample count is the largest that its transform and its
 //    parts need. At each equally spaced time, each part is read between
 //    its two bracketing samples (BlendTransformArrays) and the parts are
@@ -25,6 +26,7 @@
 #include "instancer.h"
 
 #include <Imath/ImathMatrix.h>
+#include <Imath/ImathQuat.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/quatd.h>
@@ -63,6 +65,7 @@
 #include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
+#include "plural.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
@@ -130,10 +133,46 @@ const pxr::TfToken& NameOf(Part part) {
   return pxr::HdInstancerTokens->instanceTranslations;
 }
 
-// `value`, the primvar of `part`, as a transform per instance: a matrix as
-// it is, a scale or a translation as the matrix that applies it, and a
-// quaternion as its rotation matrix. None for a value of another type.
-PartTransforms TransformsOf(Part part, const pxr::VtValue& value) {
+// `value`, the instanceRotations of the instancer at `prim_id`, as the
+// rotation matrix of each instance's quaternion, made unit length first.
+//
+// A quaternion q = w + xi + yj + zk rotates a vector v as q v q⁻¹, which
+// does not depend on |q|: q and q/|q| are the same rotation. The matrix
+// Imath's toMatrix44 builds, with diagonal terms such as 1 − 2(y² + z²),
+// takes w² + x² + y² + z² = 1 to drop w² from them, so it is that rotation
+// only for |q| = 1. For q = s·u, with u a unit quaternion and s = |q|, its
+// upper 3×3 is (1 − s²)·I + s²·R(u), a blend of the identity and the
+// rotation R(u) that scales and shears as well as rotates. USD asks for
+// unit quaternions, yet an authored one need not be, and a GfQuath's
+// half-precision components rarely give exactly 1. Dividing q by |q| first
+// keeps the rotation alone. A zero quaternion is no rotation at all: it is
+// taken as the identity, with a warning that counts them.
+PartTransforms RotationsOf(const pxr::VtValue& value,
+                           const pxr::SdfPath& prim_id) {
+  std::size_t zeros = 0;
+  PartTransforms rotations = Matrices<pxr::GfQuath, pxr::GfQuatf, pxr::GfQuatd>(
+      value, [&](const auto& rotation) {
+        const Imath::Quatd quaternion = ImathOf(rotation);
+        if (quaternion.length() == 0.0) {
+          ++zeros;
+        }
+        // Imath's normalized gives the identity for a zero quaternion.
+        return quaternion.normalized().toMatrix44();
+      });
+  if (zeros > 0) {
+    UMBRA_LOG_WARNING(kUsd, "{}: {} zero instance {} taken as the identity",
+                      prim_id.GetString(), core::FormatCount(zeros),
+                      Plural(zeros, "rotation", "rotations"));
+  }
+  return rotations;
+}
+
+// `value`, the primvar of `part` of the instancer at `prim_id`, as a
+// transform per instance: a matrix as it is, a scale or a translation as
+// the matrix that applies it, and a quaternion as its rotation matrix (see
+// RotationsOf). None for a value of another type.
+PartTransforms TransformsOf(Part part, const pxr::VtValue& value,
+                            const pxr::SdfPath& prim_id) {
   switch (part) {
     case Part::kTransforms:
       return Matrices<pxr::GfMatrix4d, pxr::GfMatrix4f>(
@@ -144,9 +183,7 @@ PartTransforms TransformsOf(Part part, const pxr::VtValue& value) {
             return Imath::M44d().setScale(ImathOf(scale));
           });
     case Part::kRotations:
-      return Matrices<pxr::GfQuath, pxr::GfQuatf, pxr::GfQuatd>(
-          value,
-          [](const auto& rotation) { return ImathOf(rotation).toMatrix44(); });
+      return RotationsOf(value, prim_id);
     case Part::kTranslations:
       break;
   }
@@ -174,7 +211,7 @@ TimedSamples<PartTransforms> SamplePart(pxr::HdSceneDelegate& delegate,
   };
   samples.values.reserve(values.values.size());
   for (const pxr::VtValue& value : values.values) {
-    samples.values.push_back(TransformsOf(part, value));
+    samples.values.push_back(TransformsOf(part, value, prim_id));
   }
   return samples;
 }
