@@ -1,0 +1,404 @@
+# Umbra architecture
+
+How umbra works and how it is built, in the sections of
+[arc42](https://arc42.org/) that umbra has content of its own for: 1 to 8.
+The decisions behind it are recorded in [docs/adr/](adr/), and its terms are
+those of [GLOSSARY.md](../GLOSSARY.md). Each module's detail lives in its
+README, and the rendering theory in the C++ file that owns it
+([0020](adr/0020-code-teaches-rendering-theory.md)).
+
+## Contents
+
+- [1. Introduction and goals](#1-introduction-and-goals)
+- [2. Constraints](#2-constraints)
+- [3. Context and scope](#3-context-and-scope)
+- [4. Solution strategy](#4-solution-strategy)
+- [5. Building block view](#5-building-block-view)
+- [6. Runtime view](#6-runtime-view)
+- [7. Deployment view](#7-deployment-view)
+- [8. Crosscutting concepts](#8-crosscutting-concepts)
+
+## 1. Introduction and goals
+
+umbra is a command-line path tracer for USD scenes. It opens a USD stage,
+reads it through Hydra, renders the render products its `UsdRender` settings
+describe on every CPU NUMA node and NVIDIA GPU of the machine at once, and
+writes each product as an OpenEXR file, its color optionally denoised. It
+can show the frames in tev as they render. Its integrator is a placeholder
+today: the pipeline from the stage to the files is complete, but `color`
+shows the direction of the camera rays (see the README's Status).
+
+### Quality goals
+
+| Priority | Goal | What it means |
+| --- | --- | --- |
+| 1 | Physical realism | Lights are physical and light everything; controls with no physical meaning are ignored, with a warning ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)). Every color is converted to one reference color space, ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)). |
+| 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once, each from its own memory, so no device waits on another's memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)). |
+| 3 | A predictable hot path | Rendering never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
+| 4 | Safety | C++ gets as many Rust-like guarantees as it allows: memory, lifetime, thread, nullability and conversion safety, enforced by the compiler, the analyzers and CI. |
+| 5 | Teachability | The code teaches the rendering theory it implements to a reader learning computer graphics ([0020](adr/0020-code-teaches-rendering-theory.md)). |
+
+## 2. Constraints
+
+| Constraint | Why |
+| --- | --- |
+| Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The one platform built, tested and released. |
+| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional | The GPU device runs on CUDA and OptiX 9.1. |
+| Scenes enter only through Hydra | umbra has no scene format of its own ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
+| An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime; nvcc compiles device code only, with clang as its host compiler. |
+| C++23, without exceptions or RTTI outside the bridges and the render delegate | Errors are values (`std::expected`); the libraries that need exceptions are wrapped ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
+| Third-party code from pinned release tags, under permissive licenses | Dependencies are submodules built from source; the NVIDIA stack is a pinned prebuilt download. |
+| A release is one container image | It ships umbra with the libraries it was tested with ([0005](adr/0005-releases-are-a-chiseled-image.md)). |
+
+## 3. Context and scope
+
+```text
+                     command line, UMBRA_LOG
+         user  ─────────────────────────────────►  ┌──────────────┐
+               ◄─────────────────────────────────  │              │
+                  stderr: devices, progress,       │              │
+                  warnings, errors                 │              │
+                                                   │    umbra     │
+  USD stage (.usda, .usdc, .usdz,  ──────────────► │              │ ──► OpenEXR files,
+  with its layers, textures,        read through   │              │     one per render
+  IES profiles, .oso shaders)       Hydra          │              │     product and frame
+                                                   │              │
+  $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
+                                                   └──────┬───────┘     tiles over TCP
+                                                          │
+                                         renders on       │
+                          ┌───────────────────────────────┼─────────────┐
+                          ▼                               ▼             ▼
+                   CPU NUMA node 0   …  CPU NUMA node N   GPU 0   …   GPU M
+                   (cpu0)               (cpuN)            (gpu0)      (gpuM)
+                                                          through the NVIDIA
+                                                          driver's CUDA and OptiX
+```
+
+| Neighbour | What crosses |
+| --- | --- |
+| User | The command and its options in; on stderr, the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)); the exit status. |
+| USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
+| OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in config when `$OCIO` is not set. |
+| OpenEXR files | Each render product of each frame, one layer per render var. |
+| tev | Each product's tiles as they finish, over tev's TCP protocol. |
+| CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
+
+Out of scope: an interactive viewport, a scene format or editor of umbra's
+own, and other operating systems or GPU vendors.
+
+## 4. Solution strategy
+
+| Decision | How umbra realises it |
+| --- | --- |
+| umbra is a Hydra renderer ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Its render delegate syncs the stage's prims into host copies; it has no scene of its own. |
+| Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the delegate hands every device a change set; each device builds its own render data from it, in its own memory. |
+| The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
+| A frame renders in tiles taken from one counter ([0014](adr/0014-frames-render-in-tiles-from-one-counter.md)) | Devices of any speed share the work of a product without a scheduler. |
+| Tiles reach the render buffers as they finish ([0015](adr/0015-tiles-reach-the-render-buffers-as-they-finish.md)) | A display shows each tile as soon as a device has copied it. |
+| Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
+| Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
+| Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
+| Lights are physical ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)) | Light linking and artistic controls are ignored, with a warning. |
+| oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
+| Each third-party library has a thin bridge ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)) | Exceptions, RTTI and the library's types stay in `src/ext/`. |
+| Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
+| Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
+
+## 5. Building block view
+
+### Level 1: the executable and its modules
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ apps/umbra   command line, device choice, OpenEXR output, tev display│
+└───────┬───────────────────────────┬──────────────────────────────────┘
+        │ opens a session           │ creates the devices
+        ▼                           ▼
+┌────────────────────┐   ┌─────────────────────────────────────────────┐
+│ delegate           │   │ device            interface, render data    │
+│ Hydra render       │──►│                   views, change sets,       │
+│ delegate: sync,    │   │                   single-source render code │
+│ commit, render     │   │  ┌───────────────┐   ┌────────────────────┐ │
+│ passes, denoise    │   │  │ device/cpu    │   │ device/gpu         │ │
+└──────┬─────────────┘   │  │ one per NUMA  │   │ loader ─ dlopen ─► │ │
+       │                 │  │ node, Embree, │   │ libumbra-gpu.so    │ │
+       │                 │  │ oneTBB        │   │ CUDA, OptiX        │ │
+       │                 │  └───────────────┘   └────────────────────┘ │
+       │                 └──────────┬──────────────────────────────────┘
+       ▼                            ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
+│       ocio, osl, opensubdiv, openvdb                                 │
+└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
+│ core  errors, log and progress, CPU topology, NUMA memory policy,    │
+│       floating-point configuration, safety macros   (used by all)    │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Each module is a static CMake library that sees only the headers of the
+modules it depends on, and the graph between them is acyclic. A device
+module depends on `device`, never the reverse.
+
+| Block | Responsibility | Detail |
+| --- | --- | --- |
+| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams its tiles to tev. | `apps/umbra/main.cc` |
+| `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
+| `device` | The `Device` interface, the views of render data and change sets it is handed, the tile counter, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
+| `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
+| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
+| `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
+| `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
+
+### Level 2: inside the render delegate
+
+```text
+ Hydra render index
+        │ syncs
+        ▼
+ prims ─────────────► host copies ─────────► committer ──────► every device
+ (mesh, instancer,    (umbra's types,        (diffs against       (change set
+  light, material,     meters, Imath,         the ledger:          by dense id)
+  camera, render       ACEScg; subdivision    what each device
+  settings)            surfaces diced)        already holds)
+                                                   │
+ render task ── per product ─► render pass ─► render buffers ─► denoiser
+                                (frame                          (Open Image
+                                 parameters, tile counter)       Denoise)
+```
+
+- **Prims** convert what Hydra hands them into **host copies**, in umbra's
+  types: lengths in meters, Imath vectors and matrices, ACEScg colors,
+  subdivision surfaces diced to triangles.
+- The **committer** compares the host copies with the **ledger**, a table
+  per kind of prim of what the devices hold, and builds the **change set**:
+  the prims added, updated and removed, by dense id, with what changed.
+- The **render task** steers each frame: it has the delegate choose the
+  shutter, the dicing view and the lights' placement before the meshes
+  sync, and renders each render product through a **render pass** after the
+  commit.
+- The **render pass** creates the render buffers of the product's render
+  vars, hands every device the frame parameters and a fresh tile counter,
+  and runs the **denoiser** once the devices have finished.
+
+### Level 2: inside a device
+
+```text
+ change set ─► commit ─► own copies ─► acceleration structures ─┐
+ (views of     (ids      (in the       (per prototype, per       │
+  host copies)  applied)  device's      light shape, one top     │
+                          memory)       level)                   ▼
+ tile counter ─► render tiles into the film ─► copy each tile into the
+                 (camera rays, sampler,         render buffers, mark it
+                  trace, integrator)            final for the display
+```
+
+Both devices follow the same shape. The CPU device builds Embree BVHs and
+renders tiles on its arena's threads; the GPU device builds OptiX GAS and
+IAS, and renders a batch of tiles per launch. Both run the same
+single-source code for camera rays, the pixel filter, the sampler and the
+film, compiled by clang for the CPU and by nvcc for the GPU.
+
+## 6. Runtime view
+
+### A render
+
+```text
+umbra render scene.usda                                     apps/umbra
+  open the stage                                            ext::usd
+  for each frame:
+    sync the prims that changed into host copies            delegate
+      (subdivision surfaces are diced here)
+    commit the change set to every device                   delegate
+      each device updates its render data in its own memory device::cpu, device::gpu
+    for each render product:
+      the devices take tiles from one counter and render    device::cpu, device::gpu
+        them into their film
+      each finished tile is copied into the render buffers  device::cpu, device::gpu
+        and shown on the display (tev)                      apps/umbra
+      the denoised color is denoised from the whole image   delegate
+      the product is written as an OpenEXR file             apps/umbra
+```
+
+The first frame builds the chain of Hydra scene indices from the stage to
+the render index; every later frame only moves that chain to its time, so
+only what varies over time syncs again. A frame's progress shows on stderr
+as phases: loading the stage, syncing the scene, then each product.
+
+### A commit
+
+```text
+ delegate                          device (each, on its own host thread)
+ ────────                          ─────────────────────────────────────
+ build the change set
+   from host copies and ledger
+ hand every device the views ────► apply the ids: drop removed, check
+   of the change set                 updated, add new
+                                   copy what changed into its own memory
+                                   keep, refit or rebuild each
+                                     acceleration structure
+                                   rebuild the top level
+ wait for every device     ◄──────  done
+ update the ledger
+ release the host copies
+```
+
+Every device commits on a host thread of its own, at the same time. The
+change set is read only during the commit: after it, a device holds
+everything it renders from, and reads nothing else while it renders.
+
+### Tiles from one counter
+
+```text
+ render pass: tile counter = 0, tiles of 64×64 pixels over the data window
+
+ cpu0 ── take batch ─► render ─► copy into render buffers ─► take batch ─► …
+ cpu1 ── take batch ─► render ─► copy into render buffers ─► …
+ gpu0 ── take batch (≈1 Mpixel, one launch) ─► render ─► copy ─► …
+                                                   │
+                         display thread ◄──────────┘ tile final: send to tev
+```
+
+Each device takes batches of tiles from the same atomic counter until none
+is left, so a faster device simply takes more. A tile is final once a device
+has copied it into the render buffers; the display, on a host thread of its
+own, sends it to tev from there.
+
+## 7. Deployment view
+
+```text
+ host: Linux x86-64-v3 ─────────────────────────────────────────────────┐
+ │                                                                      │
+ │  container ghcr.io/sergioffpc/umbra:X.Y.Z  (chiseled Ubuntu)         │
+ │  ┌────────────────────────────────────────────────────────────────┐  │
+ │  │ /opt/umbra/bin/umbra   (entrypoint, UID 65532, workdir /work)  │  │
+ │  │ /opt/umbra/lib/        libumbra-gpu.so, OpenUSD and plugins,   │  │
+ │  │                        libc++, oneTBB, Embree, OIDN, ...       │  │
+ │  │ /opt/umbra/share/licenses/                                     │  │
+ │  └───────────────┬──────────────────────────────┬─────────────────┘  │
+ │                  │ -v "$PWD:/work"              │ --gpus all         │
+ │                  ▼                              ▼                    │
+ │   scenes and outputs on the host     NVIDIA driver: libcuda,         │
+ │                                      OptiX runtime (mounted by the   │
+ │                                      NVIDIA Container Toolkit)       │
+ │                                                                      │
+ │   NUMA node 0 ── cpu0      NUMA node 1 ── cpu1      GPU 0 ── gpu0    │
+ └──────────────────────────────────────────────────────────────────────┘
+```
+
+- **The release image** holds umbra, the libraries it loads and their
+  license texts, with no shell and no package manager. Its Ubuntu libraries
+  are cut with Chisel slices. It is signed with cosign and carries its SLSA
+  provenance and SPDX SBOM ([0005](adr/0005-releases-are-a-chiseled-image.md)).
+- **CPU devices**: one per NUMA node. Each binds the memory policy of its
+  oneTBB arena's threads to its node, so its copies and BVHs live in the
+  node's memory; Docker's default seccomp profile allows it only with
+  `--cap-add SYS_NICE`, and without it umbra warns and renders with its
+  memory where the kernel places it.
+- **GPU devices**: one per usable GPU. umbra links only the loader; the
+  loader opens `libumbra-gpu.so`, from `lib/` next to umbra's `bin/`, with
+  `dlopen` when it is installed and a usable GPU exists. The module links
+  the CUDA runtime statically and calls the driver's OptiX, which compiles
+  the module's embedded PTX when a device first renders. No other binary
+  needs the CUDA driver.
+- **tev** runs outside umbra, on the host or wherever `--display` points.
+
+## 8. Crosscutting concepts
+
+### Host copies, change sets and device memory
+
+The render delegate is the only place where scene data has umbra's types
+and lives on the host. A device never reads a host copy while it renders:
+it copies what a change set hands it into its own memory at the commit, and
+renders only from there, so a CPU device on another NUMA node or a GPU never
+reaches across the machine
+([0013](adr/0013-devices-render-from-their-own-memory.md)). Dense ids per
+kind of prim let every device hold its prims in flat tables.
+
+### The hot path
+
+Everything that allocates (copies, acceleration structures, films,
+samplers' caches) happens at the commit or at a device's first render. From
+the moment a device takes a tile to its copy into the render buffers, its
+functions are declared `[[clang::nonblocking]]`: clang rejects a call to
+anything not declared so, and the `check-rtsan` preset fails if one
+allocates, locks or blocks at run time
+([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares
+nonblocking the library functions the hot path calls.
+
+### Errors and diagnostics
+
+Errors are values: an operation that fails returns
+`std::expected<T, Error>` and does not log; the caller that gives up reports
+it once, as `fatal:`. Diagnostics go to stderr, one line each, filtered by
+level and component with `UMBRA_LOG`; stdout carries only results. umbra
+exits with 0 on success, 1 on failure and 2 on a usage error
+([0002](adr/0002-cli-diagnostics-on-stderr.md)). Libraries' own diagnostics
+are routed into the same log by their bridges, each as its component.
+
+### Bridges to third-party libraries
+
+Each library has one bridge, `umbra::ext::<dependency>`: RAII owners of its
+handles, the translation of its errors and exceptions into `std::expected`
+and the log, and conversions between its types and umbra's. Only the
+bridges and the render delegate are built with exceptions and RTTI. umbra's
+logic stays outside the bridges
+([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)).
+
+### Color
+
+ACEScg is the reference color space. OpenColorIO, through its bridge,
+converts every color the delegate syncs from the color space it was authored
+in, with the config `$OCIO` names or OpenColorIO's built-in one
+([0007](adr/0007-spectral-rendering-from-acescg.md)). Color spaces and the
+transforms between them are explained in `include/umbra/ext/ocio/ocio.h`.
+
+### Materials
+
+A material reaches the delegate as a Hydra material network of MaterialX
+nodes, UsdPreviewSurface or OSL shaders, and leaves it as a neutral network:
+nodes, parameters and connections in umbra's types, its colors in ACEScg. A
+mesh without a material, or with one that does not translate, renders with
+its `displayColor` or 18% gray
+([0008](adr/0008-materials-cross-as-neutral-networks.md)). The material
+model is explained in `src/delegate/material.h`.
+
+### Math
+
+Imath's types and functions are used from the delegate down to the GPU
+kernels, which compile Imath's `IMATH_HOSTDEVICE` functions with nvcc. Gf
+types stay at the Hydra boundary: the delegate converts them where it reads
+them. Where a library fixes a layout (Embree's, OptiX's, OpenEXR's), umbra
+converts at that crossing ([0019](adr/0019-imath-is-the-math-framework.md)).
+
+### Single-source code
+
+The code every device runs (camera rays, pixel filter, sampler, film, light
+shapes) is written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang
+for the CPU devices and by nvcc for the GPU module, so the CPU and GPU
+devices render the same image.
+
+### Threads
+
+oneTBB is the one thread pool: each CPU device renders on an arena bound to
+its node, and OpenImageIO and Open Image Denoise run on oneTBB too
+([0001](adr/0001-onetbb-thread-pool.md)). Every device commits and renders
+from a host thread of its own, and the display runs on another. Every
+thread sets its floating-point configuration (flush-to-zero,
+denormals-are-zero) first.
+
+### Safety
+
+The code is held to Rust-like guarantees by the compiler and the analyzers:
+no unchecked buffer access outside regions justified by a `// SAFETY:`
+comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
+explicit conversions, and sanitizers in CI. The rules are in
+[CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
+
+### Code that teaches
+
+Each C++ file opens with a description that teaches the theory it
+implements, and each shared concept has one owner file the others point at
+([0020](adr/0020-code-teaches-rendering-theory.md); see
+[CONTRIBUTING.md](../CONTRIBUTING.md#documentation)).

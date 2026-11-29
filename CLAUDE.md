@@ -14,7 +14,11 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the architecture in `docs/architecture.md` (arc42). Read them before exploring. See `docs/agents/domain.md`.
+
+## Documents by audience
+
+`README.md` is for users (how to use umbra), `CONTRIBUTING.md` for developers (how to develop it), `docs/architecture.md` for how umbra works and is built. A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.
 
 ## Math
 

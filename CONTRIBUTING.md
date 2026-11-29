@@ -1,15 +1,21 @@
 # Contributing to Umbra
 
-Thank you for your interest in Umbra. This document describes how the project
-is developed and what every change must satisfy. By participating you agree to
-follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Thank you for your interest in Umbra. This document describes how umbra is
+developed: a tutorial that takes you from a fresh machine to a pull request,
+then the rules every change must satisfy, as reference sections. By
+participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Before changing code, read [docs/architecture.md](docs/architecture.md),
+which explains how umbra works and how it is built, and
+[GLOSSARY.md](GLOSSARY.md), whose terms the code and the documents use.
 
 All code, comments, documentation, commit messages, issues and pull requests
 are written in English.
 
 ## Contents
 
-- [How umbra works](#how-umbra-works)
+- [Your first contribution](#your-first-contribution)
+- [Repository layout](#repository-layout)
 - [Environment](#environment)
   - [GPU hosts](#gpu-hosts)
   - [Viewing images](#viewing-images)
@@ -33,53 +39,111 @@ are written in English.
 - [Reporting issues](#reporting-issues)
 - [License](#license)
 
-## How umbra works
+## Your first contribution
 
-umbra is a Hydra renderer: it has no scene of its own. Its render delegate
-syncs a USD stage's prims into host copies, commits what changed to every
-device, and each device renders from the render data it built in its own
-memory. The terms below are those of [GLOSSARY.md](GLOSSARY.md), and
-[docs/adr/](docs/adr/) records why umbra is shaped this way.
+These steps work on any Linux x86-64 host; a GPU and a display are optional.
+Each step links to the reference section that explains it in full.
 
-### A render's path
+1. **Install the tools.** Install rootless Podman, and VS Code with the Dev
+   Containers extension. In your VS Code user settings, set
+   `"dev.containers.dockerPath": "podman"`.
 
-```text
-umbra render scene.usda                                     apps/umbra
-  open the stage                                            ext::usd
-  for each frame:
-    sync the prims that changed into host copies            delegate
-      (subdivision surfaces are diced here)
-    commit the change set to every device                   delegate
-      each device updates its render data in its own memory device::cpu, device::gpu
-    for each render product:
-      the devices take tiles from one counter and render    device::cpu, device::gpu
-        them into their film
-      each finished tile is copied into the render buffers  device::cpu, device::gpu
-        and shown on the display (tev)                      apps/umbra
-      the denoised color is denoised from the whole image   delegate
-      the product is written as an OpenEXR file             apps/umbra
-```
+2. **Log in to the GitHub Container Registry.** The devcontainer's image is
+   a private package. Log in with a personal access token that has
+   `read:packages`, or with the token of a logged-in `gh`
+   (see [Environment](#environment)):
 
-### Modules
+   ```sh
+   podman login ghcr.io --compat-auth-file ~/.docker/config.json
+   ```
+
+3. **Clone and open the devcontainer.** Clone the repository, open it in VS
+   Code, and run "Dev Containers: Reopen in Container". The first start
+   pulls the image and configures the debug build; the git hooks and commit
+   signing are set up for you.
+
+   ```sh
+   git clone https://github.com/sergioffpc/umbra.git
+   ```
+
+4. **Build and test.** In the devcontainer's terminal:
+
+   ```sh
+   python3 -m forge check
+   ```
+
+   It builds the debug preset and runs the tests
+   (see [Daily commands](#daily-commands)).
+
+5. **Render the reference scene.**
+
+   ```sh
+   build/debug/bin/umbra devices
+   build/debug/bin/umbra render tests/scenes/cornell_box.usda
+   ```
+
+   The render writes `cornell_box.exr` in the repository's root, which git
+   ignores. Open it with any OpenEXR viewer on the host.
+
+   > Want to watch renders in tev, inside the devcontainer? Give it your
+   > display: see [Viewing images](#viewing-images).
+   >
+   > Have an NVIDIA GPU? Set up the host so the devcontainer sees it, and
+   > `umbra devices` lists `gpu0`: see [GPU hosts](#gpu-hosts).
+
+6. **Pick an issue and branch.** Choose an issue (open one first for
+   anything beyond a small fix), then branch from `develop` with a git flow
+   name (see [Git flow](#git-flow)):
+
+   ```sh
+   git switch -c feature/<issue>-<short-name> origin/develop
+   ```
+
+7. **Make your change.** Before writing code, read
+   [Writing code](#writing-code): the safety rules, math and documentation
+   rules apply to every line, and the hooks and CI enforce most of them.
+   Run the checks CI runs before you open the pull request:
+
+   ```sh
+   python3 -m forge format
+   python3 -m forge check-all
+   ```
+
+8. **Commit.** Every commit is a Conventional Commit, cryptographically
+   signed and signed off under the DCO (see
+   [Commit messages](#commit-messages),
+   [Signed commits and tags](#signed-commits-and-tags) and
+   [Developer Certificate of Origin](#developer-certificate-of-origin)).
+   The devcontainer signs for you; `-s` adds the sign-off:
+
+   ```sh
+   git commit -s -m "fix(core): <what the change does>"
+   ```
+
+9. **Push and open the pull request.** Push the branch and open the pull
+   request against `develop`, with a Conventional Commit as its title, and
+   fill in the template (see [Pull requests](#pull-requests)):
+
+   ```sh
+   git push -u origin feature/<issue>-<short-name>
+   gh pr create --base develop
+   ```
+
+10. **Read CI.** Every required job must pass before the pull request is
+    squash-merged. When a job fails, its log names the check and the file;
+    fix it and push again.
+
+## Repository layout
 
 Each directory under `src/` is a module, with its public headers under
-`include/umbra/<module>/` and a README stating its responsibility:
-
-| Module | Responsibility |
-| --- | --- |
-| [`core`](src/core/README.md) | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration |
-| [`delegate`](src/delegate/README.md) | The render delegate: its prims sync the stage into host copies, it commits them to every device, renders each render product through a render pass and denoises it |
-| [`device`](src/device/README.md) | The device interface, the views of render data and change sets, and the rendering code shared by every device |
-| [`device/cpu`](src/device/README.md) | The CPU device, one per NUMA node, over Embree and oneTBB |
-| [`device/gpu`](src/device/gpu/README.md) | The GPU device: a loader in umbra, and a module, `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time |
-| [`ext`](src/ext/README.md) | The bridges to third-party libraries, one thin layer per dependency |
-
-The `umbra` executable, in `apps/umbra/`, parses the command line, chooses
-the devices, opens a session of the render delegate, and writes and shows
-the render products. The rest of the repository:
+`include/umbra/<module>/` and a README stating its responsibility; the
+modules, and how they fit together, are described in
+[docs/architecture.md](docs/architecture.md#5-building-block-view). The rest
+of the repository:
 
 | Path | Contents |
 | --- | --- |
+| `apps/umbra/` | The `umbra` executable |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/scenes/` holds the reference scenes |
 | `benchmarks/` | Google Benchmark benchmarks |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
@@ -88,43 +152,10 @@ the render products. The rest of the repository:
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
+| `docs/` | The architecture, the ADRs (`docs/adr/`), the rendering references and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.github/` | Workflows, issue forms and repository metadata |
-
-### Decisions that shape the code
-
-- The render hot path never allocates, locks or blocks
-  ([0003](docs/adr/0003-no-allocations-on-the-hot-path.md)).
-- Devices are CPU NUMA nodes and GPUs, chosen per render, and each renders
-  only from its own memory, fed a change set at each commit
-  ([0004](docs/adr/0004-render-devices.md),
-  [0013](docs/adr/0013-devices-render-from-their-own-memory.md)).
-- Scenes enter only through Hydra
-  ([0006](docs/adr/0006-scenes-enter-through-hydra.md),
-  [0012](docs/adr/0012-umbra-is-a-hydra-renderer.md)); materials cross as
-  neutral networks ([0008](docs/adr/0008-materials-cross-as-neutral-networks.md)).
-- Rendering is spectral, from ACEScg inputs
-  ([0007](docs/adr/0007-spectral-rendering-from-acescg.md)), and lights are
-  physical: no linking and no artistic controls
-  ([0009](docs/adr/0009-lights-light-everything.md),
-  [0010](docs/adr/0010-lights-are-physical.md)).
-- A frame renders in tiles that devices take from one counter, and tiles
-  reach the render buffers as they finish
-  ([0014](docs/adr/0014-frames-render-in-tiles-from-one-counter.md),
-  [0015](docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md)).
-- `ext/` is a thin layer over each dependency
-  ([0017](docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md)).
-- Imath is the math framework, from the render delegate down to the
-  kernels; Gf stays at the Hydra boundary
-  ([0019](docs/adr/0019-imath-is-the-math-framework.md)).
-- The C++ code teaches the rendering theory it implements, each shared
-  concept explained in one owner file
-  ([0020](docs/adr/0020-code-teaches-rendering-theory.md); see
-  [Documentation](#documentation)).
-- C++ gets as many Rust-like guarantees as it allows, from an LLVM-only
-  toolchain: see [Safety rules](#safety-rules) and
-  [Environment](#environment).
 
 ## Environment
 
@@ -133,14 +164,8 @@ not supported, and issues that cannot be reproduced inside it are closed.
 Only Linux on x86-64 is targeted; the default architecture level is
 `x86-64-v3`. An NVIDIA GPU is optional; see [GPU hosts](#gpu-hosts).
 
-To start:
-
-1. Install rootless Podman and VS Code with the Dev Containers extension, and
-   set `"dev.containers.dockerPath": "podman"` in your VS Code user settings.
-2. Log in to the GitHub Container Registry, as below.
-3. Clone the repository and open it in the devcontainer
-   ("Dev Containers: Reopen in Container").
-4. Build and run the tests: `python3 -m forge check`.
+[Your first contribution](#your-first-contribution) walks through setting
+it up.
 
 The devcontainer pulls a prebuilt image pinned by content hash in
 `.devcontainer/`, so every machine and every CI run uses the same LLVM 23.1.6
@@ -661,8 +686,8 @@ double focus_distance = 0.0;
   cognitive complexity.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
   tests; it is validated by use.
-- Tests run in the debug, release, asan and tsan presets, both locally and in
-  CI.
+- Tests run in the debug, release, asan, tsan and rtsan presets, both
+  locally and in CI.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
   LABELS gpu)`). CI runners have no GPU, so the test presets leave them out
   (`ctest -LE gpu`); run them on a GPU host with
@@ -871,14 +896,27 @@ files, even when `core.hooksPath` names another checkout's `.githooks`.
 1. Open an issue first for anything beyond a small fix.
 2. Branch from `develop` following the git flow naming rules.
 3. Keep commits small, themed and signed.
-4. Run `python3 -m forge lint` and `python3 -m forge check` inside the
-   devcontainer.
+4. Run `python3 -m forge check-all` inside the devcontainer: lint, the
+   description check and every test preset.
 5. Open the pull request against `develop` and fill in the template. Its title
    must be a Conventional Commit.
 
-Every pull request must pass the required CI jobs: conventions, format, lint,
-build-debug, build-release, sanitize-address, sanitize-thread, modules,
-third-party and, on release and hotfix branches, release and release-image.
+A pull request keeps the documents in step with the code it changes:
+
+- When it changes the modules, the flow of a render, a boundary between
+  modules or the deployment, it updates
+  [docs/architecture.md](docs/architecture.md) in the same pull request. So
+  does a pull request that adds an ADR changing the solution strategy.
+- When it changes what a user sees (a command, an option, a message, what
+  umbra renders), it updates the [README](README.md).
+- When it changes how umbra is developed (a forge command, a hook, a CI
+  job, a rule), it updates this document.
+- A module's README follows its module.
+
+Every pull request must pass the required CI jobs: conventions, image,
+format, lint, build-debug, build-release, sanitize-address, sanitize-thread,
+modules, third-party and, on release and hotfix branches, release and
+release-image.
 
 ## Releases
 
