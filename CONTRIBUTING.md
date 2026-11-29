@@ -270,8 +270,9 @@ The container's `dev` user is your host user, so the display accepts it
 when it accepts you; an X server that checks clients by user needs `xhost
 +SI:localuser:$USER` on the host. Like the GPU's devices, these apply to
 every container of your user. Rebuild the devcontainer afterwards. tev
-draws with the NVIDIA driver's OpenGL on a GPU host, and with Mesa's
-software renderer elsewhere.
+draws with Mesa's software renderer, which the devcontainer selects with
+`__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`: on a GPU
+host, the NVIDIA driver's OpenGL hangs creating tev's window.
 
 ## Daily commands
 

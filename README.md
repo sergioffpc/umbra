@@ -121,6 +121,37 @@ with its color, albedo, normal, depth and denoised color:
 umbra render tests/scenes/cornell_box.usda
 ```
 
+### Watching a render
+
+Umbra can show its frames in [tev](https://github.com/Tom94/tev) as they
+render, tile by tile. Start tev first, then render with `--display=tev`:
+
+```sh
+tev </dev/null &                                       # listens on 127.0.0.1:14158
+umbra render tests/scenes/cornell_box.usda --display=tev
+```
+
+tev reads image paths from its standard input, so a tev started in the
+background of an interactive shell stops as soon as it reads from the
+terminal (`Stopped (tty input)`). The `</dev/null` gives it an empty input
+instead.
+
+Each render product of each frame opens as an image in tev, named after its
+file and with the channels of its OpenEXR file, one layer per render var
+(`color`, `albedo`, `normal`, …). Its tiles fill in as the devices finish
+them. The OpenEXR files are written as usual.
+
+A tev that listens elsewhere is named in full, as `--display=tev:<host>` or
+`--display=tev:<host>:<port>`. Start it with that address:
+
+```sh
+tev --hostname=127.0.0.1:9000 </dev/null &
+umbra render scene.usda --display=tev:127.0.0.1:9000
+```
+
+If umbra cannot reach tev, or tev stops answering for a second, umbra warns
+once and keeps rendering without showing the frames.
+
 ## Preparing a scene
 
 Umbra renders a stage through its `UsdRender` settings:

@@ -37,6 +37,11 @@
     // OptiX ships with the driver as a graphics library, which the NVIDIA
     // runtime hook mounts only with the graphics capability.
     "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics",
+    // tev's window draws with Mesa's software renderer: the NVIDIA GLX that
+    // the graphics capability mounts, and Mesa's hardware path, hang
+    // creating tev's OpenGL context on the X11 display VS Code forwards.
+    "__GLX_VENDOR_LIBRARY_NAME": "mesa",
+    "LIBGL_ALWAYS_SOFTWARE": "1",
     // Keeps .claude.json (account, trust) inside the persisted volume.
     "CLAUDE_CONFIG_DIR": "/home/dev/.claude"
   },
