@@ -52,7 +52,7 @@ CheckOptions:
   cppcoreguidelines-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
 
-  # Results are must-use, as in Rust: discarding a std::expected is an error.
+  # Results are must-use: discarding a std::expected is an error.
   # The check's default types, kept here explicitly.
   bugprone-unused-return-value.CheckedReturnTypes: "^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$"
 

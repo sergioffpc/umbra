@@ -35,7 +35,7 @@ shows the direction of the camera rays (see the README's Status).
 | 1 | Physical realism | Lights are physical and light everything; controls with no physical meaning are ignored, with a warning ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)). Every color is converted to one reference color space, ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)). |
 | 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once, each from its own memory, so no device waits on another's memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)). |
 | 3 | A predictable hot path | Rendering never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
-| 4 | Safety | C++ gets as many Rust-like guarantees as it allows: memory, lifetime, thread, nullability and conversion safety, enforced by the compiler, the analyzers and CI. |
+| 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety, enforced by the compiler, the analyzers and CI. |
 | 5 | Teachability | The code teaches the rendering theory it implements to a reader learning computer graphics ([0020](adr/0020-code-teaches-rendering-theory.md)). |
 
 ## 2. Constraints
@@ -391,7 +391,7 @@ denormals-are-zero) first.
 
 ### Safety
 
-The code is held to Rust-like guarantees by the compiler and the analyzers:
+The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
 explicit conversions, and sanitizers in CI. The rules are in
