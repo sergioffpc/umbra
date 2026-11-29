@@ -11,6 +11,8 @@
 //    own lines and then the progress line again, as one write(2).
 // 3. Drawing the progress line returns to the start of the line, writes it
 //    cut to the terminal's width and clears what an older, longer line left.
+//    The cut counts one column per UTF-8 code point and falls between code
+//    points, so that it never writes half of a multi-byte character.
 // 4. Ending it writes the last line and a newline and forgets the line, so
 //    that later output starts below it.
 
@@ -37,8 +39,39 @@ constexpr std::string_view kReturn = "\r";
 // Erase in Line, ESC [ K.
 constexpr std::string_view kClearToEnd = "\x1b[K";
 
+// Whether `byte` continues a UTF-8 sequence (0b10xxxxxx) rather than
+// starting a code point: an ASCII byte or the lead byte of a multi-byte one.
+constexpr bool IsContinuationByte(char byte) {
+  return (static_cast<unsigned char>(byte) & 0b1100'0000U) == 0b1000'0000U;
+}
+
+// The leading part of UTF-8 `text` that holds at most `count` code points
+// (RFC 3629, section 3), cut before the lead byte of the first code point
+// past them, so that no multi-byte sequence is split. Text that is not valid
+// UTF-8 is never split further: a stray continuation byte counts as no code
+// point and is kept.
+std::string_view FirstCodePoints(std::string_view text UMBRA_LIFETIMEBOUND,
+                                 std::size_t count) {
+  std::size_t code_points = 0;
+  std::size_t offset = 0;
+  for (const char byte : text) {
+    const bool starts_code_point = !IsContinuationByte(byte);
+    if (starts_code_point && code_points == count) {
+      return text.substr(0, offset);
+    }
+    if (starts_code_point) {
+      ++code_points;
+    }
+    ++offset;
+  }
+  return text;
+}
+
 // `line` cut to the terminal's width, less one column, so that the terminal
-// never wraps it and a carriage return goes back to its start.
+// never wraps it and a carriage return goes back to its start. Each code
+// point counts as one column: a wide character (CJK, most emoji) takes two
+// on a terminal and a combining mark none, which this count does not know
+// without a wcwidth table, so such a line can still wrap.
 std::string_view FitTerminal(std::string_view line UMBRA_LIFETIMEBOUND) {
   // A width of 0, or a failed ioctl (stderr is not a terminal), leaves the
   // line whole.
@@ -48,7 +81,7 @@ std::string_view FitTerminal(std::string_view line UMBRA_LIFETIMEBOUND) {
     return line;
   }
   const std::size_t columns = size.ws_col - std::size_t{1};
-  return line.substr(0, columns);
+  return FirstCodePoints(line, columns);
 }
 
 // The progress line shown on the terminal, empty when none is, and the
