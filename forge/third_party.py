@@ -33,6 +33,7 @@ LICENSES = frozenset(
         "MIT",
         "Zlib",
         "BSL-1.0",
+        "Unlicense",
         "LicenseRef-TOST-1.0",
         "LicenseRef-Ptex",
         "libtiff",
