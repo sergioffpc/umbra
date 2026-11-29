@@ -95,7 +95,11 @@ ARG DEBIAN_FRONTEND=noninteractive
 # which umbra finds OpenVDB, finds them for its own targets. The X11,
 # Wayland, xkbcommon and OpenGL libraries: tev's window, most of which its
 # GLFW loads at run time, and its clipboard; Mesa draws it where the NVIDIA
-# driver's OpenGL is not mounted.
+# driver's OpenGL is not mounted. xauth: the Dev Containers extension
+# forwards the host's X11 display and copies its MIT-MAGIC-COOKIE into
+# ~/.Xauthority only when xauth is installed, and without the cookie the
+# host's X server refuses tev. xclip: the clipboard of the programs run in
+# the terminal, such as Claude Code, on that same display.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     libhwloc15 libdeflate0 libzstd1 libexpat1 zlib1g libminizip-ng4t64 \
@@ -106,6 +110,7 @@ RUN apt-get update \
     libxext6 libxrender1 libxkbcommon0 libwayland-client0 libwayland-cursor0 \
     libwayland-egl1 libgl1 libegl1 \
     libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
+    xauth xclip \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/umbra/ /opt/umbra/
 COPY --from=tev /opt/tev/ /opt/tev/

@@ -244,12 +244,18 @@ The image carries tev, an HDR image viewer built for comparing renders:
 b.exr` lets you diff the two. A program in the container can also stream
 images into a running tev over its TCP protocol (port 14158).
 
-tev opens a window on the host's display, which the devcontainer does not
-mount: the mount would stop it from starting on a host without one. Give
-your rootless Podman containers your display in
-`~/.config/containers/containers.conf`, next to the GPU's `devices` if you
-have them. For a Wayland session, replace `1000` with your uid (`id -u`)
-and `wayland-0` with your `$WAYLAND_DISPLAY`:
+tev opens a window on the host's display. On an X11 host, or a Wayland one
+with XWayland, VS Code's Dev Containers extension forwards the display on
+its own: it sets `DISPLAY` and copies the X server's cookie into
+`~/.Xauthority`, so tev opens with no further setup. The same display gives
+the terminal a clipboard, through `xclip`.
+
+For a pure Wayland session, or X11 without the extension's forwarding, the
+devcontainer does not mount the display: the mount would stop it from
+starting on a host without one. Give your rootless Podman containers your
+display in `~/.config/containers/containers.conf`, next to the GPU's
+`devices` if you have them. For a Wayland session, replace `1000` with your
+uid (`id -u`) and `wayland-0` with your `$WAYLAND_DISPLAY`:
 
 ```toml
 [containers]
@@ -267,12 +273,14 @@ env = ["DISPLAY=:0"]
 ```
 
 The container's `dev` user is your host user, so the display accepts it
-when it accepts you; an X server that checks clients by user needs `xhost
-+SI:localuser:$USER` on the host. Like the GPU's devices, these apply to
-every container of your user. Rebuild the devcontainer afterwards. tev
-draws with Mesa's software renderer, which the devcontainer selects with
-`__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`: on a GPU
-host, the NVIDIA driver's OpenGL hangs creating tev's window.
+when it accepts you; with this mount, an X server that checks clients by
+user needs `xhost +SI:localuser:$USER` on the host. Like the GPU's devices,
+these apply to every container of your user. Rebuild the devcontainer
+afterwards.
+
+tev draws with Mesa's software renderer, which the devcontainer selects
+with `__GLX_VENDOR_LIBRARY_NAME=mesa` and `LIBGL_ALWAYS_SOFTWARE=1`: on a
+GPU host, the NVIDIA driver's OpenGL hangs creating tev's window.
 
 ## Daily commands
 

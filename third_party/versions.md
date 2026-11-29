@@ -85,6 +85,8 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |
 | libglvnd | tev (OpenGL), image only | `libgl1`, `libegl1` | `MIT` |
 | Mesa | tev (OpenGL without the NVIDIA driver's), image only | `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0` | `MIT` |
+| xauth | tev and xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
+| xclip | the terminal's clipboard, image only | `xclip` | `GPL-2.0-or-later` |
 
 ## Open-source build-time downloads
 
