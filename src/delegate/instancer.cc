@@ -393,6 +393,7 @@ InstancerPrim::InstancerPrim(pxr::HdSceneDelegate* delegate,
 void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
                          pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                          pxr::HdDirtyBits* dirty_bits) {
+  const SyncTimer timer(counter_, PrimKind::kInstancer);
   _UpdateInstancer(delegate, dirty_bits);
   visibility_ = delegate->GetVisible(GetId()) ? Visibility::kVisible
                                               : Visibility::kInvisible;

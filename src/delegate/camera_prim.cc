@@ -47,6 +47,7 @@ CameraPrim::CameraPrim(const pxr::SdfPath& prim_id,
 void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                       pxr::HdRenderParam* UMBRA_NULLABLE render_param,
                       pxr::HdDirtyBits* dirty_bits) {
+  const SyncTimer timer(counter_, PrimKind::kCamera);
   pxr::HdCamera::Sync(scene_delegate, render_param, dirty_bits);
   const host::Shutter shutter{
       .open = GetShutterOpen(),

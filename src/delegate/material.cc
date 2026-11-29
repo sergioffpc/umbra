@@ -757,6 +757,7 @@ pxr::HdDirtyBits MaterialPrim::GetInitialDirtyBitsMask() const {
 void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                         pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                         pxr::HdDirtyBits* dirty_bits) {
+  const SyncTimer timer(counter_, PrimKind::kMaterial);
   *dirty_bits = pxr::HdMaterial::Clean;
   // A fallback prim translates nothing.
   if (counter_ == nullptr) {

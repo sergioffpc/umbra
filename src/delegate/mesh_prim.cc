@@ -12,7 +12,8 @@
 //    the shutter give no motion, and still its instances too.
 // 3. A polygon mesh is converted, then placed. A subdivided one is placed
 //    first, since its dicing is measured on its closest instance, then
-//    refined.
+//    refined; the dicing is timed into the counter, with its triangles
+//    before and after, and logged at trace.
 // 4. Its displayColor, its MeshLightAPI emission and its GeomSubsets'
 //    materials are read; each triangle takes the material of its source
 //    face.
@@ -48,8 +49,10 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <limits>
 #include <mutex>
 #include <optional>
@@ -66,6 +69,7 @@
 #include "mesh.h"
 #include "motion.h"
 #include "motion_samples.h"
+#include "subdivision.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
@@ -244,6 +248,7 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
                     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                     pxr::HdDirtyBits* dirty_bits,
                     const pxr::TfToken& /*repr*/) {
+  const SyncTimer timer(counter_, PrimKind::kMesh);
   const pxr::HdDirtyBits bits = *dirty_bits;
   delegate_ = delegate;
   _UpdateVisibility(delegate, dirty_bits);
@@ -277,14 +282,19 @@ void MeshPrim::LogSync() const {
                   instance_count_ == 1 ? "" : "s");
 }
 
-void MeshPrim::LogRefined() const {
-  const std::size_t triangles = mesh_.triangles.size();
-  UMBRA_LOG_DEBUG(kUsd,
-                  "{}: {} subdivision refined into {} triangle{}, the "
-                  "longest edge {:.3g} pixels, for a dicing rate of {}",
-                  GetId().GetString(), subdivision_scheme_,
-                  core::FormatCount(triangles), triangles == 1 ? "" : "s",
-                  longest_edge_, dicing_->rate);
+void MeshPrim::LogDiced(const ConvertedMesh& diced,
+                        std::chrono::steady_clock::duration time) const {
+  const subdivision::RefineStatistics& refine = diced.refine;
+  const std::size_t triangles = diced.mesh.triangles.size();
+  UMBRA_LOG_TRACE(
+      kUsd,
+      "diced {}: {} face{}, rates {}–{}, {} round{}, {} triangle{}, the "
+      "longest edge {:.3g} pixels for a dicing rate of {}, {}",
+      GetId().GetString(), core::FormatCount(refine.faces),
+      refine.faces == 1 ? "" : "s", refine.min_edge_rate, refine.max_edge_rate,
+      refine.rounds, refine.rounds == 1 ? "" : "s",
+      core::FormatCount(triangles), triangles == 1 ? "" : "s",
+      diced.longest_edge, dicing_->rate, core::FormatDuration(time));
 }
 
 void MeshPrim::Convert(pxr::HdSceneDelegate& delegate) {
@@ -491,10 +501,9 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
   if (!subdivision_scheme_.empty()) {
     Place(delegate);
   }
-  auto converted =
-      subdivision_scheme_.empty()
-          ? ConvertMesh(source, meters_per_unit_)
-          : RefineMesh(source, meters_per_unit_, *dicing_, instances_);
+  auto converted = subdivision_scheme_.empty()
+                       ? ConvertMesh(source, meters_per_unit_)
+                       : Dice(source);
   if (!converted.has_value()) {
     state_ = MeshState::kInvalid;
     instance_count_ = 0;
@@ -504,15 +513,29 @@ void MeshPrim::ConvertGeometry(pxr::HdSceneDelegate& delegate) {
   state_ = MeshState::kConverted;
   mesh_ = std::move(converted->mesh);
   normals_ = converted->normals;
-  longest_edge_ = converted->longest_edge;
-  if (!subdivision_scheme_.empty()) {
-    LogRefined();
-  }
   point_count_ = mesh_.points.front().size();
   ReadDisplayColor(delegate);
   ReadEmission(delegate);
   material_subsets_ = MaterialSubsets(source.topology);
   AssignTriangleMaterials();
+}
+
+std::expected<ConvertedMesh, std::string> MeshPrim::Dice(
+    const SourceMesh& source) const {
+  // A dicing reads both clocks at each end (src/delegate/sync_counter.h).
+  const DicingInstant start = DicingNow();
+  auto diced = RefineMesh(source, meters_per_unit_, *dicing_, instances_);
+  const DicingInstant end = DicingNow();
+  if (diced.has_value()) {
+    counter_->AddDicing({
+        .start = start,
+        .end = end,
+        .cage_triangles = diced->refine.cage_triangles,
+        .triangles = diced->mesh.triangles.size(),
+    });
+    LogDiced(*diced, end.wall - start.wall);
+  }
+  return diced;
 }
 
 MeshPrim::PointsConversion MeshPrim::ConvertPointsAlone(

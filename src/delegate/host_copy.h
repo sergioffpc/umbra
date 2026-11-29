@@ -36,7 +36,10 @@
 // keeps a host copy beside the devices' copies once they are made, so a
 // machine with one NUMA node and no GPU holds its geometry once. How Hydra's
 // sync and the delegate's commit split that work is in src/delegate/hydra.h;
-// how a host copy becomes its views is in src/delegate/views.h.
+// how a host copy becomes its views is in src/delegate/views.h. The bytes a
+// host copy holds, by kind, go in the frame's statistics
+// (include/umbra/delegate/frame_statistics.h), counted by AddBytes as the
+// commit starts.
 
 #ifndef UMBRA_DELEGATE_HOST_COPY_H_
 #define UMBRA_DELEGATE_HOST_COPY_H_
@@ -47,12 +50,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
 
 #include "ies_tilt.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/render_data.h"
@@ -398,6 +403,21 @@ struct Camera {
   // default exposure attributes.
   float exposure_scale = 1.0F;
 };
+
+// Adds the bytes `mesh` holds to `bytes`, by kind: its points, its
+// indices, and the values of its primvars and normals.
+void AddBytes(const Mesh& mesh, HostCopyStatistics& bytes);
+// Adds the bytes `instances` hold to `bytes`: their transforms, and the
+// values of their primvars.
+void AddBytes(std::span<const Instance> instances, HostCopyStatistics& bytes);
+// Adds the bytes `light` holds to `bytes`: itself, its arrays and texture,
+// and its instances, as those of a mesh.
+void AddBytes(const Light& light, HostCopyStatistics& bytes);
+// Adds the bytes `camera` holds to `bytes`: itself and its transforms.
+void AddBytes(const Camera& camera, HostCopyStatistics& bytes);
+// Adds the bytes `network` holds to `bytes`: its nodes, parameters,
+// connections and strings.
+void AddBytes(const MaterialNetwork& network, HostCopyStatistics& bytes);
 
 }  // namespace umbra::delegate::internal::host
 

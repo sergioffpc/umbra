@@ -213,7 +213,7 @@ each frame with a summary of its phases and the peak memory umbra held:
 
 ```text
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
-Syncing scene: 100% (13/13 prims), 15 ms, done.
+Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
 Committing scene: 100% (2/2 devices), 4 ms, done.
 Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
@@ -243,6 +243,23 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
 - **Destinations**: a file descriptor from 2 to 9, or the absolute path of a
   file the messages are appended to. A destination that cannot be opened
   stops umbra before any work starts.
+
+At `debug`, the `usd` component breaks loading the stage and the sync
+down: the bytes of the stage's layers on disk; the prims that synced by
+type, the meshes with how many were diced; each type's work, summed across
+the threads that sync prims in parallel, so it can exceed the sync's own
+time; the dicing's work beside its wall time and the CPU time umbra used
+meanwhile, which shows how many cores refined the meshes, and its
+triangles before and after; and the bytes the host copies hold, by kind.
+At `trace`, each diced mesh has a line of its own.
+
+```text
+debug: usd: layers: 1 layer, 6.3 KiB on disk (0 with no file)
+debug: usd: sync: 7 meshes (7 diced), 1 light, 1 camera, 3 materials, 1 render settings
+debug: usd: sync work: meshes 1.36 s, materials 1 ms, lights 1 ms, cameras 0 ms, render settings 0 ms
+debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,653,167 triangles
+debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars 26.7 MiB, instances 1.0 KiB, materials 1.4 KiB, lights 512 B, cameras 136 B
+```
 
 At `debug`, each product's render also gives each device's sample passes,
 its share of them and its time, then the merge of the devices' films, and
@@ -289,9 +306,17 @@ reading:
          "settings": "/Render/settings",
          "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
                      {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
- "load": {"seconds": 0.008, "layers": 1, "prims": 27},
+ "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
+          "fileless_layers": 0},
  "frame": 1, "seconds": 2.61, "peak_rss_bytes": 920674304,
- "sync": {"seconds": 0.014, "prims": 13},
+ "sync": {"seconds": 0.014, "prims": 13, "triangles": 30, "host_copy_bytes": 4691,
+          "host_copies": {"points_bytes": 576, "indices_bytes": 540, "primvars_bytes": 432,
+                          "instances_bytes": 1024, "materials_bytes": 1471,
+                          "lights_bytes": 512, "cameras_bytes": 136},
+          "prim_types": {"meshes": {"prims": 7, "work_seconds": 0.005},
+                         "materials": {"prims": 3, "work_seconds": 0.001}, ...},
+          "dicing": {"meshes": 0, "work_seconds": 0, "seconds": 0, "cpu_seconds": 0,
+                     "cage_triangles": 0, "triangles": 0}},
  "commit": {"seconds": 0.004},
  "products": [{"file": "cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
@@ -317,11 +342,18 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `load.seconds` | The time of loading the stage. |
 | `load.layers` | The layers composed into the stage. |
 | `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
+| `load.layer_bytes` | The on-disk sizes of the stage's layers backed by a file, summed. |
+| `load.fileless_layers` | The layers backed by no file (anonymous, in memory), which count 0 in `layer_bytes`. |
 | `frame` | The frame's time code; null for the default time of a stage without one. |
 | `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
 | `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
 | `sync.seconds` | The time of syncing the stage's prims into umbra. |
 | `sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
+| `sync.triangles` | The triangles of the meshes synced, a subdivided mesh's after dicing. |
+| `sync.host_copy_bytes` | The bytes umbra's copies of the synced prims hold, before they go to the devices: the sum of `sync.host_copies`. |
+| `sync.host_copies` | Those bytes by kind: `points_bytes`, the meshes' points; `indices_bytes`, their triangles and other indices; `primvars_bytes`, the values of their primvars and normals, and of their instances' primvars; `instances_bytes`, the transforms of the meshes' and lights' instances; `materials_bytes`, `lights_bytes` and `cameras_bytes`. |
+| `sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
+| `sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
 | `commit.seconds` | The time of committing what changed to every device. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |

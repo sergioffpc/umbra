@@ -60,6 +60,8 @@ umbra_add_module(
   scene_index.cc
   session.cc
   subdivision.cc
+  sync_counter.cc
+  sync_lines.cc
   unsupported_prim.cc
   views.cc
   ${umbra_pxr_ies_sources}

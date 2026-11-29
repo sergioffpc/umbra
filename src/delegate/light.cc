@@ -575,6 +575,7 @@ pxr::HdDirtyBits LightPrim::GetInitialDirtyBitsMask() const {
 void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                      pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                      pxr::HdDirtyBits* dirty_bits) {
+  const SyncTimer timer(counter_, PrimKind::kLight);
   // A fallback prim reads nothing.
   if (counter_ == nullptr) {
     *dirty_bits = pxr::HdLight::Clean;

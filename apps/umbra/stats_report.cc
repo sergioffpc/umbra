@@ -11,9 +11,14 @@
 //    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
 //            "settings": "/Render/Settings",
 //            "devices": [{"name": "cpu0", "model": "AMD Ryzen ..."}]},
-//    "load": {"seconds": 0.412, "layers": 3, "prims": 1204},
+//    "load": {"seconds": 0.412, "layers": 3, "prims": 1204,
+//             "layer_bytes": 1288490, "fileless_layers": 1},
 //    "frame": 1001, "seconds": 78.6, "peak_rss_bytes": 10522669875,
-//    "sync": {"seconds": 2.31, "prims": 1204},
+//    "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000,
+//             "host_copy_bytes": 1288490188, "host_copies": {...},
+//             "prim_types": {"meshes": {"prims": 1180, "work_seconds": 77.1},
+//                            ...},
+//             "dicing": {"meshes": 31, "work_seconds": 35.9, ...}},
 //    "commit": {"seconds": 3.12},
 //    "products": [{"file": "beauty.exr", "pixels": 2073600,
 //                  "render": {"seconds": 72.0, "samples_per_pixel": 512},
@@ -104,20 +109,75 @@ Value RunOf(const RunIdentity& run, const std::string& settings_path) {
 }
 
 // The load of the stage: its time, its layers and the prims a render
-// traverses.
+// traverses, and the layers' bytes on disk.
 Value LoadOf(const delegate::LoadStatistics& load) {
   return Object{
       {.name = "seconds", .value = Seconds(load.time)},
       {.name = "layers", .value = load.layers},
       {.name = "prims", .value = load.prims},
+      {.name = "layer_bytes", .value = load.layer_bytes},
+      {.name = "fileless_layers", .value = load.fileless_layers},
   };
 }
 
-// The sync: its time and the prims it counted.
+// The syncs of one type of prim: their count and their summed work.
+Value PrimSyncsOf(const delegate::PrimSyncStatistics& syncs) {
+  return Object{
+      {.name = "prims", .value = syncs.prims},
+      {.name = "work_seconds", .value = Seconds(syncs.work)},
+  };
+}
+
+// The syncs of each type of prim of `sync`.
+Value PrimTypesOf(const delegate::SyncStatistics& sync) {
+  return Object{
+      {.name = "meshes", .value = PrimSyncsOf(sync.meshes)},
+      {.name = "materials", .value = PrimSyncsOf(sync.materials)},
+      {.name = "lights", .value = PrimSyncsOf(sync.lights)},
+      {.name = "cameras", .value = PrimSyncsOf(sync.cameras)},
+      {.name = "instancers", .value = PrimSyncsOf(sync.instancers)},
+      {.name = "settings", .value = PrimSyncsOf(sync.settings)},
+      {.name = "unsupported", .value = PrimSyncsOf(sync.unsupported)},
+  };
+}
+
+// The dicings: the meshes, their work, wall and CPU time, and their
+// triangles before and after.
+Value DicingOf(const delegate::DicingStatistics& dicing) {
+  return Object{
+      {.name = "meshes", .value = dicing.meshes},
+      {.name = "work_seconds", .value = Seconds(dicing.work)},
+      {.name = "seconds", .value = Seconds(dicing.wall)},
+      {.name = "cpu_seconds", .value = Seconds(dicing.cpu)},
+      {.name = "cage_triangles", .value = dicing.cage_triangles},
+      {.name = "triangles", .value = dicing.triangles},
+  };
+}
+
+// The bytes of the host copies, by kind.
+Value HostCopiesOf(const delegate::HostCopyStatistics& bytes) {
+  return Object{
+      {.name = "points_bytes", .value = bytes.points},
+      {.name = "indices_bytes", .value = bytes.indices},
+      {.name = "primvars_bytes", .value = bytes.primvars},
+      {.name = "instances_bytes", .value = bytes.instances},
+      {.name = "materials_bytes", .value = bytes.materials},
+      {.name = "lights_bytes", .value = bytes.lights},
+      {.name = "cameras_bytes", .value = bytes.cameras},
+  };
+}
+
+// The sync: its time, the prims it counted, the triangles and bytes of the
+// host copies, each type of prim's syncs, and the dicings.
 Value SyncOf(const delegate::SyncStatistics& sync) {
   return Object{
       {.name = "seconds", .value = Seconds(sync.time)},
       {.name = "prims", .value = sync.prims},
+      {.name = "triangles", .value = sync.triangles},
+      {.name = "host_copy_bytes", .value = sync.host_copy_bytes},
+      {.name = "host_copies", .value = HostCopiesOf(sync.host_copies)},
+      {.name = "prim_types", .value = PrimTypesOf(sync)},
+      {.name = "dicing", .value = DicingOf(sync.dicing)},
   };
 }
 

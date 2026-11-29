@@ -17,9 +17,12 @@
 // frame's summary line, the render's, and any report all read these
 // figures, so they cannot disagree.
 //
-//   LoadStatistics       layers, prims                once per render
+//   LoadStatistics       layers, prims, layer bytes   once per render
 //   FrameStatistics      the frame's total, peak RSS  once per frame
-//     SyncStatistics     prims
+//     SyncStatistics     prims, triangles, host-copy bytes
+//       PrimSyncStatistics   syncs, work              per prim type
+//       DicingStatistics     meshes, work, wall and CPU time, triangles
+//       HostCopyStatistics   bytes                    by kind
 //     CommitStatistics   devices
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
@@ -55,6 +58,70 @@ struct LoadStatistics {
   std::uint64_t layers = 0;
   // The prims a render traverses: active, loaded, defined, not abstract.
   std::uint64_t prims = 0;
+  // The on-disk sizes of the layers backed by a file, summed.
+  std::uint64_t layer_bytes = 0;
+  // The layers backed by no file (anonymous, in memory), which count 0 in
+  // layer_bytes.
+  std::uint64_t fileless_layers = 0;
+};
+
+// The syncs of the prims of one type in a frame, and their work.
+struct PrimSyncStatistics {
+  // The syncs, one per prim that synced: every prim of the type on the first
+  // frame, those that changed on a later one.
+  std::uint64_t prims = 0;
+  // Their times summed. Hydra syncs prims in parallel, so this is time of
+  // work, summed across threads, not a span of the wall clock: it may
+  // exceed the sync's own time.
+  PhaseTime work{};
+};
+
+// The limit surfaces diced in a frame (src/delegate/dicing.h): those of the
+// meshes that synced, and of those refined again for a new dicing view.
+struct DicingStatistics {
+  // The meshes diced.
+  std::uint64_t meshes = 0;
+  // Their dicings' times summed across threads, as PrimSyncStatistics's.
+  PhaseTime work{};
+  // From the first dicing's start to the last one's end. Work about equal
+  // to it on a machine of many cores means the dicings ran one at a time.
+  PhaseTime wall{};
+  // The CPU time the process used over `wall`, on every thread. A dicing's
+  // own time does not show how many threads refined it; this does: about
+  // `wall` when one core was busy, n times it when n were. The syncs of
+  // other prims in that span count in it too.
+  PhaseTime cpu{};
+  // The triangles of their cages, each face fanned into n − 2: the
+  // triangles before dicing.
+  std::uint64_t cage_triangles = 0;
+  // The triangles diced from their limit surfaces.
+  std::uint64_t triangles = 0;
+};
+
+// The bytes the host copies hold as the commit starts
+// (src/delegate/host_copy.h), by kind: each array's elements, and the
+// strings of the materials. A host copy holds only what changed, and is freed
+// once committed, so these are the bytes of the frame's changes.
+struct HostCopyStatistics {
+  // The meshes' points, every motion sample.
+  std::uint64_t points = 0;
+  // The meshes' triangles, source faces, polygon sizes, material indices,
+  // and the corner indices of their primvars.
+  std::uint64_t indices = 0;
+  // The values of the meshes' primvars, their normals included, and of
+  // their instances' primvars.
+  std::uint64_t primvars = 0;
+  // The transforms of the meshes' and the lights' instances, every motion
+  // sample.
+  std::uint64_t instances = 0;
+  // The material networks: their nodes, parameters, connections and
+  // strings.
+  std::uint64_t materials = 0;
+  // The lights but their instances: their shapes, IES profiles, tilt
+  // factors and portals.
+  std::uint64_t lights = 0;
+  // The cameras, with their transforms.
+  std::uint64_t cameras = 0;
 };
 
 // The sync of a frame: Hydra's prims converting what changed into host
@@ -65,6 +132,25 @@ struct SyncStatistics {
   // The prims counted: every prim on the first frame, those that synced
   // again on a later one.
   std::uint64_t prims = 0;
+  // The triangles of the meshes' host copies, those of a subdivided mesh
+  // after dicing.
+  std::uint64_t triangles = 0;
+  // The bytes the host copies hold: the sum of host_copies.
+  std::uint64_t host_copy_bytes = 0;
+  // host_copy_bytes by kind.
+  HostCopyStatistics host_copies;
+  // The syncs and work of each type of prim.
+  PrimSyncStatistics meshes;
+  PrimSyncStatistics materials;
+  PrimSyncStatistics lights;
+  PrimSyncStatistics cameras;
+  PrimSyncStatistics instancers;
+  // The RenderSettings prims.
+  PrimSyncStatistics settings;
+  // The rprims of the types umbra does not take, only counted.
+  PrimSyncStatistics unsupported;
+  // The meshes diced, in the sync or for a new dicing view.
+  DicingStatistics dicing;
 };
 
 // The commit of a frame: the change set copied into every device's memory,

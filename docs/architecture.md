@@ -244,8 +244,14 @@ frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
 session owns: the session fills the load, the sync and the commit, the
 render pass each product's render, merge and denoise, and `apps/umbra` each
 product's write, all after the devices have returned, never from their
-render. Each device's passes come from its host film, and its time from
-two reads of the clock around its render on the thread that drives it; when
+render. The sync's figures come from its prims: each prim's sync is timed
+by two reads of the clock and summed per type of prim across Hydra's
+threads, as work, by the counter the prims share
+(`src/delegate/sync_counter.h`), which also sums the dicings, with the CPU
+time the process used while they ran; as the commit starts, the session
+counts the triangles and the bytes the host copies hold, by kind. Each
+device's passes come from its host film, and its time from two reads of the
+clock around its render on the thread that drives it; when
 the device component is traced, in a debug build, each device also records
 every batch it renders into a `BatchLog` of its own, made before the render
 starts, which the render pass lists once the devices have returned. The

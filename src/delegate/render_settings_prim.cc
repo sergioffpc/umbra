@@ -265,6 +265,7 @@ void RenderSettingsPrim::_Sync(
     pxr::HdSceneDelegate* scene_delegate,
     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
     const pxr::HdDirtyBits* /*dirty_bits*/) {
+  const SyncTimer timer(counter_, PrimKind::kSettings);
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
   base_ = ReadSettingsBase(prim);

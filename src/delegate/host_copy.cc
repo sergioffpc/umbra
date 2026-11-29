@@ -1,19 +1,82 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The one function of the host copies that is not plain data: the number
-// of values of a primvar. The theory of host copies is in
-// src/delegate/host_copy.h.
+// The functions of the host copies that are not plain data: the number of
+// values of a primvar, and the bytes a host copy holds. The theory of host
+// copies is in src/delegate/host_copy.h.
 //
-// 1. Count the numbers the primvar holds, floats or integers alike.
-// 2. Divide by the components of a value, guarding a primvar of none.
+// 1. A primvar counts the numbers it holds, floats or integers alike, and
+//    divides by the components of a value, guarding a primvar of none.
+// 2. The bytes of an array are its elements' (size, not capacity: what it
+//    holds, not what its allocation reserves); those of a string its
+//    characters. Each goes to the kind HostCopyStatistics names it under.
 
 #include "host_copy.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
 #include <variant>
+#include <vector>
+
+#include "umbra/delegate/frame_statistics.h"
 
 namespace umbra::delegate::internal::host {
+namespace {
+
+// The bytes of the elements of `array`.
+template <typename T>
+std::uint64_t BytesOf(const std::vector<T>& array) {
+  return array.size() * sizeof(T);
+}
+
+// The bytes of the values of `primvar`, floats or integers.
+std::uint64_t ValueBytesOf(const Primvar& primvar) {
+  return std::visit([](const auto& numbers) { return BytesOf(numbers); },
+                    primvar.values);
+}
+
+// The bytes of the characters of `texture`'s strings.
+std::uint64_t BytesOf(const Texture& texture) {
+  return texture.file.size() + texture.color_space.size();
+}
+
+// The bytes a parameter's value of a type held inline holds outside it:
+// none.
+template <typename T>
+std::uint64_t HeapBytesOf(const T& /*value*/) {
+  return 0;
+}
+
+// The bytes of a string parameter's characters.
+std::uint64_t HeapBytesOf(const std::string& text) { return text.size(); }
+
+// The bytes of a texture parameter's strings.
+std::uint64_t HeapBytesOf(const Texture& texture) { return BytesOf(texture); }
+
+// The bytes of an array parameter's elements.
+template <typename T>
+std::uint64_t HeapBytesOf(const std::vector<T>& array) {
+  return BytesOf(array);
+}
+
+// The bytes of a string array parameter: its strings and their characters.
+std::uint64_t HeapBytesOf(const std::vector<std::string>& texts) {
+  std::uint64_t bytes = BytesOf(texts);
+  for (const std::string& text : texts) {
+    bytes += text.size();
+  }
+  return bytes;
+}
+
+// The bytes `value` holds outside the Parameter: its characters, texture
+// strings or array elements.
+std::uint64_t HeapBytesOf(const ParameterValue& value) {
+  return std::visit([](const auto& held) { return HeapBytesOf(held); }, value);
+}
+
+}  // namespace
 
 std::size_t Primvar::Count() const {
   const std::size_t numbers =
@@ -21,6 +84,76 @@ std::size_t Primvar::Count() const {
   // A primvar converted with no components holds no values, rather than
   // dividing by zero.
   return components == 0 ? 0 : numbers / components;
+}
+
+void AddBytes(const Mesh& mesh, HostCopyStatistics& bytes) {
+  for (const HostBuffer<Float3>& points : mesh.points) {
+    bytes.points += BytesOf(points);
+  }
+  bytes.indices += BytesOf(mesh.triangles) + BytesOf(mesh.source_faces) +
+                   BytesOf(mesh.face_vertex_counts) + BytesOf(mesh.materials) +
+                   BytesOf(mesh.triangle_materials) +
+                   BytesOf(mesh.normals.indices);
+  bytes.primvars += ValueBytesOf(mesh.normals);
+  for (const Primvar& primvar : mesh.primvars) {
+    bytes.indices += BytesOf(primvar.indices);
+    bytes.primvars += ValueBytesOf(primvar);
+  }
+}
+
+void AddBytes(std::span<const Instance> instances, HostCopyStatistics& bytes) {
+  for (const Instance& instance : instances) {
+    bytes.instances += BytesOf(instance.object_to_world);
+    for (const Primvar& primvar : instance.primvars) {
+      bytes.indices += BytesOf(primvar.indices);
+      bytes.primvars += ValueBytesOf(primvar);
+    }
+  }
+}
+
+void AddBytes(const Light& light, HostCopyStatistics& bytes) {
+  std::uint64_t held =
+      sizeof(Light) + light.path.size() + BytesOf(light.tilt_factors);
+  if (const auto* rect = std::get_if<Light::Rect>(&light.shape);
+      rect != nullptr && rect->texture.has_value()) {
+    held += BytesOf(*rect->texture);
+  }
+  if (const auto* dome = std::get_if<Light::Dome>(&light.shape);
+      dome != nullptr) {
+    held += BytesOf(dome->portals) +
+            (dome->texture.has_value() ? BytesOf(*dome->texture) : 0U);
+  }
+  if (light.ies_profile.has_value()) {
+    const IesProfile& profile = *light.ies_profile;
+    held += BytesOf(profile.vertical_angles) +
+            BytesOf(profile.horizontal_angles) + BytesOf(profile.candelas);
+    if (profile.tilt.has_value()) {
+      held += BytesOf(profile.tilt->angles) + BytesOf(profile.tilt->factors);
+    }
+  }
+  bytes.lights += held;
+  AddBytes(light.instances, bytes);
+}
+
+void AddBytes(const Camera& camera, HostCopyStatistics& bytes) {
+  bytes.cameras +=
+      sizeof(Camera) + camera.path.size() + BytesOf(camera.camera_to_world);
+}
+
+void AddBytes(const MaterialNetwork& network, HostCopyStatistics& bytes) {
+  std::uint64_t held = network.path.size() + BytesOf(network.nodes) +
+                       network.surface.name.size();
+  for (const MaterialNode& node : network.nodes) {
+    held += node.name.size() + node.shader.size() + BytesOf(node.parameters) +
+            BytesOf(node.connections);
+    for (const Parameter& parameter : node.parameters) {
+      held += parameter.name.size() + HeapBytesOf(parameter.value);
+    }
+    for (const Connection& connection : node.connections) {
+      held += connection.input.size() + connection.output.size();
+    }
+  }
+  bytes.materials += held;
 }
 
 }  // namespace umbra::delegate::internal::host

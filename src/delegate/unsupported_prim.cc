@@ -40,6 +40,7 @@ void UnsupportedPrim::Sync(pxr::HdSceneDelegate* /*delegate*/,
                            pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                            pxr::HdDirtyBits* dirty_bits,
                            const pxr::TfToken& /*repr*/) {
+  const SyncTimer timer(counter_, PrimKind::kUnsupported);
   *dirty_bits &= ~pxr::HdChangeTracker::AllSceneDirtyBits;
   synced_ = Synced::kSynced;
   CountSync(counter_, GetId());

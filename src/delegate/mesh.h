@@ -82,6 +82,7 @@
 
 #include "dicing.h"
 #include "host_copy.h"
+#include "subdivision.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -150,7 +151,15 @@ struct ConvertedMesh {
   NormalsSource normals = NormalsSource::kAuthored;
   // The longest edge of its triangles, in pixels, measured as the dicing
   // rate is, when it is subdivided; 0 otherwise.
-  double longest_edge = 0.0;
+  double longest_edge =
+      0.0;  // How it was refined, when it is subdivided; zeros otherwise.
+  subdivision::RefineStatistics refine{
+      .faces = 0,
+      .cage_triangles = 0,
+      .min_edge_rate = 0,
+      .max_edge_rate = 0,
+      .rounds = 0,
+  };
 };
 
 // Converts `source` into its host copy, with its lengths scaled by
