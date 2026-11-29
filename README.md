@@ -372,7 +372,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
 | `sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
 | `commit.seconds` | The time of committing what changed to every device. |
-| `commit.devices` | Each device's commit, in the devices' order: its `name` and the `seconds` its commit took, then the parts of that time below. |
+| `commit.devices` | Each device's commit, in the devices' order: its `name` and the `seconds` its commit took, then the parts of that time below. Its length is the count of devices committed to. |
 | `commit.devices[].held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
 | `commit.devices[].copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
 | `commit.devices[].copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
@@ -384,7 +384,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `commit.devices[].top_level_seconds` | The time of that rebuild. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
-| `products[].pixels` | The pixels the product renders, and denoises. |
+| `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up to `samples_per_pixel`, and the `seconds` it spent rendering. |
@@ -393,7 +393,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].merge.bytes` | The bytes those images hold. |
 | `products[].denoise.seconds` | The time of denoising the product; `denoise` is absent for a product that does not denoise. |
 | `products[].denoise.device` | Where the product was denoised: a GPU's name (`gpu0`), or `cpu`. |
-| `products[].write.seconds` | The time of writing the product's file. |
+| `products[].write.seconds` | The time of writing the product's file: each product writes one. |
 | `products[].write.bytes` | The size of the file written, on disk. |
 | `products[].write.vars` | The product's render vars, each a layer of the file. |
 | `products[].write.channels` | The channels of every layer of the file. |
