@@ -62,6 +62,10 @@ class DiagnosticDevice final : public Device {
   // hardware of its own.
   [[nodiscard]] std::string_view name() const override;
 
+  // False: it checks the commits and renders nothing, and only a debug
+  // log has it, so a frame's figures leave it out.
+  [[nodiscard]] bool IsCounted() const override;
+
   // Fails with kInternal, naming the first inconsistency, and then holds
   // what it held before.
   [[nodiscard]] std::expected<void, core::Error> Commit(

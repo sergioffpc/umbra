@@ -62,6 +62,7 @@
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -318,17 +319,37 @@ std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
   return synced == 0 ? std::string("scene") : TimeName(time);
 }
 
+// The last commit of each counted device of `devices` (see
+// device::Device::IsCounted), in their order: read once every device's
+// commit has returned, each having counted its own.
+std::vector<DeviceCommitStatistics> CountedCommitsOf(
+    std::span<device::Device* const> devices) {
+  std::vector<DeviceCommitStatistics> commits;
+  commits.reserve(devices.size());
+  for (const device::Device* const device : devices) {
+    if (device->IsCounted()) {
+      commits.push_back({
+          .name = std::string(device->name()),
+          .figures = device->last_commit(),
+      });
+    }
+  }
+  return commits;
+}
+
 // Commits `prims` to the devices, as the frame's phase "Committing scene" or
 // "Committing frame <frame>", once the sync's phase has ended; keeps its
-// time and each device's figures in the frame's statistics. Its line ends
-// with the bytes the devices hold, summed; each device's figures then go
-// to the debug log, one line per device.
+// time and each counted device's figures in the frame's statistics (see
+// device::Device::IsCounted). Its line counts those devices and ends with
+// the bytes they hold, summed; each one's figures then go to the debug log,
+// one line per device.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
     state.end_sync(prims);
   }
-  const std::uint64_t devices = state.devices.size();
+  const auto devices = static_cast<std::uint64_t>(
+      std::ranges::count_if(state.devices, &device::Device::IsCounted));
   // The phase ends, failed, before the error is reported.
   core::ProgressPhase phase(
       std::format("Committing {}",
@@ -340,16 +361,11 @@ std::expected<internal::Committed, Error> CommitPhase(
     return committed;
   }
   phase.Add(devices);
-  // Read once every device's commit has returned: each counted its own.
-  std::vector<DeviceCommitStatistics> by_device;
-  by_device.reserve(state.devices.size());
+  std::vector<DeviceCommitStatistics> by_device =
+      CountedCommitsOf(state.devices);
   std::uint64_t held_bytes = 0;
-  for (const device::Device* const device : state.devices) {
-    by_device.push_back({
-        .name = std::string(device->name()),
-        .figures = device->last_commit(),
-    });
-    held_bytes += by_device.back().figures.held_bytes;
+  for (const DeviceCommitStatistics& commit : by_device) {
+    held_bytes += commit.figures.held_bytes;
   }
   state.statistics.commit = {
       .time = phase.Finish(

@@ -256,6 +256,9 @@ the device component is traced, in a debug build, each device also records
 every batch it renders into a `BatchLog` of its own, sized before the
 render starts and allocated by the device as its batch loop starts, in its
 own memory, which the render pass lists once the devices have returned. The
+diagnostic device, which only a debug log adds, is left out of every
+figure and of the commit's count of devices, so the figures do not change
+with the log level. The
 GPU's batch loop runs in the loader, on the host, so no record crosses the
 module's boundary. Once the products are written, the session reads the
 host's peak RSS and logs the frame's summary from those figures, and after

@@ -93,4 +93,6 @@ Device::~Device() = default;
 
 CommitFigures Device::last_commit() const { return {}; }
 
+bool Device::IsCounted() const { return true; }
+
 }  // namespace umbra::device

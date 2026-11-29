@@ -327,16 +327,23 @@ std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
   return percentages;
 }
 
-// Each device's part of `render`'s product, from its film and its run, in
-// the devices' order; logs each at debug, with its share of the product's
-// passes, then each batch it recorded at trace.
+// Each counted device's part of `render`'s product (see
+// device::Device::IsCounted), from its film and its run, in the devices'
+// order; logs each at debug, with its share of the product's passes, then
+// each batch it recorded at trace.
 std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
                                               const RenderProduct& product) {
   std::vector<DeviceRenderStatistics> devices;
   devices.reserve(render.devices.size());
   std::vector<std::uint64_t> passes;
   passes.reserve(render.devices.size());
+  std::vector<std::size_t> indices;
+  indices.reserve(render.devices.size());
   for (std::size_t index = 0; index < render.devices.size(); ++index) {
+    if (!At(render.devices, index)->IsCounted()) {
+      continue;
+    }
+    indices.push_back(index);
     devices.push_back({
         .name = std::string(At(render.devices, index)->name()),
         .passes = PassesOf(At(render.films, index)),
@@ -348,12 +355,12 @@ std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
       PercentagesOf(passes, render.passes->count());
   for (std::size_t index = 0; index < devices.size(); ++index) {
     const DeviceRenderStatistics& device = At(std::span(devices), index);
+    const DeviceRun& run = At(render.runs, At(std::span(indices), index));
     UMBRA_LOG_DEBUG(kDevice, "render {} {}: {} passes ({}%) in {}",
                     product.file, device.name, core::FormatCount(device.passes),
                     At(std::span(shares), index),
                     core::FormatDuration(device.time));
-    for (const device::BatchRecord& batch :
-         At(render.runs, index).batches.records()) {
+    for (const device::BatchRecord& batch : run.batches.records()) {
       UMBRA_LOG_TRACE(kDevice, "render {} {}: batch from pass {}, {} {} in {}",
                       product.file, device.name, batch.first, batch.passes,
                       batch.passes == 1 ? "pass" : "passes",

@@ -422,6 +422,14 @@ class Device {
   // nothing.
   [[nodiscard]] virtual CommitFigures last_commit() const;
 
+  // Whether a frame's figures count it: true for every device that
+  // renders. A device that renders nothing and is added only at some log
+  // levels, as the diagnostic device is, is not counted, so that the
+  // figures, a property of umbra's work alone, do not change with the log
+  // level (docs/adr/0023-phases-are-timed-and-reported.md). It never
+  // changes, and is cheap.
+  [[nodiscard]] virtual bool IsCounted() const;
+
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders
   // each into its own film, as a running mean over the passes it renders,
