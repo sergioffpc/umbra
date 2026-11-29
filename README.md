@@ -251,8 +251,10 @@ Umbra renders a stage through its `UsdRender` settings:
 - **Render vars**: the raw sources `color`, `albedo`, `normal`, `depth` and
   `denoisedColor`, the source name defaulting to the var's name. Channels are
   half, or float when the var's `dataType` is a float type. `lpe` and
-  `primvar` vars are written as 0, with a warning, and other vars are left
-  out, with a warning.
+  `primvar` vars are written as 0, with a warning, and a `primvar` var has
+  as many channels as its `dataType` has components; one whose `dataType`
+  has more than 4 components (`matrix3d`, `matrix4d`, `frame4d`) is left
+  out, as are other vars, with a warning.
 - **`umbra:samplesPerPixel`**: the samples per pixel, on the render product
   or else the render settings; 64 by default.
 - **`umbra:dicingRate`**: on the render settings, the longest a triangle's

@@ -12,7 +12,10 @@
 //    expanded, is prepared for writing.
 // 3. Each var is matched to the quantity umbra renders for it by its
 //    sourceType and sourceName; a var with none is left out, and an lpe or
-//    primvar var is kept but stays 0. A product left with no var fails.
+//    primvar var is kept but stays 0. A primvar var takes as many channels
+//    as its dataType has components; one whose dataType has more than a
+//    render buffer's 4 (matrix3d, matrix4d, frame4d) is left out. A product
+//    left with no var fails.
 // 4. umbra:samplesPerPixel comes from the product, else the settings, else
 //    the default of 64.
 // 5. The product's data window, in pixels, is found from its
@@ -92,9 +95,18 @@ std::optional<RenderVarSource> SourceOf(const pxr::TfToken& source_type,
   return std::nullopt;
 }
 
+// The most channels a render buffer holds (see src/delegate/render_pass.h):
+// a primvar var whose dataType has more components has no buffer to be
+// rendered into.
+constexpr std::uint32_t kMaxChannels = 4;
+
+// The largest trailing count of a USD value type: the 4 of float4, or of
+// matrix4d, whose count is its side.
+constexpr std::uint32_t kMaxTypeCount = 4;
+
 // The components of a value of `data_type`: its trailing count (color3f,
-// float2, texCoord2h), or 1 for a scalar (float, half, int) or a count
-// outside 1 to 4.
+// float2, texCoord2h), N² for an N×N matrix (matrix2d, matrix4d, frame4d),
+// or 1 for a scalar (float, half, int) or a count outside 1 to 4.
 std::uint32_t ComponentsOf(std::string_view data_type) {
   std::string_view name = data_type;
   // Strip the letters of a precision suffix ("f", "h", "d") that follow
@@ -106,26 +118,39 @@ std::uint32_t ComponentsOf(std::string_view data_type) {
              0) {
     name.remove_suffix(1);
   }
-  if (!name.empty() &&
-      std::isdigit(static_cast<unsigned char>(name.back())) != 0) {
-    const auto count = static_cast<std::uint32_t>(name.back() - '0');
-    return count >= 1 && count <= 4 ? count : 1;
+  if (name.empty() ||
+      std::isdigit(static_cast<unsigned char>(name.back())) == 0) {
+    return 1;
   }
-  return 1;
+  const auto count = static_cast<std::uint32_t>(name.back() - '0');
+  if (count < 1 || count > kMaxTypeCount) {
+    return 1;
+  }
+  // A matrix's count is the size of its side: an N×N matrix, or a frame
+  // (a 4×4 transform), holds N² values.
+  const bool square = name.starts_with("matrix") || name.starts_with("frame");
+  return square ? count * count : count;
 }
 
 // The channels of a var of `source` whose dataType is `data_type`: those
 // umbra's var of that source has, or, for a source of no fixed channels
-// (lpe, primvar), those of its dataType.
-std::uint32_t VarChannels(RenderVarSource source, std::string_view data_type) {
-  const std::uint32_t channels = RenderVarOf(source).channels;
-  return channels != 0 ? channels : ComponentsOf(data_type);
+// (primvar), those of its dataType; none when its dataType has more
+// components than a render buffer holds (matrix3d, matrix4d, frame4d).
+std::optional<std::uint32_t> VarChannels(RenderVarSource source,
+                                         std::string_view data_type) {
+  const std::uint32_t fixed = RenderVarOf(source).channels;
+  const std::uint32_t channels = fixed != 0 ? fixed : ComponentsOf(data_type);
+  if (channels > kMaxChannels) {
+    return std::nullopt;
+  }
+  return channels;
 }
 
 // The vars of `product` umbra renders, with the channel types the settings
 // read of them, `types`, the others added to `unsupported`; the lpe and
 // primvar vars, which every device leaves at 0, also to `zero`: each counted
-// by its product, with its source's name.
+// by its product, with its source's name, and a primvar var refused for
+// its dataType also with that dataType ("xform as matrix4d").
 std::vector<RenderVar> ProductVars(const Product& product,
                                    const std::vector<ChannelType>& types,
                                    Tally& unsupported, Tally& zero) {
@@ -140,6 +165,13 @@ std::vector<RenderVar> ProductVars(const Product& product,
       unsupported.Add(product.productPath, source_name);
       continue;
     }
+    const std::string data_type = var.dataType.GetString();
+    const auto channels = VarChannels(*source, data_type);
+    if (!channels.has_value()) {
+      unsupported.Add(product.productPath,
+                      std::format("{} as {}", source_name, data_type));
+      continue;
+    }
     const bool named = RenderVarOf(*source).kind == RenderVarKind::kNamed;
     if (named) {
       zero.Add(product.productPath, source_name);
@@ -149,7 +181,7 @@ std::vector<RenderVar> ProductVars(const Product& product,
         .source = *source,
         .source_name = named ? source_name : std::string(),
         .type = type,
-        .channels = VarChannels(*source, var.dataType.GetString()),
+        .channels = *channels,
     });
   }
   return vars;
