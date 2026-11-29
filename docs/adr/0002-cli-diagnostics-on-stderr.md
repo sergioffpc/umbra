@@ -1,5 +1,9 @@
 # Diagnostics go to stderr, one line each; debug and trace on demand
 
+Revised by docs/adr/0023-phases-are-timed-and-reported.md: its rules for
+durations and counts on stderr, in the paragraph on the numbers on stderr,
+are replaced by those of ADR 0023.
+
 umbra is a command-line program. Results go to stdout, and only results, so
 that they can be piped. Diagnostics go to stderr, one line each, as plain
 text:
