@@ -142,7 +142,8 @@ constexpr std::array<OptionSpec, 6> kRenderOptions = {
                             "the time codes between two frames (default: 1)"),
     umbra::cli::ValueOption('\0', "display", "tev[:host[:port]]", {},
                             "also show the frames in tev as they render "
-                            "(default port: 14158)"),
+                            "(an IPv6 host goes in brackets, as [::1]; "
+                            "default port: 14158)"),
     kHelpOption,
 };
 
