@@ -99,11 +99,13 @@ class SyncTally {
 
 // One dicing of a mesh's limit surface, as the counter sums it.
 struct Dicing {
-  // When it started and ended.
+  // When it started, before the limit surface's refinement.
   DicingInstant start;
+  // When it ended, its triangles diced.
   DicingInstant end;
-  // Its cage's triangles, each face fanned, and those it diced.
+  // Its cage's triangles, each face of n corners fanned into n − 2.
   std::uint64_t cage_triangles = 0;
+  // The triangles it diced from the limit surface.
   std::uint64_t triangles = 0;
 };
 
@@ -146,18 +148,25 @@ class SyncCounter {
   core::ProgressPhase* UMBRA_NULLABLE phase_ = nullptr;
   // One per PrimType, by its value.
   std::array<SyncTally, kPrimTypes> types_;
-  // The dicings: their count, summed work in ticks, triangles before and
-  // after, and the earliest start and latest end, in ticks of the clock's
-  // epoch, then the least CPU time read at a start and the most at an end,
-  // in nanoseconds; each start at the largest value and each end at the
-  // smallest while none is counted.
+  // The dicings counted since Begin.
   std::atomic<std::uint64_t> diced_{0};
+  // Their times summed, in ticks of the clock.
   std::atomic<std::int64_t> dicing_work_{0};
+  // Their cages' triangles, before dicing.
   std::atomic<std::uint64_t> cage_triangles_{0};
+  // The triangles they diced.
   std::atomic<std::uint64_t> diced_triangles_{0};
+  // The earliest start, in ticks since the clock's epoch; the largest
+  // value while no dicing is counted.
   std::atomic<std::int64_t> first_start_{0};
+  // The latest end, in ticks since the clock's epoch; the smallest value
+  // while no dicing is counted.
   std::atomic<std::int64_t> last_end_{0};
+  // The least CPU time read at a start, in nanoseconds; the largest value
+  // while no dicing is counted.
   std::atomic<std::int64_t> first_cpu_{0};
+  // The most CPU time read at an end, in nanoseconds; the smallest value
+  // while no dicing is counted.
   std::atomic<std::int64_t> last_cpu_{0};
 };
 

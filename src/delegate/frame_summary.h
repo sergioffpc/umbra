@@ -36,10 +36,13 @@ namespace umbra::delegate::internal {
 // The phases with an info line, each summed over a frame's products, or
 // over frames.
 struct PhaseSums {
-  // Each phase's time, summed.
+  // The syncs' time: one per frame.
   PhaseTime sync{};
+  // The commits' time: one per frame.
   PhaseTime commit{};
+  // The renders' time: one per product of each frame, the merges left out.
   PhaseTime render{};
+  // The writes' time: one file per product of each frame.
   PhaseTime write{};
   // The denoises' time; none when no product denoised, and the lines then
   // do not name it.
