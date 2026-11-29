@@ -142,7 +142,7 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. | `apps/umbra/main.cc` |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
@@ -227,6 +227,7 @@ umbra render scene.usda                                     apps/umbra
       the product is written as an        [write]           apps/umbra
         OpenEXR file
     the frame's summary line                                delegate
+    the frame's line of the --stats report                  apps/umbra
   the render's summary line, for more than one frame        delegate
 ```
 
@@ -246,7 +247,12 @@ product's write, all after the devices have returned, never from their
 render. Once the products are written, the session reads the host's peak
 RSS and logs the frame's summary from those figures, and after the last
 frame, for more than one, the render's: its whole time, the load's, and
-each other phase's mean per frame.
+each other phase's mean per frame. With `--stats`, `apps/umbra` then
+writes the frame's line of the JSON Lines report
+(`apps/umbra/stats_report.h`) from the same figures, the load's and the
+run's identity included, serialized by `ext::json` and written to the file
+in one `write(2)`; the file is opened, and truncated, before the stage
+loads.
 
 ### A commit
 

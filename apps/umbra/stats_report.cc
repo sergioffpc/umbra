@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The report's line, built as a tree of umbra::ext::json values and
+// serialized by it into one line of compact JSON. Each struct of the frame
+// statistics has its own function here, which gives its object, so that a
+// figure added to a struct is added to the report next to its siblings. The
+// line of one frame, wrapped here for reading:
+//
+//   {"schema": 1,
+//    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
+//            "settings": "/Render/Settings",
+//            "devices": [{"name": "cpu0", "model": "AMD Ryzen ..."}]},
+//    "load": {"seconds": 0.412, "layers": 3, "prims": 1204},
+//    "frame": 1001, "seconds": 78.6, "peak_rss_bytes": 10522669875,
+//    "sync": {"seconds": 2.31, "prims": 1204},
+//    "commit": {"seconds": 3.12},
+//    "products": [{"file": "beauty.exr", "pixels": 2073600,
+//                  "render": {"seconds": 72.0, "samples_per_pixel": 512},
+//                  "merge": {"seconds": 0.038},
+//                  "denoise": {"seconds": 0.845},
+//                  "write": {"seconds": 0.096}}]}
+//
+// A product's pixels are its render's, which its denoise, when it has one,
+// denoises all of. The commit's count of devices, and a product's count of
+// files written, always one, are left out: the run lists the devices, and
+// docs/adr/0023-phases-are-timed-and-reported.md gives the commit's
+// `devices` and the write's fields to other figures.
+
+#include "stats_report.h"
+
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+#include "umbra/core/error.h"
+#include "umbra/delegate/frame_statistics.h"
+#include "umbra/delegate/session.h"
+#include "umbra/ext/json/json.h"
+
+namespace umbra {
+
+namespace {
+
+using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
+using ::umbra::ext::json::Array;
+using ::umbra::ext::json::Object;
+using ::umbra::ext::json::Value;
+
+// The version of the schema the lines follow, which the README documents.
+constexpr int kSchema = 1;
+
+// `text`, or null when it is empty.
+Value TextOrNull(const std::string& text) {
+  return text.empty() ? Value() : Value(text);
+}
+
+// A phase's time, in seconds.
+Value Seconds(delegate::PhaseTime time) { return time.count(); }
+
+// The frame's time code: an integer when it is one ("frame": 1001), else a
+// number, and null for the default time.
+Value FrameOf(std::optional<double> frame) {
+  if (!frame.has_value()) {
+    return {};
+  }
+  // Beyond 2^53 a double holds only integers, and those convert exactly.
+  constexpr double kLargestExact = 9007199254740992.0;
+  if (std::trunc(*frame) == *frame && std::abs(*frame) <= kLargestExact) {
+    return static_cast<std::int64_t>(*frame);
+  }
+  return *frame;
+}
+
+// The run's identity, with the render settings prim of `settings_path`.
+Value RunOf(const RunIdentity& run, const std::string& settings_path) {
+  Array devices;
+  devices.reserve(run.devices.size());
+  for (const ReportDevice& device : run.devices) {
+    devices.emplace_back(Object{
+        {.name = "name", .value = device.name},
+        {.name = "model", .value = TextOrNull(device.model)},
+    });
+  }
+  return Object{
+      {.name = "umbra", .value = run.umbra},
+      {.name = "commit", .value = TextOrNull(run.commit)},
+      {.name = "scene", .value = run.scene},
+      {.name = "settings", .value = settings_path},
+      {.name = "devices", .value = std::move(devices)},
+  };
+}
+
+// The load of the stage: its time, its layers and the prims a render
+// traverses.
+Value LoadOf(const delegate::LoadStatistics& load) {
+  return Object{
+      {.name = "seconds", .value = Seconds(load.time)},
+      {.name = "layers", .value = load.layers},
+      {.name = "prims", .value = load.prims},
+  };
+}
+
+// The sync: its time and the prims it counted.
+Value SyncOf(const delegate::SyncStatistics& sync) {
+  return Object{
+      {.name = "seconds", .value = Seconds(sync.time)},
+      {.name = "prims", .value = sync.prims},
+  };
+}
+
+// The commit: its time.
+Value CommitOf(const delegate::CommitStatistics& commit) {
+  return Object{
+      {.name = "seconds", .value = Seconds(commit.time)},
+  };
+}
+
+// A product's render: its time and the sample passes rendered.
+Value RenderOf(const delegate::RenderStatistics& render) {
+  return Object{
+      {.name = "seconds", .value = Seconds(render.time)},
+      {.name = "samples_per_pixel", .value = render.samples_per_pixel},
+  };
+}
+
+// A product's merge of its films: its time.
+Value MergeOf(const delegate::MergeStatistics& merge) {
+  return Object{
+      {.name = "seconds", .value = Seconds(merge.time)},
+  };
+}
+
+// A product's denoise: its time.
+Value DenoiseOf(const delegate::DenoiseStatistics& denoise) {
+  return Object{
+      {.name = "seconds", .value = Seconds(denoise.time)},
+  };
+}
+
+// A product's write: its time.
+Value WriteOf(const delegate::WriteStatistics& write) {
+  return Object{
+      {.name = "seconds", .value = Seconds(write.time)},
+  };
+}
+
+// A product's phases; its denoise only when it denoised.
+Value ProductOf(const delegate::ProductStatistics& product) {
+  Object members{
+      {.name = "file", .value = product.file},
+      {.name = "pixels", .value = product.render.pixels},
+      {.name = "render", .value = RenderOf(product.render)},
+      {.name = "merge", .value = MergeOf(product.merge)},
+  };
+  if (product.denoise.has_value()) {
+    members.push_back(
+        {.name = "denoise", .value = DenoiseOf(*product.denoise)});
+  }
+  members.push_back({.name = "write", .value = WriteOf(product.write)});
+  return members;
+}
+
+// The whole line of `frame`, in the order the README lists its fields.
+Value LineOf(const RunIdentity& run, const std::string& settings_path,
+             const delegate::LoadStatistics& load,
+             const delegate::FrameStatistics& frame) {
+  Array products;
+  products.reserve(frame.products.size());
+  for (const delegate::ProductStatistics& product : frame.products) {
+    products.push_back(ProductOf(product));
+  }
+  return Object{
+      {.name = "schema", .value = kSchema},
+      {.name = "run", .value = RunOf(run, settings_path)},
+      {.name = "load", .value = LoadOf(load)},
+      {.name = "frame", .value = FrameOf(frame.frame)},
+      {.name = "seconds", .value = Seconds(frame.time)},
+      {.name = "peak_rss_bytes", .value = frame.peak_rss_bytes},
+      {.name = "sync", .value = SyncOf(frame.sync)},
+      {.name = "commit", .value = CommitOf(frame.commit)},
+      {.name = "products", .value = std::move(products)},
+  };
+}
+
+// Writes all of `bytes` to `file`, the report at `path`. write(2) may write
+// less than asked, to a pipe or a full disk, or be interrupted by a signal
+// before writing anything; the rest is written again until every byte is in
+// the file. Fails with kUnavailable, naming the file and the cause, when it
+// cannot.
+std::expected<void, Error> WriteAll(int file, std::string_view bytes,
+                                    std::string_view path) {
+  while (!bytes.empty()) {
+    const auto written = ::write(file, bytes.data(), bytes.size());
+    if (written < 0 && errno != EINTR) {
+      return std::unexpected(
+          Error(ErrorCode::kUnavailable,
+                std::format("cannot write the stats file '{}': {}", path,
+                            std::generic_category().message(errno))));
+    }
+    if (written > 0) {
+      bytes.remove_prefix(static_cast<std::size_t>(written));
+    }
+  }
+  return {};
+}
+
+}  // namespace
+
+std::expected<StatsReport, Error> StatsReport::Open(std::string_view path) {
+  const std::string file_path(path);
+  constexpr int kMode = 0644;
+  constexpr int kFlags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open is variadic.
+  const int file = open(file_path.c_str(), kFlags, kMode);
+  if (file < 0) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot open the stats file '{}': {}", file_path,
+                          std::generic_category().message(errno))));
+  }
+  return StatsReport(file, file_path);
+}
+
+StatsReport::StatsReport(int file, std::string path)
+    : file_(file), path_(std::move(path)) {}
+
+StatsReport::StatsReport(StatsReport&& other) noexcept
+    : file_(std::exchange(other.file_, -1)), path_(std::move(other.path_)) {}
+
+StatsReport& StatsReport::operator=(StatsReport&& other) noexcept {
+  if (this != &other) {
+    if (file_ >= 0) {
+      close(file_);
+    }
+    file_ = std::exchange(other.file_, -1);
+    path_ = std::move(other.path_);
+  }
+  return *this;
+}
+
+StatsReport::~StatsReport() {
+  if (file_ >= 0) {
+    close(file_);
+  }
+}
+
+std::expected<void, Error> StatsReport::Write(
+    const RunIdentity& run, const delegate::Session& session) {
+  auto line = ext::json::Serialize(LineOf(run, session.settings().path,
+                                          session.load_statistics(),
+                                          session.statistics()));
+  if (!line.has_value()) {
+    return std::unexpected(Error(
+        line.error().code(), std::format("cannot write the stats file '{}': {}",
+                                         path_, line.error().message())));
+  }
+  line->push_back('\n');
+  return WriteAll(file_, *line, path_);
+}
+
+}  // namespace umbra

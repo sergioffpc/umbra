@@ -7,15 +7,17 @@
 //
 // `umbra devices` lists the devices it can render on, with their hardware
 // (see device_listing.h); `umbra render [--devices=cpu0,gpu0]
-// [--settings=<prim>] [--frames=<start>..<end>] [--step=<step>] <scene>`
-// chooses among them (devices.h), shows them on stderr, and renders each
-// frame of the scene (frames.h) through Hydra:
+// [--settings=<prim>] [--frames=<start>..<end>] [--step=<step>]
+// [--stats=<file>] <scene>` chooses among them (devices.h), shows them on
+// stderr, and renders each frame of the scene (frames.h) through Hydra:
 // it commits what changed since the last to the devices, which build their
 // acceleration structures from it, has them render each render product,
 // denoises the color of the products that ask for it through Open Image
 // Denoise, on the chosen GPU of the lowest CUDA ordinal or else on the CPU,
-// and writes the products as OpenEXR files (product_file.h). `umbra version
-// [--build-options]` (or `umbra --version`) shows the version, and
+// and writes the products as OpenEXR files (product_file.h); with --stats,
+// it writes each frame's figures to a JSON Lines report (stats_report.h).
+// `umbra version [--build-options]` (or `umbra --version`) shows the
+// version, and
 // `umbra help [<command>]` (or -h, before or after a command) the help.
 // Without a command, umbra shows its help and fails; -q silences it.
 //
@@ -43,12 +45,14 @@
 // 5. For `render`, check its options and scene before anything slow, so a
 //    usage error costs nothing.
 // 6. Initialize the libraries, read the hardware, and either list the
-//    devices or resolve, show and create the chosen ones.
+//    devices or resolve the chosen ones, open the report of --stats, if
+//    any, and show and create the devices.
 // 7. Open a render session on the scene with those devices and the tev
 //    display, if any, work out its frames, and render and write each
 //    frame's products in turn, stopping at the first failure. Each frame
-//    ends with its summary line, and a render of several frames with the
-//    render's (docs/adr/0023-phases-are-timed-and-reported.md).
+//    ends with its summary line and its line of the report, and a render of
+//    several frames with the render's summary line
+//    (docs/adr/0023-phases-are-timed-and-reported.md).
 
 #include <algorithm>
 #include <array>
@@ -72,6 +76,7 @@
 #include "devices.h"
 #include "frames.h"
 #include "product_file.h"
+#include "stats_report.h"
 #include "tev.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
@@ -132,8 +137,9 @@ constexpr CommandSpec kProgram = {
 constexpr std::array<OptionSpec, 1> kHelpOnly = {kHelpOption};
 
 // The options of `umbra render`; their values are checked by the functions
-// that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay).
-constexpr std::array<OptionSpec, 6> kRenderOptions = {
+// that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
+// StatsReport::Open).
+constexpr std::array<OptionSpec, 7> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
                             "the devices to render on (default: all)"),
     umbra::cli::ValueOption('\0', "settings", "prim", {},
@@ -148,6 +154,9 @@ constexpr std::array<OptionSpec, 6> kRenderOptions = {
                             "also show the frames in tev as they render "
                             "(an IPv6 host goes in brackets, as [::1]; "
                             "default port: 14158)"),
+    umbra::cli::ValueOption('\0', "stats", "file", {},
+                            "also write each frame's figures to file, as "
+                            "JSON Lines (truncated first)"),
     kHelpOption,
 };
 
@@ -338,6 +347,8 @@ struct RenderRequest {
   std::string_view devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
+  // The report file of --stats, if any; viewing argv.
+  std::optional<std::string_view> stats;
 };
 
 // The scene `render` renders: its one argument.
@@ -408,6 +419,8 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
       .step = 1.0,
       .devices = render.Value("devices"),
       .display = std::move(*display),
+      .stats = render.Count("stats") > 0 ? std::optional(render.Value("stats"))
+                                         : std::nullopt,
   };
   if (auto parsed = ParseFrameOptions(render, request); !parsed.has_value()) {
     return std::unexpected(parsed.error());
@@ -415,11 +428,20 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
   return request;
 }
 
+// The report of --stats, open, and the run it reports.
+struct Report {
+  // The file the lines go to.
+  umbra::StatsReport file;
+  // What every line says of the run.
+  umbra::RunIdentity run;
+};
+
 // Renders `frame` in `session`, writes its products, each as a phase of the
 // render, "Writing <file>", which keeps its time in the frame's statistics,
-// and ends the frame.
+// ends the frame and writes its line to `report`, if any.
 std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
-                                          std::optional<double> frame) {
+                                          std::optional<double> frame,
+                                          Report* UMBRA_NULLABLE report) {
   if (auto rendered = session.RenderFrame(frame); !rendered.has_value()) {
     return rendered;
   }
@@ -436,13 +458,17 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
     statistics.write = {.time = phase.Finish(), .files = 1};
   }
   session.EndFrame();
-  return {};
+  if (report == nullptr) {
+    return {};
+  }
+  return report->file.Write(report->run, session);
 }
 
-// Renders each frame `request` renders of its scene on `devices` and writes
-// its products.
+// Renders each frame `request` renders of its scene on `devices`, writes
+// its products, and writes each frame's line to `report`, if any.
 int RenderFrames(const RenderRequest& request,
-                 const umbra::devices::CreatedDevices& devices) {
+                 const umbra::devices::CreatedDevices& devices,
+                 Report* UMBRA_NULLABLE report) {
   // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
   if (request.display.has_value()) {
@@ -460,7 +486,7 @@ int RenderFrames(const RenderRequest& request,
     return Failure(frames.error());
   }
   for (std::uint64_t index = 0; index < frames->count(); ++index) {
-    if (auto rendered = RenderAndWrite(**session, frames->At(index));
+    if (auto rendered = RenderAndWrite(**session, frames->At(index), report);
         !rendered.has_value()) {
       return Failure(rendered.error());
     }
@@ -469,8 +495,28 @@ int RenderFrames(const RenderRequest& request,
   return kExitSuccess;
 }
 
-// `umbra render`: resolves the devices, shows them, renders each frame of
-// the scene on them and writes its products.
+// What the report says of a render of `request` on `chosen`, among
+// `hardware`: umbra's version and commit, the scene and the devices.
+umbra::RunIdentity RunOf(const RenderRequest& request,
+                         const umbra::devices::Hardware& hardware,
+                         std::span<const umbra::devices::RenderDevice> chosen) {
+  umbra::RunIdentity run{
+      .umbra = std::string(umbra::core::Version()),
+      .commit = ShortCommit(umbra::core::GetBuildInfo().commit),
+      .scene = std::string(request.scene),
+      .devices = {},
+  };
+  for (const umbra::devices::RenderDevice& device : chosen) {
+    run.devices.push_back({
+        .name = device.name,
+        .model = umbra::devices::DeviceModel(hardware, device),
+    });
+  }
+  return run;
+}
+
+// `umbra render`: resolves the devices, opens the report, if any, shows the
+// devices, renders each frame of the scene on them and writes its products.
 int Render(const ParsedCommand& global, const RenderRequest& request) {
   const auto hardware = umbra::devices::ReadHardware();
   if (!hardware.has_value()) {
@@ -481,6 +527,16 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   if (!chosen.has_value()) {
     return UsageError(chosen.error());
   }
+  // The report is opened, and truncated, before anything slow, so that a
+  // file that cannot be written stops the render before the stage loads.
+  std::optional<Report> report;
+  if (request.stats.has_value()) {
+    auto file = umbra::StatsReport::Open(*request.stats);
+    if (!file.has_value()) {
+      return Failure(file.error());
+    }
+    report.emplace(std::move(*file), RunOf(request, *hardware, *chosen));
+  }
   if (global.Count("quiet") == 0) {
     PrintRenderBlock(*hardware, *chosen);
   }
@@ -488,7 +544,8 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   if (!created.has_value()) {
     return Failure(created.error());
   }
-  return RenderFrames(request, *created);
+  return RenderFrames(request, *created,
+                      report.has_value() ? &*report : nullptr);
 }
 
 // `umbra help [<command>]`: the help of umbra, or of a command.

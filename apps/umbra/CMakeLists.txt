@@ -7,10 +7,10 @@
 umbra_add_executable(umbra
                      SOURCES main.cc channels.cc cli/parser.cc cpu_check.cc
                              device_listing.cc devices.cc frames.cc
-                             product_file.cc tev.cc
+                             product_file.cc stats_report.cc tev.cc
                      DEPENDS core delegate device device::cpu device::gpu ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv
-                             ext::embree ext::usd ext::osl)
+                             ext::embree ext::usd ext::osl ext::json)
 # The CPU check runs before anything else, on any x86-64 CPU (cpu_check.cc):
 # the last -march wins over the one of every build.
 set_source_files_properties(cpu_check.cc PROPERTIES

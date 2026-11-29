@@ -247,6 +247,78 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
 When reporting a problem, run with `UMBRA_LOG=debug` and attach what it
 prints.
 
+### Reporting a render's figures
+
+`--stats=<file>` also writes the figures of each frame to a file, for a
+script to read, as [JSON Lines](https://jsonlines.org/): one JSON object per
+line, one line per frame.
+
+```sh
+umbra render scene.usda --frames=1..24 --stats=scene.jsonl
+jq '.products[].render.seconds' scene.jsonl       # each frame's render time
+```
+
+The file is truncated when the render starts; a file that cannot be opened
+stops umbra before the stage loads. Each line is written as its frame ends,
+so the lines of the frames done survive a render that is interrupted, and
+the file can be read while the render goes on. The option changes nothing on
+stderr, and writes nothing to stdout. A render of several frames has no line
+of totals: its frames' lines add up to it.
+
+Each line stands alone: it says which run it measured, and carries the
+stage's load, which happens once per render. One line, wrapped here for
+reading:
+
+```json
+{"schema": 1,
+ "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "tests/scenes/cornell_box.usda",
+         "settings": "/Render/settings",
+         "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
+                     {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
+ "load": {"seconds": 0.008, "layers": 1, "prims": 27},
+ "frame": 1, "seconds": 2.61, "peak_rss_bytes": 920674304,
+ "sync": {"seconds": 0.014, "prims": 13},
+ "commit": {"seconds": 0.004},
+ "products": [{"file": "cornell_box.exr", "pixels": 262144,
+               "render": {"seconds": 1.68, "samples_per_pixel": 256},
+               "merge": {"seconds": 0.031},
+               "denoise": {"seconds": 0.174},
+               "write": {"seconds": 0.393}}]}
+```
+
+Sizes and counts are integers, and times are seconds as numbers. A field's
+name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | The version of these fields: 1. |
+| `run.umbra` | umbra's version. |
+| `run.commit` | The commit umbra was built from, ending in `-dirty` when its tree had changes; null when unknown. |
+| `run.scene` | The scene, as given on the command line. |
+| `run.settings` | The path of the RenderSettings prim rendered with. |
+| `run.devices` | The devices rendered on, in order: each one's `name` (`cpu0`, `gpu0`) and `model`, the CPU's model or the GPU's name (null when unknown). |
+| `load.seconds` | The time of loading the stage. |
+| `load.layers` | The layers composed into the stage. |
+| `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
+| `frame` | The frame's time code; null for the default time of a stage without one. |
+| `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
+| `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
+| `sync.seconds` | The time of syncing the stage's prims into umbra. |
+| `sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
+| `commit.seconds` | The time of committing what changed to every device. |
+| `products` | The frame's render products, in the render settings' order. |
+| `products[].file` | The product's file. |
+| `products[].pixels` | The pixels the product renders, and denoises. |
+| `products[].render.seconds` | The time of rendering the product on every device. |
+| `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
+| `products[].merge.seconds` | The time of merging the devices' images into the product's. |
+| `products[].denoise.seconds` | The time of denoising the product; `denoise` is absent for a product that does not denoise. |
+| `products[].write.seconds` | The time of writing the product's file. |
+
+Adding a field keeps `schema` at its version; renaming or removing one, or
+changing what it holds, bumps it. A script that ignores the fields it does
+not know reads every line of the same `schema`.
+
 ### Exit status
 
 | Status | Meaning |
