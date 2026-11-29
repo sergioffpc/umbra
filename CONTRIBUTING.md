@@ -316,7 +316,7 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 
 ### Safety rules
 
-Umbra aims for as many Rust-like guarantees as C++ allows: memory, thread,
+Umbra aims for as many safety guarantees as C++ allows: memory, thread,
 lifetime, nullability, integer and conversion safety, and explicit
 ownership. These rules are enforced by compiler errors, clang-tidy,
 clang-query, the hooks and CI.
@@ -327,7 +327,7 @@ clang-query, the hooks and CI.
 - Exceptions and RTTI are disabled. Errors are returned as
   `std::expected<T, Error>` with the project's `[[nodiscard]]` error type
   (or another error type where one fits).
-- Results are must-use, as in Rust: discarding any `std::expected` fails
+- Results are must-use: discarding any `std::expected` fails
   lint (`bugprone-unused-return-value`), and a cast to `void` does not
   silence it.
 - Only the `umbra::ext::<dep>` bridge modules (under `src/ext/` and
