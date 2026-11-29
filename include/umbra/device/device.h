@@ -169,27 +169,42 @@ struct BatchRecord {
   std::chrono::steady_clock::duration time{};
 };
 
-// The batches one device renders of a product, recorded into records made
-// before its render starts: a device renders at most one batch per pass,
-// since a batch holds at least one, so a log as large as the product's
-// samples per pixel never fills. Recording a batch is two reads of the
-// clock and a store into the device's own log, which the host reads once
-// the device has returned (docs/adr/0023-phases-are-timed-and-reported.md);
-// an empty log records nothing and reads no clock, for a render nobody
-// traces.
+// The batches one device renders of a product, recorded into records
+// allocated before its first batch, in the device's own memory: a device
+// renders at most one batch per pass, since a batch holds at least one, so
+// a log as large as the product's samples per pixel never fills. The host
+// sizes the log; the device allocates its records, as PassCounter::
+// ForEachBatch starts, on the thread that drives it, which on a CPU device
+// runs in its arena, so the records lie on its NUMA node
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Recording a
+// batch is two reads of the clock and a store into those records, which the
+// host reads once the device has returned
+// (docs/adr/0023-phases-are-timed-and-reported.md); a log of no capacity
+// records nothing and reads no clock, for a render nobody traces.
 class BatchLog {
  public:
   // A log that records nothing.
   BatchLog() = default;
-  // A log of room for `capacity` batches, which it allocates now.
-  explicit BatchLog(std::size_t capacity) : records_(capacity) {}
+  // A log of room for `capacity` batches, which Allocate allocates.
+  explicit BatchLog(std::size_t capacity) : capacity_(capacity) {}
 
   // Whether it records the batches: whether it has room for any.
   [[nodiscard]] bool IsRecording() const [[clang::nonblocking]] {
-    return !records_.empty();
+    return capacity_ > 0;
   }
 
-  // Keeps `record` after those already kept; drops it once full.
+  // Allocates and first touches its records on the calling thread, once,
+  // before the device's first batch: what the thread first touches lies in
+  // the memory the thread is bound to. Does nothing once they are
+  // allocated, or for a log that records nothing.
+  void Allocate() {
+    if (records_.size() < capacity_) {
+      records_.resize(capacity_);
+    }
+  }
+
+  // Keeps `record` after those already kept; drops it once full, or before
+  // Allocate.
   void Record(const BatchRecord& record) [[clang::nonblocking]] {
     if (count_ < records_.size()) {
       std::span(records_).subspan(count_, 1).front() = record;
@@ -204,7 +219,9 @@ class BatchLog {
   }
 
  private:
-  // Every record it has room for, made with the log.
+  // The batches it has room for: the product's samples per pixel, or 0.
+  std::size_t capacity_ = 0;
+  // Every record it has room for, empty until Allocate.
   std::vector<BatchRecord> records_;
   // How many of `records_` are kept.
   std::size_t count_ = 0;
@@ -249,15 +266,17 @@ class PassCounter {
     };
   }
 
-  // Takes batches of `size` passes until none is left, and has `render`
-  // render each, a PassBatch, into a std::expected<void, E>, then records
-  // it into `log`, when it records, and counts it into the progress: it
-  // stops at the first batch `render` fails to render, and returns its
-  // failure. It is the loop every device renders a product with, on the
-  // thread that drives it; `size` is that kind of device's batch size.
+  // Allocates `log`'s records, then takes batches of `size` passes until
+  // none is left, and has `render` render each, a PassBatch, into a
+  // std::expected<void, E>, then records it into `log`, when it records,
+  // and counts it into the progress: it stops at the first batch `render`
+  // fails to render, and returns its failure. It is the loop every device
+  // renders a product with, on the thread that drives it, in the device's
+  // own memory; `size` is that kind of device's batch size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
       std::uint32_t size, BatchLog& log, const Render& render) {
+    log.Allocate();
     const bool recording = log.IsRecording();
     for (PassBatch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
       const auto start = recording ? std::chrono::steady_clock::now()

@@ -22,7 +22,8 @@
 //    never taken means no device could render, which fails the pass.
 //    Each device's thread reads the clock before and after the device's
 //    render, and the device records each batch it renders into a log of
-//    its own, made before the render starts, when the batches are traced.
+//    its own, sized before the render starts and allocated by the device
+//    in its own memory, when the batches are traced.
 //    Its phase ends there, and the merge, a phase with no line, merges the
 //    host films into the render buffers, in the devices' order, and shows
 //    them once more. Each phase keeps its time, as its ProgressPhase
@@ -371,9 +372,10 @@ void CountFilms(std::span<const device::HostFilm> films,
 }
 
 // One run for each of `devices` devices rendering a product of `passes`
-// passes, made before any device renders: each log with room for one batch
-// per pass, the most a device can render, when the batches are recorded,
-// and none otherwise.
+// passes, made before any device renders: each log sized for one batch per
+// pass, the most a device can render, when the batches are recorded, and
+// for none otherwise. Each device allocates its log's records itself, in
+// its own memory, as its render starts.
 std::vector<DeviceRun> RunsOf(std::size_t devices, std::uint32_t passes) {
   std::vector<DeviceRun> runs(devices);
   if (ShouldRecordBatches()) {
