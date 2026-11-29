@@ -53,6 +53,7 @@
 
 #include <array>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 
@@ -96,9 +97,10 @@ struct FilmLayout {
   // device's allocation.
   std::uint64_t floats = 0;
 
-  // The film's planes, the first `count` of storage. Cheap.
-  UMBRA_HOST_DEVICE [[nodiscard]] std::span<const FilmPlane> Planes() const
-      UMBRA_NONBLOCKING {
+  // The film's planes, the first `count` of storage. Cheap. Host code only:
+  // device code walks the planes by index, for the reason AccumulatePixel
+  // gives.
+  [[nodiscard]] std::span<const FilmPlane> Planes() const UMBRA_NONBLOCKING {
     return std::span(storage).first(count);
   }
 };
@@ -209,7 +211,17 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const PassCounts& counts, std::uint64_t pixel,
     const FilmLayout& layout, std::span<float> film) UMBRA_NONBLOCKING {
-  for (const FilmPlane& plane : layout.Planes()) {
+  // By index up to `count`: on a GPU, `layout` lies in the launch
+  // parameters, in constant memory (src/device/gpu/backend/placeholder.cu),
+  // and OptiX miscompiles a loop over them that ends when a pointer into
+  // `layout` reaches the end of its planes, as a range-for over Planes()
+  // does. The PTX nvcc emits for such a loop runs over every plane, but the
+  // program OptiX makes from it stops after the first, and leaves every
+  // other var at zero. A loop that ends on a count compiles correctly.
+  for (std::uint32_t index = 0; index < layout.count; ++index) {
+    // Device code has no at(); the index stays below `count`, which is at
+    // most kMaxFilmPlanes, the size of storage.
+    const FilmPlane& plane = *std::next(layout.storage.begin(), index);
     const std::span<float> out =
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
     const std::span<const float> given = ChannelsOf(value, plane.source);
