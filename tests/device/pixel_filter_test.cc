@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the pixel filter (see include/umbra/device/pixel_filter.h): its
+// density and the sampling of offsets from it.
+//
+// Filter importance sampling gives each sample a weight of 1 only if the
+// offsets are distributed exactly with the filter's normalized density. So
+// the tests check the density is one (integrates to 1, is 0 beyond the
+// width, is symmetric, and peaks at 1 / (a₀ W) as Blackman-Harris does),
+// and that sampling inverts its cumulative distribution: the density's
+// integral, by an independent midpoint rule, up to the offset drawn from u
+// is u. Together these show the offsets follow the density.
 
 #include "umbra/device/pixel_filter.h"
 
@@ -23,10 +34,12 @@ double Integral(float offset) {
   return sum * step;
 }
 
+// The width that bounds a camera sample's offset to ±0.75 pixels.
 TEST(PixelFilterTest, IsOnePointFiveWide) {
   EXPECT_FLOAT_EQ(kPixelFilterWidth, 1.5F);
 }
 
+// A density: its integral over the width is 1.
 TEST(PixelFilterDensityTest, IntegratesToOne) {
   EXPECT_NEAR(Integral(0.75F), 1.0, 1e-6);
 }
@@ -47,6 +60,8 @@ TEST(PixelFilterDensityTest, IsSymmetric) {
   EXPECT_FLOAT_EQ(PixelFilterDensity(0.3F), PixelFilterDensity(-0.3F));
 }
 
+// Even at the ends of [0, 1], where the density is near 0 and a Newton
+// step would overshoot, the offset stays within ±W/2.
 TEST(SamplePixelFilterTest, KeepsToItsWidth) {
   for (const float uniform : {0.0F, 1e-7F, 0.5F, 0.9999999F, 1.0F}) {
     const float offset = SamplePixelFilter(uniform);
@@ -55,6 +70,7 @@ TEST(SamplePixelFilterTest, KeepsToItsWidth) {
   }
 }
 
+// The filter is symmetric, so its median is the pixel's center.
 TEST(SamplePixelFilterTest, MapsTheMiddleToTheCenter) {
   EXPECT_NEAR(SamplePixelFilter(0.5F), 0.0F, 1e-6F);
 }

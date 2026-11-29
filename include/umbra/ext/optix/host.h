@@ -5,7 +5,10 @@
 // with OptiX's message: what compiles programs into a pipeline and launches
 // it, and what builds acceleration structures. A call that succeeds formats
 // no message. The messages OptiX writes while it compiles are logged at
-// debug level.
+// debug level. Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md); see
+// src/device/gpu/backend/pipeline.h for what a pipeline, a program group,
+// the SBT and an acceleration structure are.
 
 #ifndef UMBRA_EXT_OPTIX_HOST_H_
 #define UMBRA_EXT_OPTIX_HOST_H_
@@ -31,7 +34,9 @@ namespace umbra::ext::optix {
 // and takes `what` either made (core::LazyFormat) or as a format string and
 // its arguments, which it formats only when it fails.
 
-// Compiles the module of `input`, PTX or OptiX-IR, on `context`.
+// Compiles the module of `input`, PTX or OptiX-IR, on `context`, for the
+// GPU of the context, with the same pipeline options the pipeline will be
+// linked with.
 [[nodiscard]] Result<Module> CreateModule(
     OptixDeviceContext context, const OptixModuleCompileOptions& options,
     const OptixPipelineCompileOptions& pipeline, std::span<const char> input,
@@ -68,7 +73,7 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// Links `groups` into a pipeline on `context`.
+// Links `groups` into a pipeline on `context`, with OptiX's traversal.
 [[nodiscard]] Result<Pipeline> CreatePipeline(
     OptixDeviceContext context, const OptixPipelineCompileOptions& options,
     const OptixPipelineLinkOptions& link,
@@ -86,12 +91,20 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The call depths `pipeline`'s stacks are sized for.
+// The call depths `pipeline`'s stacks are sized for: OptiX sizes each
+// thread's stack for the deepest chain of calls the programs make.
 struct CallDepths {
+  // The deepest nesting of optixTrace: 1 when only ray generation traces.
   unsigned trace = 0;
+  // The deepest nesting of continuation callables.
   unsigned continuation_callable = 0;
+  // The deepest nesting of direct callables called from ray generation,
+  // miss and hit programs.
   unsigned direct_callable_from_state = 0;
+  // The deepest nesting of direct callables called from intersection and
+  // any-hit programs.
   unsigned direct_callable_from_traversal = 0;
+  // The levels of the deepest path through the traversable graph.
   unsigned traversable_graph = 0;
 };
 
@@ -110,8 +123,9 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// Writes the header of an SBT record of `group` into `header`, of
-// OPTIX_SBT_RECORD_HEADER_SIZE bytes.
+// Writes the header of an SBT record of `group` into `header`, of at least
+// OPTIX_SBT_RECORD_HEADER_SIZE bytes: what tells OptiX which program group
+// the record runs.
 [[nodiscard]] Result<void> PackHeader(OptixProgramGroup group,
                                       std::span<char> header,
                                       const core::LazyFormat& what);
@@ -126,7 +140,8 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The size of a launch: a grid of `width` × `height` × `depth` threads.
+// The size of a launch: a grid of `width` × `height` × `depth` threads,
+// one per launch index.
 struct LaunchSize {
   std::uint32_t width = 0;
   std::uint32_t height = 0;
@@ -135,19 +150,26 @@ struct LaunchSize {
 
 // GPU memory: its address and its size in bytes.
 struct DeviceMemory {
+  // Where it begins, on the GPU.
   CUdeviceptr address = 0;
+  // Its length in bytes.
   std::size_t size = 0;
 };
 
 // A launch of a pipeline: its launch parameters, in the GPU's memory, its
 // SBT and its size.
 struct LaunchRequest {
+  // The launch parameters, which OptiX copies into the programs' constant
+  // memory; their size must be the pipeline's.
   DeviceMemory params;
+  // Where the records of each kind of program are.
   OptixShaderBindingTable sbt{};
+  // The grid of threads.
   LaunchSize size;
 };
 
-// Queues on `stream` the launch of `pipeline` that `request` describes.
+// Queues on `stream` the launch of `pipeline` that `request` describes; it
+// returns before the launch runs.
 [[nodiscard]] Result<void> Launch(OptixPipeline pipeline, CUstream stream,
                                   const LaunchRequest& request,
                                   const core::LazyFormat& what);
@@ -161,7 +183,8 @@ template <typename... Args>
                 core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The memory a build of `inputs` as `options` say needs.
+// The memory a build of `inputs` as `options` say needs: its output, and
+// the temporary memory of a build anew and of an update.
 [[nodiscard]] Result<OptixAccelBufferSizes> AccelMemoryUsage(
     OptixDeviceContext context, const OptixAccelBuildOptions& options,
     std::span<const OptixBuildInput> inputs, const core::LazyFormat& what);
@@ -179,13 +202,19 @@ template <typename... Args>
 // A build of an acceleration structure: of `inputs`, as `options` say, with
 // the temporary memory `temp`, into `output`.
 struct AccelBuildRequest {
+  // Its flags, whether it builds anew or updates, and its motion.
   OptixAccelBuildOptions options;
+  // What it is built over: triangles, custom primitives or instances.
   std::span<const OptixBuildInput> inputs;
+  // Scratch memory, free once the build has run.
   DeviceMemory temp;
+  // Where the structure is built, or the structure an update refits.
   DeviceMemory output;
 };
 
-// Queues on `stream` the build `request` describes, and tells its handle.
+// Queues on `stream` the build `request` describes, and tells its handle,
+// valid at once though the build has not run: work queued after it on
+// `stream` sees the built structure.
 [[nodiscard]] Result<OptixTraversableHandle> AccelBuild(
     OptixDeviceContext context, CUstream stream,
     const AccelBuildRequest& request, const core::LazyFormat& what);
@@ -200,7 +229,8 @@ template <typename... Args>
       core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
 
-// The handle of the traversable of `type` at `pointer`, in the GPU's memory.
+// The handle of the traversable of `type` at `pointer`, in the GPU's memory:
+// how an instance points to a motion transform, which is not built.
 [[nodiscard]] Result<OptixTraversableHandle> TraversableHandle(
     OptixDeviceContext context, CUdeviceptr pointer, OptixTraversableType type,
     const core::LazyFormat& what);

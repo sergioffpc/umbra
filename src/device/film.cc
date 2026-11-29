@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The film's layout, planned on the host once per render product.
+//
+// The film, its planes and how pixels accumulate are explained in
+// include/umbra/device/film.h.
+//
+// 1. Refuse a product with more vars than a FilmLayout holds planes.
+// 2. Count the data window's pixels, w·h, 0 for an empty window.
+// 3. Lay the planes out in the order of the vars, each starting where the
+//    one before ends and taking w·h·c floats; their total is the film's
+//    size.
 
 #include "umbra/device/film.h"
 

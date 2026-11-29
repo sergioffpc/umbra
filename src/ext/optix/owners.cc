@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the OptiX bridge makes and destroys a context and what is compiled
+// on it.
+//
+// 1. A context is made on the CUDA context the runtime made current, with
+//    a callback that logs OptiX's warnings and errors.
+// 2. A context destroyed in a destructor logs its failure; the destroyers
+//    of modules, program groups and pipelines ignore theirs.
 
 #include "umbra/ext/optix/owners.h"
 
@@ -22,10 +30,12 @@ namespace umbra::ext::optix {
 namespace {
 
 // The most verbose of OptiX's levels that are warnings: 1 fatal, 2 error,
-// 3 warning.
+// 3 warning, 4 print. The context asks OptiX for this level and those
+// below it only.
 constexpr unsigned kWarningLevel = 3;
 
-// OptiX's warnings and errors, as warnings, and the rest at debug level.
+// OptiX's warnings and errors, as warnings, and the rest at debug level:
+// the context's log callback.
 void LogFromOptix(unsigned level, const char* UMBRA_NULLABLE tag,
                   const char* UMBRA_NULLABLE message,
                   void* UMBRA_NULLABLE /*data*/) {

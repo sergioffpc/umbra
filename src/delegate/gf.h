@@ -4,7 +4,16 @@
 // The vectors, quaternions and matrices of Gf, OpenUSD's math library, as
 // the numbers umbra holds them in: their components, or Imath's types, which
 // ImathOf converts them to where Hydra hands them over
-// (docs/adr/0019-imath-is-the-math-framework.md).
+// (docs/adr/0019-imath-is-the-math-framework.md). Past that read the render
+// delegate computes only with Imath.
+//
+// Gf and Imath agree on conventions, so the conversion copies numbers and
+// never reorders them: both store matrices row-major and transform row
+// vectors, p' = p M, the translation in the last row
+// (see include/umbra/device/transforms.h); both write a quaternion
+// q = r + v as its real part r and its imaginary vector v = (i, j, k).
+// Everything widens to double, so that composing and interpolating
+// transforms loses no precision before render data narrows what it needs.
 
 #ifndef UMBRA_DELEGATE_GF_H_
 #define UMBRA_DELEGATE_GF_H_
@@ -23,7 +32,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 // The components of a Gf vector of 2, 3 or 4 (GfVec2i, GfVec3f, GfVec4d,
-// ...), as T, read from its named fields.
+// ...), as T, read from its named fields in the order x, y, z, w. The
+// conversion to T is a static_cast: GfHalf widens exactly, and a narrowing
+// T rounds to nearest.
 template <typename T, std::size_t N, typename Vector>
   requires(Vector::dimension == N)
 std::array<T, N> Components(const Vector& vector) {
@@ -47,7 +58,8 @@ std::array<T, N> Components(const Vector& vector) {
 }
 
 // The components of a square Gf matrix (GfMatrix3f, GfMatrix4d, ...), as
-// T, row-major.
+// T, row-major: element (row, column) at row × rows + column, the order
+// Imath's constructors take them in. N is the count of elements, 9 or 16.
 template <typename T, std::size_t N, typename Matrix>
   requires(Matrix::numRows * Matrix::numColumns == N)
 std::array<T, N> Components(const Matrix& matrix) {
@@ -73,7 +85,9 @@ Imath::V3d ImathOf(const Vector& vector) {
 }
 
 // A Gf quaternion (GfQuath, GfQuatf, GfQuatd) converted to Imath's, in
-// double.
+// double: the same real part and imaginary vector, not normalized. Its
+// rotation matrix is a rotation only for a unit quaternion, which USD asks
+// orientations to be.
 template <typename Quaternion>
   requires requires(const Quaternion& quaternion) {
     quaternion.GetReal();
@@ -87,7 +101,9 @@ Imath::Quatd ImathOf(const Quaternion& quaternion) {
 }
 
 // A 4x4 Gf matrix (GfMatrix4f, GfMatrix4d) converted to Imath's, in double:
-// a transform for row vectors, as Gf's is.
+// a transform for row vectors, as Gf's is, element for element and not
+// transposed. Its translation stays in the stage's units; see
+// src/delegate/meters.h.
 template <typename Matrix>
   requires(Matrix::numRows == 4 && Matrix::numColumns == 4)
 Imath::M44d ImathOf(const Matrix& matrix) {

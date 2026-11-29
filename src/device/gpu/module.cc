@@ -1,5 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The loader of the GPU module, and the device it makes of each GPU, whose
+// every call goes through the module's table. See
+// include/umbra/device/gpu/module.h for the module, and
+// src/device/gpu/backend/pipeline.h for how a GPU traces rays.
+//
+// How:
+//
+// 1. Load checks that the file exists, dlopens it with every symbol bound
+//    now, finds its one entry point, and checks that the table it returns
+//    has this build's ABI version; any failure closes the module again.
+//    It then hands the module umbra's log function and the gpu
+//    component's threshold.
+// 2. DescribeDevices has the module fill an inventory of every GPU, on the
+//    heap for its size, and adds what sysfs says: the kernel driver's
+//    version, and each GPU's NUMA node from its PCI address.
+// 3. CreateDevice has the module make a device on a GPU, and wraps it in a
+//    device::Device that destroys it with the module.
+// 4. That device renders a product by preparing it once, then taking
+//    batches of up to kTilesPerLaunch tiles from the counter, rendering
+//    each in one launch and finishing its tiles once the module has copied
+//    them into the render buffers.
 
 #include "umbra/device/gpu/module.h"
 
@@ -37,20 +59,22 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The last dlopen or dlsym error.
+// The last dlopen or dlsym error, or "unknown error" when there is none.
 std::string DlError() {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): glibc keeps it per thread.
   const char* error = dlerror();
   return error == nullptr ? std::string("unknown error") : std::string(error);
 }
 
-// The module's diagnostics, under the gpu component.
+// The log function handed to the module: its diagnostics, under the gpu
+// component, from the source line in the module that logged them.
 void LogFromModule(core::LogLevel level, std::string_view message,
                    core::LogOrigin origin) {
   core::LogAt(level, core::LogComponent::kGpu, message, origin);
 }
 
-// The lowest level of the gpu component that is shown.
+// The lowest level of the gpu component that is shown, from trace to
+// error, for the module to skip formatting what would not be.
 core::LogLevel GpuThreshold() {
   constexpr std::array kLevels = {
       core::LogLevel::kTrace,
@@ -75,7 +99,8 @@ std::expected<void, Error> ResultOf(const ModuleStatus& status) {
       Error(ErrorCode::kUnavailable, std::string(status.message.begin(), end)));
 }
 
-// The first line of a file, or empty when it cannot be read.
+// The first line of a file, without its newline, or empty when it cannot be
+// read.
 std::string FirstLine(const std::filesystem::path& path) {
   std::ifstream file(path);
   std::string line;
@@ -92,6 +117,8 @@ std::optional<int> NumaNodeOf(std::string bus_id) {
   std::ranges::transform(bus_id, bus_id.begin(), [](unsigned char character) {
     return static_cast<char>(std::tolower(character));
   });
+  // "0000:01:00.0" is 12 characters; an id with an eight-digit domain
+  // ("00000000:01:00.0") keeps its last 12, as sysfs spells it.
   constexpr std::size_t kSysfsLength = 12;
   if (bus_id.size() > kSysfsLength) {
     bus_id.erase(0, bus_id.size() - kSysfsLength);
@@ -100,6 +127,7 @@ std::optional<int> NumaNodeOf(std::string bus_id) {
       std::filesystem::path("/sys/bus/pci/devices") / bus_id / "numa_node"));
 }
 
+// `gpu` as the loader describes it, with its NUMA node read from sysfs.
 GpuDevice DeviceOf(const GpuDescription& gpu) {
   return {
       .ordinal = gpu.ordinal,
@@ -116,6 +144,8 @@ GpuDevice DeviceOf(const GpuDescription& gpu) {
 // module's functions.
 class ModuleBackedDevice final : public device::Device {
  public:
+  // The device `held`, which the module made on the GPU of CUDA ordinal
+  // `ordinal`, through `api`; it takes `held` and destroys it.
   ModuleBackedDevice(const ModuleApi& api UMBRA_LIFETIMEBOUND,
                      ModuleDevice& held, int ordinal)
       : api_(&api),
@@ -170,10 +200,14 @@ class ModuleBackedDevice final : public device::Device {
     return {};
   }
 
+  // The module's table, valid while the module is loaded.
   const ModuleApi* api_;
+  // The module's device, which only the module reads.
   ModuleDevice* held_;
+  // "gpu<ordinal>".
   std::string name_;
-  // The tiles of the batch rendering.
+  // The tiles of the batch rendering, as the windows the module renders: a
+  // fixed array, so a batch allocates nothing.
   std::array<device::PixelWindow, kTilesPerLaunch> batch_{};
 };
 
@@ -192,12 +226,16 @@ std::expected<std::filesystem::path, Error> DefaultModulePath() {
 }
 
 std::expected<Module, Error> Module::Load(const std::filesystem::path& path) {
+  // A missing module is kNotFound, the expected case on a machine without
+  // a GPU build; anything else that fails is kUnavailable.
   std::error_code error;
   if (!std::filesystem::is_regular_file(path, error)) {
     return std::unexpected(
         Error(ErrorCode::kNotFound,
               std::format("{} is not installed", path.string())));
   }
+  // Every symbol resolved now, so a module that cannot link fails here; its
+  // symbols stay out of the global namespace.
   void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (handle == nullptr) {
     return std::unexpected(
@@ -253,6 +291,7 @@ Module::~Module() {
 }
 
 std::expected<GpuDevices, Error> Module::DescribeDevices() const {
+  // On the heap: the inventory is about 20 KiB.
   const auto inventory = std::make_unique<GpuInventory>();
   if (auto described = ResultOf(api_->describe_devices(inventory.get()));
       !described.has_value()) {
@@ -276,6 +315,8 @@ std::expected<GpuDevices, Error> Module::DescribeDevices() const {
 std::expected<std::unique_ptr<device::Device>, Error> Module::CreateDevice(
     int ordinal) const {
   ModuleStatus status;
+  // A failed status and a null device both mean no device; either is
+  // reported.
   ModuleDevice* UMBRA_NULLABLE held = api_->create_device(ordinal, &status);
   if (auto created = ResultOf(status); !created.has_value()) {
     return std::unexpected(created.error());

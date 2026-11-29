@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How OnEachDevice runs work on every device.
+//
+// 1. One std::jthread per device, each configuring its floating point,
+//    then writing the work's result into that device's slot of a vector
+//    sized beforehand, so that no thread touches another's result.
+// 2. The threads are joined, all of them, before any result is read: a
+//    device that fails does not cut short the others.
+// 3. The results are read in the devices' order, and the first error is
+//    returned with its device's name.
 
 #include "device_threads.h"
 

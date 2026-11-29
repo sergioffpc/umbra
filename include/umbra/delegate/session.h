@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// umbra's render delegate, through which umbra renders as a Hydra renderer
-// (docs/adr/0012-umbra-is-a-hydra-renderer.md): its prims convert what they
-// sync into host copies and commit them to the devices
-// (docs/adr/0013-devices-render-from-their-own-memory.md). Its diagnostics
+// The API a render opens: OpenSession loads a USD stage into a Session,
+// which renders it frame by frame on the devices through umbra's render
+// delegate, as a Hydra renderer (docs/adr/0012-umbra-is-a-hydra-renderer.md),
+// and Display shows the render products while they render. Its diagnostics
 // go to umbra's log as the usd component, and no OpenUSD type leaves it.
+//
+// Each frame runs in two steps: Hydra syncs the stage's prims into host
+// copies, and the delegate commits them to every device, which renders from
+// its own memory (docs/adr/0013-devices-render-from-their-own-memory.md).
+// See src/delegate/hydra.h. A frame then renders each render product, an
+// image file holding render vars, one quantity per pixel each; see
+// src/delegate/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_SESSION_H_
 #define UMBRA_DELEGATE_SESSION_H_
@@ -44,7 +51,9 @@ struct LoadOptions {
 
 // The time codes a stage's animation spans, both included.
 struct TimeCodes {
+  // The first, in the stage's time codes; at most end.
   double start = 0.0;
+  // The last.
   double end = 0.0;
 };
 
@@ -52,13 +61,17 @@ struct TimeCodes {
 // per pixel of the product's data window, the pixels row by row from its top
 // left.
 struct RenderedVar {
+  // The var, in the session's render settings; valid as long as `pixels`.
   const RenderVar* var;
+  // The pixels, in a render buffer the session owns.
   std::span<const float> pixels;
 };
 
 // A render product rendered: its vars' pixels, in its order.
 struct RenderedProduct {
+  // The product, in the session's render settings.
   const RenderProduct* product;
+  // One per var of the product, in its order.
   std::vector<RenderedVar> vars;
 };
 
@@ -100,7 +113,7 @@ class Session {
   ~Session();
 
   // The render settings and the frame parameters of the frame committed
-  // last, once one is.
+  // last, once one is; empty before. Each RenderFrame replaces them.
   [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
   [[nodiscard]] const device::FrameParameters& frame() const
       UMBRA_LIFETIMEBOUND;
@@ -216,12 +229,16 @@ class Session {
   [[nodiscard]] std::expected<void, core::Error> RenderFrame(
       std::optional<double> frame);
 
-  // Its state, with OpenUSD's types: the delegate's own.
+  // Its state, with OpenUSD's types: the delegate's own, defined in
+  // src/delegate/session.cc so that no OpenUSD type reaches this header.
   struct State;
 
+  // Takes `state`, whose stage is open; OpenSession is the way to build
+  // one, and this is public only for std::make_unique.
   explicit Session(std::unique_ptr<State> state);
 
  private:
+  // Never null.
   std::unique_ptr<State> state_;
 };
 

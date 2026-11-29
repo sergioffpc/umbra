@@ -5,7 +5,55 @@
 // umbra's log as the ocio component, and the process's current config is the
 // one $OCIO names or, without it, OpenColorIO's built-in default config.
 // ACEScg is the reference color space
-// (docs/adr/0007-spectral-rendering-from-acescg.md).
+// (docs/adr/0007-spectral-rendering-from-acescg.md). This file owns color
+// spaces, the reference color space and the transforms between them.
+//
+// An RGB triple means a color only within a color space, which fixes three
+// things. Its primaries: the colors of pure red, green and blue, given by
+// their CIE 1931 chromaticities (x, y), the coordinates of a color's hue
+// and saturation without its brightness. Its white point: the
+// chromaticity of (1, 1, 1). Its transfer function: how the stored values
+// relate to light. A scene-linear space stores values proportional to the
+// light (radiance, the flux a ray carries per unit projected area and
+// solid angle, in W/(m²·sr), see src/delegate/light.h; or reflectance), so
+// that adding light adds values; an encoded one, such as sRGB, stores values
+// through a curve that spends its precision where the eye is most sensitive.
+// sRGB decodes a value V ∈ [0, 1] into a linear L = V / 12.92 for V ≤ 0.04045,
+// and L = ((V + 0.055) / 1.055)²·⁴ above; its primaries are Rec.709's, red
+// (0.64, 0.33), green (0.30, 0.60) and blue (0.15, 0.06), and its white is
+// D65, (0.3127, 0.3290). A raw space is no color at all (normals,
+// roughness, masks): its values are not converted.
+//
+// Between two linear spaces a color converts by a 3 × 3 matrix: each space
+// has a matrix M that takes its RGB to CIE XYZ, built from its primaries
+// and white point, and RGB_dst = M_dst⁻¹ · A · M_src · RGB_src, with A a
+// chromatic adaptation that maps one white point onto the other, as the eye
+// adapts to the light's white. An encoded space is first decoded by its
+// transfer function. OpenColorIO builds these transforms from its config,
+// which names each color space (with aliases, such as "lin_rec709_scene"
+// or "srgb_texture") and how it reaches the config's own reference.
+//
+// umbra computes every color in one space, ACEScg: the color space of all
+// render data and of every texel once read. It is linear; its primaries,
+// ACES's AP1, are red (0.713, 0.293), green (0.165, 0.830) and blue
+// (0.128, 0.044), a gamut much wider than Rec.709's that holds the colors
+// scenes are authored in; its white is the ACES white point,
+// (0.32168, 0.33767), near D60. A color value is converted into it as the
+// render delegate syncs it; a texture keeps its file and the name of its
+// color space, and its texels convert as they are read. ACEScg is the
+// reference color space colors are held in; how a color becomes a
+// spectrum is decided in docs/adr/0007-spectral-rendering-from-acescg.md.
+//
+// Sources:
+// - Academy of Motion Picture Arts and Sciences, "ACEScg – A Working Space
+//   for CG Render and Compositing", S-2014-004, 2014; the AP1 primaries and
+//   the ACES white point.
+// - IEC, "Multimedia systems and equipment – Colour measurement and
+//   management – Part 2-1: Default RGB colour space – sRGB",
+//   IEC 61966-2-1:1999; the sRGB transfer function.
+// - ITU-R, "Parameter values for the HDTV standards for production and
+//   international programme exchange", Recommendation BT.709; the Rec.709
+//   primaries.
 
 #ifndef UMBRA_EXT_OCIO_OCIO_H_
 #define UMBRA_EXT_OCIO_OCIO_H_
@@ -24,7 +72,7 @@ namespace umbra::ext::ocio {
 
 // Initializes OpenColorIO for the process: routes its messages into umbra's
 // log at the ocio component's threshold, loads and validates the config, and
-// logs the versions at info. Call it once at startup, after
+// logs the versions at debug. Call it once at startup, after
 // core::ConfigureLogging. Fails with kUnavailable when the config cannot be
 // loaded or is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();

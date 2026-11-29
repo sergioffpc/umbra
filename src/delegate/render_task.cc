@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the render task syncs and renders a frame.
+//
+// 1. Sync reads the render tags of the settings' purposes, then has the
+//    delegate choose the shutter, then the dicing view over it, then place
+//    the lights over it.
+// 2. Prepare keeps the render index.
+// 3. Execute, after the commit, returns at once if the commit failed (the
+//    session reports its error); otherwise it calls the on-committed
+//    callback, which ends the sync's progress phase, and renders.
+// 4. Render creates a render pass for each product index not seen before;
+//    then, for each product in turn, Bind compares the product's buffer
+//    layout with the one its buffers were made for, and makes new buffers,
+//    set to 0, and a new pass state binding them only when it differs;
+//    the denoiser is created on the first product that needs it; and the
+//    product's pass renders into the bound buffers. The first product that
+//    fails stops the frame.
 
 #include "render_task.h"
 
@@ -55,7 +72,9 @@ bool HasVar(const RenderProduct& product, RenderVarSource source) {
 }
 
 // A render buffer of `product`, the `index`th, the `slot`th of its buffers,
-// with `channels` channels over its data window, set to 0, for `what`.
+// with `channels` channels over its data window, set to 0, for `what`, the
+// name an error gives it. Its path, under the task's, is unique per product
+// and slot.
 std::expected<std::unique_ptr<RenderBuffer>, core::Error> CreateBuffer(
     const RenderProduct& product, std::size_t index, std::size_t slot,
     std::uint32_t channels, std::string_view what) {
@@ -188,6 +207,9 @@ std::expected<void, core::Error> RenderTask::Render(
   buffers_.resize(products.size());
   layouts_.resize(products.size());
   states_.resize(products.size());
+  // The passes of earlier frames are kept; only a product index not seen
+  // before gets a new one. Its collection is Hydra's formality: the devices
+  // render what the commit gave them.
   while (passes_.size() < products.size()) {
     passes_.push_back(
         std::static_pointer_cast<RenderPass>(delegate_->CreateRenderPass(
@@ -207,6 +229,8 @@ std::expected<void, core::Error> RenderTask::Bind(const RenderProduct& product,
                                                   std::size_t index) {
   BufferLayout layout = LayoutOf(product);
   std::shared_ptr<pxr::HdRenderPassState>& state = states_.at(index);
+  // Same layout: the buffers fit, and keep the last frame's pixels until the
+  // devices render over them.
   if (state != nullptr && layout == layouts_.at(index)) {
     return {};
   }

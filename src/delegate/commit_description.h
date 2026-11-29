@@ -2,7 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The description of a commit, which the debug log gives: what it added,
-// counted, and how many prims it updated and removed.
+// counted, and how many prims it updated and removed. It reads only the
+// change set, the views every device receives
+// (src/delegate/host_copy.h), so it describes exactly what the devices
+// were given; it is made only when the debug log is on, since it walks
+// every prim added.
 
 #ifndef UMBRA_DELEGATE_COMMIT_DESCRIPTION_H_
 #define UMBRA_DELEGATE_COMMIT_DESCRIPTION_H_
@@ -27,7 +31,8 @@ namespace umbra::delegate::internal {
 struct Description {
   // The path of the camera the settings see through.
   std::string_view camera;
-  // The textures held, by which the materials' are counted by file.
+  // The textures held, by which the materials' textures, which the change
+  // set names by id, are counted by file.
   const HeldTextures* textures;
   // The id of the display color material, when it is held.
   std::optional<device::MaterialId> display_color;

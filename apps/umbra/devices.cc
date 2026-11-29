@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app finds and creates its render devices.
+//
+// 1. ReadHardware reads the CPU nodes from sysfs and asks the GPU module,
+//    from its default path, to describe the GPUs; a missing module or driver
+//    leaves the GPUs as the error, not a failure.
+// 2. RenderDevices names a device for every CPU node, then for every GPU
+//    the module calls usable, in CUDA ordinal order.
+// 3. ResolveDevices splits --devices at commas and looks each name up,
+//    keeping the order given and rejecting empty, unknown or repeated names.
+// 4. CreateDevices makes a CPU device per chosen node and a GPU device per
+//    chosen GPU, loading the GPU module on the first GPU only, and appends
+//    the diagnostic device when the device component logs at debug level.
 
 #include "devices.h"
 
@@ -36,11 +49,15 @@ using ::umbra::core::ErrorCode;
 using ::umbra::device::gpu::GpuDevice;
 using ::umbra::device::gpu::GpuUsability;
 
+// A device error: a --devices value that names no device, or one twice,
+// which main reports as a usage error.
 Error DeviceError(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
 
-// The GPU module `module` holds, loaded into it unless it holds one.
+// The GPU module `module` holds, loaded into it unless it holds one, so
+// that a render with only CPU devices never loads it. The pointer lives as
+// long as `module`.
 std::expected<device::gpu::Module*, Error> LoadOnce(
     std::optional<device::gpu::Module>& module UMBRA_LIFETIMEBOUND) {
   if (module.has_value()) {
@@ -73,7 +90,8 @@ std::expected<std::unique_ptr<device::Device>, Error> Create(
       });
 }
 
-// Adds `device` to the devices of `created`, which owns it.
+// Adds `device` to the devices of `created`, which owns it, keeping
+// `devices` and `owned` in the same order.
 void Own(std::unique_ptr<device::Device> device, CreatedDevices& created) {
   created.devices.push_back(device.get());
   created.owned.push_back(std::move(device));
@@ -102,6 +120,7 @@ std::expected<Hardware, Error> ReadHardware() {
 
 std::vector<RenderDevice> RenderDevices(const Hardware& hardware) {
   std::vector<RenderDevice> devices;
+  // At most every node and every GPU, usable or not.
   devices.reserve(hardware.cpus.size() +
                   (hardware.gpus.has_value() ? hardware.gpus->gpus.size() : 0));
   for (const CpuNode& node : hardware.cpus) {
@@ -132,6 +151,8 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     return std::vector<RenderDevice>(devices.begin(), devices.end());
   }
   std::vector<RenderDevice> chosen;
+  // `start <= size` lets a trailing comma yield one last, empty, name,
+  // which is rejected below.
   for (std::size_t start = 0; start <= spec.size();) {
     const std::size_t comma = std::min(spec.find(',', start), spec.size());
     const std::string_view name = spec.substr(start, comma - start);
@@ -163,11 +184,14 @@ std::expected<CreatedDevices, Error> CreateDevices(
       return std::unexpected(made.error());
     }
     Own(*std::move(made), created);
+    // The denoiser may run on any GPU the render chose.
     if (device.kind == DeviceKind::kGpu) {
       created.gpus.push_back(
           {.cuda_ordinal = device.index, .name = device.name});
     }
   }
+  // The diagnostic device receives every commit too and checks it; it
+  // renders nothing.
   if (core::IsLogEnabled(core::LogComponent::kDevice, core::LogLevel::kDebug)) {
     Own(std::make_unique<device::DiagnosticDevice>(), created);
   }

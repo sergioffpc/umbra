@@ -8,7 +8,7 @@
 // RealtimeSanitizer checks that trust at run time, inside Embree too.
 //
 // Include it after Embree's headers, in every file whose hot path calls
-// them.
+// them. See src/device/cpu/trace.h for how a ray is traced.
 
 #ifndef UMBRA_EXT_EMBREE_NONBLOCKING_H_
 #define UMBRA_EXT_EMBREE_NONBLOCKING_H_

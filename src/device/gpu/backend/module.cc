@@ -3,7 +3,16 @@
 //
 // The GPU module, libumbra-gpu.so: the entry point umbra loads (see
 // include/umbra/device/gpu/module_abi.h) over the CUDA runtime and OptiX,
-// through their bridges. It describes the GPUs and which of them are usable.
+// through their bridges. It describes the GPUs and which of them are usable,
+// and turns each call of the module's table into a call of a ModuleDevice
+// (device.h), its errors into a ModuleStatus.
+//
+// 1. set_log hands the log function to the module and to both bridges.
+// 2. describe_devices reads each GPU's properties from the CUDA runtime,
+//    marks those older than sm_120, then loads OptiX once and marks the
+//    rest unusable if it cannot.
+// 3. The other entries create, commit to, prepare and render with a
+//    device, and destroy it.
 
 #include <driver_types.h>
 #include <optix.h>
@@ -35,6 +44,8 @@
 namespace umbra::device::gpu::backend {
 namespace {
 
+// Sets the log of the module and of its CUDA and OptiX bridges: the
+// loader's function, and the gpu component's threshold.
 void SetLog(ModuleLogFunction log, core::LogLevel threshold) {
   Logging().Set(log, threshold);
   ext::cuda::SetLog(log, threshold);
@@ -102,7 +113,9 @@ GpuDescription Describe(int ordinal) {
   return gpu;
 }
 
-// Logs the versions of the driver and OptiX the module runs on.
+// Logs the versions of the driver and OptiX the module runs on. The driver
+// gives 1000 × major + 10 × minor; OPTIX_VERSION is 10000 × major +
+// 100 × minor + micro.
 void LogVersions() {
   const int driver =
       ext::cuda::DriverVersion("cannot read the driver's version").value_or(0);
@@ -117,7 +130,9 @@ std::span<GpuDescription> GpusOf(GpuInventory& inventory) {
       .first(static_cast<std::size_t>(inventory.count));
 }
 
-// Marks the usable GPUs kNoOptix when the driver's OptiX cannot be used.
+// Marks the usable GPUs kNoOptix when the driver's OptiX cannot be used,
+// and keeps the reason in the inventory. OptiX is loaded only when some GPU
+// is usable.
 void CheckOptix(GpuInventory& inventory) {
   const auto usable = [](const GpuDescription& gpu) {
     return gpu.usability == GpuUsability::kUsable;
@@ -138,6 +153,9 @@ void CheckOptix(GpuInventory& inventory) {
   }
 }
 
+// Fills `inventory` with every GPU, up to kMaxGpus, usable or not, with
+// the driver's and OptiX's versions. Fails only when the runtime cannot
+// count the GPUs.
 ModuleStatus DescribeDevices(GpuInventory* inventory) {
   *inventory = {};
   const auto counted = ext::cuda::DeviceCount("no device");
@@ -164,6 +182,8 @@ ModuleStatus DescribeDevices(GpuInventory* inventory) {
   return {};
 }
 
+// A device on the GPU of `ordinal`, owned by the caller until
+// DestroyDevice; null, with the reason in `status`, when it cannot be made.
 ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
                                           ModuleStatus* status) {
   auto made = ModuleDevice::Create(ordinal);
@@ -175,10 +195,12 @@ ModuleDevice* UMBRA_NULLABLE CreateDevice(std::int32_t ordinal,
   return made->release();
 }
 
+// Destroys a device CreateDevice made.
 void DestroyDevice(ModuleDevice* destroyed) {
   const std::unique_ptr<ModuleDevice> owned(destroyed);
 }
 
+// Commits `changes` to `gpu`; see ModuleDevice::Commit.
 ModuleStatus Commit(ModuleDevice* gpu, const device::ChangeSet* changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
     return FailedStatus(committed.error());
@@ -191,17 +213,21 @@ ModuleStatus StatusOf(const Result<void>& result) {
   return result.has_value() ? ModuleStatus() : FailedStatus(result.error());
 }
 
+// See ModuleDevice::PrepareRender.
 ModuleStatus PrepareRender(ModuleDevice* gpu,
                            const device::FrameParameters* frame) {
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
+// See ModuleDevice::RenderTiles.
 ModuleStatus RenderTiles(ModuleDevice* gpu,
                          const device::FrameParameters* frame,
                          std::span<const device::PixelWindow> tiles) {
   return StatusOf(gpu->RenderTiles(*frame, tiles));
 }
 
+// The module's table, which umbra_gpu_module hands the loader: its ABI
+// version, which the loader checks before any call, and its entries.
 constexpr ModuleApi kApi{
     .abi_version = kModuleAbiVersion,
     .set_log = SetLog,
@@ -216,6 +242,8 @@ constexpr ModuleApi kApi{
 }  // namespace
 }  // namespace umbra::device::gpu::backend
 
+// The module's one exported symbol, which the loader looks up after it
+// opens the library.
 extern "C" [[gnu::visibility("default")]] const umbra::device::gpu::ModuleApi*
 umbra_gpu_module() {  // NOLINT(readability-identifier-naming): C symbol.
   return &umbra::device::gpu::backend::kApi;

@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU renders a product's tiles. See render.h for what it keeps.
+//
+// 1. At the first render, make the pipeline and upload the sampler's
+//    cache, computed on the host.
+// 2. Prepare: lay out the film for the product's vars, grow the film, the
+//    tiles' buffer and the parameters' buffer when they are too small, and
+//    write the launch's parameters once for the product.
+// 3. Render a batch: write its tiles, then launch one kTileSize ×
+//    kTileSize grid per tile, a tile per layer.
+// 4. Copy each tile of each plane into its var's render buffer with one
+//    pitched copy, rows of the tile's width out of rows of the data
+//    window's width, then wait for the copies.
 
 #include "render.h"
 
@@ -36,7 +49,8 @@ using ext::cuda::DeviceBuffer;
 namespace {
 
 // Makes `buffer` hold at least `bytes` bytes, reallocating it when it holds
-// fewer.
+// fewer: buffers only grow, so rendering a smaller product allocates
+// nothing. What it held is lost when it grows.
 Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
   if (buffer.size() >= bytes) {
     return {};
@@ -45,7 +59,8 @@ Result<void> Reserve(DeviceBuffer& buffer, std::size_t bytes) {
       [&](DeviceBuffer allocated) { buffer = std::move(allocated); });
 }
 
-// Uploads a sampler's cache, initialized on the host.
+// Uploads a sampler's cache, initialized on the host, and waits for it, so
+// the host's copy can be freed.
 Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
   std::vector<std::byte> cache(device::kSamplerCacheSize);
   device::InitializeSamplerCache(cache);
@@ -60,12 +75,16 @@ Result<DeviceBuffer> UploadSamplerCache(cudaStream_t stream) {
 // The film a tile is copied from: its address and the data window it
 // covers.
 struct FilmSource {
+  // The film's first float, in the GPU's memory.
   CUdeviceptr film = 0;
+  // The data window, whose width is each plane's row length in pixels.
   device::PixelWindow window;
 };
 
 // Copies `tile` of `plane` from `source` into `var`'s render buffer, on
-// `stream`.
+// `stream`. The plane and the render buffer are laid out alike, row by row
+// over the data window, so the tile is the same rectangle of floats in
+// both. Fails when the render buffer is too small for it.
 Result<void> CopyTile(const device::FilmVar& var,
                       const device::FilmPlane& plane, const FilmSource& source,
                       const device::PixelWindow& tile, cudaStream_t stream) {
@@ -80,6 +99,7 @@ Result<void> CopyTile(const device::FilmVar& var,
   if (rows == 0 || count == 0) {
     return {};
   }
+  // The last float the copy writes must lie within the render buffer.
   if (first + ((rows - 1) * row_floats) + count > var.pixels.size()) {
     return std::unexpected(
         std::format("a render buffer of {} floats is too small for its data "
@@ -102,7 +122,8 @@ Result<void> CopyTile(const device::FilmVar& var,
 }
 
 // Copies `tile` of every plane of `planes` from `source` into the render
-// buffer of its var of `vars`, on `stream`.
+// buffer of its var of `vars`, on `stream`: `vars` and `planes` are in the
+// same order.
 Result<void> CopyTileOfVars(std::span<const device::FilmVar> vars,
                             std::span<const device::FilmPlane> planes,
                             const FilmSource& source,

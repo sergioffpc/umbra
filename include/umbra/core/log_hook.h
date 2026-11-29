@@ -56,7 +56,9 @@ class LogHook {
   }
 
  private:
+  // The function messages go through; null logs nothing.
   std::atomic<LogFunction> log_{nullptr};
+  // The least severe level shown: errors and fatal ones until Set.
   std::atomic<LogLevel> threshold_{LogLevel::kError};
 };
 

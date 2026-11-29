@@ -17,6 +17,7 @@ are written in English.
 - [Writing code](#writing-code)
   - [Safety rules](#safety-rules)
   - [Math](#math)
+  - [Documentation](#documentation)
   - [Testing policy](#testing-policy)
 - [Third-party dependencies](#third-party-dependencies)
 - [Proposing changes](#proposing-changes)
@@ -117,6 +118,10 @@ the render products. The rest of the repository:
 - Imath is the math framework, from the render delegate down to the
   kernels; Gf stays at the Hydra boundary
   ([0019](docs/adr/0019-imath-is-the-math-framework.md)).
+- The C++ code teaches the rendering theory it implements, each shared
+  concept explained in one owner file
+  ([0020](docs/adr/0020-code-teaches-rendering-theory.md); see
+  [Documentation](#documentation)).
 - C++ gets as many Rust-like guarantees as it allows, from an LLVM-only
   toolchain: see [Safety rules](#safety-rules) and
   [Environment](#environment).
@@ -307,7 +312,7 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `check --preset debug`, `check --preset release`, `check-asan`,
 `check-tsan` and `check-rtsan`, then `audit` on their build tree; the other jobs run
 `format --check`, `lint` and the commands that check what CI checks, such as
-`pin`, `third-party`, `modules` and `release-image`.
+`pin`, `third-party`, `descriptions`, `modules` and `release-image`.
 
 ## Writing code
 
@@ -523,6 +528,122 @@ Review checks these rules; no tool does.
 - Where a device fixes a layout (Embree's, OptiX's), umbra's type keeps it
   around Imath's type, or converts at that crossing
   (docs/adr/0019-imath-is-the-math-framework.md).
+
+### Documentation
+
+umbra's C++ teaches the rendering theory it implements
+(docs/adr/0020-code-teaches-rendering-theory.md). Review checks these rules;
+the `descriptions` job checks only that every file has a description block.
+
+- **Reader.** The reader knows modern C++ and is learning computer graphics.
+  Comments teach the theory (the mathematics, the physics of light, the
+  algorithms), never the language: `std::expected`, attributes and move
+  semantics are not explained.
+- **Scope.** The C++ in `src/`, `include/`, `apps/`, `tests/` and
+  `benchmarks/`. Python, CMake, shell, Docker and YAML follow their own
+  rules above; `third_party/` and its patches are out.
+- **The theory lives in the code.** A file's description holds the full
+  theory of what it implements; there is no separate theory document.
+- **Owner file.** A concept several files share (the camera model, the
+  units of light, the colour spaces, ...) has one owner file, usually where
+  it is implemented, which explains it in full. Every other file summarises
+  it in one or two sentences and points at the owner by path
+  (`See include/umbra/device/camera_rays.h.`).
+- **Header and source.** The `.h` says *what and why*: the theory, the
+  module's role in a render, and the contract of every public class,
+  function and field. The `.cc` says *how*: the algorithm step by step,
+  numerical tricks, and its private functions and fields. Each has its own
+  description and does not repeat the other.
+- **Syntax.** Plain `//` prose. No Doxygen tags and no generated site.
+  Parameters, return values and errors are explained in sentences when they
+  carry something the name and type do not. Mathematics, in any comment, is
+  written in Unicode: superscripts and subscripts, Greek letters, `·`, `×`,
+  `≤`, `√`, `∫`, `π` (`2⁵³`, `θ ≤ π/2`, `√3`), never ASCII stand-ins
+  (`2^53`, `theta <= pi/2`, `sqrt(3)`). C++ quoted in backticks stays C++.
+- **What gets documented.** Every named declaration outside a function body:
+  classes, structs, enums and each enumerator, functions and methods
+  (public, private and in anonymous namespaces), fields, type aliases,
+  constants, macros and concepts. Exempt: local variables, overrides that
+  only fulfil the base's contract (say which base when it is not obvious),
+  and special members that do nothing special (`= default`). Inside a
+  function, every step of the algorithm that is not obvious is commented.
+- **Tests, benchmarks, apps.** The same bar. A test's description says which
+  property of the algorithm it checks and why that property shows the
+  algorithm is right (a white furnace returns exactly the environment's
+  radiance). A benchmark says what it measures and why that stands for a
+  real render. An app says its role.
+- **No restating the name.** The *deletion test*: if deleting a comment
+  loses nothing the name and type do not already say, rewrite it. A comment
+  adds at least one of: units and coordinate space (meters? world or object
+  space? radiance or irradiance?), valid range and invariants, ownership and
+  lifetime, physical or mathematical meaning, behaviour at the edges, or why
+  it exists. An accessor's field carries the full documentation; the
+  accessor says what the field does not (whether it may change during a
+  render, whether it is cheap), or else points at the field
+  (`See code_.`).
+- **Sources are cited.** When the code implements a published method, the
+  owner file cites it at the end of the explanation: authors, title, year,
+  venue, DOI or stable URL, and the section or equation used
+  (`eq. 14 of Walter et al. 2007`). Where the code departs from the source,
+  it says how and why. Textbook theory (Snell's law) needs no citation.
+- **Terms.** umbra's terms follow `GLOSSARY.md` exactly, its `_Avoid:_`
+  lists included, and are not redefined in code. Computer graphics terms
+  (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
+  full in their owner file, and in one sentence with a pointer to the owner
+  where another file first uses them. `GLOSSARY.md` holds umbra's domain
+  only.
+- **File description.** One block that continues the SPDX header's comment
+  after a bare `//` line, in prose, without mandatory headings, always in
+  this order:
+  1. *What it is*: one or two sentences on the file's role in a render.
+  2. *Theory*: the full concept if the file owns it, otherwise the summary
+     and the pointer. Formulas in Unicode, every symbol defined with its
+     units.
+  3. *How* (`.cc` only): the algorithm in numbered steps.
+  4. *Sources*: the citations, when there are any.
+
+  A file with no theory (`apps/`, the utilities of `core`) keeps only 1 and,
+  in a `.cc`, 3.
+
+A file description that teaches, in a header that owns its concept:
+
+```cpp
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The pixel filter every device samples its camera rays with: where in a
+// pixel each sample lands, so that the pixel's value is the image filtered
+// by a Blackman-Harris window rather than a box. ...
+//
+// Reconstruction. The radiance L reaching the film is a continuous image;
+// a pixel is one value of it. ... A pixel's value is instead a weighted
+// average of L around its center,
+//
+//   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
+//
+// with x a point of the film and c the pixel's center, both in pixels, and
+// f the filter, unitless, which falls to 0 a little way from the center.
+```
+
+and one that only restates the file name:
+
+```cpp
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Pixel filter functions.
+```
+
+A member comment that passes the deletion test, and one that does not:
+
+```cpp
+// The distance from the lens to the plane in focus, in meters along the
+// camera's -z axis; points on that plane image to a single point.
+double focus_distance = 0.0;
+
+// The focus distance.
+double focus_distance = 0.0;
+```
 
 ### Testing policy
 

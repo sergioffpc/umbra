@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The conversions between Embree's types and umbra's. See
+// include/umbra/ext/embree/conversions.h for what each means; the CPU
+// device's use of them is in src/device/cpu/trace.h.
+//
+// How: each converts field by field. The matrix is umbra's row-major
+// numbers (device::RowMajor), and the lanes of a packet a span over
+// Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
@@ -61,6 +69,8 @@ RTCHit HitOf(const device::ShapeHit& shape_hit,
   hit.Ng_z = shape_hit.normal.z;
   hit.primID = args.primID;
   hit.geomID = args.geomID;
+  // The instance the ray is in, from Embree's instancing stack: one level
+  // deep in the CPU device's two-level BVH.
   hit.instID[0] = args.context->instID[0];
   return hit;
 }

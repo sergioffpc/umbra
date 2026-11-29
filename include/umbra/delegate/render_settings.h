@@ -2,9 +2,15 @@
 // Copyright The Umbra Authors
 //
 // The render settings a render uses, as the delegate reads them from the
-// stage. They stay on the host, where the render buffers are created and the
-// render products written
+// stage's UsdRender prims. They stay on the host, where the render buffers
+// are created and the render products written
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// A render writes render products, image files, each holding render vars,
+// one quantity per pixel of its data window each (the color, the depth, the
+// normal, ...); see src/delegate/render_vars.h. A product sees through a
+// camera, whose image plane its resolution, pixel aspect ratio, conform
+// policy and data window describe; see include/umbra/device/image.h.
 
 #ifndef UMBRA_DELEGATE_RENDER_SETTINGS_H_
 #define UMBRA_DELEGATE_RENDER_SETTINGS_H_
@@ -26,7 +32,8 @@ namespace umbra::delegate {
 
 // The quantity a render var holds per pixel.
 enum class RenderVarSource : std::uint8_t {
-  // The radiance, RGBA.
+  // The radiance, RGBA: the flux a ray carries per unit projected area and
+  // solid angle, in W/(m²·sr) (see src/delegate/light.h).
   kColor,
   // The radiance denoised through Open Image Denoise from the color, the
   // albedo and the normal, RGBA, with the color's alpha.
@@ -43,21 +50,30 @@ enum class RenderVarSource : std::uint8_t {
   kPrimvar,
 };
 
-// The type of the channels of a render var in its file.
+// The type of the channels of a render var in its file. The render buffers
+// are float32 either way; this is only how the file stores them.
 enum class ChannelType : std::uint8_t {
+  // 16-bit floating point: about 3 decimal digits, values up to 65504,
+  // enough for a color to be displayed and half the size of kFloat.
   kHalf,
+  // 32-bit floating point, as rendered: for data a later step computes
+  // with, such as depth or positions.
   kFloat,
 };
 
 // One quantity per pixel a render product holds: a layer of its file, named
 // after the var ("color" gives color.R, color.G, ...).
 struct RenderVar {
+  // The layer's name in the file: the RenderVar prim's name.
   std::string name;
+  // What the var holds, from its sourceType and sourceName.
   RenderVarSource source = RenderVarSource::kColor;
   // The light path expression of a kLpe var ("C<RD>L"), or the name of the
   // primvar of a kPrimvar var ("st"): its sourceName, or its name when it has
   // none; empty for the others.
   std::string source_name;
+  // From its dataType: kFloat for the float types, kHalf for the half ones
+  // and when it authors none.
   ChannelType type = ChannelType::kHalf;
   // The channels of its layer: 4 for color and denoisedColor (RGBA), 1 for
   // depth, 3 for normal, albedo and lpe vars, and as many as its dataType
@@ -65,6 +81,8 @@ struct RenderVar {
   std::uint32_t channels = 1;
 };
 
+// The devices' own types for the product's image and what it integrates,
+// named here as the render settings read them.
 using device::AspectRatioConformPolicy;
 using device::DepthOfField;
 using device::MotionBlur;
@@ -78,7 +96,10 @@ struct RenderProduct {
   device::CameraId camera{};
   // Its size in pixels, width then height.
   std::array<std::int32_t, 2> resolution{};
+  // A pixel's width over its height, above 0: 1 for square pixels.
   float pixel_aspect_ratio = 1.0F;
+  // How the camera's aperture is fitted to the image when their aspect
+  // ratios differ.
   AspectRatioConformPolicy aspect_ratio_conform_policy =
       AspectRatioConformPolicy::kExpandAperture;
   // The pixels it holds, in NDC of the aperture: xmin, ymin, xmax, ymax, with
@@ -86,14 +107,19 @@ struct RenderProduct {
   std::array<float, 4> data_window_ndc{};
   // Those pixels: those whose centers lie in data_window_ndc. Never empty.
   device::PixelWindow window;
+  // Whether it integrates the shutter, from the settings'
+  // disableMotionBlur.
   MotionBlur motion_blur = MotionBlur::kEnabled;
+  // Whether it renders the lens's depth of field, from the settings'
+  // disableDepthOfField; disabled, the camera is a pinhole.
   DepthOfField depth_of_field = DepthOfField::kEnabled;
   // The samples each pixel takes, umbra:samplesPerPixel: at least 1.
   std::uint32_t samples_per_pixel = 64;
   // Its camera's transforms at the frame, in meters, for row vectors, as
   // OpenEXR's worldToCamera and worldToNDC give them: to the camera's own
   // space, and to the NDC of its screen window, (0, 0) at the top left and
-  // (1, 1) at the bottom right once divided by w.
+  // (1, 1) at the bottom right once divided by w. Written into the file's
+  // header, so that a later step can project world points into the image.
   Imath::M44d world_to_camera;
   Imath::M44d world_to_ndc;
   // The pixel aspect ratio of its file: pixel_aspect_ratio, or that which

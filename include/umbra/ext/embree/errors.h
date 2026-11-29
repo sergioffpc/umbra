@@ -3,6 +3,11 @@
 //
 // Embree's errors as umbra's: a build that fails is kUnavailable, with
 // Embree's message.
+//
+// Embree's calls return no status: each records its error on the device,
+// per thread, where it waits to be read. A build is a series of such calls
+// (new scene, geometries, commit), checked once at its end. See
+// src/device/cpu/trace.h for what the CPU device builds.
 
 #ifndef UMBRA_EXT_EMBREE_ERRORS_H_
 #define UMBRA_EXT_EMBREE_ERRORS_H_
@@ -19,7 +24,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::embree {
 
-// The error of a build of `what` that failed with `code`.
+// The error of a build of `what` that failed with `code`: kUnavailable,
+// "Embree cannot build <what>: <Embree's text for code>". `what` names the
+// prototype's path, "a light" or "the top level".
 [[nodiscard]] core::Error BuildError(RTCError code, std::string_view what);
 
 // Embree's error on the calling thread, which reading clears, as the error
@@ -27,7 +34,7 @@ namespace umbra::ext::embree {
 [[nodiscard]] core::Error BuildError(RTCDevice device, std::string_view what);
 
 // Fails with Embree's error on the calling thread, if any, as the error of a
-// build of `what`.
+// build of `what`, and clears it; succeeds when there is none.
 [[nodiscard]] std::expected<void, core::Error> CheckBuild(
     RTCDevice device, std::string_view what);
 

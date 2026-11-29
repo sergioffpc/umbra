@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the CUDA bridge words the runtime's errors and holds its log.
+//
+// 1. Check formats a message only when the runtime failed, from `what`,
+//    the runtime's description of the error and its name.
+// 2. The log hook is a function-local static, set by SetLog.
 
 #include "umbra/ext/cuda/errors.h"
 

@@ -26,16 +26,21 @@ namespace umbra::core {
 // it, or not, before it returns.
 class LazyFormat {
  public:
+  // Refers to `format` and `args` without copying them; both must outlive
+  // the LazyFormat.
   LazyFormat(std::string_view format, std::format_args args)
       : format_(format), args_(args) {}
 
-  // The message: the format string with its arguments.
+  // The message: the format string with its arguments. Allocates, so a
+  // caller calls it only on failure, off the hot path.
   [[nodiscard]] std::string Format() const {
     return std::vformat(format_, args_);
   }
 
  private:
+  // The std::format string, not owned.
   std::string_view format_;
+  // The arguments, by reference to the caller's values.
   std::format_args args_;
 };
 

@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU uploads a prototype, builds its GAS and keeps it in step with
+// its updates. See prototype.h for what it holds, and
+// include/umbra/device/accel_update.h for the keep, refit or rebuild plan.
+//
+// 1. Add: upload the points of every motion key into one buffer, the
+//    triangles, primvars and materials; build the GAS (none without
+//    triangles), rigid; upload the records of its instances and their
+//    primvars, packed one value per instance in the records' order.
+// 2. Update: plan the GAS's update from what it holds and what changed.
+//    New topology uploads points and triangles and rebuilds. New points
+//    alone refit in place, or rebuild: the first time (to make it
+//    refittable), when the number of keys or points changed, and after
+//    kMaxRefits refits in a row, since each refit loosens its boxes.
+// 3. Upload new primvars and materials, if any.
+// 4. New placements re-upload the instance records; a GAS that moved to
+//    new memory only has the records' pointers patched.
 
 #include "prototype.h"
 
@@ -37,7 +54,9 @@ namespace {
 
 using ::umbra::device::ChangeFlags;
 
-// Uploads the points of every motion key, one after another.
+// Uploads the points of every motion key, one after another, into
+// `held.points`, which is reallocated only when its size changes, so a
+// refit writes the same memory the GAS was built from.
 Result<void> UploadPoints(
     std::span<const std::span<const device::Float3>> points, GpuPrototype& held,
     cudaStream_t stream) {
@@ -63,7 +82,8 @@ Result<void> UploadPoints(
   return {};
 }
 
-// Uploads the triangles of `prototype` and what follows them.
+// Uploads the triangles of `prototype` and what follows them: its source
+// faces, its faces' vertex counts and its sidedness.
 Result<void> UploadTopology(const device::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   held.triangle_count = static_cast<std::uint32_t>(prototype.triangles.size());
@@ -78,7 +98,8 @@ Result<void> UploadTopology(const device::Prototype& prototype,
       });
 }
 
-// Uploads the normals and the other primvars of `prototype`.
+// Uploads the normals and the other primvars of `prototype`; replaces those
+// of `held` only once every upload succeeded.
 Result<void> UploadPrimvars(const device::Prototype& prototype,
                             GpuPrototype& held, cudaStream_t stream) {
   auto normals = UploadPrimvar(prototype.normals, stream);
@@ -110,12 +131,18 @@ Result<void> UploadMaterials(const device::Prototype& prototype,
 
 // How a GAS is made from its prototype's arrays.
 enum class GasBuild : std::uint8_t {
+  // Anew, into memory of its own: its BVH fitted to the triangles.
   kBuild,
+  // In place: the same BVH, its boxes grown or shrunk to the moved points.
   kRefit,
 };
 
-// Builds the GAS of `held`, or refits it.
+// Builds the GAS of `held`, or refits it: one triangle build input, one
+// vertex buffer per motion key, with a single SBT record and no any-hit
+// program. A refittable GAS also carries OPTIX_BUILD_FLAG_ALLOW_UPDATE.
 Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
+  // The address of each motion key's points within `held.points`; OptiX
+  // takes one vertex buffer per key, all with the same triangles.
   std::vector<CUdeviceptr> keys;
   keys.reserve(held.motion_keys);
   const std::size_t key_bytes = held.point_count * sizeof(device::Float3);
@@ -153,7 +180,8 @@ Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
       inputs, held.gas);
 }
 
-// The GAS of a prototype with no triangle: none.
+// Builds the GAS of `held`, or none for a prototype with no triangle: OptiX
+// cannot build over no primitive, and its instances then add no record.
 Result<void> BuildGasOrNone(GpuPrototype& held, const Gpu& gpu) {
   if (held.triangle_count == 0) {
     held.gas = {};
@@ -176,7 +204,8 @@ void CopyValue(std::span<const T> from, std::vector<T>& into,
 }
 
 // The primvar named as `first` of every instance of `ordered`, one value
-// each: zeros for an instance that does not give it.
+// each, constant: zeros for an instance that does not give it, or gives it
+// with another number of components. Floats or integers, as `first` is.
 Result<HeldPrimvar> PackPrimvar(
     const device::Primvar& first,
     std::span<const device::Instance* const> ordered, cudaStream_t stream) {
@@ -205,7 +234,8 @@ Result<HeldPrimvar> PackPrimvar(
   return UploadPrimvar(packed, stream);
 }
 
-// The first primvar of each name among those of `ordered`.
+// The first primvar of each name among those of `ordered`, which sets the
+// name's components and kind.
 std::vector<const device::Primvar*> FirstOfEachName(
     std::span<const device::Instance* const> ordered) {
   std::vector<const device::Primvar*> firsts;
@@ -221,7 +251,8 @@ std::vector<const device::Primvar*> FirstOfEachName(
   return firsts;
 }
 
-// Uploads the primvars of the instances, in the order of their records.
+// Uploads the primvars of the instances, in the order of their records:
+// the i-th value of each is the i-th record's.
 Result<void> UploadInstancePrimvars(
     std::span<const device::Instance* const> ordered, GpuPrototype& held,
     cudaStream_t stream) {
@@ -237,7 +268,8 @@ Result<void> UploadInstancePrimvars(
   return {};
 }
 
-// Uploads the records of every instance of `instances`, and their primvars.
+// Uploads the records of every instance of `instances`, and their primvars,
+// and waits for them.
 Result<void> UploadInstances(std::span<const device::Instance> instances,
                              GpuPrototype& held, const Gpu& gpu) {
   const OrderedInstances ordered = Order(instances);
@@ -306,7 +338,8 @@ Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
   });
 }
 
-// The GAS of `held`, as it was built or last refitted, before an update.
+// The GAS of `held`, as it was built or last refitted, before an update, as
+// PlanAccelUpdate reads it.
 device::HeldAccel HeldOf(const GpuPrototype& held) {
   return {
       .kind = held.deformation == Deformation::kDeforms

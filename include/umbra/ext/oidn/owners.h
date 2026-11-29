@@ -6,6 +6,14 @@
 // delegate's denoise makes through them. OIDN reports the errors of a
 // device and of what it made through the device: Device::Check returns
 // them.
+//
+// OIDN's model: a device is where filters run (the CPU, or a GPU) and owns
+// their memory; a buffer is memory on a device; a filter is a trained
+// network (RT, for ray traced images) bound to named images in buffers
+// ("color", "albedo", "normal", "output") and to parameters ("hdr",
+// "cleanAux", "quality"), which take effect when the filter is committed
+// and run when it is executed. What those images and parameters mean for a
+// render is in src/delegate/denoiser.h.
 
 #ifndef UMBRA_EXT_OIDN_OWNERS_H_
 #define UMBRA_EXT_OIDN_OWNERS_H_
@@ -45,16 +53,20 @@ class UMBRA_OWNER Device {
   [[nodiscard]] std::expected<void, core::Error> Check(
       std::string_view what) const;
 
-  // The threads of a CPU device.
+  // The threads of a CPU device, as OIDN chose them once committed; for the
+  // debug log only.
   [[nodiscard]] int threads() const;
 
  private:
+  // They are created on its handle.
   friend class Buffer;
   friend class Filter;
 
   // Releases `device`, OIDN's.
   static void Release(void* device);
 
+  // Owns `device`, a handle OIDN created; CreateCpu and CreateCuda commit
+  // it.
   explicit Device(void* device) : handle_(device) {}
 
   // OIDN's device, whose type only the bridge's sources see.
@@ -75,19 +87,23 @@ class UMBRA_OWNER Buffer {
   // Whether it holds no buffer.
   [[nodiscard]] bool IsEmpty() const { return handle_.get() == nullptr; }
 
-  // Copies `values` to the start of the buffer, and waits until they are.
+  // Copies `values` to the start of the buffer, and waits until they are;
+  // `values` must fit the buffer.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   void Write(std::span<const float> values);
 
-  // Copies the start of the buffer into `values`, and waits until it is.
+  // Copies the start of the buffer into `values`, and waits until it is;
+  // `values` must not be larger than the buffer.
   void Read(std::span<float> values) const;
 
  private:
+  // It binds the buffer's handle as an image.
   friend class Filter;
 
   // Releases `buffer`, OIDN's.
   static void Release(void* buffer);
 
+  // Owns `buffer`, a handle OIDN created.
   explicit Buffer(void* buffer) : handle_(buffer) {}
 
   // OIDN's buffer, whose type only the bridge's sources see.
@@ -100,11 +116,16 @@ enum class ImageFormat : std::uint8_t {
   kFloat3,
 };
 
-// The quality of a filter, against its speed.
+// The quality of a filter, against its speed: a higher quality is slower
+// and keeps more of the image's detail.
 enum class Quality : std::uint8_t {
+  // OIDN's default for the filter.
   kDefault,
+  // The fastest, for interactive previews.
   kFast,
+  // Between fast and high.
   kBalanced,
+  // The most faithful, for final frames.
   kHigh,
 };
 
@@ -112,10 +133,14 @@ enum class Quality : std::uint8_t {
 // from the start of `buffer`, `pixel_stride` bytes apart, or packed for 0;
 // none when `buffer` is null.
 struct Image {
+  // Not owned; null unbinds the image.
   const Buffer* UMBRA_NULLABLE buffer = nullptr;
   ImageFormat format = ImageFormat::kFloat3;
+  // In pixels.
   std::size_t width = 0;
   std::size_t height = 0;
+  // In bytes from one pixel's start to the next; 16 reads the RGB of RGBA
+  // float32 pixels, skipping the alpha.
   std::size_t pixel_stride = 0;
 };
 
@@ -164,6 +189,7 @@ class UMBRA_OWNER Filter {
   // Releases `filter`, OIDN's.
   static void Release(void* filter);
 
+  // Owns `filter`, a handle OIDN created.
   explicit Filter(void* filter) : handle_(filter) {}
 
   // OIDN's filter, whose type only the bridge's sources see.

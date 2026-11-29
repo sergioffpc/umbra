@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The oneTBB arena of a CPU device and the observer that configures its
+// threads. See src/device/cpu/arena.h for why a device's threads keep to
+// its NUMA node.
+//
+// How:
+//
+// 1. The arena's constraints bind it to the node when oneTBB lists the node
+//    among those it knows; otherwise the arena spans every core.
+// 2. The observer, made on the arena, sees every thread enter it: it sets
+//    the thread's floating-point state and binds its memory policy to the
+//    node, keeping the policy it had in a thread-local slot.
+// 3. As the thread leaves the arena, the observer restores that policy, so
+//    a thread that serves another device next binds afresh.
 
 #include "arena.h"
 

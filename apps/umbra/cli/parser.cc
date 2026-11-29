@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app parses its command line and formats its help.
+//
+// 1. A Parser for the program's global options consumes options until the
+//    first argument that is not one, which names the command.
+// 2. A second Parser, for that command's spec, consumes the rest: options
+//    and arguments in any order, until "--" makes every later argument a
+//    plain argument.
+// 3. Each option is looked up by long name (--name, --name=value) or, for a
+//    run of short flags (-qh), one letter at a time; a value option among
+//    short ones takes the rest of the run, or the next argument, as its
+//    value, which must be among its choices when it has any.
+// 4. The help lays out the usage line from the specs, wrapping at 80
+//    columns under its first token, and lists each option with its help
+//    starting at column 28, or on the next line when its names are wider.
 
 #include "cli/parser.h"
 
@@ -53,6 +68,8 @@ class Parser {
   // its own parser. Returns how many arguments it consumed.
   std::expected<std::size_t, Error> Run(std::span<const CommandSpec> commands);
 
+  // What it parsed, valid while the arguments passed to Parse are; moved
+  // out once Run has succeeded.
   [[nodiscard]] ParsedCommand& parsed() { return parsed_; }
 
  private:
@@ -61,10 +78,19 @@ class Parser {
   // Consumes `arg`, the argument at the current position, as an option or as
   // an argument of the command.
   std::expected<void, Error> Step(std::string_view arg);
+  // Consumes the option `arg`, already stepped past: "--" ends the options,
+  // "--..." is a long option, "-..." a run of short ones.
   std::expected<void, Error> ParseOption(std::string_view arg);
+  // Adds `arg` as an argument of the command, and steps past it; fails when
+  // the command takes none.
   std::expected<void, Error> AddArgument(std::string_view arg);
+  // Consumes a long option, `arg` without its "--": "name" or "name=value".
+  // Fails on an unknown name, or a value given to a flag.
   std::expected<void, Error> ParseLong(std::string_view arg);
+  // Consumes a run of short options, `arg` without its "-": each letter a
+  // flag, until a value option takes the rest of the run as its value.
   std::expected<void, Error> ParseShorts(std::string_view arg);
+  // The option whose short name is `name`; fails when there is none.
   [[nodiscard]] std::expected<const OptionSpec*, Error> FindShort(
       char name) const;
   // Adds a kValue option, with its value from TakeValue.
@@ -74,21 +100,35 @@ class Parser {
   // or in the same short argument, otherwise the next argument.
   std::expected<std::string_view, Error> TakeValue(
       const OptionSpec& option, std::optional<std::string_view> inline_value);
+  // Records one occurrence of `option`, with `value` (empty for a flag);
+  // fails when the value is not among the option's choices.
   std::expected<void, Error> Add(const OptionSpec& option,
                                  std::string_view value);
+  // A kInvalidArgument error of `message`, prefixed by the command's name
+  // when it parses a command.
   [[nodiscard]] Error Fail(std::string message) const;
 
   // Whether "--" has ended the options.
   enum class Options : std::uint8_t {
+    // Arguments starting with '-' are options.
     kOpen,
+    // "--" was given: every later argument is a plain argument.
     kEnded,
   };
 
+  // The command it parses, or the program for the global options; outlives
+  // the parser.
   const CommandSpec* spec_;
+  // The arguments left to it: after the program's name for the global
+  // options, after the command's name for a command.
   std::vector<std::string_view> args_;
+  // See the constructor.
   std::string_view command_;
+  // The index in args_ of the argument to consume next.
   std::size_t next_ = 0;
+  // Whether options are still recognized.
   Options options_ = Options::kOpen;
+  // What it has parsed so far.
   ParsedCommand parsed_;
 };
 
@@ -270,6 +310,7 @@ std::expected<ParsedCommandLine, Error> Parse(
       .global = std::move(global.parsed()),
       .command = std::nullopt,
   };
+  // Every argument was a global option: there is no command.
   if (*consumed == views.size()) {
     return line;
   }
@@ -294,11 +335,16 @@ namespace {
 
 // The width of a usage line before it wraps.
 constexpr std::size_t kUsageWidth = 80;
-// The column an option's help starts at.
+// The widest an option's names may be for its help to follow on the same
+// line; wider names put the help on the next line.
 constexpr std::size_t kOptionsWidth = 26;
+// The spaces between an option's names and its help, at least.
 constexpr std::size_t kOptionsGap = 2;
+// The indent of an option's line in a command's help.
 constexpr std::string_view kOptionsIndent = "    ";
 
+// Whether `option` is -h, --help, which every command takes and whose help
+// leaves it out.
 bool IsHelp(const OptionSpec& option) { return option.long_name == "help"; }
 
 // An option in a usage line: "[-q | --quiet]", "[--devices=<list>]".
@@ -377,6 +423,7 @@ std::string FormatHelp(const CommandSpec& program,
   std::string help = UsageLines(program.name, OptionTokens(program, {}));
   const std::size_t indent =
       std::string_view("usage: ").size() + program.name.size() + 1;
+  // "<command> [<args>]" on its own line, under the first global option.
   std::format_to(std::back_inserter(help), "{:<{}}<command> [<args>]\n\n", "",
                  indent);
   std::format_to(std::back_inserter(help), "These are the {} commands:\n",

@@ -6,7 +6,73 @@
 // where a ray first meets it. These functions are single-source, so that
 // the CPU devices and the GPU devices see the same shapes; they are on the
 // hot path, and never allocate
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// (docs/adr/0003-no-allocations-on-the-hot-path.md). A device registers
+// each shape with its ray-tracing library as a user geometry of its own,
+// with BoundsOf for its box and Intersect for its hits (see
+// src/device/cpu/trace.h and src/device/gpu/backend/pipeline.h).
+//
+// Every light is seen by camera rays
+// (docs/adr/0009-lights-light-everything.md), so a ray can hit one. Each
+// shape is defined in the light's own space, in meters, centered on its
+// origin, as UsdLux defines it: a sphere of radius R; a rect of width W
+// along X and height H along Y in the XY plane; a disk of radius R in the
+// XY plane; a cylinder of radius R and length ℓ along X, without caps. A
+// rect and a disk emit from their -Z side only; a sphere and a cylinder
+// from all their surface. A distant light and a dome are infinitely far,
+// and a portal emits nothing: none has a shape a ray meets.
+//
+// Rays in the light's space. A device intersects a shape with the ray
+// carried into the light's space by the inverse of the light's transform,
+// o + t·d with o its origin and d its direction. An affine map keeps
+// ratios along a line, so the hit at t in the light's space is the hit at
+// the same t in the world, as long as d is not renormalized (see
+// include/umbra/device/transforms.h). That is why d may have any length
+// and t is in units of d: a unit world direction gives world distances in
+// meters, even through a scaled light.
+//
+// The sphere. The points of the ray at distance R from the center satisfy
+// |o + t·d|² = R², a quadratic in t,
+//
+//   a t² + 2 b t + c = 0,   a = d·d,  b = o·d,  c = o·o − R²,
+//
+// with the quarter discriminant Δ = b² − a c, and no real root, a miss,
+// when Δ < 0. Two precautions keep it accurate in float:
+//
+// - Δ computed as b² − a c cancels catastrophically when the ray starts far
+//   from a small sphere, since b² and a c are then large and nearly equal.
+//   With p = o − (b / a) d the point of the ray closest to the center,
+//   Δ = a (R² − |p|²), which involves only small terms.
+// - Of the two roots (−b ± √Δ) / a, the one where −b and ∓√Δ have opposite
+//   signs loses its digits to cancellation too. With q = −b − sign(b) √Δ,
+//   which adds two terms of the same sign, the roots are t₁ = c / q and
+//   t₂ = q / a, both accurate.
+//
+// The nearer root within the ray's range [t_min, t_max] is the hit; the
+// farther one is when the ray starts inside the sphere or t_min passes the
+// near side. The normal at the hit point x is x / R, outwards.
+//
+// The cylinder. Seen along its axis, X, a cylinder is a circle in YZ: the
+// same quadratic, with o and d projected onto YZ (their x set to 0). A
+// root is a hit only if the hit point's |x| ≤ ℓ/2; since the cylinder is
+// open, a ray can miss the side at the nearer root, beyond an end, and
+// meet its inside at the farther one. The normal is (0, y, z) / R,
+// outwards. A ray parallel to the axis never meets the side.
+//
+// The rect and the disk. A ray meets the plane z = 0 at t = −o_z / d_z,
+// never when d_z = 0, in the plane or parallel to it. The point x = o + t·d
+// is on the rect when |x_x| ≤ W/2 and |x_y| ≤ H/2, on the disk when
+// x_x² + x_y² ≤ R². The normal is always −Z, the side they emit from,
+// whichever side the ray comes from: that is the side whose orientation
+// emission is measured against.
+//
+// Every boundary is included: a ray that grazes a sphere or a cylinder at
+// its tangent, or meets a rect's edge or a disk's rim, hits.
+//
+// Sources:
+// - Eric Haines, Johannes Günther and Tomas Akenine-Möller, "Precision
+//   Improvements for Ray/Sphere Intersection", Ray Tracing Gems, Apress,
+//   2019; chapter 7, the discriminant from the closest point, and the
+//   roots from q.
 
 #ifndef UMBRA_DEVICE_LIGHT_SHAPES_H_
 #define UMBRA_DEVICE_LIGHT_SHAPES_H_
@@ -27,7 +93,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// The shapes a light can have that rays meet.
+// The shapes a light can have that rays meet, each centered on the light's
+// origin in its own space.
 enum class LightShapeKind : std::uint8_t {
   // A sphere, around the origin.
   kSphere,
@@ -41,12 +108,18 @@ enum class LightShapeKind : std::uint8_t {
 
 // A light's shape, in meters: a sphere, a disk or a cylinder has a radius,
 // a rect a width along X and a height along Y, and a cylinder a length
-// along X. The sizes a shape does not have are 0.
+// along X. The sizes a shape does not have are 0. Plain data in float, as a
+// device holds it for its kernels.
 struct LightShape {
+  // Which shape it is, and so which of the sizes it reads.
   LightShapeKind kind = LightShapeKind::kSphere;
+  // R, of a sphere, a disk or a cylinder; positive.
   float radius = 0.0F;
+  // W, of a rect, along X.
   float width = 0.0F;
+  // H, of a rect, along Y.
   float height = 0.0F;
+  // ℓ, of a cylinder, along X, from end to end.
   float length = 0.0F;
 };
 
@@ -88,13 +161,18 @@ struct LightShape {
 // length, and the distances along it are in units of its direction. It meets
 // what lies from t_min to t_max, both included.
 struct ShapeRay {
+  // o, in meters in the light's space.
   Imath::V3f origin{0.0F};
+  // d, in the light's space, of any length but 0.
   Imath::V3f direction{0.0F};
+  // The nearest distance along it at which it may meet the shape.
   float t_min = 0.0F;
+  // The farthest; kNoHit for no limit.
   float t_max = 0.0F;
 };
 
-// The distance of a ray that meets nothing.
+// The distance of a ray that meets nothing: +∞, farther than any hit, so
+// that the nearer of two hits is their minimum.
 inline constexpr float kNoHit = __builtin_huge_valf();
 
 // Where a ray first meets a shape: the distance along it, kNoHit when it
@@ -102,11 +180,13 @@ inline constexpr float kNoHit = __builtin_huge_valf();
 // sphere or a cylinder, and towards -Z, the side it emits from, on a rect
 // or a disk, whichever side the ray comes from.
 struct ShapeHit {
+  // t, in units of the ray's direction; kNoHit for a miss.
   float distance = kNoHit;
+  // In the light's space, of unit length; 0 for a miss.
   Imath::V3f normal{0.0F};
 };
 
-// Whether `hit` meets the shape.
+// Whether `hit` meets the shape: its distance is finite.
 UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsHit(const ShapeHit& hit)
     UMBRA_NONBLOCKING {
   return hit.distance != kNoHit;
@@ -114,7 +194,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline bool IsHit(const ShapeHit& hit)
 
 namespace light_shapes_internal {
 
-// The point of `ray` at `distance` along it.
+// The point o + t·d of `ray` at t = `distance` along it.
 UMBRA_HOST_DEVICE inline Imath::V3f At(const ShapeRay& ray,
                                        float distance) UMBRA_NONBLOCKING {
   return ray.origin + (distance * ray.direction);
@@ -126,7 +206,7 @@ UMBRA_HOST_DEVICE inline float InRange(float distance,
   return distance >= ray.t_min && distance <= ray.t_max ? distance : kNoHit;
 }
 
-// The first of `near_t` and `far_t`, near_t <= far_t, within the ray's
+// The first of `near_t` and `far_t`, near_t ≤ far_t, within the ray's
 // range, or kNoHit.
 UMBRA_HOST_DEVICE inline float FirstInRange(
     float near_t, float far_t, const ShapeRay& ray) UMBRA_NONBLOCKING {
@@ -134,17 +214,21 @@ UMBRA_HOST_DEVICE inline float FirstInRange(
   return near_in != kNoHit ? near_in : InRange(far_t, ray);
 }
 
-// The distances, near first, at which a ray o + t·d meets the points at
-// `radius` from an axis or a center, given d·d, o·d, o·o and the square of
-// the closest the ray comes to it. That closest distance keeps the
-// discriminant accurate for rays far from the shape (Haines et al.,
-// "Precision Improvements for Ray/Sphere Intersection", Ray Tracing Gems,
-// 2019). Both are kNoHit when the ray misses it.
+// The two roots of a ray's quadratic against a sphere or a circle: kNoHit
+// both when the ray misses it.
 struct Roots {
+  // The nearer root, which may be negative, behind the ray's origin.
   float near_t = kNoHit;
+  // The farther root, ≥ near_t.
   float far_t = kNoHit;
 };
 
+// The distances, near first, at which a ray o + t·d meets the points at
+// `radius` from an axis or a center, given a = d·d (`dir_dir`), b = o·d
+// (`org_dir`), o·o (`org_org`) and |p|² (`closest_sq`), the square of the
+// closest the ray comes to it: Δ = a (R² − |p|²), q = −b − sign(b) √Δ,
+// t₁ = c / q and t₂ = q / a (see the file's description). Both are kNoHit
+// when the ray misses it or d is 0.
 UMBRA_HOST_DEVICE inline Roots QuadricRoots(float dir_dir, float org_dir,
                                             float org_org, float closest_sq,
                                             float radius) UMBRA_NONBLOCKING {
@@ -153,8 +237,13 @@ UMBRA_HOST_DEVICE inline Roots QuadricRoots(float dir_dir, float org_dir,
   if (dir_dir == 0.0F || discriminant < 0.0F) {
     return {};
   }
+  // q = −b − sign(b) √Δ: the two terms share their sign, so nothing
+  // cancels.
   const float half_b = -org_dir;
   const float root = half_b + std::copysign(std::sqrt(discriminant), half_b);
+  // q = 0 only when b = 0 and Δ = 0: a ray that starts on the shape,
+  // tangent to it, whose roots are both 0. It counts as a miss rather than
+  // dividing by 0.
   if (root == 0.0F) {
     return {};
   }
@@ -164,10 +253,13 @@ UMBRA_HOST_DEVICE inline Roots QuadricRoots(float dir_dir, float org_dir,
                          : Roots{.near_t = second, .far_t = first};
 }
 
+// Where `ray` first meets the sphere of `radius` around the origin, within
+// its range, and the outward normal there.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectSphere(
     const ShapeRay& ray, float radius) UMBRA_NONBLOCKING {
   const float dir_dir = ray.direction.dot(ray.direction);
   const float org_dir = ray.origin.dot(ray.direction);
+  // p, the point of the ray closest to the center, at t = −b / a.
   const Imath::V3f closest =
       dir_dir == 0.0F ? ray.origin : At(ray, -org_dir / dir_dir);
   const Roots roots = QuadricRoots(dir_dir, org_dir, ray.origin.dot(ray.origin),
@@ -190,6 +282,8 @@ UMBRA_HOST_DEVICE inline float PlaneDistance(const ShapeRay& ray)
   return FirstInRange(distance, distance, ray);
 }
 
+// Where `ray` meets the rect `width` by `height` in the XY plane, edges
+// included, within its range, with the normal −Z.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectRect(
     const ShapeRay& ray, float width, float height) UMBRA_NONBLOCKING {
   const float distance = PlaneDistance(ray);
@@ -203,6 +297,8 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectRect(
   return {.distance = distance, .normal = {0.0F, 0.0F, -1.0F}};
 }
 
+// Where `ray` meets the disk of `radius` in the XY plane, rim included,
+// within its range, with the normal −Z.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectDisk(
     const ShapeRay& ray, float radius) UMBRA_NONBLOCKING {
   const float distance = PlaneDistance(ray);
@@ -216,7 +312,9 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectDisk(
   return {.distance = distance, .normal = {0.0F, 0.0F, -1.0F}};
 }
 
-// The cylinder's hit at `distance`, when it lies within its length.
+// The cylinder's hit at `distance`, already within the ray's range or
+// kNoHit, when it lies within the cylinder's length, ends included: the
+// outward normal (0, y, z) / R there.
 UMBRA_HOST_DEVICE inline ShapeHit CylinderHitAt(
     const ShapeRay& ray, float distance,
     const LightShape& shape) UMBRA_NONBLOCKING {
@@ -233,6 +331,8 @@ UMBRA_HOST_DEVICE inline ShapeHit CylinderHitAt(
   };
 }
 
+// Where `ray` first meets the side of the cylinder `shape`, within its
+// range: the nearer root if it lies within the length, else the farther.
 UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
     const ShapeRay& ray, const LightShape& shape) UMBRA_NONBLOCKING {
   // Across the axis, the cylinder is a circle in YZ: the ray seen along X.
@@ -259,7 +359,9 @@ UMBRA_HOST_DEVICE inline ShapeHit IntersectCylinder(
 
 }  // namespace light_shapes_internal
 
-// The box that bounds `shape`.
+// The box that bounds `shape`, in meters in the light's space, tight: a
+// rect's and a disk's are flat, 0 thick in Z. A device's acceleration
+// structure places it in the world by the light's transform.
 UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Box3f BoundsOf(
     const LightShape& shape) UMBRA_NONBLOCKING {
   switch (shape.kind) {
@@ -284,7 +386,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Box3f BoundsOf(
   return {Imath::V3f(0.0F), Imath::V3f(0.0F)};
 }
 
-// Where `ray` first meets `shape`, within its range.
+// Where `ray` first meets `shape`, within its range, both ends included:
+// its distance, in units of the ray's direction, and the shape's normal
+// there, in the light's space.
 UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeHit Intersect(
     const LightShape& shape, const ShapeRay& ray) UMBRA_NONBLOCKING {
   switch (shape.kind) {

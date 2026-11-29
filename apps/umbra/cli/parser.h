@@ -45,6 +45,7 @@ struct OptionSpec {
   char short_name = '\0';
   // The long name, without dashes ("quiet" for --quiet).
   std::string_view long_name;
+  // Whether it takes a value.
   OptionKind kind = OptionKind::kFlag;
   // For kValue: the placeholder of its value in the help ("when").
   std::string_view value_name;
@@ -85,9 +86,11 @@ constexpr OptionSpec ValueOption(char short_name, std::string_view long_name,
 
 // A command, or the program itself for its global options.
 struct CommandSpec {
+  // What the command line calls it ("render"), or the program's name.
   std::string_view name;
   // One line of help.
   std::string_view summary;
+  // The options it accepts, in the order its help lists them.
   std::span<const OptionSpec> options;
   // The placeholder of its arguments in the help ("<scene>"), or empty when
   // it takes none.
@@ -114,19 +117,26 @@ class UMBRA_POINTER ParsedCommand {
  private:
   friend class Parser;
 
+  // One option given, as it was given.
   struct Occurrence {
+    // The option's long name, by which Count and Value find it.
     std::string_view long_name;
+    // Its value, or empty for a flag.
     std::string_view value;
   };
 
+  // See name().
   std::string_view name_;
+  // The options given, in the order given, repeats included.
   std::vector<Occurrence> occurrences_;
+  // See arguments().
   std::vector<std::string_view> arguments_;
 };
 
 // A parsed command line: the global options and, when one was given, the
 // command.
 struct ParsedCommandLine {
+  // The global options, those before the command; named after the program.
   ParsedCommand global;
   // The command, when one was given.
   std::optional<ParsedCommand> command;

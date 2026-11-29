@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU makes the records of a prim's instances in its IAS. See
+// instances.h for why a moving instance sits behind a motion transform.
+//
+// 1. Order the instances: still ones (one key) first, then moving ones.
+// 2. Still: one OptixInstance each, its transform the instance's only key
+//    in OptiX's 3×4 rows, pointing to the GAS.
+// 3. Moving: lay out an OptixMatrixMotionTransform per instance, on the
+//    host, byte by byte: its child (the GAS), its motion options and its
+//    keys, at a stride that fits the most keys; upload them, ask OptiX for
+//    the handle of each, and give each a record with the identity that
+//    points to that handle.
+// 4. After a rebuild of the GAS, patch the child handle in place, with one
+//    strided copy per kind of record.
 
 #include "instances.h"
 
@@ -33,10 +47,12 @@ using ext::cuda::Replace;
 
 namespace {
 
-// The identity, for an instance that gives no transform.
+// The identity: the transform of an instance that gives none, and of the
+// record of a moving instance, whose motion transform places it.
 constexpr Imath::M44d kIdentity{};
 
-// The record of `kind` placed by `matrix` that points to `handle`.
+// The record of `kind` placed by `matrix`, an object-to-world transform for
+// row vectors, that points to `handle`.
 OptixInstance RecordOf(const Imath::M44d& matrix, RecordKind kind,
                        OptixTraversableHandle handle) {
   OptixInstance record{};
@@ -49,25 +65,32 @@ OptixInstance RecordOf(const Imath::M44d& matrix, RecordKind kind,
   return record;
 }
 
-// Whether `instance` moves within the shutter.
+// Whether `instance` moves within the shutter: it has more than one key.
 bool IsMoving(const device::Instance& instance) {
   return instance.object_to_world.size() > 1;
 }
 
-// Writes `value` into `out` at `offset`.
+// Writes the bytes of `value` into `out` at `offset`, which must fit: how a
+// motion transform, whose keys trail past the end of its struct, is laid
+// out.
 template <typename T>
 void Put(std::span<std::byte> out, std::size_t offset, const T& value) {
   const auto bytes = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
   std::ranges::copy(bytes, out.subspan(offset, sizeof(T)).begin());
 }
 
-// The offset of the keys in an OptixMatrixMotionTransform.
+// The offset of the keys in an OptixMatrixMotionTransform. The struct
+// declares room for two keys; a transform with N keys extends past it, the
+// keys one after another.
 constexpr std::size_t kKeysOffset =
     offsetof(OptixMatrixMotionTransform, transform);
-// The bytes of a key.
+// The bytes of a key: a 3×4 matrix of floats.
 constexpr std::size_t kKeyBytes = 12 * sizeof(float);
 
-// The bytes from one motion transform to the next, for `moving`.
+// The bytes from one motion transform to the next, for `moving`: the
+// header and the most keys any of them has, rounded up to
+// OPTIX_TRANSFORM_BYTE_ALIGNMENT, which every transform's address must
+// keep.
 std::size_t TransformStride(std::span<const device::Instance* const> moving) {
   std::size_t keys = 0;
   for (const device::Instance* const instance : moving) {
@@ -79,7 +102,8 @@ std::size_t TransformStride(std::span<const device::Instance* const> moving) {
 }
 
 // The motion transforms of `moving`, `stride` bytes apart, each pointing to
-// `child`.
+// `child`: its keys equally spaced over the shutter, which OptiX
+// interpolates linearly at a ray's time.
 std::vector<std::byte> TransformsOf(
     std::span<const device::Instance* const> moving, std::size_t stride,
     OptixTraversableHandle child) {
@@ -101,7 +125,8 @@ std::vector<std::byte> TransformsOf(
   return bytes;
 }
 
-// Uploads the records of the still instances.
+// Uploads the records of the still instances, each placed by its only key,
+// pointing to `gas`.
 Result<void> UploadStill(std::span<const device::Instance* const> still,
                          RecordKind kind, OptixTraversableHandle gas,
                          InstanceRecords& records, cudaStream_t stream) {
@@ -118,7 +143,8 @@ Result<void> UploadStill(std::span<const device::Instance* const> still,
                  stream);
 }
 
-// The records that point to the motion transforms of `records`.
+// The records that point to the motion transforms of `records`, already in
+// the GPU's memory: OptiX turns each transform's address into a handle.
 Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
                                                  RecordKind kind,
                                                  const Gpu& gpu) {
@@ -138,7 +164,8 @@ Result<std::vector<OptixInstance>> MovingRecords(const InstanceRecords& records,
   return moving;
 }
 
-// Uploads the motion transforms of the moving instances and their records.
+// Uploads the motion transforms of the moving instances and their records,
+// in that order, since a record needs the address of its transform.
 Result<void> UploadMoving(std::span<const device::Instance* const> moving,
                           RecordKind kind, OptixTraversableHandle gas,
                           InstanceRecords& records, const Gpu& gpu) {
@@ -181,6 +208,8 @@ Result<void> UploadRecords(const OrderedInstances& ordered, RecordKind kind,
 
 Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
                      cudaStream_t stream) {
+  // Writes `gas` into `count` places `stride` bytes apart from `first`: a
+  // 2D copy whose rows are one handle each.
   const auto patch = [&](CUdeviceptr first, std::size_t stride,
                          std::uint32_t count) -> Result<void> {
     if (count == 0) {
@@ -199,6 +228,8 @@ Result<void> PointAt(const InstanceRecords& records, OptixTraversableHandle gas,
         },
         stream, "cannot point the instances at their GAS");
   };
+  // A still record's child is its traversableHandle; a motion transform's
+  // is its first field, at offset 0.
   return patch(records.still.address() +
                    offsetof(OptixInstance, traversableHandle),
                sizeof(OptixInstance), records.still_count)

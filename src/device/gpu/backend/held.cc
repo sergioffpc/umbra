@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU uploads what it holds of a prim, and words what does not apply.
+// See held.h for the row-vector to column-vector conversion of transforms.
+//
+// 1. A primvar's values and indices are each uploaded into a buffer of
+//    their own; an empty span leaves an empty buffer.
+// 2. A transform is written in RowMajor order, then transposed into the
+//    three rows OptiX takes.
+// 3. Placements are flattened on the host: a KeyRange per instance and
+//    every key one after another, then uploaded in two buffers.
 
 #include "held.h"
 
@@ -28,7 +38,8 @@ using ext::cuda::Replace;
 
 namespace {
 
-// Why an id does not apply, after its kind and its id.
+// Why an id does not apply, the end of a sentence after its kind and its
+// id: one phrase per fault of device::IdFault.
 std::string_view ReasonOf(device::IdFault fault) {
   switch (fault) {
     case device::IdFault::kOutOfRange:
@@ -71,7 +82,8 @@ Result<HeldPrimvar> UploadPrimvar(const device::Primvar& primvar,
 }
 
 std::array<float, 12> RowsOf(const Imath::M44d& matrix) {
-  // Its first three columns, transposed.
+  // Its first three columns, transposed: row `row` of the result is column
+  // `row` of the matrix, whose fourth entry is the translation's component.
   const std::array<float, 16> numbers = device::RowMajor<float>(matrix);
   std::array<float, 12> rows{};
   for (std::size_t row = 0; row < 3; ++row) {

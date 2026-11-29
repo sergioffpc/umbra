@@ -2,7 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The files of the render products: their names, with the frame expanded,
-// and the check that umbra can write them before the render starts.
+// and the check that umbra can write them before the render starts, so
+// that a render never spends its time on an image it cannot save. A render
+// product is one image file holding render vars; see
+// src/delegate/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_OUTPUTS_H_
 #define UMBRA_DELEGATE_OUTPUTS_H_

@@ -404,9 +404,10 @@ def lint(options: Options) -> list[Step]:
 
 
 def check_all(options: Options) -> list[Step]:
-    """Returns the steps of lint, check and the sanitizer checks."""
+    """Returns the steps of lint, descriptions, check and the sanitizers."""
     return [
         *lint(options),
+        *descriptions(options),
         *check(options),
         *check_asan(options),
         *check_tsan(options),
@@ -690,6 +691,12 @@ def bump_submodules(options: Options) -> list[Step]:
     ]
 
 
+def descriptions(options: Options) -> list[Step]:
+    """Returns the step that checks every C++ file opens with a description."""
+    del options  # Unused: descriptions takes no options.
+    return [Call("checks.file_description")]
+
+
 def modules(options: Options) -> list[Step]:
     """Returns the step that checks that the target graph is acyclic."""
     del options  # Unused: modules takes no options.
@@ -763,8 +770,8 @@ COMMANDS = (
     ),
     Command(
         "check-all",
-        "Run lint, check, check-asan, check-tsan and check-rtsan: everything"
-        " before a pull request.",
+        "Run lint, descriptions, check, check-asan, check-tsan and"
+        " check-rtsan: everything before a pull request.",
         check_all,
         (Option.VERBOSE,),
         details=("Stops at the first that fails."),
@@ -860,6 +867,16 @@ COMMANDS = (
         "image",
         "Resolve the pinned deps image and check that it is published (CI).",
         image,
+    ),
+    Command(
+        "descriptions",
+        "Check that every C++ file in scope opens with a description block.",
+        descriptions,
+        details=(
+            "The block continues the SPDX header's comment after a bare '//' "
+            "line, in src/, include/, apps/, tests/ and benchmarks/. Only its "
+            "presence is checked; review judges what it says."
+        ),
     ),
     Command("modules", "Check that the target graph is acyclic.", modules),
     Command(

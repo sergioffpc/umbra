@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Checks that a LazyFormat makes the message std::format would, and that it
+// formats nothing until Format is called: the second property is why it
+// exists, since a call that succeeds must not pay for (or allocate) the
+// message of an error it never returns.
 
 #include "umbra/core/lazy_format.h"
 
@@ -14,6 +19,7 @@ namespace {
 
 // A value that counts the times it is formatted into `formats`.
 struct Counted {
+  // Incremented by every format; the test owns it.
   int* formats;
 };
 
@@ -53,6 +59,8 @@ TEST(LazyFormatTest, FormatsAStringWithoutArguments) {
       "cannot create a stream");
 }
 
+// The formatter of an argument never runs while the message is left
+// unformatted, and runs exactly once when it is formatted.
 TEST(LazyFormatTest, FormatsNothingUntilAsked) {
   int formats = 0;
   const Counted counted{.formats = &formats};

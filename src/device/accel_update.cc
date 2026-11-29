@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The decision every device makes, at an update of a prototype, to keep,
+// refit or rebuild its acceleration structure. A refit recomputes the
+// boxes of a BVH over the tree it has, a rebuild makes a new tree; see
+// include/umbra/device/accel_update.h.
+//
+// PlanAccelUpdate checks, in order, and returns at the first that holds:
+//
+// 1. The topology changed: the triangles are new, so no leaf of the old
+//    tree is valid. Rebuild.
+// 2. The points did not change either: no box moves. Keep.
+// 3. The structure was built for tracing alone, and cannot be refitted.
+//    Rebuild it to be refitted, since its points now change.
+// 4. The number of motion samples or of points changed: the tree's leaves
+//    index points the prototype no longer has. Rebuild.
+// 5. It was refitted kMaxRefits times in a row: its boxes have loosened
+//    enough. Rebuild.
+// 6. Otherwise, refit.
 
 #include "umbra/device/accel_update.h"
 
@@ -9,6 +27,7 @@
 namespace umbra::device {
 
 AccelPoints AccelPointsOf(const Prototype& prototype) {
+  // Every motion sample has as many points as the first (render_data.h).
   return {
       .motion_samples = prototype.points.size(),
       .count = prototype.points.empty() ? 0 : prototype.points.front().size(),
@@ -17,6 +36,8 @@ AccelPoints AccelPointsOf(const Prototype& prototype) {
 
 AccelUpdate PlanAccelUpdate(const HeldAccel& held, ChangeFlags changes,
                             const AccelPoints& points) {
+  // Before the points: new triangles come with new points too, and no
+  // refit can follow them.
   if (HasAny(changes, ChangeFlags::kTopology)) {
     return AccelUpdate::kRebuildTopology;
   }
@@ -26,9 +47,12 @@ AccelUpdate PlanAccelUpdate(const HeldAccel& held, ChangeFlags changes,
   if (held.kind == AccelKind::kStatic) {
     return AccelUpdate::kRebuildToRefit;
   }
+  // A refit maps each leaf's point indices to new positions, at each
+  // motion sample: it needs the same samples, and the same points in each.
   if (held.points != points) {
     return AccelUpdate::kRebuildPoints;
   }
+  // Each refit loosened the boxes further; a rebuild makes them tight.
   if (held.refits >= kMaxRefits) {
     return AccelUpdate::kRebuildAfterRefits;
   }

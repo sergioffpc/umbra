@@ -8,7 +8,36 @@
 // the lamp-to-luminaire geometry (1, 2 or 3), the count of tilt angles, the
 // angles, in degrees, ascending within 0 and 180, and as many multiplying
 // factors. Each instance of a light scales its emission by the tilt factor
-// at its own inclination. It holds no OpenUSD type.
+// at its own inclination. It holds no OpenUSD type. This file owns TILT
+// data and the tilt factor.
+//
+// A profile's candelas (see src/delegate/ies_profile.h) are measured with
+// the luminaire aimed straight down. Some lamps, metal halide ones among
+// them, emit a flux that depends on the position they burn in; the TILT
+// data gives, for such a lamp, the factor F(α)
+// (dimensionless, 1 for no change) by which the luminaire's whole
+// distribution scales when it is mounted at the inclination α, in degrees:
+// the angle between its nadir and the direction of gravity, 0 when it
+// hangs aimed down, 90 when it aims level, 180 when it aims up. The
+// intensity of an instance mounted at α is I(θ, φ) · F(α), at every angle
+// (θ, φ) of the profile alike: F changes the luminaire's output, not its
+// shape. The geometry says how the lamp sits in the luminaire (1 for a lamp
+// vertical when the luminaire aims down, 2 and 3 for horizontal lamps that
+// tilt in different planes with it); F is already measured for it, so the
+// tilt factor does not depend on it.
+//
+// umbra takes the light's nadir as its -Z axis, and gravity as the
+// opposite of the stage's up axis. Between two tilt angles F is linear in
+// α; before the first or beyond the last, it holds that angle's factor.
+// Each instance's α is taken at the frame (Glossary: tilt factor), and F
+// applies whether or not the profile is normalized: normalizing keeps a
+// profile's power as measured, and F is how that power changes with the
+// mounting.
+//
+// Sources:
+// - Illuminating Engineering Society, "Approved Method: IES Standard File
+//   Format for the Electronic Transfer of Photometric Data and Related
+//   Information", ANSI/IES LM-63-19, 2019; the TILT line and its data.
 
 #ifndef UMBRA_DELEGATE_IES_TILT_H_
 #define UMBRA_DELEGATE_IES_TILT_H_
@@ -50,6 +79,8 @@ struct IesTiltNone {
 // A profile whose TILT data is in another file, by the name the profile
 // gives it (TILT=<file>).
 struct IesTiltFile {
+  // The file's name as the line gives it, white space around it trimmed,
+  // relative to the profile's own location.
   std::string name;
 
   friend bool operator==(const IesTiltFile&, const IesTiltFile&) = default;
@@ -71,7 +102,8 @@ using IesTiltLine = std::variant<IesTiltNone, IesTilt, IesTiltFile>;
 [[nodiscard]] std::expected<IesTilt, std::string> ParseIesTiltFile(
     std::string_view text);
 
-// The stage's up axis, the opposite of the direction of gravity.
+// The stage's up axis, the opposite of the direction of gravity: +Y or +Z
+// in world space, as UsdGeom's upAxis gives it.
 enum class UpAxis : std::uint8_t { kY, kZ };
 
 // The inclination, in degrees within 0 and 180, of a light placed by

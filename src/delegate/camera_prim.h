@@ -3,6 +3,22 @@
 //
 // A Camera prim, as Hydra gives it, synced, then placed once the shutter
 // the render uses is known: converted into its host copy, in meters.
+//
+// UsdGeomCamera describes a physical camera: a lens of focal length f in
+// front of a film back (the aperture, its width and height, offset from
+// the lens's axis), perspective or orthographic, clipping planes, and a
+// thin lens of f-number N = f / D, with D the diameter of its opening,
+// focused at a distance; N = 0 is a pinhole, with everything in focus. The
+// camera model, its depth of field and its rays are explained in
+// include/umbra/device/camera_rays.h. Its exposure is the linear scale
+// Hydra computes from the exposure attributes, responsivity ·
+// (time · ISO / 100 · 2ᴱ) / N², E the exposure in stops and N its f-stop, 1
+// with their defaults: the factor by which the radiance reaching the film (the
+// flux a ray carries per unit projected area and solid angle, in W/(m²·sr); see
+// src/delegate/light.h) becomes a pixel value. Its exposure f-stop is not the
+// lens's, so a pinhole is still exposed (see
+// include/umbra/device/render_data.h); the scale is carried to the devices,
+// which do not apply it: the integrator is a placeholder.
 
 #ifndef UMBRA_DELEGATE_CAMERA_PRIM_H_
 #define UMBRA_DELEGATE_CAMERA_PRIM_H_
@@ -40,6 +56,8 @@ class CameraPrim final : public pxr::HdCamera {
   CameraPrim(const pxr::SdfPath& prim_id, SyncCounter* UMBRA_NULLABLE counter,
              double meters_per_unit);
 
+  // Syncs as HdCamera does, then samples its transform over its own shutter
+  // (shutter:open to shutter:close), which it may not render with.
   void Sync(pxr::HdSceneDelegate* scene_delegate,
             pxr::HdRenderParam* UMBRA_NULLABLE render_param,
             pxr::HdDirtyBits* dirty_bits) override;
@@ -47,13 +65,16 @@ class CameraPrim final : public pxr::HdCamera {
   // Converts it into its host copy, its transform resampled over `shutter`.
   void Place(const host::Shutter& shutter);
 
-  // It, in meters, its transform resampled over `shutter`.
+  // It, in meters, its transform resampled over `shutter`, without placing
+  // it: for a view that needs the camera before the commit (the dicing of
+  // subdivision surfaces).
   [[nodiscard]] host::Camera Sampled(const host::Shutter& shutter) const;
 
-  // It at the frame, in meters, with the one transform it has at the frame.
+  // It at the frame, in meters, with the one transform it has at the frame:
+  // no motion.
   [[nodiscard]] host::Camera AtFrame() const;
 
-  // Its host copy, once placed.
+  // Its host copy, once placed: see camera_.
   [[nodiscard]] const host::Camera& camera() const UMBRA_LIFETIMEBOUND {
     return camera_;
   }
@@ -65,6 +86,8 @@ class CameraPrim final : public pxr::HdCamera {
   void FreeHostCopy();
 
  private:
+  // Whether it synced since its host copy was last committed: the commit
+  // takes only the cameras that did.
   enum class Changed : std::uint8_t { kNo, kYes };
 
   // It, in meters, with the motion samples of its transform
@@ -72,13 +95,19 @@ class CameraPrim final : public pxr::HdCamera {
   [[nodiscard]] host::Camera Converted(
       std::span<const Imath::M44d> camera_to_world) const;
 
+  // Where it counts its syncs; null for a fallback prim.
   SyncCounter* UMBRA_NULLABLE counter_;
+  // The stage's meters per unit, by which its lengths become meters.
   double meters_per_unit_;
+  // See Changed.
   Changed changed_ = Changed::kNo;
   // The samples of its transform over its own shutter, in scene units: its
   // transform at the frame alone when that shutter spans no interval.
   TimedSamples<Imath::M44d> transform_samples_;
+  // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
+  // Its host copy: lengths in meters, its transform's motion samples
+  // equally spaced over the render's shutter; emptied once committed.
   host::Camera camera_;
 };
 

@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How instancers are synced and flattened. Instancing, the order of the
+// placement parts and nesting: see src/delegate/instancer.h.
+//
+// 1. An instancer's sync samples each placement part (transforms, scales,
+//    rotations, translations) over the shutter, each sample an array of one
+//    matrix per instance. If any part's count of instances changes among
+//    its samples, the whole instancer is sampled at the frame alone.
+// 2. The motion sample count is the largest that its transform and its
+//    parts need. At each equally spaced time, each part is read between
+//    its two bracketing samples (BlendTransformArrays) and the parts are
+//    multiplied in order into one transform per instance; an instance whose
+//    samples are all equal keeps one.
+// 3. Its per-instance primvars are read flattened, as one constant value
+//    array each, its displayColor converted into ACEScg.
+// 4. Placing a prim syncs its instancer and the instancer's parents, takes
+//    the instances of this level, and flattens them through each parent:
+//    every instance of the level below under every instance of the parent
+//    that places that level.
+// 5. Each flat instance is composed with the prim's own transform, motion
+//    sample by motion sample, and collapsed to one sample when still.
 
 #include "instancer.h"
 
@@ -51,7 +72,7 @@ namespace umbra::delegate::internal {
 namespace {
 
 // The elements of `value`, an array of one of Ts, each made a matrix by
-// `make`; none for a value of another type.
+// `make`; none for a value of another type, which then places nothing.
 template <typename... Ts, typename Make>
 std::vector<Imath::M44d> Matrices(const pxr::VtValue& value, const Make& make) {
   std::vector<Imath::M44d> matrices;
@@ -71,11 +92,16 @@ std::vector<Imath::M44d> Matrices(const pxr::VtValue& value, const Make& make) {
 // The hydra:instance* primvars that place the instances, in the order they
 // apply: transform, scale, rotation, then translation.
 enum class Part : std::uint8_t {
+  // hydra:instanceTransforms: a full 4x4 matrix per instance.
   kTransforms,
+  // hydra:instanceScales: a scale per axis, unitless.
   kScales,
+  // hydra:instanceRotations: a quaternion per instance.
   kRotations,
+  // hydra:instanceTranslations: in scene units.
   kTranslations,
 };
+// Every part, in the order they apply, which is also their index.
 constexpr std::array kParts = {
     Part::kTransforms,
     Part::kScales,
@@ -83,12 +109,13 @@ constexpr std::array kParts = {
     Part::kTranslations,
 };
 
-// One part of the placement of each instance, as a transform.
+// One part of the placement of each instance, as a transform, by instance
+// index.
 using PartTransforms = std::vector<Imath::M44d>;
 // The samples of each part, in the order of kParts.
 using PartSamples = std::array<TimedSamples<PartTransforms>, kParts.size()>;
 
-// The name of the primvar of `part`.
+// The name of the primvar of `part`, as Hydra's instancer tokens give it.
 const pxr::TfToken& NameOf(Part part) {
   switch (part) {
     case Part::kTransforms:
@@ -103,8 +130,9 @@ const pxr::TfToken& NameOf(Part part) {
   return pxr::HdInstancerTokens->instanceTranslations;
 }
 
-// `value`, the primvar of `part`, as a transform per instance; none for a
-// value of another type.
+// `value`, the primvar of `part`, as a transform per instance: a matrix as
+// it is, a scale or a translation as the matrix that applies it, and a
+// quaternion as its rotation matrix. None for a value of another type.
 PartTransforms TransformsOf(Part part, const pxr::VtValue& value) {
   switch (part) {
     case Part::kTransforms:
@@ -151,6 +179,8 @@ TimedSamples<PartTransforms> SamplePart(pxr::HdSceneDelegate& delegate,
   return samples;
 }
 
+// The samples of every part of the instancer at `prim_id` over `shutter`,
+// in the order of kParts.
 PartSamples SampleParts(pxr::HdSceneDelegate& delegate,
                         const pxr::SdfPath& prim_id,
                         const host::Shutter& shutter) {
@@ -163,7 +193,7 @@ PartSamples SampleParts(pxr::HdSceneDelegate& delegate,
 }
 
 // Whether the number of instances some part places changes among its
-// samples.
+// samples: instances that appear or vanish cannot be blended.
 bool HasChangingCount(const PartSamples& samples) {
   return std::ranges::any_of(
       samples, [](const auto& part) { return !HasSameSizes(part.values); });
@@ -177,6 +207,8 @@ std::vector<Imath::M44d> InstanceTransforms(
   for (const PartTransforms& part : parts) {
     count = std::max(count, part.size());
   }
+  // Row vectors: multiplying on the right applies each part after the
+  // ones before it, X, then S, R and T.
   std::vector<Imath::M44d> transforms(count, Imath::M44d());
   for (const PartTransforms& part : parts) {
     for (std::size_t i = 0; i < part.size(); ++i) {
@@ -186,7 +218,10 @@ std::vector<Imath::M44d> InstanceTransforms(
   return transforms;
 }
 
-// The transform of each instance at `time`.
+// The transform of each instance at `time`, in frames relative to the
+// frame: each part blended between its bracketing samples, then composed.
+// Parts are blended apart rather than the composed transform, so that a
+// rotation part turns along its arc.
 std::vector<Imath::M44d> InstanceTransformsAt(const PartSamples& samples,
                                               double time) {
   std::array<PartTransforms, kParts.size()> parts;
@@ -197,7 +232,8 @@ std::vector<Imath::M44d> InstanceTransformsAt(const PartSamples& samples,
 }
 
 // The motion samples of each instance's transform: `count` equally spaced
-// over `shutter`, or one when it does not move.
+// over `shutter`, or one when it does not move: every instance that moves
+// gets the same count.
 std::vector<TransformMotion> InstanceMotion(const PartSamples& samples,
                                             const host::Shutter& shutter,
                                             std::size_t count) {
@@ -226,7 +262,9 @@ bool IsPlacement(const pxr::TfToken& name) {
 }
 
 // The numeric primvars the instancer at `prim_id` gives per instance, its
-// displayColor in ACEScg; the others are dropped with a debug message.
+// displayColor in ACEScg; the others are dropped with a debug message. Each
+// holds every instance's value in one constant array, which ValueAt cuts
+// per instance.
 std::vector<host::Primvar> InstancePrimvars(pxr::HdSceneDelegate& delegate,
                                             const pxr::SdfPath& prim_id) {
   static constexpr std::array kInterpolations = {
@@ -247,7 +285,8 @@ std::vector<host::Primvar> InstancePrimvars(pxr::HdSceneDelegate& delegate,
   return primvars;
 }
 
-// The value at `index` of `primvar`, as a primvar of one value.
+// The value at `index` of `primvar`, as a primvar of one value: its
+// `components` numbers at that index. `index` is below primvar.Count().
 host::Primvar ValueAt(const host::Primvar& primvar, std::size_t index) {
   host::Primvar element{
       .name = primvar.name,
@@ -267,7 +306,8 @@ host::Primvar ValueAt(const host::Primvar& primvar, std::size_t index) {
   return element;
 }
 
-// Whether `primvars` holds one named `name`.
+// Whether `primvars` holds one named `name`: an inner instancer's primvar
+// hides an outer one's of that name.
 bool HasPrimvar(const std::vector<host::Primvar>& primvars,
                 const std::string& name) {
   return std::ranges::any_of(primvars, [&](const host::Primvar& primvar) {
@@ -275,8 +315,8 @@ bool HasPrimvar(const std::vector<host::Primvar>& primvars,
   });
 }
 
-// `inner` placed by `outer`: their transforms composed, and the primvars of
-// `outer` that `inner` does not give.
+// `inner` placed by `outer`: their transforms composed, inner × outer
+// sample by sample, and the primvars of `outer` that `inner` does not give.
 FlatInstance Compose(const FlatInstance& inner, const FlatInstance& outer) {
   FlatInstance composed{
       .transforms = ComposeMotion(inner.transforms, outer.transforms),
@@ -290,7 +330,8 @@ FlatInstance Compose(const FlatInstance& inner, const FlatInstance& outer) {
   return composed;
 }
 
-// Every instance of `inner` placed by each of `outer`.
+// Every instance of `inner` placed by each of `outer`: |outer| × |inner|
+// instances, outer-major.
 std::vector<FlatInstance> Flatten(const std::vector<FlatInstance>& inner,
                                   const std::vector<FlatInstance>& outer) {
   std::vector<FlatInstance> flattened;
@@ -330,6 +371,7 @@ void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
 }
 
 void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
+  // A local copy: it is closed below when instances appear or vanish.
   host::Shutter shutter = *shutter_;
   motion_outcome_ = MotionOutcome::kSampled;
   PartSamples parts = SampleParts(delegate, GetId(), shutter);
@@ -343,6 +385,8 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
   const Imath::M44d frame = ImathOf(delegate.GetInstancerTransform(GetId()));
   const TimedSamples<Imath::M44d> transform =
       SampleTransform(delegate, GetId(), frame, shutter);
+  // One count for the instancer's transform and all its parts, so that the
+  // instances' samples line up with each other and with I.
   MotionSampleCount count = CountMotionSamples(transform.times, shutter);
   for (const auto& part : parts) {
     count = Merge(count, CountMotionSamples(part.times, shutter));
@@ -354,6 +398,7 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
       std::ranges::any_of(instance_transforms_, [](const auto& instance) {
         return instance.size() > 1;
       });
+  // Resampling down matters only for what moves.
   if (motion_outcome_ == MotionOutcome::kSampled && moves) {
     motion_outcome_ = count.outcome;
   }
@@ -460,6 +505,7 @@ Placement PlaceInstances(pxr::HdSceneDelegate& delegate,
       placement.instances = instancer->Instances(prim_id);
     }
   }
+  // P, the prim's own transform, applies first: P × the instance's.
   for (FlatInstance& instance : placement.instances) {
     instance.transforms =
         ComposeMotion(prim_to_instance.motion, instance.transforms);

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the running binary was built: the commit, build type, target
+// architecture and compiler, which `umbra version` shows and a bug report
+// quotes. The values are written into src/core/build_info.cc.in on every
+// build.
 
 #ifndef UMBRA_CORE_BUILD_INFO_H_
 #define UMBRA_CORE_BUILD_INFO_H_
@@ -25,7 +30,8 @@ struct BuildInfo {
   std::string_view compiler;
 };
 
-// Returns how this binary was built.
+// Returns how this binary was built; cheap, and the same for the whole run.
+// See BuildInfo.
 BuildInfo GetBuildInfo();
 
 }  // namespace umbra::core

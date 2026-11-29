@@ -5,7 +5,50 @@
 // (docs/adr/0013-devices-render-from-their-own-memory.md), the frame
 // parameters a device receives for each render product besides its render
 // data, and the counter devices take the product's tiles from
-// (docs/adr/0014-frames-render-in-tiles-from-one-counter.md).
+// (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). This file
+// owns the theory of devices, frames and tiles.
+//
+// A device is what a render runs on: the cores of one NUMA node, or one
+// GPU. Reading memory across sockets, or over the PCIe bus, is slower than
+// reading local memory, and a path tracer reads its geometry and textures
+// at random, billions of times a frame. So every device
+// renders as if it were a machine of its own: while it renders, its hot
+// path reads only its own memory, its own copy of the render data, built
+// from what it was given at the commit. A machine with two NUMA nodes and a
+// GPU holds the render data three times, once in each device's memory.
+//
+// A render goes through two phases each frame. At the commit, the render
+// delegate hands every device the change set, the prims added, updated and
+// removed since the last commit (see include/umbra/device/change_set.h),
+// and each device copies it into its own memory and builds or updates its
+// render data (see include/umbra/device/accel_update.h). Then the render
+// pass renders the frame's render products one at a time, giving every
+// device the product's frame parameters: the shutter, the camera, the
+// image, the samples per pixel and the render buffers to fill.
+//
+// Every device of the render works on the same render product at once, on
+// different pixels. The product's data window is cut into tiles of
+// kTileSize × kTileSize pixels, numbered row by row, and the devices take
+// tiles from one shared atomic counter, the next tile to render. A device
+// takes a batch of consecutive tiles with one fetch_add of the batch's
+// size, renders them, and comes back for more until the counter passes the
+// last tile. This balances the load without measuring anything: a device
+// twice as fast comes back twice as often, and so renders twice the tiles,
+// and the devices finish within about one batch of each other. A batch
+// amortises the one atomic operation over many tiles, so the counter is
+// touched once per batch, outside the hot path, and is the only data the
+// devices share while a product renders. Each kind of device takes batches
+// of its own size, large enough to fill its hardware.
+//
+// No tile depends on another: each sample counts for its own pixel only,
+// with weight 1, since the pixel filter is sampled rather than splatted
+// (see include/umbra/device/pixel_filter.h). A tile's pixels are final as
+// soon as its device has rendered it, so the device copies the tile from
+// its own film (see include/umbra/device/film.h) into the render buffers
+// right away, without a lock, since no two devices render the same tile,
+// and marks it finished. A display may then show it while the other tiles
+// render (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md).
+// The order in which tiles render does not change the image.
 
 #ifndef UMBRA_DEVICE_DEVICE_H_
 #define UMBRA_DEVICE_DEVICE_H_
@@ -37,38 +80,60 @@ namespace umbra::device {
 // shutter opens and when it closes. Both are 0 when there is no motion blur.
 // The motion samples of a prim that moves are equally spaced over it, the
 // first when it opens and the last when it closes; a prim that does not move
-// has one sample, at the frame.
+// has one sample, at the frame. Each camera ray samples a time within it,
+// which is what blurs what moves (see src/delegate/motion.h).
 struct Shutter {
+  // When the shutter opens, in frames relative to the frame: -0.25 opens a
+  // quarter of a frame before it.
   double open = 0.0;
+  // When the shutter closes, in frames relative to the frame.
   double close = 0.0;
 
   friend bool operator==(const Shutter&, const Shutter&) = default;
 };
 
-// A render var a device renders, and the render buffer it fills.
+// A render var a device renders, and the render buffer it fills. The
+// render buffer is host memory the render pass owns; every device writes
+// the tiles it renders into it, and no two devices write the same pixel.
 struct FilmVar {
+  // The quantity the var holds (see include/umbra/device/image.h).
   VarSource source = VarSource::kColor;
   // The render buffer's pixels, float32: `channels` values per pixel of the
   // data window, the pixels row by row from its top left.
   std::span<float> pixels;
+  // The values per pixel of the render buffer, at least 1: its channels in
+  // the render product's file, which may be fewer or more than the var's
+  // quantity has (see include/umbra/device/film.h).
   std::uint32_t channels = 1;
 };
 
-// What a device renders a render product with, besides its render data.
+// What a device renders a render product with, besides its render data:
+// everything that may change from one product to the next while the
+// render data stays committed. It is valid during Device::Render only.
 struct FrameParameters {
+  // The interval the product integrates.
   Shutter shutter;
-  // The camera it sees through.
+  // The camera it sees through: a camera the devices hold from the commits
+  // (see include/umbra/device/camera_rays.h).
   CameraId camera{};
+  // Its resolution, data window and how the aperture conforms to it (see
+  // include/umbra/device/image.h).
   Image image;
+  // Whether camera rays sample times within the shutter, or all take the
+  // frame's instant.
   MotionBlur motion_blur = MotionBlur::kEnabled;
+  // Whether camera rays sample the lens, or all leave from a pinhole.
   DepthOfField depth_of_field = DepthOfField::kEnabled;
-  // The samples each pixel takes: at least 1.
+  // The samples each pixel takes, at least 1: the number of camera rays
+  // whose Monte Carlo estimate is the pixel's value (see
+  // include/umbra/device/sampler.h).
   std::uint32_t samples_per_pixel = 1;
   // The render vars it renders, each into its render buffer.
   std::span<const FilmVar> vars;
 };
 
-// The width and height of a tile, in pixels.
+// The width and height of a tile, in pixels: the tiles on the right and
+// bottom edges of a data window that is not a multiple of it are smaller.
 inline constexpr std::int32_t kTileSize = 64;
 
 // The tiles of a render product's data window, and the counter devices take
@@ -77,14 +142,20 @@ inline constexpr std::int32_t kTileSize = 64;
 // edges, numbered row by row from its top left. Devices take tiles in
 // batches, one atomic add per batch, until none is left, and finish each
 // tile once its pixels are in the render buffers, which counts it into the
-// product's progress.
+// product's progress. One queue serves one render product: the render pass
+// makes it as the product starts and gives it to every device.
 class TileQueue {
  public:
-  // The first tile of a batch, and the tile after its last.
+  // The first tile of a batch, and the tile after its last: the half-open
+  // range [first, end) of tile numbers.
   struct Batch {
+    // The number of its first tile.
     std::uint64_t first = 0;
+    // The number after its last tile, at most count().
     std::uint64_t end = 0;
 
+    // Whether it holds no tile, which Take returns once the queue is
+    // exhausted.
     [[nodiscard]] bool IsEmpty() const { return end <= first; }
   };
 
@@ -102,12 +173,16 @@ class TileQueue {
   // The number of tiles.
   [[nodiscard]] std::uint64_t count() const { return count_; }
 
-  // The tiles taken: at most count().
+  // The tiles taken: at most count(). It may grow while it is read, as
+  // other threads take tiles.
   [[nodiscard]] std::uint64_t taken() const;
 
   // Takes the next `size` tiles, fewer at the end, none once every tile is
-  // taken. Callable from any thread.
+  // taken. Callable from any thread: no two calls return the same tile.
   [[nodiscard]] Batch Take(std::uint64_t size) [[clang::nonblocking]] {
+    // Relaxed: the counter only hands out tile numbers, and publishes no
+    // data another thread reads. Once it passes count(), later calls keep
+    // adding to it and get nothing.
     const std::uint64_t first =
         next_.fetch_add(size, std::memory_order_relaxed);
     if (first >= count_) {
@@ -128,6 +203,9 @@ class TileQueue {
   // counts it into the progress. Callable from any thread, once per tile, on
   // the hot path: it neither allocates nor locks.
   void Finish(std::uint64_t tile) [[clang::nonblocking]] {
+    // Release: the tile's pixels, written into the render buffers before
+    // it, are visible to any thread whose acquire load in IsFinished sees
+    // the flag.
     std::span(finished_).subspan(tile, 1).front().store(
         1, std::memory_order_release);
     if (progress_ != nullptr) {
@@ -144,7 +222,9 @@ class TileQueue {
 
   // Takes batches of `size` tiles until none is left, and has `render`
   // render each, a Batch, into a std::expected<void, E>: it stops at the
-  // first batch `render` fails to render, and returns its failure.
+  // first batch `render` fails to render, and returns its failure. It is the
+  // loop every device renders a product with, on the thread that drives it;
+  // `size` is that kind of device's batch size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, Batch> ForEachBatch(
       std::uint64_t size, const Render& render) {
@@ -157,22 +237,34 @@ class TileQueue {
   }
 
  private:
-  // The next tile to take, on a cache line of its own.
+  // The next tile to take, on a cache line of its own: every device's
+  // thread writes it, and sharing its line with the fields below, which
+  // are only read, would make each of those reads miss the cache after
+  // every Take (false sharing).
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint64_t> next_{0};
+  // The data window the tiles cut, in pixel coordinates.
   alignas(std::hardware_destructive_interference_size) PixelWindow window_;
+  // The tiles in each row of tiles: the window's width over kTileSize,
+  // rounded up.
   std::uint64_t columns_ = 0;
+  // The tiles of the window, columns_ times the rows of tiles.
   std::uint64_t count_ = 0;
+  // What Finish counts each tile into; null when nothing shows progress.
+  // Not owned: it outlives the queue.
   core::ProgressPhase* UMBRA_NULLABLE progress_;
-  // Whether each tile is finished: 1 once it is.
+  // Whether each tile is finished, by tile number: 0 until Finish stores 1.
+  // One byte per tile, allocated when the queue is made, outside the hot
+  // path.
   std::vector<std::atomic<std::uint8_t>> finished_;
 };
 
 // What a device runs on, which its name starts with.
 enum class DeviceKind : std::uint8_t {
-  // A NUMA node's cores.
+  // A NUMA node's cores, rendering from that node's memory (see
+  // include/umbra/core/cpu_topology.h).
   kCpu,
-  // A GPU.
+  // A GPU, rendering from its own memory.
   kGpu,
 };
 
@@ -183,6 +275,9 @@ enum class DeviceKind : std::uint8_t {
 }
 
 // A device: what a render runs on, which renders from its own memory only.
+// The render pass calls Commit, then Render for each render product of the
+// frame, never both at once; Render runs on every device at the same time,
+// each on a host thread of its own.
 class Device {
  public:
   Device() = default;
@@ -192,7 +287,8 @@ class Device {
   Device& operator=(Device&&) = delete;
   virtual ~Device();
 
-  // Its name ("cpu0", "gpu0").
+  // Its name ("cpu0", "gpu0"), as DeviceName makes it; messages and logs
+  // name the device by it. It never changes.
   [[nodiscard]] virtual std::string_view name() const UMBRA_LIFETIMEBOUND = 0;
 
   // Copies what `changes` gives into its own memory and builds or updates

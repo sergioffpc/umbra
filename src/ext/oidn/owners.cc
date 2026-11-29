@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the owners of OIDN's handles call its C API.
+//
+// 1. A device is created for its kind, null meaning OIDN refused, in which
+//    case the process-wide error says why; then its output is silenced,
+//    a CPU device's threads left unpinned so that they share oneTBB's
+//    arena, and it is committed.
+// 2. Buffers and filters are created on the device's handle; a null handle
+//    becomes an empty owner, and the device's next Check reports the cause.
+// 3. Every other call forwards to OIDN unchecked: OIDN records the first
+//    error on the device, which Check reads and clears, so that a caller
+//    checks once after a run of calls rather than after each.
 
 #include "umbra/ext/oidn/owners.h"
 
@@ -23,7 +35,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The error code of an OIDN error.
+// The error code of an OIDN error: kUnavailable for what the machine
+// lacks (memory, supported hardware), kInternal for a misuse or a fault.
 ErrorCode CodeOf(OIDNError error) {
   switch (error) {
     case OIDN_ERROR_OUT_OF_MEMORY:
@@ -63,7 +76,9 @@ Error CreationError() {
 
 // What a device runs on.
 enum class DeviceKind : std::uint8_t {
+  // The host's cores, through oneTBB.
   kCpu,
+  // A GPU, through CUDA.
   kCuda,
 };
 
@@ -78,7 +93,7 @@ std::expected<void, Error> Commit(OIDNDevice device, DeviceKind kind) {
   return CheckDevice(device, "create its device");
 }
 
-// OIDN's format of `format`.
+// OIDN's format of `format`; undefined for none, which OIDN rejects.
 OIDNFormat FormatOf(ImageFormat format) {
   if (format == ImageFormat::kFloat3) {
     return OIDN_FORMAT_FLOAT3;
@@ -101,7 +116,8 @@ OIDNQuality QualityOf(Quality quality) {
   return OIDN_QUALITY_DEFAULT;
 }
 
-// OIDN's handles, which the owners hold as void*.
+// OIDN's handles, which the owners hold as void* so that OIDN's header stays
+// out of the bridge's.
 OIDNDevice AsDevice(void* UMBRA_NULLABLE device) {
   return static_cast<OIDNDevice>(device);
 }
@@ -192,6 +208,7 @@ void Filter::SetProgressMonitor(ProgressMonitor monitor,
 }
 
 void Filter::SetImage(const char* name, const Image& image) {
+  // From offset 0 of the buffer; a row stride of 0 packs the rows.
   oidnSetFilterImage(
       AsFilter(handle_.get()), name,
       image.buffer == nullptr ? nullptr : AsBuffer(image.buffer->handle_.get()),

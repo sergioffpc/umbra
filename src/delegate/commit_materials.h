@@ -2,7 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The materials a commit gives the devices: every material prim, and
-// umbra's two while a prototype reads them.
+// umbra's two while a prototype reads them. A material reaches the devices
+// as its neutral material network (see src/delegate/material.h); a prim
+// whose network does not translate reaches them as the fallback material.
 
 #ifndef UMBRA_DELEGATE_COMMIT_MATERIALS_H_
 #define UMBRA_DELEGATE_COMMIT_MATERIALS_H_
@@ -35,6 +37,9 @@ namespace umbra::delegate::internal {
 // prim a prototype still reads outlives its prim until none does.
 class Materials {
  public:
+  // Commits the materials of `prims` against what `ledger` holds, counting
+  // their textures into `textures` and recording the changes into
+  // `changes`; all outlive it.
   Materials(const SyncedPrims& prims UMBRA_LIFETIMEBOUND,
             Ledger& ledger UMBRA_LIFETIMEBOUND,
             ChangeSetBuilder& changes UMBRA_LIFETIMEBOUND,
@@ -95,14 +100,20 @@ class Materials {
   // Adds or updates the material prim `prim`, at `path`.
   void CommitPrim(const pxr::SdfPath& path, const MaterialPrim& prim);
 
+  // The prims synced, not owned.
   const SyncedPrims* prims_;
+  // What the devices hold, by key, with each material's id, readers and
+  // textures.
   Ledger* ledger_;
+  // The change set the commit builds.
   ChangeSetBuilder* changes_;
+  // The textures the devices hold, which the materials read.
   Textures* textures_;
   // The networks the commit makes: umbra's, and the fallback material of
   // each material prim that does not translate. A deque keeps them in
   // place.
   std::deque<host::MaterialNetwork> made_;
+  // See fatal().
   std::optional<core::Error> fatal_;
 };
 

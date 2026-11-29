@@ -24,23 +24,28 @@ template <typename Handle, auto Release>
 class UMBRA_OWNER HandleOwner {
  public:
   HandleOwner() = default;
+  // Takes ownership of `handle`, which may be none.
   explicit HandleOwner(Handle handle) : handle_(handle) {}
   HandleOwner(const HandleOwner&) = delete;
   HandleOwner& operator=(const HandleOwner&) = delete;
+  // Takes `other`'s handle and leaves it owning none.
   HandleOwner(HandleOwner&& other) noexcept
       : handle_(std::exchange(other.handle_, Handle{})) {}
+  // Releases its own handle and takes `other`'s, leaving it owning none.
   HandleOwner& operator=(HandleOwner&& other) noexcept {
     if (this != &other) {
       reset(std::exchange(other.handle_, Handle{}));
     }
     return *this;
   }
+  // Releases its handle, if any.
   ~HandleOwner() { reset(); }
 
-  // The handle; none when it owns none.
+  // The handle, still owned; none when it owns none.
   [[nodiscard]] Handle get() const { return handle_; }
 
-  // Releases the handle it owns, if any, and owns `handle` instead.
+  // Releases the handle it owns, if any, and owns `handle` instead; Release
+  // is never called on none.
   void reset(Handle handle = Handle{}) {
     if (const Handle released = std::exchange(handle_, handle);
         released != Handle{}) {
@@ -52,6 +57,7 @@ class UMBRA_OWNER HandleOwner {
   [[nodiscard]] Handle release() { return std::exchange(handle_, Handle{}); }
 
  private:
+  // The owned handle, or Handle{} for none.
   Handle handle_{};
 };
 

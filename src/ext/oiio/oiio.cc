@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The OpenImageIO bridge: its process settings and the writing of OpenEXR
+// files. The file has no theory of its own; what a render product holds
+// is explained in src/delegate/render_vars.h.
+//
+// How an OpenEXR file is written:
+//   1. Check that every layer holds one value per channel per pixel of the
+//      data window.
+//   2. Create the file's missing parent directories.
+//   3. Build its spec: the data and display windows, the channels named
+//      "<layer>.<channel>" with their formats, ZIP compression, and the
+//      camera's matrices, pixel aspect ratio, software and frame.
+//   4. Interleave the layers into one array of every channel of a pixel,
+//      pixel after pixel, and write it as floats, which OpenImageIO stores
+//      in each channel's format, into the file's name with .tmp appended.
+//   5. Rename it over the file, so the file is never left half written; on
+//      any failure, remove the temporary file.
 
 #include "umbra/ext/oiio/oiio.h"
 
@@ -30,7 +47,8 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// Sets a global integer attribute of OpenImageIO.
+// Sets a global integer attribute of OpenImageIO; fails with kUnavailable
+// and OpenImageIO's reason when it rejects it.
 std::expected<void, Error> SetAttribute(std::string_view name, int value) {
   if (!OIIO::attribute(name, value)) {
     return std::unexpected(
@@ -50,8 +68,11 @@ Error CannotWrite(std::string_view file, std::string_view reason) {
 // The channels of an image: their names, the format of the spec and, when
 // they differ, each channel's format.
 struct Channels {
+  // "<layer>.<channel>", in the order written.
   std::vector<std::string> names;
+  // The spec's format: the channels' common one, or float.
   OIIO::TypeDesc format = OIIO::TypeDesc::FLOAT;
+  // Each channel's format when they differ; empty otherwise.
   std::vector<OIIO::TypeDesc> formats;
 };
 
@@ -128,7 +149,8 @@ std::vector<float> Interleaved(const ExrImage& image, std::size_t channels) {
   return interleaved;
 }
 
-// Writes `image` to `path`.
+// Writes `image` to `path`: a temporary file that WriteExr renames. Fails
+// with kUnavailable and OpenImageIO's reason.
 std::expected<void, Error> WriteTo(const ExrImage& image,
                                    const std::filesystem::path& path) {
   const OIIO::ImageSpec spec = SpecOf(image);

@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The read of an IES profile: the file through Ar, its photometry through
+// pxrIES, checked into the candela table a light holds, and its TILT data
+// through umbra's parser. What a profile is, its type C angles and its
+// power are explained in src/delegate/ies_profile.h.
+//
+// How a profile is read:
+//   1. Open the resolved asset through Ar and read all its text.
+//   2. Parse it with pxrIES, refuse type A photometry, convert type B to
+//      type C and unfold the symmetries into the full 0 to 360°, angles in
+//      radians (PxrIESFile's process), then integrate its power
+//      (pxr_extra_process).
+//   3. Check the table: angles finite and ascending within their ranges,
+//      one candela per pair of angles, each finite and not negative, and a
+//      power above 0.
+//   4. Flatten pxrIES's rows, one per horizontal angle, into one array.
+//   5. Read the TILT line from the same text: none, the included data, or
+//      the TILT file Ar resolves next to the profile. TILT data that does
+//      not read is reported, and the profile is kept without it.
+// Every exception pxrIES or Ar throws is caught and becomes the reason the
+// profile, or its TILT data, is not read.
 
 #include "ies_profile.h"
 
@@ -33,12 +54,14 @@ namespace pxr = PXR_NS;
 
 namespace {
 
+// Why a profile, or its TILT data, is not read.
 using Failure = std::unexpected<std::string>;
 
 // How far outside its range an angle may be, in radians: pxrIES's tolerance.
 constexpr float kAngleTolerance = 1e-4F;
 
-// The text of the asset at `resolved`, or none when it cannot be opened.
+// The text of the asset at `resolved`, or none when it cannot be opened or
+// read whole. Through Ar, so a profile inside a package reads too.
 std::optional<std::string> ReadAsset(const std::string& resolved) {
   const std::shared_ptr<pxr::ArAsset> asset =
       pxr::ArGetResolver().OpenAsset(pxr::ArResolvedPath(resolved));
@@ -53,7 +76,8 @@ std::optional<std::string> ReadAsset(const std::string& resolved) {
 }
 
 // Whether `angles`, in radians, are finite, do not descend, and are within
-// 0 and `limit`.
+// 0 and `limit`, give or take kAngleTolerance: what a lookup by angle into
+// the table needs.
 bool IsAscendingWithin(std::span<const float> angles, float limit) {
   return !angles.empty() && std::ranges::all_of(angles, [&](float angle) {
     return std::isfinite(angle) && angle >= -kAngleTolerance &&
@@ -61,7 +85,8 @@ bool IsAscendingWithin(std::span<const float> angles, float limit) {
   }) && std::ranges::is_sorted(angles);
 }
 
-// Whether every one of `candelas` is finite and not negative.
+// Whether every one of `candelas` is finite and not negative: an
+// intensity, in candelas, can be neither.
 bool IsIntensityTable(std::span<const float> candelas) {
   return std::ranges::all_of(candelas, [](float candela) {
     return std::isfinite(candela) && candela >= 0.0F;
@@ -74,7 +99,8 @@ bool IsIntensityTable(std::span<const float> candelas) {
 class Profile final : public pxr::PxrIESFile {
  public:
   // Parses `text` and converts it to type C, its symmetries unfolded, with
-  // its power.
+  // its power. pxrIES's parse returns false on a malformed file, and its
+  // process on a table without angles.
   std::expected<void, std::string> Load(const std::string& text) {
     clear();
     if (!parse(text)) {
@@ -90,7 +116,8 @@ class Profile final : public pxr::PxrIESFile {
     return {};
   }
 
-  // Its table, once loaded, checked.
+  // Its table, once loaded, checked: what pxrIES does not check (it
+  // forgives files outside the standard) and the devices rely on.
   [[nodiscard]] std::expected<host::IesProfile, std::string> Table() const {
     if (!IsAscendingWithin(v_angles, std::numbers::pi_v<float>)) {
       return Failure("its vertical angles do not ascend within 0 and 180");
@@ -106,6 +133,8 @@ class Profile final : public pxr::PxrIESFile {
         .normalization = host::Normalization::kUnnormalized,
         .tilt = std::nullopt,
     };
+    // pxrIES holds one row of vertical angles per horizontal angle; the
+    // table keeps that order, flattened.
     profile.candelas.reserve(v_angles.size() * h_angles.size());
     for (const std::vector<float>& row : intensity) {
       profile.candelas.insert(profile.candelas.end(), row.begin(), row.end());
@@ -122,7 +151,8 @@ class Profile final : public pxr::PxrIESFile {
 };
 
 // The TILT data of the TILT file `name`, which Ar resolves next to the
-// profile at `resolved`.
+// profile at `resolved`, as a path relative to it. Fails with why when it
+// does not resolve, cannot be opened, or does not parse.
 std::expected<IesTilt, std::string> ReadTiltFile(const std::string& name,
                                                  const std::string& resolved) {
   const pxr::ArResolver& resolver = pxr::ArGetResolver();
@@ -143,7 +173,8 @@ std::expected<IesTilt, std::string> ReadTiltFile(const std::string& name,
 }
 
 // The TILT data of the profile `text`, which Ar resolved to `resolved`:
-// none for TILT=NONE.
+// none for TILT=NONE. Fails with why when the line or its data does not
+// parse, or the TILT file does not read.
 std::expected<std::optional<IesTilt>, std::string> ReadTilt(
     const std::string& text, const std::string& resolved) {
   auto line = ParseIesTiltLine(text);
@@ -160,7 +191,8 @@ std::expected<std::optional<IesTilt>, std::string> ReadTilt(
 }
 
 // Reads the TILT data of the profile `text`, which Ar resolved to
-// `resolved`, into `tilt`; why it is not read, or empty.
+// `resolved`, into `tilt`; why it is not read, or empty. Catches what Ar
+// throws, so that a TILT file that fails never loses the profile.
 std::string ReadTiltInto(const std::string& text, const std::string& resolved,
                          std::optional<IesTilt>& tilt) {
   try {

@@ -5,6 +5,13 @@
 // holds, copies the prims it adds and updates, builds, refits or rebuilds
 // their BVHs, and rebuilds its top level
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// A change set names the prims added, updated and removed by id; see
+// include/umbra/device/change_set.h. Whether a prototype's BVH is kept,
+// refitted or rebuilt follows include/umbra/device/accel_update.h; the top
+// level is always rebuilt, since it is cheap beside the bottom levels and
+// any placement may have changed. See src/device/cpu/trace.h for the two
+// levels.
 
 #ifndef UMBRA_DEVICE_CPU_COMMIT_H_
 #define UMBRA_DEVICE_CPU_COMMIT_H_

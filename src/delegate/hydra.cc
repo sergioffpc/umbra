@@ -1,5 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the render delegate creates its prims, chooses what the rprims of a
+// frame depend on, and commits. Hydra and the sync-then-commit model are
+// in src/delegate/hydra.h.
+//
+// 1. Create*: each prim of a type umbra takes is made with what it needs
+//    to convert its sync (the counter, the stage's meters per unit and up
+//    axis, the shutter and the dicing view, read by reference so that a
+//    later choice reaches it), recorded by path in prims_, and released
+//    to Hydra, which owns it until Destroy*, where it is forgotten.
+// 2. ChooseShutter, from the render task's Sync: the settings' camera's
+//    shutter, unless motion blur is off or the shutter is empty.
+// 3. ChooseDicing: the view of the settings' camera over that shutter;
+//    when it changed, every refined mesh is refined again in parallel,
+//    since Hydra takes no invalidation during its sync.
+// 4. Place: each light that changed is placed over the shutter, then the
+//    portals the placed domes target are found, and the lights whose host
+//    copy the commit needs anew, because a portal became guided or stopped
+//    being so, are read again.
+// 5. CommitResources: on the first frame, every rprim Hydra did not sync is
+//    counted, so the phase's count reaches its total; the committer runs,
+//    and every host copy is freed, success or not.
 
 #include "hydra.h"
 
@@ -55,19 +77,23 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// A prim for Hydra to own: it gives it back to its Destroy method.
+// A prim for Hydra to own, as a pointer to its Hydra base: Hydra gives it
+// back to the matching Destroy method, which deletes it.
 template <typename Base, typename Prim>
 Base* Release(std::unique_ptr<Prim> prim) {
   return prim.release();
 }
 
-// The purpose of prims with no other: "default".
+// The purpose of prims with no other: "default", which Hydra's render tags
+// call "geometry".
 const pxr::TfToken& DefaultPurpose() {
   static const pxr::TfToken kDefault("default");
   return kDefault;
 }
 
-// Forgets `prim`, about to be destroyed, when `prims` holds it.
+// Forgets `prim`, about to be destroyed, when `prims` holds it. The pointer
+// is compared as well as the path, since a prim of another kind may share
+// it.
 template <typename Prim, typename Base>
 void Forget(std::map<pxr::SdfPath, Prim*>& prims, const Base& prim) {
   const auto found = prims.find(prim.GetId());
@@ -87,7 +113,8 @@ const pxr::TfTokenVector& UnsupportedRprimTypes() {
 }
 
 // The PortalLights of `lights` that are placed and that a placed dome light
-// targets.
+// targets: those the commit gives the devices, as a portal no placed dome
+// targets is left out.
 std::set<pxr::SdfPath> GuidedPortals(
     const std::map<pxr::SdfPath, LightPrim*>& lights) {
   const auto is_placed_portal = [&lights](const pxr::SdfPath& target) {
@@ -124,6 +151,8 @@ RenderDelegate::RenderDelegate(SyncCounter& counter, const pxr::UsdStage& stage,
       committer_(std::move(committer)),
       devices_(devices),
       registry_(std::make_shared<pxr::HdResourceRegistry>()) {
+  // Hydra has no dirty bit for a mesh's emission: map one, before any mesh
+  // syncs.
   MapEmissionToDirtyBit();
 }
 
@@ -178,6 +207,8 @@ void RenderDelegate::ChooseDicing(const pxr::SdfPath& settings) {
     return;
   }
   prims_.dicing = std::move(view);
+  // The meshes hold prims_.dicing by reference: refining them reads the
+  // new view.
   std::vector<MeshPrim*> refined;
   for (const auto& [path, mesh] : prims_.meshes) {
     if (mesh->IsRefined()) {

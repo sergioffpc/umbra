@@ -1,5 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The parse of TILT data, the inclination of a light and its tilt factor.
+// What TILT data and the tilt factor are is explained in
+// src/delegate/ies_tilt.h.
+//
+// How TILT data is read:
+//   1. Find the profile's TILT line, "TILT=" at the start of a line.
+//   2. If INCLUDE follows the equals sign at once, the data follows it in
+//      the profile, and the photometry may follow the data. Otherwise the
+//      rest of the line, trimmed, is NONE or the name of a TILT file, which
+//      holds the data alone.
+//   3. Read the data as values separated by white space or commas: the
+//      geometry (an integer from 1 to 3), the count (an unsigned integer
+//      above 0), then count angles and count factors. A TILT file must end
+//      there.
+//   4. Check that the angles strictly ascend within 0 and 180 and that the
+//      factors are finite and not negative.
+// How a tilt factor is found:
+//   1. Transform the nadir (0, 0, −1) by the light-to-world matrix as a
+//      direction, so its translation drops out and its scale is divided
+//      away below.
+//   2. The inclination is α = acos(n · d / |n|), with n the nadir in world
+//      space and d the stage's down direction, in degrees.
+//   3. Find the first tilt angle above α by binary search, and interpolate
+//      the factors of the two angles around it linearly, holding the first
+//      or the last factor outside them.
 
 #include "ies_tilt.h"
 
@@ -28,6 +54,7 @@
 namespace umbra::delegate::internal {
 namespace {
 
+// Why TILT data is not read.
 using Failure = std::unexpected<std::string>;
 
 // The characters that separate the values of a profile.
@@ -35,10 +62,13 @@ constexpr std::string_view kSeparators = " \t\r\n\f\v,";
 // The white space around the value of a profile's TILT line.
 constexpr std::string_view kWhiteSpace = " \t\r\n\f\v";
 
-// The most values reserved ahead for a count, whatever the count.
+// The most values reserved ahead for a count, whatever the count: the
+// count comes from the file, and a false one must not reserve gigabytes
+// before the values run out.
 constexpr std::size_t kMaxReserved = 4096;
 
-// `text` without the white space around it.
+// `text` without the white space around it; empty when it is all white
+// space.
 std::string_view Trimmed(std::string_view text) {
   const std::size_t first = text.find_first_not_of(kWhiteSpace);
   if (first == std::string_view::npos) {
@@ -51,6 +81,7 @@ std::string_view Trimmed(std::string_view text) {
 // Reads the values of TILT data one after another.
 class Values {
  public:
+  // Reads from the start of `text`, which must outlive it.
   explicit Values(std::string_view text) : rest_(text) {}
 
   // The next value, of type T, none when there is none left, or why it is
@@ -77,12 +108,14 @@ class Values {
     return value;
   }
 
-  // Whether no value is left.
+  // Whether no value is left: only separators remain.
   [[nodiscard]] bool IsAtEnd() const {
     return rest_.find_first_not_of(kSeparators) == std::string_view::npos;
   }
 
  private:
+  // The next run of characters between separators, empty when none is
+  // left; consumes it.
   std::string_view NextToken() {
     const std::size_t first = rest_.find_first_not_of(kSeparators);
     if (first == std::string_view::npos) {
@@ -97,15 +130,18 @@ class Values {
     return token;
   }
 
+  // What is left to read.
   std::string_view rest_;
 };
 
-// Whether `value` is an integer within `low` and `high`.
+// Whether `value` is an integer within `low` and `high`: the geometry is
+// read as a number, so that "2.0" is 2 and "2.5" is refused.
 bool IsIntegerWithin(double value, double low, double high) {
   return value >= low && value <= high && std::trunc(value) == value;
 }
 
-// The next `count` values of `reader`.
+// The next `count` values of `reader`, as floats. Fails with why when one
+// is not a number or fewer than `count` are left.
 std::expected<std::vector<float>, std::string> ReadValues(Values& reader,
                                                           std::size_t count) {
   std::vector<float> values;
@@ -124,7 +160,10 @@ std::expected<std::vector<float>, std::string> ReadValues(Values& reader,
   return values;
 }
 
-// Checks the angles and factors of `tilt`.
+// Checks the angles and factors of `tilt`: the angles strictly ascend
+// within 0 and 180 degrees, which the binary search of IesTiltFactor and
+// its interpolation need, and the factors are finite and not negative, as
+// a scale of emission must be.
 std::expected<void, std::string> CheckTable(const IesTilt& tilt) {
   const bool within = std::ranges::all_of(tilt.angles, [](float angle) {
     return std::isfinite(angle) && angle >= 0.0F && angle <= 180.0F;
@@ -142,18 +181,22 @@ std::expected<void, std::string> CheckTable(const IesTilt& tilt) {
   return {};
 }
 
-// Whether values may follow the TILT data: those of the profile that
-// includes it.
+// Whether values may follow the TILT data: kPhotometry for included data,
+// which the profile's photometry follows; kNothing for a TILT file, which
+// must end with it.
 enum class Rest : std::uint8_t { kPhotometry, kNothing };
 
 // The lamp-to-luminaire geometry and the count of tilt angles that start
 // TILT data.
 struct Header {
+  // See IesTilt::geometry.
   std::uint8_t geometry = 1;
+  // How many tilt angles follow, and as many factors after them; above 0.
   std::size_t count = 0;
 };
 
-// The geometry and the count that `reader` starts with, checked.
+// The geometry and the count that `reader` starts with, checked: the
+// geometry 1, 2 or 3, the count an unsigned integer above 0.
 std::expected<Header, std::string> ReadHeader(Values& reader) {
   auto geometry = reader.Next<double>();
   if (!geometry.has_value()) {
@@ -181,7 +224,8 @@ std::expected<Header, std::string> ReadHeader(Values& reader) {
   };
 }
 
-// The TILT data at the start of `text`, checked.
+// The TILT data at the start of `text`, checked; `rest` says whether
+// values may follow it.
 std::expected<IesTilt, std::string> ParseData(std::string_view text,
                                               Rest rest) {
   Values reader(text);
@@ -222,6 +266,8 @@ std::expected<IesTiltLine, std::string> ParseIesTiltLine(
   if (found == std::string_view::npos) {
     return Failure("it has no TILT line");
   }
+  // The newline before TILT= anchors it at the start of a line, where
+  // LM-63 puts it, after the keyword lines.
   const std::string_view rest = text.substr(found + kTilt.size());
   // pxrIES reads the photometry after included data only when INCLUDE
   // follows the equals sign at once, and right after it.
@@ -254,11 +300,15 @@ double IesInclination(const Imath::M44d& light_to_world, UpAxis up_axis) {
   }
   // The nadir's component along the down direction.
   const double down = -(up_axis == UpAxis::kY ? nadir.y : nadir.z);
+  // Clamped, since rounding may push the cosine just beyond ±1, where acos
+  // is NaN.
   const double cosine = std::clamp(down / length, -1.0, 1.0);
   return std::acos(cosine) * 180.0 / std::numbers::pi;
 }
 
 float IesTiltFactor(const IesTilt& tilt, double inclination) {
+  // The first tilt angle strictly above the inclination: the inclination
+  // lies between it and the one before.
   const auto after = std::ranges::upper_bound(
       tilt.angles, inclination, std::ranges::less{},
       [](float angle) { return static_cast<double>(angle); });

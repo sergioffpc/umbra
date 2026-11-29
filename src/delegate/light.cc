@@ -1,5 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The sync of a UsdLux light into its host copy, and the read of a mesh
+// light's emission. It reads each parameter through the scene delegate
+// and the color spaces of its inputs through the light's material network
+// in the terminal scene index, and takes them as UsdLux defines them: the
+// units of light, the size factor and the blackbody are explained in
+// src/delegate/light.h; nothing here turns them into radiance.
+//
+// How a light syncs and is placed:
+//   1. Sync records the scene delegate and reads the light: whether its
+//      collections link geometry, whether it is a PortalLight, its render
+//      tag, and, when it is visible, converts it.
+//   2. Convert sorts out the types umbra does not take (PluginLight, and
+//      the generic lights that are not PortalLights), then reads the shape
+//      for the sprim type, its lengths in meters, its texture resolved and
+//      given its color space.
+//   3. For an emitter, it reads the emission (intensity, exposure,
+//      normalize, the color converted into ACEScg, the color temperature),
+//      the shaping (the cone, clamped to [0°, 180°], and the IES profile
+//      with its TILT data), and notes each control umbra does not take.
+//   4. Once the settings have chosen the shutter and the purposes, Place
+//      hides a light whose render tag they exclude, samples the transform
+//      of each instance of its instancer over the shutter, and gives each
+//      instance the tilt factor of its inclination at the frame.
+//   5. After the commit, FreeHostCopy empties the host copy; a light that
+//      did not sync again is read again (ReadAgain) when a commit needs it.
 
 #include "light.h"
 
@@ -54,7 +80,9 @@ namespace {
 
 using ::umbra::core::Error;
 
-// Whether the light `prim` links geometry: see LightLinking.
+// Whether the light `prim` links geometry: see LightLinking. hdsi's light
+// linking scene index replaces each non-default collection with a category
+// token in the light schema, and leaves it empty for the default one.
 LightLinking LinkingOf(const pxr::HdContainerDataSourceHandle& prim) {
   const pxr::HdContainerDataSourceHandle light =
       pxr::HdLightSchema::GetFromParent(prim).GetContainer();
@@ -74,7 +102,8 @@ LightLinking LinkingOf(const pxr::HdContainerDataSourceHandle& prim) {
 }
 
 // The node of the light's material network: UsdLux's shader, whose
-// parameters carry the color spaces of the light's inputs.
+// parameters carry the color spaces of the light's inputs: the network's
+// first node, or an empty schema when it has none.
 pxr::HdMaterialNodeSchema LightNode(
     const pxr::HdContainerDataSourceHandle& prim) {
   const pxr::HdMaterialNodeContainerSchema nodes =
@@ -113,20 +142,26 @@ std::string UnsupportedType(const pxr::TfToken& type,
   return {};
 }
 
-// The parameters of one light, as Hydra gives them.
+// The parameters of one light, as Hydra gives them: values through the
+// scene delegate, color spaces through the light's data source. It lives
+// for one read, within the lifetime of what it points to.
 class Params {
  public:
+  // Reads the light `prim_id` from `delegate`, `prim` being its data
+  // source in the terminal scene index.
   Params(pxr::HdSceneDelegate& delegate UMBRA_LIFETIMEBOUND,
          const pxr::SdfPath& prim_id UMBRA_LIFETIMEBOUND,
          pxr::HdContainerDataSourceHandle prim)
       : delegate_(&delegate), prim_id_(&prim_id), prim_(std::move(prim)) {}
 
+  // The raw value of the parameter `name`, empty when it is not authored
+  // and has no fallback.
   [[nodiscard]] pxr::VtValue Value(const pxr::TfToken& name) const {
     return delegate_->GetLightParamValue(*prim_id_, name);
   }
 
   // The value of `name` as a T, or `fallback` when it has none of a type
-  // that casts to T.
+  // that casts to T (a double where T is float casts, a token does not).
   template <typename T>
   [[nodiscard]] T Get(const pxr::TfToken& name, const T& fallback) const {
     const pxr::VtValue value = pxr::VtValue::Cast<T>(Value(name));
@@ -140,7 +175,8 @@ class Params {
                                    : std::nullopt;
   }
 
-  // The color space authored on the input `name`, or empty.
+  // The color space authored on the input `name` (colorSpace metadata on
+  // inputs:color or inputs:texture:file), or empty.
   [[nodiscard]] pxr::TfToken ColorSpace(const pxr::TfToken& name) const {
     const pxr::HdTokenDataSourceHandle space =
         LightNode(prim_).GetParameters().Get(name).GetColorSpace();
@@ -148,11 +184,18 @@ class Params {
   }
 
  private:
+  // Hydra's scene delegate, not owned.
   pxr::HdSceneDelegate* delegate_;
+  // The light's path, not owned.
   const pxr::SdfPath* prim_id_;
+  // The light's data source, shared with the scene index.
   pxr::HdContainerDataSourceHandle prim_;
 };
 
+// The mapping of a dome's texture onto directions, from its textureFormat
+// token: latitude-longitude, a mirrored ball, an angular map or a vertical
+// cross of cube faces; kAutomatic for "automatic" or any unknown token,
+// for which UsdLux has the layout found from the file itself.
 host::DomeTextureFormat DomeFormat(const pxr::TfToken& format) {
   using enum host::DomeTextureFormat;
   static const std::array<std::pair<pxr::TfToken, host::DomeTextureFormat>, 4>
@@ -176,6 +219,8 @@ host::DomeTextureFormat DomeFormat(const pxr::TfToken& format) {
 // does not take.
 class Reader {
  public:
+  // Reads from `params`, the light at `prim_id`, its lengths scaled by
+  // `meters_per_unit`, appending to `notes`.
   Reader(const Params& params UMBRA_LIFETIMEBOUND, pxr::SdfPath prim_id,
          double meters_per_unit,
          std::vector<LightNote>& notes UMBRA_LIFETIMEBOUND)
@@ -197,18 +242,25 @@ class Reader {
   // (docs/adr/0010-lights-are-physical.md).
   void NoteArtisticControls();
 
+  // The error that stops the render, if the read met one: a texture
+  // inside a package, which ResolveAsset fails on.
   [[nodiscard]] std::optional<Error> TakeFatal() { return std::move(fatal_); }
 
  private:
+  // The length `name`, in meters: its value in the stage's units, or
+  // `fallback` (UsdLux's default, in those units), times meters per unit.
   [[nodiscard]] double Meters(const pxr::TfToken& name, float fallback) const {
     return static_cast<double>(params_->Get(name, fallback)) * meters_per_unit_;
   }
+  // Notes `issue`, with what its warning says of it.
   void Note(LightIssue issue, std::string detail = {}) {
     notes_->push_back({.issue = issue, .detail = std::move(detail)});
   }
   // The light's texture, resolved with its color space; none when it has
   // none or it is not read.
   std::optional<host::Texture> Texture();
+  // A dome's shape: its texture, the texture's format, and the rotation
+  // from the dome's own frame to the light's space.
   host::Light::Dome Dome();
   // The light's IES profile; none when it has none or it is not read.
   std::optional<host::IesProfile> IesProfile();
@@ -218,10 +270,15 @@ class Reader {
                         pxr::SdfAssetPath());
   }
 
+  // The light's parameters, not owned.
   const Params* params_;
+  // The light's path, which owns its assets in the errors.
   pxr::SdfPath prim_id_;
+  // The stage's meters per unit; 1 for a mesh light, which has no length.
   double meters_per_unit_;
+  // Where the notes go, not owned.
   std::vector<LightNote>* notes_;
+  // The first error that stops the render, if any.
   std::optional<Error> fatal_;
 };
 
@@ -248,6 +305,7 @@ std::optional<host::Light::Shape> Reader::Shape(const pxr::TfToken& type) {
     };
   }
   if (type == types.distantLight) {
+    // The angle is the angular diameter, in degrees; 0.53 is the sun's.
     return host::Light::Distant{
         .angle = static_cast<double>(params_->Get(tokens.angle, 0.53F)),
     };
@@ -288,6 +346,8 @@ std::optional<host::Texture> Reader::Texture() {
   if (asset.GetAssetPath().empty()) {
     return std::nullopt;
   }
+  // Fails only on a texture inside a package, which stops the render; an
+  // empty file is one that does not resolve.
   auto file = ResolveAsset(asset, prim_id_);
   if (!file.has_value()) {
     if (!fatal_.has_value()) {
@@ -322,6 +382,8 @@ std::optional<host::Texture> Reader::Texture() {
 template <typename Emitter>
 void Reader::ReadEmission(Emitter& emitter) {
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
+  // The scalars are kept as authored: the size factor of normalize
+  // depends on each instance's transform (see light.h).
   emitter.intensity = params_->Get(tokens.intensity, emitter.intensity);
   emitter.exposure = params_->Get(tokens.exposure, emitter.exposure);
   emitter.normalization = params_->Flag(tokens.normalize) == true
@@ -329,6 +391,8 @@ void Reader::ReadEmission(Emitter& emitter) {
                               : host::Normalization::kUnnormalized;
   const pxr::GfVec3f color =
       params_->Get(tokens.color, pxr::GfVec3f(1.0F, 1.0F, 1.0F));
+  // Converted in place, through OCIO, from the color space authored on
+  // inputs:color; on failure the emitter keeps its default white.
   std::array<float, 3> rgb = {color.x, color.y, color.z};
   if (auto converted =
           ConvertColorToAcescg(params_->ColorSpace(tokens.color), rgb);
@@ -365,6 +429,8 @@ void Reader::ReadShaping(host::Light& light) {
 std::optional<host::IesProfile> Reader::IesProfile() {
   const pxr::HdLightTokens_StaticTokenType& tokens = *pxr::HdLightTokens;
   const pxr::SdfAssetPath asset = IesFile();
+  // Unlike a texture, a profile may be inside a package: it is read
+  // through Ar, from the path Ar resolved, not as a file on disk.
   if (asset.GetAssetPath().empty()) {
     return std::nullopt;
   }
@@ -383,6 +449,8 @@ std::optional<host::IesProfile> Reader::IesProfile() {
     Note(LightIssue::kIesTiltNotRead,
          std::format("{}: {}", asset.GetAssetPath(), read->tilt_not_read));
   }
+  // The profile is read unnormalized; shaping:ies:normalize only marks
+  // it, since the candelas are held as measured either way.
   host::IesProfile& profile = read->profile;
   profile.normalization = params_->Flag(tokens.shapingIesNormalize) == true
                               ? host::Normalization::kNormalized
@@ -409,6 +477,8 @@ void Reader::NoteArtisticControls() {
       !IesFile().GetAssetPath().empty()) {
     Note(LightIssue::kIesAngleScale);
   }
+  // Each comparison is against ShadowAPI's default: any other value
+  // turns off, tints or fades the light's shadows.
   const pxr::GfVec3f black(0.0F);
   if (params_->Flag(tokens.shadowEnable) == false ||
       params_->Get(tokens.shadowColor, black) != black ||
@@ -445,6 +515,9 @@ host::HostBuffer<float> TiltFactors(
     factors.assign(instances.size(), 1.0F);
     return factors;
   }
+  // The inclination is taken at the frame, not per motion sample: a
+  // profile's tilt factor scales the instance's emission for the whole
+  // shutter.
   factors.reserve(instances.size());
   for (const FlatInstance& instance : instances) {
     factors.push_back(IesTiltFactor(
@@ -502,10 +575,13 @@ pxr::HdDirtyBits LightPrim::GetInitialDirtyBitsMask() const {
 void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                      pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                      pxr::HdDirtyBits* dirty_bits) {
+  // A fallback prim reads nothing.
   if (counter_ == nullptr) {
     *dirty_bits = pxr::HdLight::Clean;
     return;
   }
+  // Brings the instancer up to date first, so that Place reads its
+  // instances as they are now.
   _UpdateInstancer(scene_delegate, dirty_bits);
   *dirty_bits = pxr::HdLight::Clean;
   delegate_ = scene_delegate;
@@ -520,6 +596,7 @@ void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
 }
 
 void LightPrim::Read(pxr::HdSceneDelegate& delegate) {
+  // Every read starts from nothing: what the previous sync read is gone.
   changed_ = Changed::kYes;
   state_ = LightState::kHidden;
   instance_count_ = 0;
@@ -542,6 +619,8 @@ void LightPrim::Read(pxr::HdSceneDelegate& delegate) {
 
 void LightPrim::ReadAgain(const host::Shutter& shutter,
                           const pxr::TfTokenVector& render_tags) {
+  // A light that synced already holds its host copy; one that never
+  // synced has no delegate to read from.
   if (delegate_ == nullptr || IsChanged()) {
     return;
   }
@@ -590,6 +669,7 @@ void LightPrim::Place(const host::Shutter& shutter,
     instance_count_ = 0;
     return;
   }
+  // An unsupported light is only counted: it places no instances.
   if (state_ != LightState::kConverted) {
     return;
   }
@@ -597,6 +677,7 @@ void LightPrim::Place(const host::Shutter& shutter,
       PlaceInstances(*delegate_, GetId(), GetInstancerId(), shutter);
   motion_outcome_ = placement.outcome;
   instance_count_ = placement.instances.size();
+  // A light's instances carry no primvars: nothing on a light reads them.
   light_.instances =
       HostInstances(placement.instances, meters_per_unit_, KeepPrimvars::kNo);
   light_.tilt_factors =

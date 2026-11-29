@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the image plane's coordinates (see
+// include/umbra/device/image.h): pixel centers in UsdRender's NDC, and
+// the pixels a data window covers.
+//
+// A data window covers the pixels whose centers lie in it, edges included,
+// with NDC's y up and pixel rows down. On an 8×4 image, whose centers sit
+// at u = (i + 1/2) / 8 and v = 1 − (j + 1/2) / 4, the tests place windows
+// on, between and beyond those centers, so that a wrong half-pixel, a
+// missed flip of y or an excluded edge each gives a different window.
 
 #include "umbra/device/image.h"
 
@@ -11,6 +21,7 @@
 namespace umbra::device {
 namespace {
 
+// 8 pixels wide and 4 high: centers 1/8 apart in u and 1/4 apart in v.
 constexpr std::array<std::int32_t, 2> kResolution{8, 4};
 
 TEST(PixelWindowOfTest, IncludesEveryPixelOfTheFullWindow) {
@@ -58,10 +69,12 @@ TEST(PixelWindowOfTest, IsEmptyWhenNoCenterLiesInTheWindow) {
   EXPECT_TRUE(window.IsEmpty());
 }
 
+// A window whose xmax is below its xmin holds no center.
 TEST(PixelWindowOfTest, IsEmptyForAnInvertedWindow) {
   EXPECT_TRUE(PixelWindowOf(kResolution, {0.75F, 0.0F, 0.25F, 1.0F}).IsEmpty());
 }
 
+// The top left pixel's center is near v = 1, the bottom right's near 0.
 TEST(PixelCenterNdcTest, FlipsYFromTheTop) {
   const std::array<double, 2> top_left = PixelCenterNdc(kResolution, 0, 0);
   const std::array<double, 2> bottom_right = PixelCenterNdc(kResolution, 7, 3);

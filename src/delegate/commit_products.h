@@ -2,7 +2,17 @@
 // Copyright The Umbra Authors
 //
 // The render products of the render settings a commit commits, as the
-// render writes them.
+// render writes them: each product's file, its framing, its render vars and
+// its samples per pixel, which stay on the host and reach the devices as
+// frame parameters, not in the change set.
+//
+// A product frames the image through its camera: its resolution and
+// dataWindowNDC give the pixels it renders, and its pixel aspect ratio and
+// conform policy fit the camera's aperture to the image. See
+// include/umbra/device/image.h. Its worldToCamera and worldToNDC, which
+// the file records, come from the camera model; see
+// include/umbra/device/camera_rays.h. What each render var holds is in
+// src/delegate/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
 #define UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
@@ -62,10 +72,14 @@ class ProductConverter {
   [[nodiscard]] std::expected<RenderProduct, core::Error> Implicit(
       const RenderSettingsPrim& settings, device::CameraId camera);
 
+  // The settings' path, the scene's file and the frame, for file names and
+  // messages.
   const CommitInputs* inputs_;
+  // The cameras, which index each product's camera.
   Cameras* cameras_;
-  // The vars left out, and those rendered as 0.
+  // The vars left out, counted by product with their source's name.
   Tally unsupported_;
+  // The lpe and primvar vars, which every device leaves at 0.
   Tally zero_;
 };
 

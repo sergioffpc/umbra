@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU uploads a light or a camera. See light.h for what each holds.
+//
+// 1. A light's parameters are flattened into a LightRecord: those every
+//    light has, then those its shape gives, by visiting the variant.
+// 2. The record, the placements and the tilt factors are uploaded.
+// 3. For a light with a shape: build a GAS of one custom primitive, the
+//    box BoundsOf gives the shape in the light's space, and the records of
+//    the light's instances, which point to it with the lights' hit group
+//    and visibility mask.
+// 4. A camera's parameters are converted to float and uploaded with its
+//    keys, and the host keeps a copy, from which each render product's
+//    camera model is made.
 
 #include "light.h"
 
@@ -33,12 +46,12 @@ using ext::cuda::Replace;
 
 namespace {
 
-// The id of `texture`, or kNoTexture.
+// The id of `texture`, or kNoTexture when there is none.
 std::uint32_t TextureOf(const std::optional<device::TextureId>& texture) {
   return texture.has_value() ? std::to_underlying(*texture) : kNoTexture;
 }
 
-// `values`, as floats.
+// `values`, as floats, rounded to nearest.
 std::array<float, 2> FloatsOf(const std::array<double, 2>& values) {
   return {
       static_cast<float>(values.at(0)),
@@ -46,7 +59,9 @@ std::array<float, 2> FloatsOf(const std::array<double, 2>& values) {
   };
 }
 
-// Fills the record of a light with what its shape gives.
+// Fills the record of a light with what its shape gives: its sizes, and
+// the texture, format and orientation of a rect or a dome. Each shape's
+// sizes are in meters, but for a distant light's angle, in degrees.
 class ShapeVisitor {
  public:
   explicit ShapeVisitor(LightRecord& record UMBRA_LIFETIMEBOUND)
@@ -78,14 +93,17 @@ class ShapeVisitor {
   }
 
  private:
+  // Sets the record's two sizes, in float.
   void Size(double first, double second) const {
     record_->size = FloatsOf(std::array{first, second});
   }
 
+  // The record it fills, which outlives it.
   LightRecord* record_;
 };
 
-// The parameters of `light` but those of its shape.
+// The parameters of `light` but those of its shape. A color temperature
+// that is not given becomes 0.
 LightRecord RecordOf(const device::Light& light) {
   LightRecord record{};
   record.shape = static_cast<std::uint32_t>(light.shape.index());
@@ -99,7 +117,10 @@ LightRecord RecordOf(const device::Light& light) {
   return record;
 }
 
-// The GAS of a light whose shape has `bounds`: one custom primitive.
+// The GAS of a light whose shape has `bounds`, in the light's space: one
+// custom primitive, its box, with one SBT record and no any-hit program.
+// It is built for fast tracing and never refitted: a light is uploaded
+// whole at every update.
 Result<void> BuildLightGas(const Imath::Box3f& bounds, GpuLight& held,
                            const Gpu& gpu) {
   const std::array boxes = {
@@ -112,6 +133,8 @@ Result<void> BuildLightGas(const Imath::Box3f& bounds, GpuLight& held,
           .maxZ = bounds.max.z,
       },
   };
+  // The box must stay in the GPU's memory until the build has run, which
+  // BuildAccel waits for.
   auto uploaded =
       DeviceBuffer::UploadOf(std::span<const OptixAabb>(boxes), gpu.stream);
   if (!uploaded.has_value()) {

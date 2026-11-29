@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the files of the render products are named and checked.
+//
+// 1. ExpandFrame scans the name once, left to right, matching the longest
+//    token first ($FF, then $F4, then $F) so that $FF is never read as $F
+//    followed by an F.
+// 2. ImplicitProductFile pads the frame's whole part to 4 digits and keeps
+//    its fraction as the shortest decimal text of the frame gives it.
+// 3. PrepareOutput checks the extension, creates the missing directories,
+//    refuses a directory, then asks access(2) whether the process may
+//    write the file if it exists, or create a file in its directory if it
+//    does not; nothing is written, so a failed render leaves no empty file.
 
 #include "outputs.h"
 
@@ -35,7 +47,8 @@ std::int64_t WholeFrame(double frame) {
 // The frame as given, in its shortest form: "12", "12.5".
 std::string FrameText(double frame) { return std::format("{}", frame); }
 
-// "cannot write '<file>': <reason>".
+// The error of a file that cannot be written: kUnavailable, "cannot write
+// '<file>': <reason>".
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
@@ -51,8 +64,8 @@ bool HasExrExtension(const std::filesystem::path& file) {
   return extension == ".exr";
 }
 
-// Whether the process may write `path` with `mode` (access(2)), or the
-// reason it may not.
+// Whether the process may access `path` with `mode`, W_OK or W_OK | X_OK
+// (access(2)), or the reason it may not, from errno.
 std::expected<void, std::string> Accessible(const std::filesystem::path& path,
                                             int mode) {
   if (access(path.c_str(), mode) != 0) {
@@ -118,6 +131,7 @@ std::expected<void, Error> PrepareOutput(std::string_view file) {
     return std::unexpected(CannotWrite(file, "it is a directory"));
   }
   const bool exists = std::filesystem::exists(path, error);
+  // Creating a file takes writing and searching its directory.
   const auto writable =
       exists ? Accessible(path, W_OK) : Accessible(directory, W_OK | X_OK);
   if (!writable.has_value()) {

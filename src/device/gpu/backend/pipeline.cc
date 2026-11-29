@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU's OptiX pipeline is made and launched. The pipeline's programs
+// trace through the IAS, motion transforms and GASes; see pipeline.h for
+// how OptiX traces a ray and picks a record of the SBT.
+//
+// 1. Compile the PTX of placeholder.cu into a module, with the pipeline's
+//    compile options: motion blur on, any traversable graph, four payload
+//    values and three attribute values, triangles and custom primitives.
+// 2. Create a program group per entry point: the ray generation, the miss,
+//    the hit group of triangles (a closest-hit program; the RT cores
+//    intersect triangles) and the hit group of the lights' shapes (an
+//    intersection and a closest-hit program).
+// 3. Link the groups into a pipeline that traces one level deep (only the
+//    ray generation program traces), and size its stacks for that and for
+//    a traversable graph three levels deep.
+// 4. Pack a header-only SBT record per group, upload the records together,
+//    and point the SBT's ray generation, miss and hit-group entries at
+//    them.
+// 5. A launch hands OptiX the launch parameters, already in the GPU's
+//    memory, the SBT and the grid's size.
 
 #include "pipeline.h"
 
@@ -25,21 +45,36 @@ namespace umbra::device::gpu::backend {
 
 using ext::cuda::DeviceBuffer;
 
-// The PTX of placeholder.cu, embedded by umbra_add_optix_programs.
+// The PTX of placeholder.cu, embedded into the module at build time by
+// umbra_add_optix_programs (cmake/UmbraCuda.cmake): text, not
+// NUL-terminated, which the driver compiles for the GPU it runs on.
 std::span<const char> PlaceholderPrograms();
 
 namespace {
 
-// Whether the programs were compiled for source-level debugging.
+// Whether the programs were compiled for source-level debugging
+// (UMBRA_GPU_DEVICE_DEBUG): OptiX then compiles them unoptimized, with full
+// debug information, so that a debugger can step through them.
 constexpr bool kDeviceDebug = UMBRA_GPU_DEVICE_DEBUG == 1;
 
-// The values of a ray's payload: the distance and the normal of its hit.
+// The 32-bit payload registers of a ray: the distance of its hit and the
+// three components of its normal, as TraceRay of placeholder.cu reads them.
 constexpr int kPayloadValues = 4;
-// The attributes of a light shape's hit: its normal.
+// The 32-bit attribute registers of a light shape's hit: the three
+// components of its normal in the light's space, from the intersection
+// program to the closest-hit program.
 constexpr int kAttributeValues = 3;
-// The IAS, a motion transform and a GAS.
+// The deepest path through the traversable graph: the IAS, a motion
+// transform and a GAS.
 constexpr unsigned kTraversableGraphDepth = 3;
 
+// The options the module is compiled and the pipeline linked with, which
+// must be the same for both: motion blur, so that rays carry a time; any
+// graph, since a GAS sits under the IAS directly or under a motion
+// transform; triangles and custom primitives; and the launch parameters
+// in the `params` constant of placeholder.cu. Exceptions are off: they
+// would check stack overflows and invalid traversables at a cost on every
+// ray.
 OptixPipelineCompileOptions PipelineOptions() {
   OptixPipelineCompileOptions options{};
   options.usesMotionBlur = 1;
@@ -55,6 +90,8 @@ OptixPipelineCompileOptions PipelineOptions() {
   return options;
 }
 
+// The module of the placeholder integrator's programs, compiled on the GPU
+// of `context` from their PTX: optimized, or for debugging.
 Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
   OptixModuleCompileOptions options{};
   options.maxRegisterCount = OPTIX_COMPILE_DEFAULT_MAX_REGISTER_COUNT;
@@ -68,7 +105,10 @@ Result<ext::optix::Module> CreateModule(OptixDeviceContext context) {
 }
 
 // The description of a hit group of `module`'s closest-hit program
-// `closest_hit` and intersection program `intersection`, if any.
+// `closest_hit` and intersection program `intersection`. A null
+// `intersection` leaves the intersection to OptiX: the triangles' hit
+// group. No hit group has an any-hit program; every candidate hit is
+// accepted.
 OptixProgramGroupDesc HitGroup(OptixModule module, const char* closest_hit,
                                const char* UMBRA_NULLABLE intersection) {
   return {
@@ -113,6 +153,9 @@ std::array<OptixProgramGroupDesc, kProgramGroups> GroupDescriptions(
   };
 }
 
+// Creates the program groups of `module` on `context` into `owned`, in the
+// order of kProgramGroups; those it created are in `owned` even when it
+// fails, and are destroyed with it.
 Result<void> CreateGroups(
     OptixDeviceContext context, OptixModule module,
     std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
@@ -122,6 +165,11 @@ Result<void> CreateGroups(
                                          "cannot create the program groups");
 }
 
+// Links the program groups `owned` into a pipeline on `context` and sizes
+// its stacks. maxTraceDepth is 1: the ray generation program calls
+// optixTrace and no hit or miss program does. The stacks are sized from
+// the call depths: one level of tracing, no callable programs, and the
+// depth of the traversable graph.
 Result<ext::optix::Pipeline> CreatePipeline(
     OptixDeviceContext context,
     const std::array<ext::optix::ProgramGroup, kProgramGroups>& owned) {
@@ -149,12 +197,15 @@ Result<ext::optix::Pipeline> CreatePipeline(
           });
 }
 
-// An SBT record with no data: its header only.
+// An SBT record with no data: its header only, which names its program
+// group. Records are OPTIX_SBT_RECORD_ALIGNMENT-aligned and their stride is
+// their size, so an array of them is a valid SBT table.
 struct alignas(OPTIX_SBT_RECORD_ALIGNMENT) Record {
   std::array<char, OPTIX_SBT_RECORD_HEADER_SIZE> header{};
 };
 
-// The records of `groups`, one each, in their order.
+// The records of `groups`, one each, in their order: OptiX writes the
+// header that identifies each group.
 Result<std::array<Record, kProgramGroups>> PackRecords(
     const std::array<ext::optix::ProgramGroup, kProgramGroups>& groups) {
   std::array<Record, kProgramGroups> records{};
@@ -168,7 +219,9 @@ Result<std::array<Record, kProgramGroups>> PackRecords(
   return records;
 }
 
-// The SBT of the records at `address`, in the order of kProgramGroups.
+// The SBT of the records at `address`, in the order of kProgramGroups: the
+// ray generation record first, then one miss record, then the two hit
+// records, at the indices a hit selects with its instance's SBT offset.
 OptixShaderBindingTable TableOf(CUdeviceptr address) {
   constexpr CUdeviceptr kStride = sizeof(Record);
   OptixShaderBindingTable sbt{};
@@ -186,6 +239,9 @@ OptixShaderBindingTable TableOf(CUdeviceptr address) {
 
 Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
                                   cudaStream_t stream) {
+  // Steps 1 to 4. The module is made first, as the groups refer to it;
+  // each later step keeps what it made in `made`, so that a failure
+  // destroys everything made before it.
   Pipeline made;
   auto module = CreateModule(context);
   if (!module.has_value()) {
@@ -207,6 +263,7 @@ Result<Pipeline> Pipeline::Create(OptixDeviceContext context,
     return std::unexpected(built.error());
   }
   made.records_ = *std::move(built);
+  // The SBT holds the records' address, known only once they are uploaded.
   made.sbt_ = TableOf(made.records_.address());
   return made;
 }

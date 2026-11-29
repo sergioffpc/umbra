@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the light shapes' ray intersection (see
+// include/umbra/device/light_shapes.h).
+//
+// An intersection is right when it returns the nearest root within the
+// ray's range, includes every boundary, and keeps its precision. So the
+// tests aim rays whose hits are known exactly: at the near side, from
+// inside to the far side, at the tangent (Δ = 0, the root a precision
+// trick most easily breaks), just outside, beyond the range and past
+// t_min; with a direction of length 2, which must halve the distance, since
+// t is in units of the direction; and from 10⁴ m at a sphere of 1 cm, where
+// computing the discriminant as b² − ac would cancel to nothing in float.
+// The normals are checked to point outwards on a sphere and a cylinder and
+// to −Z on a rect and a disk, from either side.
 
 #include "umbra/device/light_shapes.h"
 
@@ -10,13 +24,17 @@
 namespace umbra::device {
 namespace {
 
+// A sphere of radius 1 m.
 constexpr LightShape kSphere{.kind = LightShapeKind::kSphere, .radius = 1.0F};
+// A rect 2 m wide along X and 1 m high along Y.
 constexpr LightShape kRect{
     .kind = LightShapeKind::kRect,
     .width = 2.0F,
     .height = 1.0F,
 };
+// A disk of radius 1 m.
 constexpr LightShape kDisk{.kind = LightShapeKind::kDisk, .radius = 1.0F};
+// A cylinder of radius 0.5 m, from x = −1 to x = 1.
 constexpr LightShape kCylinder{
     .kind = LightShapeKind::kCylinder,
     .radius = 0.5F,
@@ -33,10 +51,14 @@ ShapeRay RayFrom(const Imath::V3f& origin, const Imath::V3f& direction) {
   };
 }
 
+// Unit directions along the light's axes.
 constexpr Imath::V3f kAlongX{1.0F, 0.0F, 0.0F};
+// See kAlongX.
 constexpr Imath::V3f kAlongZ{0.0F, 0.0F, 1.0F};
+// See kAlongX.
 constexpr Imath::V3f kAgainstZ{0.0F, 0.0F, -1.0F};
 
+// Expects the normal of `hit` to equal `normal` within float rounding.
 void ExpectNormal(const ShapeHit& hit, const Imath::V3f& normal) {
   EXPECT_FLOAT_EQ(hit.normal.x, normal.x);
   EXPECT_FLOAT_EQ(hit.normal.y, normal.y);
@@ -60,6 +82,7 @@ TEST(IntersectSphereTest, MeetsItsFarSideFromInside) {
   ExpectNormal(hit, {0.0F, 0.0F, 1.0F});
 }
 
+// A direction twice as long halves the distance: t is in units of it.
 TEST(IntersectSphereTest, TakesTheLengthOfTheDirection) {
   const ShapeHit hit =
       Intersect(kSphere, RayFrom({0.0F, 0.0F, -5.0F}, {0.0F, 0.0F, 2.0F}));
@@ -81,6 +104,9 @@ TEST(IntersectSphereTest, MissesARayJustOutside) {
       IsHit(Intersect(kSphere, RayFrom({1.001F, 0.0F, -5.0F}, kAlongZ))));
 }
 
+// A 1 cm sphere from 10 km: b² and ac are about 10⁸ and differ by 10⁻⁴,
+// below float's resolution there; the discriminant from the closest point
+// still finds the hit.
 TEST(IntersectSphereTest, KeepsItsPrecisionFarAway) {
   constexpr LightShape kSmall{
       .kind = LightShapeKind::kSphere,
@@ -101,6 +127,7 @@ TEST(IntersectSphereTest, MeetsNothingBeyondTheRaysRange) {
   EXPECT_FALSE(IsHit(Intersect(kSphere, ray)));
 }
 
+// With t_min past the near side, the far root is the hit.
 TEST(IntersectSphereTest, MeetsTheFarSideBeyondTheRaysStart) {
   ShapeRay ray = RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ);
   ray.t_min = 4.5F;
@@ -133,6 +160,7 @@ TEST(IntersectRectTest, MissesARayInItsPlane) {
   EXPECT_FALSE(IsHit(Intersect(kRect, RayFrom({-5.0F, 0.0F, 0.0F}, kAlongX))));
 }
 
+// A ray almost in the plane, which crosses it at the center 5 m away.
 TEST(IntersectRectTest, MeetsAGrazingRayAtItsCenter) {
   const ShapeHit hit =
       Intersect(kRect, RayFrom({-5.0F, 0.0F, 0.001F}, {1.0F, 0.0F, -0.0002F}));
@@ -158,6 +186,7 @@ TEST(IntersectDiskTest, MissesARayInItsPlane) {
   EXPECT_FALSE(IsHit(Intersect(kDisk, RayFrom({-5.0F, 0.0F, 0.0F}, kAlongX))));
 }
 
+// A ray across the axis meets the side at 5 − R = 4.5 m, normal outwards.
 TEST(IntersectCylinderTest, MeetsItsSide) {
   const ShapeHit hit =
       Intersect(kCylinder, RayFrom({0.0F, 0.0F, -5.0F}, kAlongZ));
@@ -182,6 +211,7 @@ TEST(IntersectCylinderTest, MeetsItsInsideThroughAnOpenEnd) {
   ExpectNormal(hit, {0.0F, 0.0F, 1.0F});
 }
 
+// A ray parallel to the axis never meets the side, nor the missing caps.
 TEST(IntersectCylinderTest, MissesARayAlongItsAxis) {
   EXPECT_FALSE(
       IsHit(Intersect(kCylinder, RayFrom({-5.0F, 0.0F, 0.0F}, kAlongX))));
@@ -196,6 +226,7 @@ TEST(IntersectCylinderTest, MeetsAGrazingRayAtItsTangent) {
   ExpectNormal(hit, {0.0F, 1.0F, 0.0F});
 }
 
+// The boxes are tight: a rect's is flat in Z.
 TEST(BoundsOfTest, BoundsEachShape) {
   const Imath::Box3f cylinder = BoundsOf(kCylinder);
 

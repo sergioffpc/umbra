@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// A phase's progress line: a timer thread per phase reads the phase's two
+// relaxed counters and draws or writes the line; the threads doing the work
+// only add to a counter. What the lines look like: see
+// include/umbra/core/progress.h.
+//
+// 1. The constructor reads where progress goes and, unless it is hidden,
+//    starts the timer thread.
+// 2. Every 100 ms the timer thread shows the line: on a terminal it redraws
+//    it in place, otherwise it writes a line when the work reaches a further
+//    tenth of the total, below 100%.
+// 3. Finish or Fail stops the timer thread, which wakes at once through its
+//    stop token, and writes the phase's last line.
 
 #include "umbra/core/progress.h"
 
@@ -27,7 +40,9 @@ namespace {
 // How often the line is drawn on a terminal, and how often the work is
 // checked for the next 10% otherwise.
 constexpr std::chrono::milliseconds kInterval{100};
+// The percentage of all the work.
 constexpr std::uint64_t kPercent = 100;
+// The lines a phase writes off a terminal: one at every 10%.
 constexpr std::uint64_t kStepsPerPhase = 10;
 
 // The percent of `total` that `done` is, rounded down, so that 100% means
@@ -39,6 +54,7 @@ std::uint64_t Percent(std::uint64_t done, std::uint64_t total) {
   const auto percent = static_cast<std::uint64_t>(
       static_cast<double>(done) * static_cast<double>(kPercent) /
       static_cast<double>(total));
+  // The rounding of a double may still reach 100 just below the total.
   return std::min(percent, kPercent - 1);
 }
 
@@ -53,6 +69,7 @@ void ConfigureProgress(ProgressDisplay display) {
   ProgressPhase::ConfiguredOutput().store(output, std::memory_order_relaxed);
 }
 
+// Made on first use, hidden until ConfigureProgress.
 std::atomic<ProgressPhase::Output>& ProgressPhase::ConfiguredOutput() {
   static std::atomic<Output> output{Output::kHidden};
   return output;
@@ -101,6 +118,7 @@ std::string ProgressPhase::RunningLine(ProgressRate rate) const {
   if (rate == ProgressRate::kHidden || done == 0 || elapsed.count() <= 0.0) {
     return line;
   }
+  // The mean rate since the phase began, and the time left at that rate.
   const double per_second = static_cast<double>(done) / elapsed.count();
   line += " | " + FormatRate(per_second, unit_);
   if (total != kUnknownTotal && done < total) {
@@ -111,7 +129,10 @@ std::string ProgressPhase::RunningLine(ProgressRate rate) const {
 }
 
 void ProgressPhase::Run(const std::stop_token& stop) {
+  // A thread of umbra's own, so it sets the state every thread runs with.
   ConfigureThreadFloatingPoint();
+  // A condition variable that nothing notifies: its wait sleeps kInterval,
+  // and ends early when the stop token is triggered.
   std::mutex mutex;
   std::condition_variable_any wake;
   std::unique_lock lock(mutex);
@@ -159,6 +180,8 @@ void ProgressPhase::Finish() {
   }
   const std::uint64_t done = done_.load(std::memory_order_relaxed);
   const std::uint64_t total = total_.load(std::memory_order_relaxed);
+  // A finished phase did all its work: shown as total/total, or as the
+  // count when it never knew a total.
   const std::uint64_t all = total == kUnknownTotal ? done : total;
   const std::chrono::duration<double> elapsed =
       std::chrono::steady_clock::now() - start_;

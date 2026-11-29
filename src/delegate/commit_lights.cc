@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The commit of the lights to the devices, as the change set, and the
+// warnings about them. A light's emission and shaping are explained in
+// src/delegate/light.h; here a light is only added, updated or removed.
+//
+// How the lights commit:
+//   1. Commit every light that targets no portals, then the domes that do:
+//      a dome needs the ids its portals hold once committed.
+//   2. For each light, count it: an unsupported type, a portal no dome
+//      guides, its motion outcome, and, if it synced since the last
+//      commit, its notes and its fatal error.
+//   3. A light that is not committed (hidden, without an instance, or a
+//      portal no dome guides) is removed from the ledger, its textures
+//      released and its removal recorded.
+//   4. A light that synced is held: a dome gets its portals' ids, the
+//      textures it reads replace those it read, and it is added or
+//      updated whole. A light that did not sync is left as the devices
+//      hold it.
 
 #include "commit_lights.h"
 
@@ -22,7 +40,8 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// The texture of `light`'s shape, if any.
+// The texture of `light`'s shape, if any: a rect light's or a dome's, the
+// only shapes that take one.
 std::vector<host::Texture> TexturesOf(const host::Light& light) {
   std::optional<host::Texture> texture;
   if (const auto* rect = std::get_if<host::Light::Rect>(&light.shape)) {
@@ -54,6 +73,8 @@ void Lights::Count(const pxr::SdfPath& path, const LightPrim& light) {
     return;
   }
   motion_->Add(path, light.motion_outcome());
+  // A light that did not sync was counted when it last did: its notes
+  // were reported then.
   if (!light.IsChanged()) {
     return;
   }
@@ -74,6 +95,7 @@ void Lights::AssignPortals(const pxr::SdfPath& path, LightPrim& light) {
       ignored = ignored.value_or(target);
       continue;
     }
+    // Only a portal committed has an id: CommitAll committed it first.
     const HeldLight* held = ledger_->lights.Find(target);
     if (prims_->guided_portals.contains(target) && held != nullptr) {
       ids.push_back(held->id);

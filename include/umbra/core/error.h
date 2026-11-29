@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The error every fallible umbra operation returns, as
+// std::expected<T, Error>: a code a caller can act on and a message a person
+// can read.
 
 #ifndef UMBRA_CORE_ERROR_H_
 #define UMBRA_CORE_ERROR_H_
@@ -33,15 +37,21 @@ enum class ErrorCode : std::uint8_t {
 // discarding one is an error.
 class [[nodiscard]] Error {
  public:
+  // An error of kind `code`, explained by `message`.
   Error(ErrorCode code, std::string message);
 
+  // See code_.
   [[nodiscard]] ErrorCode code() const { return code_; }
+  // See message_. The view lives as long as the Error.
   [[nodiscard]] std::string_view message() const UMBRA_LIFETIMEBOUND {
     return message_;
   }
 
  private:
+  // What kind of failure it is, for callers that react to it.
   ErrorCode code_;
+  // What failed and why, for a person: one line naming the value or the call
+  // at fault, which the caller may prefix with its own context.
   std::string message_;
 };
 

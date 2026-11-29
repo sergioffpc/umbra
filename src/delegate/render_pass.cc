@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a render pass renders one render product and denoises it.
+//
+// 1. It reads the pass state's AOV bindings (HdRenderPassAovBinding): the
+//    buffers of the product's vars come first, in its order, then those of
+//    the denoise's inputs it has no var of. Each binding whose render var a
+//    device renders becomes a film var; each of the product's vars, a var
+//    the display shows; the denoise's inputs and outputs are found by
+//    their bindings' aovName.
+// 2. It makes the frame parameters of the product, with the frame's
+//    shutter, and a tile queue over the product's data window, the counter
+//    every device takes its tiles from.
+// 3. If a display is given, a host thread of its own polls the queue every
+//    50 ms and shows each tile once it is finished, then once more at the
+//    end for the last ones.
+// 4. Every device renders on its own host thread until the queue is empty;
+//    the pass waits for all of them. A queue with tiles never taken means
+//    no device could render, which fails the pass.
+// 5. If the product has a denoisedColor var, the color is denoised from
+//    the albedo and the normal into the first such buffer, which is copied
+//    into the others; the display is updated once more, whole.
 
 #include "render_pass.h"
 
@@ -50,7 +71,10 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The source a device renders for the AOV `name`, if any.
+// The source a device renders for the render var `name`; none for
+// denoisedColor,
+// lpe, primvar and a name umbra does not know, whose buffers stay at 0
+// until something else fills them.
 std::optional<device::VarSource> SourceOf(const pxr::TfToken& name) {
   for (const RenderVarTraits& var : kRenderVars) {
     if (AovName(var.source) == name) {
@@ -61,7 +85,8 @@ std::optional<device::VarSource> SourceOf(const pxr::TfToken& name) {
 }
 
 // The frame parameters of `product`, with the shutter of `frame`, rendering
-// `vars`.
+// `vars`: the frame's are per settings, and the product's own camera,
+// image, motion blur, depth of field and samples replace them.
 device::FrameParameters FrameOf(const RenderProduct& product,
                                 const device::FrameParameters& frame,
                                 std::span<const device::FilmVar> vars) {
@@ -76,11 +101,13 @@ device::FrameParameters FrameOf(const RenderProduct& product,
   };
 }
 
-// How often a display looks for the tiles finished since it last looked.
+// How often a display looks for the tiles finished since it last looked:
+// often enough to look live, rarely enough that polling every tile's flag
+// costs nothing beside the render.
 constexpr std::chrono::milliseconds kDisplayInterval{50};
 
 // Shows on `display` the tiles of `tiles` finished since `shown`, which
-// marks those it showed.
+// marks those it showed, one byte per tile, so that each is shown once.
 void ShowFinished(Display& display, const device::TileQueue& tiles,
                   std::vector<std::uint8_t>& shown) {
   for (std::uint64_t tile = 0; tile < tiles.count(); ++tile) {
@@ -98,6 +125,8 @@ void ShowFinished(Display& display, const device::TileQueue& tiles,
 void Feed(const std::stop_token& stop, Display& display,
           const RenderProduct& product, std::span<const RenderedVar> vars,
           const device::TileQueue& tiles) {
+  // Every host thread of the render computes with the same floating point
+  // modes (see include/umbra/core/floating_point.h).
   core::ConfigureThreadFloatingPoint();
   display.Begin(product, vars);
   std::vector<std::uint8_t> shown(static_cast<std::size_t>(tiles.count()));
@@ -114,7 +143,7 @@ void Feed(const std::stop_token& stop, Display& display,
 }
 
 // The render buffers a denoise reads and writes among `bindings`: the first
-// of each input AOV, and every denoisedColor AOV.
+// of each input render var, and every one of denoisedColor.
 DenoiseBuffers DenoiseBuffersOf(
     const pxr::HdRenderPassAovBindingVector& bindings) {
   static const pxr::TfToken kColor = AovName(RenderVarSource::kColor);
@@ -144,7 +173,10 @@ DenoiseBuffers DenoiseBuffersOf(
 
 // The vars a product's devices render, and those a display shows.
 struct BoundVars {
+  // Those of the render vars a device renders, the product's and the denoise's
+  // inputs, each with its buffer's pixels.
   std::vector<device::FilmVar> rendered;
+  // The product's vars, every one, in its order.
   std::vector<RenderedVar> shown;
 };
 
@@ -176,7 +208,7 @@ BoundVars BoundVarsOf(const RenderProduct& product,
   return bound;
 }
 
-// "cpu0, cpu1".
+// The names of `devices`, for an error: "cpu0, cpu1".
 std::string Names(std::span<device::Device* const> devices) {
   std::string names;
   for (const device::Device* device : devices) {
@@ -198,6 +230,7 @@ bool RenderBuffer::Allocate(
   const std::size_t components = pxr::HdGetComponentCount(format);
   const int width = dimensions.x;
   const int height = dimensions.y;
+  // FloatFormat round-trips only a float32 format of 1 to 4 channels.
   if (multi_sampled || dimensions.z != 1 || width < 0 || height < 0 ||
       FloatFormat(static_cast<std::uint32_t>(components)) != format) {
     return false;
@@ -335,6 +368,8 @@ std::expected<void, Error> RenderPass::Render(
   if (!rendered.has_value()) {
     return rendered;
   }
+  // Every device returned without error, yet tiles were left: none of
+  // them takes tiles of this product.
   if (tiles.taken() < tiles.count()) {
     return std::unexpected(Error(
         ErrorCode::kUnavailable,
@@ -378,6 +413,7 @@ std::expected<void, Error> RenderPass::Denoise(const DenoiseBuffers& buffers) {
         Error(denoised.error().code(),
               std::format("{}: {}", product.file, denoised.error().message())));
   }
+  // The other denoisedColor vars copy the first: one image, denoised once.
   for (RenderBuffer* const other : buffers.outputs | std::views::drop(1)) {
     std::ranges::copy(output.pixels(), other->pixels().begin());
   }

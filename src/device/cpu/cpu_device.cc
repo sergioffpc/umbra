@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The CPU device of a NUMA node: it runs its commits and renders on its
+// arena, bound to the node, so that everything they allocate and touch lies
+// in the node's memory (docs/adr/0013-devices-render-from-their-own-memory.md;
+// see include/umbra/core/cpu_topology.h for NUMA). It traces rays through
+// its two-level Embree BVH; see src/device/cpu/trace.h.
+//
+// How it works:
+//
+// 1. Commit applies the change set on the arena (src/device/cpu/commit.h):
+//    ids, copies, BVHs and the top level. On failure it drops the top level,
+//    whose instances may point to BVHs or copies the failed commit
+//    replaced.
+// 2. Render makes the product's camera model from the camera it holds, plans
+//    the film's layout, then, on the arena, readies the film and the
+//    sampler's cache and renders the tiles it takes, one batch of as many
+//    tiles as the arena has threads at a time (src/device/cpu/render.h).
+// 3. Intersect traces one ray through the top level of the last commit.
 
 #include "umbra/device/cpu/cpu_device.h"
 
@@ -39,15 +57,23 @@ using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 using ::umbra::device::cpu::internal::Status;
 
+// Everything a CPU device holds. Members are made in order: the arena
+// takes the name, which outlives it.
 struct CpuDevice::State {
   explicit State(int node)
       : name(device::DeviceName(device::DeviceKind::kCpu, node)),
         arena(node, name) {}
 
+  // "cpu<node>".
   std::string name;
+  // Its oneTBB arena, bound to the node, which runs every commit and render.
   internal::Arena arena;
+  // The process's Embree device, as it was when the device was made; null
+  // when Embree was not initialized, and every commit then fails.
   RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
+  // Its copies of the prims, their BVHs and the top level.
   internal::Held held;
+  // Its film and sampler's cache, kept across renders.
   internal::Film film;
 };
 
@@ -98,6 +124,8 @@ std::expected<void, Error> CpuDevice::Render(
                           device::kMaxFilmPlanes, frame.vars.size())));
   }
   Status status;
+  // On the arena: the film and the sampler's cache are first touched, so
+  // allocated, on the node, and the tiles render on its threads.
   state.arena.Execute([&] {
     internal::PrepareFilm(state.film, *layout, state.name);
     const internal::RenderInputs inputs{
@@ -108,6 +136,7 @@ std::expected<void, Error> CpuDevice::Render(
                 .sampler_cache = state.film.sampler_cache.data(),
                 .samples_per_pixel = frame.samples_per_pixel,
             },
+        // One tile per thread of the arena in each batch.
         .batch_size = static_cast<std::uint64_t>(state.arena.concurrency()),
     };
     status = internal::RenderBatches(

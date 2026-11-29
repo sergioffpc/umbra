@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the render products of the render settings are converted. What a
+// product is, and how it frames its camera, is in
+// src/delegate/commit_products.h.
+//
+// 1. A settings prim with no products renders one implicit product, named
+//    after the scene's file, of one half-float color var.
+// 2. Every other product needs orderedVars and a Camera; its camera is
+//    indexed, so that the devices hold it, and its file, the frame number
+//    expanded, is prepared for writing.
+// 3. Each var is matched to the quantity umbra renders for it by its
+//    sourceType and sourceName; a var with none is left out, and an lpe or
+//    primvar var is kept but stays 0. A product left with no var fails.
+// 4. umbra:samplesPerPixel comes from the product, else the settings, else
+//    the default of 64.
+// 5. The product's data window, in pixels, is found from its
+//    dataWindowNDC, and its camera's transforms at the frame give its
+//    worldToCamera and worldToNDC and its file's pixel aspect ratio.
 
 #include "commit_products.h"
 
@@ -75,9 +93,12 @@ std::optional<RenderVarSource> SourceOf(const pxr::TfToken& source_type,
 }
 
 // The components of a value of `data_type`: its trailing count (color3f,
-// float2, texCoord2h), or 1 for a scalar (float, half, int).
+// float2, texCoord2h), or 1 for a scalar (float, half, int) or a count
+// outside 1 to 4.
 std::uint32_t ComponentsOf(std::string_view data_type) {
   std::string_view name = data_type;
+  // Strip the letters of a precision suffix ("f", "h", "d") that follow
+  // the count, so that the count is the last character.
   while (!name.empty() &&
          std::isalpha(static_cast<unsigned char>(name.back())) != 0 &&
          name.size() > 1 &&
@@ -93,7 +114,9 @@ std::uint32_t ComponentsOf(std::string_view data_type) {
   return 1;
 }
 
-// The channels of a var of `source` whose dataType is `data_type`.
+// The channels of a var of `source` whose dataType is `data_type`: those
+// umbra's var of that source has, or, for a source of no fixed channels
+// (lpe, primvar), those of its dataType.
 std::uint32_t VarChannels(RenderVarSource source, std::string_view data_type) {
   const std::uint32_t channels = RenderVarOf(source).channels;
   return channels != 0 ? channels : ComponentsOf(data_type);
@@ -147,10 +170,13 @@ void ReportVars(const Tally& vars, std::string_view what,
                             vars.first_path(), consequence));
 }
 
-// The default of umbra:samplesPerPixel.
+// The default of umbra:samplesPerPixel: the Monte Carlo estimate of each
+// pixel averages this many camera rays (include/umbra/device/sampler.h).
 constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
 
-// A product with the framing of `base` and no vars, for `file`.
+// A product with the framing of `base` and no vars, for `file`, seen
+// through `camera`; its window and transforms are left for Frame, and its
+// file's pixel aspect ratio the authored one until then.
 RenderProduct Framed(std::string file, device::CameraId camera,
                      const SettingsBase& base) {
   return {
@@ -212,6 +238,8 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
                                        const host::Camera& at_frame,
                                        std::string_view owner) {
   const Imath::M44d& camera_to_world = at_frame.camera_to_world.at(0);
+  // A transform with no inverse maps the scene onto a plane or a point: no
+  // world-to-camera transform exists to record.
   const double determinant = camera_to_world.determinant();
   if (!std::isfinite(determinant) || determinant == 0.0) {
     return std::unexpected(
@@ -220,12 +248,17 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
                           "singular",
                           owner, at_frame.path)));
   }
+  // A view of the camera at the frame, its id unused, for the camera
+  // model's projection.
   const device::Camera view =
       ChangeSetBuilder::CameraOf(device::CameraId{}, at_frame);
   const Imath::M44d world_to_camera = camera_to_world.inverse();
   product.world_to_camera = world_to_camera;
+  // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
       world_to_camera * device::CameraToNdc(view, ImageOf(product));
+  // The aperture, conformed to the image, may squeeze the pixels: the file
+  // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(
       device::ConformAperture(at_frame.aperture, product.resolution,
                               static_cast<double>(product.pixel_aspect_ratio),

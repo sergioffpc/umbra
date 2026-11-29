@@ -7,6 +7,60 @@
 // their host copies. Hydra syncs rprims in parallel, each into its own prim.
 // The delegate's CommitResources commits the host copies to the devices,
 // then frees them (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// Hydra. Hydra is OpenUSD's rendering framework: it stands between a scene
+// (a USD stage, read through a chain of scene indices) and a renderer, so
+// that a renderer sees the scene as prims of a few kinds rather than as
+// USD's schemas. A render index holds the prims; a render delegate, the
+// renderer's side, creates a prim of its own for each prim of a type it
+// takes, and Hydra calls each prim's Sync when it is dirty. There are three
+// kinds: rprims, the geometry drawn (meshes, curves, points, volumes);
+// sprims, the state the geometry is seen with (cameras, lights,
+// materials); and bprims, buffers (the render settings, the render
+// buffers). A change tracker keeps per prim a mask of dirty bits, one per
+// part of it (its points, its transform, its primvars, ...), set when the
+// scene changes and cleared by the prim's Sync, so that a frame after the
+// first syncs only the prims, and only the parts of them, that changed.
+//
+// Sync, then commit. HdEngine::Execute runs one frame in phases, and the
+// delegate splits its work along them:
+//
+// 1. Sync. Hydra syncs the bprims and the sprims (render settings, cameras,
+//    lights, materials), then the tasks, then the rprims (meshes), these in
+//    parallel. Each prim pulls from the scene what its dirty bits name and
+//    converts it into its host copy, in umbra's types and units (see
+//    src/delegate/host_copy.h): Gf's types become Imath's, lengths become
+//    meters, colors become ACEScg. A prim writes only its own host copy,
+//    so the parallel syncs share nothing and take no lock. Between the
+//    sprims and the rprims, the render task's Sync has the delegate choose
+//    what the rprims depend on and the sprims decide: the shutter the
+//    motion is sampled over (ChooseShutter), the view the limit surfaces
+//    are diced for (ChooseDicing), and the lights placed over that shutter
+//    (Place). No device reads anything during the sync.
+// 2. Commit. Once every prim has synced, Hydra calls CommitResources, on
+//    one thread, which sees every prim at once. It builds the change set
+//    (the prims added, updated and removed since the last commit, by dense
+//    id, with what changed in each) from the host copies and from what the
+//    devices hold after the last commit, and hands it to every device. Each
+//    device copies what it needs into its own memory and builds or updates
+//    its render data from it before the commit returns. The delegate then
+//    frees every host copy, whether the commit succeeded or not: from here
+//    on only the devices' copies exist.
+// 3. Render. The render task's Execute renders each render product through
+//    a render pass, from the devices' own memory only.
+//
+// Why two steps rather than one. A device renders only from its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md), so whatever the
+// prims convert must reach every device before a pixel renders. The sync
+// is Hydra's: per prim, in parallel, in an order Hydra chooses, which is
+// the cheapest place to convert each prim but where no prim can see the
+// others. The commit sees them all: it resolves what refers to what (a
+// mesh to its material, an instancer to its prototypes, a dome light to
+// its portals), assigns the ids every device shares, and gives each device
+// the whole change at once, so that it rebuilds or refits its acceleration
+// structures once per frame rather than once per prim. Freeing the host
+// copies after the commit keeps them in host memory only for that
+// hand-off.
 
 #ifndef UMBRA_DELEGATE_HYDRA_H_
 #define UMBRA_DELEGATE_HYDRA_H_
@@ -59,15 +113,29 @@ namespace pxr = PXR_NS;
 // The prims the delegate synced, by path, as CommitResources sees them, and
 // the shutter they were sampled over. Their headers come with this one,
 // which the commit reads them through.
+// Each map holds every live prim of its kind, Hydra's to own: the delegate
+// adds a prim as Hydra creates it and forgets it as Hydra destroys it.
 struct SyncedPrims {
+  // The shutter the motion of this frame is sampled over, relative to the
+  // frame; empty when there is no motion blur (see ChooseShutter).
   host::Shutter shutter;
+  // The view the limit surfaces are diced for (see ChooseDicing).
   DicingView dicing;
+  // The RenderSettings prims; the commit reads the one the render uses.
   std::map<pxr::SdfPath, const RenderSettingsPrim*> settings;
+  // The cameras, whose host copies the commit reads and the delegate frees.
   std::map<pxr::SdfPath, CameraPrim*> cameras;
+  // The materials, as above.
   std::map<pxr::SdfPath, MaterialPrim*> materials;
+  // The meshes, as above.
   std::map<pxr::SdfPath, MeshPrim*> meshes;
+  // The instancers, which place the meshes' instances; they hold no host
+  // copy to free.
   std::map<pxr::SdfPath, const InstancerPrim*> instancers;
+  // The rprims of the types umbra does not take, only counted and warned
+  // about.
   std::map<pxr::SdfPath, const UnsupportedPrim*> unsupported;
+  // The lights, as the cameras.
   std::map<pxr::SdfPath, LightPrim*> lights;
   // The PortalLights placed that a dome light placed targets: those
   // committed.
@@ -79,20 +147,32 @@ struct SyncedPrims {
 // counts the prims, built only when the debug log is on, and empty
 // otherwise.
 struct Committed {
+  // The render settings committed, which stay on the host: the render task
+  // creates the render buffers and the outputs write the files from them.
   RenderSettings settings;
+  // What every device takes besides its render data to render a product of
+  // this frame.
   device::FrameParameters frame;
+  // The debug line's counts, or empty when the debug log is off.
   std::string description;
 };
 
 // What commits the host copies of the synced prims to the devices: what it
-// gives the host, or the error that stops the render.
+// gives the host, or the error that stops the render. CommitResources calls
+// it once per frame, on Hydra's thread; the session's builds the change set
+// against its ledger (see src/delegate/commit.h). A function rather than a
+// call into commit.h, so that the delegate does not own the ledger.
 using Committer =
     std::function<std::expected<Committed, core::Error>(SyncedPrims& prims)>;
 
 // The conventions of the stage the delegate syncs: the length of its unit, in
 // meters, and its up axis.
 struct StageConventions {
+  // The stage's metersPerUnit, above 0: a length of 1 in the stage is that
+  // many meters (see src/delegate/meters.h).
   double meters_per_unit = 1.0;
+  // The stage's upAxis, Y or Z; its opposite is the down direction the
+  // lights' IES profiles tilt from (see src/delegate/ies_tilt.h).
   UpAxis up_axis = UpAxis::kY;
 };
 
@@ -120,11 +200,13 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   RenderDelegate& operator=(RenderDelegate&&) = delete;
   ~RenderDelegate() override;
 
-  // The prims Hydra created, which it syncs: the total of the phase.
+  // The prims Hydra created, which it syncs: the total of the phase. Cheap:
+  // the sum of the maps' sizes.
   [[nodiscard]] std::size_t PrimCount() const;
 
   // The render tags of the rprims to sync: the purposes the settings
-  // include, once synced.
+  // include, once synced, with "default" as Hydra's "geometry". Empty when
+  // `settings` has not synced.
   [[nodiscard]] pxr::TfTokenVector RenderTags(
       const pxr::SdfPath& settings) const;
 
@@ -159,21 +241,33 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   [[nodiscard]] const Committed* UMBRA_NULLABLE
   PeekCommitted() const UMBRA_LIFETIMEBOUND;
 
+  // Meshes, and the curves, points and volumes it only counts.
   [[nodiscard]] const pxr::TfTokenVector& GetSupportedRprimTypes()
       const override;
+  // Cameras, materials, ext computations and UsdLux's lights.
   [[nodiscard]] const pxr::TfTokenVector& GetSupportedSprimTypes()
       const override;
+  // The render settings only: the render task creates its render buffers
+  // itself, outside the render index.
   [[nodiscard]] const pxr::TfTokenVector& GetSupportedBprimTypes()
       const override;
+  // "full": umbra renders final images, so meshes bind the material of the
+  // full purpose, else that of all purposes.
   [[nodiscard]] pxr::TfToken GetMaterialBindingPurpose() const override;
+  // The material networks umbra reads: see src/delegate/material.h.
   [[nodiscard]] pxr::TfTokenVector GetMaterialRenderContexts() const override;
   [[nodiscard]] pxr::TfTokenVector GetShaderSourceTypes() const override;
   [[nodiscard]] pxr::HdResourceRegistrySharedPtr GetResourceRegistry()
       const override;
-  // umbra's RenderPass, on the delegate's devices.
+  // umbra's RenderPass, on the delegate's devices (see
+  // src/delegate/render_pass.h).
   pxr::HdRenderPassSharedPtr CreateRenderPass(
       pxr::HdRenderIndex* index,
       const pxr::HdRprimCollection& collection) override;
+  // The prims, each added to its map of prims_ as it is created and
+  // forgotten as it is destroyed. A type umbra does not take gives null.
+  // The fallback prims, and hdsi's fallback render settings, are kept out
+  // of prims_: they stand for no prim of the stage and are never committed.
   pxr::HdInstancer* CreateInstancer(pxr::HdSceneDelegate* delegate,
                                     const pxr::SdfPath& prim_id) override;
   void DestroyInstancer(pxr::HdInstancer* instancer) override;
@@ -190,6 +284,10 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   pxr::HdBprim* UMBRA_NULLABLE
   CreateFallbackBprim(const pxr::TfToken& type_id) override;
   void DestroyBprim(pxr::HdBprim* bprim) override;
+  // The commit: see the file's description. On the first frame, counts the
+  // rprims Hydra did not sync first, so that the phase completes. Then calls
+  // the committer, keeps what it gives for TakeCommitted, and frees every
+  // host copy.
   void CommitResources(pxr::HdChangeTracker* tracker) override;
 
  private:
@@ -209,15 +307,27 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   void ReadDomesAgain(const pxr::SdfPath& portal,
                       const pxr::TfTokenVector& render_tags);
 
+  // What the prims count their syncs into; outlives the delegate.
   SyncCounter* counter_;
+  // The stage Hydra syncs, which the render settings read the dataType of
+  // their render vars from; outlives the delegate.
   const pxr::UsdStage* stage_;
+  // The stage's conventions: see StageConventions.
   double meters_per_unit_;
   UpAxis up_axis_;
+  // Called by each CommitResources.
   Committer committer_;
+  // The devices every render pass renders on; they outlive the delegate.
   std::span<device::Device* const> devices_;
+  // Hydra's resource registry, which umbra leaves empty: the devices hold
+  // its resources, in their own memory.
   pxr::HdResourceRegistrySharedPtr registry_;
+  // Every live prim, and the shutter and view of this frame.
   SyncedPrims prims_;
+  // The commits so far: 0 until the first frame commits, when the rprims
+  // not synced are counted.
   std::size_t commits_ = 0;
+  // What the last CommitResources gave, until TakeCommitted takes it.
   std::optional<std::expected<Committed, core::Error>> committed_;
 };
 

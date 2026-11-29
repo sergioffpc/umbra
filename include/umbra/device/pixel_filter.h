@@ -1,13 +1,76 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The pixel filter: a Blackman-Harris window, 1.5 pixels wide, separable in
-// x and y, which is sampled rather than splatted
-// (docs/adr/0014-frames-render-in-tiles-from-one-counter.md). Each sample's
-// offset from its pixel's center follows the filter's distribution, by
-// filter importance sampling, and the sample counts with weight 1 for its
-// pixel alone. These functions are single-source, and never allocate
+// The pixel filter every device samples its camera rays with: where in a
+// pixel each sample lands, so that the pixel's value is the image filtered
+// by a Blackman-Harris window rather than a box. These functions are
+// single-source, and never allocate
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
+//
+// Reconstruction. The radiance L reaching the film (the flux a ray carries per
+// unit projected area and solid angle, in W/(m²·sr); see src/delegate/light.h)
+// is a continuous image; a pixel is one value of it. Taking L at the pixel's
+// center alone aliases: detail finer than the pixel grid comes back as false
+// patterns and jagged edges. A pixel's value is instead a weighted average of L
+// around its center,
+//
+//   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
+//
+// with x a point of the film and c the pixel's center, both in pixels, and
+// f the filter, unitless, which falls to 0 a little way from the center.
+// A box filter, 1 inside the pixel and 0 outside, keeps much of the detail
+// the grid cannot hold; the ideal low-pass filter, the sinc, is infinitely
+// wide and has negative lobes. A window, a smooth bump of finite width,
+// is a compromise between the two: umbra's is the four-term
+// Blackman-Harris window, whose spectrum leaks very little beyond its main
+// lobe, 1.5 pixels wide so that the footprints of neighboring pixels
+// overlap and blend.
+//
+// The filter is separable, f(x, y) = w(x)·w(y), with, along one axis,
+//
+//   w(s) = a₀ − a₁ cos(2πs) + a₂ cos(4πs) − a₃ cos(6πs),
+//   s = x / W + 1/2 ∈ [0, 1]
+//
+// where x is the offset from the center, in pixels, W = 1.5 pixels the
+// width, and a₀ = 0.35875, a₁ = 0.48829, a₂ = 0.14128, a₃ = 0.01168. It is
+// 1 at the center (s = 1/2), about 6·10⁻⁵ at its edges, never negative, and
+// integrates to ∫₀¹ w(s) ds = a₀ since every cosine integrates to 0 over
+// whole periods.
+//
+// Filter importance sampling. Rather than weighting each sample into every
+// pixel within the filter's reach (splatting), each sample's offset from
+// its pixel's center is drawn with a density proportional to the filter,
+// p(x) = f(x) / ∫ f, the filter normalized. The Monte Carlo estimator of I
+// (see include/umbra/device/sampler.h) is then (1/N) Σᵢ f(Xᵢ) L(Xᵢ) /
+// (p(Xᵢ) ∫ f) = (1/N) Σᵢ L(Xᵢ): every sample weighs 1, and counts for its
+// own pixel alone. A pixel's value is the plain mean of its samples, so a
+// tile needs no margin of its neighbors' samples and devices render tiles
+// independently (docs/adr/0014-frames-render-in-tiles-from-one-counter.md).
+// A sample weight of 1 requires p ≥ 0, so the filter must be non-negative,
+// which Blackman-Harris is; a filter with negative lobes, such as
+// Mitchell-Netravali, could not be sampled this way.
+//
+// Along one axis, the density, per pixel, is p(x) = w(x/W + 1/2) / (a₀ W)
+// for |x| ≤ W/2 and 0 beyond, and its cumulative distribution, in terms of
+// s, is
+//
+//   C(s) = [a₀ s − a₁/(2π) sin(2πs) + a₂/(4π) sin(4πs)
+//           − a₃/(6π) sin(6πs)] / a₀,
+//
+// from C(0) = 0 to C(1) = 1. A uniform u in [0, 1) maps to the offset
+// x = W (C⁻¹(u) − 1/2), which is distributed with p (inversion). C has no
+// closed-form inverse, so SamplePixelFilter solves C(s) = u numerically.
+// By separability, the two axes are sampled apart from two uniforms.
+//
+// Sources:
+// - Fredric J. Harris, "On the Use of Windows for Harmonic Analysis with
+//   the Discrete Fourier Transform", Proceedings of the IEEE 66(1), 1978,
+//   doi:10.1109/PROC.1978.10837; the four-term Blackman-Harris window and
+//   its coefficients.
+// - Manfred Ernst, Marc Stamminger and Günther Greiner, "Filter Importance
+//   Sampling", IEEE Symposium on Interactive Ray Tracing, 2006,
+//   doi:10.1109/RT.2006.280210; drawing samples from the filter, each of
+//   weight 1, rather than weighting them.
 
 #ifndef UMBRA_DEVICE_PIXEL_FILTER_H_
 #define UMBRA_DEVICE_PIXEL_FILTER_H_
@@ -25,27 +88,37 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// The width of the filter, in pixels: it reaches half of it on each side of
-// a pixel's center.
+// The width W of the filter, in pixels: it reaches W/2 on each side of a
+// pixel's center, so that a sample may land up to a quarter of a pixel
+// inside each neighbor, and still counts for its own pixel.
 inline constexpr float kPixelFilterWidth = 1.5F;
 
 namespace pixel_filter_internal {
 
-// The coefficients of the four-term Blackman-Harris window.
+// The coefficients a₀ to a₃ of the four-term Blackman-Harris window, which
+// sum to 1, its value at its center. a₀ is also its integral over its
+// width, s from 0 to 1.
 inline constexpr float kA0 = 0.35875F;
+// See kA0.
 inline constexpr float kA1 = 0.48829F;
+// See kA0.
 inline constexpr float kA2 = 0.14128F;
+// See kA0.
 inline constexpr float kA3 = 0.01168F;
+// 2π: the window's cosines have periods of 1, 1/2 and 1/3 in s.
 inline constexpr float kTwoPi = 2.0F * std::numbers::pi_v<float>;
 
-// The window at `across`, from 0 to 1 across its width: 1 at its center.
+// The window w(s) at s = `across`, from 0 to 1 across its width: 1 at its
+// center, about 6·10⁻⁵ at either edge. Unitless.
 UMBRA_HOST_DEVICE inline float Window(float across) UMBRA_NONBLOCKING {
   return kA0 - (kA1 * std::cos(kTwoPi * across)) +
          (kA2 * std::cos(2.0F * kTwoPi * across)) -
          (kA3 * std::cos(3.0F * kTwoPi * across));
 }
 
-// The fraction of the window's integral from 0 to `across`.
+// The fraction C(s) of the window's integral from 0 to s = `across`: the
+// cumulative distribution of the filter along one axis, from 0 at s = 0 to
+// 1 at s = 1, increasing, since its derivative w(s) / a₀ is positive.
 UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
   const float integral =
       (kA0 * across) - (kA1 / kTwoPi * std::sin(kTwoPi * across)) +
@@ -56,9 +129,10 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
 
 }  // namespace pixel_filter_internal
 
-// The density of the filter's distribution along one axis, per pixel, at
-// `offset` pixels from the center: it integrates to 1 over the filter's
-// width, and is 0 beyond it.
+// The density p(x) of the filter's distribution along one axis, per pixel,
+// at x = `offset` pixels from the center: w(x/W + 1/2) / (a₀ W), which
+// integrates to 1 over the filter's width, and is 0 beyond it. The
+// two-dimensional density is the product of the two axes'.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float PixelFilterDensity(float offset)
     UMBRA_NONBLOCKING {
   using pixel_filter_internal::kA0;
@@ -70,9 +144,19 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float PixelFilterDensity(float offset)
          (kA0 * kPixelFilterWidth);
 }
 
-// The offset along one axis, within the filter's width, at which a fraction
-// `uniform`, from 0 to 1, of the distribution lies below: the inverse of its
-// cumulative distribution, by Newton's method kept within a bracket.
+// The offset along one axis, in pixels, within the filter's width, at which
+// a fraction `uniform`, from 0 to 1, of the distribution lies below: the
+// inverse of its cumulative distribution, x = W (C⁻¹(u) − 1/2). An offset
+// so drawn is distributed with PixelFilterDensity.
+//
+// C(s) = u is solved by Newton's method kept within a bracket: from
+// s₀ = u, each step s ← s − (C(s) − u) / C'(s), with C'(s) = w(s) / a₀,
+// converges quadratically near the root; the bracket [low, high], which
+// always holds the root since C increases, shrinks at every step, and a
+// Newton step that would leave it is replaced by bisection. That keeps the
+// iteration safe near the edges, where w is close to 0 and a Newton step
+// would overshoot. It stops once a step moves s by less than 10⁻⁷, a
+// float's resolution near 1, or after 32 steps.
 UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
     UMBRA_NONBLOCKING {
   using pixel_filter_internal::Cumulative;
@@ -86,11 +170,15 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
   float across = Imath::clamp(uniform, 0.0F, 1.0F);
   for (int iteration = 0; iteration < kIterations; ++iteration) {
     const float error = Cumulative(across) - uniform;
+    // C increases: the root lies below `across` when C(across) > u, above
+    // it otherwise.
     if (error > 0.0F) {
       high = across;
     } else {
       low = across;
     }
+    // The Newton step along C'(s) = w(s) / a₀, or bisection where the slope
+    // vanishes or the step leaves the bracket.
     const float slope = Window(across) / kA0;
     float next = slope > 0.0F ? across - (error / slope) : 0.5F * (low + high);
     if (next <= low || next >= high) {
@@ -102,6 +190,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float SamplePixelFilter(float uniform)
       break;
     }
   }
+  // From s in [0, 1] to the offset in pixels from the center.
   return (across - 0.5F) * kPixelFilterWidth;
 }
 

@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The OSL bridge: the error handler of its shading systems and the
+// measure of its batch width. What a shader and a closure are is
+// summarised in include/umbra/ext/osl/osl.h.
+//
+// How the batch width is measured:
+//   1. Create a shading system on OSL's base renderer services, reporting
+//      to umbra's error handler, with fused multiply-add allowed, which
+//      batched execution needs.
+//   2. Ask it to configure batched execution at 16 lanes, then 8; the
+//      first it accepts is the width, 0 when it accepts none or OSL is
+//      built without batched execution.
+//   3. Remember the result for the process.
 
 #include "umbra/ext/osl/osl.h"
 
@@ -46,6 +59,7 @@ LogLevel LevelOf(int code) {
 // umbra's log, which filters it by level.
 class LogErrorHandler final : public OIIO::ErrorHandler {
  public:
+  // Logs `message` at umbra's level for `code`.
   void operator()(int code, const std::string& message) override {
     core::Log(LevelOf(code), LogComponent::kOsl, message);
   }
@@ -58,7 +72,8 @@ LogErrorHandler& ProcessHandler() {
   return handler;
 }
 
-// The batch widths umbra's OSL is built for, widest first.
+// The batch widths umbra's OSL is built for, widest first: 16 floats fill
+// an AVX-512 register, 8 an AVX2 one.
 constexpr std::array kBatchWidths = {16, 8};
 
 #if OSL_USE_BATCHED
@@ -72,6 +87,8 @@ int WidestBatch(OSL::ShadingSystem& shading) {
 }
 #endif
 
+// The widest batch a shading system can be configured for on this CPU, or
+// 0; a failure is logged as a warning and gives 0.
 int MeasureBatchWidth() {
 #if OSL_USE_BATCHED
   try {

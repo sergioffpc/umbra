@@ -3,7 +3,13 @@
 //
 // A kernel that calls the single-source code, for nvcc to compile it: camera
 // rays, the pixel filter, the sampler, the light shapes and the film.
-// Nothing runs it.
+// Nothing runs it. Single-source code is written once and compiled by clang
+// for the CPU devices and by nvcc for the GPU devices (see
+// include/umbra/device/single_source.h); a function that only the CPU
+// calls would otherwise never meet nvcc, and could drift out of what nvcc
+// accepts unseen. Building this file makes the build fail as soon as one
+// of them does. Its arithmetic means nothing: each result feeds the output
+// only so that no call is left unused.
 
 #include <cstdint>
 
@@ -15,6 +21,10 @@
 
 namespace umbra::device {
 
+// Calls every single-source entry point once per thread: a camera ray from
+// the sampler's samples, its intersection with a light's shape, the pixel
+// filter's density and sampling, and a placeholder pixel written into a
+// film of 32 × 1 pixels at `out`.
 __global__ void CallSingleSource(const CameraModel* model, const void* cache,
                                  const LightShape* shape,
                                  const FilmLayout* layout, float* out) {
