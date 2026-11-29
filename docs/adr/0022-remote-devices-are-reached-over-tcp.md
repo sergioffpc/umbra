@@ -49,6 +49,14 @@ ADR 0021 merges them, and sends one film and one count over its data
 connection. The coordinator merges the workers' films with its own devices',
 weighted by their counts, in a fixed order of the workers.
 
+The denoiser runs on the coordinator, once per product, on the render
+buffers this final merge fills, as it does on one machine. No worker
+denoises its own film. A worker's film holds only part of the samples, so
+it is noisier and its denoise smooths away more detail. The denoiser is not
+linear, so a mean of denoised films is not the denoise of their mean. And
+each denoised pixel depends on a wide neighbourhood, so the denoiser needs
+the whole converged image.
+
 ## A trusted network
 
 The connections carry no encryption and no authentication of their own: a
@@ -87,6 +95,9 @@ control connection would stay on TCP.
   change set or a film, and the worker's devices would stall.
 - **One shared counter that every remote device takes batches from.** Each
   batch would wait for a round trip across the network.
+- **Each worker denoising its film before sending it.** It would spread the
+  denoiser's work across the machines, but would denoise noisier images and
+  merge their errors, which a mean does not cancel.
 
 ## Consequences
 
