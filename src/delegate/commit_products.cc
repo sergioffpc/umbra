@@ -104,10 +104,18 @@ constexpr std::uint32_t kMaxChannels = 4;
 // matrix4d, whose count is its side.
 constexpr std::uint32_t kMaxTypeCount = 4;
 
+// The components of a quaternion (quatf, quath, quatd): a real part and an
+// imaginary vector of 3, though its type name carries no count.
+constexpr std::uint32_t kQuatComponents = 4;
+
 // The components of a value of `data_type`: its trailing count (color3f,
 // float2, texCoord2h), N² for an N×N matrix (matrix2d, matrix4d, frame4d),
-// or 1 for a scalar (float, half, int) or a count outside 1 to 4.
+// 4 for a quaternion, or 1 for a scalar (float, half, int) or a count
+// outside 1 to 4.
 std::uint32_t ComponentsOf(std::string_view data_type) {
+  if (data_type.starts_with("quat")) {
+    return kQuatComponents;
+  }
   std::string_view name = data_type;
   // Strip the letters of a precision suffix ("f", "h", "d") that follow
   // the count, so that the count is the last character.
