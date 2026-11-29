@@ -12,33 +12,6 @@ which explains how umbra works and how it is built, and
 All code, comments, documentation, commit messages, issues and pull requests
 are written in English.
 
-## Contents
-
-- [Your first contribution](#your-first-contribution)
-- [Repository layout](#repository-layout)
-- [Environment](#environment)
-  - [GPU hosts](#gpu-hosts)
-  - [Viewing images](#viewing-images)
-- [Daily commands](#daily-commands)
-- [Writing code](#writing-code)
-  - [Safety rules](#safety-rules)
-  - [Math](#math)
-  - [Documentation](#documentation)
-  - [Testing policy](#testing-policy)
-- [Third-party dependencies](#third-party-dependencies)
-- [Proposing changes](#proposing-changes)
-  - [Git flow](#git-flow)
-  - [Commit messages](#commit-messages)
-  - [Signed commits and tags](#signed-commits-and-tags)
-  - [Developer Certificate of Origin](#developer-certificate-of-origin)
-  - [Git hooks](#git-hooks)
-  - [Pull requests](#pull-requests)
-- [Releases](#releases)
-  - [Compatibility policy](#compatibility-policy)
-  - [Versioning and releases](#versioning-and-releases)
-- [Reporting issues](#reporting-issues)
-- [License](#license)
-
 ## Your first contribution
 
 These steps work on any Linux x86-64 host; a GPU and a display are optional.
