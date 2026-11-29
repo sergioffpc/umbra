@@ -20,7 +20,7 @@
 //   LoadStatistics       layers, prims, layer bytes   once per render
 //   FrameStatistics      the frame's total, peak RSS  once per frame
 //     SyncStatistics     prims, triangles, host-copy bytes
-//       PrimSyncStatistics   syncs, work              per prim type
+//       PrimSyncStatistics   syncs, work              per PrimType
 //       DicingStatistics     meshes, work, wall and CPU time, triangles
 //       HostCopyStatistics   bytes                    by kind
 //     CommitStatistics   devices
@@ -36,10 +36,13 @@
 #ifndef UMBRA_DELEGATE_FRAME_STATISTICS_H_
 #define UMBRA_DELEGATE_FRAME_STATISTICS_H_
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "umbra/core/safety.h"
@@ -66,6 +69,96 @@ struct LoadStatistics {
   // The layers backed by no file (anonymous, in memory), which count 0 in
   // layer_bytes.
   std::uint64_t fileless_layers = 0;
+};
+
+// The types of prim whose syncs are timed apart, each an index into
+// SyncStatistics::prim_types and kPrimTypeNames.
+enum class PrimType : std::uint8_t {
+  // A Mesh rprim, its dicing included.
+  kMesh,
+  // A Material sprim, its network translated.
+  kMaterial,
+  // One of UsdLux's lights.
+  kLight,
+  // A Camera sprim.
+  kCamera,
+  // A point instancer, or USD's native instancing, as Hydra gives it.
+  kInstancer,
+  // A RenderSettings prim.
+  kSettings,
+  // An rprim of a type umbra does not take, only counted.
+  kUnsupported,
+};
+
+// The number of PrimTypes.
+inline constexpr std::size_t kPrimTypes = 7;
+
+// Whether a line of the sync names a type of prim none of which synced.
+enum class ZeroSyncs : std::uint8_t {
+  // It does: the types every scene renders with.
+  kNamed,
+  // It leaves the type out.
+  kOmitted,
+};
+
+// How the debug lines and the report name a type of prim.
+struct PrimTypeName {
+  // Its key in the report's `sync.prim_types` ("meshes", "settings").
+  std::string_view key;
+  // One prim of it, in a line ("mesh", "render settings").
+  std::string_view singular;
+  // Several, in a line ("meshes", "render settings").
+  std::string_view plural;
+  // Whether the line of the syncs' counts names it at zero.
+  ZeroSyncs zero;
+};
+
+// The name of each PrimType, by its value, in the order the lines and the
+// report list them: adding a type adds its name here, and every line and
+// the report follow.
+inline constexpr std::array<PrimTypeName, kPrimTypes> kPrimTypeNames = {
+    PrimTypeName{
+        .key = "meshes",
+        .singular = "mesh",
+        .plural = "meshes",
+        .zero = ZeroSyncs::kNamed,
+    },
+    PrimTypeName{
+        .key = "materials",
+        .singular = "material",
+        .plural = "materials",
+        .zero = ZeroSyncs::kNamed,
+    },
+    PrimTypeName{
+        .key = "lights",
+        .singular = "light",
+        .plural = "lights",
+        .zero = ZeroSyncs::kNamed,
+    },
+    PrimTypeName{
+        .key = "cameras",
+        .singular = "camera",
+        .plural = "cameras",
+        .zero = ZeroSyncs::kNamed,
+    },
+    PrimTypeName{
+        .key = "instancers",
+        .singular = "instancer",
+        .plural = "instancers",
+        .zero = ZeroSyncs::kOmitted,
+    },
+    PrimTypeName{
+        .key = "settings",
+        .singular = "render settings",
+        .plural = "render settings",
+        .zero = ZeroSyncs::kOmitted,
+    },
+    PrimTypeName{
+        .key = "unsupported",
+        .singular = "unsupported rprim",
+        .plural = "unsupported rprims",
+        .zero = ZeroSyncs::kOmitted,
+    },
 };
 
 // The syncs of the prims of one type in a frame, and their work.
@@ -142,18 +235,16 @@ struct SyncStatistics {
   std::uint64_t host_copy_bytes = 0;
   // host_copy_bytes by kind.
   HostCopyStatistics host_copies;
-  // The syncs and work of each type of prim.
-  PrimSyncStatistics meshes;
-  PrimSyncStatistics materials;
-  PrimSyncStatistics lights;
-  PrimSyncStatistics cameras;
-  PrimSyncStatistics instancers;
-  // The RenderSettings prims.
-  PrimSyncStatistics settings;
-  // The rprims of the types umbra does not take, only counted.
-  PrimSyncStatistics unsupported;
+  // The syncs and work of each type of prim, by its PrimType's value.
+  std::array<PrimSyncStatistics, kPrimTypes> prim_types{};
   // The meshes diced, in the sync or for a new dicing view.
   DicingStatistics dicing;
+
+  // The syncs of the prims of `type`; cheap.
+  [[nodiscard]] const PrimSyncStatistics& syncs(PrimType type) const
+      UMBRA_LIFETIMEBOUND {
+    return prim_types.at(static_cast<std::size_t>(type));
+  }
 };
 
 // The commit of one device, as the device counted it: what each figure

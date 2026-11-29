@@ -69,7 +69,7 @@ DicingInstant DicingNow() {
 
 void SyncCounter::Begin(core::ProgressPhase& phase) {
   phase_ = &phase;
-  for (SyncTally& tally : kinds_) {
+  for (SyncTally& tally : types_) {
     tally.Reset();
   }
   diced_.store(0, std::memory_order_relaxed);
@@ -99,16 +99,9 @@ void SyncCounter::AddDicing(const Dicing& dicing) {
 }
 
 void SyncCounter::Read(SyncStatistics& sync) const {
-  const auto read = [this](PrimKind kind) {
-    return kinds_.at(static_cast<std::size_t>(kind)).Read();
-  };
-  sync.meshes = read(PrimKind::kMesh);
-  sync.materials = read(PrimKind::kMaterial);
-  sync.lights = read(PrimKind::kLight);
-  sync.cameras = read(PrimKind::kCamera);
-  sync.instancers = read(PrimKind::kInstancer);
-  sync.settings = read(PrimKind::kSettings);
-  sync.unsupported = read(PrimKind::kUnsupported);
+  for (std::size_t type = 0; type < kPrimTypes; ++type) {
+    sync.prim_types.at(type) = types_.at(type).Read();
+  }
   const std::uint64_t diced = diced_.load(std::memory_order_relaxed);
   sync.dicing = {
       .meshes = diced,

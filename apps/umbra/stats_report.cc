@@ -139,17 +139,18 @@ Value PrimSyncsOf(const delegate::PrimSyncStatistics& syncs) {
   };
 }
 
-// The syncs of each type of prim of `sync`.
+// The syncs of each type of prim of `sync`, under its key in
+// delegate::kPrimTypeNames.
 Value PrimTypesOf(const delegate::SyncStatistics& sync) {
-  return Object{
-      {.name = "meshes", .value = PrimSyncsOf(sync.meshes)},
-      {.name = "materials", .value = PrimSyncsOf(sync.materials)},
-      {.name = "lights", .value = PrimSyncsOf(sync.lights)},
-      {.name = "cameras", .value = PrimSyncsOf(sync.cameras)},
-      {.name = "instancers", .value = PrimSyncsOf(sync.instancers)},
-      {.name = "settings", .value = PrimSyncsOf(sync.settings)},
-      {.name = "unsupported", .value = PrimSyncsOf(sync.unsupported)},
-  };
+  Object types;
+  types.reserve(delegate::kPrimTypes);
+  for (std::size_t type = 0; type < delegate::kPrimTypes; ++type) {
+    types.push_back({
+        .name = std::string(delegate::kPrimTypeNames.at(type).key),
+        .value = PrimSyncsOf(sync.prim_types.at(type)),
+    });
+  }
+  return types;
 }
 
 // The dicings: the meshes, their work, wall and CPU time, and their

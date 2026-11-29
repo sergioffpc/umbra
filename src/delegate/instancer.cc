@@ -70,6 +70,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -393,7 +394,7 @@ InstancerPrim::InstancerPrim(pxr::HdSceneDelegate* delegate,
 void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
                          pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                          pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, PrimKind::kInstancer);
+  const SyncTimer timer(counter_, PrimType::kInstancer);
   _UpdateInstancer(delegate, dirty_bits);
   visibility_ = delegate->GetVisible(GetId()) ? Visibility::kVisible
                                               : Visibility::kInvisible;

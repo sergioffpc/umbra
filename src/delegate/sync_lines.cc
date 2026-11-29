@@ -6,13 +6,17 @@
 //
 // 1. Counts go through core::FormatCount, bytes through FormatBytes and
 //    times through FormatDuration, the formats ADR 0023 fixes.
-// 2. The work line orders the types of prim by their work, the most first,
+// 2. The counts line names the types of prim in the order of
+//    kPrimTypeNames, those that may be left out at zero only when any
+//    synced.
+// 3. The work line orders the types of prim by their work, the most first,
 //    and leaves out those that did not sync.
 
 #include "sync_lines.h"
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <string>
@@ -50,37 +54,32 @@ std::string LayersLine(const LoadStatistics& load) {
 }
 
 std::string SyncCountsLine(const SyncStatistics& sync) {
-  std::string line =
-      std::format("sync: {} ({} diced), {}, {}, {}",
-                  Counted(sync.meshes.prims, "mesh", "meshes"),
-                  core::FormatCount(sync.dicing.meshes),
-                  Counted(sync.lights.prims, "light", "lights"),
-                  Counted(sync.cameras.prims, "camera", "cameras"),
-                  Counted(sync.materials.prims, "material", "materials"));
-  if (sync.instancers.prims > 0) {
-    line += ", " + Counted(sync.instancers.prims, "instancer", "instancers");
-  }
-  if (sync.settings.prims > 0) {
-    line += ", " +
-            Counted(sync.settings.prims, "render settings", "render settings");
-  }
-  if (sync.unsupported.prims > 0) {
-    line += ", " + Counted(sync.unsupported.prims, "unsupported rprim",
-                           "unsupported rprims");
+  std::string line = "sync:";
+  std::string_view separator = " ";
+  for (std::size_t type = 0; type < kPrimTypes; ++type) {
+    const PrimTypeName& name = kPrimTypeNames.at(type);
+    const std::uint64_t prims = sync.prim_types.at(type).prims;
+    if (prims == 0 && name.zero == ZeroSyncs::kOmitted) {
+      continue;
+    }
+    line += separator;
+    line += Counted(prims, name.singular, name.plural);
+    if (static_cast<PrimType>(type) == PrimType::kMesh) {
+      line += std::format(" ({} diced)", core::FormatCount(sync.dicing.meshes));
+    }
+    separator = ", ";
   }
   return line;
 }
 
 std::string SyncWorkLine(const SyncStatistics& sync) {
-  std::array named = {
-      NamedSyncs{.name = "meshes", .syncs = sync.meshes},
-      NamedSyncs{.name = "materials", .syncs = sync.materials},
-      NamedSyncs{.name = "lights", .syncs = sync.lights},
-      NamedSyncs{.name = "cameras", .syncs = sync.cameras},
-      NamedSyncs{.name = "instancers", .syncs = sync.instancers},
-      NamedSyncs{.name = "render settings", .syncs = sync.settings},
-      NamedSyncs{.name = "unsupported rprims", .syncs = sync.unsupported},
-  };
+  std::array<NamedSyncs, kPrimTypes> named{};
+  for (std::size_t type = 0; type < kPrimTypes; ++type) {
+    named.at(type) = {
+        .name = kPrimTypeNames.at(type).plural,
+        .syncs = sync.prim_types.at(type),
+    };
+  }
   std::ranges::stable_sort(named,
                            [](const NamedSyncs& lhs, const NamedSyncs& rhs) {
                              return lhs.syncs.work > rhs.syncs.work;

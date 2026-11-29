@@ -53,28 +53,6 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The types of prim whose syncs are timed apart, as SyncStatistics names
-// them.
-enum class PrimKind : std::uint8_t {
-  // A Mesh rprim, its dicing included.
-  kMesh,
-  // A Material sprim, its network translated.
-  kMaterial,
-  // One of UsdLux's lights.
-  kLight,
-  // A Camera sprim.
-  kCamera,
-  // A point instancer, or USD's native instancing, as Hydra gives it.
-  kInstancer,
-  // A RenderSettings prim.
-  kSettings,
-  // An rprim of a type umbra does not take.
-  kUnsupported,
-};
-
-// The number of PrimKinds.
-inline constexpr std::size_t kPrimKinds = 7;
-
 // A moment, on the wall clock and on the CPU time the process has used.
 struct DicingInstant {
   // On the monotonic wall clock.
@@ -149,10 +127,10 @@ class SyncCounter {
     }
   }
 
-  // What the syncs of prims of `kind` are added to, from any thread, as
+  // What the syncs of prims of `type` are added to, from any thread, as
   // Add.
-  [[nodiscard]] SyncTally& TallyOf(PrimKind kind) UMBRA_LIFETIMEBOUND {
-    return kinds_.at(static_cast<std::size_t>(kind));
+  [[nodiscard]] SyncTally& TallyOf(PrimType type) UMBRA_LIFETIMEBOUND {
+    return types_.at(static_cast<std::size_t>(type));
   }
 
   // Adds `dicing`; safe from any thread, as Add.
@@ -166,8 +144,8 @@ class SyncCounter {
   // The phase counted into, owned by the frame being synced; null between
   // frames.
   core::ProgressPhase* UMBRA_NULLABLE phase_ = nullptr;
-  // One per PrimKind, by its value.
-  std::array<SyncTally, kPrimKinds> kinds_;
+  // One per PrimType, by its value.
+  std::array<SyncTally, kPrimTypes> types_;
   // The dicings: their count, summed work in ticks, triangles before and
   // after, and the earliest start and latest end, in ticks of the clock's
   // epoch, then the least CPU time read at a start and the most at an end,
@@ -188,10 +166,10 @@ class SyncCounter {
 // Hydra creates outside the stage.
 class SyncTimer {
  public:
-  // Starts timing a sync of a prim of `kind` into `counter`.
+  // Starts timing a sync of a prim of `type` into `counter`.
   SyncTimer(SyncCounter* UMBRA_NULLABLE counter UMBRA_LIFETIMEBOUND,
-            PrimKind kind)
-      : tally_(counter == nullptr ? nullptr : &counter->TallyOf(kind)),
+            PrimType type)
+      : tally_(counter == nullptr ? nullptr : &counter->TallyOf(type)),
         start_(counter == nullptr ? std::chrono::steady_clock::time_point()
                                   : std::chrono::steady_clock::now()) {}
   SyncTimer(const SyncTimer&) = delete;

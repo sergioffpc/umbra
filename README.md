@@ -255,7 +255,7 @@ At `trace`, each diced mesh has a line of its own.
 
 ```text
 debug: usd: layers: 1 layer, 6.3 KiB on disk (0 with no file)
-debug: usd: sync: 7 meshes (7 diced), 1 light, 1 camera, 3 materials, 1 render settings
+debug: usd: sync: 7 meshes (7 diced), 3 materials, 1 light, 1 camera, 1 render settings
 debug: usd: sync work: meshes 1.36 s, materials 1 ms, lights 1 ms, cameras 0 ms, render settings 0 ms
 debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,653,167 triangles
 debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars 26.7 MiB, instances 1.0 KiB, materials 1.4 KiB, lights 512 B, cameras 136 B

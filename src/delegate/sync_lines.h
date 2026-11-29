@@ -8,7 +8,7 @@
 // phase's info line is its progress line; these break it down:
 //
 //   layers: 3 layers, 1.2 MiB on disk (1 with no file)
-//   sync: 1,180 meshes (31 diced), 12 lights, 1 camera, 40 materials
+//   sync: 1,180 meshes (31 diced), 40 materials, 12 lights, 1 camera
 //   sync work: meshes 77.1 s, materials 2.40 s, lights 12 ms, cameras 1 ms
 //   dicing: 31 meshes, 35.90 s of work in 35.90 s, 36.20 s of CPU,
 //           412,800 → 18.4M triangles   (one line)
@@ -37,9 +37,10 @@ namespace umbra::delegate::internal {
 // The bytes of the stage's layers on disk, and how many have no file.
 [[nodiscard]] std::string LayersLine(const LoadStatistics& load);
 
-// The prims of each type that synced, the meshes with how many were diced:
-// meshes, lights, cameras and materials always, the instancers, render
-// settings and unsupported rprims when any synced.
+// The prims of each type that synced, in the order of kPrimTypeNames, the
+// meshes with how many were diced: meshes, materials, lights and cameras
+// always, the instancers, render settings and unsupported rprims when any
+// synced.
 [[nodiscard]] std::string SyncCountsLine(const SyncStatistics& sync);
 
 // The work of each type of prim that synced, the most first.
