@@ -6,8 +6,8 @@
 // memory (docs/adr/0013-devices-render-from-their-own-memory.md). It is
 // what each entry point of the module (module.cc) calls into: a commit
 // uploads the change set and builds the acceleration structures, and a
-// render traces the tiles of a render product. See
-// include/umbra/device/device.h for devices, frames and tiles, and
+// render traces the sample passes of a render product. See
+// include/umbra/device/device.h for devices, frames and sample passes, and
 // pipeline.h for how a GPU traces a ray.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
@@ -27,9 +27,9 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/optix/owners.h"
@@ -76,12 +76,15 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> PrepareRender(
       const device::FrameParameters& frame);
 
-  // Renders `tiles`, at most kTilesPerLaunch of them, in one launch into the
-  // film of the product prepared, which `frame` describes, then copies them
-  // into the render buffers of its vars, and waits for the copies.
-  [[nodiscard]] backend::Result<void> RenderTiles(
-      const device::FrameParameters& frame,
-      std::span<const device::PixelWindow> tiles);
+  // Renders the passes of `batch` in one launch into the film of the
+  // product prepared, over the `rendered` passes it holds, and waits for
+  // the launch.
+  [[nodiscard]] backend::Result<void> RenderPasses(
+      const device::PassBatch& batch, std::uint64_t rendered);
+
+  // Copies the film of the product prepared into `film`, in host memory,
+  // and waits for the copy.
+  [[nodiscard]] backend::Result<void> CopyFilm(std::span<float> film);
 
  private:
   // The context, stream and name the builds need, borrowed from the device.

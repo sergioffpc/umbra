@@ -10,8 +10,9 @@
 // Every call is synchronous and reads what it is given only during the
 // call, so the change set and the frame parameters cross as the views of
 // plain data that include/umbra/device/change_set.h and
-// include/umbra/device/device.h describe. The GPU renders a batch of tiles
-// in one launch; see include/umbra/device/device.h for tiles and
+// include/umbra/device/device.h describe. The GPU renders a batch of
+// sample passes in one launch over the whole data window; see
+// include/umbra/device/device.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
 #ifndef UMBRA_DEVICE_GPU_MODULE_ABI_H_
@@ -28,7 +29,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
-#include "umbra/device/image.h"
+#include "umbra/device/film.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -37,7 +38,7 @@ namespace umbra::device::gpu {
 // The version of ModuleApi. Bump it whenever ModuleApi or ModuleStatus
 // changes, or a type of the change set (umbra/device/change_set.h) or of the
 // frame parameters (umbra/device/device.h) does.
-inline constexpr std::uint32_t kModuleAbiVersion = 5;
+inline constexpr std::uint32_t kModuleAbiVersion = 6;
 
 // The name of the exported entry point, of type ModuleEntryPoint.
 inline constexpr const char* kModuleEntryPoint = "umbra_gpu_module";
@@ -141,10 +142,14 @@ inline std::span<const GpuDescription> DescribedGpus(
                       kMaxGpus));
 }
 
-// The most tiles a GPU renders in one launch, which it takes from the
-// product's counter as one batch: about one million pixels, enough to fill
-// it (docs/adr/0014-frames-render-in-tiles-from-one-counter.md).
-inline constexpr std::uint64_t kTilesPerLaunch = 256;
+// The passes a GPU renders in one launch, which it takes from the
+// product's counter as one batch: enough for a launch over every pixel of
+// the data window to run for a few tens of milliseconds, so that the
+// launch's own cost is small beside it, yet the batch leaves the other
+// devices the rest of the passes
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// Tuned by measuring.
+inline constexpr std::uint32_t kPassesPerLaunch = 16;
 
 // A device the module created on a GPU, which only the module reads.
 class ModuleDevice;
@@ -194,14 +199,17 @@ struct ModuleApi {
   ModuleStatus (*prepare_render)(ModuleDevice* gpu,
                                  const device::FrameParameters* frame);
 
-  // Renders the tiles of `tiles`, at most kTilesPerLaunch of them, in one
-  // launch into the film of the product `frame` describes, the product
-  // prepared, then copies them from the film into the render buffers of
-  // `frame`'s vars, and waits for the copies. It reads `frame` and `tiles`
-  // only during the call.
-  ModuleStatus (*render_tiles)(ModuleDevice* gpu,
-                               const device::FrameParameters* frame,
-                               std::span<const device::PixelWindow> tiles);
+  // Renders the passes of `batch` in one launch over every pixel of the
+  // data window into the film of the product prepared, taking each pixel's
+  // mean of them into its running mean of the `rendered` passes the film
+  // holds, and waits for the launch.
+  ModuleStatus (*render_passes)(ModuleDevice* gpu, device::PassBatch batch,
+                                std::uint64_t rendered);
+
+  // Copies the film of the product prepared into `film`, in host memory,
+  // at least as many floats as the film's layout, plane after plane, and
+  // waits for the copy.
+  ModuleStatus (*copy_film)(ModuleDevice* gpu, std::span<float> film);
 };
 
 // The type of the module's entry point: its table, which lives as long as

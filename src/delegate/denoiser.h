@@ -35,8 +35,8 @@
 // the network runs once over the image, with no knowledge of the scene but
 // what its input images show. Each output pixel depends on the input pixels
 // within the network's receptive field, many pixels wide, so the image is
-// denoised whole, once the devices have rendered every tile, never tile by
-// tile.
+// denoised whole, once the devices have rendered every sample pass and
+// their films are merged, never while the passes render.
 //
 // Why albedo and normal help. The color mixes two things a denoiser must
 // treat differently: the surface's own detail (its texture, its geometric

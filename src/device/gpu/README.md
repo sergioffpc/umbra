@@ -11,20 +11,21 @@ Public headers (`include/umbra/device/gpu/`):
 - `module.h`: the loader. `Module` loads the module with `dlopen` and calls
   it; `DescribeGpus` is what `umbra devices` lists, and `CreateDevice` makes
   the `device::Device` of a GPU, `gpu<ordinal>`, which commits and renders
-  through the module. Its host thread takes a product's tiles from the
-  counter in batches of `kTilesPerLaunch`, about one million pixels, and
-  has the module render each batch in one launch and copy it into the
-  render buffers before it takes the next. The module is looked up in
-  `lib/` next to the `bin/` directory of the executable.
+  through the module. Its host thread takes a product's sample passes from
+  the counter in batches of `kPassesPerLaunch`, has the module render each
+  batch in one launch over the whole data window and waits for it before it
+  takes the next, then has the module copy the film into host memory: once
+  after the last batch, or after every batch for a display. The module is
+  looked up in `lib/` next to the `bin/` directory of the executable.
 - `module_abi.h`: the table of functions the module exports through its one C
   symbol, `umbra_gpu_module`, with its ABI version. The loader hands the
   module umbra's log function through it, so the module logs as the `gpu`
   component without logging state of its own, and the module describes every
   GPU through it, usable or not. It also creates and destroys a device on a
   GPU, commits a change set to it, prepares the render of a product and
-  renders a batch of its tiles: the change set crosses as the view of
-  plain data that `umbra/device/change_set.h` describes, read only during the
-  call. `DescribeGpus` adds what the loader reads
+  renders a batch of its passes and copies its film to the host: the change
+  set crosses as the view of plain data that `umbra/device/change_set.h`
+  describes, read only during the call. `DescribeGpus` adds what the loader reads
   from sysfs: each GPU's NUMA node and the kernel driver's version.
 
 `backend/` is the module itself, built with `UMBRA_GPU` (see
@@ -81,8 +82,9 @@ prototypes and lights refer to.
 A device renders with the placeholder integrator's OptiX pipeline
 (`placeholder.cu`): a ray generation program that runs the single-source
 placeholder pixel and film of `umbra/device/film.h`, with the camera model,
-pixel filter and sampler, one thread per pixel of a tile and one tile per
-layer of a launch; a closest-hit program for triangles; and an
+pixel filter and sampler, one thread per pixel of the data window, which
+draws the batch's samples of its pixel and takes their mean into the film's
+running mean; a closest-hit program for triangles; and an
 intersection and a closest-hit program for the lights' shapes, which read
 each light's shape by its id. It traces graphs of any kind, with motion
 blur, up to three levels deep. It writes the color, depth, normal and

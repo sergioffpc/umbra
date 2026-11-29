@@ -4,12 +4,14 @@
 // How a GPU renders a render product with the placeholder integrator, from
 // its own memory (docs/adr/0013-devices-render-from-their-own-memory.md):
 // its pipeline, its sampler's cache, and a film that covers the product's
-// data window, in float32, for each of its render vars. It renders the tiles
-// its host thread takes, a batch per launch, into the film, and copies each
-// batch into the render buffers once it is rendered
-// (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md). See
+// data window, in float32, for each of its render vars, which holds the
+// running mean of the samples it has rendered. It renders the sample passes
+// its host thread takes, a batch per launch over the whole data window, and
+// copies the film into host memory when the host asks
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
 // include/umbra/device/film.h for the film and its planes,
-// include/umbra/device/device.h for tiles, and pipeline.h for the launch.
+// include/umbra/device/device.h for sample passes, and pipeline.h for the
+// launch.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_RENDER_H_
 #define UMBRA_DEVICE_GPU_BACKEND_RENDER_H_
@@ -17,6 +19,7 @@
 #include <driver_types.h>
 #include <optix_types.h>
 
+#include <cstdint>
 #include <optional>
 #include <span>
 
@@ -27,7 +30,6 @@
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
-#include "umbra/device/image.h"
 #include "umbra/ext/cuda/owners.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -59,19 +61,19 @@ class Renderer {
                                      OptixDeviceContext context,
                                      cudaStream_t stream);
 
-  // Renders `tiles`, at most kTilesPerLaunch of them, into the film in one
-  // launch of kTileSize × kTileSize × tiles.size() threads. Queued; the
-  // copy that follows on the same stream waits for it. Fails when no
-  // product is prepared or there are too many tiles.
-  [[nodiscard]] Result<void> RenderTiles(
-      std::span<const device::PixelWindow> tiles, cudaStream_t stream);
+  // Renders the passes of `batch` into the film in one launch of one thread
+  // per pixel of the data window, each taking its mean of them into its
+  // running mean of the `rendered` passes the film holds, and waits for
+  // it. Fails when no product is prepared.
+  [[nodiscard]] Result<void> RenderPasses(const device::PassBatch& batch,
+                                          std::uint64_t rendered,
+                                          cudaStream_t stream);
 
-  // Copies `tiles` from the film into the render buffers of `frame`'s vars,
-  // in host memory, and waits for the copies, so the tiles are in the
-  // buffers when it returns. `frame` must be the product prepared.
-  [[nodiscard]] Result<void> CopyTiles(
-      const device::FrameParameters& frame,
-      std::span<const device::PixelWindow> tiles, cudaStream_t stream) const;
+  // Copies the film into `film`, in host memory, plane after plane, and
+  // waits for the copies. Fails when no product is prepared or `film` is
+  // smaller than the film.
+  [[nodiscard]] Result<void> CopyFilm(std::span<float> film,
+                                      cudaStream_t stream) const;
 
  private:
   // Makes the pipeline and uploads the sampler's cache, unless it holds
@@ -84,13 +86,12 @@ class Renderer {
   // The sampler's cache, uploaded at the first render
   // (include/umbra/device/sampler.h); empty before.
   ext::cuda::DeviceBuffer sampler_cache_;
-  // The film's layout for the product prepared, and the film.
-  device::FilmLayout layout_;
+  // The film of the product prepared, whose layout launch_ holds.
   ext::cuda::DeviceBuffer film_;
-  // The tiles of a launch: room for kTilesPerLaunch.
-  ext::cuda::DeviceBuffer tiles_;
-  // The LaunchParams of the product prepared, which every launch of it
-  // reads.
+  // The LaunchParams of the product prepared, as the host writes them
+  // before each launch, with the batch's passes; and the GPU's copy of
+  // them, which the launch reads.
+  LaunchParams launch_{};
   ext::cuda::DeviceBuffer params_;
 };
 

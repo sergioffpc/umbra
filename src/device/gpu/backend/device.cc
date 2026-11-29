@@ -13,8 +13,8 @@
 // 3. PrepareRender: make the product's camera model from the held camera,
 //    and have the renderer lay out the film and write the launch's
 //    parameters.
-// 4. RenderTiles: launch the batch, then copy each tile into the render
-//    buffers.
+// 4. RenderPasses: launch the batch over the data window and wait for it;
+//    CopyFilm: copy the film into host memory.
 //
 // The IAS is rebuilt, never refitted, at each commit: instances come and
 // go, and a refit cannot change the number of records it was built over.
@@ -45,8 +45,8 @@
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/id_table.h"
-#include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
@@ -331,13 +331,15 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
   });
 }
 
-Result<void> ModuleDevice::RenderTiles(
-    const device::FrameParameters& frame,
-    std::span<const device::PixelWindow> tiles) {
-  return MakeCurrent()
-      .and_then([&] { return renderer_.RenderTiles(tiles, stream_.get()); })
-      .and_then(
-          [&] { return renderer_.CopyTiles(frame, tiles, stream_.get()); });
+Result<void> ModuleDevice::RenderPasses(const device::PassBatch& batch,
+                                        std::uint64_t rendered) {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.RenderPasses(batch, rendered, stream_.get()); });
+}
+
+Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
+  return MakeCurrent().and_then(
+      [&] { return renderer_.CopyFilm(film, stream_.get()); });
 }
 
 Result<void> ModuleDevice::ApplyPrototypes(

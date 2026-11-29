@@ -10,14 +10,18 @@
 //    the display shows; the denoise's inputs and outputs are found by
 //    their bindings' aovName.
 // 2. It makes the frame parameters of the product, with the frame's
-//    shutter, and a tile queue over the product's data window, the counter
-//    every device takes its tiles from.
-// 3. If a display is given, a host thread of its own polls the queue every
-//    50 ms and shows each tile once it is finished, then once more at the
-//    end for the last ones.
-// 4. Every device renders on its own host thread until the queue is empty;
-//    the pass waits for all of them. A queue with tiles never taken means
-//    no device could render, which fails the pass.
+//    shutter, the film's layout, a pass counter of the product's samples
+//    per pixel, the counter every device takes its passes from, and one
+//    host film per device, which the device hands its film to.
+// 3. If a display is given, the devices copy their films into the host
+//    films after every batch, and a host thread of the display's own
+//    merges them into the render buffers every 250 ms and shows the whole
+//    window.
+// 4. Every device renders on its own host thread until the counter is
+//    exhausted; the pass waits for all of them. A counter with passes
+//    never taken means no device could render, which fails the pass.
+//    Then it merges the host films into the render buffers, in the
+//    devices' order, and shows them once more.
 // 5. If the product has a denoisedColor var, the color is denoised from
 //    the albedo and the normal into the first such buffer, which is copied
 //    into the others; the display is updated once more, whole.
@@ -43,6 +47,7 @@
 #include <expected>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -63,6 +68,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/image.h"
 
 namespace umbra::delegate::internal {
@@ -85,11 +91,13 @@ std::optional<device::VarSource> SourceOf(const pxr::TfToken& name) {
 }
 
 // The frame parameters of `product`, with the shutter of `frame`, rendering
-// `vars`: the frame's are per settings, and the product's own camera,
-// image, motion blur, depth of field and samples replace them.
+// `vars` and handing their films to the host as `mirroring` says: the
+// frame's are per settings, and the product's own camera, image, motion
+// blur, depth of field and samples replace them.
 device::FrameParameters FrameOf(const RenderProduct& product,
                                 const device::FrameParameters& frame,
-                                std::span<const device::FilmVar> vars) {
+                                std::span<const device::FilmVar> vars,
+                                device::FilmMirroring mirroring) {
   return {
       .shutter = frame.shutter,
       .camera = product.camera,
@@ -98,48 +106,131 @@ device::FrameParameters FrameOf(const RenderProduct& product,
       .depth_of_field = product.depth_of_field,
       .samples_per_pixel = product.samples_per_pixel,
       .vars = vars,
+      .mirroring = mirroring,
   };
 }
 
-// How often a display looks for the tiles finished since it last looked:
-// often enough to look live, rarely enough that polling every tile's flag
-// costs nothing beside the render.
-constexpr std::chrono::milliseconds kDisplayInterval{50};
+// How often a display's thread merges the devices' films and shows the
+// whole window: often enough to watch the noise clear, rarely enough that
+// merging every pixel of every film costs little beside the render.
+constexpr std::chrono::milliseconds kDisplayInterval{250};
 
-// Shows on `display` the tiles of `tiles` finished since `shown`, which
-// marks those it showed, one byte per tile, so that each is shown once.
-void ShowFinished(Display& display, const device::TileQueue& tiles,
-                  std::vector<std::uint8_t>& shown) {
-  for (std::uint64_t tile = 0; tile < tiles.count(); ++tile) {
-    std::uint8_t& done = shown.at(static_cast<std::size_t>(tile));
-    if (done == 0 && tiles.IsFinished(tile)) {
-      display.Update(tiles.TileWindow(tile));
-      done = 1;
-    }
-  }
-}
+// What a merge reads and writes: the devices' films, in their order, and
+// the render buffers of the vars they render.
+struct FilmMerge {
+  // One per device, in the order of the render's devices.
+  std::span<const device::HostFilm> films;
+  // How each film lays out its planes.
+  const device::FilmLayout* layout;
+  // The vars, in the order of the planes, with their render buffers.
+  std::span<const device::FilmVar> vars;
+};
 
-// Shows `product`, rendering into `vars` from `tiles`, on `display` as its
-// tiles finish, until `stop` is requested; then shows the tiles finished
-// last. The render pass ends the display.
+// What a display shows of a product while it renders: the product and its
+// vars, and the merge that fills their render buffers.
+struct DisplayFeed {
+  // The display; null when the render has none, and nothing is shown.
+  Display* UMBRA_NULLABLE display;
+  // The product, and every one of its vars, in its order.
+  const RenderProduct* product;
+  std::span<const RenderedVar> vars;
+  // The devices' films, which they copy after every batch for the display.
+  FilmMerge merge;
+};
+
+// Shows `feed`'s product on `display` while the devices render, until `stop`
+// is requested: every kDisplayInterval it merges the devices' films into
+// the render buffers and shows the whole window, once any pass is
+// rendered. The render pass merges and shows the last films, and ends the
+// display.
 void Feed(const std::stop_token& stop, Display& display,
-          const RenderProduct& product, std::span<const RenderedVar> vars,
-          const device::TileQueue& tiles) {
+          const DisplayFeed& feed) {
   // Every host thread of the render computes with the same floating point
   // modes (see include/umbra/core/floating_point.h).
   core::ConfigureThreadFloatingPoint();
-  display.Begin(product, vars);
-  std::vector<std::uint8_t> shown(static_cast<std::size_t>(tiles.count()));
+  display.Begin(*feed.product, feed.vars);
+  const FilmMerge& merge = feed.merge;
   // An interruptible sleep: it wakes when the interval passes, or at once
   // when the devices are done.
   std::mutex mutex;
   std::condition_variable_any wake;
+  std::unique_lock lock(mutex);
   while (!stop.stop_requested()) {
-    ShowFinished(display, tiles, shown);
-    std::unique_lock lock(mutex);
+    if (device::MergeFilms(merge.films, *merge.layout, merge.vars) > 0) {
+      display.Update(feed.product->window);
+    }
     wake.wait_for(lock, stop, kDisplayInterval, [] { return false; });
   }
-  ShowFinished(display, tiles, shown);
+}
+
+// The names of `devices`, for an error: "cpu0, cpu1".
+std::string Names(std::span<device::Device* const> devices) {
+  std::string names;
+  for (const device::Device* device : devices) {
+    names += names.empty() ? std::string(device->name())
+                           : std::format(", {}", device->name());
+  }
+  return names;
+}
+
+// The film of `device` among `films`, one per device of `devices`, in
+// their order.
+device::HostFilm& FilmOf(std::span<device::Device* const> devices,
+                         std::span<device::HostFilm> films,
+                         const device::Device& device) {
+  const auto index = std::ranges::distance(devices.begin(),
+                                           std::ranges::find(devices, &device));
+  return films.subspan(static_cast<std::size_t>(index), 1).front();
+}
+
+// A product's render on its devices: what each device's host thread reads.
+struct DeviceRender {
+  // The devices, each rendering on a host thread of its own.
+  std::span<device::Device* const> devices;
+  // The product's frame parameters.
+  const device::FrameParameters* frame;
+  // The counter the devices take the product's passes from.
+  device::PassCounter* passes;
+  // One host film per device, in their order, which it hands its film to.
+  std::span<device::HostFilm> films;
+};
+
+// Renders `render`'s product on every device at once, each on a host
+// thread of its own, while `feed`'s display, if any, shows it from a thread
+// of its own; once every device is done, merges their films into the render
+// buffers, in their order, and shows them. Fails as OnEachDevice does, or
+// with kUnavailable when no device took the product's passes.
+std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
+                                           const DisplayFeed& feed) {
+  // Shows the product until the devices are done, then ends.
+  std::optional<std::jthread> shown;
+  if (feed.display != nullptr) {
+    shown.emplace(Feed, std::ref(*feed.display), std::cref(feed));
+  }
+  auto rendered =
+      OnEachDevice(render.devices, [&render](device::Device& device) {
+        return device.Render(*render.frame, *render.passes,
+                             FilmOf(render.devices, render.films, device));
+      });
+  shown.reset();
+  if (!rendered.has_value()) {
+    return rendered;
+  }
+  // Every device returned without error, yet passes were left: none of
+  // them takes passes of this product.
+  if (render.passes->taken() < render.passes->count()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("no device rendered '{}': {} {} no passes",
+                          feed.product->file, Names(render.devices),
+                          render.devices.size() == 1 ? "takes" : "take")));
+  }
+  const FilmMerge& merge = feed.merge;
+  device::MergeFilms(merge.films, *merge.layout, merge.vars);
+  if (feed.display != nullptr) {
+    feed.display->Update(feed.product->window);
+  }
+  return {};
 }
 
 // The render buffers a denoise reads and writes among `bindings`: the first
@@ -206,16 +297,6 @@ BoundVars BoundVarsOf(const RenderProduct& product,
     }
   }
   return bound;
-}
-
-// The names of `devices`, for an error: "cpu0, cpu1".
-std::string Names(std::span<device::Device* const> devices) {
-  std::string names;
-  for (const device::Device* device : devices) {
-    names += names.empty() ? std::string(device->name())
-                           : std::format(", {}", device->name());
-  }
-  return names;
 }
 
 }  // namespace
@@ -348,33 +429,35 @@ std::expected<void, Error> RenderPass::Render(
         Error(ErrorCode::kInternal, "the render pass has no product"));
   }
   const RenderProduct& product = *product_;
-  const device::FrameParameters frame = FrameOf(product, *frame_, vars);
+  // With a display, the devices copy their films after every batch for it.
+  const device::FrameParameters frame =
+      FrameOf(product, *frame_, vars,
+              display_ != nullptr ? device::FilmMirroring::kEveryBatch
+                                  : device::FilmMirroring::kAtTheEnd);
+  // The devices plan the same layout; without one, for too many vars, they
+  // all fail, and nothing is merged.
+  const device::FilmLayout layout =
+      device::PlanFilm(frame).value_or(device::FilmLayout());
   // The phase ends, failed, before the error is reported.
-  core::ProgressPhase phase(std::format("Rendering {}", product.file), "tiles",
+  core::ProgressPhase phase(std::format("Rendering {}", product.file), "spp",
                             core::ProgressRate::kShown);
-  device::TileQueue tiles(product.window, &phase);
-  phase.SetTotal(tiles.count());
-  // Shows the tiles until the devices are done, then ends.
-  std::optional<std::jthread> feed;
-  if (display_ != nullptr) {
-    feed.emplace(Feed, std::ref(*display_), std::cref(product), shown,
-                 std::cref(tiles));
-  }
-  auto rendered =
-      OnEachDevice(devices_, [&frame, &tiles](device::Device& device) {
-        return device.Render(frame, tiles);
-      });
-  feed.reset();
-  if (!rendered.has_value()) {
+  device::PassCounter passes(frame.samples_per_pixel, &phase);
+  phase.SetTotal(passes.count());
+  std::vector<device::HostFilm> films(devices_.size());
+  const DeviceRender render{
+      .devices = devices_,
+      .frame = &frame,
+      .passes = &passes,
+      .films = films,
+  };
+  const DisplayFeed feed{
+      .display = display_,
+      .product = &product,
+      .vars = shown,
+      .merge = {.films = films, .layout = &layout, .vars = vars},
+  };
+  if (auto rendered = RenderOnDevices(render, feed); !rendered.has_value()) {
     return rendered;
-  }
-  // Every device returned without error, yet tiles were left: none of
-  // them takes tiles of this product.
-  if (tiles.taken() < tiles.count()) {
-    return std::unexpected(Error(
-        ErrorCode::kUnavailable,
-        std::format("no device rendered '{}': {} {} no tiles", product.file,
-                    Names(devices_), devices_.size() == 1 ? "takes" : "take")));
   }
   phase.Finish();
   return {};

@@ -6,8 +6,9 @@
 // placeholder: it shades no light, and writes for each pixel a color made
 // from the camera ray's direction and the first hit's depth and normal, as
 // the CPU devices do (include/umbra/device/film.h). The ray generation program
-// renders each pixel with the single-source placeholder pixel and writes it
-// into the film with the single-source film
+// renders each pixel's samples of a batch of passes with the single-source
+// placeholder pixel and takes their mean into the film's running mean with
+// the single-source film
 // (see include/umbra/device/single_source.h for code that compiles for the
 // CPU and CUDA alike). The other programs find the first hit: a triangle's,
 // or a light shape's, which an intersection program meets in the light's
@@ -99,34 +100,30 @@ __device__ void ReportHit(float3 normal) {
 // OptiX knows each program's kind by the prefix of its name.
 // NOLINTBEGIN(readability-identifier-naming): OptiX's semantic prefixes.
 
-// The ray generation program: one thread per pixel of a tile, one tile per
-// layer of the launch. It averages the pixel's samples with the
-// single-source placeholder pixel, tracing each camera ray through TraceRay,
-// and writes the pixel's value into every plane of the film.
+// The ray generation program: one thread per pixel of the data window. It
+// averages the pixel's samples of the batch's passes with the single-source
+// placeholder pixel, tracing each camera ray through TraceRay, and takes the
+// average into the pixel's running mean in every plane of the film.
 extern "C" __global__ void __raygen__placeholder() {
   const uint3 index = optixGetLaunchIndex();
-  const auto* const tiles =
-      reinterpret_cast<const umbra::device::PixelWindow*>(params.tiles);
-  // Layer z of the launch is the z-th tile of the batch; (x, y) is a pixel
-  // from its top-left corner. A launch is always kTileSize wide and high,
-  // so the threads past a smaller tile's right or bottom edge return.
-  const umbra::device::PixelWindow& tile = tiles[index.z];
-  const std::int32_t column = tile.x_min + static_cast<std::int32_t>(index.x);
-  const std::int32_t row = tile.y_min + static_cast<std::int32_t>(index.y);
-  if (column >= tile.x_end || row >= tile.y_end) {
-    return;
-  }
+  // (x, y) is a pixel from the data window's top-left corner: the launch
+  // is as wide and high as the window.
+  const std::int32_t column =
+      params.window.x_min + static_cast<std::int32_t>(index.x);
+  const std::int32_t row =
+      params.window.y_min + static_cast<std::int32_t>(index.y);
   const umbra::device::PixelSampling sampling{
       .camera = &params.camera,
       .sampler_cache = reinterpret_cast<const void*>(params.sampler_cache),
-      .samples_per_pixel = params.samples_per_pixel,
+      .passes = params.passes,
   };
   // A lambda, which the program calls directly, as OptiX requires.
   const auto trace = [](const umbra::device::CameraRay& ray) {
     return umbra::device::gpu::backend::TraceRay(ray);
   };
-  umbra::device::WritePixel(
+  umbra::device::AccumulatePixel(
       umbra::device::PlaceholderPixel(sampling, column, row, trace),
+      {.before = params.rendered, .batch = params.passes.size()},
       umbra::device::PixelIndex(params.window, column, row), params.layout,
       {reinterpret_cast<float*>(params.film), params.layout.floats});
 }

@@ -75,12 +75,14 @@ struct RenderedProduct {
   std::vector<RenderedVar> vars;
 };
 
-// What shows the products while they render, tile by tile. The render
-// calls it one call at a time, from a host thread of its own while the
-// devices render: Begin as a product starts, Update for each region of its
-// data window whose pixels are final, as its tiles finish, Update for the
-// whole window once a denoise has filled its denoisedColor vars, and End
-// once it has rendered, failed or not.
+// What shows the products while they render, the whole data window at
+// once, its noise clearing as the sample passes go. The render calls it one
+// call at a time, from a host thread of its own while the devices render:
+// Begin as a product starts, Update for the whole window every few hundred
+// milliseconds, once its render buffers hold the mean of the passes
+// rendered so far, Update once more when they hold the merged product,
+// again once a denoise has filled its denoisedColor vars, and End once it
+// has rendered, failed or not.
 // It never fails a render: a display that cannot show stops on its own.
 class Display {
  public:
@@ -95,7 +97,8 @@ class Display {
   // End.
   virtual void Begin(const RenderProduct& product,
                      std::span<const RenderedVar> vars) = 0;
-  // The pixels of `region`, within the product's data window, are final.
+  // The pixels of `region`, within the product's data window, have
+  // changed: the mean of more samples, or final.
   virtual void Update(const device::PixelWindow& region) = 0;
   // The product has rendered, or failed.
   virtual void End() = 0;
@@ -199,13 +202,15 @@ class Session {
   // A warning a frame logged is not logged again by a later one.
   //
   // Each product then renders through a render pass of its own, as a phase
-  // of the render, "Rendering <file>", which counts the tiles of its data
-  // window, the pixels whose centers lie in its dataWindowNDC: every device
-  // renders on a host thread of its own, into render buffers of float32,
-  // one per var, those of the lpe and primvar vars left at 0. Its samples
-  // per pixel are umbra:samplesPerPixel, an int from the product, else from
-  // the settings, else 64. A product with a denoisedColor var, a raw var
-  // whose sourceName is "denoisedColor", renders its color, albedo and
+  // of the render, "Rendering <file>", which counts the sample passes
+  // rendered over its samples per pixel, each pass one sample of every
+  // pixel of its data window, the pixels whose centers lie in its
+  // dataWindowNDC: every device renders passes on a host thread of its own
+  // into a film of its own, and the films are merged into render buffers of
+  // float32, one per var, those of the lpe and primvar vars left at 0. Its
+  // samples per pixel are umbra:samplesPerPixel, an int from the product,
+  // else from the settings, else 64. A product with a denoisedColor var, a raw
+  // var whose sourceName is "denoisedColor", renders its color, albedo and
   // normal, into render buffers of their own for those it has no var of,
   // which no file holds; once rendered, its color is denoised from them
   // through Open Image Denoise, on the whole image, into the denoisedColor
@@ -221,7 +226,7 @@ class Session {
   // not an int above 0, the settings' umbra:dicingRate is not a float
   // above 0, or a material reads a texture or shader, or a light
   // a texture, inside a package (.usdz); kUnavailable when a product's file
-  // cannot be written, or no device takes the tiles of a product; with a
+  // cannot be written, or no device takes the passes of a product; with a
   // device's error, naming the device, when its commit or its render fails;
   // and with Open Image Denoise's error, naming the product's file, when a
   // denoise fails.

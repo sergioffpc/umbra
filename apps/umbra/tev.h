@@ -4,14 +4,17 @@
 // The display that shows the products in tev, the HDR image viewer, while
 // they render: one image per product per frame, named after its file and
 // sized to its data window, with the channels of its OpenEXR file, sent over
-// tev's TCP protocol as its tiles finish.
+// tev's TCP protocol whole, every few hundred milliseconds, as its noise
+// clears.
 //
 // The display is umbra's interface for showing render products while they
 // render (include/umbra/delegate/session.h): the render calls it from a
-// host thread of its own as each tile's pixels reach the render buffers
-// (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md). Tiles
-// are described in include/umbra/device/device.h, the data window in
-// include/umbra/device/image.h, render vars in src/delegate/render_vars.h.
+// host thread of its own each time it has merged the devices' films into
+// the render buffers
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// Sample passes are described in include/umbra/device/device.h, the data
+// window in include/umbra/device/image.h, render vars in
+// src/delegate/render_vars.h.
 
 #ifndef UMBRA_APPS_UMBRA_TEV_H_
 #define UMBRA_APPS_UMBRA_TEV_H_

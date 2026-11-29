@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The tile queue every device takes a render product's tiles from, and the
-// out-of-line members of device.h and render_data.h. Devices take tiles in
-// batches from one shared counter, and each tile is a block of pixels of
-// the data window; see include/umbra/device/device.h.
+// The pass counter every device takes a render product's sample passes
+// from, the merge of the devices' films into the render buffers, and the
+// out-of-line members of device.h and render_data.h. Devices take passes in
+// batches from one shared counter, and the merge weighs each film by its
+// passes; see include/umbra/device/device.h.
 //
-// 1. The queue counts the tiles along each side of the data window,
-//    rounding up so that a partial tile covers the right and bottom edges,
-//    and allocates one finished flag per tile.
-// 2. Devices take tiles with TileQueue::Take, inline in the header.
-// 3. TileWindow turns a tile's number back into its pixels: its column and
-//    row of tiles from the number, its top left from those, and its bottom
-//    right clamped to the window's edge.
+// 1. The counter holds the product's samples per pixel, at least one, and
+//    hands out batches with PassCounter::Take, inline in the header.
+// 2. MergeFilms folds the films into the render buffers one after another,
+//    in the devices' order, with the running mean of
+//    include/umbra/device/film.h: a film of m passes taken into buffers
+//    that hold the mean of n is a batch of m samples taken into a mean of
+//    n, so the result is the count-weighted mean of the films, and the
+//    first film is copied as it is.
 
 #include "umbra/device/device.h"
 
@@ -20,10 +22,12 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <ranges>
+#include <span>
 
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/image.h"
+#include "umbra/device/film.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device {
@@ -35,45 +39,53 @@ std::size_t Primvar::Count() const {
   return components == 0 ? 0 : numbers / components;
 }
 
+PassCounter::PassCounter(std::uint32_t samples_per_pixel,
+                         core::ProgressPhase* UMBRA_NULLABLE progress)
+    : count_(std::max(samples_per_pixel, 1U)), progress_(progress) {}
+
+std::uint32_t PassCounter::taken() const {
+  return static_cast<std::uint32_t>(
+      std::min<std::uint64_t>(next_.load(std::memory_order_relaxed), count_));
+}
+
 namespace {
 
-// The tiles along a side of `pixels` pixels: ⌈pixels / kTileSize⌉, and 0
-// for an empty side.
-std::uint64_t TilesAlong(std::int32_t pixels) {
-  return pixels <= 0
-             ? 0
-             : (static_cast<std::uint64_t>(pixels) + kTileSize - 1) / kTileSize;
+// Takes `film` into the render buffers of `vars`, whose planes `layout`
+// lays out, which hold the mean of `merged` passes, and returns the passes
+// it took in: none for a film of no pass, which is left out. A plane the
+// film or the buffer is too small for is left as it was.
+std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
+                        const FilmLayout& layout,
+                        std::span<const FilmVar> vars) {
+  if (film.passes == 0) {
+    return 0;
+  }
+  const PassCounts counts{.before = merged, .batch = film.passes};
+  for (const auto& [var, plane] : std::views::zip(vars, layout.Planes())) {
+    if (plane.offset + var.pixels.size() > film.means.size()) {
+      continue;
+    }
+    const std::span<const float> means =
+        film.means.subspan(plane.offset, var.pixels.size());
+    for (const auto& [value, mean] : std::views::zip(var.pixels, means)) {
+      value = UpdateMean(value, mean, counts);
+    }
+  }
+  return film.passes;
 }
 
 }  // namespace
 
-TileQueue::TileQueue(const PixelWindow& window,
-                     core::ProgressPhase* UMBRA_NULLABLE progress)
-    : window_(window),
-      columns_(TilesAlong(window.width())),
-      count_(columns_ * TilesAlong(window.height())),
-      progress_(progress),
-      finished_(static_cast<std::size_t>(count_)) {}
-
-std::uint64_t TileQueue::taken() const {
-  return std::min(next_.load(std::memory_order_relaxed), count_);
-}
-
-PixelWindow TileQueue::TileWindow(std::uint64_t tile) const
-    [[clang::nonblocking]] {
-  // Tiles are numbered row by row, so a tile's number is row · columns_ +
-  // column.
-  const auto column = static_cast<std::int32_t>(tile % columns_);
-  const auto row = static_cast<std::int32_t>(tile / columns_);
-  const std::int32_t x_min = window_.x_min + (column * kTileSize);
-  const std::int32_t y_min = window_.y_min + (row * kTileSize);
-  // The last tile of a row or a column stops at the window's edge.
-  return {
-      .x_min = x_min,
-      .y_min = y_min,
-      .x_end = std::min(x_min + kTileSize, window_.x_end),
-      .y_end = std::min(y_min + kTileSize, window_.y_end),
-  };
+std::uint64_t MergeFilms(std::span<const HostFilm> films,
+                         const FilmLayout& layout,
+                         std::span<const FilmVar> vars) {
+  std::uint64_t merged = 0;
+  for (const HostFilm& film : films) {
+    film.Read([&](const FilmView& view) {
+      merged += MergeFilm(view, merged, layout, vars);
+    });
+  }
+  return merged;
 }
 
 Device::~Device() = default;

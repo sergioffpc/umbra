@@ -28,7 +28,7 @@
 // below 2^−126 contributes nothing a pixel can show next to radiance (the flux
 // a ray carries per unit projected area and solid angle, in W/(m²·sr); see
 // src/delegate/light.h) of order one, whose float32 spacing is 2^−23, yet a few
-// of them in a hot loop can slow a whole tile many times over.
+// of them in a hot loop can slow a whole batch many times over.
 //
 // So umbra sets two bits of the thread's MXCSR register, which controls its
 // SSE and AVX arithmetic: flush-to-zero (FTZ) makes a subnormal result zero

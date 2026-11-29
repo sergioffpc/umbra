@@ -3,18 +3,21 @@
 //
 // umbra's render pass and render buffers in Hydra: one pass per render
 // product, which runs every device on a host thread of its own over the
-// product's tiles (docs/adr/0014-frames-render-in-tiles-from-one-counter.md),
-// then denoises the product's color when it asks for it, and the render
-// buffers it fills, float32 over the product's data window, created by the
-// delegate rather than as bprims.
+// product's sample passes
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), then
+// denoises the product's color when it asks for it, and the render buffers
+// it fills, float32 over the product's data window, created by the delegate
+// rather than as bprims.
 //
 // A render buffer holds one render var of a product, one quantity per pixel
 // (see src/delegate/render_vars.h); Hydra binds it to the pass by its AOV
-// name. The devices split the product's data window into tiles, which they
-// take from one shared counter, render into their films and copy into the
-// render buffers as each finishes (see include/umbra/device/device.h and
-// include/umbra/device/film.h). The denoise needs the whole image, so it
-// runs once every tile is in (see src/delegate/denoiser.h).
+// name. The devices split the product's samples per pixel into sample
+// passes, which they take from one shared counter and render into their
+// films as running means; once every device is done, the pass merges the
+// films into the render buffers, each pixel the mean of the devices' means
+// weighted by their passes (see include/umbra/device/device.h and
+// include/umbra/device/film.h). The denoise needs the final image, so it
+// runs on the merged buffers (see src/delegate/denoiser.h).
 
 #ifndef UMBRA_DELEGATE_RENDER_PASS_H_
 #define UMBRA_DELEGATE_RENDER_PASS_H_
@@ -82,7 +85,7 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
   [[nodiscard]] bool IsConverged() const override;
 
   // Its values: width × height × channels floats, valid until the next
-  // Allocate; the devices write them while the product renders.
+  // Allocate; the merge of the devices' films writes them.
   [[nodiscard]] std::span<float> pixels() UMBRA_LIFETIMEBOUND {
     return pixels_;
   }
@@ -139,13 +142,15 @@ struct DenoiseBuffers {
 // The render pass of one render product. Each Execute renders the product
 // SetProduct gave it, on every device at once, into the render buffers bound
 // to the pass state's AOVs, those of AOVs no device renders left at 0, as a
-// phase of the render, "Rendering <file>", whose tiles the devices count.
+// phase of the render, "Rendering <file>", whose sample passes the devices
+// count, "37/256 spp".
 // When a "denoisedColor" AOV is bound, it then denoises the buffer of the
 // "color" AOV into it, with those of "albedo" and "normal", on the whole
 // image in host memory, as a phase of its own, "Denoising <file>", which
-// counts its pixels. A display, if SetProduct gives one, shows the product
-// as its tiles finish, from a host thread of its own, and once more whole
-// when it has been denoised.
+// counts its pixels. A display, if SetProduct gives one, shows the whole
+// product as its passes render, from a host thread of its own that merges
+// the devices' films every few hundred milliseconds, then once merged, and
+// once more when it has been denoised.
 class RenderPass final : public pxr::HdRenderPass {
  public:
   // Renders on `devices`, which outlive it. `collection` is Hydra's and
@@ -165,7 +170,7 @@ class RenderPass final : public pxr::HdRenderPass {
       Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // What the last Execute gave: fails with the first device's error, in
-  // order, naming it, with kUnavailable when no device took the tiles, or
+  // order, naming it, with kUnavailable when no device took the passes, or
   // with the denoiser's error.
   [[nodiscard]] std::expected<void, core::Error> TakeResult();
 
@@ -180,8 +185,9 @@ class RenderPass final : public pxr::HdRenderPass {
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
-  // Renders the product on every device, into `vars`, and shows `shown`,
-  // every var's buffer, on the display.
+  // Renders the product on every device, merges their films into the
+  // render buffers of `vars`, and shows `shown`, every var's buffer, on the
+  // display.
   [[nodiscard]] std::expected<void, core::Error> Render(
       std::span<const device::FilmVar> vars,
       std::span<const RenderedVar> shown);

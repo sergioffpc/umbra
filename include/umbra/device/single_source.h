@@ -8,8 +8,8 @@
 // render data, sample for sample: the same camera rays, the same pixel
 // filter, the same sampler, the same light shapes and the same film
 // layout. Written twice, two copies of an algorithm drift apart in
-// rounding and in edge cases, and the two devices' tiles of one image would
-// not match. So the code of the hot path that does not depend on a
+// rounding and in edge cases, and the two devices' sample passes of one
+// image would not agree. So the code of the hot path that does not depend on a
 // device's ray-tracing library is written once, in headers, as inline
 // functions on plain data: CameraModel, LightShape, FilmLayout and Imath's
 // types, whose functions Imath itself marks IMATH_HOSTDEVICE. clang
@@ -38,8 +38,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 // UMBRA_NONBLOCKING declares, after its parameters, a function of the hot
 // path that neither allocates nor locks
 // (docs/adr/0003-no-allocations-on-the-hot-path.md): every thread of a
-// device renders tiles at once, and one that waits on the allocator or on
-// a lock stalls its tile while it holds up the others. clang and the
+// device renders pixels at once, and one that waits on the allocator or on
+// a lock stalls its pixels while it holds up the others. clang and the
 // RealtimeSanitizer hold it to that; under nvcc it is empty.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): CUDA's execution space
 // specifiers are keywords that only nvcc knows.

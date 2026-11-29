@@ -19,9 +19,10 @@
 // 3. CreateDevice has the module make a device on a GPU, and wraps it in a
 //    device::Device that destroys it with the module.
 // 4. That device renders a product by preparing it once, then taking
-//    batches of up to kTilesPerLaunch tiles from the counter, rendering
-//    each in one launch and finishing its tiles once the module has copied
-//    them into the render buffers.
+//    batches of up to kPassesPerLaunch passes from the counter, rendering
+//    each in one launch over the whole data window, and having the module
+//    copy its film into the host's after every batch for a display, or
+//    once after the last.
 
 #include "umbra/device/gpu/module.h"
 
@@ -50,8 +51,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
-#include "umbra/device/image.h"
 
 namespace umbra::device::gpu {
 namespace {
@@ -164,40 +165,52 @@ class ModuleBackedDevice final : public device::Device {
     return ResultOf(api_->commit(held_, &changes));
   }
 
-  // Takes batches of kTilesPerLaunch tiles, renders each in one launch,
-  // copies it into the render buffers and finishes its tiles before it takes
-  // the next.
+  // Takes batches of kPassesPerLaunch passes, renders each in one launch
+  // and waits for it before it takes the next, then has the module copy
+  // the film into `film`: after every batch when `frame` asks for it, and
+  // otherwise once, after the last.
   [[nodiscard]] std::expected<void, Error> Render(
-      const device::FrameParameters& frame, device::TileQueue& tiles) override {
+      const device::FrameParameters& frame, device::PassCounter& passes,
+      device::HostFilm& film) override {
     if (auto prepared = ResultOf(api_->prepare_render(held_, &frame));
         !prepared.has_value()) {
       return prepared;
     }
-    return tiles.ForEachBatch(kTilesPerLaunch,
-                              [&](const device::TileQueue::Batch& batch) {
-                                return RenderBatch(frame, tiles, batch);
-                              });
+    // The module planned the same layout: prepare_render fails without one.
+    const std::uint64_t floats =
+        device::PlanFilm(frame).value_or(device::FilmLayout()).floats;
+    const bool mirrored = frame.mirroring == device::FilmMirroring::kEveryBatch;
+    // The passes the film holds: n of its running means.
+    std::uint64_t rendered = 0;
+    auto result = passes.ForEachBatch(
+        kPassesPerLaunch,
+        [&](const device::PassBatch& batch) -> std::expected<void, Error> {
+          if (auto launched =
+                  ResultOf(api_->render_passes(held_, batch, rendered));
+              !launched.has_value()) {
+            return launched;
+          }
+          rendered += batch.size();
+          return mirrored ? HandOff(film, floats, rendered)
+                          : std::expected<void, Error>();
+        });
+    // Mirrored, the last batch's copy is the hand-off; a device that took
+    // no pass hands nothing.
+    if (!result.has_value() || mirrored || rendered == 0) {
+      return result;
+    }
+    return HandOff(film, floats, rendered);
   }
 
  private:
-  // Renders `batch` of `tiles` in one launch, copies it into the render
-  // buffers and finishes its tiles.
-  [[nodiscard]] std::expected<void, Error> RenderBatch(
-      const device::FrameParameters& frame, device::TileQueue& tiles,
-      const device::TileQueue::Batch& batch) {
-    const auto count = static_cast<std::size_t>(batch.end - batch.first);
-    for (std::size_t index = 0; index < count; ++index) {
-      batch_.at(index) = tiles.TileWindow(batch.first + index);
-    }
-    if (auto rendered = ResultOf(
-            api_->render_tiles(held_, &frame, std::span(batch_).first(count)));
-        !rendered.has_value()) {
-      return rendered;
-    }
-    for (std::uint64_t tile = batch.first; tile < batch.end; ++tile) {
-      tiles.Finish(tile);
-    }
-    return {};
+  // Has the module copy its film, `floats` floats averaging `passes`
+  // passes, into `film`.
+  [[nodiscard]] std::expected<void, Error> HandOff(device::HostFilm& film,
+                                                   std::uint64_t floats,
+                                                   std::uint64_t passes) {
+    return film.Write(floats, passes, [this](std::span<float> into) {
+      return ResultOf(api_->copy_film(held_, into));
+    });
   }
 
   // The module's table, valid while the module is loaded.
@@ -206,9 +219,6 @@ class ModuleBackedDevice final : public device::Device {
   ModuleDevice* held_;
   // "gpu<ordinal>".
   std::string name_;
-  // The tiles of the batch rendering, as the windows the module renders: a
-  // fixed array, so a batch allocates nothing.
-  std::array<device::PixelWindow, kTilesPerLaunch> batch_{};
 };
 
 }  // namespace

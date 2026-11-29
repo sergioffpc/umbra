@@ -34,8 +34,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
-#include "umbra/device/image.h"
 #include "umbra/ext/cuda/errors.h"
 #include "umbra/ext/cuda/runtime.h"
 #include "umbra/ext/optix/errors.h"
@@ -219,11 +219,15 @@ ModuleStatus PrepareRender(ModuleDevice* gpu,
   return StatusOf(gpu->PrepareRender(*frame));
 }
 
-// See ModuleDevice::RenderTiles.
-ModuleStatus RenderTiles(ModuleDevice* gpu,
-                         const device::FrameParameters* frame,
-                         std::span<const device::PixelWindow> tiles) {
-  return StatusOf(gpu->RenderTiles(*frame, tiles));
+// See ModuleDevice::RenderPasses.
+ModuleStatus RenderPasses(ModuleDevice* gpu, device::PassBatch batch,
+                          std::uint64_t rendered) {
+  return StatusOf(gpu->RenderPasses(batch, rendered));
+}
+
+// See ModuleDevice::CopyFilm.
+ModuleStatus CopyFilm(ModuleDevice* gpu, std::span<float> film) {
+  return StatusOf(gpu->CopyFilm(film));
 }
 
 // The module's table, which umbra_gpu_module hands the loader: its ABI
@@ -236,7 +240,8 @@ constexpr ModuleApi kApi{
     .destroy_device = DestroyDevice,
     .commit = Commit,
     .prepare_render = PrepareRender,
-    .render_tiles = RenderTiles,
+    .render_passes = RenderPasses,
+    .copy_film = CopyFilm,
 };
 
 }  // namespace

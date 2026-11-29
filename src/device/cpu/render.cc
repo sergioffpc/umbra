@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a CPU device renders the tiles of a product. See
+// How a CPU device renders the sample passes of a product. See
 // src/device/cpu/render.h for what it renders and the placeholder
 // integrator.
 //
@@ -10,25 +10,26 @@
 // 1. PrepareFilm, on the arena, initializes the sampler's cache at the
 //    first render and grows the film when the product needs more floats,
 //    each first touched, so placed, on the node, and logs where it lies.
-// 2. RenderBatches takes batches of tiles from the counter; within a batch,
-//    oneTBB renders the tiles in parallel on the arena's threads.
-// 3. For each pixel of a tile, the placeholder pixel generates the camera
-//    rays of its samples, traces each to its first hit, and averages them;
-//    the result is written into each var's plane of the film.
-// 4. The tile's rows are copied from the film into the render buffers of
-//    the vars, at the same offsets, since each plane is laid out as its
-//    render buffer, and the tile is finished.
+// 2. RenderBatches takes batches of kPassesPerBatch passes from the
+//    counter; within a batch, oneTBB renders the data window's rows in
+//    parallel on the arena's threads.
+// 3. For each pixel of a row, the placeholder pixel generates the camera
+//    rays of the batch's samples, traces each to its first hit and averages
+//    them, and the average is taken into each var's plane of the film as a
+//    running mean over the passes the device has rendered.
+// 4. The film and the device's count of passes are copied into the host's
+//    film after every batch when a display asks for it, and otherwise once,
+//    after the last batch.
 
 #include "render.h"
 
 #include <oneapi/tbb/parallel_for.h>
 
-#include <cstddef>
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -65,51 +66,45 @@ device::FirstHit TraceFirstHit(const CpuDevice& device,
   return {.distance = hit->distance, .normal = hit->normal};
 }
 
-// Renders `tile`'s pixels, of the product's data window `window`, into the
-// film's planes, row by row.
-void RenderTile(const RenderInputs& inputs, const device::PixelWindow& window,
-                const device::PixelWindow& tile,
-                const device::FilmLayout& layout, std::span<float> film)
-    [[clang::nonblocking]] {
+// What every row of a batch reads as it renders.
+struct BatchJob {
+  // The device whose BVHs the camera rays are traced against.
+  const CpuDevice* device;
+  // The camera, the sampler's cache and the batch's passes.
+  device::PixelSampling sampling;
+  // The passes the film holds before the batch, and the batch's.
+  device::PassCounts counts;
+  // The product's data window, which the film covers.
+  device::PixelWindow window;
+  // Where each var's plane lies in `film`.
+  const device::FilmLayout* layout;
+  // The planes.
+  std::span<float> film;
+};
+
+// Renders the batch's samples of every pixel of `row` of the data window,
+// and takes each pixel's mean of them into the film.
+void RenderRow(const BatchJob& job, std::int32_t row) [[clang::nonblocking]] {
   const auto trace =
-      [&inputs](const device::CameraRay& ray)
-          [[clang::nonblocking]] { return TraceFirstHit(*inputs.device, ray); };
-  for (std::int32_t row = tile.y_min; row < tile.y_end; ++row) {
-    for (std::int32_t column = tile.x_min; column < tile.x_end; ++column) {
-      device::WritePixel(
-          device::PlaceholderPixel(inputs.sampling, column, row, trace),
-          device::PixelIndex(window, column, row), layout, film);
-    }
+      [&job](const device::CameraRay& ray)
+          [[clang::nonblocking]] { return TraceFirstHit(*job.device, ray); };
+  for (std::int32_t column = job.window.x_min; column < job.window.x_end;
+       ++column) {
+    device::AccumulatePixel(
+        device::PlaceholderPixel(job.sampling, column, row, trace), job.counts,
+        device::PixelIndex(job.window, column, row), *job.layout, job.film);
   }
 }
 
-// Copies `source` into `destination`, which is as long, on the hot path.
-void CopyFloats(std::span<const float> source, std::span<float> destination)
-    [[clang::nonblocking]] {
-  auto into = destination.begin();
-  for (const float value : source.first(destination.size())) {
-    *into = value;
-    ++into;
-  }
-}
-
-// Copies `tile`'s pixels from the film's planes into the render buffers of
-// `frame`'s vars: each row of the tile is one contiguous run of
-// width × channels floats in both.
-void CopyTile(const device::FrameParameters& frame,
-              const device::PixelWindow& tile, const device::FilmLayout& layout,
-              std::span<const float> film) [[clang::nonblocking]] {
-  const auto tile_width = static_cast<std::size_t>(tile.width());
-  for (const auto& [var, plane] :
-       std::views::zip(frame.vars, layout.Planes())) {
-    const std::size_t count = tile_width * plane.channels;
-    for (std::int32_t row = tile.y_min; row < tile.y_end; ++row) {
-      const std::size_t first =
-          device::TileRowOffset(frame.image.window, tile, row, plane.channels);
-      CopyFloats(film.subspan(plane.offset + first, count),
-                 var.pixels.subspan(first, count));
-    }
-  }
+// Copies the film of `target`, the mean of `passes` passes, into `host`.
+std::expected<void, core::Error> HandOff(device::HostFilm& host,
+                                         const FilmTarget& target,
+                                         std::uint64_t passes) {
+  return host.Write(
+      target.layout->floats, passes, [&target](std::span<float> into) {
+        std::ranges::copy(target.film.first(into.size()), into.begin());
+        return std::expected<void, core::Error>();
+      });
 }
 
 // Logs, at debug level, the NUMA node of `what`, which `device` allocated
@@ -144,18 +139,40 @@ void PrepareFilm(Film& film, const device::FilmLayout& layout,
 
 std::expected<void, core::Error> RenderBatches(
     const RenderInputs& inputs, const device::FrameParameters& frame,
-    device::TileQueue& tiles, const FilmTarget& target) {
-  const auto render = [&](std::uint64_t tile) [[clang::nonblocking]] {
-    const device::PixelWindow window = tiles.TileWindow(tile);
-    RenderTile(inputs, frame.image.window, window, *target.layout, target.film);
-    CopyTile(frame, window, *target.layout, target.film);
-    tiles.Finish(tile);
-  };
-  return tiles.ForEachBatch(inputs.batch_size,
-                            [&](const device::TileQueue::Batch& batch) {
-                              tbb::parallel_for(batch.first, batch.end, render);
-                              return std::expected<void, core::Error>();
-                            });
+    device::PassCounter& passes, device::HostFilm& host,
+    const FilmTarget& target) {
+  const bool mirrored = frame.mirroring == device::FilmMirroring::kEveryBatch;
+  // The passes the film holds: n of its running means.
+  std::uint64_t rendered = 0;
+  auto result = passes.ForEachBatch(
+      kPassesPerBatch,
+      [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
+        const BatchJob job{
+            .device = inputs.device,
+            .sampling =
+                {
+                    .camera = inputs.camera,
+                    .sampler_cache = inputs.sampler_cache,
+                    .passes = batch,
+                },
+            .counts = {.before = rendered, .batch = batch.size()},
+            .window = frame.image.window,
+            .layout = target.layout,
+            .film = target.film,
+        };
+        tbb::parallel_for(job.window.y_min, job.window.y_end,
+                          [&job](std::int32_t row)
+                              [[clang::nonblocking]] { RenderRow(job, row); });
+        rendered += batch.size();
+        return mirrored ? HandOff(host, target, rendered)
+                        : std::expected<void, core::Error>();
+      });
+  // Mirrored, the last batch's copy is the hand-off; a device that took no
+  // pass hands nothing.
+  if (!result.has_value() || mirrored || rendered == 0) {
+    return result;
+  }
+  return HandOff(host, target, rendered);
 }
 
 }  // namespace umbra::device::cpu::internal
