@@ -57,12 +57,17 @@ class UMBRA_OWNER Storage {
   template <typename T>
   [[nodiscard]] std::span<const T> Own(std::vector<T> values)
       UMBRA_LIFETIMEBOUND {
+    bytes_ += values.capacity() * sizeof(T);
     // A vector's elements stay where they are when it moves.
     return std::get<Pool<T>>(pools_).emplace_back(std::move(values));
   }
 
   // Frees every copy: every view into the storage dangles after it.
   void Clear();
+
+  // The bytes of the arrays it holds, as allocated: those of the copies,
+  // not the pools' own bookkeeping.
+  [[nodiscard]] std::uint64_t bytes() const { return bytes_; }
 
  private:
   // The arrays of one element type, each kept whole: the outer vector may
@@ -79,6 +84,8 @@ class UMBRA_OWNER Storage {
              Pool<device::Connection>, Pool<std::string_view>,
              Pool<device::LightId>>
       pools_;
+  // See bytes().
+  std::uint64_t bytes_ = 0;
 };
 
 // A prototype, copied, with the storage of each group of members an update
@@ -110,13 +117,18 @@ struct Copy {
   Storage storage;
 };
 
-// Copies `prototype` into `copy`, every member.
-void CopyPrototype(const device::Prototype& prototype, PrototypeCopy& copy);
+// The bytes the storages of `copy` hold.
+[[nodiscard]] std::uint64_t BytesOf(const PrototypeCopy& copy);
+
+// Copies `prototype` into `copy`, every member. Returns the bytes it
+// copied.
+std::uint64_t CopyPrototype(const device::Prototype& prototype,
+                            PrototypeCopy& copy);
 
 // Applies `updated` to `copy`: copies the members its flags name, and keeps
-// the others.
-void UpdatePrototype(const device::UpdatedPrototype& updated,
-                     PrototypeCopy& copy);
+// the others. Returns the bytes it copied.
+std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
+                              PrototypeCopy& copy);
 
 // Copies of a light, a camera, a material network and a texture, the
 // arrays and strings they point to copied into `storage`, which must

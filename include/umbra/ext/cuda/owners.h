@@ -5,6 +5,11 @@
 // Each frees what it holds when it is destroyed, so that a failure halfway
 // through a commit leaks nothing on the GPU. Part of the CUDA bridge
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+//
+// Every buffer counts itself, per GPU, as it is allocated, freed and
+// written from the host, so that a device on a GPU can say the bytes it
+// holds and those it uploaded (see include/umbra/device/commit_figures.h)
+// without walking what it holds.
 
 #ifndef UMBRA_EXT_CUDA_OWNERS_H_
 #define UMBRA_EXT_CUDA_OWNERS_H_
@@ -13,6 +18,7 @@
 #include <driver_types.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <span>
 #include <utility>
@@ -26,9 +32,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::cuda {
 
+// What the DeviceBuffers of one GPU have counted since the process started.
+struct BufferCounts {
+  // The bytes they hold now: allocated, less those freed.
+  std::uint64_t held_bytes = 0;
+  // The bytes written into them from the host, by Write and Upload.
+  std::uint64_t uploaded_bytes = 0;
+};
+
+// The most GPUs whose buffers are counted: those of a CUDA ordinal from 0
+// to one below it. A buffer on a GPU past it is not counted.
+inline constexpr int kMaxCountedGpus = 64;
+
+// What the buffers on the GPU of CUDA ordinal `ordinal` counted; zeros for
+// an ordinal not counted. Callable from any thread.
+[[nodiscard]] BufferCounts CountsOf(int ordinal);
+
 // Bytes in the memory of the current GPU, freed with it: the GPU it was
 // allocated on must be current when it is freed. Empty when it holds none.
-// A free that fails is logged as a warning.
+// A free that fails is logged as a warning. It counts its bytes into those
+// of its GPU (CountsOf) while it holds them, and the bytes written into it
+// from the host.
 class UMBRA_OWNER DeviceBuffer {
  public:
   DeviceBuffer() = default;
@@ -74,6 +98,8 @@ class UMBRA_OWNER DeviceBuffer {
     CUdeviceptr address = 0;
     // Its size in bytes.
     std::size_t size = 0;
+    // The CUDA ordinal of the GPU it lies on, whose counts it is in.
+    int ordinal = 0;
 
     bool operator==(const Memory&) const = default;
   };

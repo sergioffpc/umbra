@@ -17,7 +17,9 @@
 //    heap for its size, and adds what sysfs says: the kernel driver's
 //    version, and each GPU's NUMA node from its PCI address.
 // 3. CreateDevice has the module make a device on a GPU, and wraps it in a
-//    device::Device that destroys it with the module.
+//    device::Device that destroys it with the module. After each commit,
+//    that device has the module hand back the commit's figures, which it
+//    keeps for the render delegate to read.
 // 4. That device renders a product by preparing it once, then taking
 //    batches of up to kPassesPerLaunch passes from the counter, rendering
 //    each in one launch over the whole data window, and having the module
@@ -50,6 +52,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -160,9 +163,17 @@ class ModuleBackedDevice final : public device::Device {
 
   [[nodiscard]] std::string_view name() const override { return name_; }
 
+  // Commits through the module, then has it hand back the commit's
+  // figures, the bytes held among them, whether the commit failed or not.
   [[nodiscard]] std::expected<void, Error> Commit(
       const device::ChangeSet& changes) override {
-    return ResultOf(api_->commit(held_, &changes));
+    auto committed = ResultOf(api_->commit(held_, &changes));
+    api_->commit_figures(held_, &last_commit_);
+    return committed;
+  }
+
+  [[nodiscard]] device::CommitFigures last_commit() const override {
+    return last_commit_;
   }
 
   // Takes batches of kPassesPerLaunch passes, renders each in one launch
@@ -221,6 +232,8 @@ class ModuleBackedDevice final : public device::Device {
   ModuleDevice* held_;
   // "gpu<ordinal>".
   std::string name_;
+  // What the module counted of the last commit.
+  device::CommitFigures last_commit_;
 };
 
 }  // namespace

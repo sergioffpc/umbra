@@ -28,6 +28,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -110,8 +111,11 @@ struct Hit {
 // when it was not built to be refitted, as at the first change of its
 // points, when the number of motion samples or of points changes, and after
 // kMaxRefits refits in a row, as device::PlanAccelUpdate decides. It logs,
-// as the device component at debug level, what each commit built, refitted
-// and rebuilt.
+// as the device component at trace level, what each commit built, refitted
+// and rebuilt of each prim, and counts the commit's figures
+// (include/umbra/device/commit_figures.h): the bytes of its copies, its
+// film and the BVHs Embree holds for it, which Embree's memory monitor
+// charges to the device whose arena allocates them.
 class CpuDevice final : public device::Device {
  public:
   // The device of NUMA node `node`, holding nothing until its first
@@ -136,6 +140,10 @@ class CpuDevice final : public device::Device {
   // failure it traces nothing until a commit succeeds.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override;
+
+  // Its last commit's figures; the bytes held are counted after a failed
+  // commit too.
+  [[nodiscard]] device::CommitFigures last_commit() const override;
 
   // Fails with kInternal when it holds no camera of `frame`'s id, and with
   // kInvalidArgument when `frame` has more vars than kMaxFilmPlanes.

@@ -11,11 +11,14 @@
 // 3. Queue the build on the device's stream and wait for it, so that the
 //    temporary buffer and the build's inputs can be freed when it returns.
 // 4. Keep the handle OptiX returns, and the output it points into.
+// 5. Count the build or update, and its time on the host's clock from the
+//    sizing to the end of the wait, into the GPU's tally.
 
 #include "accel.h"
 
 #include <optix_types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <span>
@@ -60,11 +63,11 @@ Result<OptixTraversableHandle> Run(const Gpu& gpu,
   return handle;
 }
 
-}  // namespace
-
-Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
-                        std::span<const OptixBuildInput> inputs,
-                        AccelStructure& accel) {
+// Builds `accel` as BuildAccel does, without counting it.
+Result<void> BuildUncounted(const Gpu& gpu,
+                            const OptixAccelBuildOptions& options,
+                            std::span<const OptixBuildInput> inputs,
+                            AccelStructure& accel) {
   const auto sizes = ext::optix::AccelMemoryUsage(
       gpu.context, options, inputs, "cannot size an acceleration structure");
   if (!sizes.has_value()) {
@@ -93,6 +96,25 @@ Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
       .transform([&](OptixTraversableHandle handle) {
         accel = {.memory = std::move(*output), .handle = handle};
       });
+}
+
+}  // namespace
+
+Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
+                        std::span<const OptixBuildInput> inputs,
+                        AccelStructure& accel) {
+  const auto start = std::chrono::steady_clock::now();
+  Result<void> built = BuildUncounted(gpu, options, inputs, accel);
+  if (built.has_value() && gpu.tally != nullptr) {
+    BuildTally& tally = *gpu.tally;
+    if (options.operation == OPTIX_BUILD_OPERATION_UPDATE) {
+      ++tally.refits;
+    } else {
+      ++tally.builds;
+    }
+    tally.time += std::chrono::steady_clock::now() - start;
+  }
+  return built;
 }
 
 OptixAccelBuildOptions BuildOptions(unsigned flags,

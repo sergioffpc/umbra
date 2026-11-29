@@ -15,6 +15,7 @@
 #include <driver_types.h>
 #include <optix_types.h>
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -27,8 +28,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
+// The builds and refits of a device's GASes during one commit, as
+// BuildAccel counts them into the commit's figures (see
+// include/umbra/device/commit_figures.h).
+struct BuildTally {
+  // The GASes built anew.
+  std::uint64_t builds = 0;
+  // The GASes refitted.
+  std::uint64_t refits = 0;
+  // The time of both, each from its sizing to the end of the wait for it.
+  std::chrono::duration<double> time{};
+};
+
 // The GPU a device works on, as its builds need it: borrowed from the
-// device, which owns the context and the stream and outlives every build.
+// device, which owns the context, the stream and the tally and outlives
+// every build.
 struct Gpu {
   // The device's OptiX context, which builds run on.
   OptixDeviceContext context;
@@ -36,6 +50,9 @@ struct Gpu {
   cudaStream_t stream;
   // "gpu0", for the messages.
   std::string_view name;
+  // What its GAS builds count themselves into; null for a build not
+  // counted there, as the IAS's.
+  BuildTally* UMBRA_NULLABLE tally;
 };
 
 // The visibility masks of the instances of the IAS, one bit each: a ray
@@ -74,8 +91,9 @@ struct AccelStructure {
 // own, or as an update (a refit) of what it holds, in place, which needs
 // the same inputs but for moved points and a structure built with
 // OPTIX_BUILD_FLAG_ALLOW_UPDATE. Waits for the build, so that the inputs
-// may be freed when it returns. Fails with OptiX's or CUDA's message, and
-// leaves `accel` as it was when a build anew fails.
+// may be freed when it returns. Counts the build, and its time, into the
+// GPU's tally, if any. Fails with OptiX's or CUDA's message, and leaves
+// `accel` as it was when a build anew fails.
 [[nodiscard]] Result<void> BuildAccel(const Gpu& gpu,
                                       const OptixAccelBuildOptions& options,
                                       std::span<const OptixBuildInput> inputs,

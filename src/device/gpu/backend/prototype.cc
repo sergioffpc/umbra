@@ -291,7 +291,7 @@ Result<void> UploadInstances(std::span<const device::Instance> instances,
 // Logs that the GAS of `held` was built or rebuilt (`done`), and why.
 void LogGas(const GpuPrototype& held, std::string_view done,
             std::string_view why, const Gpu& gpu) {
-  Log(core::LogLevel::kDebug,
+  Log(core::LogLevel::kTrace,
       "{}: {} the GAS of {}{}: {} triangles, {} motion key{}{}", gpu.name, done,
       held.path, why, held.triangle_count, held.motion_keys,
       held.motion_keys == 1 ? "" : "s",
@@ -333,7 +333,7 @@ Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
   }
   ++held.refits;
   return BuildGas(held, GasBuild::kRefit, gpu).transform([&] {
-    Log(core::LogLevel::kDebug, "{}: refitted the GAS of {} ({} of {})",
+    Log(core::LogLevel::kTrace, "{}: refitted the GAS of {} ({} of {})",
         gpu.name, held.path, held.refits, device::kMaxRefits);
   });
 }

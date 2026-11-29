@@ -31,6 +31,8 @@ Sources (`src/delegate/`):
   render index, and the render index on the delegate.
 - `frame_summary.h`: the info lines that sum up a frame and a render of
   several frames, and the host's peak RSS.
+- `device_lines.h`: the debug lines that break a phase down by device: each
+  device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then

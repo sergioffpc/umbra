@@ -10,7 +10,10 @@
 // Every call is synchronous and reads what it is given only during the
 // call, so the change set and the frame parameters cross as the views of
 // plain data that include/umbra/device/change_set.h and
-// include/umbra/device/device.h describe. The GPU renders a batch of
+// include/umbra/device/device.h describe. What the module hands back, a
+// status or a commit's figures (include/umbra/device/commit_figures.h), is
+// plain data of a fixed size, which the loader's memory holds: nothing is
+// allocated across the boundary. The GPU renders a batch of
 // sample passes in one launch over the whole data window; see
 // include/umbra/device/device.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
@@ -28,6 +31,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 
@@ -36,9 +40,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::gpu {
 
 // The version of ModuleApi. Bump it whenever ModuleApi or ModuleStatus
-// changes, or a type of the change set (umbra/device/change_set.h) or of the
-// frame parameters (umbra/device/device.h) does.
-inline constexpr std::uint32_t kModuleAbiVersion = 6;
+// changes, or a type of the change set (umbra/device/change_set.h), of the
+// frame parameters (umbra/device/device.h) or of the commit's figures
+// (umbra/device/commit_figures.h) does.
+inline constexpr std::uint32_t kModuleAbiVersion = 7;
 
 // The name of the exported entry point, of type ModuleEntryPoint.
 inline constexpr const char* kModuleEntryPoint = "umbra_gpu_module";
@@ -210,6 +215,12 @@ struct ModuleApi {
   // at least as many floats as the film's layout, plane after plane, and
   // waits for the copy.
   ModuleStatus (*copy_film)(ModuleDevice* gpu, std::span<float> film);
+
+  // Writes into *figures what the last commit of `gpu` did, as it counted
+  // it while it committed: zeros before its first commit, and as far as it
+  // went after one that failed. It reads only what the device counted.
+  void (*commit_figures)(const ModuleDevice* gpu,
+                         device::CommitFigures* figures);
 };
 
 // The type of the module's entry point: its table, which lives as long as

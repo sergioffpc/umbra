@@ -214,7 +214,7 @@ each frame with a summary of its phases and the peak memory umbra held:
 ```text
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
 Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
-Committing scene: 100% (2/2 devices), 4 ms, done.
+Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
 Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
 Writing cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
@@ -261,11 +261,17 @@ debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,
 debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars 26.7 MiB, instances 1.0 KiB, materials 1.4 KiB, lights 512 B, cameras 136 B
 ```
 
-At `debug`, each product's render also gives each device's sample passes,
-its share of them and its time, then the merge of the devices' films, and
-the write the file's vars, channels and compression:
+The `device` component breaks the commit and each product down per device
+at `debug`. The commit has one line per device: the bytes it holds after the commit, the
+bytes it copied into its memory, its acceleration structures kept, refitted
+and rebuilt, and its top level, each with its time. Each product's render
+gives each device's sample passes, its share of them and its time, then the
+merge of the devices' films, and the write the file's vars, channels and
+compression:
 
 ```text
+debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
+debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
 debug: device: render cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
 debug: device: render cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
 debug: device: merge cornell_box.exr: 2 films, 22.0 MiB, 38 ms
@@ -273,7 +279,8 @@ debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression
 ```
 
 At `trace`, each device's line is followed by each batch of passes it
-rendered: its first pass, its passes and its time.
+rendered: its first pass, its passes and its time, and each commit's line
+by what it built, refitted or rebuilt of each prim.
 
 When reporting a problem, run with `UMBRA_LOG=debug` and attach what it
 prints.
@@ -317,7 +324,17 @@ reading:
                          "materials": {"prims": 3, "work_seconds": 0.001}, ...},
           "dicing": {"meshes": 0, "work_seconds": 0, "seconds": 0, "cpu_seconds": 0,
                      "cage_triangles": 0, "triangles": 0}},
- "commit": {"seconds": 0.004},
+ "commit": {"seconds": 0.004,
+            "devices": [{"name": "cpu0", "seconds": 0.0007, "held_bytes": 39322,
+                         "copied_bytes": 4608, "copy_seconds": 0.0002,
+                         "structures_kept": 0, "structures_refit": 0,
+                         "structures_rebuilt": 8, "structures_seconds": 0.0004,
+                         "top_level_instances": 8, "top_level_seconds": 0.0001},
+                        {"name": "gpu0", "seconds": 0.0029, "held_bytes": 24883,
+                         "copied_bytes": 2560, "copy_seconds": 0.0008,
+                         "structures_kept": 0, "structures_refit": 0,
+                         "structures_rebuilt": 8, "structures_seconds": 0.0013,
+                         "top_level_instances": 8, "top_level_seconds": 0.0008}]},
  "products": [{"file": "cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
                           "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
@@ -355,6 +372,16 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
 | `sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
 | `commit.seconds` | The time of committing what changed to every device. |
+| `commit.devices` | Each device's commit, in the devices' order: its `name` and the `seconds` its commit took, then the parts of that time below. |
+| `commit.devices[].held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
+| `commit.devices[].copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
+| `commit.devices[].copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
+| `commit.devices[].structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |
+| `commit.devices[].structures_refit` | Those it refitted to points that moved. |
+| `commit.devices[].structures_rebuilt` | Those it built anew, for the first time or again. |
+| `commit.devices[].structures_seconds` | The time of the refits and builds. |
+| `commit.devices[].top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
+| `commit.devices[].top_level_seconds` | The time of that rebuild. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels the product renders, and denoises. |

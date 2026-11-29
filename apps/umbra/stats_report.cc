@@ -19,7 +19,17 @@
 //             "prim_types": {"meshes": {"prims": 1180, "work_seconds": 77.1},
 //                            ...},
 //             "dicing": {"meshes": 31, "work_seconds": 35.9, ...}},
-//    "commit": {"seconds": 3.12},
+//    "commit": {"seconds": 3.12,
+//               "devices": [{"name": "cpu0", "seconds": 0.334,
+//                            "held_bytes": 1288490188,
+//                            "copied_bytes": 325058560,
+//                            "copy_seconds": 0.12,
+//                            "structures_kept": 412,
+//                            "structures_refit": 3,
+//                            "structures_rebuilt": 1,
+//                            "structures_seconds": 0.21,
+//                            "top_level_instances": 1204,
+//                            "top_level_seconds": 0.004}]},
 //    "products": [{"file": "beauty.exr", "pixels": 2073600,
 //                  "render": {"seconds": 72.0, "samples_per_pixel": 512},
 //                  "merge": {"seconds": 0.038},
@@ -52,6 +62,7 @@
 #include "umbra/core/error.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/ext/json/json.h"
 
 namespace umbra {
@@ -181,10 +192,37 @@ Value SyncOf(const delegate::SyncStatistics& sync) {
   };
 }
 
-// The commit: its time.
+// One device's commit: its name, its whole time, and its figures (see
+// include/umbra/device/commit_figures.h).
+Value DeviceCommitOf(const delegate::DeviceCommitStatistics& device) {
+  const device::CommitFigures& figures = device.figures;
+  const delegate::PhaseTime time =
+      figures.copy_time + figures.structures_time + figures.top_level_time;
+  return Object{
+      {.name = "name", .value = device.name},
+      {.name = "seconds", .value = Seconds(time)},
+      {.name = "held_bytes", .value = figures.held_bytes},
+      {.name = "copied_bytes", .value = figures.copied_bytes},
+      {.name = "copy_seconds", .value = Seconds(figures.copy_time)},
+      {.name = "structures_kept", .value = figures.structures_kept},
+      {.name = "structures_refit", .value = figures.structures_refit},
+      {.name = "structures_rebuilt", .value = figures.structures_rebuilt},
+      {.name = "structures_seconds", .value = Seconds(figures.structures_time)},
+      {.name = "top_level_instances", .value = figures.top_level_instances},
+      {.name = "top_level_seconds", .value = Seconds(figures.top_level_time)},
+  };
+}
+
+// The commit: its time, and each device's, in the devices' order.
 Value CommitOf(const delegate::CommitStatistics& commit) {
+  Array devices;
+  devices.reserve(commit.by_device.size());
+  for (const delegate::DeviceCommitStatistics& device : commit.by_device) {
+    devices.emplace_back(DeviceCommitOf(device));
+  }
   return Object{
       {.name = "seconds", .value = Seconds(commit.time)},
+      {.name = "devices", .value = std::move(devices)},
   };
 }
 

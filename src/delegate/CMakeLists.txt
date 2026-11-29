@@ -39,6 +39,7 @@ umbra_add_module(
   commit_textures.cc
   commit_warnings.cc
   denoiser.cc
+  device_lines.cc
   device_threads.cc
   dicing.cc
   frame_summary.cc

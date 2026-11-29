@@ -24,6 +24,8 @@
 //       DicingStatistics     meshes, work, wall and CPU time, triangles
 //       HostCopyStatistics   bytes                    by kind
 //     CommitStatistics   devices
+//       DeviceCommitStatistics  bytes held and copied,    once per device
+//                               structures, top level
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
 //         DeviceRenderStatistics  passes              once per device
@@ -41,6 +43,7 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
+#include "umbra/device/commit_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -153,6 +156,15 @@ struct SyncStatistics {
   DicingStatistics dicing;
 };
 
+// The commit of one device, as the device counted it: what each figure
+// means is in include/umbra/device/commit_figures.h.
+struct DeviceCommitStatistics {
+  // The device's name ("cpu0", "gpu0").
+  std::string name;
+  // What its commit did, read once its commit returned.
+  device::CommitFigures figures;
+};
+
 // The commit of a frame: the change set copied into every device's memory,
 // and their acceleration structures updated (src/delegate/commit.h).
 struct CommitStatistics {
@@ -160,6 +172,8 @@ struct CommitStatistics {
   PhaseTime time{};
   // The devices committed to.
   std::uint64_t devices = 0;
+  // Each device's commit, in the order of the devices.
+  std::vector<DeviceCommitStatistics> by_device;
 };
 
 // One device's part of a product's render: the passes it took from the

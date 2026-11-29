@@ -180,7 +180,7 @@ Result<void> BuildShape(const device::Light& light, GpuLight& held,
                              gpu);
       })
       .transform([&] {
-        Log(core::LogLevel::kDebug,
+        Log(core::LogLevel::kTrace,
             "{}: built the GAS of light {}: a {}, {} instances ({} moving)",
             gpu.name, held.path,
             device::kLightShapeNames.at(light.shape.index()),

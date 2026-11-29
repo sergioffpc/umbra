@@ -22,11 +22,14 @@ Sources (`src/device/cpu/`):
   its arena.
 - `arena.h`: its oneTBB arena, bound to the node, whose threads bind their
   memory to the node.
+- `embree_memory.h`: the bytes Embree holds for it, charged by Embree's
+  memory monitor to the device whose arena allocates them.
 - `held.h`: what it holds of the commits, in the id tables of
   `umbra/device/id_table.h`: its copies, its BVHs and its top level.
 - `commit.h`: its commit: the ids of the change set applied with
   `ApplyIds`, the copies and the BVHs built, refitted or rebuilt, and the
-  top level rebuilt. `commit_log.h` logs what it built.
+  top level rebuilt, with the figures it counts of them.
+  `commit_log.h` logs, at trace, what it built of each prim.
 - `copies.h`: its own copies of the prims a change set gives, in the node's
   memory.
 - `bvh.h`: its BVHs: one per prototype, one per light with a shape, and the

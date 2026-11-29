@@ -80,6 +80,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -395,6 +396,12 @@ class Device {
   // cannot: the render then stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;
+
+  // What its last commit did, as it counted it while it committed (see
+  // include/umbra/device/commit_figures.h): read once Commit has returned,
+  // never while it renders. Zeros by default, for a device that counts
+  // nothing.
+  [[nodiscard]] virtual CommitFigures last_commit() const;
 
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders

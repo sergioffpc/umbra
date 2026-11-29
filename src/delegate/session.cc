@@ -83,6 +83,7 @@
 
 #include "commit.h"
 #include "denoiser.h"
+#include "device_lines.h"
 #include "frame_summary.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -319,7 +320,9 @@ std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
 
 // Commits `prims` to the devices, as the frame's phase "Committing scene" or
 // "Committing frame <frame>", once the sync's phase has ended; keeps its
-// time in the frame's statistics.
+// time and each device's figures in the frame's statistics. Its line ends
+// with the bytes the devices hold, summed; each device's figures then go
+// to the debug log, one line per device.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
@@ -337,7 +340,27 @@ std::expected<internal::Committed, Error> CommitPhase(
     return committed;
   }
   phase.Add(devices);
-  state.statistics.commit = {.time = phase.Finish(), .devices = devices};
+  // Read once every device's commit has returned: each counted its own.
+  std::vector<DeviceCommitStatistics> by_device;
+  by_device.reserve(state.devices.size());
+  std::uint64_t held_bytes = 0;
+  for (const device::Device* const device : state.devices) {
+    by_device.push_back({
+        .name = std::string(device->name()),
+        .figures = device->last_commit(),
+    });
+    held_bytes += by_device.back().figures.held_bytes;
+  }
+  state.statistics.commit = {
+      .time = phase.Finish(
+          {{.value = held_bytes, .noun = {}, .unit = core::SizeUnit::kBytes}}),
+      .devices = devices,
+      .by_device = std::move(by_device),
+  };
+  for (const DeviceCommitStatistics& commit :
+       state.statistics.commit.by_device) {
+    UMBRA_LOG_DEBUG(kDevice, "{}", internal::DeviceCommitLine(commit));
+  }
   return committed;
 }
 

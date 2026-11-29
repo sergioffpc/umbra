@@ -279,14 +279,28 @@ loads.
                                    keep, refit or rebuild each
                                      acceleration structure
                                    rebuild the top level
+                                   count its figures
  wait for every device     ◄──────  done
  update the ledger
  release the host copies
+ read each device's figures
 ```
 
 Every device commits on a host thread of its own, at the same time. The
 change set is read only during the commit: after it, a device holds
 everything it renders from, and reads nothing else while it renders.
+
+As it commits, each device counts its own figures
+(`include/umbra/device/commit_figures.h`): the bytes its allocations hold
+after the commit, those it copied, its structures kept, refitted and
+rebuilt, its top level's instances, and the time of each part. A CPU device
+counts what Embree allocates for it through Embree's memory monitor, which
+charges each allocation to the device whose arena makes it; a GPU device
+counts the CUDA memory umbra allocates on its GPU, and hands its figures
+back across the module's ABI as plain data. Once every device has
+returned, the session reads them into the frame statistics: the commit's
+info line ends with the bytes held, summed over the devices, and each
+device's figures go to the debug log, one line per device.
 
 ### Sample passes from one counter
 

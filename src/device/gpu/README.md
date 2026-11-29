@@ -25,9 +25,11 @@ Public headers (`include/umbra/device/gpu/`):
   component without logging state of its own, and the module describes every
   GPU through it, usable or not. It also creates and destroys a device on a
   GPU, commits a change set to it, prepares the render of a product and
-  renders a batch of its passes and copies its film to the host: the change
-  set crosses as the view of plain data that `umbra/device/change_set.h`
-  describes, read only during the call. `DescribeGpus` adds what the loader reads
+  renders a batch of its passes and copies its film to the host, and hands
+  back the figures of a device's last commit: the change set crosses as the
+  view of plain data that `umbra/device/change_set.h` describes, read only
+  during the call, and the figures as the plain `CommitFigures` of
+  `umbra/device/commit_figures.h`, into the loader's memory. `DescribeGpus` adds what the loader reads
   from sysfs: each GPU's NUMA node and the kernel driver's version.
 
 `backend/` is the module itself, built with `UMBRA_GPU` (see
@@ -75,6 +77,13 @@ acceleration structures built from them:
   prototype and of each light with a shape, which points to its GAS: an
   instance that moves within the shutter sits behind an
   `OptixMatrixMotionTransform`.
+
+A commit counts its figures as it goes: the bytes the device's CUDA memory
+holds and those it uploaded, from the counts the CUDA bridge keeps for each
+GPU as its buffers are allocated, freed and written; the GASes built and
+refitted, which each build counts into the device's tally; the GASes kept;
+and the IAS's instances and time. It logs each GAS built, refitted or
+rebuilt, and the IAS, at trace.
 
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so that every device commits on a host

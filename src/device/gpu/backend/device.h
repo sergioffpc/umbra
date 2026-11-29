@@ -26,6 +26,7 @@
 #include "support.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -66,8 +67,17 @@ class ModuleDevice {
   // it, so that `changes`, a view of the render delegate's host copies, may
   // end when it returns. Of materials and textures, it holds the ids that
   // prototypes and lights refer to. Fails at the first id that does not
-  // apply or the first upload or build that fails.
+  // apply or the first upload or build that fails. Counts the commit's
+  // figures as it goes (include/umbra/device/commit_figures.h): the bytes
+  // the CUDA memory it allocated holds and those it uploaded, as the CUDA
+  // bridge counts them for its GPU, and its builds and refits.
   [[nodiscard]] backend::Result<void> Commit(const device::ChangeSet& changes);
+
+  // The figures of its last commit, as far as it went when it failed.
+  [[nodiscard]] const device::CommitFigures& last_commit() const
+      UMBRA_LIFETIMEBOUND {
+    return last_commit_;
+  }
 
   // Prepares the render of the product `frame` describes, from what it
   // committed: the camera model of its camera, and the film of its vars.
@@ -87,8 +97,9 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> CopyFilm(std::span<float> film);
 
  private:
-  // The context, stream and name the builds need, borrowed from the device.
-  [[nodiscard]] backend::Gpu gpu() const UMBRA_LIFETIMEBOUND;
+  // The context, stream, name and tally the builds need, borrowed from the
+  // device.
+  [[nodiscard]] backend::Gpu gpu() UMBRA_LIFETIMEBOUND;
 
   // Applies the prototypes of a change set, of `count` prototype ids:
   // removals, then updates (each refitting or rebuilding its GAS as
@@ -96,8 +107,16 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> ApplyPrototypes(
       const device::PrototypeChanges& changes, std::uint32_t count);
   // Rebuilds the IAS from the instance records of every prototype, then of
-  // every light with a shape; empties it when there are none.
+  // every light with a shape; empties it when there are none. Counts its
+  // instances and its time into the last commit's figures, and not into
+  // the tally of GAS builds.
   [[nodiscard]] backend::Result<void> BuildIas();
+  // Rebuilds the IAS as BuildIas does, and counts its instances, but not
+  // its time.
+  [[nodiscard]] backend::Result<void> BuildIasUntimed();
+  // Applies `changes`, as Commit does, but for the figures Commit counts
+  // around it.
+  [[nodiscard]] backend::Result<void> Apply(const device::ChangeSet& changes);
   // Uploads the shape of each light, by light id, for `lights` ids, which
   // the intersection program reads by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);
@@ -125,6 +144,10 @@ class ModuleDevice {
   ext::cuda::DeviceBuffer light_shapes_;
   // The pipeline, sampler's cache and film it renders with.
   backend::Renderer renderer_;
+  // The GAS builds and refits of the commit running.
+  backend::BuildTally tally_;
+  // See last_commit().
+  device::CommitFigures last_commit_;
 };
 
 }  // namespace umbra::device::gpu

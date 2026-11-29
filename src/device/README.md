@@ -44,6 +44,14 @@ Public headers (`include/umbra/device/`):
   by their passes, in the devices' order
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
+  `Device::last_commit` hands back the figures a device counted of its last
+  commit.
+- `commit_figures.h`: `CommitFigures`, what a device counts of its own
+  commit: the bytes its allocations hold after it, those it copied, its
+  bottom-level structures kept, refitted and rebuilt, its top level's
+  instances, and the time of each part
+  (docs/adr/0023-phases-are-timed-and-reported.md). Plain data, which
+  crosses the GPU module's ABI as it is.
 - `id_table.h`: header-only, for the GPU module too. `IdTable`, the prims
   of one kind a device holds by id, each at an address that stays put
   until its id is removed, and `ApplyIds`, how every device applies the

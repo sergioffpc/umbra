@@ -11,31 +11,42 @@
 // refitted or rebuilt follows include/umbra/device/accel_update.h; the top
 // level is always rebuilt, since it is cheap beside the bottom levels and
 // any placement may have changed. See src/device/cpu/trace.h for the two
-// levels.
+// levels, and include/umbra/device/commit_figures.h for what a commit
+// counts.
 
 #ifndef UMBRA_DEVICE_CPU_COMMIT_H_
 #define UMBRA_DEVICE_CPU_COMMIT_H_
 
 #include <embree4/rtcore_device.h>
 
+#include <cstdint>
 #include <string_view>
 
 #include "bvh.h"
 #include "held.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
 // Applies `changes` to `held`, with Embree's `device`, on the calling
-// thread's arena, and logs, as the device `name`, what it built. Fails with
-// kInternal when an id of `changes` does not apply to what `held` holds
-// (device::ApplyIds), and with kUnavailable, with Embree's error, when
-// Embree cannot build a BVH.
+// thread's arena, counts into `figures` what it copied and built and how
+// long each took, all but the bytes held, and logs, as the device `name`,
+// what it built. Fails with kInternal when an id of `changes` does not
+// apply to what `held` holds (device::ApplyIds), and with kUnavailable,
+// with Embree's error, when Embree cannot build a BVH; `figures` are then
+// incomplete.
 [[nodiscard]] Status Commit(Held& held, const device::ChangeSet& changes,
-                            RTCDevice device, std::string_view name);
+                            RTCDevice device, std::string_view name,
+                            device::CommitFigures& figures);
+
+// The bytes of the copies and records `held` holds, and of its top level's
+// placements: what the device allocates itself, besides its film and what
+// Embree allocates for it.
+[[nodiscard]] std::uint64_t HeldBytes(const Held& held);
 
 }  // namespace umbra::device::cpu::internal
 

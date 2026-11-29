@@ -27,6 +27,7 @@
 
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/film.h"
 #include "umbra/device/render_data.h"
 
@@ -89,5 +90,7 @@ std::uint64_t MergeFilms(std::span<const HostFilm> films,
 }
 
 Device::~Device() = default;
+
+CommitFigures Device::last_commit() const { return {}; }
 
 }  // namespace umbra::device
