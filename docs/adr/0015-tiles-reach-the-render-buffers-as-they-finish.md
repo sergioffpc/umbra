@@ -1,5 +1,7 @@
 # Tiles reach the render buffers as they finish
 
+Superseded by docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md.
+
 This decision revises the section "Films and the merge" of
 docs/adr/0014-frames-render-in-tiles-from-one-counter.md: a device no longer
 copies its tiles into the render buffers once the counter is exhausted, but
