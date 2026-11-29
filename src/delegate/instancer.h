@@ -19,7 +19,9 @@
 // include/umbra/device/transforms.h), so p M₁ M₂ applies M₁ first. An
 // instancer gives each of its instances a placement from its per-instance
 // primvars, hydra:instanceTransforms, instanceScales, instanceRotations
-// (unit quaternions) and instanceTranslations, applied in that order:
+// (quaternions, made unit length when they are not; a zero one is the
+// identity, with a warning) and instanceTranslations, applied in that
+// order:
 //
 //   Mᵢ = X · S · R · T,
 //
