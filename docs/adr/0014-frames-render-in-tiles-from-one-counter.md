@@ -1,5 +1,7 @@
 # A frame is rendered in tiles that devices take from one counter
 
+Superseded by docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md.
+
 This decision revises docs/adr/0013-devices-render-from-their-own-memory.md
 on what devices share after the commit: besides the commit and the merge of
 their films, they share one counter while a render product renders. It
