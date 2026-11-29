@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a stage is opened.
+//
+// 1. access(2) checks that the file can be read, so that a missing or
+//    unreadable file fails with the system's reason, which OpenUSD would
+//    not give.
+// 2. An error mark collects what OpenUSD posts while the root layer is
+//    found or opened and the stage composed on it, with every payload
+//    loaded and no session layer; an exception from OpenUSD fails at once.
+// 3. A stage that did not open fails with the errors the mark collected,
+//    joined; the mark is cleared, so that they are not also logged.
 
 #include "umbra/ext/usd/stage.h"
 
@@ -43,7 +54,8 @@ std::string ErrorMessages(const pxr::TfErrorMark& mark) {
   return joined.empty() ? std::string("unknown error") : joined;
 }
 
-// "cannot open '<path>': <reason>".
+// The error of a stage that does not open, with `code`: "cannot open
+// '<path>': <reason>".
 Error CannotOpen(ErrorCode code, std::string_view path,
                  std::string_view reason) {
   return {code, std::format("cannot open '{}': {}", path, reason)};

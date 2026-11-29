@@ -2,7 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The lights a commit gives the devices: those placed, and the PortalLights
-// a dome light committed targets.
+// a dome light committed targets. A light reaches the devices as its host
+// copy holds it, its emission still in UsdLux's terms (see
+// src/delegate/light.h); the commit adds nothing to its physics, only its
+// id, its portals' ids and the textures it reads.
 
 #ifndef UMBRA_DELEGATE_COMMIT_LIGHTS_H_
 #define UMBRA_DELEGATE_COMMIT_LIGHTS_H_
@@ -33,6 +36,9 @@ namespace umbra::delegate::internal {
 // while a dome guides it, and a dome holds the ids of its portals.
 class Lights {
  public:
+  // Commits the lights of `prims` against what `ledger` holds, counting
+  // their motion into `motion` and their textures into `textures`, and
+  // recording the changes into `changes`; all outlive it.
   Lights(const SyncedPrims& prims UMBRA_LIFETIMEBOUND,
          Ledger& ledger UMBRA_LIFETIMEBOUND,
          MotionTallies& motion UMBRA_LIFETIMEBOUND,
@@ -78,17 +84,26 @@ class Lights {
            (!light.IsPortal() || prims_->guided_portals.contains(path));
   }
 
+  // The prims synced, not owned.
   const SyncedPrims* prims_;
+  // What the devices hold, by path, with each light's id and textures.
   Ledger* ledger_;
+  // Where each committed light's motion outcome is counted.
   MotionTallies* motion_;
+  // The textures the devices hold, which the lights read.
   Textures* textures_;
+  // The change set the commit builds.
   ChangeSetBuilder* changes_;
+  // The lights that changed, by what they author that umbra does not take.
   std::map<LightIssue, Tally> issues_;
+  // The lights of each UsdLux type umbra does not take ("PluginLight").
   std::map<std::string, Tally> unsupported_;
-  // The portals no dome guides, and the domes that target a prim that is
-  // not a PortalLight as a portal.
+  // The portals no dome guides.
   Tally unguided_;
+  // The domes that target a prim that is not a PortalLight as a portal,
+  // with the first such target.
   Tally not_portals_;
+  // See fatal().
   std::optional<core::Error> fatal_;
 };
 

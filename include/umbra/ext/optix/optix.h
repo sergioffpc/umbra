@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The driver's OptiX runtime, which the bridge loads.
+// The driver's OptiX runtime, which the bridge loads. OptiX's host API
+// lives in the display driver (libnvoptix.so.1), not in the SDK: the SDK's
+// headers only declare a function table, which loading fills. Part of the
+// OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #ifndef UMBRA_EXT_OPTIX_OPTIX_H_
 #define UMBRA_EXT_OPTIX_OPTIX_H_

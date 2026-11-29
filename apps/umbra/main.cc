@@ -24,6 +24,29 @@
 // UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
 // The progress of each phase of a render goes there too, and -q hides it.
 // umbra exits with 0 on success, 1 on failure and 2 on a usage error.
+//
+// The render itself belongs to the render delegate, which syncs the stage
+// into host copies and commits them to every device (see
+// src/delegate/hydra.h); the devices render each product in tiles (see
+// include/umbra/device/device.h), the render vars it holds are described
+// in src/delegate/render_vars.h and the denoise in
+// src/delegate/denoiser.h.
+//
+// 1. Set the main thread's floating-point state (subnormals flushed to
+//    zero; see include/umbra/core/floating_point.h) before it computes.
+// 2. Parse the command line against the tables below; a malformed one is a
+//    usage error.
+// 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
+//    every later message, the libraries' included, is filtered.
+// 4. Answer --help, --version, `help` and `version` without touching the
+//    hardware or the libraries.
+// 5. For `render`, check its options and scene before anything slow, so a
+//    usage error costs nothing.
+// 6. Initialize the libraries, read the hardware, and either list the
+//    devices or resolve, show and create the chosen ones.
+// 7. Open a render session on the scene with those devices and the tev
+//    display, if any, work out its frames, and render and write each
+//    frame's products in turn, stopping at the first failure.
 
 #include <algorithm>
 #include <array>
@@ -74,19 +97,26 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogFilter;
 using ::umbra::core::LogLevel;
 
+// The exit statuses (docs/adr/0002-cli-diagnostics-on-stderr.md): success,
+// a failure umbra gave up on, and a command line or environment it could
+// not accept.
 constexpr int kExitSuccess = 0;
 constexpr int kExitFailure = 1;
 constexpr int kExitUsage = 2;
 
+// -h, --help: taken by umbra and by every command.
 constexpr OptionSpec kHelpOption =
     umbra::cli::FlagOption('h', "help", "show this help");
 
+// The options given before a command.
 constexpr std::array<OptionSpec, 3> kGlobalOptions = {
     umbra::cli::FlagOption('\0', "version", "show the version"),
     kHelpOption,
     umbra::cli::FlagOption('q', "quiet", "show errors only"),
 };
 
+// umbra itself, as the parser and the help see it: its name and global
+// options.
 constexpr CommandSpec kProgram = {
     .name = "umbra",
     .summary = "umbra, a physically based path tracer.",
@@ -94,8 +124,11 @@ constexpr CommandSpec kProgram = {
     .arguments = {},
 };
 
+// The options of a command that has no options of its own.
 constexpr std::array<OptionSpec, 1> kHelpOnly = {kHelpOption};
 
+// The options of `umbra render`; their values are checked by the functions
+// that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay).
 constexpr std::array<OptionSpec, 6> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
                             "the devices to render on (default: all)"),
@@ -113,11 +146,13 @@ constexpr std::array<OptionSpec, 6> kRenderOptions = {
     kHelpOption,
 };
 
+// The options of `umbra version`.
 constexpr std::array<OptionSpec, 2> kVersionOptions = {
     umbra::cli::FlagOption('\0', "build-options", "also show build options"),
     kHelpOption,
 };
 
+// umbra's commands, in the order its help lists them.
 constexpr std::array<CommandSpec, 4> kCommands = {
     CommandSpec{
         .name = "devices",
@@ -286,10 +321,13 @@ void PrintRenderBlock(const umbra::devices::Hardware& hardware,
 // What `umbra render` renders: its scene, how to load it, its frames, and
 // the devices it renders them on and the display it shows them on.
 struct RenderRequest {
+  // The path of the USD file to render, as given; viewing argv.
   std::string_view scene;
+  // How to load it: the RenderSettings prim of --settings, or the stage's.
   umbra::delegate::LoadOptions options;
   // The frames of --frames, or none for the stage's.
   std::optional<umbra::FrameRange> frames;
+  // The time codes between two frames, of --step: above 0.
   double step = 1.0;
   // The devices of --devices, or empty for all of them.
   std::string_view devices;
@@ -339,6 +377,8 @@ std::expected<void, Error> ParseFrameOptions(const ParsedCommand& render,
     }
     request.step = *step;
   }
+  // A requested range is checked now, so that too many frames is a usage
+  // error; the stage's range is known only once the scene is open.
   if (!request.frames.has_value()) {
     return {};
   }
@@ -389,6 +429,7 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
 // its products.
 int RenderFrames(const RenderRequest& request,
                  const umbra::devices::CreatedDevices& devices) {
+  // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
   if (request.display.has_value()) {
     display.emplace(*request.display);
@@ -454,6 +495,8 @@ int Help(const ParsedCommand& help) {
 // Runs a command that works on the hardware, once its arguments are checked
 // and the libraries are initialized.
 int RunOnHardware(const ParsedCommand& global, const ParsedCommand& command) {
+  // The render's options are checked before the libraries are initialized,
+  // which takes a while.
   std::optional<RenderRequest> request;
   if (command.name() == "render") {
     auto parsed = ParseRender(command);
@@ -492,6 +535,7 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // FTZ and DAZ on the main thread, before it computes anything.
   umbra::core::ConfigureThreadFloatingPoint();
 
   // SAFETY: the C runtime passes argc arguments in argv.

@@ -6,6 +6,14 @@
 // set every device receives, the cameras, materials, prototypes, lights and
 // textures added, updated and removed since the last commit
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// Hydra syncs the prims in parallel, each into its host copy, then calls
+// the render delegate's CommitResources once; this is what it runs. See
+// src/delegate/hydra.h. The commit reads only host copies, compares them
+// with what the ledger says the devices hold (src/delegate/ledger.h), and
+// hands every device the differences as views of the host copies (see
+// src/delegate/host_copy.h); when it returns, every device has copied what
+// it needs into its own memory, and the host copies may be freed.
 
 #ifndef UMBRA_DELEGATE_COMMIT_H_
 #define UMBRA_DELEGATE_COMMIT_H_
@@ -32,9 +40,11 @@ namespace umbra::delegate::internal {
 struct CommitInputs {
   // The RenderSettings prim the render uses.
   pxr::SdfPath settings;
-  // The scene's file, which names the implicit product.
+  // The scene's file, which names the implicit product, the one a render
+  // settings prim with no products writes.
   std::string scene_path;
-  // The frame, or none for the default time.
+  // The frame, or none for the default time; it fills the frame number in
+  // the products' file names.
   std::optional<double> frame;
 };
 

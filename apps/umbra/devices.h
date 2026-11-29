@@ -6,6 +6,11 @@
 // (gpu0, gpu1, …). umbra reads the hardware behind them, a render picks them
 // with --devices, and they are created here; `umbra devices` lists them
 // (see device_listing.h).
+//
+// A device renders a render product's tiles from render data in its own
+// memory, taking them from a counter every device of the render shares.
+// See include/umbra/device/device.h. The CPU topology behind the cpu
+// devices is described in include/umbra/core/cpu_topology.h.
 
 #ifndef UMBRA_APPS_UMBRA_DEVICES_H_
 #define UMBRA_APPS_UMBRA_DEVICES_H_
@@ -30,8 +35,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::devices {
 
-// The hardware of the machine, as umbra sees it.
+// The hardware of the machine, as umbra sees it: what `umbra devices`
+// shows, and what a render chooses its devices from. Read once per command.
 struct Hardware {
+  // The NUMA nodes with CPUs, by node number; never empty once read.
   std::vector<core::CpuNode> cpus;
   // The GPUs, or why there are none (no module, no driver).
   std::expected<device::gpu::GpuDevices, core::Error> gpus;
@@ -50,7 +57,9 @@ struct Hardware {
 
 // What a render device is.
 enum class DeviceKind : std::uint8_t {
+  // The CPUs of one NUMA node, with the memory local to it.
   kCpu,
+  // One CUDA GPU, with its own memory.
   kGpu,
 };
 
@@ -58,8 +67,9 @@ enum class DeviceKind : std::uint8_t {
 // ordinal 0.
 [[nodiscard]] std::string DeviceName(DeviceKind kind, int index);
 
-// A device a render can use.
+// A device a render can use, as --devices names it; not yet created.
 struct RenderDevice {
+  // Whether `index` is a NUMA node or a CUDA ordinal.
   DeviceKind kind = DeviceKind::kCpu;
   // The NUMA node for a CPU, the CUDA ordinal for a GPU.
   int index = 0;
@@ -80,11 +90,16 @@ ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
 // The devices of a render, made from the RenderDevices it chose, and the GPU
 // module the GPU devices are made through, which outlives them.
 struct CreatedDevices {
+  // The GPU module, loaded only when a GPU device was chosen. Declared before
+  // `owned` so that it is destroyed after the GPU devices made through it.
   std::optional<device::gpu::Module> module;
+  // The devices, owned here for the whole render, the diagnostic device last
+  // when there is one.
   std::vector<std::unique_ptr<device::Device>> owned;
   // The devices of `owned`, in its order, which the render commits to.
   std::vector<device::Device*> devices;
-  // The GPUs among them, which the denoiser chooses from.
+  // The GPUs among them, which the denoiser chooses from (see
+  // src/delegate/denoiser.h).
   std::vector<delegate::Gpu> gpus;
 };
 

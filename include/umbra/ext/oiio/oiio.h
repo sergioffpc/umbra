@@ -4,6 +4,15 @@
 // The bridge to OpenImageIO, which reads and writes umbra's images: it runs
 // on the oneTBB pool (docs/adr/0001-onetbb-thread-pool.md), with OpenEXR's own
 // thread pool off. It writes the render products as OpenEXR files.
+//
+// OpenEXR stores scene-linear values as they are, unclamped, in half
+// (16-bit) or full (32-bit) floats, so a render product keeps the radiance
+// of its pixels (the flux a ray carries per unit projected area and solid
+// angle, in W/(m²·sr); see src/delegate/light.h) however bright; umbra's color
+// values are ACEScg (see include/umbra/ext/ocio/ocio.h). Its display window is
+// the whole image, from (0, 0) to the resolution; its data window, the region
+// holding pixels, may be smaller, offset, or larger (see
+// include/umbra/device/image.h).
 
 #ifndef UMBRA_EXT_OIIO_OIIO_H_
 #define UMBRA_EXT_OIIO_OIIO_H_
@@ -23,23 +32,29 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::ext::oiio {
 
 // Initializes OpenImageIO for the process: parallel loops on oneTBB, no
-// OpenEXR thread pool, and its version logged at info. Call it once at
+// OpenEXR thread pool, and its version logged at debug. Call it once at
 // startup, after core::ConfigureLogging. Fails with kUnavailable when
 // OpenImageIO rejects a setting.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The type of a channel in a file.
 enum class ChannelFormat : std::uint8_t {
+  // 16-bit float: 11 bits of precision, up to 65504; enough for color.
   kHalf,
+  // 32-bit float: for values that need its precision or range (depth,
+  // positions).
   kFloat,
 };
 
 // A layer of an OpenEXR file: channels named "<layer>.<channel>", each of
 // one format.
 struct ExrLayer {
+  // The layer's name, the prefix of its channels' ("color").
   std::string_view name;
   // The names of its channels, after the layer's ("R", "G", ...).
   std::span<const std::string_view> channels;
+  // The format its channels are stored in; the pixels are given as floats
+  // either way.
   ChannelFormat format = ChannelFormat::kHalf;
   // Its values: as many per pixel as it has channels, over the data window,
   // the pixels row by row from its top left.
@@ -48,16 +63,21 @@ struct ExrLayer {
 
 // A single-part scanline OpenEXR file, as WriteExr writes it.
 struct ExrImage {
+  // The path of the file to write.
   std::string_view file;
   // The display window: from (0, 0) to the resolution, width then height.
   std::array<std::int32_t, 2> resolution{};
   // The data window: its top left pixel, and its width and height.
   std::array<std::int32_t, 2> data_origin{};
   std::array<std::int32_t, 2> data_size{};
+  // Its layers, in the order their channels are written.
   std::span<const ExrLayer> layers;
-  // worldToCamera and worldToNDC, row-major for row vectors.
+  // worldToCamera and worldToNDC, row-major for row vectors: the camera
+  // that rendered it, from world space to camera space and to normalized
+  // device coordinates (see include/umbra/device/transforms.h).
   std::array<float, 16> world_to_camera{};
   std::array<float, 16> world_to_ndc{};
+  // The width of a pixel over its height, as displayed.
   float pixel_aspect_ratio = 1.0F;
   // What wrote it: its software attribute.
   std::string_view software;

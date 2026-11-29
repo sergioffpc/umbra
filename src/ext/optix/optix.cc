@@ -3,6 +3,10 @@
 //
 // OptiX's function table, which optixInit fills from the driver's OptiX
 // runtime and every host call goes through.
+//
+// 1. This file defines the table, once for the bridge.
+// 2. Initialize calls optixInit once, in a function-local static, and
+//    turns its result into a message that says what to fix.
 
 #include "umbra/ext/optix/optix.h"
 

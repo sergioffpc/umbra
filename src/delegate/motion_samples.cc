@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The count and times of motion samples. The theory, and the templates that
+// resample: see src/delegate/motion_samples.h.
+//
+// 1. CountMotionSamples counts the authored times strictly inside the
+//    shutter, compared in float, and adds the shutter's two ends.
+// 2. It caps the count at kMaxMotionSamples and says so in the outcome.
+// 3. UniformTime places sample i of n at t₀ + i (t₁ − t₀) / (n − 1).
 
 #include "motion_samples.h"
 

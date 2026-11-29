@@ -3,7 +3,12 @@
 //
 // A device on a GPU, as the GPU module holds it: its stream, its OptiX
 // context, and what it holds of the prims committed to it, in its own
-// memory (docs/adr/0013-devices-render-from-their-own-memory.md).
+// memory (docs/adr/0013-devices-render-from-their-own-memory.md). It is
+// what each entry point of the module (module.cc) calls into: a commit
+// uploads the change set and builds the acceleration structures, and a
+// render traces the tiles of a render product. See
+// include/umbra/device/device.h for devices, frames and tiles, and
+// pipeline.h for how a GPU traces a ray.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
 #define UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
@@ -42,26 +47,32 @@ class ModuleDevice {
   [[nodiscard]] static backend::Result<std::unique_ptr<ModuleDevice>> Create(
       int ordinal);
 
-  // Takes `stream` and `context`, which it destroys.
+  // Takes `stream` and `context`, which it destroys; Create makes them on
+  // the GPU of `ordinal`, which must be current.
   ModuleDevice(int ordinal, ext::cuda::Stream stream,
                ext::optix::DeviceContext context);
   ModuleDevice(const ModuleDevice&) = delete;
   ModuleDevice& operator=(const ModuleDevice&) = delete;
   ModuleDevice(ModuleDevice&&) = delete;
   ModuleDevice& operator=(ModuleDevice&&) = delete;
+  // Waits for the device's work, frees its memory and destroys its context
+  // and stream, its GPU current; logs what fails, as a warning.
   ~ModuleDevice();
 
   // Applies `changes`: its removals, then its updates and its additions.
   // Uploads prototypes, lights and cameras, builds or refits the GAS of each
   // prototype as its change flags ask, builds the GAS of each light with a
   // shape it uploads, rebuilds the IAS at every commit, and waits for all of
-  // it. Of
-  // materials and textures, it holds the ids that prototypes and lights
-  // refer to.
+  // it, so that `changes`, a view of the render delegate's host copies, may
+  // end when it returns. Of materials and textures, it holds the ids that
+  // prototypes and lights refer to. Fails at the first id that does not
+  // apply or the first upload or build that fails.
   [[nodiscard]] backend::Result<void> Commit(const device::ChangeSet& changes);
 
   // Prepares the render of the product `frame` describes, from what it
   // committed: the camera model of its camera, and the film of its vars.
+  // Fails when the frame's camera is not held, or the film cannot be laid
+  // out or allocated.
   [[nodiscard]] backend::Result<void> PrepareRender(
       const device::FrameParameters& frame);
 
@@ -73,24 +84,43 @@ class ModuleDevice {
       std::span<const device::PixelWindow> tiles);
 
  private:
+  // The context, stream and name the builds need, borrowed from the device.
   [[nodiscard]] backend::Gpu gpu() const UMBRA_LIFETIMEBOUND;
 
+  // Applies the prototypes of a change set, of `count` prototype ids:
+  // removals, then updates (each refitting or rebuilding its GAS as
+  // include/umbra/device/accel_update.h decides), then additions.
   [[nodiscard]] backend::Result<void> ApplyPrototypes(
       const device::PrototypeChanges& changes, std::uint32_t count);
+  // Rebuilds the IAS from the instance records of every prototype, then of
+  // every light with a shape; empties it when there are none.
   [[nodiscard]] backend::Result<void> BuildIas();
+  // Uploads the shape of each light, by light id, for `lights` ids, which
+  // the intersection program reads by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);
+  // Makes the device's GPU current on the calling thread, which each call
+  // does first: the CUDA runtime's current GPU is per thread.
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
 
+  // The GPU's CUDA ordinal.
   int ordinal_;
+  // "gpu0", for the messages.
   std::string name_;
+  // The stream every upload, build, launch and copy of the device is queued
+  // on, so they run in the order they are queued.
   ext::cuda::Stream stream_;
+  // The OptiX context its pipeline and acceleration structures belong to.
   ext::optix::DeviceContext context_;
+  // What it holds of each prototype, light and camera, by id.
   device::IdTable<backend::GpuPrototype, device::PrototypeId> prototypes_;
   device::IdTable<backend::GpuLight, device::LightId> lights_;
   device::IdTable<backend::GpuCamera, device::CameraId> cameras_;
+  // The root of the traversable graph, rebuilt at every commit; its handle
+  // is 0 when there is nothing to trace.
   backend::AccelStructure ias_;
   // The shape of each light, by light id: zeros for a light without one.
   ext::cuda::DeviceBuffer light_shapes_;
+  // The pipeline, sampler's cache and film it renders with.
   backend::Renderer renderer_;
 };
 

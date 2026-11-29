@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of a product's buffer layout, the key the render task keeps a
+// product's render buffers by across frames. Two properties make it right.
+// It names exactly the buffers the render needs: one per render var, in
+// the product's order so that buffer i is the file's layer i, plus the
+// denoise's inputs (color, normal, albedo) the product has no var of, so
+// that a denoisedColor var always has its color and auxiliary features.
+// And it is equal across two frames exactly when the same buffers can
+// serve both: what does not change the buffers (the file, the samples, a
+// var's name) leaves it equal, and what does (the data window's size, a
+// var's channels, a var more) makes it differ, so buffers are neither
+// reallocated for nothing nor reused when they no longer fit.
 
 #include "buffer_layout.h"
 
@@ -70,6 +82,8 @@ TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
 
+// The color the denoise reads is RGBA, as the color var is, whichever vars
+// the product has.
 TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   const RenderProduct product = Product({
       Var("denoised", RenderVarSource::kDenoisedColor, 4),
@@ -85,6 +99,8 @@ TEST(LayoutOfTest, AddsAnRgbaColorToADenoiseWithNoColorVar) {
   EXPECT_EQ(LayoutOf(product).slots, expected);
 }
 
+// Neither the file, nor the samples per pixel, nor a var's name changes a
+// buffer: the next frame reuses them.
 TEST(LayoutOfTest, IsTheSameOnTheNextFrameOfTheSameImages) {
   const RenderProduct first = Product({
       Var("color", RenderVarSource::kColor, 4),

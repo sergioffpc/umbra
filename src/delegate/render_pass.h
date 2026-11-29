@@ -7,6 +7,14 @@
 // then denoises the product's color when it asks for it, and the render
 // buffers it fills, float32 over the product's data window, created by the
 // delegate rather than as bprims.
+//
+// A render buffer holds one render var of a product, one quantity per pixel
+// (see src/delegate/render_vars.h); Hydra binds it to the pass by its AOV
+// name. The devices split the product's data window into tiles, which they
+// take from one shared counter, render into their films and copy into the
+// render buffers as each finishes (see include/umbra/device/device.h and
+// include/umbra/device/film.h). The denoise needs the whole image, so it
+// runs once every tile is in (see src/delegate/denoiser.h).
 
 #ifndef UMBRA_DELEGATE_RENDER_PASS_H_
 #define UMBRA_DELEGATE_RENDER_PASS_H_
@@ -46,6 +54,7 @@ namespace pxr = PXR_NS;
 // from its top left. It lives in host memory, and is always mapped.
 class RenderBuffer final : public pxr::HdRenderBuffer {
  public:
+  // An empty buffer, named `buffer_id`; Allocate gives it its pixels.
   explicit RenderBuffer(const pxr::SdfPath& buffer_id);
 
   // Allocates `dimensions` (width, height, 1) pixels of `format`, a float32
@@ -56,49 +65,70 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
                 bool multi_sampled) override;
   [[nodiscard]] unsigned int GetWidth() const override;
   [[nodiscard]] unsigned int GetHeight() const override;
+  // Always 1: a render buffer is a 2D image.
   [[nodiscard]] unsigned int GetDepth() const override;
   [[nodiscard]] pxr::HdFormat GetFormat() const override;
+  // Always false: each pixel holds one value per channel, already filtered.
   [[nodiscard]] bool IsMultiSampled() const override;
+  // The pixels, in host memory: mapping copies nothing, and Unmap does
+  // nothing.
   void* Map() override;
   void Unmap() override;
   [[nodiscard]] bool IsMapped() const override;
+  // Nothing to resolve, as nothing is multisampled.
   void Resolve() override;
+  // Always true: a render pass returns only once the product has rendered,
+  // so its buffers hold the final pixels.
   [[nodiscard]] bool IsConverged() const override;
 
-  // Its values.
+  // Its values: width × height × channels floats, valid until the next
+  // Allocate; the devices write them while the product renders.
   [[nodiscard]] std::span<float> pixels() UMBRA_LIFETIMEBOUND {
     return pixels_;
   }
   [[nodiscard]] std::span<const float> pixels() const UMBRA_LIFETIMEBOUND {
     return pixels_;
   }
-  // The values per pixel.
+  // The values per pixel, 1 to 4; 0 before Allocate.
   [[nodiscard]] std::uint32_t channels() const { return channels_; }
 
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD has render buffers override.
+  // Frees the pixels, leaving the buffer as constructed.
   void _Deallocate() override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
+  // In pixels: the product's data window.
   unsigned int width_ = 0;
   unsigned int height_ = 0;
+  // See channels().
   std::uint32_t channels_ = 0;
+  // The float32 format of channels_; invalid before Allocate.
   pxr::HdFormat format_ = pxr::HdFormatInvalid;
+  // Row by row from the data window's top left, the channels of a pixel
+  // together.
   std::vector<float> pixels_;
 };
 
 // The render buffers a denoise reads, those of the "color", "albedo" and
 // "normal" AOVs, and those it writes, of the "denoisedColor" AOVs.
+// A product may bind several of each; the denoise reads the first of each
+// input and fills every output alike.
 struct DenoiseBuffers {
+  // The noisy color, RGBA; null when none is bound.
   const RenderBuffer* UMBRA_NULLABLE color = nullptr;
+  // The auxiliary features, RGB; null when none is bound.
   const RenderBuffer* UMBRA_NULLABLE albedo = nullptr;
   const RenderBuffer* UMBRA_NULLABLE normal = nullptr;
+  // Every denoisedColor buffer, RGBA; empty when the product denoises
+  // nothing.
   std::vector<RenderBuffer*> outputs;
 };
 
-// The float32 format of `channels` channels, 1 to 4.
+// The float32 format of `channels` channels, 1 to 4; HdFormatInvalid for
+// any other count.
 [[nodiscard]] pxr::HdFormat FloatFormat(std::uint32_t channels);
 
 // The name of the AOV of a var of `source`, which binds its render buffer:
@@ -118,7 +148,8 @@ struct DenoiseBuffers {
 // when it has been denoised.
 class RenderPass final : public pxr::HdRenderPass {
  public:
-  // Renders on `devices`, which outlive it.
+  // Renders on `devices`, which outlive it. `collection` is Hydra's and
+  // unused: the devices render whatever the commit gave them.
   RenderPass(pxr::HdRenderIndex* index,
              const pxr::HdRprimCollection& collection,
              std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND);
@@ -141,6 +172,9 @@ class RenderPass final : public pxr::HdRenderPass {
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD has render passes override.
+  // Renders, then denoises, the product SetProduct gave into the buffers
+  // `state` binds, keeping the result for TakeResult; ignores `render_tags`,
+  // which the sync has already applied.
   void _Execute(const pxr::HdRenderPassStateSharedPtr& state,
                 const pxr::TfTokenVector& render_tags) override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
@@ -155,11 +189,15 @@ class RenderPass final : public pxr::HdRenderPass {
   [[nodiscard]] std::expected<void, core::Error> Denoise(
       const DenoiseBuffers& buffers);
 
+  // The devices that render, each on a host thread of its own.
   std::span<device::Device* const> devices_;
+  // What SetProduct gave: null until it is called; product_ and frame_ must
+  // not be null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   const device::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
   Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
   Display* UMBRA_NULLABLE display_ = nullptr;
+  // What the last Execute gave, until TakeResult takes it.
   std::optional<std::expected<void, core::Error>> result_;
 };
 

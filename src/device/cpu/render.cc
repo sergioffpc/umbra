@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a CPU device renders the tiles of a product. See
+// src/device/cpu/render.h for what it renders and the placeholder
+// integrator.
+//
+// How:
+//
+// 1. PrepareFilm, on the arena, initializes the sampler's cache at the
+//    first render and grows the film when the product needs more floats,
+//    each first touched, so placed, on the node, and logs where it lies.
+// 2. RenderBatches takes batches of tiles from the counter; within a batch,
+//    oneTBB renders the tiles in parallel on the arena's threads.
+// 3. For each pixel of a tile, the placeholder pixel generates the camera
+//    rays of its samples, traces each to its first hit, and averages them;
+//    the result is written into each var's plane of the film.
+// 4. The tile's rows are copied from the film into the render buffers of
+//    the vars, at the same offsets, since each plane is laid out as its
+//    render buffer, and the tile is finished.
 
 #include "render.h"
 
@@ -28,7 +46,9 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The first hit of `ray` in what `device` traces.
+// The first hit of `ray` in what `device` traces: its distance in meters,
+// since a camera ray's direction is of unit length, and its normal in world
+// space; FirstHit's no-hit value on a miss.
 device::FirstHit TraceFirstHit(const CpuDevice& device,
                                const device::CameraRay& ray)
     [[clang::nonblocking]] {
@@ -45,7 +65,8 @@ device::FirstHit TraceFirstHit(const CpuDevice& device,
   return {.distance = hit->distance, .normal = hit->normal};
 }
 
-// Renders `tile`'s pixels into the film's planes.
+// Renders `tile`'s pixels, of the product's data window `window`, into the
+// film's planes, row by row.
 void RenderTile(const RenderInputs& inputs, const device::PixelWindow& window,
                 const device::PixelWindow& tile,
                 const device::FilmLayout& layout, std::span<float> film)
@@ -62,7 +83,7 @@ void RenderTile(const RenderInputs& inputs, const device::PixelWindow& window,
   }
 }
 
-// Copies `source` into `destination`, which is as long.
+// Copies `source` into `destination`, which is as long, on the hot path.
 void CopyFloats(std::span<const float> source, std::span<float> destination)
     [[clang::nonblocking]] {
   auto into = destination.begin();
@@ -73,7 +94,8 @@ void CopyFloats(std::span<const float> source, std::span<float> destination)
 }
 
 // Copies `tile`'s pixels from the film's planes into the render buffers of
-// `frame`'s vars.
+// `frame`'s vars: each row of the tile is one contiguous run of
+// width × channels floats in both.
 void CopyTile(const device::FrameParameters& frame,
               const device::PixelWindow& tile, const device::FilmLayout& layout,
               std::span<const float> film) [[clang::nonblocking]] {

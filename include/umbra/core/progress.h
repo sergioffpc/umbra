@@ -38,14 +38,19 @@ namespace umbra::core {
 
 // Whether progress is shown: -q hides it.
 enum class ProgressDisplay : std::uint8_t {
+  // No progress line, and no timer thread per phase.
   kHidden,
+  // Shown in place on a terminal, at every 10% otherwise.
   kShown,
 };
 
 // Whether a phase's line shows its throughput and, with a total, the time
 // left, while it runs on a terminal.
 enum class ProgressRate : std::uint8_t {
+  // The line shows the work done and the total only.
   kHidden,
+  // The line adds "| 1.2 Mprims/s, ETA 2.4 s", from the mean rate since the
+  // phase began.
   kShown,
 };
 
@@ -68,12 +73,15 @@ class ProgressPhase {
   // SetTotal() gives one.
   ProgressPhase(std::string_view name, std::string_view unit,
                 ProgressRate rate = ProgressRate::kHidden);
+  // A phase of `total` units of work, `name` and `unit` as they show in its
+  // line ("Syncing scene", "prims").
   ProgressPhase(std::string_view name, std::string_view unit,
                 std::uint64_t total, ProgressRate rate = ProgressRate::kHidden);
   ProgressPhase(const ProgressPhase&) = delete;
   ProgressPhase& operator=(const ProgressPhase&) = delete;
   ProgressPhase(ProgressPhase&&) = delete;
   ProgressPhase& operator=(ProgressPhase&&) = delete;
+  // Fails the phase if it has not ended, then stops its timer thread.
   ~ProgressPhase();
 
   // Sets the total, once it is known or when it grows. Callable from any
@@ -88,10 +96,13 @@ class ProgressPhase {
     done_.fetch_add(count, std::memory_order_relaxed);
   }
 
-  // Ends the phase with its "done." line: all its work is done.
+  // Ends the phase with its "done." line: all its work is done, so the line
+  // shows the total, whatever Add counted, and the time the phase took. Does
+  // nothing once the phase has ended.
   void Finish();
 
-  // Ends the phase with its "failed." line.
+  // Ends the phase with its "failed." line, at the work done so far. Does
+  // nothing once the phase has ended.
   void Fail();
 
  private:
@@ -99,13 +110,19 @@ class ProgressPhase {
 
   // Where phases are shown.
   enum class Output : std::uint8_t {
+    // Nowhere: progress is hidden.
     kHidden,
+    // On a terminal: one line, redrawn in place.
     kTerminal,
+    // On a file or pipe: a line at every 10%.
     kLines,
   };
 
+  // Whether the phase has written its last line; it ends once.
   enum class State : std::uint8_t {
+    // Shown, and its timer thread runs.
     kRunning,
+    // Finished or failed.
     kEnded,
   };
 
@@ -126,13 +143,21 @@ class ProgressPhase {
   // when the phase shows them.
   [[nodiscard]] std::string RunningLine(ProgressRate rate) const;
 
+  // What the phase does, first in its line ("Syncing scene").
   std::string name_;
+  // What its work counts ("prims"), after the counts and in the rate.
   std::string unit_;
+  // Whether its running line shows the rate and the time left.
   ProgressRate rate_;
+  // Where it is shown, fixed at construction from ConfiguredOutput().
   Output output_;
+  // Read and written by the phase's owner thread only.
   State state_ = State::kRunning;
+  // When the phase began, for its rate, time left and duration.
   std::chrono::steady_clock::time_point start_;
+  // The work done, added from any thread; relaxed, since it orders nothing.
   std::atomic<std::uint64_t> done_{0};
+  // The total work, or kUnknownTotal; relaxed, as done_.
   std::atomic<std::uint64_t> total_;
   // The tenths of the total written off a terminal; the timer thread's own.
   std::uint64_t written_tenths_ = 0;

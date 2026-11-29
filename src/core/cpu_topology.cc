@@ -1,5 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Reads the machine's CPU topology from the text files of sysfs and procfs,
+// with no library; the vector ISA comes from CPUID through the compiler's
+// builtins. NUMA and why a renderer works per node: see
+// include/umbra/core/cpu_topology.h.
+//
+// 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
+//    cpulist, or one node 0 with every online CPU when there is none.
+// 2. Read every CPU's model name from proc/cpuinfo once, for all nodes.
+// 3. For each node, map every CPU (hardware thread) to its core, the triple
+//    (package, die, core_id) of its topology directory, and keep one entry
+//    per core, with the caches of its first thread from its cache/indexN
+//    directories.
+// 4. Group the node's cores by the level, type and size of every cache, so
+//    that cores of different kinds (P- and E-cores) form separate groups.
+// 5. For each group, take its first core's caches and count, per level, the
+//    distinct shared_cpu_list values among its cores (the instances) and the
+//    node's cores in one of them (the cores per instance).
+// 6. Read the node's memory from its meminfo, or the machine's from
+//    proc/meminfo, and the cache line from the first CPU's L1.
 
 #include "umbra/core/cpu_topology.h"
 
@@ -31,6 +51,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
+// Bytes per K in sysfs sizes and per kB in meminfo: both are binary.
 constexpr std::uint64_t kKibibyte = 1024;
 
 // A file's content without its trailing whitespace, or nothing when it cannot
@@ -61,6 +82,8 @@ std::optional<std::uint64_t> ParseNumber(std::string_view text) {
   return value;
 }
 
+// The leading decimal number of a file, or nothing when it cannot be read or
+// starts with no digit.
 std::optional<int> ReadInt(const fs::path& path) {
   return ReadText(path).and_then([](const std::string& text) {
     return ParseNumber(text).transform(
@@ -102,6 +125,8 @@ std::uint64_t ParseCacheSize(std::string_view text) {
   return value;
 }
 
+// A sysfs cache type ("Data", "Instruction", "Unified"); anything else is
+// unified.
 CacheType ParseCacheType(std::string_view text) {
   if (text == "Data") {
     return CacheType::kData;
@@ -112,6 +137,7 @@ CacheType ParseCacheType(std::string_view text) {
   return CacheType::kUnified;
 }
 
+// The sysfs directory of logical CPU `cpu` under `root`.
 fs::path CpuDirectory(const fs::path& root, int cpu) {
   return root / "sys/devices/system/cpu" / ("cpu" + std::to_string(cpu));
 }
@@ -123,6 +149,9 @@ using CoreKey = std::tuple<int, int, int>;
 // The core of each CPU of a node.
 using CoreMap = std::map<int, CoreKey>;
 
+// The core of logical CPU `cpu`. A missing file reads as 0, and a missing
+// core_id as the CPU's own number, so a CPU sysfs says nothing of is a core of
+// its own.
 CoreKey CoreOf(const fs::path& root, int cpu) {
   const fs::path topology = CpuDirectory(root, cpu) / "topology";
   return {ReadInt(topology / "physical_package_id").value_or(0),
@@ -130,6 +159,7 @@ CoreKey CoreOf(const fs::path& root, int cpu) {
           ReadInt(topology / "core_id").value_or(cpu)};
 }
 
+// The core of each of `cpus`.
 CoreMap CoreMapOf(const fs::path& root, const std::vector<int>& cpus) {
   CoreMap cores;
   for (const int cpu : cpus) {
@@ -140,15 +170,22 @@ CoreMap CoreMapOf(const fs::path& root, const std::vector<int>& cpus) {
 
 // One cache of one CPU, as sysfs describes it.
 struct CpuCache {
+  // See CacheLevel::level.
   int level = 0;
+  // See CacheLevel::type.
   CacheType type = CacheType::kUnified;
+  // See CacheLevel::size_bytes.
   std::uint64_t size_bytes = 0;
+  // The logical CPUs sharing this instance, as sysfs's shared_cpu_list
+  // ("0-3,32-35"): equal strings on two cores mean the same instance.
   std::string shared_cpus;
 };
 
 // The caches of a CPU, from L1 up, data before instruction.
 std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
   std::vector<CpuCache> caches;
+  // sysfs numbers the caches index0, index1, ... with no gap; the first
+  // missing one ends them.
   for (int index = 0;; ++index) {
     const fs::path cache =
         CpuDirectory(root, cpu) / "cache" / ("index" + std::to_string(index));
@@ -163,6 +200,7 @@ std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
         .shared_cpus = ReadText(cache / "shared_cpu_list").value_or(""),
     });
   }
+  // CacheType's order puts data before instruction within a level.
   std::ranges::stable_sort(caches, {}, [](const CpuCache& cache) {
     return std::pair(cache.level, cache.type);
   });
@@ -217,7 +255,8 @@ std::map<int, std::string> CpuModels(const fs::path& root) {
   return models;
 }
 
-// The kibibytes after `label` in a meminfo file, in bytes, or 0.
+// The MemTotal of a meminfo file (in kB, which are kibibytes), in bytes, or 0
+// when the file or the line is missing.
 std::uint64_t MemTotal(const fs::path& meminfo) {
   const std::string text = ReadText(meminfo).value_or("");
   const std::size_t label = text.find("MemTotal:");
@@ -229,6 +268,8 @@ std::uint64_t MemTotal(const fs::path& meminfo) {
   return ParseNumber(value).value_or(0) * kKibibyte;
 }
 
+// The memory of node `node`, in bytes: its own meminfo's MemTotal, or the
+// machine's when the node has none (a machine with no NUMA in sysfs).
 std::uint64_t NodeMemory(const fs::path& root, int node) {
   const std::uint64_t memory =
       MemTotal(root / "sys/devices/system/node" /
@@ -238,7 +279,9 @@ std::uint64_t NodeMemory(const fs::path& root, int node) {
 
 // A core of a node: its key and the caches of its first thread.
 struct NodeCore {
+  // Which core it is.
   CoreKey key;
+  // From L1 up, data before instruction; its hardware threads share them.
   std::vector<CpuCache> caches;
 };
 
@@ -257,7 +300,8 @@ std::vector<NodeCore> CoresOf(const fs::path& root,
   return cores;
 }
 
-// The level, type and size of each cache: what makes two cores alike.
+// The level, type and size of each cache: what makes two cores alike. Level
+// and type pack into one key, level · 4 + type, as CacheType has 3 values.
 std::vector<std::pair<int, std::uint64_t>> SignatureOf(const NodeCore& core) {
   std::vector<std::pair<int, std::uint64_t>> signature;
   signature.reserve(core.caches.size());
@@ -277,6 +321,7 @@ int CoresSharing(const CoreMap& core_map, std::string_view shared) {
       cores.insert(core->second);
     }
   }
+  // A list that names none of the node's CPUs still counts the core itself.
   return std::max(1, static_cast<int>(cores.size()));
 }
 
@@ -288,6 +333,8 @@ std::vector<CacheLevel> GroupCaches(const CoreMap& core_map,
   std::vector<CacheLevel> levels;
   levels.reserve(first.size());
   for (std::size_t index = 0; index < first.size(); ++index) {
+    // Cores sharing an instance list the same CPUs; the distinct lists are
+    // the instances.
     std::set<std::string> instances;
     for (const NodeCore& core : cores) {
       instances.insert(core.caches.at(index).shared_cpus);
@@ -312,6 +359,7 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
   std::vector<std::vector<NodeCore>> groups;
   for (const NodeCore& core : cores) {
     const auto signature = SignatureOf(core);
+    // A linear search: a node has one group or a few.
     const auto found = std::ranges::find(signatures, signature);
     const auto index = static_cast<std::size_t>(
         std::ranges::distance(signatures.begin(), found));
@@ -332,6 +380,9 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
   return result;
 }
 
+// The description of node `node`, whose logical CPUs are `cpus` (not
+// empty), with `models` the model name of each CPU. The node's model is its
+// first CPU's.
 CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
                  const std::map<int, std::string>& models) {
   const CoreMap core_map = CoreMapOf(root, cpus);
@@ -369,7 +420,10 @@ std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
   return result;
 }
 
+// Asks CPUID, through the compiler's builtins, from the widest ISA down.
 std::string_view CpuVectorIsa() {
+  // Fills the builtins' cache of CPUID; needed when called before the
+  // runtime's constructors have run, harmless after.
   __builtin_cpu_init();
   if (__builtin_cpu_supports("avx512f")) {
     return "AVX-512";

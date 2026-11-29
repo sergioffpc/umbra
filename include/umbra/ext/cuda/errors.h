@@ -4,7 +4,8 @@
 // The CUDA runtime's errors as umbra's, and where the bridge logs what it
 // cannot return. The bridge is linked into the GPU module, which links no
 // umbra module: its errors are messages, as the module's are, and it logs
-// through the function the module hands it.
+// through the function the module hands it
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #ifndef UMBRA_EXT_CUDA_ERRORS_H_
 #define UMBRA_EXT_CUDA_ERRORS_H_

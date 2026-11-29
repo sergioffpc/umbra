@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The version of umbra, taken from the CMake project at compile time.
+//
+// 1. Return UMBRA_PROJECT_VERSION, a string literal the build defines.
 
 #include "umbra/core/version.h"
 

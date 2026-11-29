@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a CPU device copies the prims of a change set into its own memory.
+// See src/device/cpu/copies.h for why.
+//
+// How:
+//
+// 1. Each array a view points to is copied into a std::vector, which a
+//    Storage keeps in the pool of its element type: the vector's elements
+//    stay where they are as the pool grows, so the span into it stays
+//    valid.
+// 2. Views that hold views (instances and their primvars, motion samples
+//    of points, material nodes and their parameters) are copied from the
+//    inside out, each level's array kept after its elements are copied.
+// 3. A prototype's groups of members each have a storage of their own: an
+//    update clears and copies again only the groups its flags name. Points
+//    are copied with the topology too, since a new topology comes with its
+//    points.
 
 #include "copies.h"
 
@@ -20,6 +37,7 @@ namespace {
 using ::umbra::device::ChangeFlags;
 using ::umbra::device::HasAny;
 
+// A copy of `primvar`, its name and values in `storage`.
 device::Primvar CopyPrimvar(const device::Primvar& primvar, Storage& storage) {
   return {
       .name = storage.Keep(primvar.name),
@@ -31,6 +49,7 @@ device::Primvar CopyPrimvar(const device::Primvar& primvar, Storage& storage) {
   };
 }
 
+// Copies of `primvars`, and the array of them, in `storage`.
 std::span<const device::Primvar> CopyPrimvars(
     std::span<const device::Primvar> primvars, Storage& storage) {
   std::vector<device::Primvar> copies;
@@ -41,6 +60,8 @@ std::span<const device::Primvar> CopyPrimvars(
   return storage.Own(std::move(copies));
 }
 
+// Copies of `instances`, each with its transforms, one per motion sample,
+// and its primvars, in `storage`.
 std::span<const device::Instance> CopyInstances(
     std::span<const device::Instance> instances, Storage& storage) {
   std::vector<device::Instance> copies;
@@ -54,6 +75,8 @@ std::span<const device::Instance> CopyInstances(
   return storage.Own(std::move(copies));
 }
 
+// Copies of the points of each motion sample, and the array of their
+// spans, in `storage`.
 std::span<const std::span<const device::Float3>> CopyPoints(
     std::span<const std::span<const device::Float3>> samples,
     Storage& storage) {
@@ -65,6 +88,7 @@ std::span<const std::span<const device::Float3>> CopyPoints(
   return storage.Own(std::move(copies));
 }
 
+// Replaces `copy`'s topology group (kTopology) with `prototype`'s.
 void CopyTopology(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.topology.Clear();
   copy.view.triangles = copy.topology.Keep(prototype.triangles);
@@ -74,22 +98,26 @@ void CopyTopology(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.view.sidedness = prototype.sidedness;
 }
 
+// Replaces `copy`'s points group (kPoints) with `prototype`'s.
 void CopyPointsOf(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.points.Clear();
   copy.view.points = CopyPoints(prototype.points, copy.points);
 }
 
+// Replaces `copy`'s placement group (kPlacement) with `prototype`'s.
 void CopyPlacement(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.placement.Clear();
   copy.view.instances = CopyInstances(prototype.instances, copy.placement);
 }
 
+// Replaces `copy`'s primvars group (kPrimvars) with `prototype`'s.
 void CopyPrimvarsOf(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.primvars.Clear();
   copy.view.normals = CopyPrimvar(prototype.normals, copy.primvars);
   copy.view.primvars = CopyPrimvars(prototype.primvars, copy.primvars);
 }
 
+// Replaces `copy`'s materials group (kMaterials) with `prototype`'s.
 void CopyMaterials(const device::Prototype& prototype, PrototypeCopy& copy) {
   copy.materials.Clear();
   copy.view.materials = copy.materials.Keep(prototype.materials);
@@ -97,6 +125,7 @@ void CopyMaterials(const device::Prototype& prototype, PrototypeCopy& copy) {
       copy.materials.Keep(prototype.triangle_materials);
 }
 
+// Copies of `texts`, and the array of them, in `storage`.
 std::span<const std::string_view> CopyTexts(
     std::span<const std::string_view> texts, Storage& storage) {
   std::vector<std::string_view> copies;
@@ -107,11 +136,15 @@ std::span<const std::string_view> CopyTexts(
   return storage.Own(std::move(copies));
 }
 
+// Whether T is a span of constant elements: the parameter values that point
+// to an array, which a copy must keep.
 template <typename T>
 inline constexpr bool kIsSpan = false;
 template <typename T>
 inline constexpr bool kIsSpan<std::span<const T>> = true;
 
+// A copy of a material parameter's value: an array or a string kept in
+// `storage`, a scalar or a vector as it is.
 device::ParameterValue CopyValue(const device::ParameterValue& value,
                                  Storage& storage) {
   return std::visit(
@@ -129,6 +162,7 @@ device::ParameterValue CopyValue(const device::ParameterValue& value,
       value);
 }
 
+// Copies of a node's `parameters`, names and values, in `storage`.
 std::span<const device::Parameter> CopyParameters(
     std::span<const device::Parameter> parameters, Storage& storage) {
   std::vector<device::Parameter> copies;
@@ -142,6 +176,8 @@ std::span<const device::Parameter> CopyParameters(
   return storage.Own(std::move(copies));
 }
 
+// Copies of a node's `connections`, in `storage`; the node they come from
+// is an index, copied as it is.
 std::span<const device::Connection> CopyConnections(
     std::span<const device::Connection> connections, Storage& storage) {
   std::vector<device::Connection> copies;
@@ -156,6 +192,8 @@ std::span<const device::Connection> CopyConnections(
   return storage.Own(std::move(copies));
 }
 
+// Copies of a material network's `nodes`, each with its shader, parameters
+// and connections, in `storage`.
 std::span<const device::MaterialNode> CopyNodes(
     std::span<const device::MaterialNode> nodes, Storage& storage) {
   std::vector<device::MaterialNode> copies;
@@ -205,6 +243,7 @@ void UpdatePrototype(const device::UpdatedPrototype& updated,
   if (HasAny(updated.changes, ChangeFlags::kTopology)) {
     CopyTopology(prototype, copy);
   }
+  // A new topology indexes new points: both are copied.
   if (HasAny(updated.changes, ChangeFlags::kTopology | ChangeFlags::kPoints)) {
     CopyPointsOf(prototype, copy);
   }

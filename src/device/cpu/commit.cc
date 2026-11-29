@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a CPU device commits a change set into what it holds. See
+// src/device/cpu/commit.h for what a commit does and why.
+//
+// How Commit applies a change set, stopping at the first error:
+//
+// 1. It logs the BVHs of the prototypes removed, while it still holds them.
+// 2. It applies the ids of every kind to its tables (device::ApplyIds):
+//    removes the ids removed, checks the ids updated, and makes a fresh
+//    value for each id added.
+// 3. It copies each prototype added and builds its BVH, and applies each
+//    update to its copy and keeps, refits or rebuilds its BVH as
+//    device::PlanAccelUpdate decides: each prototype in parallel on the
+//    arena, so each copy is allocated on the node by the thread that
+//    builds its BVH.
+// 4. It copies each light added or updated, whole, and builds the BVH of
+//    its shape.
+// 5. It copies the cameras, material networks and textures, whole.
+// 6. It rebuilds the top level from every prototype's and shaped light's
+//    instances.
+// 7. It logs what it built.
 
 #include "commit.h"
 
@@ -43,7 +64,8 @@ constexpr std::string_view kCamera = "camera";
 constexpr std::string_view kMaterial = "material";
 constexpr std::string_view kTexture = "texture";
 
-// The element of `values` at `index`, checked.
+// The element of `values` at `index`, checked: the hardened span aborts
+// when it is out of range.
 template <typename T>
 const T& ElementAt(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
@@ -69,7 +91,8 @@ std::string_view ReasonOf(device::IdFault fault) {
 }
 
 // Applies the ids of `changes` to `table`, of `count` ids of the prims
-// `kind`.
+// `kind`. Fails with kInternal, naming the kind, the id and why, when an id
+// does not apply.
 template <typename Changes, typename T, typename Id>
 Status ApplyKind(std::string_view kind, std::uint32_t count,
                  const Changes& changes, device::IdTable<T, Id>& table) {
@@ -104,7 +127,8 @@ Status ApplyAllIds(Held& held, const device::ChangeSet& changes) {
 }
 
 // What `table`, of the prims `kind`, holds under `key`, which the ids
-// applied hold.
+// applied hold. Fails with kInternal when it holds nothing there, which
+// ApplyIds rules out.
 template <typename T, typename Id>
 std::expected<T*, Error> HeldIn(device::IdTable<T, Id>& table, Id key,
                                 std::string_view kind) {
@@ -149,8 +173,11 @@ device::HeldAccel HeldOf(const PrototypeRecord& record) {
   };
 }
 
+// Applies `updated` to `record`'s copy, then keeps, refits or rebuilds its
+// BVH from the copy as device::PlanAccelUpdate decides, recording why.
 Status ApplyUpdate(PrototypeRecord& record,
                    const device::UpdatedPrototype& updated, RTCDevice device) {
+  // What the BVH was built from, read before the copy changes.
   const device::HeldAccel held = HeldOf(record);
   UpdatePrototype(updated, record.copy);
   const device::AccelUpdate event = device::PlanAccelUpdate(
@@ -164,6 +191,8 @@ Status ApplyUpdate(PrototypeRecord& record,
       record.event = event;
       return RefitPrototype(device, record.bvh, record.copy.view);
     case device::AccelUpdate::kRebuildToRefit:
+      // Its points changed while it was built for tracing alone: it is
+      // rebuilt to be refitted at their next change.
       record.kind = BvhKind::kRefittable;
       return Rebuild(record, device, event);
     case device::AccelUpdate::kRebuildTopology:
@@ -186,6 +215,7 @@ Status FirstError(std::span<const Status> statuses) {
 // the arena.
 Status CommitPrototypes(Held& held, const device::PrototypeChanges& changes,
                         RTCDevice device) {
+  // One status per prototype, each written by its own task: no lock.
   std::vector<Status> added(changes.added.size());
   tbb::parallel_for(
       std::size_t{0}, changes.added.size(), [&](std::size_t index) {
@@ -213,6 +243,7 @@ Status CommitPrototypes(Held& held, const device::PrototypeChanges& changes,
 // it has one.
 Status CommitLight(LightRecord& record, const device::Light& light,
                    RTCDevice device) {
+  // A fresh record: the old BVH, which reads the old shape, goes first.
   record = LightRecord();
   record.copy.view = CopyOf(light, record.copy.storage);
   record.shape = device::ShapeOf(light.shape);
@@ -226,6 +257,8 @@ Status CommitLight(LightRecord& record, const device::Light& light,
   return {};
 }
 
+// Commits each of `lights`, added or updated, into the record its id
+// applied holds, one after another.
 Status CommitLights(Held& held, std::span<const device::Light> lights,
                     RTCDevice device) {
   for (const device::Light& light : lights) {
@@ -275,7 +308,7 @@ Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
 }
 
 // Places every instance of `record`, of the prim `prim` of `kind`, in
-// `top`.
+// `top`, numbering them in the order of its instances.
 template <typename Record>
 void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
                     TopLevel& top) {
@@ -295,6 +328,8 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
   });
 }
 
+// Builds a new top level of every instance of every prototype and shaped
+// light held, and replaces the old one with it and its placements.
 Status RebuildTopLevel(Held& held, RTCDevice device) {
   TopLevel top(device);
   PlaceAll(held.prototypes, HitKind::kPrototype, top);

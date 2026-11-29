@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Checks that a GPU device, loaded through the GPU module, traces the same
+// first hits as the CPU device: the depth and the geometric normal of every
+// pixel agree, but for a few pixels on edges.
+//
+// The two devices trace with independent ray tracers, Embree on the CPU
+// (src/device/cpu/trace.h) and OptiX on the GPU
+// (src/device/gpu/backend/pipeline.h), from the same single-source camera
+// rays and the same sampler, so each sample's ray is the same on both. Two
+// implementations that agree on a scene with every kind of geometry a
+// device traces (instancing, instances that move within the shutter,
+// points that deform within it, and sphere and rect lights placed with a
+// rotation) have each built their BVHs, carried rays through instance
+// transforms, interpolated motion at each ray's time and turned normals to
+// world space right, since they share none of that code; an error in either
+// would show as a region of pixels that differ, not as scattered edge pixels.
 
 #include "umbra/device/gpu/module.h"
 
@@ -64,6 +80,8 @@ constexpr std::array<Float3, 8> kCubePoints = {
     Float3{.value = {0.5F, 0.5F, 0.5F}},
     Float3{.value = {-0.5F, 0.5F, 0.5F}},
 };
+// The cube's 12 triangles, two per face, wound counterclockwise seen from
+// outside.
 constexpr std::array<Triangle, 12> kCubeTriangles = {
     Triangle{0, 2, 1}, Triangle{0, 3, 2}, Triangle{4, 5, 6}, Triangle{4, 6, 7},
     Triangle{0, 1, 5}, Triangle{0, 5, 4}, Triangle{3, 7, 6}, Triangle{3, 6, 2},
@@ -77,12 +95,14 @@ constexpr std::array<Float3, 4> kGroundPoints = {
     Float3{.value = {10.0F, 0.0F, 10.0F}},
     Float3{.value = {10.0F, 0.0F, -10.0F}},
 };
+// The ground's two triangles.
 constexpr std::array<Triangle, 2> kGroundTriangles = {
     Triangle{0, 1, 2},
     Triangle{0, 2, 3},
 };
 
-// A cube whose points move up within the shutter.
+// The unit cube raised by `height` meters along y: the second motion
+// sample of a cube whose points move up within the shutter.
 constexpr std::array<Float3, 8> Raised(float height) {
   std::array<Float3, 8> points = kCubePoints;
   for (Float3& point : points) {
@@ -90,6 +110,7 @@ constexpr std::array<Float3, 8> Raised(float height) {
   }
   return points;
 }
+// The deforming cube's points at the shutter's close, 0.3 meters up.
 constexpr std::array<Float3, 8> kRaisedPoints = Raised(0.3F);
 
 // The scene both devices render: a ground; a cube placed three times, one
@@ -97,6 +118,7 @@ constexpr std::array<Float3, 8> kRaisedPoints = Raised(0.3F);
 // a sphere light and a tilted rect light.
 class Scene {
  public:
+  // The transforms and motion samples the change set's views point into.
   Scene() {
     still_ = {Translation(1.0, 0.5, 1.0)};
     other_ = {Translation(2.5, 0.5, -1.0)};
@@ -128,7 +150,8 @@ class Scene {
     deforming_keys_ = {kCubePoints, kRaisedPoints};
   }
 
-  // The change set that adds all of it.
+  // The change set that adds all of it, its views into this scene, which
+  // must outlive it.
   [[nodiscard]] device::ChangeSet Changes() {
     prototypes_ = {
         Prototype(0, "/ground", ground_keys_, kGroundTriangles,
@@ -160,6 +183,8 @@ class Scene {
   }
 
  private:
+  // A prototype `number` at `path`, with the points of each motion sample,
+  // its triangles and its instances.
   static device::Prototype Prototype(
       std::uint32_t number, std::string_view path,
       std::span<const std::span<const Float3>> points,
@@ -174,6 +199,7 @@ class Scene {
     return prototype;
   }
 
+  // A light `number` at `path`, of `shape`, with its instances.
   static device::Light Light(std::uint32_t number, std::string_view path,
                              const device::Light::Shape& shape,
                              std::span<const device::Instance> instances) {
@@ -185,31 +211,42 @@ class Scene {
     return light;
   }
 
+  // The object-to-world transforms of each instance, one per motion
+  // sample: `moving_` has two, so its instance moves within the shutter.
   std::vector<Imath::M44d> still_, other_, moving_, origin_, deforming_at_,
       sphere_at_, rect_at_, camera_at_;
+  // The instances of each prototype and light.
   std::vector<device::Instance> cube_instances_, ground_instances_,
       deforming_instances_, sphere_instances_, rect_instances_;
+  // The points of each prototype, one span per motion sample: the
+  // deforming cube has two.
   std::vector<std::span<const Float3>> cube_keys_, ground_keys_,
       deforming_keys_;
+  // The prims the change set adds, kept for its views.
   std::vector<device::Prototype> prototypes_;
   std::vector<device::Light> lights_;
   std::vector<device::Camera> cameras_;
 };
 
 // The image: 200 × 130 pixels, so that its right and bottom tiles are
-// partial.
+// partial (tiles are 64 × 64), and the devices' handling of a tile's edge is
+// compared too.
 constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
+// The pixels of the image.
 constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
-// The depth and normal render buffers of a render.
+// The depth and normal render buffers of a render: the two vars that come
+// from the first hit alone, depth in meters (+∞ on a miss) and the normal
+// in world space.
 struct Buffers {
   std::vector<float> depth = std::vector<float>(kPixels);
   std::vector<float> normal = std::vector<float>(3 * kPixels);
 };
 
 // Renders the scene committed to `device` into new buffers, with the
-// device alone taking every tile.
+// device alone taking every tile, at 4 samples per pixel over a shutter
+// from −0.25 to 0.25.
 Buffers Render(device::Device& device) {
   Buffers buffers;
   const std::array vars = {
@@ -246,7 +283,8 @@ Buffers Render(device::Device& device) {
   return buffers;
 }
 
-// The device on gpu0, with `module`, or none when no GPU is usable.
+// The device on the first GPU the module describes, or none when it is not
+// usable or cannot be made.
 std::unique_ptr<device::Device> UsableGpu(const Module& module) {
   const auto gpus = module.DescribeDevices();
   if (!gpus.has_value() || gpus->gpus.empty() ||
@@ -284,9 +322,14 @@ std::size_t CountMismatches(std::span<const float> cpu,
 // The pixels that may differ: those that some samples see across an edge,
 // where Embree and OptiX may split a sample between two triangles, or hit
 // and miss a silhouette, differently.
+// Half a percent of them.
 constexpr std::size_t kMostMismatches = kPixels / 200;
+// The relative difference allowed elsewhere: float32 rounding in two
+// different intersection tests and transform paths.
 constexpr float kTolerance = 1e-3F;
 
+// The GPU's depth and normals match the CPU's within kTolerance, but for at
+// most kMostMismatches edge pixels, on an image most of whose rays hit.
 TEST(GpuRenderTest, RendersTheDepthAndNormalsOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();

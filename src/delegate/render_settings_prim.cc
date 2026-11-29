@@ -1,5 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a RenderSettings prim reads what it keeps from the terminal scene
+// index, where usdImaging's UsdRender schemas expose every attribute the
+// scene delegate API does not (see src/delegate/scene_index.h).
+//
+// 1. The settings' framing, from their UsdRender data source, each
+//    attribute left at UsdRender's fallback when it has no value.
+// 2. umbra:dicingRate, from their namespaced settings: a float or a double
+//    above 0 and finite, else 1 with the reason it is invalid.
+// 3. umbra:samplesPerPixel, from their namespaced settings and from each
+//    product's: an int above 0, else invalid; absent when not authored.
+// 4. Each var's channel type, from its dataType, which Hydra gives with
+//    its fallback filled in: whether the dataType is authored is read from
+//    the stage, so that an unauthored color3f stays half.
+//
+// Every value is read at time 0 of the data source, the frame the scene
+// index is set to.
 
 #include "render_settings_prim.h"
 
@@ -39,10 +56,13 @@
 namespace umbra::delegate::internal {
 namespace {
 
+// A data source of a T, as UsdRender's schemas give each attribute; null
+// when the attribute has no value.
 template <typename T>
 using Handle = std::shared_ptr<pxr::HdTypedSampledDataSource<T>>;
 
-// The value of `source`, or `fallback` when it has none.
+// The value of `source` at the scene index's frame (shutter offset 0), or
+// `fallback` when it has none.
 template <typename T>
 T ValueOr(const Handle<T>& source, T fallback) {
   return source != nullptr ? source->GetTypedValue(0.0F) : std::move(fallback);
@@ -113,6 +133,8 @@ DicingRate ReadDicingRate(const pxr::HdContainerDataSourceHandle& prim) {
   } else if (value.IsHolding<double>()) {
     pixels = value.UncheckedGet<double>();
   }
+  // A value of another type leaves pixels at 0, so it is invalid too; the
+  // negated comparison also rejects NaN.
   if (!(pixels > 0.0) || !std::isfinite(pixels)) {
     return {
         .pixels = 1.0,
@@ -122,7 +144,7 @@ DicingRate ReadDicingRate(const pxr::HdContainerDataSourceHandle& prim) {
   return {.pixels = pixels, .invalid = {}};
 }
 
-// A data window as xmin, ymin, xmax, ymax.
+// A data window, in NDC, as xmin, ymin, xmax, ymax.
 std::array<float, 4> DataWindow(const pxr::GfRange2f& window) {
   const std::array<float, 2> min = Components<float, 2>(window.GetMin());
   const std::array<float, 2> max = Components<float, 2>(window.GetMax());
@@ -150,6 +172,7 @@ AuthoredSamples ReadSamplesPerPixel(
     return {};
   }
   const pxr::VtValue value = source->GetValue(0.0F);
+  // An attribute declared but holding no value is not authored.
   if (value.IsEmpty()) {
     return {};
   }
@@ -162,7 +185,8 @@ AuthoredSamples ReadSamplesPerPixel(
   };
 }
 
-// Whether `data_type` has half components: half, half3, color3h, ...
+// Whether `data_type` has half components: half, half3, color3h, ...;
+// UsdRender spells them with a "half" prefix or an "h" suffix.
 bool IsHalfType(std::string_view data_type) {
   return data_type.starts_with("half") || data_type.ends_with('h');
 }

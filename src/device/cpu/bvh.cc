@@ -1,5 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a CPU device builds its Embree BVHs at a commit: the bottom level of
+// each prototype and of each shaped light, and the top level that instances
+// them. See src/device/cpu/trace.h for the two levels and how a ray traces
+// them, and include/umbra/device/accel_update.h for build versus refit.
+//
+// How each is built:
+//
+// 1. A prototype: a scene with one triangle geometry, its points shared in
+//    place, one vertex buffer per motion sample (Embree's time steps), and
+//    its triangles as the index buffer. A refittable one asks Embree for
+//    refit quality on the geometry, with a low-quality, dynamic scene, the
+//    only setting at which Embree honours a geometry's own quality.
+//    Committing the scene builds its BVH.
+// 2. A refit: the same geometry is given the new points and committed
+//    again; Embree recomputes the boxes of the tree it has.
+// 3. A light: a scene with one user geometry of one primitive, whose bounds,
+//    intersect and occluded functions call the single-source light shapes,
+//    on the shape the geometry's user data points to.
+// 4. The top level: a scene with one instance geometry per placement, each
+//    with one transform per motion sample of the instance, attached under
+//    the id of its placement's index.
+//
+// After each commit, Embree's error on the thread says whether it failed.
 
 #include "bvh.h"
 
@@ -39,7 +63,8 @@ using ::umbra::ext::embree::Lanes;
 using ::umbra::ext::embree::ShapeRayOf;
 
 // Gives the points of each motion sample of `prototype` to `geometry`, which
-// reads them in place.
+// reads them in place: slot i is time step i. Float3's 16-byte stride is
+// Embree's FLOAT3 format with padding, so no copy is made.
 void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
   unsigned int slot = 0;
   for (const std::span<const device::Float3> sample : prototype.points) {
@@ -50,7 +75,10 @@ void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
   }
 }
 
-// Attaches to `scene` the triangles of `prototype`.
+// Attaches to `scene`, as its geometry 0, the triangles of `prototype`, with
+// one time step per motion sample, built for `kind`. Attaches nothing when
+// Embree cannot create the geometry, whose error the scene's build then
+// reports.
 void AttachTriangles(RTCDevice device, RTCScene scene,
                      const device::Prototype& prototype, BvhKind kind) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE));
@@ -61,6 +89,8 @@ void AttachTriangles(RTCDevice device, RTCScene scene,
   if (kind == BvhKind::kRefittable) {
     rtcSetGeometryBuildQuality(geometry, RTC_BUILD_QUALITY_REFIT);
   }
+  // N time steps, equally spaced over the shutter, that a ray's time
+  // interpolates between.
   rtcSetGeometryTimeStepCount(
       geometry, static_cast<unsigned int>(prototype.points.size()));
   SetPoints(geometry, prototype);
@@ -79,11 +109,17 @@ const device::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
   return *static_cast<const device::LightShape*>(user);
 }
 
+// Embree's bounds function of a light geometry: the box of its one
+// primitive, in the light's own space, which Embree's BVH holds.
 void LightBounds(const RTCBoundsFunctionArguments* args) {
   *args->bounds_o =
       EmbreeBounds(device::BoundsOf(ShapeOf(args->geometryUserPtr)));
 }
 
+// Embree's intersect function of a light geometry, on the hot path: for
+// each valid ray of the packet, carried into the light's own space by
+// Embree, the analytic intersection with the shape; a hit nearer than the
+// ray's tfar shortens tfar and becomes the ray's hit.
 void LightIntersect(const RTCIntersectFunctionNArguments* args)
     [[clang::nonblocking]] {
   const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
@@ -96,6 +132,8 @@ void LightIntersect(const RTCIntersectFunctionNArguments* args)
             ? device::ShapeHit{}
             : device::Intersect(
                   shape, ShapeRayOf(rtcGetRayFromRayN(rays, args->N, lane)));
+    // Intersect only reports hits within the ray's [tnear, tfar], so a hit
+    // is always nearer than the nearest so far.
     if (device::IsHit(hit)) {
       RTCRayN_tfar(rays, args->N, lane) = hit.distance;
       const RTCHit out = HitOf(hit, *args);
@@ -105,6 +143,10 @@ void LightIntersect(const RTCIntersectFunctionNArguments* args)
   }
 }
 
+// Embree's occluded function of a light geometry, on the hot path: a
+// shadow ray needs only whether something lies within its [tnear, tfar],
+// not what is nearest, and Embree's convention for "occluded" is a tfar of
+// −∞.
 void LightOccluded(const RTCOccludedFunctionNArguments* args)
     [[clang::nonblocking]] {
   const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
@@ -129,6 +171,8 @@ Status AttachLight(RTCDevice device, RTCScene scene,
     return std::unexpected(BuildError(device, "a light"));
   }
   rtcSetGeometryUserPrimitiveCount(geometry, 1);
+  // The callbacks find the shape through the user data, not a copy: it
+  // lives in the light's record, which stays put in its id table.
   rtcSetGeometryUserData(geometry, &shape);
   rtcSetGeometryBoundsFunction(geometry, LightBounds, nullptr);
   rtcSetGeometryIntersectFunction(geometry, LightIntersect);
@@ -168,6 +212,8 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
   if (prototype.triangles.empty()) {
     return {};
   }
+  // Geometry 0, as AttachTriangles attached it. The new points replace the
+  // buffers; committing the dynamic scene refits rather than rebuilds.
   RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
   SetPoints(geometry, prototype);
   rtcCommitGeometry(geometry);
@@ -206,16 +252,21 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
     return;
   }
   rtcSetGeometryInstancedScene(geometry, bvh.get());
+  // One transform per motion sample of the instance, which Embree
+  // interpolates linearly at a ray's time.
   rtcSetGeometryTimeStepCount(
       geometry, static_cast<unsigned int>(instance.object_to_world.size()));
   unsigned int step = 0;
   for (const Imath::M44d& transform : instance.object_to_world) {
+    // umbra's row-vector matrix, row by row, is Embree's column-major
+    // matrix for column vectors: the same numbers, transposed meaning.
     const std::array<float, 16> floats = EmbreeMatrix(transform);
     rtcSetGeometryTransform(geometry, step, RTC_FORMAT_FLOAT4X4_COLUMN_MAJOR,
                             floats.data());
     ++step;
   }
   rtcCommitGeometry(geometry);
+  // The instance id a hit reports is the index of its placement.
   rtcAttachGeometryByID(scene_.get(), geometry,
                         static_cast<unsigned int>(placements_.size()));
   placements_.push_back(placement);

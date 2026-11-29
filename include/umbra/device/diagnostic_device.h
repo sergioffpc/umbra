@@ -2,7 +2,19 @@
 // Copyright The Umbra Authors
 //
 // The diagnostic device: a device that renders nothing, and checks each
-// change set it receives instead.
+// change set it receives instead. The render adds it beside the real
+// devices when the device component logs at debug level, so that a change
+// set the render delegate gets wrong fails the commit with a message that
+// names the first inconsistency, instead of a device rendering the wrong
+// prim. Change sets and how their ids apply are explained in
+// include/umbra/device/change_set.h and include/umbra/device/id_table.h.
+//
+// Its digest of what it holds identifies the prims by their paths and
+// texture files, never by their ids, which the render delegate assigns and
+// reuses in an order of its own: two renders of one stage, or one stage
+// committed whole and the same stage reached by updates, hold the same
+// prims with the same values exactly when their digests are equal (up to
+// the collisions of a 64-bit hash).
 
 #ifndef UMBRA_DEVICE_DIAGNOSTIC_DEVICE_H_
 #define UMBRA_DEVICE_DIAGNOSTIC_DEVICE_H_
@@ -38,6 +50,7 @@ namespace umbra::device {
 // when their digests are equal.
 class DiagnosticDevice final : public Device {
  public:
+  // A device that holds no prim, before its first commit.
   DiagnosticDevice();
   DiagnosticDevice(const DiagnosticDevice&) = delete;
   DiagnosticDevice& operator=(const DiagnosticDevice&) = delete;
@@ -45,6 +58,8 @@ class DiagnosticDevice final : public Device {
   DiagnosticDevice& operator=(DiagnosticDevice&&) = delete;
   ~DiagnosticDevice() override;
 
+  // "diagnostic": not a name DeviceName makes, since it runs on no
+  // hardware of its own.
   [[nodiscard]] std::string_view name() const override;
 
   // Fails with kInternal, naming the first inconsistency, and then holds
@@ -56,11 +71,17 @@ class DiagnosticDevice final : public Device {
   [[nodiscard]] std::expected<void, core::Error> Render(
       const FrameParameters& frame, TileQueue& tiles) override;
 
-  // What it keeps of the prims it holds.
+  // What it keeps of the prims it holds: a table per kind, by id, of their
+  // paths, sizes, references and digests, never their values. Public, and
+  // defined in the source, so that its helpers there can name it.
   struct State;
 
  private:
+  // What it held after the last commit that was consistent; a commit
+  // replaces it only once the whole change set has checked.
   std::unique_ptr<State> state_;
+  // The commits it received, consistent or not; its log numbers each
+  // commit by it, from 1.
   std::uint64_t commits_ = 0;
 };
 

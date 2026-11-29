@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the description of a commit is counted from its change set. What it
+// describes, and when, is in src/delegate/commit_description.h.
+//
+// 1. Name the settings, their camera and each product with its vars.
+// 2. Count over the prototypes added their triangles, instances and the
+//    names of their primvars.
+// 3. Count the materials added by kind, the files of the textures they
+//    read, and the prototypes whose own material is the display color one.
+// 4. Count the lights added by shape, one per instance, the most first.
+// 5. Count what moves: a prototype with more than one array of points, an
+//    instance with more than one transform, and the most motion samples of
+//    any, cameras included.
+// 6. Count the prims updated and removed, of every kind.
 
 #include "commit_description.h"
 
@@ -61,8 +75,11 @@ std::string DescribeGeometry(const device::ChangeSet& changes) {
 
 // The kinds of material the debug line counts.
 struct MaterialKinds {
+  // Networks of MaterialX nodes, but a UsdPreviewSurface.
   std::size_t materialx = 0;
+  // Networks whose surface is a UsdPreviewSurface node.
   std::size_t preview_surface = 0;
+  // Networks with an .oso shader among their nodes.
   std::size_t osl = 0;
 };
 
@@ -175,6 +192,8 @@ std::string DescribeLights(const device::ChangeSet& changes) {
     counts.at(light.shape.index()) += light.instances.size();
     lights += light.instances.size();
   }
+  // The shapes in order of their count, most first; a stable sort keeps
+  // ties in the order of kLightShapeNames.
   std::array<std::size_t, kKinds.size()> order{};
   std::ranges::iota(order, std::size_t{0});
   std::ranges::stable_sort(
@@ -195,9 +214,12 @@ std::string DescribeLights(const device::ChangeSet& changes) {
 // The motion of what the debug line counts: how many move, and the most
 // motion samples of any.
 struct MotionCount {
+  // How many of what was counted have more than one motion sample.
   std::size_t moving = 0;
+  // The most motion samples of any; 1 when nothing moves.
   std::size_t samples = 1;
 
+  // Counts something with `count` motion samples.
   void Add(std::size_t count) {
     moving += count > 1 ? 1 : 0;
     samples = std::max(samples, count);
@@ -230,12 +252,13 @@ std::string DescribeMotion(const device::ChangeSet& changes,
                      Plural(motion.samples, "sample", "samples"));
 }
 
-// The number of prims `changes` updates, or removes.
+// The number of prims `changes` updates; textures are never updated.
 std::size_t CountUpdated(const device::ChangeSet& changes) {
   return changes.prototypes.updated.size() + changes.lights.updated.size() +
          changes.materials.updated.size() + changes.cameras.updated.size();
 }
 
+// The number of prims `changes` removes, textures included.
 std::size_t CountRemoved(const device::ChangeSet& changes) {
   return changes.prototypes.removed.size() + changes.lights.removed.size() +
          changes.materials.removed.size() + changes.cameras.removed.size() +

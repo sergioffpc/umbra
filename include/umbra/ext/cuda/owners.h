@@ -2,6 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Owners of what the CUDA runtime hands out: memory on a GPU, and streams.
+// Each frees what it holds when it is destroyed, so that a failure halfway
+// through a commit leaks nothing on the GPU. Part of the CUDA bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
 #ifndef UMBRA_EXT_CUDA_OWNERS_H_
 #define UMBRA_EXT_CUDA_OWNERS_H_
@@ -30,38 +33,46 @@ class UMBRA_OWNER DeviceBuffer {
  public:
   DeviceBuffer() = default;
 
-  // `bytes` bytes, uninitialized; none for 0.
+  // `bytes` bytes on the current GPU, uninitialized; none for 0. Fails when
+  // the GPU has not that much memory free.
   [[nodiscard]] static Result<DeviceBuffer> Allocate(std::size_t bytes);
 
-  // A copy of `bytes`, uploaded on `stream`.
+  // A copy of `bytes`, uploaded on `stream`: queued, so `bytes` must live
+  // until the stream has run the copy.
   [[nodiscard]] static Result<DeviceBuffer> Upload(
       std::span<const std::byte> bytes, cudaStream_t stream);
 
-  // A copy of `values`, uploaded on `stream`.
+  // A copy of `values`, uploaded on `stream`, as Upload does.
   template <typename T>
   [[nodiscard]] static Result<DeviceBuffer> UploadOf(std::span<const T> values,
                                                      cudaStream_t stream) {
     return Upload(std::as_bytes(values), stream);
   }
 
-  // Uploads `bytes` on `stream` at `offset`, within the buffer.
+  // Uploads `bytes` on `stream` at `offset`, within the buffer; fails,
+  // writing nothing, when they would overrun it. Queued, as Upload is.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> Write(std::span<const std::byte> bytes,
                                    std::size_t offset, cudaStream_t stream);
 
-  // Copies `source` on `stream` into the buffer at `offset`, within it.
+  // Copies `source` on `stream` into the buffer at `offset`, within it,
+  // from the GPU's memory to the GPU's memory; fails, copying nothing, when
+  // it would overrun it.
   // NOLINTNEXTLINE(readability-make-member-function-const): writes its memory.
   [[nodiscard]] Result<void> CopyFrom(const DeviceBuffer& source,
                                       std::size_t offset, cudaStream_t stream);
 
   // Its address on the GPU; 0 when it is empty.
   [[nodiscard]] CUdeviceptr address() const { return memory_.get().address; }
+  // Its size in bytes; 0 when it is empty.
   [[nodiscard]] std::size_t size() const { return memory_.get().size; }
 
  private:
   // The memory it holds: none when its address is 0.
   struct Memory {
+    // Its address on the GPU.
     CUdeviceptr address = 0;
+    // Its size in bytes.
     std::size_t size = 0;
 
     bool operator==(const Memory&) const = default;
@@ -70,12 +81,15 @@ class UMBRA_OWNER DeviceBuffer {
   // Frees `memory`, and logs a failure.
   static void Free(Memory memory);
 
+  // Takes `memory`, which it frees.
   explicit DeviceBuffer(Memory memory) : memory_(memory) {}
 
+  // The memory, freed with the buffer.
   core::HandleOwner<Memory, &DeviceBuffer::Free> memory_;
 };
 
-// Uploads `values` on `stream` in place of what `buffer` holds.
+// Uploads `values` on `stream` in place of what `buffer` holds, into new
+// memory; `buffer` is left as it was when the upload fails.
 template <typename T>
 [[nodiscard]] Result<void> Replace(DeviceBuffer& buffer,
                                    std::span<const T> values,
@@ -94,6 +108,7 @@ class UMBRA_OWNER Stream {
   // A stream of the current GPU. `what` is formatted only when it fails.
   [[nodiscard]] static Result<Stream> Create(const core::LazyFormat& what);
 
+  // As above, with `what` formatted with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] static Result<Stream> Create(std::format_string<Args...> what,
                                              const Args&... args) {
@@ -104,6 +119,7 @@ class UMBRA_OWNER Stream {
   // does. `what` is formatted only when it fails.
   [[nodiscard]] Result<void> Destroy(const core::LazyFormat& what);
 
+  // As above, with `what` formatted with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] Result<void> Destroy(std::format_string<Args...> what,
                                      const Args&... args) {
@@ -118,8 +134,10 @@ class UMBRA_OWNER Stream {
   // Destroys `stream`, and logs a failure.
   static void DestroyLogged(cudaStream_t stream);
 
+  // Takes `stream`, which it destroys.
   explicit Stream(cudaStream_t stream) : stream_(stream) {}
 
+  // The stream, destroyed with its owner.
   core::HandleOwner<cudaStream_t, &Stream::DestroyLogged> stream_;
 };
 

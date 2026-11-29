@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The OpenColorIO bridge: its logging, its config, and the conversion of
+// colors into ACEScg. Color spaces and their transforms are explained in
+// include/umbra/ext/ocio/ocio.h.
+//
+// How a color converts into ACEScg:
+//   1. Check that the numbers are whole RGB triples.
+//   2. Find the source color space and ACEScg in the current config, by
+//      name or alias.
+//   3. Ask the config for the processor from one to the other, which it
+//      builds once (decode, matrices, adaptation) and caches, and take its
+//      CPU form.
+//   4. Apply it in place to the triples, as an image one row high and one
+//      pixel per triple.
 
 #include "umbra/ext/ocio/ocio.h"
 
@@ -30,18 +44,23 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The built-in config umbra uses when $OCIO is not set.
+// The built-in config umbra uses when $OCIO is not set: OpenColorIO's
+// default, which has ACEScg.
 constexpr const char* kDefaultConfig = "ocio://default";
 
-// The reference color space, by its name in the configs.
+// The reference color space, by its name in the configs (see ocio.h).
 constexpr const char* kReferenceSpace = "ACEScg";
 
 // A prefix OpenColorIO puts on its messages, and its level.
 struct Prefix {
+  // The prefix, with the space after it.
   std::string_view text;
+  // umbra's level for a message with that prefix.
   LogLevel level;
 };
 
+// The prefixes of OpenColorIO's levels. Its info messages are details of
+// its work, logged as debug.
 constexpr auto kPrefixes = std::to_array<Prefix>({
     {.text = "[OpenColorIO Error]: ", .level = LogLevel::kError},
     {.text = "[OpenColorIO Warning]: ", .level = LogLevel::kWarning},
@@ -82,7 +101,8 @@ colorio::ConstConfigRcPtr LoadConfig() {
   return colorio::Config::CreateFromBuiltinConfig(kDefaultConfig);
 }
 
-// The color space named, or aliased, `name` in `config`, or kNotFound.
+// The color space named, or aliased, `name` in `config`, or kNotFound,
+// naming the config.
 std::expected<colorio::ConstColorSpaceRcPtr, Error> FindColorSpace(
     const colorio::Config& config, std::string_view name) {
   colorio::ConstColorSpaceRcPtr space =
@@ -151,6 +171,7 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
     // The config caches its processors: asking again is cheap.
     const colorio::ConstCPUProcessorRcPtr processor =
         config->getProcessor(*source, *reference)->getDefaultCPUProcessor();
+    // The triples are packed RGB: one channel after another, no alpha.
     const colorio::PackedImageDesc image(
         rgb.data(), static_cast<std::int64_t>(rgb.size() / 3), 1, 3);
     processor->apply(image);

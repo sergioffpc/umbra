@@ -556,7 +556,10 @@ the `descriptions` job checks only that every file has a description block.
   description and does not repeat the other.
 - **Syntax.** Plain `//` prose. No Doxygen tags and no generated site.
   Parameters, return values and errors are explained in sentences when they
-  carry something the name and type do not.
+  carry something the name and type do not. Mathematics, in any comment, is
+  written in Unicode: superscripts and subscripts, Greek letters, `·`, `×`,
+  `≤`, `√`, `∫`, `π` (`2⁵³`, `θ ≤ π/2`, `√3`), never ASCII stand-ins
+  (`2^53`, `theta <= pi/2`, `sqrt(3)`). C++ quoted in backticks stays C++.
 - **What gets documented.** Every named declaration outside a function body:
   classes, structs, enums and each enumerator, functions and methods
   (public, private and in anonymous namespaces), fields, type aliases,
@@ -610,11 +613,16 @@ A file description that teaches, in a header that owns its concept:
 //
 // The pixel filter every device samples its camera rays with: where in a
 // pixel each sample lands, so that the pixel's value is the image filtered
-// by a Blackman-Harris window rather than a box.
+// by a Blackman-Harris window rather than a box. ...
 //
-// A pixel's value is a weighted average of the radiance L reaching the film
-// around its center, I = ∫ f(x − c) L(x) dx / ∫ f(x − c) dx, with c the
-// pixel's center and f the filter, in pixels. ...
+// Reconstruction. The radiance L reaching the film is a continuous image;
+// a pixel is one value of it. ... A pixel's value is instead a weighted
+// average of L around its center,
+//
+//   I = ∫ f(x − c) L(x) dx / ∫ f(x) dx
+//
+// with x a point of the film and c the pixel's center, both in pixels, and
+// f the filter, unitless, which falls to 0 a little way from the center.
 ```
 
 and one that only restates the file name:

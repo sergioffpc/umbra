@@ -4,6 +4,15 @@
 // A CPU device's own copies of the prims a change set gives: views of the
 // same types as the change set's, which point into memory the device owns,
 // allocated by the thread that copies them, on the device's NUMA node.
+//
+// The change set's views point into the render delegate's host copies,
+// valid only during the commit
+// (docs/adr/0013-devices-render-from-their-own-memory.md); a device that
+// renders from its own memory copies what it keeps. Its BVHs read these
+// copies in place (see src/device/cpu/trace.h), and the copy of a
+// prototype is split by the groups of members an update replaces, so that
+// an update of its points copies only its points. See
+// include/umbra/device/change_set.h for the change flags.
 
 #ifndef UMBRA_DEVICE_CPU_COPIES_H_
 #define UMBRA_DEVICE_CPU_COPIES_H_
@@ -29,7 +38,8 @@ namespace umbra::device::cpu::internal {
 // views into it stay valid, until the storage is cleared or destroyed.
 class UMBRA_OWNER Storage {
  public:
-  // A copy of `values`.
+  // A copy of `values`, valid until Clear; empty, with no allocation, when
+  // `values` is. T must be one of the pools' element types.
   template <typename T>
   [[nodiscard]] std::span<const T> Keep(std::span<const T> values)
       UMBRA_LIFETIMEBOUND {
@@ -39,11 +49,11 @@ class UMBRA_OWNER Storage {
     return Own(std::vector<T>(values.begin(), values.end()));
   }
 
-  // A copy of `text`.
+  // A copy of `text`, valid until Clear; empty when `text` is.
   [[nodiscard]] std::string_view Keep(std::string_view text)
       UMBRA_LIFETIMEBOUND;
 
-  // `values`, which it takes.
+  // `values`, which it takes, valid until Clear.
   template <typename T>
   [[nodiscard]] std::span<const T> Own(std::vector<T> values)
       UMBRA_LIFETIMEBOUND {
@@ -51,13 +61,16 @@ class UMBRA_OWNER Storage {
     return std::get<Pool<T>>(pools_).emplace_back(std::move(values));
   }
 
-  // Frees every copy.
+  // Frees every copy: every view into the storage dangles after it.
   void Clear();
 
  private:
+  // The arrays of one element type, each kept whole: the outer vector may
+  // move them, but their elements stay put.
   template <typename T>
   using Pool = std::vector<std::vector<T>>;
 
+  // One pool per element type the views of render data hold.
   std::tuple<Pool<char>, Pool<device::Float3>, Pool<device::Triangle>,
              Pool<std::uint32_t>, Pool<std::int32_t>, Pool<float>,
              Pool<Imath::M44d>, Pool<device::Primvar>, Pool<device::Instance>,
@@ -71,6 +84,7 @@ class UMBRA_OWNER Storage {
 // A prototype, copied, with the storage of each group of members an update
 // replaces together.
 struct PrototypeCopy {
+  // The prototype, its spans into the storages below.
   device::Prototype view;
   // Its path.
   Storage path;
@@ -90,7 +104,9 @@ struct PrototypeCopy {
 // A light, a camera, a material network or a texture, copied whole.
 template <typename View>
 struct Copy {
+  // The prim, its spans into `storage`.
   View view;
+  // Everything `view` points to.
   Storage storage;
 };
 
@@ -102,8 +118,9 @@ void CopyPrototype(const device::Prototype& prototype, PrototypeCopy& copy);
 void UpdatePrototype(const device::UpdatedPrototype& updated,
                      PrototypeCopy& copy);
 
-// Copies of a light, a camera, a material network and a texture, into
-// `storage`.
+// Copies of a light, a camera, a material network and a texture, the
+// arrays and strings they point to copied into `storage`, which must
+// outlive the copy.
 [[nodiscard]] device::Light CopyOf(const device::Light& light,
                                    Storage& storage UMBRA_LIFETIMEBOUND);
 [[nodiscard]] device::Camera CopyOf(const device::Camera& camera,

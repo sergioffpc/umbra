@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a GPU builds an OptiX acceleration structure. See accel.h for what
+// the structures are, and include/umbra/device/accel_update.h for when one
+// is built, refitted or rebuilt.
+//
+// 1. Ask OptiX how much memory the build needs: the output, and a
+//    temporary buffer for a build anew or a smaller one for an update.
+// 2. Allocate the temporary buffer and, for a build anew, the output.
+// 3. Queue the build on the device's stream and wait for it, so that the
+//    temporary buffer and the build's inputs can be freed when it returns.
+// 4. Keep the handle OptiX returns, and the output it points into.
 
 #include "accel.h"
 
@@ -21,7 +32,9 @@ using ext::cuda::DeviceBuffer;
 
 namespace {
 
-// Runs a build or an update into `output`, and waits for it.
+// Runs a build or an update of `inputs` into `output`, with the scratch
+// memory `temp`, and waits for it: its handle once the GPU has finished.
+// `temp` is freed by the caller as soon as this returns.
 Result<OptixTraversableHandle> Run(const Gpu& gpu,
                                    const OptixAccelBuildOptions& options,
                                    std::span<const OptixBuildInput> inputs,
@@ -57,6 +70,8 @@ Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
   if (!sizes.has_value()) {
     return std::unexpected(sizes.error());
   }
+  // An update refits the boxes of the structure in place, in the memory it
+  // was built into, and needs only the update's smaller scratch memory.
   const bool updates = options.operation == OPTIX_BUILD_OPERATION_UPDATE;
   auto temp = DeviceBuffer::Allocate(updates ? sizes->tempUpdateSizeInBytes
                                              : sizes->tempSizeInBytes);
@@ -68,6 +83,8 @@ Result<void> BuildAccel(const Gpu& gpu, const OptixAccelBuildOptions& options,
         .transform(
             [&](OptixTraversableHandle handle) { accel.handle = handle; });
   }
+  // A build anew goes into memory of its own, which replaces the old one
+  // only once the build succeeds.
   auto output = DeviceBuffer::Allocate(sizes->outputSizeInBytes);
   if (!output.has_value()) {
     return std::unexpected(output.error());
@@ -89,6 +106,7 @@ OptixAccelBuildOptions BuildOptions(unsigned flags,
 }
 
 OptixMotionOptions MotionOptions(std::uint32_t keys) {
+  // A single key is no motion: OptiX takes one key, and ignores the times.
   if (keys < 2) {
     return {
         .numKeys = 1,

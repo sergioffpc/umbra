@@ -5,6 +5,60 @@
 // delegate reads: the name of its AOV, the source a device renders for it,
 // its channels and whether the denoise reads it; and the image a render
 // product renders.
+//
+// Render products and render vars. A render does not make one picture: it
+// writes render products, each an image file (an OpenEXR file in umbra),
+// and each product holds render vars, each one quantity per pixel of the
+// product's data window. A var is a layer of the file, named after it
+// ("color" gives the channels color.R, color.G, color.B, color.A). The
+// stage authors them with UsdRender's schema: a RenderSettings prim names
+// its products (RenderProduct prims, each with its file, camera,
+// resolution and data window), and each product its orderedVars
+// (RenderVar prims). A RenderVar says where its quantity comes from by two
+// attributes: its sourceType, of which umbra reads raw, lpe and primvar,
+// and its sourceName. A raw var names a quantity the renderer knows
+// ("color", "depth"); an lpe var's sourceName is a light path expression,
+// a regular expression over the events of a light path (C the camera, R a
+// reflection, D a diffuse one, L a light: "C<RD>L" matches the light
+// reaching the camera after exactly one diffuse reflection); a primvar
+// var's sourceName names a primvar, a value the mesh carries over its
+// surface ("st", its texture coordinates). Its dataType gives the number
+// of channels of a primvar var.
+//
+// What each quantity is. Every value is per pixel, the mean of the pixel's
+// samples, placed by the pixel filter (see
+// include/umbra/device/pixel_filter.h); all but the color are taken at the
+// first surface each camera ray hits, the first hit:
+//
+// - color: the radiance L reaching the camera through the pixel, the flux
+//   a ray carries per unit projected area and solid angle (see
+//   src/delegate/light.h), in W·sr⁻¹·m⁻² per channel of the reference
+//   color space, ACEScg, and its alpha, the pixel's
+//   coverage, in [0, 1]. The integrator is a
+//   placeholder, whose color is not radiance (see
+//   include/umbra/device/film.h).
+// - denoisedColor: the color, denoised from the color, the albedo and the
+//   normal once the whole image is rendered, with the color's alpha (see
+//   src/delegate/denoiser.h). No device renders it.
+// - depth: the distance along the camera ray to the first hit, in meters.
+// - normal: the shading normal of the first hit, in world space, a unit
+//   vector whose components are in [-1, 1].
+// - albedo: the diffuse reflectance of the first hit, the fraction of the
+//   light a perfectly diffuse surface of its material would reflect, per
+//   channel, in [0, 1].
+// - lpe and primvar: read with their expression or primvar's name, but no
+//   device renders them: their render buffers stay at 0.
+//
+// The albedo and the normal are the denoise's auxiliary features, and are
+// rendered for a product with a denoisedColor var whether or not it has
+// vars of them (see src/delegate/buffer_layout.h).
+//
+// AOVs. Hydra names what a render pass writes per pixel an AOV, an
+// arbitrary output variable, and binds each to a render buffer by its
+// name. umbra's render vars are those AOVs on the Hydra side: the render
+// task binds each var's render buffer under the AOV name of its source,
+// the `name` of its row in kRenderVars, which is also the sourceName of
+// its raw var.
 
 #ifndef UMBRA_DELEGATE_RENDER_VARS_H_
 #define UMBRA_DELEGATE_RENDER_VARS_H_
@@ -27,18 +81,24 @@ namespace umbra::delegate::internal {
 enum class RenderVarKind : std::uint8_t {
   // A raw var, of sourceType raw, whose sourceName is the source's name.
   kRaw,
-  // An lpe or primvar var, named by its own sourceName.
+  // An lpe or primvar var, whose sourceType is the source's name and whose
+  // sourceName is its own expression or primvar.
   kNamed,
 };
 
 // Whether the denoise of a denoisedColor var reads the vars of a source.
 enum class DenoiseRole : std::uint8_t {
+  // The denoise does not read it.
   kNone,
+  // The denoise reads it: the color it denoises, or one of its auxiliary
+  // features, the albedo and the normal. A product with a denoisedColor var
+  // renders it whether or not it has a var of it.
   kInput,
 };
 
 // What a render var of one source is.
 struct RenderVarTraits {
+  // The source this row describes: its index in kRenderVars.
   RenderVarSource source = RenderVarSource::kColor;
   // The name of the AOV that binds its render buffer, which is also the
   // sourceName of its raw var, if it has one.
@@ -54,7 +114,9 @@ struct RenderVarTraits {
   DenoiseRole denoise = DenoiseRole::kNone;
 };
 
-// Every source's, in the order of RenderVarSource.
+// Every source's traits, in the order of RenderVarSource, so that
+// RenderVarOf finds a source's row by its value; IsInSourceOrder checks it
+// at compile time.
 inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
     {
         {
@@ -127,14 +189,16 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
 }
 static_assert(IsInSourceOrder());
 
-// What a render var of `source` is.
+// What a render var of `source` is: its row of kRenderVars, found in
+// constant time.
 [[nodiscard]] constexpr const RenderVarTraits& RenderVarOf(
     RenderVarSource source) {
   return kRenderVars.at(static_cast<std::size_t>(source));
 }
 
-// The image `product` renders: its resolution, its data window, its pixel
-// aspect ratio and its conform policy.
+// The image `product` renders, as a device takes it in the frame
+// parameters: its resolution, its data window, its pixel aspect ratio and
+// its conform policy (see include/umbra/device/image.h).
 [[nodiscard]] constexpr device::Image ImageOf(const RenderProduct& product) {
   return {
       .resolution = product.resolution,

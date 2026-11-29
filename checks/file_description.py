@@ -55,22 +55,25 @@ def validate(path: str, text: str) -> list[str]:
     Returns:
         The human-readable errors; empty when the block is present.
     """
+    error = [
+        f"{path}:1: no description block after the SPDX header: continue "
+        "its comment with a bare '//' line, then the file's description"
+    ]
     comment = header_comment(text)
     spdx = next(
         (number for number, line in enumerate(comment) if SPDX in line),
         None,
     )
-    if spdx is not None:
-        # The copyright lines follow the SPDX line up to the bare "//".
-        rest = comment[spdx + 1 :]
-        if "//" in rest:
-            prose = rest[rest.index("//") + 1 :]
-            if prose and prose[0] != "//":
-                return []
-    return [
-        f"{path}:1: no description block after the SPDX header: continue "
-        "its comment with a bare '//' line, then the file's description"
-    ]
+    if spdx is None:
+        return error
+    # The copyright lines follow the SPDX line up to the bare "//".
+    rest = comment[spdx + 1 :]
+    if "//" not in rest:
+        return error
+    prose = rest[rest.index("//") + 1 :]
+    if not prose or prose[0] == "//":
+        return error
+    return []
 
 
 def main(argv: Sequence[str] | None = None) -> int:

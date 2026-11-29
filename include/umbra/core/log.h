@@ -39,28 +39,49 @@ namespace umbra::core {
 enum class LogLevel : std::uint8_t {
   // The error umbra gives up on, before it exits: always shown.
   kFatal,
+  // A failure umbra reports and goes on from: shown, "error: ".
   kError,
+  // Something the user may want to fix, such as an input umbra ignores:
+  // shown unless -q, "warning: ".
   kWarning,
+  // Progress and results of note for the user: shown unless -q, with no
+  // prefix.
   kInfo,
+  // Detail for a developer, enabled per component by UMBRA_LOG.
   kDebug,
+  // Per-frame or per-call detail, with time and origin; compiled only in
+  // debug builds.
   kTrace,
 };
 
 // The part of umbra, or the library, a message comes from.
 enum class LogComponent : std::uint8_t {
+  // umbra's own core and command line.
   kCore,
+  // The GPU module: CUDA and OptiX.
   kGpu,
+  // OpenUSD and Hydra, through the render delegate.
   kUsd,
+  // Open Shading Language.
   kOsl,
+  // OpenImageIO.
   kOiio,
+  // OpenColorIO.
   kOcio,
+  // OpenVDB.
   kVdb,
+  // OpenSubdiv.
   kOsd,
+  // Embree.
   kEmbree,
+  // The render devices.
   kDevice,
+  // Open Image Denoise.
   kOidn,
 };
 
+// The number of LogComponent enumerators, which index LogFilter's arrays;
+// it changes with them.
 inline constexpr std::size_t kLogComponentCount = 11;
 
 // The name of a level as it appears in a line and in a filter ("warning").
@@ -80,7 +101,10 @@ class LogFilter {
   // Every component at `threshold`, to stderr.
   explicit LogFilter(LogLevel threshold = LogLevel::kInfo);
 
+  // The least severe level shown from `component`.
   [[nodiscard]] LogLevel threshold(LogComponent component) const;
+  // Where `component`'s debug and trace messages go; see the class. The
+  // view lives until the destination is set again.
   [[nodiscard]] std::string_view destination(LogComponent component) const;
 
   // Sets the threshold of every component.
@@ -93,7 +117,10 @@ class LogFilter {
   void SetDestination(LogComponent component, std::string_view destination);
 
  private:
+  // The threshold of each component, indexed by LogComponent.
   std::array<LogLevel, kLogComponentCount> thresholds_{};
+  // The destination of each component, indexed by LogComponent; empty for
+  // stderr.
   std::array<std::string, kLogComponentCount> destinations_{};
 };
 
@@ -109,7 +136,11 @@ class LogFilter {
 // Where a message comes from: a source file, relative to the repository, and
 // a line in it.
 struct LogOrigin {
+  // The source file ("src/device/gpu/module.cc"): the build maps the
+  // repository's path away. The view must outlive the call it is passed to,
+  // as std::source_location's string literal does.
   std::string_view file;
+  // The line, from 1; 0 when unknown.
   std::uint32_t line = 0;
 };
 
@@ -163,6 +194,8 @@ inline void Log(
                             std::format(__VA_ARGS__))                  \
        : void())
 
+// UMBRA_LOG_AT at each level but kFatal, which its few callers log with
+// Log.
 #define UMBRA_LOG_ERROR(component, ...) \
   UMBRA_LOG_AT(kError, component, __VA_ARGS__)
 #define UMBRA_LOG_WARNING(component, ...) \

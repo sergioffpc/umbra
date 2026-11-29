@@ -5,6 +5,13 @@
 // they render: one image per product per frame, named after its file and
 // sized to its data window, with the channels of its OpenEXR file, sent over
 // tev's TCP protocol as its tiles finish.
+//
+// The display is umbra's interface for showing render products while they
+// render (include/umbra/delegate/session.h): the render calls it from a
+// host thread of its own as each tile's pixels reach the render buffers
+// (docs/adr/0015-tiles-reach-the-render-buffers-as-they-finish.md). Tiles
+// are described in include/umbra/device/device.h, the data window in
+// include/umbra/device/image.h, render vars in src/delegate/render_vars.h.
 
 #ifndef UMBRA_APPS_UMBRA_TEV_H_
 #define UMBRA_APPS_UMBRA_TEV_H_
@@ -32,7 +39,10 @@ inline constexpr int kTevTimeoutMs = 1000;
 
 // Where tev listens.
 struct TevAddress {
+  // A host name or a numeric IPv4 or IPv6 address, resolved when the display
+  // connects.
   std::string host = "127.0.0.1";
+  // The TCP port, from 1 to 65535; 14158 is tev's default.
   std::uint16_t port = 14158;
 };
 
@@ -42,9 +52,13 @@ struct TevAddress {
 [[nodiscard]] std::expected<TevAddress, core::Error> ParseDisplay(
     std::string_view text);
 
-// The types of tev's packets that umbra sends.
+// The types of tev's packets that umbra sends, with tev's numbers for them.
 enum class PacketType : std::uint8_t {
+  // Creates an image of a name, a size and channel names.
   kCreateImage = 4,
+  // Sets a rectangle of an image's channels, with each channel's offset and
+  // stride into the packet's float values, so that interleaved channels go
+  // as they are.
   kUpdateImageV3 = 6,
 };
 
@@ -55,7 +69,8 @@ class Packet {
  public:
   // Starts a packet of `type`, dropping the one built.
   void Start(PacketType type);
-  // Appends `value`'s bytes.
+  // Appends `value`'s bytes as they lie in memory, little-endian on the
+  // only hosts umbra builds for.
   template <typename T>
   void Put(const T& value) {
     const auto bytes = std::as_bytes(std::span(&value, 1));
@@ -63,8 +78,9 @@ class Packet {
   }
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);
-  // Appends the bytes of `values`, each rounded to the nearest half, as an
-  // OpenEXR file of half channels holds it.
+  // Appends the bytes of `values`, each rounded to the nearest half and sent
+  // back as a float, so that tev shows what an OpenEXR file of half channels
+  // holds.
   void PutHalves(std::span<const float> values);
   // Appends `text` and a NUL.
   void PutString(std::string_view text);
@@ -72,6 +88,7 @@ class Packet {
   [[nodiscard]] std::span<const std::byte> Seal() UMBRA_LIFETIMEBOUND;
 
  private:
+  // The packet so far, from its 4-byte size (0 until Seal writes it) on.
   std::vector<std::byte> bytes_;
 };
 
@@ -81,16 +98,23 @@ class Packet {
 // than kTevTimeoutMs on tev.
 class TevDisplay final : public delegate::Display {
  public:
+  // A display for the tev at `address`; it connects only at the first Begin.
   explicit TevDisplay(TevAddress address);
   TevDisplay(const TevDisplay&) = delete;
   TevDisplay& operator=(const TevDisplay&) = delete;
   TevDisplay(TevDisplay&&) = delete;
   TevDisplay& operator=(TevDisplay&&) = delete;
+  // Closes the connection, if open.
   ~TevDisplay() override;
 
+  // Creates the product's image in tev, sized to its data window, with a
+  // channel "<var>.<channel>" for every named channel of every var.
   void Begin(const delegate::RenderProduct& product,
              std::span<const delegate::RenderedVar> vars) override;
+  // Sends the pixels of `region` of every var to the product's image.
   void Update(const device::PixelWindow& region) override;
+  // Forgets the product, whose pixels are no longer valid; keeps the
+  // connection for the next one.
   void End() override;
 
  private:
@@ -109,13 +133,18 @@ class TevDisplay final : public delegate::Display {
   void PutPixels(const delegate::RenderedVar& var,
                  const device::PixelWindow& region);
 
+  // Where tev listens, also named in warnings.
   TevAddress address_;
+  // Never returns to kNotTried: a display tries to connect once per render.
   Connection connection_ = Connection::kNotTried;
   // The socket, while the connection is open.
   int socket_ = -1;
-  // The product shown, its vars and the names of their channels.
+  // The product shown, between Begin and End; null outside them.
   const delegate::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
+  // Its vars, whose pixels the render owns and keeps valid until End.
   std::span<const delegate::RenderedVar> vars_;
+  // The names of the channels shown, "<var>.<channel>", in the order of the
+  // vars and of their channels.
   std::vector<std::string> channels_;
   // The packet being built.
   Packet packet_;

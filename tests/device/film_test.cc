@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the film (see include/umbra/device/film.h): its layout, the
+// indexing of its pixels, and the placeholder integrator's pixel.
+//
+// The layout is right when every plane starts where the one before ends
+// and takes w·h·c floats, and when a pixel's index counts row by row from
+// the data window's top left, overscan included: then a tile's rows are
+// the runs a device copies into the render buffers. A pixel's value is
+// right when it is the mean of its samples, each of weight 1, which is
+// what filter importance sampling makes the Monte Carlo estimate; the tests
+// trace with a stand-in whose hits they choose, so the mean is known.
 
 #include "umbra/device/film.h"
 
@@ -46,6 +57,8 @@ FilmLayout Planned(const FrameParameters& frame) {
   return *layout;
 }
 
+// Each plane starts where the one before ends: 4×3 pixels of 4, 1 and 3
+// channels give offsets 0, 48 and 60, and 96 floats in all.
 TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   const std::array vars = {
       VarOf(VarSource::kColor, 4),
@@ -83,6 +96,8 @@ TEST(PlanFilmTest, HoldsAtMostItsCapacityOfPlanes) {
   EXPECT_FALSE(PlanFilm(FrameOf(window, beyond)).has_value());
 }
 
+// An 8-wide window whose top left is (−2, −1): its first pixel is 0, the
+// end of its first row 7, and the start of its second 8.
 TEST(PixelIndexTest, CountsRowByRowFromTheWindowsTopLeft) {
   const PixelWindow window{.x_min = -2, .y_min = -1, .x_end = 6, .y_end = 5};
   EXPECT_EQ(PixelIndex(window, -2, -1), 0U);
@@ -144,6 +159,8 @@ std::vector<std::byte> SamplerCache() {
   return cache;
 }
 
+// Every sample weighs 1: with hits alternating at 1 and 3 m, the depth is
+// 2, and the normals average to (0.5, 0.5, 0); every ray looks towards -Z.
 TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -181,6 +198,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   EXPECT_LT(value.color.at(2), 0.5F);
 }
 
+// One ray of three meeting nothing makes the depth infinite, however the
+// others hit, and a later hit does not bring it back.
 TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();

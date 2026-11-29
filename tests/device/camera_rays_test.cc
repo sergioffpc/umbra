@@ -1,5 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the camera model: that GenerateRay casts the rays the camera's
+// geometry predicts (see include/umbra/device/camera_rays.h).
+//
+// A camera is right when its rays are. The tests use a camera whose
+// numbers make the answers exact: a focal length of 1, so that its screen
+// window is its aperture, and samples at a pixel's corners, so that the
+// image's corner rays meet the window's corners. From there they check
+// each part of the model by the property that defines it: the conformed
+// aperture by where the image's corners look; the pixel to screen mapping,
+// its y flip and the aperture offset by single rays; the clipping range by
+// t growing as 1 / cos of the ray's angle to the axis; the thin lens by
+// every lens sample of a pixel meeting the same point of the plane in
+// focus, which is what being in focus means; the shutter by the camera's
+// position at a time; and the world transform by unit directions with
+// distances scaled as the transform scales lengths.
 
 #include "umbra/device/camera_rays.h"
 
@@ -19,13 +35,14 @@
 namespace umbra::device {
 namespace {
 
-// The identity, translated by `x_offset` along X.
+// The identity, translated by `x_offset` meters along X.
 constexpr Imath::M44d TranslatedX(double x_offset) {
   Imath::M44d matrix;
   matrix.setTranslation(Imath::V3d(x_offset, 0.0, 0.0));
   return matrix;
 }
 
+// A camera that does not move: one motion sample, at the origin, unrotated.
 constexpr std::array<Imath::M44d, 1> kStill{};
 
 // A perspective camera at the origin, looking down -Z, with an aperture
@@ -91,6 +108,7 @@ constexpr CameraSamples kBottomRight{
     .time = 0.5F,
 };
 
+// Expects `actual` to equal `expected` within float rounding.
 void ExpectVector(const Imath::V3f& actual, const Imath::V3f& expected) {
   EXPECT_NEAR(actual.x, expected.x, 1e-6F);
   EXPECT_NEAR(actual.y, expected.y, 1e-6F);
@@ -121,6 +139,8 @@ void ExpectCorners(std::array<std::int32_t, 2> resolution,
                Imath::V3f(0.5F * width, -0.5F * height, -1.0F).normalized());
 }
 
+// The image's center sees along the axis: the screen window is centered on
+// it, and the pixel to NDC mapping is not shifted by half a pixel.
 TEST(GenerateRayTest, LooksDownTheAxisAtTheCenter) {
   // The center of a 4x4 image is the corner between pixels 1 and 2.
   const FrameParameters frame =
@@ -142,14 +162,18 @@ TEST(GenerateRayTest, ExpandsTheApertureToAWiderImage) {
   ExpectCorners({8, 2}, AspectRatioConformPolicy::kExpandAperture, 4.0F, 1.0F);
 }
 
+// A square image: the aperture shrinks to 1 by 1.
 TEST(GenerateRayTest, CropsTheApertureToATallerImage) {
   ExpectCorners({4, 4}, AspectRatioConformPolicy::kCropAperture, 1.0F, 1.0F);
 }
 
+// An image 4 times as wide as high: the aperture shrinks to 2 by 0.5.
 TEST(GenerateRayTest, CropsTheApertureToAWiderImage) {
   ExpectCorners({8, 2}, AspectRatioConformPolicy::kCropAperture, 2.0F, 0.5F);
 }
 
+// The width follows the image whether that grows or shrinks it; the
+// height stays 1.
 TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
   ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustApertureWidth, 4.0F,
                 1.0F);
@@ -157,6 +181,8 @@ TEST(GenerateRayTest, AdjustsTheAperturesWidth) {
                 1.0F);
 }
 
+// The height follows the image whether that grows or shrinks it; the
+// width stays 2.
 TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
   ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustApertureHeight, 2.0F,
                 0.5F);
@@ -164,6 +190,8 @@ TEST(GenerateRayTest, AdjustsTheAperturesHeight) {
                 2.0F);
 }
 
+// With the pixels taking up the difference, the image's corners see the
+// aperture's own corners.
 TEST(GenerateRayTest, KeepsTheApertureWhenThePixelsAdjust) {
   ExpectCorners({8, 2}, AspectRatioConformPolicy::kAdjustPixelAspectRatio, 2.0F,
                 1.0F);
@@ -190,6 +218,9 @@ TEST(GenerateRayTest, TakesThePixelAspectRatio) {
   ExpectVector(ray.direction, Imath::V3f(-1.0F, 0.5F, -1.0F).normalized());
 }
 
+// The offset shifts the screen window without turning the camera: the
+// image's center, the bottom right of pixel (3, 0) of 8×2, looks at the
+// offset itself.
 TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
   Camera camera = PinholeCamera();
   camera.aperture_offset = {0.5, 0.25};
@@ -201,6 +232,8 @@ TEST(GenerateRayTest, ShiftsByTheApertureOffset) {
   ExpectVector(ray.direction, Imath::V3f(0.5F, 0.25F, -1.0F).normalized());
 }
 
+// The clipping planes lie across the axis, so an oblique ray reaches them
+// farther along it, by 1 / cos of its angle to the axis.
 TEST(GenerateRayTest, ClipsToTheClippingRange) {
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -210,12 +243,15 @@ TEST(GenerateRayTest, ClipsToTheClippingRange) {
 
   EXPECT_FLOAT_EQ(center.t_min, 0.5F);
   EXPECT_FLOAT_EQ(center.t_max, 100.0F);
-  // The corner's direction is (-1, 1, -1): its planes are sqrt(3) times as
+  // The corner's direction is (−1, 1, −1): its planes are √3 times as
   // far along it.
   EXPECT_FLOAT_EQ(corner.t_min, 0.5F * std::sqrt(3.0F));
   EXPECT_FLOAT_EQ(corner.t_max, 100.0F * std::sqrt(3.0F));
 }
 
+// An orthographic ray leaves from its screen point, in meters, parallel to
+// the axis: the corner of a 4 by 1 window, expanded from 2 by 1 to the 8×2
+// image.
 TEST(GenerateRayTest, ProjectsOrthographically) {
   Camera camera = PinholeCamera();
   camera.projection = Projection::kOrthographic;
@@ -238,6 +274,8 @@ Camera LensCamera() {
   return camera;
 }
 
+// A ray from the lens's edge leaves at r = F / (2N) = 0.5 from the center
+// and aims at the axis's point in focus, 10 m away.
 TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -254,6 +292,9 @@ TEST(GenerateRayTest, LeavesTheLensForThePointInFocus) {
   ExpectVector(ray.direction, Imath::V3f(-0.5F, 0.0F, -10.0F).normalized());
 }
 
+// The defining property of focus: whatever point of the lens a pixel's ray
+// leaves from, it meets the plane in focus at one point, that of the
+// pinhole ray, so what lies there is sharp.
 TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
   const FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -277,6 +318,8 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
   }
 }
 
+// With depth of field disabled, the lens sample is ignored: the ray leaves
+// from the lens's center.
 TEST(GenerateRayTest, IsAPinholeWithoutDepthOfField) {
   FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -300,6 +343,8 @@ constexpr std::array<Imath::M44d, 2> kMoving{
     TranslatedX(2.0),
 };
 
+// A quarter of the way through the shutter, the camera is a quarter of the
+// way from its first motion sample to its second.
 TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
   FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -313,6 +358,8 @@ TEST(GenerateRayTest, MovesWithTheCameraOverTheShutter) {
   EXPECT_FLOAT_EQ(ray.time, 0.25F);
 }
 
+// Without motion blur, the time sample is ignored and every ray is cast at
+// the frame's own time within the shutter.
 TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
   FrameParameters frame =
       FrameOf(ImageOf({4, 4}, AspectRatioConformPolicy::kExpandAperture));
@@ -328,6 +375,8 @@ TEST(GenerateRayTest, StaysAtTheFrameWithoutMotionBlur) {
   EXPECT_FLOAT_EQ(ray.time, 0.25F);
 }
 
+// A scaled camera's world direction is renormalized, and the clipping
+// distances scale with it, so they stay distances in the world.
 TEST(GenerateRayTest, GivesWorldDirectionsOfUnitLength) {
   // A camera scaled twice: its clipping range is twice as far in the world.
   Imath::M44d scaled;

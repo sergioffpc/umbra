@@ -5,6 +5,17 @@
 // products inherit, as UsdRender resolves them, its dicing rate, the samples
 // per pixel it and its products author, the channel type of each of their
 // vars, and the images of the products that see through its camera.
+//
+// UsdRender describes a render on the stage: a RenderSettings prim names
+// its camera and its products, each product its file, camera, framing and
+// render vars, and a product inherits each framing attribute it does not
+// author from the settings. Hydra flattens that inheritance for the
+// products it lists; this prim reads, beside them, what Hydra does not
+// give: the settings' own framing, used by the product implied when they
+// list none, and umbra's namespaced attributes. Render products and render
+// vars are explained in src/delegate/render_vars.h; the dicing rate, in
+// src/delegate/dicing.h; the samples per pixel, as the N of a pixel's
+// Monte Carlo estimate, in include/umbra/device/sampler.h.
 
 #ifndef UMBRA_DELEGATE_RENDER_SETTINGS_PRIM_H_
 #define UMBRA_DELEGATE_RENDER_SETTINGS_PRIM_H_
@@ -38,10 +49,14 @@ namespace pxr = PXR_NS;
 // The attributes of a RenderSettings prim that its products inherit, as
 // UsdRender resolves them (with the schema's fallbacks): the implicit
 // product of settings without products takes them.
+// Each field is that of RenderProduct of the same name.
 struct SettingsBase {
+  // In pixels, width then height; 2048 × 1080 is UsdRender's fallback.
   std::array<std::int32_t, 2> resolution{2048, 1080};
   float pixel_aspect_ratio = 1.0F;
+  // The token as authored, empty when it is not: ConformPolicy reads it.
   pxr::TfToken aspect_ratio_conform_policy;
+  // xmin, ymin, xmax, ymax in NDC; the whole aperture by default.
   std::array<float, 4> data_window_ndc{0.0F, 0.0F, 1.0F, 1.0F};
   MotionBlur motion_blur = MotionBlur::kEnabled;
   DepthOfField depth_of_field = DepthOfField::kEnabled;
@@ -51,7 +66,8 @@ struct SettingsBase {
 // unknown one.
 [[nodiscard]] AspectRatioConformPolicy ConformPolicy(const pxr::TfToken& token);
 
-// The framing of a flattened product, which inherits the settings'.
+// The framing of a flattened product, which inherits the settings': its
+// fields as Hydra's flattening resolved them.
 [[nodiscard]] SettingsBase ProductBase(
     const pxr::HdRenderSettings::RenderProduct& product);
 
@@ -68,7 +84,9 @@ struct DicingRate {
 // Whether the samples per pixel a prim authors are valid: kInvalid when
 // authored, but not an int above 0.
 enum class SamplesValidity : std::uint8_t {
+  // Not authored, or an int above 0.
   kValid,
+  // Authored, but not an int above 0: the commit fails the render.
   kInvalid,
 };
 
@@ -77,12 +95,15 @@ enum class SamplesValidity : std::uint8_t {
 struct AuthoredSamples {
   // None when it is not authored, or invalid.
   std::optional<std::uint32_t> samples;
+  // Whether what is authored is usable.
   SamplesValidity validity = SamplesValidity::kValid;
 };
 
 // What a RenderSettings prim reads of one of its products besides Hydra's
 // flattened product.
 struct ProductAttributes {
+  // The product's own umbra:samplesPerPixel, which takes precedence over
+  // the settings'.
   AuthoredSamples samples_per_pixel;
   // The channel type of each of its vars, in order: half, unless the var's
   // prim authors a dataType of more precision (float3, color3f, double),
@@ -103,12 +124,15 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
                      SyncCounter* UMBRA_NULLABLE counter,
                      const pxr::UsdStage* UMBRA_NULLABLE stage);
 
+  // See base_; the fallbacks before the first sync.
   [[nodiscard]] const SettingsBase& base() const UMBRA_LIFETIMEBOUND {
     return base_;
   }
+  // See dicing_rate_.
   [[nodiscard]] const DicingRate& dicing_rate() const UMBRA_LIFETIMEBOUND {
     return dicing_rate_;
   }
+  // See samples_per_pixel_.
   [[nodiscard]] const AuthoredSamples& samples_per_pixel() const
       UMBRA_LIFETIMEBOUND {
     return samples_per_pixel_;
@@ -125,22 +149,32 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
  protected:
   // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the
   // name of the method OpenUSD lets render settings override.
+  // Reads, after HdRenderSettings has synced the products, everything this
+  // prim keeps, whatever the dirty bits, and counts its sync.
   void _Sync(pxr::HdSceneDelegate* scene_delegate,
              pxr::HdRenderParam* UMBRA_NULLABLE render_param,
              const pxr::HdDirtyBits* dirty_bits) override;
   // NOLINTEND(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
  private:
+  // What it counts its sync into; null for a fallback prim, not counted.
   SyncCounter* UMBRA_NULLABLE counter_;
+  // The stage, read for the vars' authored dataType; null for a fallback
+  // prim, whose vars are all half.
   const pxr::UsdStage* UMBRA_NULLABLE stage_;
+  // Its own framing, which its products inherit.
   SettingsBase base_;
+  // Its umbra:dicingRate.
   DicingRate dicing_rate_;
+  // Its umbra:samplesPerPixel, which a product's own overrides.
   AuthoredSamples samples_per_pixel_;
+  // One per product of GetRenderProducts(), in order.
   std::vector<ProductAttributes> product_attributes_;
 };
 
 // The images of the products of `settings` that see through its camera,
-// or the settings' own when none does.
+// or the settings' own when none does: those the limit surfaces are diced
+// for (see src/delegate/dicing.h). Their data windows are left empty.
 [[nodiscard]] std::vector<device::Image> ImagesOf(
     const RenderSettingsPrim& settings);
 

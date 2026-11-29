@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the CUDA bridge allocates, fills and frees memory on a GPU, and makes
+// and destroys streams.
+//
+// 1. An allocation of 0 bytes makes an empty buffer, without a call.
+// 2. A write or a copy checks its bounds on the host first, then queues an
+//    asynchronous copy on the stream.
+// 3. A release in a destructor cannot fail the caller: it logs a warning,
+//    and logs instead the formatting's exception if formatting throws.
 
 #include "umbra/ext/cuda/owners.h"
 
@@ -25,7 +34,8 @@
 namespace umbra::ext::cuda {
 namespace {
 
-// Fails when `bytes` bytes at `offset` do not fit in `size`.
+// Fails when `bytes` bytes at `offset` do not fit in `size`; written so
+// that no sum can overflow.
 Result<void> CheckFits(std::size_t bytes, std::size_t offset,
                        std::size_t size) {
   if (offset > size || bytes > size - offset) {

@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of OnEachDevice, which drives every device from a host thread of
+// its own during a commit and a render. Its correctness is three
+// properties: every device runs the work exactly once, so no device misses
+// a commit or renders twice; each runs on its own thread, apart from the
+// caller's, so the devices work at the same time; and a failure is
+// reported deterministically, the first in the devices' order naming its
+// device, without cutting short the others, whose commits must finish
+// before the render stops.
 
 #include "device_threads.h"
 
@@ -29,6 +38,7 @@ using ::umbra::core::ErrorCode;
 // `failure` when it has one.
 class RecordingDevice final : public device::Device {
  public:
+  // A device called `name`, whose commit fails with `failure`, if any.
   RecordingDevice(std::string name, std::optional<Error> failure)
       : name_(std::move(name)), failure_(std::move(failure)) {}
 
@@ -46,19 +56,27 @@ class RecordingDevice final : public device::Device {
     return {};
   }
 
+  // Renders nothing: these tests commit only.
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& /*frame*/,
       device::TileQueue& /*tiles*/) override {
     return {};
   }
 
+  // The commits it ran.
   [[nodiscard]] int commits() const { return commits_; }
+  // The thread its last commit ran on; a default id before any.
   [[nodiscard]] std::thread::id thread() const { return thread_; }
 
  private:
+  // See name().
   std::string name_;
+  // What each commit fails with; none to succeed.
   std::optional<Error> failure_;
+  // See commits(); written only by the device's own thread, read after
+  // OnEachDevice has joined it.
   int commits_ = 0;
+  // See thread().
   std::thread::id thread_;
 };
 
@@ -86,6 +104,8 @@ TEST(OnEachDeviceTest, RunsTheWorkOnceOnEveryDeviceOnAThreadOfItsOwn) {
   EXPECT_NE(first.thread(), second.thread());
 }
 
+// Two devices fail: the error is the earlier's in the devices' order, not
+// whichever thread finished first.
 TEST(OnEachDeviceTest, FailsWithTheFirstErrorInTheirOrderNamingItsDevice) {
   RecordingDevice first("cpu0", std::nullopt);
   RecordingDevice second("gpu0", Error(ErrorCode::kNotFound, "no module"));

@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The commit of the materials to the devices, as the change set, the
+// reference counts of the prototypes that read them, and the warnings
+// about them. What a material network is is explained in
+// src/delegate/material.h.
+//
+// How the materials commit:
+//   1. Each material prim that synced is held by its path: its network,
+//      or a fallback material made for it when it does not translate. Its
+//      textures replace those it read, and it is added or updated.
+//   2. As prototypes commit, each reads the materials of its keys: umbra's
+//      two are made and added on their first read, and every read counts.
+//   3. Once the geometry has committed, a material no prototype reads is
+//      removed if its prim is gone or it is one of umbra's; its textures
+//      are released.
 
 #include "commit_materials.h"
 
@@ -28,6 +43,7 @@ namespace {
 // materials report.
 class MaterialTallies {
  public:
+  // Counts the material at `path` in what its translation reports.
   void Add(const pxr::SdfPath& path, const TranslatedMaterial& translation) {
     if (!translation.network.has_value()) {
       untranslated_.Add(path, translation.network.error());
@@ -40,6 +56,7 @@ class MaterialTallies {
     }
   }
 
+  // Warns once for each tally that counts a material.
   void Report(Warnings& warnings) const {
     ReportUntranslated(warnings);
     ReportUnresolved(warnings);
@@ -47,12 +64,20 @@ class MaterialTallies {
   }
 
  private:
+  // Warns of the materials that do not translate, with the first and why.
   void ReportUntranslated(Warnings& warnings) const;
+  // Warns of the textures that do not resolve, with the first node.
   void ReportUnresolved(Warnings& warnings) const;
+  // Warns once per terminal umbra does not render, of the materials that
+  // connect it.
   void ReportTerminals(Warnings& warnings) const;
 
+  // The materials that do not translate, with why.
   Tally untranslated_;
+  // The texture nodes whose file does not resolve, with the asset path.
   Tally unresolved_;
+  // The materials that connect each terminal umbra does not render, by
+  // terminal.
   std::map<std::string, Tally> terminals_;
 };
 
@@ -90,7 +115,7 @@ void MaterialTallies::ReportTerminals(Warnings& warnings) const {
   }
 }
 
-// The textures the parameters of `node` read, in order.
+// The textures the parameters of `node` read, in order, as a lazy view.
 auto TexturesOf(const host::MaterialNode& node) {
   return node.parameters |
          std::views::transform([](const host::Parameter& parameter) {
@@ -102,7 +127,8 @@ auto TexturesOf(const host::MaterialNode& node) {
              [](const host::Texture* texture) { return *texture; });
 }
 
-// The textures the parameters of `network` read, in order.
+// The textures the parameters of `network` read, node after node, in
+// order: what the material holds in the textures table.
 std::vector<host::Texture> TexturesOf(const host::MaterialNetwork& network) {
   return std::ranges::to<std::vector>(
       network.nodes | std::views::transform([](const host::MaterialNode& node) {
@@ -127,6 +153,8 @@ HeldMaterial& Materials::Commit(const std::string& key,
 }
 
 void Materials::CommitPrim(const pxr::SdfPath& path, const MaterialPrim& prim) {
+  // A translation that failed is an error that stops the render (an asset
+  // inside a package): nothing is committed.
   if (!prim.translation().has_value()) {
     if (!fatal_.has_value()) {
       fatal_ = prim.translation().error();
@@ -165,6 +193,8 @@ std::vector<device::MaterialId> Materials::Read(
   std::vector<device::MaterialId> ids;
   ids.reserve(keys.size());
   for (const std::string& key : keys) {
+    // Only umbra's two can be missing: every material prim was committed
+    // by CommitPrims.
     HeldMaterial* held = ledger_->materials.Find(key);
     if (held == nullptr) {
       held = &Commit(key, made_.emplace_back(key == kDisplayColorMaterial

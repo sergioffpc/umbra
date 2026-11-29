@@ -1,5 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a mesh Hydra gives becomes its host copy. Triangulation, winding,
+// primvar rates and smooth normals: see src/delegate/mesh.h; subdivision
+// surfaces: see src/delegate/subdivision.h; stage units: see
+// src/delegate/meters.h.
+//
+// A polygon mesh (ConvertMesh):
+//
+// 1. Its points, which must be point3f[], are scaled to meters.
+// 2. Its topology is checked (every face three points or more, counts that
+//    add up to the indices, every index a point) and fanned into
+//    triangles, holes skipped, leftHanded fans flipped. Each triangle
+//    corner remembers its face-vertex, for faceVarying primvars.
+// 3. Each primvar is classified: its rate from its interpolation, its
+//    numbers from its type (scalars, vectors and 4x4 matrices of float,
+//    double, half or int; ints stay ints, the rest become float). A
+//    primvar umbra cannot take is dropped with a debug message; one whose
+//    count does not match its rate fails the mesh.
+// 4. Indexed values are resolved into elements, but for faceVarying, whose
+//    face-vertex indices become three per triangle through the corners.
+// 5. Normals are the authored ones when usable, smooth ones from the
+//    points at the frame otherwise.
+// 6. Its points are one array per motion sample, or the frame's alone.
+//
+// A subdivision surface (RefineMesh):
+//
+// 1. Its cage is read and checked as a polygon mesh's topology, and its
+//    holes, creases and corners kept where they name a face or a point.
+// 2. Its primvars are sorted: constant and uniform ones are kept as they
+//    are, per whole mesh and per source face; vertex, varying and
+//    faceVarying ones of floats are refined; authored normals, skinning
+//    inputs and integer primvars that would need refining are left out.
+// 3. The cage is diced for the view of its closest instance and refined
+//    (subdivision::Refine), and the refinement assembled into the host copy,
+//    its normals and faceVarying primvars per corner.
 
 #include "mesh.h"
 
@@ -63,27 +98,35 @@ using host::Numbers;
 
 // The numbers of a primvar's value, `components` per element.
 struct Values {
+  // count × components numbers, element after element: int32 for integer
+  // primvars, float for every other.
   Numbers numbers;
+  // 1 for a scalar, 2 to 4 for a vector, 16 for a 4x4 matrix.
   std::uint32_t components = 1;
+  // The elements: 1 for a value that is not an array.
   std::size_t count = 0;
 };
 
-// The scalar type of a primvar element: that of its components.
+// The scalar type of a primvar element: that of its components. A scalar
+// is its own.
 template <typename T>
 struct ScalarOf {
   using Type = T;
 };
+// A Gf vector's: its ScalarType.
 template <typename T>
   requires pxr::GfIsGfVec<T>::value
 struct ScalarOf<T> {
   using Type = T::ScalarType;
 };
+// GfMatrix4d's: double.
 template <>
 struct ScalarOf<pxr::GfMatrix4d> {
   using Type = double;
 };
 
-// The components of a primvar element.
+// The components of a primvar element: its dimension for a Gf vector, 16
+// for a 4x4 matrix, 1 for a scalar.
 template <typename T>
 constexpr std::uint32_t ComponentsOf() {
   if constexpr (pxr::GfIsGfVec<T>::value) {
@@ -102,7 +145,8 @@ using NumbersOf =
     std::conditional_t<std::is_same_v<typename ScalarOf<T>::Type, int>,
                        HostBuffer<std::int32_t>, HostBuffer<float>>;
 
-// Appends the components of `element` to `out`.
+// Appends the components of `element` to `out`, converted to its numbers:
+// double and half narrow or widen to float.
 template <typename T>
 void Append(const T& element, NumbersOf<T>& out) {
   using Number = NumbersOf<T>::value_type;
@@ -114,7 +158,8 @@ void Append(const T& element, NumbersOf<T>& out) {
   }
 }
 
-// The values of `value` when it holds a T or an array of T.
+// The values of `value` when it holds a T or an array of T; none
+// otherwise.
 template <typename T>
 std::optional<Values> ValuesAs(const pxr::VtValue& value) {
   NumbersOf<T> numbers;
@@ -139,7 +184,8 @@ std::optional<Values> ValuesAs(const pxr::VtValue& value) {
   };
 }
 
-// The values of the first of Ts that `value` holds, or of an array of.
+// The values of the first of Ts that `value` holds, or of an array of;
+// none when it holds none of them.
 template <typename... Ts>
 std::optional<Values> ValuesAsAny(const pxr::VtValue& value) {
   std::optional<Values> values;
@@ -148,7 +194,9 @@ std::optional<Values> ValuesAsAny(const pxr::VtValue& value) {
   return values;
 }
 
-// The values of a numeric primvar, or none for another type.
+// The values of a numeric primvar, or none for another type: the scalar,
+// vector and 4x4 matrix types of float, double, half and int that USD
+// primvars take. Strings, tokens, bools and asset paths are not numbers.
 std::optional<Values> NumericValues(const pxr::VtValue& value) {
   return ValuesAsAny<float, double, pxr::GfHalf, int, pxr::GfVec2f,
                      pxr::GfVec3f, pxr::GfVec4f, pxr::GfVec2d, pxr::GfVec3d,
@@ -158,7 +206,8 @@ std::optional<Values> NumericValues(const pxr::VtValue& value) {
 }
 
 // The numbers of the elements of `numbers`, `components` each, at
-// `indices`, in their order.
+// `indices`, in their order: an indexed primvar flattened. `indices` are
+// checked against the elements already.
 template <typename Number>
 HostBuffer<Number> GatherNumbers(std::span<const Number> numbers,
                                  std::size_t components,
@@ -173,7 +222,8 @@ HostBuffer<Number> GatherNumbers(std::span<const Number> numbers,
   return gathered;
 }
 
-// The numbers of the elements at `indices`, in their order.
+// The numbers of the elements at `indices`, in their order, whichever kind
+// of numbers `values` holds.
 Numbers Gather(const Values& values, std::span<const std::uint32_t> indices) {
   return std::visit(
       [&](const auto& numbers) -> Numbers {
@@ -182,7 +232,8 @@ Numbers Gather(const Values& values, std::span<const std::uint32_t> indices) {
       values.numbers);
 }
 
-// `indices` as unsigned, each checked below `count`.
+// `indices` as unsigned, each checked below `count`; fails naming `what`
+// and the first index out of range.
 std::expected<std::vector<std::uint32_t>, std::string> CheckedIndices(
     const pxr::VtIntArray& indices, std::size_t count, std::string_view what) {
   std::vector<std::uint32_t> checked;
@@ -199,17 +250,24 @@ std::expected<std::vector<std::uint32_t>, std::string> CheckedIndices(
 
 // A polygon mesh's topology, checked, and fanned into triangles.
 struct Triangulation {
+  // The vertices of each source face, holes included, each 3 or more.
   HostBuffer<std::uint32_t> face_vertex_counts;
+  // Point indices, counterclockwise from the front.
   HostBuffer<host::Triangle> triangles;
+  // The source face of each triangle.
   HostBuffer<std::uint32_t> source_faces;
   // The face-vertex of each triangle corner, three per triangle.
   std::vector<std::uint32_t> corners;
+  // The count of face-vertices: what a faceVarying primvar needs.
   std::size_t face_vertices = 0;
+  // The count of points: what a vertex or varying primvar needs.
   std::size_t points = 0;
 };
 
 // The face-vertex counts, checked: three or more each, adding up to
-// `index_count`.
+// `index_count`, the count of faceVertexIndices. A face of fewer than three
+// points has no area, and counts that do not add up leave faces without
+// their points.
 std::expected<HostBuffer<std::uint32_t>, std::string> CheckedCounts(
     const pxr::VtIntArray& counts, std::size_t index_count) {
   HostBuffer<std::uint32_t> checked;
@@ -232,7 +290,8 @@ std::expected<HostBuffer<std::uint32_t>, std::string> CheckedCounts(
 }
 
 // The faces of a mesh of `face_count` faces that are holes: those of
-// `holes` in range.
+// `holes` in range, in their order. Indices out of range are ignored
+// rather than failing the mesh.
 std::vector<std::uint32_t> HolesOf(const pxr::VtIntArray& holes,
                                    std::size_t face_count) {
   std::vector<std::uint32_t> faces;
@@ -265,7 +324,10 @@ void Fan(const pxr::HdMeshTopology& topology,
   std::uint32_t first = 0;
   for (std::uint32_t face = 0; face < out.face_vertex_counts.size(); ++face) {
     const std::uint32_t count = out.face_vertex_counts.at(face);
+    // The fan from the face's first face-vertex: n − 2 triangles, none for
+    // a hole.
     for (std::uint32_t i = 1; holes.at(face) == 0 && i + 1 < count; ++i) {
+      // Swapping the last two corners reverses a clockwise triangle.
       const std::uint32_t second = first + (flip ? i + 1 : i);
       const std::uint32_t third = first + (flip ? i : i + 1);
       out.corners.insert(out.corners.end(), {first, second, third});
@@ -279,12 +341,15 @@ void Fan(const pxr::HdMeshTopology& topology,
 
 // A polygon mesh's topology, checked.
 struct Polygons {
+  // The vertices of each face, 3 or more, adding up to `indices`.
   HostBuffer<std::uint32_t> face_vertex_counts;
   // The point of each face-vertex.
   std::vector<std::uint32_t> indices;
 };
 
-// Checks the topology of a mesh of `point_count` points.
+// Checks the topology of a mesh of `point_count` points: its counts, a
+// count of face-vertices that fits the uint32 indices devices take, and
+// every face-vertex index a point.
 std::expected<Polygons, std::string> CheckTopology(
     const pxr::HdMeshTopology& topology, std::size_t point_count) {
   const pxr::VtIntArray& face_vertex_indices = topology.GetFaceVertexIndices();
@@ -307,7 +372,8 @@ std::expected<Polygons, std::string> CheckTopology(
   };
 }
 
-// Checks the topology of a mesh of `point_count` points and fans it.
+// Checks the topology of a mesh of `point_count` points and fans it into
+// triangles.
 std::expected<Triangulation, std::string> Triangulate(
     const pxr::HdMeshTopology& topology, std::size_t point_count) {
   auto polygons = CheckTopology(topology, point_count);
@@ -322,7 +388,9 @@ std::expected<Triangulation, std::string> Triangulate(
   return triangulation;
 }
 
-// The rate of an interpolation, or none for one a mesh does not take.
+// The rate of an interpolation, or none for one a mesh does not take
+// (instance, which only an instancer has). Vertex and varying are the same
+// on triangles: both interpolate barycentrically from the points.
 std::optional<host::PrimvarRate> RateOf(pxr::HdInterpolation interpolation) {
   switch (interpolation) {
     case pxr::HdInterpolationConstant:
@@ -339,7 +407,8 @@ std::optional<host::PrimvarRate> RateOf(pxr::HdInterpolation interpolation) {
   }
 }
 
-// The elements a primvar at `rate` needs on a mesh.
+// The elements a primvar at `rate` needs on a mesh: 1, one per source face,
+// one per point, or one per face-vertex.
 std::size_t Needed(host::PrimvarRate rate, const Triangulation& shape) {
   switch (rate) {
     case host::PrimvarRate::kConstant:
@@ -354,7 +423,8 @@ std::size_t Needed(host::PrimvarRate rate, const Triangulation& shape) {
   return 0;
 }
 
-// "primvar st has 3 values, 8 needed".
+// The message for a primvar whose count does not match its rate: "primvar
+// st has 3 values, 8 needed".
 std::string WrongCount(const SourcePrimvar& source, std::size_t given,
                        std::size_t needed) {
   return std::format("primvar {} has {} values, {} needed",
@@ -387,7 +457,8 @@ std::expected<Values, std::string> Elements(Values values,
 }
 
 // The value of each face-vertex of a face-varying primvar of `values`:
-// its indices, checked, or each face-vertex its own.
+// its indices, checked, or each face-vertex its own when it is not
+// indexed. Fails unless there is one per face-vertex.
 std::expected<std::vector<std::uint32_t>, std::string> FaceVertexValues(
     const Values& values, const SourcePrimvar& source,
     std::size_t face_vertices) {
@@ -405,7 +476,9 @@ std::expected<std::vector<std::uint32_t>, std::string> FaceVertexValues(
   return indices;
 }
 
-// The index of the value of each triangle corner of a face-varying primvar.
+// The index of the value of each triangle corner of a face-varying primvar:
+// the value of the corner's face-vertex, three per triangle in the
+// triangle's order.
 std::expected<HostBuffer<std::uint32_t>, std::string> CornerIndices(
     const Values& values, const SourcePrimvar& source,
     const Triangulation& shape) {
@@ -442,7 +515,9 @@ std::optional<Values> NumericValuesOf(const SourcePrimvar& source,
 
 // A primvar of a mesh, classified: its rate and its values.
 struct Classified {
+  // From its interpolation.
   host::PrimvarRate rate = host::PrimvarRate::kConstant;
+  // Its numbers, indices not yet applied.
   Values values;
 };
 
@@ -471,7 +546,9 @@ std::optional<Classified> Classify(const SourcePrimvar& source,
   return Classified{.rate = *rate, .values = std::move(*values)};
 }
 
-// A primvar at the rates devices take; none for one it drops.
+// A primvar of a polygon mesh at the rates devices take; none for one it
+// drops. Fails when its count does not match its rate, or an index is out
+// of range.
 std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvar(
     const SourcePrimvar& source, const Triangulation& shape,
     std::string_view path) {
@@ -503,7 +580,8 @@ std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvar(
   return primvar;
 }
 
-// `source`, points in scene units, in meters.
+// `source`, points in the stage's units, in meters, at the stride devices
+// read.
 HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
                                   double meters_per_unit) {
   const auto scale = static_cast<float>(meters_per_unit);
@@ -518,7 +596,8 @@ HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
   return points;
 }
 
-// The points of a mesh at the frame, in meters.
+// The points of a mesh at the frame, in meters. Fails unless they are
+// point3f[], the type UsdGeomMesh gives them.
 std::expected<HostBuffer<host::Float3>, std::string> PointsInMeters(
     const pxr::VtValue& value, double meters_per_unit) {
   if (!value.IsHolding<pxr::VtVec3fArray>()) {
@@ -528,7 +607,7 @@ std::expected<HostBuffer<host::Float3>, std::string> PointsInMeters(
   return InMeters(value.UncheckedGet<pxr::VtVec3fArray>(), meters_per_unit);
 }
 
-// `source`, points in scene units, in meters.
+// `source`, points of a motion sample in the stage's units, in meters.
 HostBuffer<host::Float3> InMeters(std::span<const Imath::V3f> source,
                                   double meters_per_unit) {
   const auto scale = static_cast<float>(meters_per_unit);
@@ -552,12 +631,14 @@ std::vector<HostBuffer<host::Float3>> MotionInMeters(
 }
 
 // Smooth per-vertex normals: the unit sum of the area-weighted normals of
-// the triangles around each point; zero for a point on none.
+// the triangles around each point; zero for a point on none. Object space,
+// from `points` at one time.
 host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
                             const HostBuffer<host::Triangle>& triangles) {
   std::vector<Imath::V3f> sums(points.size(), Imath::V3f(0.0F));
   for (const auto& [first, second, third] : triangles) {
     const Imath::V3f& origin = points.at(first).value;
+    // Not normalized: its length, twice the triangle's area, is the weight.
     const Imath::V3f normal = (points.at(second).value - origin)
                                   .cross(points.at(third).value - origin);
     for (const std::uint32_t vertex : {first, second, third}) {
@@ -580,7 +661,8 @@ host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
 }
 
 // Whether `primvar` can be a mesh's normals: floats, three components, not
-// constant.
+// constant. A constant normal would shade a curved mesh flat in one
+// direction, so it is not taken.
 bool IsNormals(const host::Primvar& primvar) {
   return primvar.rate != host::PrimvarRate::kConstant &&
          primvar.components == 3 &&
@@ -588,7 +670,8 @@ bool IsNormals(const host::Primvar& primvar) {
 }
 
 // Takes the authored normals, unless they cannot be normals; computes
-// smooth ones from `points` otherwise, or when there are none.
+// smooth ones from `points` otherwise, or when there are none. Returns
+// which it did.
 NormalsSource SetNormals(std::optional<host::Primvar> authored,
                          const HostBuffer<host::Float3>& points,
                          host::Mesh& mesh) {
@@ -644,9 +727,13 @@ std::expected<std::optional<host::Primvar>, std::string> ConvertPrimvars(
 // per face-vertex.
 struct RefinedPrimvar {
   std::string name;
+  // kPerVertex for vertex and varying, kPerCorner for faceVarying.
   host::PrimvarRate rate = host::PrimvarRate::kPerVertex;
+  // kLinear for varying, kSmooth for vertex; unused per corner.
   subdivision::Smoothness smoothness = subdivision::Smoothness::kSmooth;
   std::uint32_t components = 1;
+  // One element per point, indices applied, or the distinct values of a
+  // faceVarying primvar.
   HostBuffer<float> numbers;
   // kPerCorner only: the value of each face-vertex.
   std::vector<std::uint32_t> indices;
@@ -655,12 +742,17 @@ struct RefinedPrimvar {
 // The primvars of a subdivided mesh: those kept as they are, constant and
 // uniform, and those refined.
 struct SubdividedPrimvars {
+  // Constant and uniform: they need no refining, since every triangle keeps
+  // its source face.
   std::vector<host::Primvar> kept;
+  // In their order; Refine returns their values in the same order.
   std::vector<RefinedPrimvar> refined;
 };
 
 // A primvar of a subdivided mesh that OpenSubdiv refines, from its values
-// at `rate`, kPerVertex or kPerCorner.
+// at `rate`, kPerVertex or kPerCorner, of floats. A faceVarying one keeps
+// its indices, which become its OpenSubdiv channel; a per-point one has
+// them applied. Fails when its count does not match.
 std::expected<RefinedPrimvar, std::string> Refined(Values values,
                                                    const SourcePrimvar& source,
                                                    host::PrimvarRate rate,
@@ -755,6 +847,8 @@ std::expected<SubdividedPrimvars, std::string> SortPrimvars(
   return sorted;
 }
 
+// The scheme of a subdivisionScheme token: Catmull-Clark for any token
+// other than loop and bilinear, as for USD's default.
 subdivision::Scheme SchemeOf(const pxr::TfToken& scheme) {
   if (scheme == pxr::PxOsdOpenSubdivTokens->loop) {
     return subdivision::Scheme::kLoop;
@@ -765,6 +859,8 @@ subdivision::Scheme SchemeOf(const pxr::TfToken& scheme) {
   return subdivision::Scheme::kCatmullClark;
 }
 
+// The boundary rule of an interpolateBoundary token: edgeAndCorner, USD's
+// default, for any token other than none and edgeOnly.
 subdivision::BoundaryInterpolation BoundaryOf(const pxr::TfToken& rule) {
   if (rule == pxr::PxOsdOpenSubdivTokens->none) {
     return subdivision::BoundaryInterpolation::kNone;
@@ -775,6 +871,8 @@ subdivision::BoundaryInterpolation BoundaryOf(const pxr::TfToken& rule) {
   return subdivision::BoundaryInterpolation::kEdgeAndCorner;
 }
 
+// The face-varying rule of a faceVaryingLinearInterpolation token:
+// cornersPlus1, USD's default, for any token not in the table.
 subdivision::FaceVaryingInterpolation FaceVaryingOf(const pxr::TfToken& rule) {
   using subdivision::FaceVaryingInterpolation;
   const auto& tokens = *pxr::PxOsdOpenSubdivTokens;
@@ -793,7 +891,8 @@ subdivision::FaceVaryingInterpolation FaceVaryingOf(const pxr::TfToken& rule) {
                               : FaceVaryingInterpolation::kCornersPlus1;
 }
 
-// The values of `array`, which may be indexed with bounds checks.
+// The values of `array`, copied into a vector, which may be indexed with
+// bounds checks.
 template <typename T>
 std::vector<T> CopyOf(const pxr::VtArray<T>& array) {
   return {array.begin(), array.end()};
@@ -804,10 +903,14 @@ bool IsPoint(int point, std::size_t points) {
   return std::cmp_greater_equal(point, 0) && std::cmp_less(point, points);
 }
 
-// The creases of `tags`, as the scene delegate gives them.
+// The creases of `tags`, as the scene delegate gives them: each crease a
+// chain of points, `lengths` of them, laid end to end in `indices`.
 struct CreaseTags {
+  // The points of every crease, crease after crease.
   std::vector<int> indices;
+  // The points of each crease: a crease of n points has n − 1 edges.
   std::vector<int> lengths;
+  // One sharpness per crease, or one per edge of every crease in order.
   std::vector<float> weights;
 };
 
@@ -819,12 +922,14 @@ std::vector<subdivision::Crease> CreaseEdges(const CreaseTags& tags,
                                              std::size_t first,
                                              std::size_t made,
                                              std::size_t points) {
+  // USD allows a sharpness per crease or per edge; the count tells which.
   const bool per_crease = tags.weights.size() == tags.lengths.size();
   const auto length =
       static_cast<std::size_t>(std::max(tags.lengths.at(crease), 0));
   std::vector<subdivision::Crease> edges;
   for (std::size_t edge = first + 1; edge < first + length; ++edge) {
     const std::size_t weight = per_crease ? crease : made + edges.size();
+    // Malformed tags lose the edge, not the mesh.
     if (edge >= tags.indices.size() || weight >= tags.weights.size() ||
         !IsPoint(tags.indices.at(edge - 1), points) ||
         !IsPoint(tags.indices.at(edge), points)) {
@@ -860,7 +965,8 @@ std::vector<subdivision::Crease> CreasesOf(const pxr::PxOsdSubdivTags& tags,
   return creases;
 }
 
-// The sharp corners of `tags`, at points below `points`.
+// The sharp corners of `tags`, at points below `points`, each with its
+// sharpness; corners with no weight, or out of range, are ignored.
 std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
                                            std::size_t points) {
   const std::vector<int> indices = CopyOf(tags.GetCornerIndices());
@@ -879,18 +985,25 @@ std::vector<subdivision::Corner> CornersOf(const pxr::PxOsdSubdivTags& tags,
   return corners;
 }
 
-// What a cage points into, besides the source mesh.
+// What a cage points into, besides the source mesh: it must outlive the
+// Cage and the refinement.
 struct CageArrays {
+  // Its faces, checked.
   Polygons shape;
+  // Its holes, in range.
   std::vector<std::uint32_t> holes;
   std::vector<subdivision::Crease> creases;
   std::vector<subdivision::Corner> corners;
+  // Its points at the frame, in meters.
   HostBuffer<host::Float3> frame;
+  // Its points at each motion sample, in meters; empty when still.
   std::vector<HostBuffer<host::Float3>> motion;
+  // A view of each of `motion`, as the Cage takes them.
   std::vector<std::span<const host::Float3>> motion_spans;
 };
 
-// The control cage of `source`, from `arrays`.
+// The control cage of `source`, from `arrays`, with its rules read from its
+// topology and subdivision tags.
 subdivision::Cage CageOf(const SourceMesh& source, const CageArrays& arrays) {
   const pxr::PxOsdSubdivTags& tags = source.subdiv_tags;
   return {
@@ -919,7 +1032,7 @@ subdivision::Cage CageOf(const SourceMesh& source, const CageArrays& arrays) {
 }
 
 // Reads the cage of `source` into `arrays`, with its lengths scaled by
-// `meters_per_unit`.
+// `meters_per_unit`. Fails as a polygon mesh's topology does.
 std::expected<void, std::string> ReadCage(const SourceMesh& source,
                                           double meters_per_unit,
                                           CageArrays& arrays) {
@@ -945,7 +1058,8 @@ std::expected<void, std::string> ReadCage(const SourceMesh& source,
 }
 
 // What `view` dices a surface whose points at the frame are `frame` for:
-// its closest instance of `instances`.
+// its closest instance of `instances`, over every motion sample of each
+// instance and of the camera. See src/delegate/dicing.h.
 subdivision::Dicing DicingOf(const DicingView& view,
                              std::span<const host::Float3> frame,
                              std::span<const host::Instance> instances) {
@@ -962,7 +1076,9 @@ subdivision::Dicing DicingOf(const DicingView& view,
 }
 
 // The primvars of a refined mesh: `sorted`, those refined at the rates
-// `refinement` gives them.
+// `refinement` gives them. Refine returns point values and face-varying
+// values each in the order they were given, so two counters walk them.
+// Every faceVarying primvar shares the refinement's corner indices.
 std::vector<host::Primvar> RefinedPrimvars(
     SubdividedPrimvars sorted, subdivision::Refinement& refinement) {
   std::vector<host::Primvar> primvars = std::move(sorted.kept);
@@ -986,7 +1102,9 @@ std::vector<host::Primvar> RefinedPrimvars(
 }
 
 // The host copy of `source`, refined into `refinement` from its cage
-// `shape`, its primvars `sorted`.
+// `shape`, its primvars `sorted`. Its normals are the limit surface's, per
+// corner, and always computed: they follow the points. Its
+// face_vertex_counts stay the cage's, which source faces index.
 ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
                        SubdividedPrimvars sorted,
                        subdivision::Refinement refinement) {
@@ -1041,6 +1159,7 @@ std::expected<ConvertedMesh, std::string> ConvertMesh(const SourceMesh& source,
   mesh.triangles = std::move(triangulation->triangles);
   mesh.source_faces = std::move(triangulation->source_faces);
   mesh.face_vertex_counts = std::move(triangulation->face_vertex_counts);
+  // Computed normals come from the frame's points, whatever the motion.
   converted.normals = SetNormals(std::move(*normals), *points, mesh);
   if (source.point_motion.empty()) {
     mesh.points.push_back(std::move(*points));
@@ -1062,6 +1181,7 @@ std::expected<ConvertedMesh, std::string> RefineMesh(
   if (!sorted.has_value()) {
     return std::unexpected(sorted.error());
   }
+  // Each set keeps the order of `sorted->refined`, as RefinedPrimvars needs.
   std::vector<subdivision::PointValues> point_values;
   std::vector<subdivision::FaceVaryingValues> face_varying;
   for (const RefinedPrimvar& refined : sorted->refined) {
@@ -1122,6 +1242,8 @@ std::vector<SourcePrimvar> ReadPrimvars(
           .indices = {},
           .element_size = descriptor.elementSize,
       };
+      // Get flattens an indexed primvar; GetIndexedPrimvar keeps its
+      // indices apart.
       primvar.value = descriptor.indexed && indices == PrimvarIndices::kKept
                           ? delegate.GetIndexedPrimvar(prim_id, descriptor.name,
                                                        &primvar.indices)

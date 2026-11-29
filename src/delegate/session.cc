@@ -1,5 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a session opens a stage and renders its frames through Hydra. The
+// sync-then-commit model each frame follows is in src/delegate/hydra.h.
+//
+// 1. OpenSession opens the stage through the OpenUSD bridge, as the phase
+//    "Loading stage", finds the RenderSettings prim, and chooses the
+//    denoise device; Hydra is not built yet.
+// 2. The first RenderFrame builds the chain of scene indices from the
+//    stage to the render index: usdImaging's at the frame's time, the
+//    scene globals naming the settings and the frame, hdsi's render
+//    settings and light linking filters, and implicit surfaces turned into
+//    meshes. It creates the render delegate, whose committer commits
+//    against the session's ledger, the render index on it, fed by the
+//    chain, and the render task. Every later frame only moves the chain
+//    to its time, which dirties what varies over time.
+// 3. Each frame queues one collection of every rprim and runs
+//    HdEngine::Execute once: the prims sync, the delegate commits, and the
+//    task renders the products. The sync's progress phase counts the
+//    prims' syncs and ends when the commit is done, before the products
+//    render.
+// 4. The commit's result, then the task's, decide the frame: either
+//    failing fails it; otherwise the session keeps the settings and frame
+//    parameters committed. Every exception from OpenUSD is caught here and
+//    becomes an error, as no exception leaves the render delegate.
 
 #include "umbra/delegate/session.h"
 
@@ -67,29 +91,40 @@ namespace umbra::delegate {
 namespace pxr = PXR_NS;
 
 struct Session::State {
+  // The stage, open for the whole session.
   pxr::UsdStageRefPtr stage;
   // The scene indices from the stage to the render index, and those of
   // them that take the time and the frame.
   pxr::HdSceneIndexBaseRefPtr chain;
   pxr::UsdImagingStageSceneIndexRefPtr stage_index;
   pxr::HdsiSceneGlobalsSceneIndexRefPtr globals;
+  // What every commit reads besides the prims: the settings' path, the
+  // scene file and the frame.
   internal::CommitInputs inputs;
+  // The devices every frame commits to and renders on; they outlive it.
   std::span<device::Device* const> devices;
+  // Where the products' color is denoised.
   internal::DenoiseDevice denoise_device;
   // What shows the products while they render, if anything.
   Display* UMBRA_NULLABLE display = nullptr;
   // What the prims count their syncs into: the phase of the frame syncing.
   internal::SyncCounter counter;
+  // What the devices hold after the last commit, which the next commit's
+  // change set is built against.
   internal::Ledger ledger;
   // The frames synced.
   std::size_t frames = 0;
+  // umbra's render delegate; null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
   std::unique_ptr<pxr::HdRenderIndex> index;
+  // What runs a frame's sync, commit and tasks.
   pxr::HdEngine engine;
   // The task, the only one Execute runs.
   std::shared_ptr<internal::RenderTask> task;
+  // The task, as the list HdEngine::Execute takes.
   pxr::HdTaskSharedPtrVector tasks;
+  // See Session::settings and Session::frame.
   RenderSettings settings;
   device::FrameParameters frame;
 };
@@ -115,7 +150,8 @@ pxr::UsdTimeCode TimeOf(std::optional<double> frame) {
                            : pxr::UsdTimeCode::Default();
 }
 
-// "frame 12", "frame 12.5" or "default time".
+// The name of `time` in the log and the phases: "frame 12", "frame 12.5"
+// or "default time".
 std::string TimeName(pxr::UsdTimeCode time) {
   if (time.IsDefault()) {
     return "default time";
@@ -330,6 +366,7 @@ std::string PhaseName(std::size_t synced, pxr::UsdTimeCode time) {
 // Ends the counting of syncs into a phase when it goes out of scope.
 class CountingInto {
  public:
+  // Starts counting `counter`'s syncs into `phase`.
   CountingInto(internal::SyncCounter& counter UMBRA_LIFETIMEBOUND,
                core::ProgressPhase& phase)
       : counter_(&counter) {
@@ -342,6 +379,7 @@ class CountingInto {
   ~CountingInto() { counter_->End(); }
 
  private:
+  // The counter it ends; outlives it.
   internal::SyncCounter* counter_;
 };
 

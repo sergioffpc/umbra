@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app formats its devices as text.
+//
+// 1. Each CPU node gets a name line ("cpu0  <model>"), a line with its
+//    cores, threads and memory, its cache lines, and a line with the CPU's
+//    vector ISA, Embree's ISA and OSL's batch width. Caches print per core
+//    and shared when every core of the node is alike, and per group of
+//    cores when the node mixes kinds of cores.
+// 2. Each GPU gets a name line with its compute capability (sm_XY), then
+//    its memory and NUMA node, then the driver, CUDA and OptiX versions; an
+//    unusable GPU gets one line, named "-", with the reason.
+// 3. The render start block gets one line per chosen device, its model and
+//    threads or its name and memory.
+// Every detail line is indented to the width of the name column.
 
 #include "device_listing.h"
 
@@ -32,7 +46,8 @@ using ::umbra::device::gpu::GpuUsability;
 // The indent of a device's detail lines, the width of its name column.
 constexpr std::string_view kIndent = "      ";
 
-// "L1d", "L1i", "L2".
+// The usual name of a cache: its level, then d or i for a data or an
+// instruction cache, nothing for a unified one ("L1d", "L1i", "L2").
 std::string CacheName(const CacheLevel& cache) {
   switch (cache.type) {
     case CacheType::kData:
@@ -75,6 +90,8 @@ std::string SharedCache(const CacheLevel& cache) {
       cache.instances);
 }
 
+// The caches of `group` shared by more than one core, one SharedCache line
+// each, in the order the topology lists them.
 std::vector<std::string> SharedCaches(const CoreGroup& group) {
   std::vector<std::string> lines;
   for (const CacheLevel& cache : group.caches) {
@@ -115,11 +132,15 @@ void AppendGroupedCaches(const CpuNode& node, std::string& text) {
   }
 }
 
-// The name column: the name and the spaces up to the detail indent.
+// The name column: the name and the spaces up to the detail indent, or the
+// name and one space when it is wider than the indent.
 std::string NameColumn(std::string_view name) {
   return std::format("{:<{}}", name, std::max(kIndent.size(), name.size() + 1));
 }
 
+// Appends the lines of CPU node `node`: name and model, NUMA node with its
+// cores, threads and memory, caches, and the ISAs that `hardware` gives for
+// every node alike.
 void AppendCpu(const CpuNode& node, const Hardware& hardware,
                std::string& text) {
   std::format_to(std::back_inserter(text), "{}{}\n",
@@ -142,7 +163,10 @@ void AppendCpu(const CpuNode& node, const Hardware& hardware,
                  hardware.cpu_isa, hardware.embree_isa, osl);
 }
 
-// Why umbra cannot render on a GPU.
+// Why umbra cannot render on a GPU: its compute capability is below
+// sm_120, the CUDA runtime cannot read it, or OptiX cannot be
+// used on it, in which case the reason is the module's OptiX error, the same
+// for every GPU.
 std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
   switch (gpu.usability) {
     case GpuUsability::kTooOld:
@@ -156,14 +180,16 @@ std::string UnusableReason(const GpuDevice& gpu, const GpuDevices& gpus) {
   return gpus.optix_error;
 }
 
-// "13.4" for 13040.
+// A CUDA version as CUDA encodes it, 1000 × major + 10 × minor, written
+// major.minor: "13.4" for 13040.
 std::string CudaVersion(int version) {
   constexpr int kMajor = 1000;
   constexpr int kMinor = 10;
   return std::format("{}.{}", version / kMajor, version % kMajor / kMinor);
 }
 
-// "9.1.0" for 90100.
+// An OptiX version as OptiX encodes it, 10000 × major + 100 × minor +
+// micro, written major.minor.micro: "9.1.0" for 90100.
 std::string OptixVersion(int version) {
   constexpr int kMajor = 10000;
   constexpr int kMinor = 100;
@@ -171,8 +197,11 @@ std::string OptixVersion(int version) {
                      version % kMinor);
 }
 
+// Appends the lines of `gpu`, one of `gpus`, whose driver, CUDA and OptiX
+// versions it shows: one line when it is unusable, three when it is.
 void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                std::string& text) {
+  // A GPU the runtime cannot read has no name or compute capability to show.
   if (gpu.usability == GpuUsability::kUnreadable) {
     std::format_to(std::back_inserter(text), "{}device {}: not usable, {}\n",
                    NameColumn("-"), gpu.ordinal, UnusableReason(gpu, gpus));
@@ -201,6 +230,8 @@ void AppendGpu(const GpuDevice& gpu, const GpuDevices& gpus,
                  OptixVersion(gpus.optix_version));
 }
 
+// Appends the lines of every GPU, or one "gpu  none" line, with the reason
+// when the module or the driver is missing.
 void AppendGpus(const Hardware& hardware, std::string& text) {
   if (!hardware.gpus.has_value()) {
     std::format_to(std::back_inserter(text), "{}none: {}\n", NameColumn("gpu"),
@@ -217,7 +248,8 @@ void AppendGpus(const Hardware& hardware, std::string& text) {
 }
 
 // What a render start block says of a device: the model and threads of a
-// CPU node, the name and memory of a GPU.
+// CPU node, the name and memory of a GPU; empty when `hardware` does not
+// hold it.
 std::string DeviceSummary(const Hardware& hardware,
                           const RenderDevice& device) {
   if (device.kind == DeviceKind::kCpu) {

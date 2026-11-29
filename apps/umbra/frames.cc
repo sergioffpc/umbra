@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app works out the frames of a render.
+//
+// 1. Parse each time code of --frames and --step as a fixed-point decimal,
+//    rejecting a leading dot, an exponent, trailing text and infinities.
+// 2. Count the frames of a range, n = ⌊(end − start) / step + 10⁻⁹⌋ + 1,
+//    where the 10⁻⁹ lets a step that misses the end only by rounding still
+//    reach it; refuse n above 2⁵³, past which a double no longer holds
+//    every frame index exactly.
+// 3. Give frame i as start + i × step, rounded to the nearest 10⁻⁹.
 
 #include "frames.h"
 
@@ -109,6 +119,7 @@ std::optional<double> Frames::At(std::uint64_t index) const {
   if (!range_.has_value()) {
     return std::nullopt;
   }
+  // Nanoframes per time code: the precision a frame is rounded to.
   constexpr double kNanoframes = 1e9;
   const double frame = range_->start + (static_cast<double>(index) * step_);
   return std::round(frame * kNanoframes) / kNanoframes;
@@ -117,6 +128,8 @@ std::optional<double> Frames::At(std::uint64_t index) const {
 std::expected<Frames, Error> FramesOf(
     const std::optional<FrameRange>& requested,
     const std::optional<FrameRange>& stage, double step) {
+  // ParseFrames has already ordered a requested range; the stage's is
+  // checked here.
   if (requested.has_value()) {
     return Frames::Of(*requested, step);
   }

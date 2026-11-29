@@ -3,6 +3,16 @@
 //
 // One host thread per device: how the delegate has every device commit
 // and render at the same time.
+//
+// Each device works from its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md) and parallelizes
+// inside itself, a CPU device
+// over its NUMA node's cores and a GPU over its own; what the host adds is
+// one thread per device that drives it, so that all devices commit, or
+// render a product's tiles, at once, and the call returns when the slowest
+// is done (see include/umbra/device/device.h). Each thread first sets the
+// floating point modes every thread of the render shares, denormals
+// flushed to zero (see include/umbra/core/floating_point.h).
 
 #ifndef UMBRA_DELEGATE_DEVICE_THREADS_H_
 #define UMBRA_DELEGATE_DEVICE_THREADS_H_
@@ -19,7 +29,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// What a device does on its thread.
+// What a device does on its thread: commit a change set, or render a
+// product. It must be safe to call on several devices at once, each from
+// its own thread.
 using DeviceWork =
     std::function<std::expected<void, core::Error>(device::Device&)>;
 

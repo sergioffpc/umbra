@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the warnings of the commits are worded and logged once. Why they are
+// tallied rather than logged per prim is in src/delegate/commit_warnings.h.
+//
+// 1. A tally counts the prims at fault and keeps the first, with its
+//    detail.
+// 2. Each warning is a sentence with the count, its noun and verb in the
+//    singular or the plural, and the first prim: "first /a" when there are
+//    more.
+// 3. The ledger's set of warnings logged makes logging idempotent: a
+//    warning already in it is not logged again.
 
 #include "commit_warnings.h"
 
@@ -25,10 +36,14 @@ namespace {
 // {predicate} ({first}{: detail})", each for one light and for more.
 struct IssueWords {
   LightIssue issue;
+  // For one light, then for more.
   std::array<std::string_view, 2> subject;
+  // For one light, then for more.
   std::array<std::string_view, 2> predicate;
 };
 
+// The words of every LightIssue a warning reports; ReportLightIssue logs
+// nothing for one missing here.
 constexpr std::array<IssueWords, 11> kIssueWords = {
     IssueWords{
         .issue = LightIssue::kFilters,
@@ -148,6 +163,7 @@ constexpr std::array<IssueWords, 11> kIssueWords = {
 }  // namespace
 
 void Warnings::Warn(std::string message) {
+  // insert reports whether the message is new to this render.
   if (logged_->insert(message).second) {
     UMBRA_LOG_WARNING(kUsd, "{}", message);
   }

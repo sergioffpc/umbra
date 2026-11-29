@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app shows render products in tev.
+//
+// 1. At the first Begin, resolve tev's host and try each of its addresses
+//    with a nonblocking connect, waiting at most kTevTimeoutMs for each.
+// 2. At each Begin, name the product's channels "<var>.<channel>" and send
+//    a create-image packet sized to its data window.
+// 3. At each Update, send an update-image packet for the region: the
+//    region's offset in the data window and its size, then for every shown
+//    channel the offset of its first value and its stride, then each var's
+//    values row by row, all channels of a pixel together, as its render
+//    buffer holds them. Half vars are rounded to half first.
+// 4. Every send waits at most kTevTimeoutMs for room; a timeout or an error
+//    warns once and closes the connection for the rest of the render, so a
+//    slow or closed tev never holds the render back.
 
 #include "tev.h"
 
@@ -68,7 +83,9 @@ int AwaitWritable(int descriptor) {
 }
 
 // Sends what `descriptor` takes of `bytes` once it has room, within
-// kTevTimeoutMs: how many bytes it took, or the errno of why it cannot.
+// kTevTimeoutMs: how many bytes it took, possibly 0 when interrupted, or
+// the errno of why it cannot. MSG_NOSIGNAL keeps a closed tev from raising
+// SIGPIPE, which would kill umbra.
 std::expected<std::size_t, int> SendSome(int descriptor,
                                          std::span<const std::byte> bytes) {
   if (const int waited = AwaitWritable(descriptor); waited != 0) {
@@ -125,7 +142,9 @@ std::expected<int, int> ConnectTo(const addrinfo& info) {
   return descriptor;
 }
 
-// A nonblocking socket connected to `address`, or why there is none.
+// A nonblocking socket connected to `address`, trying each of its
+// resolved addresses in turn, or why there is none: the error of the last
+// one tried.
 std::expected<int, Error> Connect(const TevAddress& address) {
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
@@ -154,7 +173,7 @@ std::expected<int, Error> Connect(const TevAddress& address) {
   return connected;
 }
 
-// The channels of `var` that have a name, and are shown: its first ones.
+// How many channels of `var` have a name and are shown: its first ones.
 std::size_t ShownChannels(const delegate::RenderedVar& var) {
   return ChannelNames(var.var->source, var.var->channels).size();
 }
@@ -176,6 +195,8 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
     return address;
   }
   const std::string_view rest = text.substr(kTev.size() + 1);
+  // The last colon splits the host from the port: "tev:host" has no port,
+  // and "tev::9000" keeps the default host.
   const std::size_t colon = rest.rfind(':');
   const std::string_view host = rest.substr(0, colon);
   if (!host.empty()) {
@@ -193,6 +214,7 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
 
 void Packet::Start(PacketType type) {
   bytes_.clear();
+  // The size, filled in by Seal once the packet is complete.
   Put(std::uint32_t{0});
   Put(type);
 }
@@ -303,6 +325,8 @@ void TevDisplay::Update(const device::PixelWindow& region) {
   for (const std::string& channel : channels_) {
     packet_.PutString(channel);
   }
+  // tev's image is the data window, so the region goes relative to its top
+  // left pixel.
   const device::PixelWindow& window = product_->window;
   packet_.Put(static_cast<std::int32_t>(region.x_min - window.x_min));
   packet_.Put(static_cast<std::int32_t>(region.y_min - window.y_min));
@@ -317,7 +341,10 @@ void TevDisplay::Update(const device::PixelWindow& region) {
 
 void TevDisplay::PutLayout(const device::PixelWindow& region) {
   // Each var's pixels as its render buffer holds them, its channels
-  // interleaved, row by row, after the last var's.
+  // interleaved, row by row, after the last var's. So channel c of a var
+  // whose values start at value o has its first value at o + c and the next
+  // pixel's `channels` values later. Every channel of a var is sent, named
+  // or not, so the offsets count them all.
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t first_value = 0;
@@ -342,6 +369,9 @@ void TevDisplay::PutPixels(const delegate::RenderedVar& var,
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
   const bool is_half = var.var->type == delegate::ChannelType::kHalf;
+  // The render buffer covers the whole data window, so each row of the
+  // region is a contiguous run of `values` floats, found from the row's
+  // and the region's offsets in the window.
   for (std::int32_t row = region.y_min; row < region.y_end; ++row) {
     const std::size_t first =
         (static_cast<std::size_t>(row - window.y_min) * window_width) +

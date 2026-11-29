@@ -5,6 +5,13 @@
 // gives OpenUSD's own handle to the render delegate, the module that reads
 // the scene through OpenUSD's types
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+//
+// A stage is OpenUSD's composed scene: a root layer, the file, and every
+// layer it brings in through sublayers, references and payloads, combined
+// by USD's composition rules into one tree of prims. Payloads are the
+// references a stage may leave unloaded to open quickly; a render needs
+// all of them. A session layer is an empty, in-memory layer over the root
+// for edits an application does not save; a render makes none.
 
 #ifndef UMBRA_EXT_USD_STAGE_H_
 #define UMBRA_EXT_USD_STAGE_H_

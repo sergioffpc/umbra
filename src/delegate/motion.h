@@ -6,6 +6,68 @@
 // shutter and those that bracket it, resampled to equally spaced times over
 // the shutter, as the host copies hold them. Transforms are converted to
 // Imath's as Hydra gives them (docs/adr/0019-imath-is-the-math-framework.md).
+//
+// Motion blur. A real camera's sensor gathers light for as long as its
+// shutter is open, so an object that moves meanwhile smears across the
+// image. A pixel's value is then the time average of the radiance
+// (the flux a ray carries per unit projected area and solid angle, in
+// W/(m²·sr); see src/delegate/light.h) reaching it, I = (1 / (t₁ − t₀)) ∫ L(t)
+// dt over [t₀, t₁], the shutter (see include/umbra/device/device.h), with t in
+// frames relative to the frame and L the radiance the pixel would see were the
+// stage frozen at t. A renderer estimates the integral by Monte Carlo (see
+// include/umbra/device/sampler.h): each camera ray carries a time drawn
+// within the shutter, and traces the render data as it stands at that
+// time (see include/umbra/device/camera_rays.h). The render data must
+// then hold every time within the shutter, not only the frame.
+//
+// Motion samples. USD authors values at time samples of its own choosing;
+// Hydra gives those within the shutter and those just outside that bracket
+// it. umbra turns them into motion samples: values at n equally spaced times
+// tᵢ = t₀ + i (t₁ − t₀) / (n − 1), i = 0 … n − 1, which Embree and OptiX
+// take as they are, and between which a device interpolates at a ray's time.
+// How n is chosen and how a value is read at tᵢ: see
+// src/delegate/motion_samples.h.
+//
+// Interpolating transforms. Points move along straight lines between
+// samples, so they blend linearly. A transform does not: blending two
+// rotation matrices element by element gives a matrix that is no longer a
+// rotation, and a spinning object shrinks halfway through its turn (the
+// average of the rotations by 0 and by π about z is diag(0, 0, 1), which
+// flattens the object onto the axis). umbra therefore
+// splits each affine transform M (for row vectors, see
+// include/umbra/device/transforms.h) into its parts,
+//
+//   M = [ S R  0 ]
+//       [  t   1 ],
+//
+// with S a symmetric 3×3 stretch (scale and shear, unitless), R a rotation
+// and t the translation, a length (see src/delegate/meters.h):
+// a point p maps to p S R + t, stretched, then rotated, then moved. The
+// factoring M₃ = S R of the 3×3 linear part is its polar decomposition,
+// which picks the orthogonal matrix closest to M₃: a rotation when
+// det M₃ > 0, but a reflection (determinant −1) when det M₃ < 0, a
+// transform that mirrors. umbra then negates that matrix, which makes it a
+// rotation, and S = M₃ Rᵀ takes the −1: the mirror is blended as part of
+// the stretch. Between two transforms, at a
+// weight w ∈ [0, 1] from the first, umbra blends S and t linearly and R by
+// spherical linear interpolation (slerp) of its unit quaternion q:
+//
+//   slerp(q₀, q₁; w) = (sin((1 − w) Ω) q₀ + sin(w Ω) q₁) / sin Ω,
+//   cos Ω = q₀ · q₁,
+//
+// which turns at a constant angular rate along the great arc between them.
+// q and −q are the same rotation, so q₁ is negated first when q₀ · q₁ < 0,
+// for the shorter of the two arcs. A transform whose linear part is
+// singular (determinant near 0, a scale of zero along some axis) has no
+// polar decomposition; it blends element by element.
+//
+// Sources:
+// - Ken Shoemake, "Animating Rotation with Quaternion Curves", Computer
+//   Graphics 19(3) (Proceedings of SIGGRAPH 85), 1985,
+//   doi:10.1145/325165.325242; slerp.
+// - Ken Shoemake and Tom Duff, "Matrix Animation and Polar Decomposition",
+//   Graphics Interface, 1992; interpolating the polar decomposition's
+//   stretch and rotation apart.
 
 #ifndef UMBRA_DELEGATE_MOTION_H_
 #define UMBRA_DELEGATE_MOTION_H_
@@ -32,35 +94,47 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// The transform `weight` of the way from `start` to `end`, interpolated as
-// scale (with shear), rotation and translation: the scale and translation
-// linearly and the rotation along the shortest arc. Linear per element for a
-// singular transform.
+// The transform `weight` of the way from `start` to `end`, weight from 0 (at
+// `start`) to 1 (at `end`), interpolated as stretch (scale with shear),
+// rotation and translation: the stretch and translation linearly and the
+// rotation by slerp along the shortest arc, as the description above says.
+// Linear per element when either is singular. Equal transforms return
+// `start` exactly, so a still transform stays bit for bit what Hydra gave.
 [[nodiscard]] Imath::M44d BlendTransforms(const Imath::M44d& start,
                                           const Imath::M44d& end,
                                           double weight);
 
-// Each transform of `start` blended with that of `end`.
+// Each transform of `start` blended with that of `end` by BlendTransforms:
+// an instancer's per-instance parts (transforms, scales, rotations or
+// translations, each as a matrix) between two of Hydra's samples. Only the
+// first min(start.size(), end.size()) are blended: arrays whose sizes
+// differ have a changing count of instances, which the caller reports.
 [[nodiscard]] std::vector<Imath::M44d> BlendTransformArrays(
     const std::vector<Imath::M44d>& start, const std::vector<Imath::M44d>& end,
     double weight);
 
-// The points `weight` of the way from `start` to `end`, linearly, in float;
-// `start` and `end` are as long as each other.
+// The points `weight` of the way from `start` to `end`, linearly, in float:
+// each point moves along a straight line. `start` and `end` are as long as
+// each other; were they not, the result is as long as the shorter.
 [[nodiscard]] std::vector<Imath::V3f> BlendPoints(
     const std::vector<Imath::V3f>& start, const std::vector<Imath::V3f>& end,
     double weight);
 
-// A transform's motion samples, equally spaced over the shutter: one when
-// it does not move.
+// A transform's motion samples, equally spaced over the shutter, the first
+// at its open and the last at its close: one, at the frame, when it does not
+// move or there is no motion blur. Never empty once sampled.
 using TransformMotion = std::vector<Imath::M44d>;
 
-// `inner` placed by `outer`, sample by sample, the one with fewer samples
-// resampled to the count of the other.
+// `inner` placed by `outer`, sample by sample: inner × outer, since row
+// vectors apply the inner transform first. Both span the same shutter; the
+// one with fewer samples is first resampled to the count of the other by
+// BlendTransforms, so that sample i of each is at the same time. A nested
+// instancer composes its instances' motion with its parent's this way.
 [[nodiscard]] TransformMotion ComposeMotion(const TransformMotion& inner,
                                             const TransformMotion& outer);
 
-// The samples of a Hydra time sample array.
+// The samples of a Hydra time sample array: its first `count` times and
+// values, copied out of its fixed-capacity storage.
 template <typename T>
 TimedSamples<T> FromArray(
     const pxr::HdTimeSampleArray<T, kMaxMotionSamples>& sampled) {
@@ -77,42 +151,50 @@ TimedSamples<T> FromArray(
 }
 
 // The samples Hydra gives of the transform of the prim at `prim_id` over
-// `shutter`: `frame`, its transform at the frame, alone at time 0 when the
+// `shutter`: those within it and those that bracket it, in the stage's
+// units. `frame`, its transform at the frame, alone at time 0 when the
 // shutter spans no interval or Hydra gives none.
 [[nodiscard]] TimedSamples<Imath::M44d> SampleTransform(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const Imath::M44d& frame, const host::Shutter& shutter);
 
 // The samples Hydra gives of the primvar `name` of the prim at `prim_id` over
-// `shutter`, which spans an interval; none when it has no such primvar.
+// `shutter`, which spans an interval: those within it and those that
+// bracket it, as untyped values; none when it has no such primvar.
 [[nodiscard]] TimedSamples<pxr::VtValue> SamplePrimvar(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const pxr::TfToken& name, const host::Shutter& shutter);
 
 // A transform's motion samples, and what sampling did.
 struct SampledTransform {
+  // Never empty: the transform at the frame alone when it does not move.
   TransformMotion motion;
+  // Whether the samples had to be resampled down; reported as a warning.
   MotionOutcome outcome = MotionOutcome::kSampled;
 };
 
-// The motion samples of a transform sampled at `samples` over `shutter`:
-// `frame`, its value at the frame, alone when there is no motion blur or it
-// does not move.
+// The motion samples of a transform sampled at `samples` over `shutter`, as
+// many as CountMotionSamples gives and read between `samples` by
+// BlendTransforms: `frame`, its value at the frame, alone when there is no
+// motion blur or it does not move.
 [[nodiscard]] SampledTransform ResampleTransform(
     const TimedSamples<Imath::M44d>& samples, const Imath::M44d& frame,
     const host::Shutter& shutter);
 
 // The motion samples of the transform of the prim at `prim_id` over
-// `shutter`: its transform at the frame alone when there is no motion blur or
-// it does not move.
+// `shutter`, in the stage's units: SampleTransform, then ResampleTransform.
+// Its transform at the frame alone when there is no motion blur or it does
+// not move.
 [[nodiscard]] SampledTransform SampleTransformMotion(
     pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
     const host::Shutter& shutter);
 
 // The transform whose motion samples, equally spaced over `shutter`, are
-// `motion`, at the frame: blended between the samples that bracket it, the
-// one at the end of the shutter nearest to the frame when the shutter does
-// not span it; the identity when there is none.
+// `motion`, at the frame (time 0): blended by BlendTransforms between the
+// samples that bracket it, the one at the end of the shutter nearest to the
+// frame when the shutter does not span it; the identity when there is none.
+// What needs one transform rather than its motion uses it, such as a
+// light's inclination for its tilt factor.
 [[nodiscard]] Imath::M44d TransformAtFrame(const TransformMotion& motion,
                                            const host::Shutter& shutter);
 

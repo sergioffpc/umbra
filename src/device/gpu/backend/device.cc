@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a device on a GPU commits a change set and renders. See device.h for
+// what it holds, and pipeline.h for the traversable graph its IAS roots.
+//
+// 1. Create: load OptiX, check the GPU is sm_120 or newer, make it current,
+//    and make the device's stream and OptiX context.
+// 2. Commit: apply the prototypes (removals, updates that refit or rebuild
+//    their GAS, additions that build it), then the lights and cameras,
+//    each uploaded whole; rebuild the IAS from every instance record;
+//    upload the lights' shapes by id; wait for the stream.
+// 3. PrepareRender: make the product's camera model from the held camera,
+//    and have the renderer lay out the film and write the launch's
+//    parameters.
+// 4. RenderTiles: launch the batch, then copy each tile into the render
+//    buffers.
+//
+// The IAS is rebuilt, never refitted, at each commit: instances come and
+// go, and a refit cannot change the number of records it was built over.
 
 #include "device.h"
 
@@ -44,7 +62,8 @@ using backend::Log;
 using backend::Result;
 using ext::cuda::DeviceBuffer;
 
-// Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120.
+// Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or the
+// runtime cannot read its compute capability.
 Result<void> CheckArchitecture(int ordinal) {
   const auto major = ext::cuda::ComputeCapabilityMajor(
       ordinal, "cannot describe device {}", ordinal);
@@ -58,7 +77,8 @@ Result<void> CheckArchitecture(int ordinal) {
   return {};
 }
 
-// Calls `apply` on each of `items`, in order, until one fails.
+// Calls `apply` on each of `items`, in order, until one fails, and returns
+// that failure.
 template <typename Range, typename Apply>
 Result<void> ApplyEach(const Range& items, const Apply& apply) {
   for (const auto& item : items) {
@@ -69,7 +89,8 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
   return {};
 }
 
-// Replaces `held` with what `upload` makes of `view`.
+// Replaces `held` with what `upload` makes of `view`; leaves it as it was
+// when the upload fails.
 template <typename T, typename View, typename Upload>
 Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
   return upload(view).transform(
@@ -94,20 +115,25 @@ Result<void> ApplyWhole(const device::Changes<View, Id>& changes,
 }
 
 // What the IAS holds: the records of the prototypes' instances, then those
-// of the lights' instances.
+// of the lights' instances. The counts size its input and fill the log.
 struct IasCounts {
+  // The records of prototypes' instances, and how many of them sit behind
+  // a motion transform.
   std::uint32_t instances = 0;
   std::uint32_t moving = 0;
+  // The records of lights' instances, and how many of them move.
   std::uint32_t lights = 0;
   std::uint32_t moving_lights = 0;
 };
 
-// The options of a build of a static acceleration structure.
+// The options of a build of a static acceleration structure, one that is
+// rebuilt and never refitted: one motion key, built for fast tracing.
 OptixAccelBuildOptions StaticBuild() {
   return backend::BuildOptions(OPTIX_BUILD_FLAG_PREFER_FAST_TRACE,
                                OPTIX_BUILD_OPERATION_BUILD, 1);
 }
 
+// The device's tables of lights and of prototypes.
 using Lights = device::IdTable<backend::GpuLight, device::LightId>;
 using Prototypes = device::IdTable<backend::GpuPrototype, device::PrototypeId>;
 
@@ -117,7 +143,7 @@ constexpr std::string_view kLight = "light";
 constexpr std::string_view kCamera = "camera";
 
 // The records the prims of `table` add to the IAS, and how many of them
-// move.
+// move: a prim without a GAS adds none.
 template <typename Table>
 std::pair<std::uint32_t, std::uint32_t> CountRecords(const Table& table) {
   std::pair<std::uint32_t, std::uint32_t> counts;
@@ -142,7 +168,9 @@ IasCounts CountIas(const Prototypes& prototypes, const Lights& lights) {
 }
 
 // Copies the records of every prim of `table` into `input`, from the record
-// `first` on, and tells the record after the last it copied.
+// `first` on, and tells the record after the last it copied. The copies
+// are queued, from the GPU's memory to the GPU's memory; once one fails,
+// the rest are skipped and the failure is returned.
 template <typename Table>
 Result<std::uint32_t> CopyEachRecords(const Table& table, DeviceBuffer& input,
                                       std::uint32_t first,
@@ -156,8 +184,9 @@ Result<std::uint32_t> CopyEachRecords(const Table& table, DeviceBuffer& input,
   return copied.transform([&] { return first; });
 }
 
-// The `total` records of the IAS: those of every prototype's instances, then
-// those of every light's.
+// The `total` records of the IAS, gathered into one array of OptixInstance
+// in the GPU's memory, as an instance build input takes them: those of
+// every prototype's instances, then those of every light's.
 Result<DeviceBuffer> GatherInstances(const Prototypes& prototypes,
                                      const Lights& lights, std::uint32_t total,
                                      cudaStream_t stream) {
@@ -265,6 +294,9 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
 }
 
 Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
+  // Indexed by light id, so a light without a shape, or an id no light
+  // holds, keeps zeros; rays never reach those, as no instance points
+  // there.
   std::vector<device::LightShape> shapes(lights);
   lights_.ForEach([&](device::LightId key, const backend::GpuLight& held) {
     const auto light = std::to_underlying(key);
@@ -338,6 +370,8 @@ Result<void> ModuleDevice::BuildIas() {
     Log(core::LogLevel::kDebug, "{}: the IAS is empty", name_);
     return {};
   }
+  // The build reads the records from the GPU's memory; `input` must live
+  // until the build has run, which BuildAccel waits for.
   auto input = GatherInstances(prototypes_, lights_, total, stream_.get());
   if (!input.has_value()) {
     return std::unexpected(input.error());

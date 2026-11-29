@@ -1,5 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the change set builder turns host copies into views: each member of
+// a host copy becomes a span or string_view of the same storage, and each
+// list of nested host types becomes an array of views the builder keeps.
+// What a host copy is, and why devices get views of it, is in
+// src/delegate/host_copy.h.
+//
+// 1. A numeric array or a string becomes a span or string_view of it, which
+//    copies nothing: HostBuffer's storage already has the devices' layout
+//    and alignment.
+// 2. A list of host types (instances, primvars, nodes, parameters,
+//    connections, motion samples of points, lists of strings) becomes a new
+//    std::vector of views, moved into the builder's kept arrays; moving a
+//    vector keeps its storage where it is, so the span taken of it stays
+//    valid as more are kept.
+// 3. A texture becomes the id the held textures give it, an index of the
+//    host copy (size_t) a uint32_t index, and an IES profile its spans.
+// 4. An updated prototype gives only the groups of members its change flags
+//    name (host::kMeshMembers); the others stay empty spans, which the
+//    device reads as "keep what you hold".
+// 5. Build gathers the lists into one device::ChangeSet of spans over them.
 
 #include "views.h"
 
@@ -23,12 +44,15 @@
 namespace umbra::delegate::internal {
 namespace {
 
-// `index`, an index into an array of a host copy, as an index of a view.
+// `index`, an index into an array of a host copy, as an index of a view,
+// which the GPU module takes as 32 bits; no network has 2³² nodes.
 std::uint32_t IndexOf(std::size_t index) {
   return static_cast<std::uint32_t>(index);
 }
 
-// The view of the IES profile `profile`, if any.
+// The view of the IES profile `profile`, if any. Its TILT data stays on
+// the host: the commit has already turned it into each instance's tilt
+// factor (src/delegate/ies_tilt.h).
 std::optional<device::IesProfile> IesProfileOf(
     const std::optional<host::IesProfile>& profile UMBRA_LIFETIMEBOUND) {
   if (!profile.has_value()) {
@@ -79,6 +103,7 @@ device::Primvar ChangeSetBuilder::PrimvarOf(const host::Primvar& primvar) {
 
 std::span<const device::Primvar> ChangeSetBuilder::PrimvarsOf(
     const std::vector<host::Primvar>& primvars) {
+  // Most instances have no primvars of their own: keep no array for them.
   if (primvars.empty()) {
     return {};
   }
@@ -117,6 +142,7 @@ device::ParameterValue ChangeSetBuilder::ValueOf(
         } else if constexpr (std::is_same_v<T, host::HostBuffer<float>>) {
           return std::span<const float>(held);
         } else if constexpr (std::is_same_v<T, std::vector<std::string>>) {
+          // No array of string_views exists in the host copy to point at.
           return Keep(std::vector<std::string_view>(held.begin(), held.end()));
         } else {
           return held;
@@ -154,6 +180,7 @@ device::Light::Shape ChangeSetBuilder::ShapeOf(
               .portals = held.portals,
           };
         } else {
+          // A portal is already the device's type: it has no texture.
           static_assert(std::is_same_v<T, host::Light::Portal>);
           return held;
         }
@@ -252,6 +279,9 @@ std::span<const std::span<const device::Float3>> ChangeSetBuilder::PointsOf(
   return Keep(std::move(points));
 }
 
+// Every group of the prototype starts empty, and is filled only when
+// `changes` names it; sidedness, a value rather than a span, goes with
+// topology.
 device::Prototype ChangeSetBuilder::PrototypeOf(
     device::PrototypeId prim_id, const host::Mesh& mesh,
     std::span<const host::Instance> instances, device::ChangeFlags changes) {

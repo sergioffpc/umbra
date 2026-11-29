@@ -1,5 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The sync and the placement of a Camera prim. The physical camera it
+// describes is summarised in src/delegate/camera_prim.h and explained in
+// include/umbra/device/camera_rays.h.
+//
+// How a camera syncs and is placed:
+//   1. Sync lets HdCamera read its attributes (focal length and apertures
+//      already in scene units, f-stop, focus distance, clipping range,
+//      exposure scale), then samples its transform over its own shutter.
+//   2. Place, once the render's shutter is known, resamples those samples
+//      to equally spaced times over it (see src/delegate/motion_samples.h).
+//   3. Converted scales every length, the translations of the transforms
+//      among them, into meters; the f-number and the exposure scale have
+//      no unit and are kept.
 
 #include "camera_prim.h"
 
@@ -49,7 +63,8 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
 host::Camera CameraPrim::Converted(
     std::span<const Imath::M44d> camera_to_world) const {
   // Lengths are in scene units, the apertures and focal length too once
-  // Hydra has read them.
+  // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
+  // unit, and usdImaging divides them by 10 as it hands them to Hydra.
   const auto meters = [this](float length) {
     return static_cast<double>(length) * meters_per_unit_;
   };

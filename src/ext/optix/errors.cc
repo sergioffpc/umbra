@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the OptiX bridge words OptiX's errors and holds its log.
+//
+// 1. Check formats a message only when OptiX failed, from `what`, OptiX's
+//    description of the result and its name.
+// 2. The log hook is a function-local static, set by SetLog.
 
 #include "umbra/ext/optix/errors.h"
 

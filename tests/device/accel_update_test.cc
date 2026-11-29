@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the decision to keep, refit or rebuild a prototype's
+// acceleration structure at an update (see
+// include/umbra/device/accel_update.h). A refit is only sound when the
+// tree's leaves still match the triangles and their points, and only cheap
+// while its boxes stay tight. Each test takes one reason in the decision's
+// order and checks that it gives its answer: a refit exactly when the
+// structure can be refitted, the triangles and the number of motion samples
+// and points are unchanged, and fewer than kMaxRefits refits came before,
+// so that no device refits a tree a refit cannot follow nor lets its
+// bounds loosen without end.
 
 #include "umbra/device/accel_update.h"
 
@@ -14,6 +25,7 @@
 namespace umbra::device {
 namespace {
 
+// The points of a prototype that moves: two motion samples of three points.
 constexpr AccelPoints kPoints{.motion_samples = 2, .count = 3};
 
 // A refittable acceleration structure built from kPoints, refitted
@@ -39,12 +51,14 @@ TEST(AccelPointsOfTest, CountsNothingWithoutPoints) {
   EXPECT_EQ(AccelPointsOf(Prototype{}), AccelPoints{});
 }
 
+// A primvar changes no box, so no structure is touched.
 TEST(PlanAccelUpdateTest, KeepsItWhenNeitherTopologyNorPointsChange) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPrimvars, kPoints),
       AccelUpdate::kKeep);
 }
 
+// New triangles come with new points: the topology wins over the points.
 TEST(PlanAccelUpdateTest, RebuildsItWhenTheTopologyChanges) {
   EXPECT_EQ(
       PlanAccelUpdate(RefittableAfter(0),
@@ -62,6 +76,7 @@ TEST(PlanAccelUpdateTest, RebuildsAStaticOneToBeRefitted) {
             AccelUpdate::kRebuildToRefit);
 }
 
+// It refits from the first refit up to the last one kMaxRefits allows.
 TEST(PlanAccelUpdateTest, RefitsARefittableOne) {
   EXPECT_EQ(PlanAccelUpdate(RefittableAfter(0), ChangeFlags::kPoints, kPoints),
             AccelUpdate::kRefit);

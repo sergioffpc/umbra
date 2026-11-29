@@ -3,6 +3,16 @@
 //
 // The task of umbra's that runs in HdEngine::Execute, and the render
 // buffers it renders each product into.
+//
+// Hydra runs a frame as tasks: HdEngine::Execute syncs the prims, the
+// tasks' Sync among them, has the render delegate commit, then runs each
+// task's Execute. umbra has one task, which steers both halves of the
+// render delegate's sync-then-commit model: its Sync, between the sprims
+// and the rprims, has the delegate choose the shutter, the dicing view and
+// the lights' placement, and its Execute renders each render product once
+// the commit has given every device the frame (see src/delegate/hydra.h).
+// Render products and the render vars a buffer holds are explained in
+// src/delegate/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_RENDER_TASK_H_
 #define UMBRA_DELEGATE_RENDER_TASK_H_
@@ -69,10 +79,18 @@ class RenderTask final : public pxr::HdTask {
   // What Execute calls once the delegate has committed, before it renders.
   void SetOnCommitted(std::function<void()> on_committed);
 
+  // Runs after the sprims sync and before the rprims: reads the render tags
+  // of the settings, then has the delegate choose the shutter and the
+  // dicing view and place the lights, in that order, as each depends on
+  // the one before. Always leaves the task clean.
   void Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE delegate,
             pxr::HdTaskContext* context, pxr::HdDirtyBits* dirty_bits) override;
+  // Keeps `index`, which Execute creates the render passes on.
   void Prepare(pxr::HdTaskContext* context, pxr::HdRenderIndex* index) override;
+  // Runs after CommitResources: renders the products, unless the commit
+  // failed, keeping the result for TakeResult.
   void Execute(pxr::HdTaskContext* context) override;
+  // The render tags Sync read: Hydra syncs only the rprims tagged so.
   [[nodiscard]] const pxr::TfTokenVector& GetRenderTags() const override;
 
   // What the last Execute rendered: fails with the error of the product that
@@ -104,20 +122,34 @@ class RenderTask final : public pxr::HdTask {
   [[nodiscard]] std::expected<Denoiser * UMBRA_NULLABLE, core::Error>
   DenoiserOf(const RenderProduct& product);
 
+  // The delegate whose prims it syncs and whose commit it reads; outlives
+  // it.
   RenderDelegate* delegate_;
+  // The path of the RenderSettings prim the render uses.
   pxr::SdfPath settings_;
+  // Where the denoiser runs, once created.
   DenoiseDevice denoise_device_;
+  // Null until a product with a denoisedColor var renders; then kept for
+  // the whole session.
   std::unique_ptr<Denoiser> denoiser_;
+  // See GetRenderTags.
   pxr::TfTokenVector render_tags_;
+  // The render index, from Prepare; null before.
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
+  // See SetOnCommitted; may be empty.
   std::function<void()> on_committed_;
+  // What shows the products, if anything; outlives it.
   Display* UMBRA_NULLABLE display_;
+  // One render pass per product index, created as more products appear and
+  // kept across frames.
   std::vector<std::shared_ptr<RenderPass>> passes_;
+  // See buffers().
   std::vector<ProductBuffers> buffers_;
   // The layout of each product's buffers, and the render pass state that
   // binds them, null until they are created.
   std::vector<BufferLayout> layouts_;
   std::vector<std::shared_ptr<pxr::HdRenderPassState>> states_;
+  // What the last Execute gave, until TakeResult takes it.
   std::optional<std::expected<void, core::Error>> result_;
 };
 

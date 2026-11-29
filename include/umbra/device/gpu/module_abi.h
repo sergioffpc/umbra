@@ -6,6 +6,13 @@
 // symbol, kModuleEntryPoint, a function that returns its ModuleApi. Both sides
 // come from the same build, so the table may use C++ types; abi_version only
 // guards against a module left over from another build.
+//
+// Every call is synchronous and reads what it is given only during the
+// call, so the change set and the frame parameters cross as the views of
+// plain data that include/umbra/device/change_set.h and
+// include/umbra/device/device.h describe. The GPU renders a batch of tiles
+// in one launch; see include/umbra/device/device.h for tiles and
+// src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
 #ifndef UMBRA_DEVICE_GPU_MODULE_ABI_H_
 #define UMBRA_DEVICE_GPU_MODULE_ABI_H_
@@ -37,18 +44,24 @@ inline constexpr const char* kModuleEntryPoint = "umbra_gpu_module";
 
 // Whether a module call succeeded.
 enum class ModuleOutcome : std::uint8_t {
+  // It did what it says.
   kOk,
+  // It did not; ModuleStatus::message says why.
   kFailed,
 };
 
 // The outcome of a module call and, when it failed, its error message
 // (NUL-terminated, truncated to fit).
 struct ModuleStatus {
+  // Whether the call succeeded.
   ModuleOutcome outcome = ModuleOutcome::kOk;
+  // Why it failed, NUL-terminated; empty on success. A fixed array, so a
+  // status crosses the module boundary with no allocation on either side.
   std::array<char, 256> message{};
 };
 
-// A failed status with `message`, truncated to fit.
+// A failed status with `message`, truncated to fit: at most 255 characters,
+// the last byte left for the NUL.
 inline ModuleStatus FailedStatus(std::string_view message) {
   ModuleStatus status{.outcome = ModuleOutcome::kFailed};
   std::ranges::copy(message.substr(0, status.message.size() - 1),
@@ -65,6 +78,7 @@ using ModuleLogFunction = void (*)(core::LogLevel level,
 
 // Whether the module can run on a GPU, or why not.
 enum class GpuUsability : std::uint8_t {
+  // None of the reasons below applies: the module can run on it.
   kUsable,
   // Its architecture is older than the oldest the module is built for.
   kTooOld,
@@ -78,22 +92,29 @@ enum class GpuUsability : std::uint8_t {
 struct GpuDescription {
   // The CUDA ordinal.
   std::int32_t ordinal = 0;
+  // Whether the module can run on it, or why not.
   GpuUsability usability = GpuUsability::kUsable;
+  // Its compute capability, sm_<major><minor>.
   std::int32_t sm_major = 0;
   std::int32_t sm_minor = 0;
+  // Its total memory, in bytes.
   std::uint64_t memory_bytes = 0;
-  // NUL-terminated, truncated to fit.
+  // The product name, NUL-terminated, truncated to fit.
   std::array<char, 256> name{};
-  // The PCI address, "0000:01:00.0", NUL-terminated.
+  // The PCI address, "0000:01:00.0", NUL-terminated, from which the loader
+  // reads the GPU's NUMA node.
   std::array<char, 32> pci_bus_id{};
 };
 
-// The most GPUs a module describes.
+// The most GPUs a module describes, so that GpuInventory has a fixed size;
+// a GPU past it is not described.
 inline constexpr std::size_t kMaxGpus = 64;
 
 // Every GPU the CUDA runtime sees, in CUDA order, and what they run on.
 struct GpuInventory {
+  // How many of `gpus` are described, from 0 to kMaxGpus.
   std::int32_t count = 0;
+  // The first `count` are the GPUs; DescribedGpus gives them.
   std::array<GpuDescription, kMaxGpus> gpus{};
   // cudaDriverGetVersion: 13040 for CUDA 13.4.
   std::int32_t cuda_driver_version = 0;
@@ -103,13 +124,16 @@ struct GpuInventory {
   std::array<char, 256> optix_error{};
 };
 
-// The text of a NUL-terminated array of the ABI.
+// The text of a NUL-terminated array of the ABI, up to its first NUL, or the
+// whole array when it has none.
 template <std::size_t N>
 constexpr std::string_view TextOf(const std::array<char, N>& text) {
   return {text.begin(), std::ranges::find(text, '\0')};
 }
 
-// The GPUs `inventory` describes.
+// The GPUs `inventory` describes: its first `count`, with a count below 0
+// read as 0 and one above kMaxGpus as kMaxGpus, so a bad module cannot read
+// past the array.
 inline std::span<const GpuDescription> DescribedGpus(
     const GpuInventory& inventory) {
   return std::span(inventory.gpus)
@@ -132,7 +156,8 @@ using CreateDeviceFunction = ModuleDevice* UMBRA_NULLABLE (*)(
 
 // The functions of the module.
 struct ModuleApi {
-  // kModuleAbiVersion of the build that produced the module.
+  // kModuleAbiVersion of the build that produced the module, which the
+  // loader checks before it calls anything else.
   std::uint32_t abi_version;
 
   // Hands the module umbra's log function and the gpu component's threshold,
@@ -151,7 +176,8 @@ struct ModuleApi {
   // when the GPU cannot be used.
   CreateDeviceFunction create_device;
 
-  // Destroys a device made by create_device, freeing its memory on the GPU.
+  // Destroys a device made by create_device, freeing its memory on the GPU,
+  // before the module is unloaded.
   void (*destroy_device)(ModuleDevice* device);
 
   // Commits `changes` to `gpu`: uploads what they give into its memory,
@@ -178,7 +204,8 @@ struct ModuleApi {
                                std::span<const device::PixelWindow> tiles);
 };
 
-// The type of the module's entry point.
+// The type of the module's entry point: its table, which lives as long as
+// the module is loaded, or null when it has none.
 using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 
 }  // namespace umbra::device::gpu

@@ -5,16 +5,43 @@
 // over at a commit (docs/adr/0013-devices-render-from-their-own-memory.md):
 // views of plain data, spans and string views into the host copies of the
 // prims, valid only during the commit. They own nothing and hold no OpenUSD
-// type. Lengths are in meters, colors in ACEScg
-// (docs/adr/0007-spectral-rendering-from-acescg.md), and materials are
-// neutral networks (docs/adr/0008-materials-cross-as-neutral-networks.md).
+// type. Each device copies what they show into its own memory before the
+// commit ends, and renders from that copy alone. This file fixes the units
+// and conventions every device reads render data in.
 //
-// Each attribute is one array: points are Float3 elements at a 16-byte
-// stride, one array per motion sample, and triangles three uint32 indices
-// each. Every numeric array starts at a multiple of kBufferAlignment, so
-// that Embree and OptiX read it in place. Transforms are Imath's M44d, for
-// row vectors, their translation, in meters, the last row
-// (docs/adr/0019-imath-is-the-math-framework.md).
+// Lengths are in meters. A USD stage measures lengths in units of its own
+// choosing; the render delegate scales every length by the stage's
+// metersPerUnit as it syncs (see src/delegate/meters.h), so that a light's
+// radius, a camera's focal length and a mesh's points agree whatever the
+// stage's unit. Angles are in degrees where UsdLux gives them in degrees
+// (a light's cone angle, a distant light's angle) and in radians elsewhere
+// (an IES profile's angles). Times are relative to the frame: the shutter
+// runs from its open to its close, and a prim that moves gives one value
+// per motion sample, equally spaced over the shutter (see
+// src/delegate/motion.h).
+//
+// Colors are in ACEScg, the reference color space: linear RGB on the AP1
+// primaries with the D60 white point, in which the renderer works and
+// which the spectral uplift turns into spectra
+// (docs/adr/0007-spectral-rendering-from-acescg.md; see
+// include/umbra/ext/ocio/ocio.h). Emission is a luminance in nits, cd/m²
+// (see src/delegate/light.h for the units of light). Materials are neutral
+// networks (docs/adr/0008-materials-cross-as-neutral-networks.md).
+//
+// Transforms are Imath's M44d, affine and for row vectors: a point p, a row
+// [p 1], maps to [p 1]·M, so the translation, in meters, is the last row and
+// a chain of transforms reads left to right, object-to-world = local ·
+// parent (see include/umbra/device/transforms.h for the mathematics;
+// docs/adr/0019-imath-is-the-math-framework.md).
+//
+// The layout is a structure of arrays: each attribute is one array, read in
+// place by the ray-tracing libraries. Points are Float3 elements at a
+// 16-byte stride, one array per motion sample, and triangles three uint32
+// indices each. Every numeric array starts at a multiple of
+// kBufferAlignment, 16 bytes, the alignment of a 128-bit vector load, so
+// that Embree takes it as a shared buffer and OptiX as a vertex or index
+// buffer with no conversion (see src/delegate/host_copy.h for how the host
+// copies guarantee it).
 
 #ifndef UMBRA_DEVICE_RENDER_DATA_H_
 #define UMBRA_DEVICE_RENDER_DATA_H_
@@ -36,37 +63,56 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// The alignment of every numeric array a view points to, in bytes.
+// The alignment, in bytes, of the first element of every numeric array a
+// view points to: that of a 128-bit vector load, which Embree and OptiX
+// need to read the array in place.
 inline constexpr std::size_t kBufferAlignment = 16;
 
-// A prim's id: a dense integer per kind, which the render delegate assigns
-// and which is the same on every device. Render data refers to prims by it.
+// A prim's id: a dense integer per kind, from 0 up, which the render
+// delegate assigns and which is the same on every device. Render data
+// refers to prims by it, and a device indexes its tables with it. Each kind
+// has a type of its own, so that one kind's id cannot stand for another's.
+//
+// The id of a Prototype.
 enum class PrototypeId : std::uint32_t {};
+// The id of a Light.
 enum class LightId : std::uint32_t {};
+// The id of a MaterialNetwork.
 enum class MaterialId : std::uint32_t {};
+// The id of a Camera.
 enum class CameraId : std::uint32_t {};
+// The id of a Texture.
 enum class TextureId : std::uint32_t {};
 
 // A point or a vector, at a 16-byte stride, as Embree and OptiX read it:
 // its value, then a float of padding.
 struct alignas(16) Float3 {
+  // The point, in meters, or the vector, in the space of its array.
   Imath::V3f value{0.0F};
+  // Unread; 0, so that two equal points compare equal byte for byte.
   float padding = 0.0F;
 };
 static_assert(sizeof(Float3) == 16);
 static_assert(offsetof(Float3, value) == 0);
 static_assert(offsetof(Float3, padding) == 3 * sizeof(float));
 
-// A triangle, as the indices of its three points.
+// A triangle, as the indices of its three points into its mesh's points,
+// in counterclockwise order seen from its front.
 using Triangle = std::array<std::uint32_t, 3>;
 
-// How a camera projects onto its aperture.
+// How a camera projects the world onto its aperture (see
+// include/umbra/device/camera_rays.h for the camera model).
 enum class Projection : std::uint8_t {
+  // Through a center: rays fan out from the lens, and farther things look
+  // smaller.
   kPerspective,
+  // Along the camera's axis: rays are parallel, and size does not change
+  // with distance.
   kOrthographic,
 };
 
-// How the values of a primvar map onto the triangles of a mesh.
+// How the values of a primvar map onto the triangles of a mesh (see
+// src/delegate/mesh.h for the interpolation rates and triangulation).
 enum class PrimvarRate : std::uint8_t {
   // One value, or one array, for the whole mesh.
   kConstant,
@@ -82,20 +128,25 @@ enum class PrimvarRate : std::uint8_t {
 // Values given per point, per face, per corner or for the whole mesh: a
 // mesh's normals, one of its primvars, or one of an instance's.
 struct Primvar {
+  // Its name on the prim, without the "primvars:" namespace ("st",
+  // "displayColor").
   std::string_view name;
+  // How its values map onto the triangles.
   PrimvarRate rate = PrimvarRate::kConstant;
   // The components of each value: 1, 2, 3, 4, or 16 for a 4x4 matrix,
   // row-major.
   std::uint32_t components = 1;
-  // The values, `components` numbers each, one after another: floats, or
-  // integers for a primvar of integers. The other is empty.
+  // The values, `components` numbers each, one after another: in `floats`,
+  // or in `integers` for a primvar of integers. The other is empty.
   std::span<const float> floats;
+  // See floats.
   std::span<const std::int32_t> integers;
   // kPerCorner only: three per triangle, in the triangle's order, each the
   // index of a value.
   std::span<const std::uint32_t> indices;
 
-  // The number of values.
+  // The number of values: the length of whichever of floats and integers
+  // is not empty, over `components`. Cheap.
   [[nodiscard]] std::size_t Count() const;
 };
 
@@ -112,7 +163,10 @@ struct Instance {
 
 // Whether the back of a mesh's triangles is seen.
 enum class Sidedness : std::uint8_t {
+  // Only from their front, the side their geometric normal points to: a
+  // ray that meets a triangle from behind passes through it.
   kSingleSided,
+  // From both sides.
   kDoubleSided,
 };
 
@@ -120,6 +174,7 @@ enum class Sidedness : std::uint8_t {
 // what reads it gives it one
 // (docs/adr/0007-spectral-rendering-from-acescg.md).
 struct Color {
+  // Its linear red, green and blue on ACEScg's AP1 primaries, unbounded.
   std::array<float, 3> rgb{};
 };
 
@@ -127,17 +182,23 @@ struct Color {
 // not change with it: by the world-space area of an area light or of
 // each instance of an emissive mesh, by the solid angle of a distant light.
 enum class Normalization : std::uint8_t {
+  // The emission is a luminance as given: a larger light emits more power.
   kUnnormalized,
+  // The emission is divided by the light's area or solid angle: its power
+  // stays the same whatever its size.
   kNormalized,
 };
 
 // The light a mesh's surface emits, authored by UsdLux's MeshLightAPI, as a
 // Light's emission is: every instance of the mesh emits alike.
 struct Emission {
-  // Its luminance, in nits, before its color: intensity times 2 to the
-  // power of exposure.
+  // Its luminance, in nits (cd/m²), before its color: L = intensity ·
+  // 2ᴱ, E the exposure below (see src/delegate/light.h).
   float intensity = 1.0F;
+  // The power of 2 that scales intensity, in stops: +1 doubles the light.
   float exposure = 0.0F;
+  // Whether the emission is divided by the world-space area of each
+  // instance.
   Normalization normalization = Normalization::kUnnormalized;
   // The color it emits, of the illuminant kind
   // (docs/adr/0007-spectral-rendering-from-acescg.md).
@@ -154,12 +215,15 @@ struct Emission {
 // are all wound counterclockwise as seen from their front, the side their
 // geometric normal points to by the right-hand rule.
 struct Prototype {
+  // Its id among the prototypes.
   PrototypeId id{};
   // The path of its prim ("/World/Car/Body").
   std::string_view path;
-  // The positions of its points, one array per motion sample, each as long
-  // as the others: more than one only when they move.
+  // The positions of its points, in meters in its object space, one array
+  // per motion sample, each as long as the others: more than one only when
+  // they move.
   std::span<const std::span<const Float3>> points;
+  // Its triangles, indices into each array of points.
   std::span<const Triangle> triangles;
   // The source face of each triangle: an index into face_vertex_counts.
   std::span<const std::uint32_t> source_faces;
@@ -170,6 +234,7 @@ struct Prototype {
   Primvar normals;
   // Its other primvars, by name.
   std::span<const Primvar> primvars;
+  // Whether rays see the back of its triangles.
   Sidedness sidedness = Sidedness::kSingleSided;
   // Its materials: its own first, then those of its GeomSubsets bound to
   // one.
@@ -186,6 +251,7 @@ struct Prototype {
 // A texture, read by materials and lights, which the renderer converts to
 // ACEScg as it reads its texels.
 struct Texture {
+  // Its id among the textures.
   TextureId id{};
   // The absolute path of its file; a UDIM set keeps its "<UDIM>" token
   // ("/show/tex/body.<UDIM>.exr").
@@ -197,7 +263,9 @@ struct Texture {
 
 // A color with an alpha, which is not converted.
 struct ColorAlpha {
+  // Its linear red, green and blue, in ACEScg.
   std::array<float, 3> rgb{};
+  // Its coverage, from 0, transparent, to 1, opaque.
   float alpha = 1.0F;
 };
 
@@ -212,7 +280,9 @@ using ParameterValue =
 
 // The value a node gives one of its inputs.
 struct Parameter {
+  // The input's name, as its nodedef or shader declares it ("base_color").
   std::string_view name;
+  // Its value, of the input's type.
   ParameterValue value;
 };
 
@@ -238,6 +308,7 @@ enum class ShaderKind : std::uint8_t {
 struct MaterialNode {
   // Its name within the network, unique ("Texture").
   std::string_view name;
+  // Whether `shader` names a MaterialX nodedef or an OSL shader.
   ShaderKind kind = ShaderKind::kMaterialX;
   // The MaterialX nodedef id ("ND_standard_surface_surfaceshader"), or the
   // absolute path of the .oso shader.
@@ -260,10 +331,12 @@ struct NodeOutput {
 // A material, as a network of nodes, with no shader code
 // (docs/adr/0008-materials-cross-as-neutral-networks.md).
 struct MaterialNetwork {
+  // Its id among the materials.
   MaterialId id{};
   // The path of its prim ("/World/Looks/Car"), or the name of a material of
   // umbra's ("fallback").
   std::string_view path;
+  // Its nodes, which Connection and NodeOutput refer to by index.
   std::span<const MaterialNode> nodes;
   // The output its surface is.
   NodeOutput surface;
@@ -287,10 +360,10 @@ enum class DomeTextureFormat : std::uint8_t {
 // the luminous intensity a light emits in each direction, sampled over a
 // grid of vertical and horizontal angles, as the file measures it.
 struct IesProfile {
-  // The vertical angles, in radians, ascending, within 0 and pi: 0 is the
+  // The vertical angles, in radians, ascending, within 0 and π: 0 is the
   // profile's nadir.
   std::span<const float> vertical_angles;
-  // The horizontal angles, in radians, ascending, within 0 and 2 pi.
+  // The horizontal angles, in radians, ascending, within 0 and 2π.
   std::span<const float> horizontal_angles;
   // The intensity, in candelas, at each angle: as many as vertical angles
   // for each horizontal angle, one horizontal angle after another.
@@ -310,36 +383,50 @@ struct IesProfile {
 // without a physical counterpart (docs/adr/0010-lights-are-physical.md). A
 // portal keeps the default emission.
 struct Light {
-  // A sphere, around its origin.
+  // A sphere, around its origin, that emits outwards from its whole
+  // surface (see include/umbra/device/light_shapes.h for how rays meet the
+  // shapes).
   struct Sphere {
+    // In meters.
     double radius = 0.0;
   };
   // A rectangle in its XY plane, centered on its origin, that emits towards
   // its -Z axis, with the texture that colors it, if any.
   struct Rect {
+    // Along X, in meters.
     double width = 0.0;
+    // Along Y, in meters.
     double height = 0.0;
+    // The texture across it, which multiplies its color; none for a
+    // uniform color.
     std::optional<TextureId> texture;
   };
   // A disk in its XY plane, centered on its origin, that emits towards its
   // -Z axis.
   struct Disk {
+    // In meters.
     double radius = 0.0;
   };
-  // A cylinder along its X axis, centered on its origin, without caps.
+  // A cylinder along its X axis, centered on its origin, without caps, that
+  // emits outwards from its side.
   struct Cylinder {
+    // Along X, from one end to the other, in meters.
     double length = 0.0;
+    // In meters.
     double radius = 0.0;
   };
   // A light infinitely far away, towards its +Z axis, that shines towards
-  // -Z: the angle, in degrees, is the diameter it subtends; 0 for parallel
-  // light.
+  // -Z, such as the sun.
   struct Distant {
+    // The diameter of the disk it subtends, in degrees: 0.53 for the sun
+    // seen from the Earth; 0 for parallel light, which casts hard shadows.
     double angle = 0.0;
   };
   // The environment, infinitely far away, colored by its texture if any.
   struct Dome {
+    // The image of the environment; none for a uniform color.
     std::optional<TextureId> texture;
+    // How the texture maps onto the directions around the dome.
     DomeTextureFormat format = DomeTextureFormat::kAutomatic;
     // The rotation from the dome's own frame, where its top pole is +Y and
     // its texture maps as its format says, to the light's space: the
@@ -355,20 +442,28 @@ struct Light {
   // that transmits towards its -Z axis. It only guides their sampling, and
   // emits nothing.
   struct Portal {
+    // Along X, in meters.
     double width = 0.0;
+    // Along Y, in meters.
     double height = 0.0;
   };
+  // Its shape and the sizes of that shape, in the light's own space.
   using Shape =
       std::variant<Sphere, Rect, Disk, Cylinder, Distant, Dome, Portal>;
 
+  // Its id among the lights.
   LightId id{};
   // The path of its prim ("/World/key").
   std::string_view path;
+  // Its shape, in meters.
   Shape shape;
-  // Its luminance, in nits, before its color: intensity times 2 to the
-  // power of exposure.
+  // Its luminance, in nits (cd/m²), before its color: L = intensity ·
+  // 2ᴱ, E the exposure below (see src/delegate/light.h).
   float intensity = 1.0F;
+  // The power of 2 that scales intensity, in stops: +1 doubles the light.
   float exposure = 0.0F;
+  // Whether the emission is divided by the light's world-space area, or by
+  // the solid angle of a distant light.
   Normalization normalization = Normalization::kUnnormalized;
   // The color it emits, of the illuminant kind
   // (docs/adr/0007-spectral-rendering-from-acescg.md).
@@ -397,30 +492,43 @@ inline constexpr std::array<std::string_view, 7> kLightShapeNames = {
 };
 static_assert(kLightShapeNames.size() == std::variant_size_v<Light::Shape>);
 
-// A camera, as the stage's Camera prim describes it.
+// A camera, as the stage's Camera prim describes it, every length in meters
+// (see include/umbra/device/camera_rays.h for the camera model).
 struct Camera {
+  // Its id among the cameras.
   CameraId id{};
   // The path of its prim ("/World/cam").
   std::string_view path;
+  // How it projects the world onto its aperture.
   Projection projection = Projection::kPerspective;
   // The camera-to-world transform, one per motion sample. The camera looks
   // down its -Z axis, +Y up.
   std::span<const Imath::M44d> camera_to_world;
+  // The distance from the lens to the film, in meters, for an object at
+  // infinity: with the aperture, it sets the field of view of a perspective
+  // camera. Unused by an orthographic one.
   double focal_length = 0.0;
-  // The aperture, horizontal then vertical, and its offset from the axis.
+  // The size of the film, horizontal then vertical, in meters: the window
+  // a perspective camera sees through at the focal length, or the extent of
+  // the world an orthographic camera sees.
   std::array<double, 2> aperture{};
+  // How far the film's center lies from the lens's axis, horizontal then
+  // vertical, in meters: a shift of the view without a turn of the camera.
   std::array<double, 2> aperture_offset{};
-  // The near and far clipping distances.
+  // The near and far clipping distances, in meters along the camera's -Z
+  // axis: it sees only what lies between the two planes across that axis.
   std::array<double, 2> clipping_range{};
-  // The f-number of the lens; 0 for a pinhole, with no depth of field.
+  // The f-number of the lens, N = focal length over the diameter of the
+  // lens's opening; 0 for a pinhole, with no depth of field.
   double f_stop = 0.0;
-  // The distance in focus, with depth of field.
+  // The distance from the lens to the plane in focus, in meters along the
+  // camera's -Z axis; points on that plane image to a single point. Read
+  // only with depth of field.
   double focus_distance = 0.0;
   // The linear scale of its physical exposure at the frame, from its
-  // exposure attributes: exposure:responsivity * (exposure:time *
-  // exposure:iso / 100 * 2^exposure) / exposure:fStop^2; 1 with their
-  // defaults. That exposure f-stop is not f_stop, so a pinhole is still
-  // exposed.
+  // exposure attributes: responsivity · (time · ISO / 100 · 2ᴱ) / N², with E
+  // exposure in stops and N exposure:fStop; 1 with their defaults. That
+  // exposure f-stop is not f_stop, so a pinhole is still exposed.
   float exposure_scale = 1.0F;
 };
 

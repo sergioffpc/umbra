@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the OptiX bridge calls OptiX's host API.
+//
+// 1. Each call hands OptiX its arguments and turns its result into a
+//    message with Check.
+// 2. A call that compiles also hands OptiX a buffer for its compiler's
+//    messages, warnings and statistics, and logs what it wrote at debug
+//    level, whether the call succeeded or not.
+// 3. What a failed call made is still owned, so it is destroyed.
 
 #include "umbra/ext/optix/host.h"
 
@@ -30,16 +39,18 @@
 namespace umbra::ext::optix {
 namespace {
 
-// The room OptiX's messages are written into.
+// The room OptiX's messages are written into; a longer message is cut.
 using MessageBuffer = std::array<char, 2048>;
 
-// The message OptiX wrote into `buffer`, `size` bytes with its NUL.
+// The message OptiX wrote into `buffer`, `size` bytes with its NUL: OptiX
+// reports the length it needed, which may exceed the buffer when it cut
+// the message.
 std::string MessageOf(const MessageBuffer& buffer, std::size_t size) {
   const std::size_t length = size == 0 ? 0 : std::min(size, buffer.size()) - 1;
   return {buffer.data(), length};
 }
 
-// Logs at debug level the message of an OptiX call, if any.
+// Logs at debug level the message of an OptiX call named `what`, if any.
 void LogMessage(std::string_view what, const MessageBuffer& buffer,
                 std::size_t size) {
   if (std::string message = MessageOf(buffer, size); !message.empty()) {

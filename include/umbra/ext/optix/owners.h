@@ -2,7 +2,10 @@
 // Copyright The Umbra Authors
 //
 // Owners of OptiX's objects: a context, and the modules, program groups and
-// pipelines compiled on it.
+// pipelines compiled on it. Each destroys what it holds when it is
+// destroyed. Part of the OptiX bridge
+// (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md); see
+// src/device/gpu/backend/pipeline.h for what the objects are.
 
 #ifndef UMBRA_EXT_OPTIX_OWNERS_H_
 #define UMBRA_EXT_OPTIX_OWNERS_H_
@@ -32,6 +35,7 @@ class UMBRA_OWNER DeviceContext {
   [[nodiscard]] static Result<DeviceContext> Create(
       const core::LazyFormat& what);
 
+  // As above, with `what` formatted with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] static Result<DeviceContext> Create(
       std::format_string<Args...> what, const Args&... args) {
@@ -42,6 +46,7 @@ class UMBRA_OWNER DeviceContext {
   // `what` is formatted only when it fails.
   [[nodiscard]] Result<void> Destroy(const core::LazyFormat& what);
 
+  // As above, with `what` formatted with `args` only when it fails.
   template <typename... Args>
   [[nodiscard]] Result<void> Destroy(std::format_string<Args...> what,
                                      const Args&... args) {
@@ -56,8 +61,10 @@ class UMBRA_OWNER DeviceContext {
   // Destroys `context`, and logs a failure.
   static void DestroyLogged(OptixDeviceContext context);
 
+  // Takes `context`, which it destroys.
   explicit DeviceContext(OptixDeviceContext context) : context_(context) {}
 
+  // The context, destroyed with its owner.
   core::HandleOwner<OptixDeviceContext, &DeviceContext::DestroyLogged> context_;
 };
 

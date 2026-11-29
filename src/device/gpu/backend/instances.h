@@ -2,7 +2,12 @@
 // Copyright The Umbra Authors
 //
 // The records in the IAS of the instances of a prim that has a GAS of its
-// own: a prototype, or a light with a shape.
+// own: a prototype, or a light with a shape. Instancing places one GAS many
+// times, each placement a record of the IAS with its own transform, so the
+// geometry is held once (see src/delegate/instancer.h). An instance that
+// moves within the shutter cannot carry a single matrix: its record points
+// to a motion transform, which holds its keys and points to the GAS. See
+// pipeline.h for the traversable graph these records make.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_INSTANCES_H_
 #define UMBRA_DEVICE_GPU_BACKEND_INSTANCES_H_
@@ -28,8 +33,12 @@ namespace umbra::device::gpu::backend {
 // What every record of a prim's instances tells the IAS: the id of the
 // prim, its hit group and its visibility mask.
 struct RecordKind {
+  // The prim's id, which the programs read back as the instance id: a
+  // light's indexes the lights' shapes.
   std::uint32_t prim = 0;
+  // The index of its hit record in the SBT (accel.h).
   std::uint32_t sbt_offset = kTriangleHitGroup;
+  // The rays that see it (accel.h).
   std::uint32_t mask = kGeometryMask;
 };
 
@@ -37,19 +46,28 @@ struct RecordKind {
 // OptixInstance each, which points to the GAS for a still instance, and to
 // its OptixMatrixMotionTransform for a moving one.
 struct InstanceRecords {
+  // The records of the still instances, each with its object-to-world
+  // transform, pointing to the GAS.
   ext::cuda::DeviceBuffer still;
   std::uint32_t still_count = 0;
+  // The records of the moving instances, each with the identity, pointing
+  // to its motion transform, which places it.
   ext::cuda::DeviceBuffer moving;
   std::uint32_t moving_count = 0;
-  // The motion transforms of the moving instances, `transform_stride`
-  // bytes apart.
+  // The motion transforms of the moving instances, in their order,
+  // `transform_stride` bytes apart: room for the most keys any of them has,
+  // rounded up to OPTIX_TRANSFORM_BYTE_ALIGNMENT.
   ext::cuda::DeviceBuffer transforms;
   std::size_t transform_stride = 0;
 };
 
-// The instances of a prim, still ones first.
+// The instances of a prim, still ones first: the order of their records,
+// and of the per-instance primvars that follow them. The pointers borrow
+// the change set's instances, for the commit.
 struct OrderedInstances {
+  // The instances with one key, in their order.
   std::vector<const device::Instance*> still;
+  // The instances with more than one key, in their order.
   std::vector<const device::Instance*> moving;
 };
 
@@ -59,7 +77,8 @@ struct OrderedInstances {
     std::span<const device::Instance> instances);
 
 // Uploads the records of `ordered`, each of the `kind` given, pointing to
-// `gas`, into `records`.
+// `gas`, into `records`: the still ones' records, the moving ones' motion
+// transforms, and their records, which need the transforms' handles.
 [[nodiscard]] Result<void> UploadRecords(const OrderedInstances& ordered,
                                          RecordKind kind,
                                          OptixTraversableHandle gas,
@@ -67,16 +86,18 @@ struct OrderedInstances {
                                          const Gpu& gpu);
 
 // Points every record of `records` at `gas`: each still instance, and the
-// motion transform of each moving one.
+// motion transform of each moving one. A rebuild moves a GAS to new memory
+// and a new handle; this rewrites only the handles, not the transforms.
 [[nodiscard]] Result<void> PointAt(const InstanceRecords& records,
                                    OptixTraversableHandle gas,
                                    cudaStream_t stream);
 
-// The number of records of `records`.
+// The number of records of `records`, still and moving.
 [[nodiscard]] std::uint32_t CountOf(const InstanceRecords& records);
 
 // Copies `records` into `input`, an array of OptixInstance, from the record
-// `first` on.
+// `first` on: the still records, then the moving ones. The copies are
+// queued on `stream`, within the GPU's memory.
 [[nodiscard]] Result<void> CopyRecords(const InstanceRecords& records,
                                        ext::cuda::DeviceBuffer& input,
                                        std::uint32_t first,

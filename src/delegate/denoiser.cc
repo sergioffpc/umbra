@@ -1,5 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a Denoiser runs Open Image Denoise's three RT filters over a render
+// product's color, albedo and normal. Why they are three, and what each
+// does, is in src/delegate/denoiser.h.
+//
+// 1. Create makes the OIDN device (CUDA on the chosen GPU, else the CPU)
+//    and three RT filters: one for the albedo, one for the normal, and the
+//    color's, set to HDR input, clean auxiliary images and high quality,
+//    each with a progress monitor.
+// 2. Denoise checks that the images hold width × height pixels, then sizes
+//    the four device buffers (color and output RGBA, albedo and normal RGB)
+//    only when the size changed, binding them to the filters and committing
+//    them once per size: OIDN prepares a filter for its images when the
+//    filter is committed.
+// 3. It copies the color, albedo and normal into the device buffers.
+// 4. It runs the albedo prefilter and the normal prefilter in place, each
+//    writing its denoised image over its input, then the color filter,
+//    which reads the cleaned albedo and normal and writes the output.
+// 5. It copies the output back, and copies the color's alpha into it, as
+//    the filters read and write only the RGB of an RGBA pixel, through a
+//    pixel stride of four floats.
+//
+// The progress phase counts the image's pixels once: a third for each
+// filter, added as OIDN's monitor reports the fraction of a filter done,
+// and completed when the filter returns.
 
 #include "denoiser.h"
 
@@ -31,9 +56,11 @@ using ::umbra::ext::oidn::Buffer;
 using ::umbra::ext::oidn::Filter;
 using ::umbra::ext::oidn::Image;
 
-// The bytes of an RGBA pixel, as the color and the output hold it, and of
-// an RGB one, as the albedo and the normal hold it.
+// The bytes of an RGBA pixel of float32, as the color and the output hold
+// it: also the pixel stride the color filter reads its RGB through.
 constexpr std::size_t kRgbaBytes = 4 * sizeof(float);
+// The bytes of an RGB pixel of float32, as the albedo and the normal hold
+// it, tightly packed.
 constexpr std::size_t kRgbBytes = 3 * sizeof(float);
 
 // The progress of one filter: the share of the phase's pixels it counts,
@@ -76,6 +103,9 @@ class FilterProgress {
     }
     const auto target = static_cast<std::uint64_t>(
         std::clamp(fraction, 0.0, 1.0) * static_cast<double>(share_));
+    // Raise counted_ to target and add the difference, unless another
+    // thread has already raised it as far: the thread whose exchange wins
+    // adds exactly the pixels it raised it by.
     std::uint64_t counted = counted_.load(std::memory_order_relaxed);
     while (counted < target) {
       if (counted_.compare_exchange_weak(counted, target,
@@ -86,13 +116,18 @@ class FilterProgress {
     }
   }
 
-  // Null until Begin.
+  // The phase the filter counts into; null until Begin.
   core::ProgressPhase* phase_ = nullptr;
+  // The pixels the filter counts in all, once it completes.
   std::uint64_t share_ = 0;
+  // The pixels counted so far, at most share_: atomic, as the monitor runs
+  // on OIDN's threads, and only ever raised, so that a fraction reported
+  // late never counts a pixel twice.
   std::atomic<std::uint64_t> counted_{0};
 };
 
-// The OIDN device on `device`, committed.
+// The OIDN device on `device`, committed: OIDN's CUDA device on the GPU of
+// its CUDA ordinal, else its CPU device. Fails with OIDN's cause.
 std::expected<ext::oidn::Device, Error> NewDevice(const DenoiseDevice& device) {
   if (device.cuda_ordinal.has_value()) {
     return ext::oidn::Device::CreateCuda(*device.cuda_ordinal);
@@ -100,7 +135,9 @@ std::expected<ext::oidn::Device, Error> NewDevice(const DenoiseDevice& device) {
   return ext::oidn::Device::CreateCpu();
 }
 
-// The pixels of `images`: 0 when its spans do not hold them.
+// The pixels of `images`, width × height: 0 when either is not above 0 or
+// when a span does not hold exactly that many pixels of its channels (4
+// for the color and the output, 3 for the albedo and the normal).
 std::size_t PixelsOf(const DenoiseImages& images) {
   if (images.width <= 0 || images.height <= 0) {
     return 0;
@@ -113,7 +150,8 @@ std::size_t PixelsOf(const DenoiseImages& images) {
   return fits ? pixels : 0;
 }
 
-// Copies the alpha of the color of `images` into their output.
+// Copies the alpha of the color of `images` into their output: the fourth
+// float of every RGBA pixel, which no filter writes.
 void CopyAlpha(const DenoiseImages& images) {
   for (auto&& [denoised_alpha, noisy_alpha] : std::views::zip(
            images.output | std::views::drop(3) | std::views::stride(4),
@@ -135,38 +173,54 @@ DenoiseDevice DenoiseDeviceOf(std::span<const Gpu> gpus) {
   return denoise_device;
 }
 
+// The OIDN objects of a Denoiser, which outlive every denoise.
 struct Denoiser::State {
+  // Takes `created`, the committed device the filters will be created on.
   explicit State(ext::oidn::Device created) : device(std::move(created)) {}
 
+  // The OIDN device every filter and buffer belongs to.
   ext::oidn::Device device;
-  // The prefilters of the albedo and the normal, the color's filter, and
-  // their progress.
+  // The prefilter of the albedo, which denoises it in place.
   Filter albedo_filter;
+  // The prefilter of the normal, which denoises it in place.
   Filter normal_filter;
+  // The color's filter: HDR, clean auxiliary images, high quality.
   Filter color_filter;
+  // The progress of each filter, which its monitor holds a pointer to: they
+  // must not move while the filters live, which holds as the Denoiser keeps
+  // its State behind a pointer.
   FilterProgress albedo_progress;
   FilterProgress normal_progress;
   FilterProgress color_progress;
-  // The buffers, in the device's memory, for width × height pixels.
+  // The buffers, in the device's memory, for width × height pixels: the
+  // color and the output RGBA, the albedo and the normal RGB. An empty
+  // color buffer marks them unusable, after a failure, so that the next
+  // denoise allocates them again.
   Buffer color;
   Buffer albedo;
   Buffer normal;
   Buffer output;
+  // The size, in pixels, the buffers are allocated and the filters
+  // committed for; 0 × 0 before the first denoise and after a failure.
   std::int32_t width = 0;
   std::int32_t height = 0;
 
   // Creates the filters, with their parameters and progress monitors.
   std::expected<void, Error> CreateFilters();
   // Sizes the buffers for `images`, if they are not, and binds them to the
-  // filters.
+  // filters: a frame of the same size reuses the buffers and the committed
+  // filters as they are.
   std::expected<void, Error> Resize(const DenoiseImages& images);
-  // Allocates the buffers for `pixels` pixels.
+  // Allocates the buffers for `pixels` pixels, freeing the old ones first so
+  // that the device never holds both.
   std::expected<void, Error> Allocate(std::size_t pixels);
-  // Binds the buffers to the filters, and commits them.
+  // Binds the buffers to the filters, as images of `columns` × `rows`
+  // pixels, and commits them.
   void BindImages(std::size_t columns, std::size_t rows);
   // Copies the color, the albedo and the normal of `images` to the device.
   std::expected<void, Error> Upload(const DenoiseImages& images);
-  // Runs the three filters over `pixels` pixels, counting them into `phase`.
+  // Runs the three filters over `pixels` pixels, counting them into
+  // `phase`: the prefilters first, as the color's filter reads their output.
   std::expected<void, Error> RunFilters(std::size_t pixels,
                                         core::ProgressPhase& phase);
   // Runs `filter`, counting `share` pixels into `phase` through `progress`.
@@ -178,12 +232,18 @@ struct Denoiser::State {
 };
 
 std::expected<void, Error> Denoiser::State::CreateFilters() {
+  // RT is OIDN's filter for ray traced images; given only an albedo or a
+  // normal image, it denoises that image alone.
   albedo_filter = Filter::Create(device, "RT");
   normal_filter = Filter::Create(device, "RT");
   color_filter = Filter::Create(device, "RT");
   if (auto checked = device.Check("create its filters"); !checked.has_value()) {
     return checked;
   }
+  // The color is radiance (the flux a ray carries per unit projected area and
+  // solid angle, in W/(m²·sr); see src/delegate/light.h), unbounded above; its
+  // albedo and normal will be the prefilters' output, so the filter may take
+  // them as noise-free.
   color_filter.Enable("hdr");
   color_filter.Enable("cleanAux");
   color_filter.SetQuality(ext::oidn::Quality::kHigh);
@@ -213,6 +273,7 @@ std::expected<void, Error> Denoiser::State::Resize(
   }
   width = images.width;
   height = images.height;
+  // Four buffers: two of RGBA pixels and two of RGB ones.
   UMBRA_LOG_DEBUG(
       kOidn, "buffers for {}x{} pixels, {}", width, height,
       core::FormatBytes(2 * columns * rows * (kRgbaBytes + kRgbBytes)));
@@ -256,6 +317,8 @@ void Denoiser::State::BindImages(std::size_t columns, std::size_t rows) {
         .pixel_stride = kRgbaBytes,
     };
   };
+  // Each prefilter writes its output over its input, so that the color's
+  // filter reads the cleaned images from the same buffers.
   albedo_filter.SetImage("albedo", rgb(albedo));
   albedo_filter.SetImage("output", rgb(albedo));
   normal_filter.SetImage("normal", rgb(normal));
@@ -279,6 +342,8 @@ std::expected<void, Error> Denoiser::State::Upload(
 
 std::expected<void, Error> Denoiser::State::RunFilters(
     std::size_t pixels, core::ProgressPhase& phase) {
+  // The color's filter counts what the two thirds leave, so that the
+  // three shares add up to exactly `pixels`.
   const std::uint64_t third = pixels / 3;
   if (auto run = Run(albedo_filter, albedo_progress, third, phase);
       !run.has_value()) {

@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the umbra app writes a render product.
+//
+// 1. Make one OpenEXR layer per render var, in the product's order, viewing
+//    the var's pixels in place: no copy is made.
+// 2. Convert the camera's Imath matrices to the row-major float arrays the
+//    file's worldToCamera and worldToNDC attributes hold.
+// 3. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
+//    which writes a .tmp file beside it and then replaces the file, so a
+//    failed write leaves the previous file as it was.
 
 #include "product_file.h"
 
@@ -36,6 +46,8 @@ std::expected<void, core::Error> WriteProduct(
     });
   }
   const std::string software = std::format("umbra {}", core::Version());
+  // The data window is the product's pixel window, its origin in pixels of
+  // the display window, which is the resolution.
   return ext::oiio::WriteExr({
       .file = product.file,
       .resolution = product.resolution,

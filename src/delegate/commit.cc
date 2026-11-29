@@ -1,5 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a commit runs: the render settings first, since they decide which
+// cameras the devices need, then the content of the frame, then the change
+// set, handed to every device at once. The sync-then-commit model it
+// belongs to is in src/delegate/hydra.h.
+//
+// 1. Find the RenderSettings prim the render uses, and check its dicing
+//    rate.
+// 2. Index the settings' camera, then convert the render products, each
+//    indexing its own camera; any camera held that no settings or product
+//    sees through any more is removed.
+// 3. Commit the materials that synced, then the lights, then each mesh as
+//    a prototype; a prototype reads its materials, made on demand for
+//    umbra's own, so materials no prototype reads any more are removed only
+//    after every mesh.
+// 4. Report the warnings of the content, then fail on the first fatal
+//    error, a material's before a light's; warn of light linking last.
+// 5. Build the change set as views of the host copies, describe it in the
+//    debug log when that is enabled, and commit it on every device in
+//    parallel, each on its own host thread.
+// 6. Only once every device has committed, recycle the ids this commit
+//    freed, for the next commit, and record the shutter the prims were
+//    sampled over.
 
 #include "commit.h"
 
@@ -60,7 +83,11 @@ class FrameCommit {
   ~FrameCommit() = default;
 
   // The render settings of `settings` and the frame parameters, with the
-  // cameras they see through; the description is left empty.
+  // cameras they see through; the description is left empty. Once every
+  // product has indexed its camera, the cameras none indexed are unseen
+  // and removed. Of the frame parameters, which the render pass completes
+  // for each product, only the shutter and the settings' camera are known
+  // here.
   std::expected<Committed, Error> CommitSettings(
       const RenderSettingsPrim& settings);
 
@@ -80,17 +107,29 @@ class FrameCommit {
       const device::ChangeSet& change_set) const;
 
  private:
-  // Counts the motion of the instancers that synced.
+  // Counts the motion of the instancers that synced, for the warnings about
+  // prims resampled or rendered without motion blur.
   void TallyInstancers();
 
+  // What the commit was asked for, and the prims Hydra synced; both
+  // outlive the commit.
   const CommitInputs* inputs_;
   const SyncedPrims* prims_;
+  // What the devices hold, which this commit reads and updates.
   Ledger* ledger_;
+  // The warnings, deduplicated against those of earlier commits.
   Warnings warnings_;
+  // The change set being built. The members below hold pointers to it, and
+  // to one another, so their order of declaration is their order of
+  // construction.
   ChangeSetBuilder changes_;
+  // The textures, which the materials and lights read.
   Textures textures_;
+  // The materials, which the prototypes read.
   Materials materials_;
+  // What resampling did with the motion of every prim committed.
   MotionTallies motion_;
+  // The cameras the settings and products see through.
   Cameras cameras_;
   // The path of the camera the settings see through.
   std::string camera_;
@@ -160,6 +199,7 @@ void FrameCommit::TallyInstancers() {
 }
 
 std::expected<void, Error> FrameCommit::CommitContent() {
+  // Materials first: a prototype's AssignMaterials needs their ids.
   materials_.CommitPrims();
   Lights lights(*prims_, *ledger_, motion_, textures_, changes_);
   lights.CommitAll();
@@ -169,6 +209,7 @@ std::expected<void, Error> FrameCommit::CommitContent() {
     geometry.Commit(path, *mesh);
   }
   geometry.RemoveGone(*prims_);
+  // Only now is every read of a material known.
   materials_.RemoveUnread();
   for (const auto& [path, prim] : prims_->unsupported) {
     geometry.Add(*prim);
@@ -221,12 +262,16 @@ std::expected<Committed, Error> Commit(
     committed->description =
         commit.DescribeCommit(committed->settings, change_set);
   }
+  // The devices copy from the same views at once: the change set is read
+  // only, and each device writes only its own memory.
   const auto commit_on_device = [&change_set](device::Device& device) {
     return device.Commit(change_set);
   };
   if (auto done = OnEachDevice(devices, commit_on_device); !done.has_value()) {
     return std::unexpected(std::move(done.error()));
   }
+  // Freed ids become free only now, so that no id is removed and added in
+  // the same change set.
   ledger.Recycle();
   ledger.shutter = prims.shutter;
   return committed;

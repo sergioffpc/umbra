@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the CUDA bridge calls the runtime.
+//
+// 1. Each call hands the runtime its arguments and turns its error code
+//    into a message with Check.
+// 2. A failure to describe a GPU also clears the runtime's last error, so
+//    that the calls after it do not report it again.
 
 #include "umbra/ext/cuda/runtime.h"
 

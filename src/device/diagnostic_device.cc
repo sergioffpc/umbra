@@ -1,5 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the diagnostic device checks each change set against what it holds
+// from the commits before, and digests what it holds. A change set gives
+// the prims added, updated and removed by id, and applies removals, then
+// updates, then additions; see include/umbra/device/change_set.h and
+// include/umbra/device/id_table.h.
+//
+// The device keeps no value of a prim, only a record of it: its path, the
+// sizes a later partial update is checked against, its references to other
+// prims by id, and a 64-bit FNV-1a digest of each part an update may
+// replace. A commit runs in five steps:
+//
+// 1. Log what the change set holds: a summary at debug level, each prim
+//    added at trace level, and each prim updated or removed at debug level,
+//    a removed one by the path the device held for it before the commit.
+// 2. Copy the state, and apply the ids of every kind to the copy: removals,
+//    updates and additions by ApplyIds, then a shrink of each table to its
+//    kind's id count. Ids are applied before any content is checked, since
+//    a prim may refer to another the same change set adds.
+// 3. Check the content of every prim added or updated, and record it into
+//    its slot, kind by kind in the order references point: textures, which
+//    refer to nothing; cameras; materials and lights, which refer to
+//    textures; then prototypes, which refer to materials. An updated
+//    prototype is checked against its record: its flags, the members they
+//    name, and the sizes it keeps from earlier commits.
+// 4. Check every reference the kept prims make: a prototype not updated may
+//    read a material this commit removed, and a dome light a portal it
+//    removed.
+// 5. When every check passes, replace the state with the copy, and log what
+//    it holds with its digest; otherwise drop the copy and fail, holding
+//    what it held before.
+//
+// The digest of the state hashes each prim under its path (a texture under
+// its file and color space), with its references resolved to the paths of
+// the prims they name, and sorts the prims by path first: the ids, which
+// the render delegate assigns and reuses as it sees fit, never reach it.
 
 #include "umbra/device/diagnostic_device.h"
 
@@ -39,10 +75,18 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
+// The result of a check: empty when it passes, else a kInternal error that
+// names the prim and the inconsistency.
 using Checked = std::expected<void, Error>;
+// A 64-bit FNV-1a hash.
 using Digest = std::uint64_t;
 
-// A 64-bit FNV-1a hash of what it is given, in order.
+// A 64-bit FNV-1a hash of what it is given, in order. FNV-1a hashes one byte
+// at a time, h ← (h ⊕ byte) · p mod 2⁶⁴, from an offset basis; it is fast,
+// and spreads a change of one byte over the whole digest, which is all a
+// digest compared for equality needs. It is not cryptographic. Each
+// variable-length part is hashed with its length first, so that two
+// sequences of parts cannot run into each other and hash alike.
 class Hasher {
  public:
   // Hashes the number of `values`, then their bytes: those of a type with
@@ -74,6 +118,8 @@ class Hasher {
     }
   }
 
+  // Hashes the bytes of `value`, of a type with no padding: padding bytes
+  // hold anything, and would make equal values hash apart.
   template <typename T>
   void Value(const T& value) {
     static_assert(std::is_trivially_copyable_v<T>);
@@ -83,22 +129,29 @@ class Hasher {
   // Hashes the elements of `matrix`, row by row.
   void Value(const Imath::M44d& matrix) { Value(RowMajor<double>(matrix)); }
 
+  // Hashes the length of `text`, then its characters.
   void Text(std::string_view text) {
     Span(std::span<const char>(text.data(), text.size()));
   }
 
+  // The hash of everything given so far; giving more continues it.
   [[nodiscard]] Digest digest() const { return digest_; }
 
  private:
+  // FNV's 64-bit offset basis: the hash of nothing.
   static constexpr Digest kOffset = 14695981039346656037ULL;
+  // FNV's 64-bit prime, 2⁴⁰ + 2⁸ + 0xb3.
   static constexpr Digest kPrime = 1099511628211ULL;
 
+  // Hashes `bytes`, one at a time: xor it in, then multiply by kPrime,
+  // wrapping modulo 2⁶⁴.
   void Raw(std::span<const std::byte> bytes) {
     for (const std::byte byte : bytes) {
       digest_ = (digest_ ^ static_cast<Digest>(byte)) * kPrime;
     }
   }
 
+  // The hash so far.
   Digest digest_ = kOffset;
 };
 
@@ -106,48 +159,82 @@ class Hasher {
 // checked against, its materials, and a digest of each part an update
 // replaces.
 struct PrototypeRecord {
+  // Its prim's path, which an update must repeat.
   std::string path;
+  // The points of each motion sample, which an update of its points alone
+  // must keep, and its per-vertex primvars must count.
   std::size_t points = 0;
+  // Its source faces, which its per-face primvars must count.
   std::size_t faces = 0;
+  // Its triangles, which its per-corner primvars and triangle materials
+  // must count.
   std::size_t triangles = 0;
+  // The ids of its materials, its own first, which must stay held.
   std::vector<MaterialId> materials;
+  // The digest of its instances: their transforms and primvars (kPlacement).
   Digest placement = 0;
+  // The digest of its points at every motion sample (kPoints, kTopology).
   Digest point_values = 0;
+  // The digest of its triangles, source faces, face vertex counts and
+  // sidedness (kTopology).
   Digest topology = 0;
+  // The digest of its normals and other primvars (kPrimvars).
   Digest primvars = 0;
+  // The digest of the material index of each triangle (kMaterials); the
+  // materials themselves are resolved by path in the state's digest.
   Digest triangle_materials = 0;
+  // The digest of its emission, or of its having none (kEmission).
   Digest emission = 0;
 };
 
 // What the device keeps of a light: its path, the index of its shape, its
 // texture, a dome's portals, and a digest of the rest.
 struct LightRecord {
+  // Its prim's path.
   std::string path;
+  // The index of its shape's alternative in Light::Shape, which tells a
+  // portal from the other shapes.
   std::size_t shape = 0;
+  // The texture of a rect or dome light, if it has one.
   std::optional<TextureId> texture;
+  // The portals of a dome light, by id; empty for every other light.
   std::vector<LightId> portals;
+  // The digest of its instances, shape, emission, IES profile and tilt
+  // factors, without its texture and portals, which are references.
   Digest digest = 0;
 };
 
-// The index of a portal in Light::Shape.
+// The index of a portal in Light::Shape: what a dome's portal must hold.
 constexpr std::size_t kPortalShape =
     Light::Shape(std::in_place_type<Light::Portal>).index();
 
 // What the device keeps of a material: its path, the textures its
 // parameters read in order, and a digest of the rest.
 struct MaterialRecord {
+  // Its prim's path.
   std::string path;
+  // Each texture parameter of its nodes, by id, in the order the digest
+  // met them; the digest holds each one's place in this list.
   std::vector<TextureId> textures;
+  // The digest of its nodes, parameters, connections and surface output,
+  // each texture as its place in `textures`.
   Digest digest = 0;
 };
 
+// What the device keeps of a camera: its path, and a digest of the rest.
 struct CameraRecord {
+  // Its prim's path.
   std::string path;
+  // The digest of its projection, transforms, lens and exposure.
   Digest digest = 0;
 };
 
+// What the device keeps of a texture: what names it whatever its id, and
+// all a texture has besides its id.
 struct TextureRecord {
+  // The absolute path of its file.
   std::string file;
+  // The color space of its texels, by its OpenColorIO name.
   std::string color_space;
 };
 
@@ -226,12 +313,18 @@ Checked Apply(std::string_view kind, std::uint32_t count,
 
 // What the primvars of a mesh are counted against.
 struct MeshShape {
+  // The points of each motion sample: the values of a per-vertex primvar.
   std::size_t points = 0;
+  // The source faces: the values of a per-face primvar.
   std::size_t faces = 0;
+  // The triangles: a per-corner primvar has three indices for each.
   std::size_t triangles = 0;
 };
 
-// The values a primvar at `rate` needs on `shape`.
+// The values a primvar at `rate` needs on `shape`: at least that many for a
+// constant one, which may hold an array, exactly that many otherwise. A
+// per-corner primvar reaches its values through indices, so it may hold any
+// number, and needs 0.
 std::size_t Needed(PrimvarRate rate, const MeshShape& shape) {
   switch (rate) {
     case PrimvarRate::kConstant:
@@ -246,7 +339,8 @@ std::size_t Needed(PrimvarRate rate, const MeshShape& shape) {
   return 0;
 }
 
-// Checks the indices of a per-corner primvar of `count` values.
+// Checks the indices of a per-corner primvar of `count` values: three per
+// triangle, each naming one of its values.
 Checked CheckCorners(const Primvar& primvar, std::size_t count,
                      const MeshShape& shape, std::string_view owner) {
   if (primvar.indices.size() != shape.triangles * 3) {
@@ -305,6 +399,7 @@ Checked CheckCount(const Primvar& primvar, const MeshShape& shape,
         std::format("{}: {} has indices, and is not per corner", owner, what));
   }
   const std::size_t needed = Needed(primvar.rate, shape);
+  // A constant primvar may be an array, so it holds one value or more.
   const bool matches = primvar.rate == PrimvarRate::kConstant ? count >= needed
                                                               : count == needed;
   if (!matches) {
@@ -315,7 +410,7 @@ Checked CheckCount(const Primvar& primvar, const MeshShape& shape,
 }
 
 // Checks a primvar of a mesh of `shape`, or of an instance, which is
-// constant.
+// constant: its numbers, then their count.
 Checked CheckPrimvar(const Primvar& primvar, const MeshShape& shape,
                      std::string_view owner) {
   const std::string what = std::format("primvar {}", primvar.name);
@@ -352,6 +447,7 @@ Checked CheckInstance(const Instance& instance, std::string_view name) {
           std::format("{}: primvar {} is not constant", name, primvar.name));
     }
   }
+  // A constant primvar is counted against no mesh: the empty shape.
   return CheckPrimvars(instance.primvars, {}, name);
 }
 
@@ -372,8 +468,8 @@ Checked CheckInstances(std::span<const Instance> instances,
   return {};
 }
 
-// Checks the points of a prototype: one array or more, as long as each
-// other, aligned.
+// Checks the points of a prototype: one array or more, one per motion
+// sample, as long as each other, aligned.
 Checked CheckPoints(const Prototype& prototype, std::string_view owner) {
   if (prototype.points.empty()) {
     return Inconsistent(std::format("{}: no points", owner));
@@ -392,7 +488,10 @@ Checked CheckPoints(const Prototype& prototype, std::string_view owner) {
   return {};
 }
 
-// Checks the triangles of a prototype and their source faces.
+// Checks the triangles of a prototype and their source faces: every index
+// names a point, every triangle has a source face, every source face names
+// a polygon of face_vertex_counts, and each array is aligned. Its points
+// must have been checked first.
 Checked CheckTriangles(const Prototype& prototype, std::string_view owner) {
   const std::size_t points = prototype.points.front().size();
   for (const Triangle& triangle : prototype.triangles) {
@@ -426,7 +525,8 @@ Checked CheckTriangles(const Prototype& prototype, std::string_view owner) {
 }
 
 // Checks the materials of a prototype of `triangles` triangles: one or
-// more, each held, and those of its triangles.
+// more, each held, and those of its triangles, none or one per triangle,
+// each an index into its materials.
 Checked CheckMaterials(const Prototype& prototype, std::size_t triangles,
                        const Materials& materials, std::string_view owner) {
   if (prototype.materials.empty()) {
@@ -469,13 +569,15 @@ Checked CheckNormals(const Primvar& normals, const MeshShape& shape,
   return CheckPrimvar(normals, shape, owner);
 }
 
+// How messages name a prototype, by id and path:
 // "prototype 3 (/World/Car/Body)".
 std::string PrototypeName(const Prototype& prototype) {
   return std::format("prototype {} ({})", std::to_underlying(prototype.id),
                      prototype.path);
 }
 
-// The shape of a prototype whose points and triangles are given.
+// The shape of a prototype whose points and triangles are given, from the
+// first motion sample, which every other matches.
 MeshShape ShapeOf(const Prototype& prototype) {
   return {
       .points = prototype.points.front().size(),
@@ -484,7 +586,9 @@ MeshShape ShapeOf(const Prototype& prototype) {
   };
 }
 
-// Checks a prototype added.
+// Checks a prototype added, whole, against the materials held once the
+// commit's ids are applied: its points first, which the rest is counted
+// against, then its triangles, normals, primvars, materials and instances.
 Checked CheckPrototype(const Prototype& prototype, const Materials& materials) {
   const std::string owner = PrototypeName(prototype);
   if (auto points = CheckPoints(prototype, owner); !points.has_value()) {
@@ -500,7 +604,8 @@ Checked CheckPrototype(const Prototype& prototype, const Materials& materials) {
       .and_then([&] { return CheckInstances(prototype.instances, owner); });
 }
 
-// Whether `primvar` gives nothing.
+// Whether `primvar` gives nothing: no number and no index, as the normals
+// of an update that does not name kPrimvars.
 bool IsEmpty(const Primvar& primvar) {
   return primvar.floats.empty() && primvar.integers.empty() &&
          primvar.indices.empty();
@@ -508,7 +613,9 @@ bool IsEmpty(const Primvar& primvar) {
 
 // A member of an updated prototype, with the flags that name it.
 struct Member {
+  // Its name in messages.
   std::string_view name;
+  // The flags whose update gives it: any of them.
   ChangeFlags flags;
 };
 
@@ -529,7 +636,8 @@ constexpr std::array<Member, 10> kMembers = {
     Member{.name = "emission", .flags = ChangeFlags::kEmission},
 };
 
-// How many elements `prototype` gives of each of kMembers.
+// How many elements `prototype` gives of each of kMembers, in its order: 0
+// for a member it does not give, 1 for normals or emission when given.
 std::array<std::size_t, kMembers.size()> MemberSizes(
     const Prototype& prototype) {
   return {
@@ -561,7 +669,10 @@ Checked CheckOnlyNamed(const UpdatedPrototype& updated,
 }
 
 // Checks the flags of an updated prototype: some, kTopology with kPrimvars
-// and kMaterials, and not with kPoints.
+// and kMaterials, and not with kPoints. New triangles invalidate every
+// primvar and triangle material, which index them, so they must come
+// along; and kTopology already gives the points, which kPoints would only
+// repeat.
 Checked CheckFlags(ChangeFlags flags, std::string_view owner) {
   if (flags == ChangeFlags::kNone) {
     return Inconsistent(std::format("{}: updated with no change", owner));
@@ -581,7 +692,9 @@ Checked CheckFlags(ChangeFlags flags, std::string_view owner) {
 }
 
 // Checks the points and triangles of an updated prototype against `held`,
-// and gives its shape once updated.
+// and gives its shape once updated: the update's own with kTopology, which
+// replaces both; else the held shape, whose number of points new points
+// must keep, since its triangles still index them.
 std::expected<MeshShape, Error> CheckShape(const UpdatedPrototype& updated,
                                            const PrototypeRecord& held,
                                            std::string_view owner) {
@@ -616,7 +729,9 @@ std::expected<MeshShape, Error> CheckShape(const UpdatedPrototype& updated,
 }
 
 // Checks the primvars, materials and instances of a prototype updated,
-// `shape` once updated, against what the device holds of it.
+// `shape` once updated, against what the device holds of it. Only the
+// members its flags name are checked; the others it keeps, and they were
+// checked at an earlier commit.
 Checked CheckUpdatedValues(const UpdatedPrototype& updated,
                            const MeshShape& shape, const PrototypeRecord& held,
                            const Materials& materials, std::string_view owner) {
@@ -637,6 +752,7 @@ Checked CheckUpdatedValues(const UpdatedPrototype& updated,
       return checked;
     }
   } else if (shape.triangles != held.triangles) {
+    // Kept triangle materials would count the old triangles.
     return Inconsistent(std::format(
         "{}: its triangles changed, and its materials did not", owner));
   }
@@ -646,7 +762,9 @@ Checked CheckUpdatedValues(const UpdatedPrototype& updated,
   return {};
 }
 
-// Checks a prototype updated, against what the device holds of it.
+// Checks a prototype updated, against what the device holds of it: the
+// same path, valid flags, only the members they name, then its shape and
+// the values it gives.
 Checked CheckUpdate(const UpdatedPrototype& updated,
                     const PrototypeRecord& held, const Materials& materials) {
   const Prototype& prototype = updated.prototype;
@@ -678,7 +796,8 @@ Checked CheckTextureHeld(TextureId texture, const Textures& textures,
   return {};
 }
 
-// Checks a parameter of a node.
+// Checks a parameter of a node: a texture it names is held, and an array
+// of numbers is aligned. Other values need no check.
 Checked CheckParameter(const Parameter& parameter, const Textures& textures,
                        std::string_view owner) {
   const std::string what = std::format("parameter {}", parameter.name);
@@ -716,7 +835,9 @@ Checked CheckNode(const MaterialNode& node, std::size_t nodes,
   return {};
 }
 
-// Checks a material added or updated.
+// Checks a material added or updated: its surface output and every
+// connection come from one of its nodes, and every texture it reads is
+// held.
 Checked CheckMaterial(const MaterialNetwork& material,
                       const Textures& textures) {
   const std::string owner = std::format(
@@ -736,7 +857,7 @@ Checked CheckMaterial(const MaterialNetwork& material,
   return {};
 }
 
-// The texture of a light's shape, if any.
+// The texture of a light's shape, if any: only a rect and a dome have one.
 std::optional<TextureId> TextureOf(const Light::Shape& shape) {
   if (const auto* rect = std::get_if<Light::Rect>(&shape)) {
     return rect->texture;
@@ -748,7 +869,8 @@ std::optional<TextureId> TextureOf(const Light::Shape& shape) {
 }
 
 // Checks the IES profile of a light, if any: its candelas fill its grid of
-// angles, and its arrays are aligned.
+// angles, one per vertical angle at each horizontal angle, and its arrays
+// are aligned (see src/delegate/ies_profile.h).
 Checked CheckIesProfile(const std::optional<IesProfile>& profile,
                         std::string_view owner) {
   if (!profile.has_value()) {
@@ -774,7 +896,11 @@ Checked CheckIesProfile(const std::optional<IesProfile>& profile,
   return {};
 }
 
-// Checks a light added or updated.
+// Checks a light added or updated: its texture held, instances without
+// primvars, its IES profile, one tilt factor per instance (see
+// src/delegate/ies_tilt.h), and its instances. Its portals are checked by
+// CheckHeldPortals once every light is recorded, since the record that
+// says a light is a portal may be written after the dome's.
 Checked CheckLight(const Light& light, const Textures& textures) {
   const std::string owner =
       std::format("light {} ({})", std::to_underlying(light.id), light.path);
@@ -805,7 +931,8 @@ Checked CheckLight(const Light& light, const Textures& textures) {
   return CheckInstances(light.instances, owner);
 }
 
-// Checks a camera added or updated.
+// Checks a camera added or updated: a transform per motion sample, at
+// least one, aligned.
 Checked CheckCamera(const Camera& camera) {
   const std::string owner =
       std::format("camera {} ({})", std::to_underlying(camera.id), camera.path);
@@ -828,7 +955,7 @@ Checked CheckTexture(const Texture& texture) {
   return {};
 }
 
-// Hashes a primvar into `hasher`.
+// Hashes a primvar into `hasher`: its name, rate, components and arrays.
 void HashPrimvar(const Primvar& primvar, Hasher& hasher) {
   hasher.Text(primvar.name);
   hasher.Value(primvar.rate);
@@ -838,6 +965,7 @@ void HashPrimvar(const Primvar& primvar, Hasher& hasher) {
   hasher.Span(primvar.indices);
 }
 
+// The digest of `instances`: each one's transforms and primvars, in order.
 Digest PlacementDigest(std::span<const Instance> instances) {
   Hasher hasher;
   hasher.Value(instances.size());
@@ -851,6 +979,7 @@ Digest PlacementDigest(std::span<const Instance> instances) {
   return hasher.digest();
 }
 
+// The digest of a prototype's points, every motion sample in order.
 Digest PointsDigest(const Prototype& prototype) {
   Hasher hasher;
   hasher.Value(prototype.points.size());
@@ -860,6 +989,8 @@ Digest PointsDigest(const Prototype& prototype) {
   return hasher.digest();
 }
 
+// The digest of a prototype's topology: its triangles, source faces, face
+// vertex counts and sidedness, the members kTopology gives besides points.
 Digest TopologyDigest(const Prototype& prototype) {
   Hasher hasher;
   hasher.Span(prototype.triangles);
@@ -869,6 +1000,8 @@ Digest TopologyDigest(const Prototype& prototype) {
   return hasher.digest();
 }
 
+// The digest of a prototype's normals and other primvars, the members
+// kPrimvars gives.
 Digest PrimvarsDigest(const Prototype& prototype) {
   Hasher hasher;
   HashPrimvar(prototype.normals, hasher);
@@ -879,12 +1012,15 @@ Digest PrimvarsDigest(const Prototype& prototype) {
   return hasher.digest();
 }
 
+// The digest of the material index of each triangle of a prototype.
 Digest TriangleMaterialsDigest(const Prototype& prototype) {
   Hasher hasher;
   hasher.Span(prototype.triangle_materials);
   return hasher.digest();
 }
 
+// The digest of a prototype's emission: whether it emits, and if it does,
+// its intensity, exposure, normalization, color and color temperature.
 Digest EmissionDigest(const std::optional<Emission>& emission) {
   Hasher hasher;
   hasher.Value(emission.has_value());
@@ -899,7 +1035,9 @@ Digest EmissionDigest(const std::optional<Emission>& emission) {
   return hasher.digest();
 }
 
-// Applies to `record` the members of `prototype` that `changes` names.
+// Applies to `record` the members of `prototype` that `changes` names:
+// their sizes and digests, and its materials; the rest of the record is
+// kept, as a device keeps the rest of its copy.
 void Record(const Prototype& prototype, ChangeFlags changes,
             PrototypeRecord& record) {
   record.path = prototype.path;
@@ -928,6 +1066,8 @@ void Record(const Prototype& prototype, ChangeFlags changes,
   }
 }
 
+// The flags that name every member of a prototype: what a prototype added
+// gives. kPoints is left out, since kTopology gives the points.
 constexpr ChangeFlags kWhole = ChangeFlags::kPlacement |
                                ChangeFlags::kTopology | ChangeFlags::kPrimvars |
                                ChangeFlags::kMaterials | ChangeFlags::kEmission;
@@ -941,7 +1081,10 @@ void HashTexts(std::span<const std::string_view> texts, Hasher& hasher) {
 }
 
 // Hashes a parameter's value, a texture as its place in `textures`, which it
-// is appended to.
+// is appended to. Its alternative's index comes first, so that values of
+// two types with the same bytes hash apart. A texture's id is not hashed,
+// since ids differ between renders; the state's digest resolves it to its
+// file through `textures`.
 void HashValue(const ParameterValue& value, std::vector<TextureId>& textures,
                Hasher& hasher) {
   hasher.Value(value.index());
@@ -965,6 +1108,8 @@ void HashValue(const ParameterValue& value, std::vector<TextureId>& textures,
       value);
 }
 
+// The record of a material: its path, its textures in the order its
+// parameters name them, and the digest of its network.
 MaterialRecord RecordOf(const MaterialNetwork& material) {
   MaterialRecord record{
       .path = std::string(material.path),
@@ -995,7 +1140,8 @@ MaterialRecord RecordOf(const MaterialNetwork& material) {
   return record;
 }
 
-// Hashes the IES profile of a light, if any.
+// Hashes the IES profile of a light, if any: its angles, candelas, power
+// and normalization.
 void HashIesProfile(const std::optional<IesProfile>& profile, Hasher& hasher) {
   hasher.Value(profile.has_value());
   if (!profile.has_value()) {
@@ -1043,6 +1189,8 @@ std::vector<LightId> PortalsOf(const Light::Shape& shape) {
              : std::vector<LightId>(dome->portals.begin(), dome->portals.end());
 }
 
+// The record of a light: its path, shape, references, and the digest of
+// its instances combined with that of the rest.
 LightRecord RecordOf(const Light& light) {
   LightRecord record{
       .path = std::string(light.path),
@@ -1066,10 +1214,14 @@ LightRecord RecordOf(const Light& light) {
                           [](float factor) { return factor != 1.0F; })) {
     hasher.Span(light.tilt_factors);
   }
+  // Xor joins the digest of its instances, shared with prototypes, to that
+  // of the rest.
   record.digest = PlacementDigest(light.instances) ^ hasher.digest();
   return record;
 }
 
+// The record of a camera: its path, and the digest of its projection,
+// transforms, lens and exposure.
 CameraRecord RecordOf(const Camera& camera) {
   Hasher hasher;
   hasher.Value(camera.projection);
@@ -1084,6 +1236,7 @@ CameraRecord RecordOf(const Camera& camera) {
   return {.path = std::string(camera.path), .digest = hasher.digest()};
 }
 
+// The record of a texture: its file and color space, copied.
 TextureRecord RecordOf(const Texture& texture) {
   return {
       .file = std::string(texture.file),
@@ -1145,7 +1298,9 @@ std::size_t CountHeld(const IdTable<Record, Id>& table) {
 
 }  // namespace
 
-// What the device holds of every kind.
+// What the device holds of every kind: one table per kind, each named as
+// the member of ChangeSet that holds the kind's changes, of the records of
+// the prims held, by id. Copyable, so that a commit applies to a copy.
 struct DiagnosticDevice::State {
   Prototypes prototypes;
   Lights lights;
@@ -1156,9 +1311,12 @@ struct DiagnosticDevice::State {
 
 namespace {
 
+// The state, by a shorter name for the helpers below.
 using State = DiagnosticDevice::State;
 
-// Applies the ids of `changes` to `state`.
+// Applies the ids of `changes` to `state`, kind by kind, each against its
+// id count; step 2 of a commit. It stops at the first id that does not
+// apply.
 Checked ApplyAll(const ChangeSet& changes, State& state) {
   return Apply("prototype", changes.ids.prototypes, changes.prototypes,
                state.prototypes)
@@ -1180,7 +1338,7 @@ Checked ApplyAll(const ChangeSet& changes, State& state) {
 }
 
 // Checks each of `views` with `check`, then records it in `table`, which
-// holds its id.
+// holds its id, replacing the record a prim updated whole had.
 template <typename View, typename Record, typename Id, typename Check>
 Checked CheckAndRecord(std::span<const View> views, const Check& check,
                        IdTable<Record, Id>& table) {
@@ -1216,7 +1374,8 @@ Checked CheckKind(const Changes<View, Id>& changes, const Check& check,
 }
 
 // The record of the prototype `prototype` in `state`, which its ids,
-// applied, hold.
+// applied, hold: a fresh one for a prototype added. Fails only when the ids
+// were not applied, which would be a fault of this file.
 std::expected<PrototypeRecord*, Error> RecordFor(const Prototype& prototype,
                                                  State& state) {
   PrototypeRecord* record = state.prototypes.Find(prototype.id);
@@ -1228,7 +1387,9 @@ std::expected<PrototypeRecord*, Error> RecordFor(const Prototype& prototype,
   return record;
 }
 
-// Checks the prototypes of `changes`, and records them in `state`.
+// Checks the prototypes of `changes`, and records them in `state`: those
+// added whole, those updated against their records, which an update then
+// changes only in the members its flags name.
 Checked CheckPrototypes(const PrototypeChanges& changes, State& state) {
   for (const Prototype& prototype : changes.added) {
     auto record = CheckPrototype(prototype, state.materials).and_then([&] {
@@ -1306,7 +1467,9 @@ Checked CheckHeldReferences(const State& state) {
 }
 
 // Checks the content of every view of `changes` against `state`, the ids
-// held once they are applied, and records it.
+// held once they are applied, and records it; steps 3 and 4 of a commit.
+// Kinds are checked in the order their references point, so that what a
+// view refers to is recorded before it.
 Checked CheckAll(const ChangeSet& changes, State& state) {
   return CheckKind(changes.textures, CheckTexture, state.textures)
       .and_then([&] {
@@ -1333,21 +1496,24 @@ Checked CheckAll(const ChangeSet& changes, State& state) {
       .and_then([&] { return CheckHeldPortals(state); });
 }
 
-// The key of a texture held, which names it whatever its id.
+// The key of a texture held, which names it whatever its id: its file and
+// color space, joined by a newline; empty when the texture is not held.
 std::string TextureKey(const State& state, TextureId texture) {
   const TextureRecord* record = state.textures.Find(texture);
   return record == nullptr ? std::string()
                            : record->file + '\n' + record->color_space;
 }
 
-// The path of the material `material` in `state`.
+// The path of the material `material` in `state`, which names it whatever
+// its id; empty when it is not held.
 std::string_view MaterialPath(const State& state, MaterialId material) {
   const MaterialRecord* record = state.materials.Find(material);
   return record == nullptr ? std::string_view() : record->path;
 }
 
 // Each prim of `table`, by `key`, with its digest, the references to
-// other prims resolved by `resolve`, sorted by key.
+// other prims resolved by `resolve`, sorted by key. Sorting by key, a path
+// or a texture's file, puts the prims in an order no id affects.
 template <typename Record, typename Id, typename Resolve>
 std::vector<std::pair<std::string, Digest>> Entries(
     const IdTable<Record, Id>& table, const Resolve& resolve) {
@@ -1369,7 +1535,9 @@ void HashEntries(std::span<const std::pair<std::string, Digest>> entries,
   }
 }
 
-// The entry of `record`, its textures resolved by `state`.
+// The entry of `record`, its textures resolved by `state` to their keys:
+// its path, and its digest with those keys hashed in, in the order of its
+// parameters.
 std::pair<std::string, Digest> EntryOf(const MaterialRecord& record,
                                        const State& state) {
   Hasher resolved;
@@ -1380,6 +1548,8 @@ std::pair<std::string, Digest> EntryOf(const MaterialRecord& record,
   return {record.path, resolved.digest()};
 }
 
+// The entry of a light: its path, and its digest with its texture's key
+// and its portals' paths hashed in.
 std::pair<std::string, Digest> EntryOf(const LightRecord& record,
                                        const State& state) {
   Hasher resolved;
@@ -1394,6 +1564,9 @@ std::pair<std::string, Digest> EntryOf(const LightRecord& record,
   return {record.path, resolved.digest()};
 }
 
+// The entry of a prototype: its path, and the digests of its parts with
+// its materials' paths hashed in, in order. Its sizes are already in the
+// digests, which hash each array's length.
 std::pair<std::string, Digest> EntryOf(const PrototypeRecord& record,
                                        const State& state) {
   Hasher resolved;
@@ -1410,12 +1583,15 @@ std::pair<std::string, Digest> EntryOf(const PrototypeRecord& record,
 }
 
 // A digest of the prims `state` holds, by their paths and texture files,
-// whatever their ids.
+// whatever their ids: the entries of each kind in turn, each kind sorted by
+// key, and each count hashed first so that kinds cannot run into each
+// other.
 Digest StateDigest(const State& state) {
   Hasher hasher;
   const auto resolve = [&state](const auto& record) {
     return EntryOf(record, state);
   };
+  // A texture is all key: its digest adds nothing.
   HashEntries(Entries(state.textures,
                       [](const TextureRecord& record) {
                         return std::pair{
@@ -1457,20 +1633,22 @@ std::string DescribeAdded(const ChangeSet& changes) {
                      Counted(changes.textures.added.size(), "texture"));
 }
 
-// The number of prims `changes` updates, or removes.
+// The number of prims `changes` updates, of every kind.
 std::size_t CountUpdated(const ChangeSet& changes) {
   return changes.prototypes.updated.size() + changes.lights.updated.size() +
          changes.materials.updated.size() + changes.cameras.updated.size() +
          changes.textures.updated.size();
 }
 
+// The number of prims `changes` removes, of every kind.
 std::size_t CountRemoved(const ChangeSet& changes) {
   return changes.prototypes.removed.size() + changes.lights.removed.size() +
          changes.materials.removed.size() + changes.cameras.removed.size() +
          changes.textures.removed.size();
 }
 
-// Traces each prim `changes` adds.
+// Logs at trace level each prim `changes` adds, by kind, id and path; a
+// texture by its file and color space.
 void TraceAdded(const ChangeSet& changes) {
   for (const Prototype& prototype : changes.prototypes.added) {
     UMBRA_LOG_TRACE(kDevice, "added prototype {} ({})",
@@ -1507,6 +1685,7 @@ void LogUpdated(const Changes<View, Id>& changes) {
 // The name of a record in the debug log: its file for a texture, its path
 // otherwise.
 std::string_view NameOf(const TextureRecord& record) { return record.file; }
+// See the overload above.
 template <typename Record>
 std::string_view NameOf(const Record& record) {
   return record.path;
@@ -1552,6 +1731,7 @@ DiagnosticDevice::~DiagnosticDevice() = default;
 std::string_view DiagnosticDevice::name() const { return "diagnostic"; }
 
 std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
+  // Step 1: log what it received, removals by the paths held before.
   ++commits_;
   UMBRA_LOG_DEBUG(kDevice,
                   "diagnostic: commit {}: {} added, {} updated, {} removed",
@@ -1559,6 +1739,7 @@ std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
                   CountRemoved(changes));
   TraceAdded(changes);
   LogChanges(changes, *state_);
+  // Steps 2 to 4 run on a copy, so that a failure leaves state_ as it was.
   auto state = std::make_unique<State>(*state_);
   if (auto checked = ApplyAll(changes, *state).and_then([&] {
         return CheckAll(changes, *state);
@@ -1566,6 +1747,7 @@ std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
       !checked.has_value()) {
     return checked;
   }
+  // Step 5: the change set is consistent; keep what it applied.
   state_ = std::move(state);
   UMBRA_LOG_DEBUG(
       kDevice,

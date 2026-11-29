@@ -1,5 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the table of render vars, the one place every part of the
+// render delegate learns what a var of each source is. Each row must agree
+// with the rest of umbra: its name is the AOV its render buffer binds and
+// the sourceName the stage authors, so a wrong one leaves a var unbound;
+// its kind decides how the stage's RenderVar is read; its rendered source
+// is what a device fills, so only color, depth, normal and albedo may have
+// one; its channels size the buffer and the file's layer; and the denoise
+// must read exactly the color and its two auxiliary features, the albedo
+// and the normal. ImageOf must hand a device the product's framing
+// unchanged.
 
 #include "render_vars.h"
 
@@ -62,6 +73,8 @@ TEST(RenderVarOfTest, GivesTheChannelsOfEachSource) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kPrimvar).channels, 0U);
 }
 
+// In the table's order, which is the order the missing inputs get their
+// buffers in.
 TEST(RenderVarsTest, DenoiseFromTheColorTheNormalAndTheAlbedo) {
   std::vector<RenderVarSource> inputs;
   for (const RenderVarTraits& var : kRenderVars) {

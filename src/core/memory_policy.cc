@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// A thread's NUMA memory policy through the get_mempolicy(2) and
+// set_mempolicy(2) system calls, called directly rather than through
+// libnuma. Why a device binds its memory to its node: see
+// include/umbra/core/memory_policy.h.
+//
+// 1. BindThreadMemory checks the node fits the mask, reads the thread's
+//    policy, then sets MPOL_BIND with a mask of that one node's bit.
+// 2. RestoreThreadMemory sets the saved policy again, with no mask when it
+//    is the default.
+// 3. NodeOfPage asks get_mempolicy for the node of the page at an address
+//    (MPOL_F_NODE | MPOL_F_ADDR), which the kernel returns in place of the
+//    mode.
 
 #include "umbra/core/memory_policy.h"
 
@@ -26,7 +39,7 @@ namespace {
 
 // The kernel's node masks are of unsigned longs, 64 bits on x86-64.
 constexpr std::size_t kWordBits = sizeof(std::uint64_t) * CHAR_BIT;
-// The bits of a node mask.
+// The bits of a node mask: the highest node it can name, plus one.
 constexpr std::size_t kMaskBits =
     std::tuple_size_v<decltype(MemoryPolicy::nodes)> * kWordBits;
 
@@ -36,7 +49,9 @@ Error KernelError(std::string_view call) {
           std::format("{}: {}", call, std::generic_category().message(errno))};
 }
 
-// get_mempolicy(2), without libnuma.
+// get_mempolicy(2), without libnuma: reads into `mode` and `nodes` (a mask
+// of kMaskBits) the policy of the thread, or with MPOL_F_ADDR that of the
+// page at `address`; each pointer may be null to skip it.
 std::expected<void, Error> GetMempolicy(int* UMBRA_NULLABLE mode,
                                         std::uint64_t* UMBRA_NULLABLE nodes,
                                         const void* UMBRA_NULLABLE address,
@@ -48,8 +63,10 @@ std::expected<void, Error> GetMempolicy(int* UMBRA_NULLABLE mode,
   return {};
 }
 
-// set_mempolicy(2), without libnuma. The kernel reads one bit fewer than
-// it is told.
+// set_mempolicy(2), without libnuma: sets the calling thread's policy to
+// `mode` over the nodes of `nodes` (a mask of kMaskBits, null for
+// MPOL_DEFAULT). The kernel reads one bit fewer than it is told, hence the
+// + 1.
 std::expected<void, Error> SetMempolicy(
     int mode, const std::uint64_t* UMBRA_NULLABLE nodes) {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): syscall(2) is variadic.

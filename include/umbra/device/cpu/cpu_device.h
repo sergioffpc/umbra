@@ -3,7 +3,16 @@
 //
 // A CPU device: one NUMA node, whose render data is Embree's BVHs, built in
 // the node's own memory (docs/adr/0004-render-devices.md,
-// docs/adr/0013-devices-render-from-their-own-memory.md).
+// docs/adr/0013-devices-render-from-their-own-memory.md), and the rays and
+// hits it traces them with.
+//
+// A ray is traced through two levels of BVH: one per prototype and per
+// shaped light, in object space, and a top level that instances them in
+// world space, with one transform per motion sample. See
+// src/device/cpu/trace.h for how Embree traces a ray, and
+// include/umbra/device/device.h for devices, frames and tiles. A device is
+// one NUMA node so that its threads read only memory attached to their
+// node; see include/umbra/core/cpu_topology.h.
 
 #ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
 #define UMBRA_DEVICE_CPU_CPU_DEVICE_H_
@@ -25,34 +34,46 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu {
 
-// A ray in world space, in meters. Its direction need not be of unit
-// length: distances along it are in units of its direction.
+// A ray in world space, r(t) = origin + t·direction for t in [t_min,
+// t_max]. Its direction need not be of unit length: distances along it are
+// in units of its direction, the same in every instance's object space.
 struct Ray {
+  // Where it starts, in meters, in world space.
   Imath::V3f origin{0.0F};
+  // Where it goes, in world space; never zero.
   Imath::V3f direction{0.0F};
-  // When it is cast, from 0 when the shutter opens to 1 when it closes.
+  // When it is cast, from 0 when the shutter opens to 1 when it closes: the
+  // time at which moving instances and points are interpolated.
   float time = 0.0F;
-  // The nearest and the farthest distances it meets something at.
+  // The nearest and the farthest distances it meets something at, in units
+  // of its direction, both included; a t_min above 0 keeps a ray that
+  // leaves a surface from meeting that surface again at its origin.
   float t_min = 0.0F;
   float t_max = __builtin_huge_valf();
 };
 
 // What a ray meets first.
 enum class HitKind : std::uint8_t {
+  // A triangle of a prototype's instance: geometry, which a material shades.
   kPrototype,
+  // The shape of a light's instance (sphere, rect, disk or cylinder), which
+  // only emits.
   kLight,
 };
 
 // Where a ray first meets a prototype or a shaped light.
 struct Hit {
+  // Whether `id` is a PrototypeId or a LightId.
   HitKind kind = HitKind::kPrototype;
-  // The id of the prototype or of the light.
+  // The id of the prototype or of the light, by its number.
   std::uint32_t id = 0;
-  // Which of its instances.
+  // Which of its instances, by index into its instances.
   std::uint32_t instance = 0;
-  // The triangle of a prototype; 0 for a light.
+  // The triangle of a prototype, by index into its triangles; 0 for a
+  // light, whose shape is one primitive.
   std::uint32_t primitive = 0;
-  // The distance along the ray.
+  // The distance along the ray, in units of its direction: in meters when
+  // the direction is of unit length.
   float distance = 0.0F;
   // The geometric normal there, in world space, of unit length, facing the
   // ray.
@@ -92,9 +113,11 @@ struct Hit {
 // and rebuilt.
 class CpuDevice final : public device::Device {
  public:
-  // The device of NUMA node `node`. Its arena is bound to the node when
-  // oneTBB knows of it, and covers every core otherwise, as on a machine
-  // without NUMA.
+  // The device of NUMA node `node`, holding nothing until its first
+  // commit. It takes the process's Embree device as it is made, so
+  // ext::embree::Initialize must run first, or every commit fails. Its
+  // arena is bound to the node when oneTBB knows of it, and covers every
+  // core otherwise, as on a machine without NUMA.
   explicit CpuDevice(int node);
   CpuDevice(const CpuDevice&) = delete;
   CpuDevice& operator=(const CpuDevice&) = delete;
@@ -102,15 +125,19 @@ class CpuDevice final : public device::Device {
   CpuDevice& operator=(CpuDevice&&) = delete;
   ~CpuDevice() override;
 
+  // "cpu<node>", cheap, fixed for the device's life.
   [[nodiscard]] std::string_view name() const override;
 
-  // Fails with kUnavailable, with Embree's error, when Embree cannot build
+  // Fails with kInternal when Embree was not initialized as the device was
+  // made, with kUnavailable, with Embree's error, when Embree cannot build
   // a BVH (memory runs out, say), and with kInternal when an id of
-  // `changes` does not apply to what it holds (device::ApplyIds).
+  // `changes` does not apply to what it holds (device::ApplyIds). After a
+  // failure it traces nothing until a commit succeeds.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override;
 
-  // Fails with kInternal when it holds no camera of `frame`'s id.
+  // Fails with kInternal when it holds no camera of `frame`'s id, and with
+  // kInvalidArgument when `frame` has more vars than kMaxFilmPlanes.
   [[nodiscard]] std::expected<void, core::Error> Render(
       const device::FrameParameters& frame, device::TileQueue& tiles) override;
 
@@ -120,10 +147,12 @@ class CpuDevice final : public device::Device {
   [[nodiscard]] std::optional<Hit> Intersect(const Ray& ray) const
       [[clang::nonblocking]];
 
-  // Its arena, its copies of the prims and its BVHs.
+  // Its arena, its copies of the prims and its BVHs, defined in its source
+  // so that this header names no Embree or oneTBB type.
   struct State;
 
  private:
+  // Never null: made by the constructor.
   std::unique_ptr<State> state_;
 };
 

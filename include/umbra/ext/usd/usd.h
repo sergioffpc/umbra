@@ -19,7 +19,7 @@ namespace umbra::ext::usd {
 
 // Initializes OpenUSD for the process: routes its errors, warnings and status
 // messages into umbra's log, sends its TF_DEBUG output to stderr, loads the
-// plugin registry, and logs its version at info. Call it once at startup,
+// plugin registry, and logs its version at debug. Call it once at startup,
 // after core::ConfigureLogging. Fails with kUnavailable when no plugin reads
 // .usda files, which means OpenUSD's plugins were not found next to its
 // libraries.

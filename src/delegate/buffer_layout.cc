@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How a product's buffer layout is built.
+//
+// 1. One slot per var of the product, in its order, with the var's
+//    channels, so that the first slots line up with the file's layers.
+// 2. If the product has a denoisedColor var, one slot per source the
+//    denoise reads (DenoiseRole::kInput in kRenderVars) of which it has no
+//    var, in the table's order, with the source's channels.
 
 #include "buffer_layout.h"
 
@@ -16,7 +24,9 @@ bool HasVar(const RenderProduct& product, RenderVarSource source) {
   return std::ranges::contains(product.vars, source, &RenderVar::source);
 }
 
-// Whether the denoise of a product reads `var`'s, without one of its own.
+// Whether the denoise of `product` reads the source of `var`, a row of
+// kRenderVars, and the product has no var of it, so that it needs a
+// buffer no file holds.
 bool IsMissingInput(const RenderProduct& product, const RenderVarTraits& var) {
   return var.denoise == DenoiseRole::kInput && !HasVar(product, var.source);
 }

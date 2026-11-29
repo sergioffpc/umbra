@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the render delegate reads motion from Hydra and interpolates
+// transforms between motion samples. Motion blur, the polar decomposition
+// and slerp: see src/delegate/motion.h.
+//
+// 1. SampleTransform asks Hydra for a prim's transform over the shutter,
+//    which gives the authored samples within it and those that bracket it,
+//    and converts them from Gf to Imath.
+// 2. ResampleTransform reads them at the equally spaced times of the motion
+//    samples (src/delegate/motion_samples.h), blending the two samples that
+//    bracket each time by BlendTransforms.
+// 3. BlendTransforms decomposes both transforms: the linear part's singular
+//    value decomposition M₃ = U Σ Vᵀ gives the rotation R = U Vᵀ and the
+//    stretch S = M₃ Rᵀ = U Σ Uᵀ, so that M₃ = S R. It blends S and t
+//    linearly and R by shortest-arc slerp, and recomposes.
+// 4. ComposeMotion brings two motions to a common count of samples by
+//    resampling the one with fewer over a unit shutter, then multiplies
+//    them sample by sample.
 
 #include "motion.h"
 
@@ -36,14 +54,19 @@ namespace {
 constexpr double kSingular = 1e-10;
 
 // A transform as scale (with shear), rotation and translation, applied in
-// that order to row vectors.
+// that order to row vectors: p ↦ p S R + t.
 struct Decomposed {
+  // S: symmetric, U Σ Uᵀ, positive definite for a proper transform and
+  // negative definite for a mirroring one, whose mirror it holds.
   Imath::M33d stretch;
+  // R as a unit quaternion, a proper rotation (determinant +1).
   Imath::Quatd rotation;
+  // t, the last row of the transform, in its units.
   Imath::V3d translation;
 };
 
-// The linear part of `transform`: its upper 3x3.
+// The linear part of `transform`: its upper 3x3, which holds its rotation,
+// scale and shear, without the translation of its last row.
 Imath::M33d LinearPart(const Imath::M44d& transform) {
   Imath::M33d linear;
   for (auto&& [target, source] :
@@ -72,7 +95,10 @@ std::optional<Decomposed> Decompose(const Imath::M44d& transform) {
   Imath::V3d singular(0.0);
   Imath::M33d right;
   Imath::jacobiSVD(linear, left, singular, right);
+  // linear = U Σ Vᵀ, so U Vᵀ is the orthogonal matrix closest to it.
   Imath::M33d proper = left * right.transposed();
+  // A mirror (determinant −1) is no rotation: negating a 3×3 flips its
+  // determinant's sign, and the stretch below then takes the −1.
   if (proper.determinant() < 0.0) {
     proper *= -1.0;
   }
@@ -83,11 +109,15 @@ std::optional<Decomposed> Decompose(const Imath::M44d& transform) {
   };
 }
 
+// The transform `parts` stand for: linear part S R, translation t. The
+// inverse of Decompose; slerp keeps the quaternion unit, so R stays a
+// rotation.
 Imath::M44d Recompose(const Decomposed& parts) {
   return {parts.stretch * parts.rotation.toMatrix33(), parts.translation};
 }
 
-// `samples`, which Hydra gives, as Imath's.
+// `samples`, which Hydra gives, as Imath's: the same times, each matrix
+// converted by ImathOf, still in the stage's units.
 TimedSamples<Imath::M44d> MatricesOf(
     const TimedSamples<pxr::GfMatrix4d>& samples) {
   TimedSamples<Imath::M44d> converted{.times = samples.times, .values = {}};
@@ -98,7 +128,9 @@ TimedSamples<Imath::M44d> MatricesOf(
   return converted;
 }
 
-// Equally spaced samples, from 0 to 1, as timed samples.
+// `motion`'s samples placed at equally spaced times from 0 to 1, as timed
+// samples: a motion over the unit interval, which ResampleUniform reads at
+// other counts. A single sample sits at 0.
 TimedSamples<Imath::M44d> Unit(const TransformMotion& motion) {
   TimedSamples<Imath::M44d> samples;
   const std::size_t count = motion.size();
@@ -111,7 +143,10 @@ TimedSamples<Imath::M44d> Unit(const TransformMotion& motion) {
   return samples;
 }
 
-// `motion` resampled to `count` equally spaced samples.
+// `motion` resampled to `count` equally spaced samples over the same
+// interval, blended by BlendTransforms; `motion` itself when it already has
+// `count`. The interval's ends stay where they are, so only the samples in
+// between are new.
 TransformMotion ResampleUniform(const TransformMotion& motion,
                                 std::size_t count) {
   if (motion.size() == count) {
@@ -130,6 +165,7 @@ Imath::M44d BlendTransforms(const Imath::M44d& start, const Imath::M44d& end,
   }
   const std::optional<Decomposed> first = Decompose(start);
   const std::optional<Decomposed> last = Decompose(end);
+  // Singular: no rotation to extract; element by element is all there is.
   if (!first.has_value() || !last.has_value()) {
     return (start * (1.0 - weight)) + (end * weight);
   }
@@ -175,6 +211,7 @@ TransformMotion ComposeMotion(const TransformMotion& inner,
   TransformMotion composed;
   composed.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
+    // Row vectors: the inner transform applies first, then the outer.
     composed.push_back(inner_samples.at(index) * outer_samples.at(index));
   }
   return composed;
@@ -189,6 +226,7 @@ TimedSamples<Imath::M44d> SampleTransform(pxr::HdSceneDelegate& delegate,
     delegate.SampleTransform(prim_id, static_cast<float>(shutter.open),
                              static_cast<float>(shutter.close), &sampled);
     TimedSamples<Imath::M44d> samples = MatricesOf(FromArray(sampled));
+    // A prim with no transform of its own gives no samples: it is still.
     if (!samples.values.empty()) {
       return samples;
     }
@@ -232,6 +270,8 @@ Imath::M44d TransformAtFrame(const TransformMotion& motion,
   if (motion.size() == 1 || !IsMotionBlurred(shutter)) {
     return motion.front();
   }
+  // Place the samples back at their times within the shutter and read the
+  // motion at the frame, time 0.
   TimedSamples<Imath::M44d> samples{.times = {}, .values = motion};
   samples.times.reserve(motion.size());
   for (std::size_t index = 0; index < motion.size(); ++index) {

@@ -5,6 +5,12 @@
 // page its threads first touch lies on the node
 // (docs/adr/0001-onetbb-thread-pool.md,
 // docs/adr/0013-devices-render-from-their-own-memory.md).
+//
+// On a NUMA machine each node's memory is nearer to its own cores than to
+// the others', and Linux places a page on the node of the thread that first
+// touches it; see include/umbra/core/cpu_topology.h. Running a device's
+// work only on its node's cores, with their memory policy bound to the
+// node, keeps its render data and film in local memory.
 
 #ifndef UMBRA_DEVICE_CPU_ARENA_H_
 #define UMBRA_DEVICE_CPU_ARENA_H_
@@ -36,15 +42,25 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   ArenaObserver& operator=(ArenaObserver&&) = delete;
   ~ArenaObserver() override;
 
+  // Configures the entering thread: FTZ and DAZ (see
+  // include/umbra/core/floating_point.h), and its memory bound to the node,
+  // saving the policy it had. Warns once, as the device, when the policy
+  // cannot be bound; the pages then lie where the kernel places them.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override;
 
+  // Gives the leaving thread back the memory policy it had on entry.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_exit(bool is_worker) override;
 
  private:
+  // The NUMA node the threads' memory is bound to.
   int node_;
+  // The device's name, for the warning; owned by the device, which outlives
+  // the observer.
   std::string_view name_;
+  // Whether the warning that memory could not be bound was logged: once per
+  // device, not once per thread.
   std::atomic<bool> warned_{false};
 };
 
@@ -69,12 +85,17 @@ class Arena {
     arena_.execute(work);
   }
 
-  // The threads it runs work on at once.
+  // The threads it runs work on at once: the cores of its node, or of the
+  // machine; fixed once it is made, and cheap.
   [[nodiscard]] int concurrency() const;
 
  private:
+  // Bound to the node when oneTBB knows of it, automatic otherwise.
   tbb::task_arena::constraints constraints_;
+  // The arena, initialized as it is made.
   tbb::task_arena arena_;
+  // Configures every thread that enters arena_; made after it, so destroyed
+  // before it.
   ArenaObserver observer_;
 };
 

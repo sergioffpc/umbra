@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// Tests of the table a device holds its prims in by id, of how a change
+// set's ids apply to it, and of the camera model a frame finds through it
+// (see include/umbra/device/id_table.h). A device's copy matches the render
+// delegate's prims only if every id applies by the rules: removals, then
+// updates of ids held, each once, then additions of free ids, every id
+// below its kind's count, and values that stay at their addresses as the
+// table grows. The tests check each rule on its own, both the change it
+// makes and the fault it reports when broken, with the id it names.
 
 #include "umbra/device/id_table.h"
 
@@ -22,17 +31,19 @@
 namespace umbra::device {
 namespace {
 
+// A table of strings by light id: any value type will do.
 using Table = IdTable<std::string, LightId>;
+// What a table holds, as (id, value) pairs, by id.
 using Entries = std::vector<std::pair<std::uint32_t, std::string>>;
 
-// The light of id `id`.
+// A light with id `key` and every other member at its default.
 Light LightOf(std::uint32_t key) {
   Light light;
   light.id = LightId{key};
   return light;
 }
 
-// A table of `count` ids that holds `held` under each id of `ids`.
+// A table of `count` ids that holds each value of `held` under its id.
 Table TableOf(std::uint32_t count, const Entries& held) {
   Table table;
   table.Reserve(count);
@@ -69,6 +80,7 @@ std::string HeldAt(const Table& table, LightId key) {
   return held == nullptr ? std::string("(none)") : *held;
 }
 
+// Expects `status` to fail with `fault`, naming id `key`.
 void ExpectFault(const IdStatus& status, IdFault fault, std::uint32_t key) {
   ASSERT_FALSE(status.has_value());
   EXPECT_EQ(status.error().fault, fault);
@@ -114,6 +126,7 @@ TEST(IdTableTest, RemovesAnIdHeld) {
   ExpectFault(table.Remove(LightId{5}), IdFault::kOutOfRange, 5);
 }
 
+// The address of a value held survives the slots' reallocation.
 TEST(IdTableTest, KeepsAValueWhereItIsWhenItGrows) {
   Table table = TableOf(1, {{0, "zero"}});
   const std::string* const before = table.Find(LightId{0});
@@ -139,6 +152,7 @@ TEST(IdTableTest, VisitsWhatItHoldsByIdInOrder) {
   EXPECT_EQ(Held(table), (Entries{{1, "one"}, {3, "three"}}));
 }
 
+// A copy is deep: changing its value leaves the original's.
 TEST(IdTableTest, CopiesWhatItHolds) {
   const Table table = TableOf(2, {{1, "one"}});
 
@@ -176,6 +190,8 @@ TEST(IdTableTest, DropsEverythingWhenCleared) {
   EXPECT_EQ(table.size(), 0U);
 }
 
+// Id 0 is removed and added back in one change set, which only the
+// removals-first order allows.
 TEST(ApplyIdsTest, RemovesThenChecksTheUpdatesThenAdds) {
   Table table = TableOf(3, {{0, "zero"}, {1, "one"}});
   const std::array added = {LightOf(0), LightOf(2)};
@@ -214,6 +230,7 @@ TEST(ApplyIdsTest, RefusesToRemoveAnIdNotHeld) {
               IdFault::kRemovedNotHeld, 1);
 }
 
+// The removals apply first, so the update finds the id no longer held.
 TEST(ApplyIdsTest, RefusesToUpdateAnIdRemoved) {
   Table table = TableOf(2, {{1, "one"}});
   const std::array updated = {LightOf(1)};
@@ -239,6 +256,8 @@ TEST(ApplyIdsTest, RefusesToAddAnIdHeld) {
               IdFault::kAddedHeld, 1);
 }
 
+// An updated prototype's id is its prototype's: id 0, not held, faults
+// though id 1 is held.
 TEST(ApplyIdsTest, ReadsTheIdsOfUpdatedPrototypes) {
   IdTable<int, PrototypeId> table;
   table.Reserve(2);
@@ -263,7 +282,7 @@ TEST(ApplyIdsTest, ReadsTheIdsOfUpdatedPrototypes) {
 // A camera held as itself.
 Camera Itself(const Camera& held) { return held; }
 
-// The frame parameters of camera `camera`, for a 4x4 image.
+// The frame parameters of camera `camera`, for a 4×4 image.
 FrameParameters FrameOf(CameraId camera) {
   return {
       .shutter = {},

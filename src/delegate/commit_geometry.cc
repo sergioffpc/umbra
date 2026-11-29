@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the meshes of a commit become prototypes. What a prototype is, and
+// when a mesh is one, is in src/delegate/commit_geometry.h.
+//
+// 1. Tally the mesh: invalid, or, once placed, its mesh light issues when
+//    its emission changed, and its motion.
+// 2. A mesh not placed is removed, if the ledger holds it.
+// 3. A placed mesh the ledger does not hold is taken an id, given its
+//    materials and added whole.
+// 4. A placed mesh it holds is updated with its change flags, its materials
+//    given again when kMaterials is among them; with no flag, nothing.
+// 5. After every mesh, the prototypes whose mesh was destroyed are removed.
 
 #include "commit_geometry.h"
 
@@ -33,6 +45,8 @@ std::vector<std::string> Geometry::MaterialKeys(const MeshPrim& mesh) const {
 
 void Geometry::AssignMaterials(MeshPrim& mesh, HeldPrototype& held) {
   std::vector<std::string> keys = MaterialKeys(mesh);
+  // The materials no prototype reads any more are removed after every mesh
+  // (Materials::RemoveUnread), so giving up the old keys here removes none.
   const std::vector<device::MaterialId> ids = materials_->Read(keys);
   materials_->Unread(std::exchange(held.materials, std::move(keys)));
   mesh.mesh().materials.assign(ids.begin(), ids.end());
