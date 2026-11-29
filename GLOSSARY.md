@@ -67,6 +67,41 @@ every few hundred milliseconds, merged from copies of the devices' films,
 from a host thread of its own: tev, with `--display`
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
+## Distributed renders
+
+**Cluster**:
+One coordinator and the workers that render for it, named by a string that
+both take with `--cluster`
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
+**Coordinator**:
+The machine of a cluster that runs Hydra, the render pass and the render
+buffers, holds the counter of sample passes and merges the films; it
+announces its cluster by mDNS
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
+docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
+**Worker**:
+A process of umbra, `umbra worker`, that renders on its machine's devices
+for the coordinator of its cluster, from the change sets it sends; it lives
+on from one coordinator to the next
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
+docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+_Avoid:_ node, render node, server
+
+**Block of passes**:
+A range of sample passes a worker takes from the coordinator's counter at
+once, large enough to keep its devices busy for a few hundred milliseconds,
+which its devices then take in batches from a counter of its own
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md).
+
+**Returned range**:
+Sample passes of a block the coordinator handed out and must hand out
+again: the rest of the block of a worker that leaves, or every block of
+the current product of a worker that fails. A worker that asks for a block
+takes a returned range before new passes
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
 ## What umbra renders
 
 **Prototype**:
