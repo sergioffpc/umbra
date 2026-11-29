@@ -77,6 +77,23 @@ jobs:
       - name: Versions manifest and licenses
         run: python3 -m forge third-party
 
+  # Every C++ file in src/, include/, apps/, tests/ and benchmarks/ opens
+  # with a description block after its SPDX header (CONTRIBUTING.md,
+  # Documentation). Only the block's presence is checked; review judges what
+  # it says. Runs directly on the runner: it needs only Python 3 and git.
+  descriptions:
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: File descriptions
+        run: python3 -m forge descriptions
+
   # On release and hotfix pull requests: the version in the branch name must
   # equal the CMake project version and git-cliff's bumped version, and
   # CHANGELOG.md must have a dated section for it; every release tag must be
