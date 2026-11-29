@@ -10,6 +10,15 @@ written as an OpenEXR file, its color can be denoised with Open Image
 Denoise, and the frames can be watched in [tev](https://github.com/Tom94/tev)
 as they render.
 
+## About this project
+
+Umbra's code is written entirely by artificial intelligence, with
+[Claude](https://claude.ai). The project explores what AI can do in building a
+ray tracer, and it is a way to teach and learn how a ray tracer works and
+which algorithms are the most recent. It does not compete with ray tracers
+written by hand: the aim is to understand how a production-level ray tracer
+works, applying my own ideas, without spending years developing it.
+
 ## Status
 
 Umbra is pre-1.0 and under active development. It reads a scene, commits it
