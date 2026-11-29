@@ -44,9 +44,11 @@ using ::umbra::core::ErrorCode;
 using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
-// The built-in config umbra uses when $OCIO is not set: OpenColorIO's
-// default, which has ACEScg.
-constexpr const char* kDefaultConfig = "ocio://default";
+// The built-in config umbra uses when $OCIO is not set: the CG config (see
+// ocio.h) that docs/adr/0007-spectral-rendering-from-acescg.md names. Named
+// explicitly, so that the config does not depend on what ocio://default
+// resolves to.
+constexpr const char* kDefaultConfig = "ocio://cg-config-latest";
 
 // The reference color space, by its name in the configs (see ocio.h).
 constexpr const char* kReferenceSpace = "ACEScg";
@@ -92,7 +94,7 @@ colorio::LoggingLevel OcioLoggingLevel() {
   return colorio::LOGGING_LEVEL_WARNING;
 }
 
-// The config $OCIO names, or the built-in default one.
+// The config $OCIO names, or the built-in CG one.
 colorio::ConstConfigRcPtr LoadConfig() {
   if (colorio::IsEnvVariablePresent("OCIO") &&
       !std::string_view(colorio::GetEnvVariable("OCIO")).empty()) {
