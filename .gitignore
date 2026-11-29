@@ -2,6 +2,9 @@
 /build/
 /out/
 
+# Renders written to the repository root
+/*.exr
+
 # CMake
 CMakeUserPresets.json
 CMakeCache.txt
