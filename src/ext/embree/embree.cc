@@ -14,7 +14,7 @@
 // 3. BuildError and CheckBuild read the device's error on the calling
 //    thread, which reading clears, and turn it into kUnavailable.
 // 4. NativeIsa asks the device whether it handles 16-ray packets natively,
-//    which only its AVX-512 kernels do.
+//    which only its AVX-512 kernels do; on arm64 it is always 2xNEON.
 
 #include "umbra/ext/embree/embree.h"
 
@@ -104,11 +104,16 @@ std::string_view NativeIsa() {
   if (device == nullptr) {
     return "none";
   }
+#ifdef __aarch64__
+  // 2xNEON is the only set of kernels umbra builds Embree with on arm64.
+  return "2xNEON";
+#else
   if (rtcGetDeviceProperty(device,
                            RTC_DEVICE_PROPERTY_NATIVE_RAY16_SUPPORTED) != 0) {
     return "AVX-512";
   }
   return "AVX2";
+#endif
 }
 
 }  // namespace umbra::ext::embree

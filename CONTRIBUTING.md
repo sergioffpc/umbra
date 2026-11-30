@@ -136,8 +136,12 @@ of the repository:
 
 **The devcontainer is the only supported environment.** Builds outside it are
 not supported, and issues that cannot be reproduced inside it are closed.
-Only Linux on x86-64 is targeted; the default architecture level is
-`x86-64-v3`. An NVIDIA GPU is optional; see [GPU hosts](#gpu-hosts).
+Linux on x86-64 and on arm64 are targeted, each built natively, never
+cross-compiled or emulated
+([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): the build
+machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` (`-march`) on x86-64
+and `apple-m2` (`-mcpu`) on arm64, for umbra and every dependency layer.
+An NVIDIA GPU is optional, on x86-64 only; see [GPU hosts](#gpu-hosts).
 
 [Your first contribution](#your-first-contribution) walks through setting
 it up.

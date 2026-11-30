@@ -9,7 +9,9 @@
 # The *Exc methods of Frustum and the matrix inversions that take singExc
 # throw, so code built with -fno-exceptions cannot call them; their
 # counterparts without the suffix or the flag are noexcept.
-# Half conversion uses F16C under x86-64-v3, the table only without it.
+# Half conversion uses F16C under x86-64-v3, the table only without it. On
+# arm64 Imath has no SIMD: half takes its scalar path, the table from half to
+# float and bit operations from float to half.
 
 set(BUILD_TESTING OFF CACHE BOOL "")
 set(PYTHON OFF CACHE BOOL "")

@@ -121,9 +121,10 @@ struct CpuNode {
 [[nodiscard]] std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
     const std::filesystem::path& root = "/");
 
-// The widest vector ISA the running CPU supports: "AVX-512" (16 float lanes,
-// counting AVX-512F only), "AVX2" (8 lanes, adding 256-bit integer
-// instructions), "AVX" (8 float lanes) or "SSE" (4 lanes). It tells how many
+// The widest vector ISA the running CPU supports. On amd64: "AVX-512" (16
+// float lanes, counting AVX-512F only), "AVX2" (8 lanes, adding 256-bit
+// integer instructions), "AVX" (8 float lanes) or "SSE" (4 lanes). On arm64:
+// "NEON" (4 float lanes), the one umbra is built for there. It tells how many
 // rays or shading points one instruction can process. Cheap; the view is of
 // a string literal.
 [[nodiscard]] std::string_view CpuVectorIsa();

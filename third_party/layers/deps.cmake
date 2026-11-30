@@ -8,8 +8,8 @@
 # Open Image Denoise, libaom and FFmpeg),
 # built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
-# for x86-64-v3, without exceptions where the project allows it, and finds
-# the libraries next to it through RUNPATH ($ORIGIN).
+# for umbra's target CPU, without exceptions where the project allows it,
+# and finds the libraries next to it through RUNPATH ($ORIGIN).
 #
 # Every dependency also exports its compile database. The last step of the
 # layer runs clangd-indexer over all of them and writes one static clangd
@@ -22,7 +22,26 @@
 #         -DCMAKE_INSTALL_PREFIX=<prefix>
 #   cmake --build <build> --target layer-deps
 
-set(umbra_deps_arch x86-64-v3)
+# The target CPU of every dependency, umbra's own (cmake/UmbraCompiler.cmake,
+# docs/adr/0029-linux-arm64-is-a-native-target.md), by the processor the
+# layer is built on: -march=x86-64-v3 on amd64, -mcpu=apple-m2 on arm64.
+# The layer also hands the processor to config/<dependency>.cmake, as
+# UMBRA_DEPS_PROCESSOR, for the options that differ: an initial cache runs
+# before its project knows CMAKE_SYSTEM_PROCESSOR.
+#
+# arm64 has no GPU: the dependencies are built without CUDA there, and
+# umbra_deps_cuda is off.
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(umbra_deps_arch_flag -march=x86-64-v3)
+  set(umbra_deps_cuda ON)
+elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  set(umbra_deps_arch_flag -mcpu=apple-m2)
+  set(umbra_deps_cuda OFF)
+else()
+  message(FATAL_ERROR
+          "the deps layer targets x86_64 and aarch64 only (found "
+          "${CMAKE_SYSTEM_PROCESSOR})")
+endif()
 
 find_program(UMBRA_CLANGD_INDEXER clangd-indexer REQUIRED)
 
@@ -44,26 +63,29 @@ find_path(UMBRA_ZSTD_INCLUDE_DIR zstd.h REQUIRED)
 # nvcc, for the dependencies with CUDA code, as cmake/UmbraCuda.cmake sets it
 # up for the GPU module: clang and libc++ as the host compiler, which nvcc
 # does not support yet, and sm_120 SASS only.
-find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
-             REQUIRED)
-set(umbra_deps_cuda_args
-  "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
-  "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
-  "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=-march=${umbra_deps_arch}"
-  -DCMAKE_CUDA_ARCHITECTURES=120-real)
+if(umbra_deps_cuda)
+  find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
+               REQUIRED)
+  set(umbra_deps_cuda_args
+    "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
+    "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=${umbra_deps_arch_flag}"
+    -DCMAKE_CUDA_ARCHITECTURES=120-real)
+endif()
 
 # Settings shared by every dependency of the layer; config/<dependency>.cmake
 # adds the project's own options.
 set(umbra_deps_cmake_args
   -DBUILD_SHARED_LIBS=ON
   -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
-  "-DCMAKE_C_FLAGS=-march=${umbra_deps_arch}"
-  "-DCMAKE_CXX_FLAGS=-march=${umbra_deps_arch} -stdlib=libc++"
+  "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag}"
+  "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++"
   -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags
   -DCMAKE_EXE_LINKER_FLAGS=-Wl,--enable-new-dtags
   -DCMAKE_INSTALL_LIBDIR=lib
   "-DCMAKE_INSTALL_RPATH=$ORIGIN"
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  "-DUMBRA_DEPS_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}")
 
 # ccache, when the build has it (the deps image build does, see
 # docker/deps.Dockerfile): every compiler of every dependency runs through it.
@@ -94,19 +116,21 @@ set(umbra_deps_depends_openvdb oneTBB Imath)
 set(umbra_deps_depends_OpenShadingLanguage Imath OpenImageIO pugixml robin-map)
 set(umbra_deps_depends_OpenUSD
   oneTBB Imath OpenSubdiv MaterialX OpenShadingLanguage OpenImageIO)
-set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
-set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
-# OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
-# the toolkit's location.
-cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
-cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
-set(umbra_deps_args_OpenShadingLanguage
-  "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
 set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
 # Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
-# its own, to which patches/oidn hands these.
+# its own, to which patches/oidn hands the CUDA settings.
 set(umbra_deps_depends_oidn oneTBB)
-set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
+if(umbra_deps_cuda)
+  set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
+  set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
+  set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
+  # OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
+  # the toolkit's location.
+  cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
+  cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
+  set(umbra_deps_args_OpenShadingLanguage
+    "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
+endif()
 foreach(dependency IN LISTS umbra_deps)
   umbra_add_dependency(${dependency}
     DEPENDS ${umbra_deps_depends_${dependency}}
@@ -200,8 +224,8 @@ ExternalProject_Add_Step(oneTBB tsan
           "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
           ${umbra_deps_cmake_args}
           "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}/tsan"
-          "-DCMAKE_C_FLAGS=-march=${umbra_deps_arch} -fsanitize=thread"
-          "-DCMAKE_CXX_FLAGS=-march=${umbra_deps_arch} -stdlib=libc++ -fsanitize=thread"
+          "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag} -fsanitize=thread"
+          "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++ -fsanitize=thread"
           "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -fsanitize=thread"
           -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
           ${umbra_deps_hwloc_args}
@@ -245,7 +269,7 @@ foreach(dependency IN LISTS umbra_deps)
     string(APPEND entries
       "  {\"directory\": \"${include_dir}\", \"file\": \"${header}\", "
       "\"arguments\": [\"${CMAKE_CXX_COMPILER}\", \"-std=c++23\", "
-      "\"-march=${umbra_deps_arch}\", \"-stdlib=libc++\", "
+      "\"${umbra_deps_arch_flag}\", \"-stdlib=libc++\", "
       "\"-I${include_dir}\", \"-x\", \"c++-header\", "
       "\"-fsyntax-only\", \"${header}\"]}")
   endforeach()

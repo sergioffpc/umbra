@@ -27,4 +27,7 @@ set(OCIO_VULKAN_ENABLED OFF CACHE BOOL "")
 
 # SIMD: the CPU processors compile their SSE, AVX, AVX2, AVX-512 and F16C
 # kernels into the library and pick the best one the CPU supports at run time.
+# On Linux arm64 OpenColorIO has no SIMD kernels (it translates its SSE ones
+# to NEON on Apple and Windows only), and its processors take their scalar
+# path.
 set(OCIO_USE_SIMD ON CACHE BOOL "")

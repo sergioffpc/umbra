@@ -3,8 +3,8 @@
 //
 // Reads the machine's CPU topology from the text files of sysfs and procfs,
 // with no library; the vector ISA comes from CPUID through the compiler's
-// builtins. NUMA and why a renderer works per node: see
-// include/umbra/core/cpu_topology.h.
+// builtins on amd64, and is NEON on arm64. NUMA and why a renderer works per
+// node: see include/umbra/core/cpu_topology.h.
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
 //    cpulist, or one node 0 with every online CPU when there is none.
@@ -420,6 +420,7 @@ std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
   return result;
 }
 
+#ifdef __x86_64__
 // Asks CPUID, through the compiler's builtins, from the widest ISA down.
 std::string_view CpuVectorIsa() {
   // Fills the builtins' cache of CPUID; needed when called before the
@@ -436,6 +437,13 @@ std::string_view CpuVectorIsa() {
   }
   return "SSE";
 }
+#elifdef __aarch64__
+// NEON is part of every arm64 CPU umbra runs on (the CPU check), and the
+// only vector ISA umbra and its libraries are built for there.
+std::string_view CpuVectorIsa() { return "NEON"; }
+#else
+#error "umbra targets x86-64 and aarch64 only"
+#endif
 
 // Parsed unsigned: libc++ stores a negative int result through a conversion
 // that changes the sign, which the sanitizer builds abort on.

@@ -36,11 +36,21 @@
 // zero. Neither changes any normal value. A GPU's arithmetic does not read
 // this register: nvcc fixes its subnormal handling when it compiles.
 //
+// On arm64 the thread's FPCR register controls its floating-point and NEON
+// arithmetic, and one bit of it, FZ, does what FTZ and DAZ do together:
+// subnormal inputs and results of single and double precision become zero.
+// Arm cores mostly handle subnormals at full speed, so the bit costs nothing
+// there either; umbra sets it so that both targets round tiny values the
+// same way.
+//
 // Sources:
 // - IEEE, "IEEE Standard for Floating-Point Arithmetic", IEEE Std 754-2019;
 //   the binary32 format and subnormal numbers.
 // - Intel, "Intel 64 and IA-32 Architectures Software Developer's Manual",
 //   Vol. 1; section 10.2.3, the MXCSR register and its FZ and DAZ flags.
+// - Arm, "Arm Architecture Reference Manual for A-profile architecture",
+//   DDI 0487; the FPCR register and its FZ bit, and flushing denormalized
+//   numbers to zero.
 // - David Goldberg, "What Every Computer Scientist Should Know About
 //   Floating-Point Arithmetic", ACM Computing Surveys 23(1), 1991,
 //   doi:10.1145/103162.103163; gradual underflow.
@@ -55,13 +65,15 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::core {
 
 // Configures the floating-point state of the calling thread: subnormal
-// results flush to zero (FTZ) and subnormal inputs read as zero (DAZ), so
-// subnormal handling is the same on every thread and costs nothing.
+// results flush to zero (FTZ) and subnormal inputs read as zero (DAZ), FZ on
+// arm64, so subnormal handling is the same on every thread and costs
+// nothing.
 //
 // Call it first on every thread that computes, tests and benchmarks
 // included: the state is the thread's own register, and a thread started by
 // a library (a oneTBB worker, say) is not guaranteed to start with it set.
-// Cheap: two read-modify-writes of MXCSR; calling it again is harmless.
+// Cheap: two read-modify-writes of MXCSR, one of FPCR; calling it again is
+// harmless.
 void ConfigureThreadFloatingPoint();
 
 }  // namespace umbra::core

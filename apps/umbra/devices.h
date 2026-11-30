@@ -41,11 +41,11 @@ namespace umbra::devices {
 struct Hardware {
   // The NUMA nodes with CPUs, by node number; never empty once read.
   std::vector<core::CpuNode> cpus;
-  // The GPUs, or why there are none (no module, no driver).
+  // The GPUs, or why there are none (no module, no driver, an arm64 build).
   std::expected<device::gpu::GpuDevices, core::Error> gpus;
-  // The CPU's widest vector ISA ("AVX2").
+  // The CPU's widest vector ISA ("AVX2", "NEON").
   std::string_view cpu_isa;
-  // The ISA Embree chose ("AVX2").
+  // The ISA Embree chose ("AVX2", "2xNEON").
   std::string_view embree_isa;
   // The widest batch OSL shades, or 0.
   int osl_batch_width = 0;
@@ -85,7 +85,8 @@ struct RenderDevice {
 // The devices a --devices value names ("cpu0,gpu0"), in its order, among
 // `devices`; every device when `spec` is empty, and none for "none", which
 // only a coordinator takes, to render on its workers alone. Fails with
-// kInvalidArgument on an empty, unknown or repeated name.
+// kInvalidArgument on an empty, unknown or repeated name, and on arm64 on
+// the name of a GPU, which the build cannot have.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
 

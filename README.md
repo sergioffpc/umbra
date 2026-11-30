@@ -44,7 +44,10 @@ may break compatibility**: breaking changes bump the minor version.
 
 Each release of Umbra is a container image, `ghcr.io/sergioffpc/umbra`,
 tagged `X.Y.Z`, `X.Y`, `X` and `latest`, for Linux on x86-64 CPUs with AVX2,
-FMA and BMI2 (`x86-64-v3`). Its entrypoint is `umbra`, which runs as user and
+FMA and BMI2 (`x86-64-v3`). Umbra also builds natively for Linux on arm64
+CPUs with every feature of the Apple M2 (Apple M2 and later, AWS
+Graviton4), where it renders on the CPU only; it has no release image
+there. Its entrypoint is `umbra`, which runs as user and
 group 65532 in `/work`, the directory to mount scenes and outputs on:
 
 ```sh

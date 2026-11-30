@@ -10,8 +10,9 @@
 #     archive the LTO bitcode of the static modules;
 #   - no exceptions and no RTTI (the bridges and the render delegate
 #     re-enable both, through umbra_enable_exceptions);
-#   - every build type targets UMBRA_ARCH and uses the same floating-point
-#     flags, so Debug and Release compute identical results;
+#   - every build type targets UMBRA_ARCH, the one baseline of the target
+#     the build runs on, and uses the same floating-point flags, so Debug
+#     and Release compute identical results;
 #   - Release adds -O3 (CMake's default), full LTO, whole-program vtables,
 #     hidden visibility, no semantic interposition and no PLT;
 #   - hidden visibility tells LTO that a class is whole inside umbra, so
@@ -41,8 +42,33 @@ if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
           "build inside the devcontainer")
 endif()
 
-set(UMBRA_ARCH "x86-64-v3" CACHE STRING
-    "Target architecture (-march) of every build type")
+# The two targets of docs/adr/0029-linux-arm64-is-a-native-target.md, each
+# built natively, with one baseline each, chosen by the processor the build
+# runs on:
+#
+#   amd64  -march=x86-64-v3: the ISA level with AVX2, FMA and BMI2;
+#   arm64  -mcpu=apple-m2: the M2's ISA, Armv8.6-A with the extensions of its
+#          cores (FP16, DotProd, BF16, I8MM, SHA3 and AES among them), and
+#          its scheduling model, as -mtune would.
+#
+# UMBRA_ARCH_FLAG is the flag that takes UMBRA_ARCH. UMBRA_ARCH_BASELINE is
+# the value of that flag that every CPU of the target runs, the one the CPU
+# check is compiled for (apps/umbra/cpu_check.cc).
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(UMBRA_ARCH_FLAG -march)
+  set(UMBRA_ARCH_BASELINE x86-64)
+  set(umbra_default_arch x86-64-v3)
+elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  set(UMBRA_ARCH_FLAG -mcpu)
+  set(UMBRA_ARCH_BASELINE generic)
+  set(umbra_default_arch apple-m2)
+else()
+  message(FATAL_ERROR
+          "umbra targets x86_64 and aarch64 only (found "
+          "${CMAKE_SYSTEM_PROCESSOR})")
+endif()
+set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
+    "Target architecture (${UMBRA_ARCH_FLAG}) of every build type")
 option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -70,7 +96,7 @@ function(umbra_apply_compiler_settings target)
     -stdlib=libc++
     -fno-exceptions
     -fno-rtti
-    -march=${UMBRA_ARCH}
+    ${UMBRA_ARCH_FLAG}=${UMBRA_ARCH}
     -fno-math-errno
     -ffp-contract=on
     -fno-trapping-math

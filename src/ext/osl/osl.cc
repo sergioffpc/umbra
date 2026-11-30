@@ -72,11 +72,13 @@ LogErrorHandler& ProcessHandler() {
   return handler;
 }
 
+// OSL_USE_BATCHED is 0 on arm64, where OSL is built without batched
+// shading (third_party/config/OpenShadingLanguage.cmake).
+#if OSL_USE_BATCHED
 // The batch widths umbra's OSL is built for, widest first: 16 floats fill
 // an AVX-512 register, 8 an AVX2 one.
 constexpr std::array kBatchWidths = {16, 8};
 
-#if OSL_USE_BATCHED
 // The widest of kBatchWidths `shading` can be configured for, or 0.
 int WidestBatch(OSL::ShadingSystem& shading) {
   const auto* const width =
