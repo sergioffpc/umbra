@@ -15,6 +15,16 @@ on:
 permissions:
   contents: read
 
+# The compiler cache of the build and sanitizer jobs, kept between runs by
+# actions/cache, one per preset (see CONTRIBUTING.md, Building). Each holds
+# at most CCACHE_MAXSIZE, so that the five fit in the repository's cache
+# quota. A checkout gives every file a new modification time, which ccache
+# would otherwise take as a header changed during the compile, and look up
+# each file through its preprocessed source, more slowly.
+env:
+  CCACHE_MAXSIZE: 500M
+  CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -206,8 +216,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-debug-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
         run: python3 -m forge check --preset debug
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
       # builds the GPU module; its tests need a GPU and run on GPU hosts only.
@@ -234,8 +265,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
         run: python3 -m forge check --preset release
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
       # builds the GPU module; its tests need a GPU and run on GPU hosts only.
@@ -343,8 +395,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-asan-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
         run: python3 -m forge check-asan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -374,8 +447,29 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-tsan-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
         run: python3 -m forge check-tsan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -383,10 +477,14 @@ jobs:
         run: python3 -m forge audit --preset tsan
 
   # RTSan: the functions declared [[clang::nonblocking]], and what they call
-  # in third-party libraries, neither allocate, lock nor block.
+  # in third-party libraries, neither allocate, lock nor block. Not a
+  # required check: it runs on pushes to develop only, not on pull requests.
   sanitize-realtime:
     needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && github.event_name == 'push'
+      && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -402,41 +500,37 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-rtsan-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
         run: python3 -m forge check-rtsan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset rtsan
 
-  # Fails when the formatters would change any file.
-  format:
-    needs: image
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: read
-    container:
-      image: ${{ needs.image.outputs.ref }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The job runs as root on a checkout owned by the runner's user.
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      - name: Formatting
-        run: python3 -m forge format --check
-
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
-  # then clang-tidy, the clang-query rules, pylint, actionlint and the checks
+  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
   # of the Python embedded in the workflows. On a pull request, the static
   # analysis covers only the files it changes and what they affect: the
   # checkout is the merge of the pull request into its base, whose first
@@ -486,26 +580,8 @@ jobs:
           path: ~/.cache/umbra/clang-tidy
           key: clang-tidy-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-  # The target graph (modules, executables, tests) must be acyclic. CMake
-  # accepts cycles between static libraries, so forge checks the graph that
-  # CMake writes.
-  modules:
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
-    permissions:
-      contents: read
-      packages: read
-    container:
-      image: ${{ needs.image.outputs.ref }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
+      # The target graph (modules, executables, tests) must be acyclic. CMake
+      # accepts cycles between static libraries, so forge checks the graph
+      # that CMake writes.
       - name: Module graph
         run: python3 -m forge modules

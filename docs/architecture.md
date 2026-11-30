@@ -830,6 +830,20 @@ network, the mDNS records decoder and the framing, handshake and change
 sets of a cluster's connections, are fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
 
+### Builds and CI
+
+Every CMake preset compiles through ccache, which the toolchain image
+carries, when the build finds it, so a build recompiles only the files
+whose source, flags or compiler changed. CI runs in that image, and a pull
+request runs only the jobs the kinds of files it changes need
+(`forge/changes.py`): no build for documentation, the lint job alone for
+Python and the workflows it does not build from, and the builds and
+sanitizers for the rest. Each build job keeps its preset's compiler cache
+between runs, and the lint job clang-tidy's results, so that a change to
+one file recompiles and re-analyses little more than that file. The jobs
+and their caches are in
+[CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands).
+
 ### Code that teaches
 
 Each C++ file opens with a description that teaches the theory it

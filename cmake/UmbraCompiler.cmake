@@ -29,7 +29,13 @@
 #   - source paths in __FILE__ and std::source_location are relative to the
 #     repository ("src/device/gpu/module.cc"), as trace lines show them;
 #   - UMBRA_TIME_TRACE writes a -ftime-trace JSON file per translation unit
-#     next to its object file.
+#     next to its object file;
+#   - ccache, when the build finds it, launches the C++ and CUDA compilers,
+#     unless the configure names another launcher. A file compiled before
+#     with the same source, flags and compiler is then taken from its cache
+#     instead of compiled again; the repository-relative source paths above
+#     keep those hits across build trees. The image carries it; a build
+#     without it compiles every file as usual.
 #
 # The settings apply through umbra_apply_compiler_settings(<target>), called
 # by the helpers in UmbraModules.cmake.
@@ -70,6 +76,15 @@ endif()
 set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
     "Target architecture (${UMBRA_ARCH_FLAG}) of every build type")
 option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
+
+find_program(UMBRA_CCACHE ccache)
+if(UMBRA_CCACHE)
+  foreach(language IN ITEMS CXX CUDA)
+    if(NOT DEFINED CMAKE_${language}_COMPILER_LAUNCHER)
+      set(CMAKE_${language}_COMPILER_LAUNCHER "${UMBRA_CCACHE}")
+    endif()
+  endforeach()
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

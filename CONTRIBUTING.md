@@ -361,15 +361,30 @@ python3 -m forge check-all            # everything to run before a pull request
 `python3 -m forge --help` lists every command, those CI runs included, and
 `python3 -m forge <command> --help` says what one does and its options.
 
+Every preset compiles through ccache, which the image carries, when the
+build finds it (`cmake/UmbraCompiler.cmake`): a file
+compiled before with the same source, flags and compiler is taken from the
+cache instead of compiled again, so switching branches or presets rebuilds
+only what differs. `ccache --show-stats` shows its hits and size.
+
 CI runs through forge too: every step of the workflows that runs a command
 is one forge command, apart from trusting the checkout, pushing an image and
 reporting a read-only token. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
 `check --preset debug`, `check --preset release`, `check-asan`,
-`check-tsan` and `check-rtsan`, then `audit` on their build tree; the other jobs run
-`format --check`, `lint` and the commands that check what CI checks, such as
-`pin`, `third-party`, `descriptions`, `modules` and `release-image`.
+`check-tsan` and `check-rtsan`, then `audit` on their build tree; `lint`
+runs `lint`, which checks the formatting too, and `modules`; the other jobs
+run the commands that check what CI checks, such as `pin`, `third-party`,
+`descriptions` and `release-image`.
+
+Each build job keeps its preset's ccache between runs, with
+`actions/cache`, under the image it ran in: a run starts from the latest
+cache of its branch, or else of the branch it merges into, and saves its own
+even when it fails, with `ccache --show-stats` in its log. A push to
+`develop` saves the cache that the pull requests start from. Each preset's
+cache holds at most 500 MB, so the five fit in the repository's cache quota
+beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
 changes (`forge/changes.py`):
@@ -377,8 +392,14 @@ changes (`forge/changes.py`):
 | Changes | Jobs beyond `conventions`, `third-party` and `descriptions` |
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
-| Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `format` and `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job |
+| Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime` |
+
+`sanitize-realtime`, the RTSan build, is not a required check: it runs on
+every push to `develop`, not on pull requests. A pull request that changes a network parser, its fuzz targets or their build also
+runs the `fuzz` workflow, which fuzzes its targets for two minutes in all
+under ASan and two under UBSan; the daily run on `develop` fuzzes them for an
+hour.
 
 On a pull request, `lint` analyses only what it changes: clang-tidy and the
 clang-query rules the translation units its files affect, pylint every
