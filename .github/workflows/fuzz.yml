@@ -17,14 +17,25 @@ name: fuzz
 # A crash fails the job, and its input is an artifact of the run.
 on:
   pull_request:
+    # What the fuzz targets are built from: the parsers, the headers they
+    # include and the CMake modules their configure reads, not the rest of
+    # the build. The root CMakeLists.txt is left out, since a pull request
+    # changes it to add a module, which the fuzz build returns before; a
+    # change to its fuzz path is caught by the next batch run.
     paths:
       - .clusterfuzzlite/**
       - .github/workflows/fuzz.yml
-      - CMakeLists.txt
-      - .gitmodules
-      - cmake/**
+      - cmake/UmbraBuildInfo.cmake
+      - cmake/UmbraCompiler.cmake
+      - cmake/UmbraCoverage.cmake
+      - cmake/UmbraHardening.cmake
+      - cmake/UmbraSafety.cmake
+      - cmake/UmbraSanitizers.cmake
+      - cmake/UmbraWarnings.cmake
       - include/umbra/cluster/**
-      - include/umbra/core/**
+      - include/umbra/core/error.h
+      - include/umbra/core/log.h
+      - include/umbra/core/safety.h
       - include/umbra/device/change_set.h
       - include/umbra/device/render_data.h
       - include/umbra/ext/mdns/records.h
@@ -36,6 +47,7 @@ on:
       - src/remote/change_set_wire.*
       - src/remote/wire.h
       - fuzz/**
+      - sanitizers/ubsan_ignorelist.txt
       - third_party/Imath
       - third_party/mdns
   schedule:
