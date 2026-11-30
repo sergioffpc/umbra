@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What the fuzz targets of tests/fuzz/ share: the input libFuzzer hands a
+// What the fuzz targets of fuzz/ share: the input libFuzzer hands a
 // target, as bytes, and the check that stops a run when a parser breaks its
 // contract. This file owns umbra's account of fuzzing.
 //
@@ -19,7 +19,7 @@
 // every bad access and undefined operation into a crash, and so does a
 // target's check of the parser's contract, so that a wrong answer stops the
 // run too. Each target starts from a seed corpus of valid messages, written
-// by the encoders (tests/fuzz/seeds.cc), so that it explores the messages a
+// by the encoders (fuzz/seeds.cc), so that it explores the messages a
 // peer really sends before it explores what lies around them.
 //
 // Sources: The LLVM Project, "libFuzzer – a library for coverage-guided fuzz

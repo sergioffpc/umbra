@@ -4,7 +4,7 @@
 // The fuzz target of the mDNS records decoder of the mjansson/mdns bridge
 // (include/umbra/ext/mdns/records.h). Its input is one UDP payload from the
 // multicast group, which any machine on the link may send. See
-// tests/fuzz/fuzz.h for fuzzing.
+// fuzz/fuzz.h for fuzzing.
 //
 // On any message, Decode gives the message or fails with kInvalidArgument;
 // a message it gives is at least a header, its kind is the header's QR bit,

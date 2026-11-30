@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 #
 # The image ClusterFuzzLite builds the fuzz targets of the network parsers in
-# (tests/fuzz/), with .clusterfuzzlite/build.sh; the fuzz workflow
+# (fuzz/), with .clusterfuzzlite/build.sh; the fuzz workflow
 # (.github/workflows/fuzz.yml) runs it.
 #
 # It is OSS-Fuzz's base-builder, not umbra's toolchain image. ClusterFuzzLite

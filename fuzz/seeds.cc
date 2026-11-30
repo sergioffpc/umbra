@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Writes the seed corpora of the fuzz targets (see tests/fuzz/fuzz.h): the
+// Writes the seed corpora of the fuzz targets (see fuzz/fuzz.h): the
 // messages a peer really sends, each written by the encoder its parser
 // answers, one file per message, into <dir>/<target>/. The fuzz-seeds
-// target of tests/fuzz/CMakeLists.txt runs it on tests/fuzz/corpus/; run it
+// target of fuzz/CMakeLists.txt runs it on fuzz/corpus/; run it
 // again when an encoder changes.
 //
 // 1. mdns_records_fuzzer: the query for kServiceType, and the probe, the
@@ -12,7 +12,7 @@
 //    addresses, and of one with neither.
 // 2. cluster_connection_fuzzer: what a connection carries from its first
 //    byte, recorded through a connection in memory
-//    (tests/fuzz/replay_connection.h): each end's greetings, a refusal of
+//    (fuzz/replay_connection.h): each end's greetings, a refusal of
 //    another protocol version, and a control connection's hello followed
 //    by the first messages of a run.
 // 3. remote_change_set_fuzzer: an empty change set, and one that adds,

@@ -2,5 +2,5 @@
 # Copyright The Umbra Authors
 #
 # The ClusterFuzzLite project of the fuzz targets of the network parsers
-# (tests/fuzz/): their language, which tells ClusterFuzzLite how to run them.
+# (fuzz/): their language, which tells ClusterFuzzLite how to run them.
 language: c++

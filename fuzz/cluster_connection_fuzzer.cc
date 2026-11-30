@@ -6,10 +6,10 @@
 // include/umbra/cluster/transport.h). Its input is a stream of bytes from a
 // peer nobody vouches for: a coordinator accepts any machine that connects,
 // and a worker reads whatever answers at its coordinator's address. See
-// tests/fuzz/fuzz.h for fuzzing.
+// fuzz/fuzz.h for fuzzing.
 //
 // The stream is read as each end reads it, through a connection in memory
-// (tests/fuzz/replay_connection.h): by a coordinator, which waits for a
+// (fuzz/replay_connection.h): by a coordinator, which waits for a
 // hello and then reads every message after it, and by a worker, which
 // waits for the welcome to its hello, once for a control connection and
 // once for a data connection. On any stream:

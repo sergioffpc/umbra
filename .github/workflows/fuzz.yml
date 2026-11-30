@@ -3,7 +3,7 @@
 name: fuzz
 
 # ClusterFuzzLite fuzzes the parsers of bytes from the network with their
-# libFuzzer targets (tests/fuzz/), built in the image of .clusterfuzzlite/:
+# libFuzzer targets (fuzz/), built in the image of .clusterfuzzlite/:
 #
 # - a pull request that changes a parser, its targets or their build fuzzes
 #   each target for a short while, under ASan and under UBSan, starting from
@@ -35,7 +35,7 @@ on:
       - src/ext/mdns/records.cc
       - src/remote/change_set_wire.*
       - src/remote/wire.h
-      - tests/fuzz/**
+      - fuzz/**
       - third_party/Imath
       - third_party/mdns
   schedule:

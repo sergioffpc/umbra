@@ -58,8 +58,8 @@ GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
-# The fuzz targets of the network parsers (tests/fuzz/), each with its seed
-# corpus in tests/fuzz/corpus/<target>/.
+# The fuzz targets of the network parsers (fuzz/), each with its seed
+# corpus in fuzz/corpus/<target>/.
 FUZZ_TARGETS = (
     "mdns_records_fuzzer",
     "cluster_connection_fuzzer",
@@ -482,12 +482,12 @@ def fuzz(options: Options) -> list[Step]:
         steps.append(
             Program(
                 [
-                    f"build/fuzz/tests/fuzz/{target}",
+                    f"build/fuzz/fuzz/{target}",
                     f"-max_total_time={options.fuzz_seconds}",
                     "-create_missing_dirs=1",
                     f"-artifact_prefix=build/fuzz/{target}-",
                     f"build/fuzz/corpus/{target}",
-                    f"tests/fuzz/corpus/{target}",
+                    f"fuzz/corpus/{target}",
                 ]
             )
         )
@@ -872,7 +872,7 @@ COMMANDS = (
         (Option.FUZZ, Option.VERBOSE),
         details=(
             "libFuzzer under ASan and UBSan, from each target's seed corpus"
-            " (tests/fuzz/corpus/) and the corpus that earlier runs kept in"
+            " (fuzz/corpus/) and the corpus that earlier runs kept in"
             " build/fuzz/corpus/; a crash stops the command and leaves its"
             " input in build/fuzz/."
         ),

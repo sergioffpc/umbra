@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Builds the fuzz targets of the network parsers (tests/fuzz/) for
+# Builds the fuzz targets of the network parsers (fuzz/) for
 # ClusterFuzzLite, in its builder image (.clusterfuzzlite/Dockerfile), and
 # puts each one in OUT with its seed corpus, zipped, as
 # <target>_seed_corpus.zip.
@@ -55,9 +55,9 @@ main() {
 
   local target
   for target in "${TARGETS[@]}"; do
-    cp "${build}/tests/fuzz/${target}" "${OUT}/"
+    cp "${build}/fuzz/${target}" "${OUT}/"
     zip -q -j "${OUT}/${target}_seed_corpus.zip" \
-      "${UMBRA}/tests/fuzz/corpus/${target}/"*
+      "${UMBRA}/fuzz/corpus/${target}/"*
   done
 }
 

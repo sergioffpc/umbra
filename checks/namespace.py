@@ -10,7 +10,7 @@ The C++ files of a module declare their code in the module's namespace:
 
 Every named namespace opened at file scope is that namespace or one nested in
 it. Anonymous namespaces are allowed. Files outside a module directory (apps/,
-tests/main.cc, benchmarks/main.cc) are not checked.
+fuzz/, tests/main.cc, benchmarks/main.cc) are not checked.
 
 Usage: python3 -m checks.namespace [--staged] [PATH...]
 """
