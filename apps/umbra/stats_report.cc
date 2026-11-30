@@ -462,12 +462,15 @@ std::expected<void, Error> WriteAll(int file, std::string_view bytes,
 
 }  // namespace
 
-std::expected<StatsReport, Error> StatsReport::Open(std::string_view path) {
+std::expected<StatsReport, Error> StatsReport::Open(std::string_view path,
+                                                    ReportStart start) {
   const std::string file_path(path);
   constexpr int kMode = 0644;
-  constexpr int kFlags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
+  // O_APPEND has every write(2) go to the file's end, after its lines.
+  const int flags = O_WRONLY | O_CREAT | O_CLOEXEC |
+                    (start == ReportStart::kAppend ? O_APPEND : O_TRUNC);
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open is variadic.
-  const int file = open(file_path.c_str(), kFlags, kMode);
+  const int file = open(file_path.c_str(), flags, kMode);
   if (file < 0) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,

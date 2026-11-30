@@ -27,6 +27,7 @@
 #ifndef UMBRA_APPS_UMBRA_STATS_REPORT_H_
 #define UMBRA_APPS_UMBRA_STATS_REPORT_H_
 
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <string_view>
@@ -64,14 +65,25 @@ struct RunIdentity {
   std::vector<ReportDevice> devices;
 };
 
+// What opening a report does with the lines a file holds already.
+enum class ReportStart : std::uint8_t {
+  // Drops them: a new run.
+  kTruncate,
+  // Keeps them, and writes after them: a run resumed from its checkpoint
+  // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), whose frames
+  // before it are lines already.
+  kAppend,
+};
+
 // The open report file of a render, which owns its file descriptor.
 class StatsReport {
  public:
-  // Opens the file at `path` for writing, created with mode 0644 or
-  // truncated, and closed on exec. Fails with kUnavailable, naming the file
-  // and the cause, when it cannot be opened.
+  // Opens the file at `path` for writing, created with mode 0644 when
+  // missing, and closed on exec; `start` says whether its lines are kept.
+  // Fails with kUnavailable, naming the file and the cause, when it cannot
+  // be opened.
   [[nodiscard]] static std::expected<StatsReport, core::Error> Open(
-      std::string_view path);
+      std::string_view path, ReportStart start);
 
   StatsReport(const StatsReport&) = delete;
   StatsReport& operator=(const StatsReport&) = delete;

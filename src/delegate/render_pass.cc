@@ -65,6 +65,7 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -236,6 +237,9 @@ struct DeviceRender {
   std::span<DeviceWatch> watches;
   // What asks the run to stop; null when nothing does.
   const RunControl* UMBRA_NULLABLE control;
+  // The passes the film of a resumed product's checkpoint holds, which no
+  // device renders; 0 for a product rendered from nothing.
+  std::uint64_t held = 0;
 };
 
 // Stops `passes` once `control` asks the run to stop, polling it every
@@ -487,6 +491,61 @@ void WatchDevices(std::span<device::Device* const> devices,
   }
 }
 
+// Checks that `resumed`, a product of a checkpoint, is `product`, rendered
+// with `frame` into films laid out as `layout`: the same file, samples per
+// pixel and data window, and a var for each plane, of its channels. Fails
+// with kInvalidArgument, naming the product, when it is not: the scene
+// changed in a way the run's identity does not tell.
+std::expected<void, Error> CheckResumed(const CheckpointProduct& resumed,
+                                        const RenderProduct& product,
+                                        const device::FrameParameters& frame,
+                                        const device::FilmLayout& layout) {
+  const std::array<std::int32_t, 2> size{
+      product.window.x_end - product.window.x_min,
+      product.window.y_end - product.window.y_min,
+  };
+  bool matches = resumed.file == product.file &&
+                 resumed.samples_per_pixel == frame.samples_per_pixel &&
+                 resumed.data_size == size &&
+                 resumed.vars.size() == layout.count;
+  for (const auto& [var, plane] :
+       std::views::zip(resumed.vars, layout.Planes())) {
+    matches = matches && var.channels == plane.channels &&
+              var.means.size() == static_cast<std::size_t>(size.at(0)) *
+                                      static_cast<std::size_t>(size.at(1)) *
+                                      plane.channels;
+  }
+  if (!matches) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("the checkpoint's product {} is not the scene's: its file, "
+                    "samples, data window or vars changed",
+                    product.file)));
+  }
+  return {};
+}
+
+// Writes the film of `resumed`, a product of a checkpoint, into `film`,
+// laid out as `layout`: each var's means into its plane, as holding the
+// passes of its ranges. Fails as CheckResumed does.
+std::expected<void, Error> WriteResumed(const CheckpointProduct& resumed,
+                                        const RenderProduct& product,
+                                        const device::FrameParameters& frame,
+                                        const device::FilmLayout& layout,
+                                        device::HostFilm& film) {
+  if (auto checked = CheckResumed(resumed, product, frame, layout);
+      !checked.has_value()) {
+    return checked;
+  }
+  return film.Write(layout.floats, resumed.ranges, [&](std::span<float> into) {
+    for (const auto& [var, plane] :
+         std::views::zip(resumed.vars, layout.Planes())) {
+      std::ranges::copy(var.means, into.subspan(plane.offset).begin());
+    }
+    return std::expected<void, Error>();
+  });
+}
+
 // Renders `render`'s product as RenderOnDevices does, in `phase`, which it
 // ends, then merges its films; keeps both phases' figures in `statistics`,
 // and gives the passes merged.
@@ -502,7 +561,7 @@ std::expected<device::PassRanges, Error> RenderAndMerge(
   // A product the run stopped ends at the passes its devices rendered, not
   // at its samples per pixel.
   if (render.passes->IsStopped()) {
-    std::uint64_t rendered = 0;
+    std::uint64_t rendered = render.held;
     for (const DeviceRenderStatistics& device : devices) {
       rendered += device.passes;
     }
@@ -750,32 +809,60 @@ std::expected<void, Error> RenderPass::Render(
   return RenderOnce(frame, layout, copies, vars, shown);
 }
 
+namespace {
+
+// The pass counter of a product of `frame`, counting into `phase`, whose
+// total it sets: of every pass, or of those `resumed`'s checkpoint, if any,
+// does not hold.
+device::PassCounter PassesOf(const device::FrameParameters& frame,
+                             const CheckpointProduct* UMBRA_NULLABLE resumed,
+                             core::ProgressPhase& phase) {
+  phase.SetTotal(frame.samples_per_pixel);
+  return resumed == nullptr
+             ? device::PassCounter(frame.samples_per_pixel, &phase)
+             : device::PassCounter(frame.samples_per_pixel, resumed->ranges,
+                                   &phase);
+}
+
+// How many films a product of `devices` devices merges: one per device,
+// then a resumed product's checkpoint's, if `resumed`, which a merge and a
+// checkpoint read as one more device's that is done.
+std::size_t FilmCount(std::size_t devices,
+                      const CheckpointProduct* UMBRA_NULLABLE resumed) {
+  return devices + (resumed != nullptr ? 1 : 0);
+}
+
+}  // namespace
+
 std::expected<void, Error> RenderPass::RenderOnce(
     const device::FrameParameters& frame, const device::FilmLayout& layout,
     device::CopyRequest& copies, std::span<const device::FilmVar> vars,
     std::span<const RenderedVar> shown) {
-  const RenderProduct& product = *product_;
+  const CheckpointProduct* UMBRA_NULLABLE const resumed = tracking_.resumed;
   // The phase ends, failed, before the error is reported.
-  core::ProgressPhase phase(std::format("Rendering {}", product.file), "spp",
+  core::ProgressPhase phase(std::format("Rendering {}", product_->file), "spp",
                             core::ProgressRate::kShown);
-  device::PassCounter passes(frame.samples_per_pixel, &phase);
-  phase.SetTotal(passes.count());
-  std::vector<device::HostFilm> films(devices_.size());
+  device::PassCounter passes = PassesOf(frame, resumed, phase);
+  std::vector<device::HostFilm> films(FilmCount(devices_.size(), resumed));
+  std::vector<DeviceWatch> watches(films.size());
+  if (auto started = StartFilms(frame, layout, films, watches);
+      !started.has_value()) {
+    return started;
+  }
   std::vector<DeviceRun> runs = RunsOf(devices_.size(), passes.count());
-  std::vector<DeviceWatch> watches(devices_.size());
-  WatchDevices(devices_, watches);
   const DeviceRender render{
       .devices = devices_,
       .frame = &frame,
       .passes = &passes,
-      .films = films,
+      .films = std::span(films).first(devices_.size()),
       .runs = runs,
-      .watches = watches,
+      .watches = std::span(watches).first(devices_.size()),
       .control = tracking_.control,
+      .held = resumed != nullptr ? resumed->ranges.passes() : 0,
   };
   const DisplayFeed feed{
       .display = display_,
-      .product = &product,
+      .product = product_,
       .vars = shown,
       .merge = {.films = films, .layout = &layout, .vars = vars},
   };
@@ -789,6 +876,19 @@ std::expected<void, Error> RenderPass::RenderOnce(
   end_ = passes.IsStopped() ? ProductEnd::kStopped : ProductEnd::kWhole;
   EndTracking(merged, vars);
   return merged.transform([](const device::PassRanges& /*ranges*/) {});
+}
+
+std::expected<void, Error> RenderPass::StartFilms(
+    const device::FrameParameters& frame, const device::FilmLayout& layout,
+    std::span<device::HostFilm> films, std::span<DeviceWatch> watches) const {
+  WatchDevices(devices_, watches);
+  if (tracking_.resumed == nullptr || films.empty() || watches.empty()) {
+    return {};
+  }
+  // No device renders into it: a checkpoint takes it as it is.
+  watches.back().done.store(true, std::memory_order_release);
+  return WriteResumed(*tracking_.resumed, *product_, frame, layout,
+                      films.back());
 }
 
 void RenderPass::BeginTracking(const RenderingProduct& rendering) const {

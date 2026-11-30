@@ -193,6 +193,41 @@ struct ExrPart {
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
     std::string_view file, std::span<const ExrPart> parts);
 
+// An attribute of a part's header as ReadMultipartExr reads it: a string,
+// an integer or a double, which it owns.
+struct ExrReadAttribute {
+  // Its name ("umbra:passes").
+  std::string name;
+  // Its value.
+  std::variant<std::string, std::int32_t, double> value;
+};
+
+// One part of a multipart OpenEXR file, as ReadMultipartExr reads it back:
+// its channels, as floats, over its data window.
+struct ExrReadPart {
+  // Its name: the "name" of its header.
+  std::string name;
+  // Its display window's size, and its data window: its top left pixel,
+  // its width and its height.
+  std::array<std::int32_t, 2> resolution{};
+  std::array<std::int32_t, 2> data_origin{};
+  std::array<std::int32_t, 2> data_size{};
+  // Its channels' names, in their order ("color.R").
+  std::vector<std::string> channels;
+  // Its pixels, every channel of a pixel together, in the order of
+  // `channels`, the pixels row by row from the top left of the data window.
+  std::vector<float> pixels;
+  // The attributes of its header that are strings, integers or doubles,
+  // in no particular order.
+  std::vector<ExrReadAttribute> attributes;
+};
+
+// Reads every part of the OpenEXR file `file`, as floats, in the order of
+// the file, whatever its name. Fails with kNotFound when it does not exist,
+// and kUnavailable when it cannot be read or is not an OpenEXR file.
+[[nodiscard]] std::expected<std::vector<ExrReadPart>, core::Error>
+ReadMultipartExr(std::string_view file);
+
 // The SHA-1 digest of `bytes`, as 40 hex digits. SHA-1 is broken against
 // a forger, not against chance: two contents that differ by accident do
 // not share a digest.

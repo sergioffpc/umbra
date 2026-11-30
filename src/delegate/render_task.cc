@@ -318,8 +318,14 @@ std::expected<void, core::Error> RenderTask::RenderOne(
   RenderPass& pass = *passes_.at(index);
   pass.SetProduct(product, committed.frame, statistics_->products.at(index),
                   *denoiser, display_);
-  pass.SetTracking(
-      {.progress = progress_, .index = index, .control = control_});
+  pass.SetTracking({
+      .progress = progress_,
+      .index = index,
+      .control = control_,
+      .resumed = resumed_ != nullptr && index < resumed_->products.size()
+                     ? &resumed_->products.at(index)
+                     : nullptr,
+  });
   pass.Execute(states_.at(index), render_tags_);
   return pass.TakeResult();
 }

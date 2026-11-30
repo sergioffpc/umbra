@@ -89,6 +89,15 @@ class RenderTask final : public pxr::HdTask {
       FrameProgress* UMBRA_NULLABLE progress UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const RunControl* UMBRA_NULLABLE control UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
+  // Has the next frame's products start from `resumed`'s, those of the
+  // frame a resumed run takes up from its checkpoint, each from the one of
+  // its index; none, null, renders them from nothing. `resumed` outlives
+  // the next Execute.
+  void SetResumed(const CheckpointFrame* UMBRA_NULLABLE resumed
+                      UMBRA_LIFETIME_CAPTURE_BY_THIS) {
+    resumed_ = resumed;
+  }
+
   // Runs after the sprims sync and before the rprims: reads the render tags
   // of the settings, then has the delegate choose the shutter and the
   // dicing view and place the lights, in that order, as each depends on
@@ -165,6 +174,8 @@ class RenderTask final : public pxr::HdTask {
   // what asks the run to stop, if anything; both outlive it.
   FrameProgress* UMBRA_NULLABLE progress_ = nullptr;
   const RunControl* UMBRA_NULLABLE control_ = nullptr;
+  // See SetResumed.
+  const CheckpointFrame* UMBRA_NULLABLE resumed_ = nullptr;
   // See SetFrame.
   std::optional<double> frame_;
   // One render pass per product index, created as more products appear and

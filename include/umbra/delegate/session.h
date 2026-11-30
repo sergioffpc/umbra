@@ -336,6 +336,17 @@ class Session {
   [[nodiscard]] std::optional<CheckpointFrame> Checkpoint(
       std::optional<double> frame, const std::stop_token& stop);
 
+  // Has the render of frame `resumed.frame` take up `resumed`, the frame in
+  // progress of the checkpoint a run resumes from
+  // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): each of its
+  // products starts from the films of the checkpoint's product of the same
+  // index, renders only the passes they do not hold, and merges them with
+  // its devices' films; a product the checkpoint holds whole renders no
+  // pass. A product that is not the checkpoint's, by its file, samples per
+  // pixel, data window or vars, fails that frame's render with
+  // kInvalidArgument. Applies to the next render of that frame alone.
+  void Resume(CheckpointFrame resumed);
+
   // Has `control`, which outlives the session, ask its run to stop
   // (include/umbra/delegate/checkpoint.h), from the next frame on.
   void SetRunControl(const RunControl& control UMBRA_LIFETIME_CAPTURE_BY_THIS);

@@ -31,6 +31,14 @@
 //   2. Read the contiguous run of channels that holds all three, as floats,
 //      in one pass over the file's compressed scanlines.
 //   3. Pick R, G and B of each pixel out of that run.
+//
+// How a multipart file is read back:
+//   1. Open the file; each part is a subimage OpenImageIO seeks to in turn,
+//      until it finds none.
+//   2. Take each part's name, windows, channel names and the attributes of
+//      its header that are strings, integers or doubles.
+//   3. Read every channel of the part as floats, interleaved as they were
+//      written.
 
 #include "umbra/ext/oiio/oiio.h"
 
@@ -391,6 +399,49 @@ std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
   return PickRgb(channels, run, first, *indices);
 }
 
+// The attributes of `spec` that are strings, ints or doubles, as
+// ReadMultipartExr gives them.
+std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec) {
+  std::vector<ExrReadAttribute> attributes;
+  for (const OIIO::ParamValue& value : spec.extra_attribs) {
+    const OIIO::TypeDesc type = value.type();
+    if (type == OIIO::TypeDesc::STRING) {
+      attributes.push_back(
+          {.name = value.name().string(), .value = value.get_string()});
+    } else if (type == OIIO::TypeDesc::INT) {
+      attributes.push_back(
+          {.name = value.name().string(), .value = value.get_int()});
+    } else if (type == OIIO::TypeDesc::DOUBLE) {
+      attributes.push_back(
+          {.name = value.name().string(), .value = value.get<double>()});
+    }
+  }
+  return attributes;
+}
+
+// The part `part` of `input`, open on `file` and sought to it, with its
+// pixels as floats.
+std::expected<ExrReadPart, Error> ReadPart(OIIO::ImageInput& input,
+                                           std::string_view file, int part) {
+  const OIIO::ImageSpec& spec = input.spec();
+  ExrReadPart read{
+      .name = spec.get_string_attribute("name"),
+      .resolution = {spec.full_width, spec.full_height},
+      .data_origin = {spec.x, spec.y},
+      .data_size = {spec.width, spec.height},
+      .channels = spec.channelnames,
+      .pixels = std::vector<float>(static_cast<std::size_t>(spec.width) *
+                                   static_cast<std::size_t>(spec.height) *
+                                   static_cast<std::size_t>(spec.nchannels)),
+      .attributes = ReadAttributesOf(spec),
+  };
+  if (!input.read_image(part, 0, 0, spec.nchannels,
+                        OIIO::span<float>(read.pixels))) {
+    return std::unexpected(CannotRead(file, input.geterror()));
+  }
+  return read;
+}
+
 // Sets the attribute `name` of `spec` to `value`: a string or an int as
 // OIIO takes them, a double as one, which OIIO would take as a float.
 template <typename Value>
@@ -568,6 +619,20 @@ std::expected<std::uintmax_t, Error> RenameOver(
   return bytes;
 }
 
+// Reads every part of `input`, the multipart file `file`, in its order.
+std::expected<std::vector<ExrReadPart>, Error> ReadParts(
+    OIIO::ImageInput& input, std::string_view file) {
+  std::vector<ExrReadPart> parts;
+  for (int part = 0; input.seek_subimage(part, 0); ++part) {
+    auto read = ReadPart(input, file, part);
+    if (!read.has_value()) {
+      return std::unexpected(read.error());
+    }
+    parts.push_back(*std::move(read));
+  }
+  return parts;
+}
+
 }  // namespace
 
 std::expected<ExrHeader, Error> ReadExrHeader(std::string_view file) {
@@ -592,6 +657,19 @@ std::expected<std::vector<float>, Error> ReadExrRgb(std::string_view file,
                                  : input.error());
     }
     return ReadRgb(**input, file, layer);
+  } catch (const std::exception& exception) {
+    return std::unexpected(CannotRead(file, exception.what()));
+  }
+}
+
+std::expected<std::vector<ExrReadPart>, Error> ReadMultipartExr(
+    std::string_view file) {
+  try {
+    auto input = OpenExr(file);
+    if (!input.has_value()) {
+      return std::unexpected(input.error());
+    }
+    return ReadParts(**input, file);
   } catch (const std::exception& exception) {
     return std::unexpected(CannotRead(file, exception.what()));
   }

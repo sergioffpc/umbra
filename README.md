@@ -189,8 +189,10 @@ umbra render shot010.usda --root=/mnt/renders         # into /mnt/renders/shot01
 
 The run directory belongs to umbra. A render starts only when it is empty
 or missing; when it holds any file, umbra refuses to render, with a usage
-error that names it. `--overwrite` deletes everything in it, files you put
-there included, then renders. It deletes them only once the render is ready
+error that names it and both ways on: `--resume` continues the run whose
+checkpoint is there (see
+[Resuming a render](#resuming-a-render)), and `--overwrite` deletes
+everything in it, files you put there included, then renders. It deletes them only once the render is ready
 to start: the cluster's name claimed, the devices created and the stage
 loaded. A render that fails before then leaves the previous run's files as
 they were; one that fails in its first frame leaves the directory empty. On
@@ -382,11 +384,41 @@ on the disk, so a crash while it writes leaves the last one whole. The
 devices never wait for it: each copies its image for it between two batches
 of samples. A checkpoint that takes more than 5% of the interval is warned
 about; a longer interval costs the render less. The run directory holds the
-checkpoint after a suspend, so the next render into it needs `--overwrite`.
+checkpoint after a suspend or a failure, so the next render into it needs
+`--resume` or `--overwrite`.
 
 On a cluster, the coordinator's workers finish the samples they hold, send
 the coordinator what they rendered, which goes into its checkpoint, and look
 for the next coordinator, as at the end of any render.
+
+### Resuming a render
+
+`--resume` continues the render whose checkpoint is in the run directory,
+after a suspend, a failure or a crash. Give it the command that started the
+render, with `--resume` added:
+
+```sh
+umbra render scene.usda --settings=/Render/final              # suspended: exit 75
+umbra render scene.usda --settings=/Render/final --resume     # renders the rest
+```
+
+The resumed render skips the frames written before the checkpoint, starts
+the frame in progress from the samples the checkpoint holds, renders only
+those it does not hold, and goes on to the frames after it. Its images are
+those of a render that never stopped, up to the rounding of the mean of
+their samples. `--stats` adds the lines of its frames after those of the
+frames already in `stats.jsonl`. The devices, their number and the cluster
+may differ from the first render's.
+
+The checkpoint's samples are of the scene as it was, so umbra resumes only
+the same render: it refuses, with a usage error that names what changed,
+when umbra's version or commit, the scene's path as given, the render
+settings prim, a layer of the stage (its SHA-1), a texture (its size or
+modification time) or the frames (`--frames`, `--step`) are not the
+checkpoint's. Nothing overrides that; render it anew with `--overwrite`.
+A run directory with no checkpoint, after a render that completed or was
+cancelled, has nothing to resume, which is a usage error too, and so is
+`--resume` with `--overwrite`.
 
 ### Clusters
 
@@ -798,7 +830,7 @@ not know reads every line of the same `schema`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--overwrite`, several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frame in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
 

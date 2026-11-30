@@ -146,6 +146,11 @@ struct ProductTracking {
   // What asks the run to stop; null when nothing does. It outlives the
   // render.
   const RunControl* UMBRA_NULLABLE control = nullptr;
+  // The product as the checkpoint of a resumed run holds it, whose film the
+  // render starts from: it renders only the passes the film does not hold,
+  // and merges the film with the devices'. Null for a product rendered from
+  // nothing. It outlives the render.
+  const CheckpointProduct* UMBRA_NULLABLE resumed = nullptr;
 };
 
 // The source a device renders for the render var whose AOV is `name`; none
@@ -234,6 +239,14 @@ class RenderPass final : public pxr::HdRenderPass {
       const device::FrameParameters& frame, const device::FilmLayout& layout,
       device::CopyRequest& copies, std::span<const device::FilmVar> vars,
       std::span<const RenderedVar> shown);
+  // Starts watching the devices in `watches`, one per film of `films`;
+  // for a resumed product, writes its checkpoint's film, laid out as
+  // `layout` for `frame`, into the last of `films`, one more than the
+  // devices, and marks the last of `watches` done, as no device renders
+  // into it. Fails when the checkpoint's product is not this one.
+  [[nodiscard]] std::expected<void, core::Error> StartFilms(
+      const device::FrameParameters& frame, const device::FilmLayout& layout,
+      std::span<device::HostFilm> films, std::span<DeviceWatch> watches) const;
   // Tells the progress, if any, that the product starts rendering from
   // `rendering`.
   void BeginTracking(const RenderingProduct& rendering) const;

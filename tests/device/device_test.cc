@@ -12,6 +12,12 @@
 // order, so the same counts give the same bits. A checkpoint merges copies
 // of the films taken while the devices render: the ranges of passes it
 // records are right when they are exactly the passes its means average.
+// A product a resumed run takes up from its checkpoint
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) is right when every
+// pass reaches the merge exactly once, those its checkpoint's film holds
+// and those its devices render after, so that the merged image is the
+// mean of every sample, as a run that never stopped gives it, up to the
+// rounding of the merge.
 
 #include "umbra/device/device.h"
 
@@ -19,9 +25,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -383,6 +391,203 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   PassRanges all;
   static_cast<void>(MergeFilms(films, layout, {}, &all));
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
+}
+
+// A product of 10 passes whose checkpoint holds the first 6 takes the 4
+// others, from pass 6, as any counter would.
+TEST(ResumedPassCounterTest, TakesThePassesAfterAHeldStart) {
+  PassCounter passes(10, PassRanges{{.first = 0, .end = 6}}, nullptr);
+
+  EXPECT_EQ(TakeAll(passes, 3), (Batches{{6, 9}, {9, 10}}));
+  EXPECT_EQ(passes.taken(), 10U);
+}
+
+// The passes missing between held ranges, as a crash's checkpoint leaves
+// them, are taken in batches that never span a held pass, and every pass
+// reads as taken once they are.
+TEST(ResumedPassCounterTest, TakesTheGapsWithoutSpanningAHeldPass) {
+  PassCounter passes(
+      16, PassRanges{{.first = 0, .end = 4}, {.first = 8, .end = 12}}, nullptr);
+
+  EXPECT_EQ(TakeAll(passes, 3), (Batches{{4, 7}, {7, 8}, {12, 15}, {15, 16}}));
+  EXPECT_EQ(passes.taken(), 16U);
+}
+
+// A product its checkpoint holds whole renders no pass.
+TEST(ResumedPassCounterTest, TakesNothingWhenEveryPassIsHeld) {
+  PassCounter passes(8, PassRanges{{.first = 0, .end = 8}}, nullptr);
+
+  EXPECT_EQ(TakeAll(passes, 4), Batches{});
+  EXPECT_EQ(passes.taken(), 8U);
+}
+
+// The passes of the resume tests' product: many batches of each device.
+constexpr std::uint32_t kResumedPasses = 2048;
+
+// How often each pass of the resume tests' product reached a film.
+using Tally = std::array<std::atomic<int>, kResumedPasses>;
+
+// The mean of SampleOf over every pass of the resume tests' product, at
+// `value`: what a run that never stopped merges, computed apart from any
+// film.
+double EveryPassMean(std::size_t value) {
+  double sum = 0.0;
+  for (std::uint32_t pass = 0; pass < kResumedPasses; ++pass) {
+    sum += static_cast<double>(SampleOf(pass, value));
+  }
+  return sum / kResumedPasses;
+}
+
+// Renders, as a device, batches of `size` from `passes` into `film`, as the
+// running mean of SampleOf with the ranges of its passes, counting each
+// pass into `tally`; after `batches` batches, if any, stops the counter,
+// as a run that suspends does.
+void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
+                   std::uint32_t size, std::optional<int> batches) {
+  const FilmLayout layout = TwoPixels();
+  std::vector<double> sums(layout.floats, 0.0);
+  PassRanges ranges;
+  BatchLog unrecorded;
+  int rendered = 0;
+  const std::expected<void, std::string> result =
+      passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
+        for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+          tally.at(pass).fetch_add(1);
+          for (std::size_t value = 0; value < sums.size(); ++value) {
+            sums.at(value) += static_cast<double>(SampleOf(pass, value));
+          }
+        }
+        ranges.Add(batch);
+        if (batches.has_value() && ++rendered == *batches) {
+          passes.Stop();
+        }
+        return std::expected<void, std::string>();
+      });
+  EXPECT_TRUE(result.has_value());
+  EXPECT_TRUE(film.Write(layout.floats, ranges,
+                         [&](std::span<float> into) {
+                           const auto count =
+                               static_cast<double>(ranges.passes());
+                           std::ranges::transform(
+                               sums, into.begin(), [count](double sum) {
+                                 return static_cast<float>(sum / count);
+                               });
+                           return std::expected<void, core::Error>();
+                         })
+                  .has_value());
+}
+
+// A checkpoint's film, as Session::Resume hands it to the render: the means
+// of `means`, which average the passes of `held`.
+void WriteHeld(HostFilm& film, const std::vector<float>& means,
+               const PassRanges& held) {
+  EXPECT_TRUE(film.Write(means.size(), held,
+                         [&](std::span<float> into) {
+                           std::ranges::copy(means, into.begin());
+                           return std::expected<void, core::Error>();
+                         })
+                  .has_value());
+}
+
+// Resumes the product whose checkpoint's film holds `means`, the mean of
+// the passes of `held`: two devices render the passes it does not hold,
+// each pass counted into `tally`, and the merge takes their films with the
+// checkpoint's, as the render pass does. Gives the merged means, and adds
+// the passes merged to `merged`.
+std::vector<float> Resume(const std::vector<float>& means,
+                          const PassRanges& held, Tally& tally,
+                          PassRanges& merged) {
+  PassCounter passes(kResumedPasses, held, nullptr);
+  std::array<HostFilm, 3> films;
+  WriteHeld(films.at(2), means, held);
+  {
+    const std::jthread first(
+        [&] { RenderResumed(passes, films.at(0), tally, 3, std::nullopt); });
+    const std::jthread second(
+        [&] { RenderResumed(passes, films.at(1), tally, 5, std::nullopt); });
+  }
+  std::vector<float> buffer(TwoPixels().floats, 0.0F);
+  const std::array vars = {ColorOf(buffer)};
+  static_cast<void>(MergeFilms(films, TwoPixels(), vars, &merged));
+  return buffer;
+}
+
+// Checks that every pass reached the merge exactly once, between `held`,
+// the checkpoint's, and those `tally` counted after it, that `merged` is
+// every pass, and that `means` are those of a run that never stopped.
+void ExpectEveryPassOnce(const Tally& tally, const PassRanges& held,
+                         const PassRanges& merged,
+                         const std::vector<float>& means) {
+  for (std::uint32_t pass = 0; pass < kResumedPasses; ++pass) {
+    const int after = tally.at(pass).load();
+    const bool was_held =
+        std::ranges::any_of(held.ranges(), [pass](const PassBatch& range) {
+          return range.first <= pass && pass < range.end;
+        });
+    EXPECT_EQ(after, was_held ? 0 : 1) << "pass " << pass;
+  }
+  EXPECT_EQ(merged, (PassRanges{{.first = 0, .end = kResumedPasses}}));
+  for (std::size_t value = 0; value < means.size(); ++value) {
+    const double expected = EveryPassMean(value);
+    EXPECT_NEAR(means.at(value), expected, expected * 1e-5) << value;
+  }
+}
+
+// A run suspended in the middle of a product, its counter stopped as two
+// devices render, keeps their merged films as its checkpoint; resumed, it
+// renders every other pass once, and merges into the image of a run that
+// never stopped.
+TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
+  PassCounter first(kResumedPasses);
+  std::array<HostFilm, 2> suspended;
+  Tally before{};
+  {
+    const std::jthread one(
+        [&] { RenderResumed(first, suspended.at(0), before, 3, 40); });
+    const std::jthread other([&] {
+      RenderResumed(first, suspended.at(1), before, 5, std::nullopt);
+    });
+  }
+  std::vector<float> checkpoint(TwoPixels().floats, 0.0F);
+  const std::array vars = {ColorOf(checkpoint)};
+  PassRanges held;
+  static_cast<void>(MergeFilms(suspended, TwoPixels(), vars, &held));
+  ASSERT_GT(held.passes(), 0U);
+  ASSERT_LT(held.passes(), kResumedPasses);
+
+  Tally after{};
+  PassRanges merged;
+  const std::vector<float> means = Resume(checkpoint, held, after, merged);
+
+  ExpectEveryPassOnce(after, held, merged, means);
+}
+
+// A crash's periodic checkpoint misses the batches its devices were
+// rendering, so the passes it holds have gaps; resumed, the product renders
+// each missing pass once, between and after the held ranges.
+TEST(ResumeTest, ACrashedProductResumesToTheImageOfOneThatNeverStopped) {
+  const PassRanges held{
+      {.first = 0, .end = 300},
+      {.first = 305, .end = 900},
+      {.first = 911, .end = 1200},
+  };
+  std::vector<float> checkpoint(TwoPixels().floats, 0.0F);
+  for (std::size_t value = 0; value < checkpoint.size(); ++value) {
+    double sum = 0.0;
+    for (const PassBatch& range : held.ranges()) {
+      for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+        sum += static_cast<double>(SampleOf(pass, value));
+      }
+    }
+    checkpoint.at(value) =
+        static_cast<float>(sum / static_cast<double>(held.passes()));
+  }
+
+  Tally after{};
+  PassRanges merged;
+  const std::vector<float> means = Resume(checkpoint, held, after, merged);
+
+  ExpectEveryPassOnce(after, held, merged, means);
 }
 
 }  // namespace

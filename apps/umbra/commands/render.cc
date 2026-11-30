@@ -41,6 +41,7 @@
 #include "devices.h"
 #include "frames.h"
 #include "product_file.h"
+#include "resume.h"
 #include "run_directory.h"
 #include "stats_report.h"
 #include "tev.h"
@@ -87,6 +88,16 @@ enum class Report : std::uint8_t {
   kStats,
 };
 
+// How a render starts its run.
+enum class RunStart : std::uint8_t {
+  // A new run, in an empty or missing run directory, or one --overwrite
+  // empties.
+  kNew,
+  // The run whose checkpoint is in the run directory, continued from it
+  // (--resume).
+  kResume,
+};
+
 // What `umbra render` renders: its scene, how to load it, its frames, and
 // the devices it renders them on and the display it shows them on.
 struct RenderRequest {
@@ -107,6 +118,8 @@ struct RenderRequest {
   std::string_view root = umbra::kDefaultRoot;
   // Whether --overwrite empties the run directory first.
   umbra::Overwrite overwrite = umbra::Overwrite::kNo;
+  // Whether --resume continues the run of the run directory.
+  RunStart start = RunStart::kNew;
   // Whether --stats asks for the report.
   Report report = Report::kNone;
   // How often it writes its checkpoint, of --checkpoint-interval; none for
@@ -153,14 +166,35 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
       .transform([](const umbra::Frames&) {});
 }
 
-// Checks `request`'s run directory root, and reads `render`'s
+// Reads `render`'s --resume into `request`. Fails when it is given with
+// --overwrite.
+std::expected<void, Error> ParseResume(const cli::ParsedCommand& render,
+                                       RenderRequest& request) {
+  if (render.Count("resume") == 0) {
+    return {};
+  }
+  if (request.overwrite == umbra::Overwrite::kYes) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 "render: --resume continues the run of the "
+                                 "run directory, which --overwrite deletes; "
+                                 "give one of them"));
+  }
+  request.start = RunStart::kResume;
+  return {};
+}
+
+// Checks `request`'s run directory root, and reads `render`'s --resume,
 // --no-checkpoint and --checkpoint-interval into it. Fails when the root is
-// empty, or the interval is malformed or given with --no-checkpoint.
+// empty, --resume is given with --overwrite, or the interval is malformed or
+// given with --no-checkpoint.
 std::expected<void, Error> ParseRunOptions(const cli::ParsedCommand& render,
                                            RenderRequest& request) {
   if (request.root.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
+  }
+  if (auto resumed = ParseResume(render, request); !resumed.has_value()) {
+    return resumed;
   }
   const bool interval = render.Count("checkpoint-interval") > 0;
   if (render.Count("no-checkpoint") > 0) {
@@ -214,6 +248,7 @@ std::expected<RenderRequest, Error> ParseRender(
           render.Count("root") > 0 ? render.Value("root") : umbra::kDefaultRoot,
       .overwrite = render.Count("overwrite") > 0 ? umbra::Overwrite::kYes
                                                  : umbra::Overwrite::kNo,
+      .start = RunStart::kNew,
       .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
       .checkpoint_interval = umbra::kDefaultCheckpointInterval,
       .cluster = *cluster,
@@ -322,18 +357,22 @@ struct RunPlan {
   std::optional<umbra::RunIdentity> report;
 };
 
-// Starts the run of `plan` in its run directory, once nothing but its
-// frames is left to fail: creates the directory, or empties it for
-// --overwrite (`overwrite`), and opens the report of --stats in it, if
-// `plan` has one. Reports its error and gives its exit code when it fails:
-// a usage error when the directory has gained files since the plan
-// checked it, without --overwrite; a failure when it cannot be used or the
-// report cannot be opened, after the directory was emptied. Gives the
-// report, or none without --stats.
+// Starts the run of `plan`, as `request` asks, in its run directory, once
+// nothing but its frames is left to fail: for a new run, creates the
+// directory, or empties it for --overwrite; then opens the report of
+// --stats in it, if `plan` has one, after the lines it holds for a resumed
+// run. Reports its error and gives its exit code when it fails: a usage
+// error when the directory has gained files since the plan checked it,
+// without --overwrite; a failure when it cannot be used or the report
+// cannot be opened, after the directory was emptied. Gives the report, or
+// none without --stats.
 std::expected<std::optional<RunReport>, int> StartRun(
-    const RunPlan& plan, umbra::Overwrite overwrite) {
+    const RunPlan& plan, const RenderRequest& request) {
   const std::filesystem::path directory(plan.options.directory);
-  if (auto prepared = umbra::PrepareRunDirectory(directory, overwrite);
+  if (auto prepared =
+          request.start == RunStart::kResume
+              ? std::expected<void, Error>()
+              : umbra::PrepareRunDirectory(directory, request.overwrite);
       !prepared.has_value()) {
     return std::unexpected(prepared.error().code() ==
                                    ErrorCode::kInvalidArgument
@@ -343,8 +382,10 @@ std::expected<std::optional<RunReport>, int> StartRun(
   if (!plan.report.has_value()) {
     return std::nullopt;
   }
-  auto file =
-      umbra::StatsReport::Open((directory / umbra::kStatsFile).string());
+  auto file = umbra::StatsReport::Open((directory / umbra::kStatsFile).string(),
+                                       request.start == RunStart::kResume
+                                           ? umbra::ReportStart::kAppend
+                                           : umbra::ReportStart::kTruncate);
   if (!file.has_value()) {
     return std::unexpected(Failure(file.error()));
   }
@@ -459,32 +500,100 @@ int EndRun(const umbra::delegate::Session& session,
   return kExitSuccess;
 }
 
-// The checkpoints of a render of `request`, whose plan is `plan`, in
-// `session`, written to `path`: none with --no-checkpoint. Fails as
-// CheckpointIdentityOf does.
-std::expected<std::unique_ptr<umbra::Checkpoints>, Error> StartCheckpoints(
+// What a checkpoint says of the run of `request`, whose plan is `plan`, in
+// `session`, as CheckpointIdentityOf gives it, when a checkpoint is written
+// or resumed from; none for a new run with --no-checkpoint, so that its
+// layers are not digested for nothing. Fails as CheckpointIdentityOf does.
+std::expected<std::optional<umbra::CheckpointIdentity>, Error> IdentityIfUsed(
     const RenderRequest& request, const RunPlan& plan,
-    umbra::delegate::Session& session, const std::string& path) {
-  if (!request.checkpoint_interval.has_value()) {
-    return nullptr;
+    const umbra::delegate::Session& session) {
+  if (!request.checkpoint_interval.has_value() &&
+      request.start == RunStart::kNew) {
+    return std::nullopt;
   }
-  auto identity = CheckpointIdentityOf(request, plan, session);
-  if (!identity.has_value()) {
-    return std::unexpected(identity.error());
-  }
-  return std::make_unique<umbra::Checkpoints>(
-      session, path, *std::move(identity), *request.checkpoint_interval);
+  return CheckpointIdentityOf(request, plan, session);
 }
 
-// Renders and writes `frames` in `session`, as RenderAndWrite does, keeping
-// `checkpoints`, if any, on the frame in progress, until one fails, or the
-// run is asked to stop. Gives how the last frame ended.
+// The checkpoints of a render of `request` in `session`, the run
+// `identity`, written to `path`: none with --no-checkpoint.
+std::unique_ptr<umbra::Checkpoints> StartCheckpoints(
+    const RenderRequest& request, umbra::delegate::Session& session,
+    const std::string& path,
+    const std::optional<umbra::CheckpointIdentity>& identity) {
+  if (!request.checkpoint_interval.has_value() || !identity.has_value()) {
+    return nullptr;
+  }
+  return std::make_unique<umbra::Checkpoints>(session, path, *identity,
+                                              *request.checkpoint_interval);
+}
+
+// The index among `frames` of the frame `frame`, as a checkpoint names it,
+// if it is one of them.
+std::optional<std::uint64_t> IndexOf(const umbra::Frames& frames,
+                                     std::optional<double> frame) {
+  for (std::uint64_t index = 0; index < frames.count(); ++index) {
+    if (frames.At(index) == frame) {
+      return index;
+    }
+  }
+  return std::nullopt;
+}
+
+// Where the run of `request`, whose plan is `plan`, starts in `session`:
+// the index of its first frame to render, 0 for a new run. A resumed run
+// reads its checkpoint at `path`, refuses when the run `identity` is not
+// the checkpoint's or its frame is not among the plan's, and has the
+// session take up the checkpoint's frame, which it starts at: the frames
+// before it are written. Reports its error and gives its exit code when it
+// refuses, as a usage error, or cannot read the checkpoint, as a failure.
+std::expected<std::uint64_t, int> ResumeAt(
+    const RenderRequest& request, const RunPlan& plan,
+    umbra::delegate::Session& session,
+    const std::optional<umbra::CheckpointIdentity>& identity,
+    const std::string& path) {
+  if (request.start == RunStart::kNew || !identity.has_value()) {
+    return 0;
+  }
+  auto stored = umbra::ReadCheckpoint(path);
+  if (!stored.has_value()) {
+    return std::unexpected(Failure(stored.error()));
+  }
+  const auto refused = [&](std::string_view why) {
+    return std::unexpected(UsageError(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("render: --resume: the run in '{}' cannot be resumed: {}; "
+                    "render it anew with --overwrite",
+                    plan.options.directory, why))));
+  };
+  if (auto same = umbra::CheckSameRun(*stored, *identity); !same.has_value()) {
+    return refused(same.error().message());
+  }
+  const std::optional<std::uint64_t> first =
+      IndexOf(plan.frames, stored->frame.frame);
+  if (!first.has_value()) {
+    return refused(
+        "the frame of its checkpoint is not among the frames to "
+        "render: --frames or --step changed");
+  }
+  UMBRA_LOG_INFO(kCore, "Resuming the run in '{}' from its checkpoint, at {}",
+                 plan.options.directory,
+                 stored->frame.frame.has_value()
+                     ? std::format("frame {}", *stored->frame.frame)
+                     : std::string("the default time"));
+  session.Resume(std::move(stored->frame));
+  return *first;
+}
+
+// Renders and writes `frames` in `session` from the one at `first`, as
+// RenderAndWrite does, keeping `checkpoints`, if any, on the frame in
+// progress, until one fails, or the run is asked to stop. Gives how the
+// last frame ended.
 std::expected<umbra::delegate::FrameEnd, Error> RenderEach(
     umbra::delegate::Session& session, const umbra::Frames& frames,
-    umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
+    std::uint64_t first, umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
     RunReport* UMBRA_NULLABLE report) {
   auto last = umbra::delegate::FrameEnd::kRendered;
-  for (std::uint64_t index = 0;
+  for (std::uint64_t index = first;
        index < frames.count() && last == umbra::delegate::FrameEnd::kRendered;
        ++index) {
     if (checkpoints != nullptr) {
@@ -513,6 +622,37 @@ void WarnOfRate(const umbra::delegate::Session& session,
   }
 }
 
+// Renders the run of `request`, whose plan is `plan`, in `session`, once
+// it has started, writing each frame's line to `report`, if any: resumes
+// it from its checkpoint for --resume, writes its checkpoints, unless
+// --no-checkpoint, renders and writes its frames, and ends it. Gives
+// umbra's exit status.
+int RenderRun(const RenderRequest& request, const RunPlan& plan,
+              umbra::delegate::Session& session,
+              RunReport* UMBRA_NULLABLE report) {
+  const std::string checkpoint =
+      (std::filesystem::path(plan.options.directory) / umbra::kCheckpointFile)
+          .string();
+  const auto identity = IdentityIfUsed(request, plan, session);
+  if (!identity.has_value()) {
+    return Failure(identity.error());
+  }
+  const auto first = ResumeAt(request, plan, session, *identity, checkpoint);
+  if (!first.has_value()) {
+    return first.error();
+  }
+  // Stopped before the session, which outlives this call, is destroyed.
+  const std::unique_ptr<umbra::Checkpoints> checkpoints =
+      StartCheckpoints(request, session, checkpoint, *identity);
+  WarnOfRate(session, plan.frames);
+  const auto last =
+      RenderEach(session, plan.frames, *first, checkpoints.get(), report);
+  if (!last.has_value()) {
+    return Failure(last.error());
+  }
+  return EndRun(session, *last, checkpoints.get(), checkpoint);
+}
+
 // Renders the frames of `plan` of `request`'s scene on `devices`, denoising
 // on the GPU of `gpus` it chooses, starts the run once the session is open,
 // writes its products, and writes each frame's line to its report, if any.
@@ -536,29 +676,15 @@ int RenderFrames(const RenderRequest& request, const RunPlan& plan,
     return Failure(session.error());
   }
   (*session)->SetRunControl(run_control);
-  auto report = StartRun(plan, request.overwrite);
+  auto report = StartRun(plan, request);
   if (!report.has_value()) {
     return report.error();
   }
   if (auto handled = HandleRunSignals(); !handled.has_value()) {
     return Failure(handled.error());
   }
-  const std::string checkpoint =
-      (std::filesystem::path(plan.options.directory) / umbra::kCheckpointFile)
-          .string();
-  // Stopped, as declared after the session, before it is destroyed.
-  const auto checkpoints =
-      StartCheckpoints(request, plan, **session, checkpoint);
-  if (!checkpoints.has_value()) {
-    return Failure(checkpoints.error());
-  }
-  WarnOfRate(**session, plan.frames);
-  const auto last = RenderEach(**session, plan.frames, checkpoints->get(),
-                               report->has_value() ? &**report : nullptr);
-  if (!last.has_value()) {
-    return Failure(last.error());
-  }
-  return EndRun(**session, *last, checkpoints->get(), checkpoint);
+  return RenderRun(request, plan, **session,
+                   report->has_value() ? &**report : nullptr);
 }
 
 // What the report says of a render of `request` on `chosen`, among
@@ -670,9 +796,10 @@ int RenderOn(const RenderRequest& request, const RunPlan& plan,
 // it. `report` is what the report of --stats says of the run, if asked
 // for. Reports its error and gives its exit code when it fails: a usage
 // error when it renders several frames and a product's name has no frame
-// token, or its run directory holds files and --overwrite is not given; a
-// failure when the scene cannot be read, its frames are invalid, or the
-// run directory cannot be used.
+// token, its run directory holds files and neither --overwrite nor --resume
+// is given, or --resume finds no checkpoint there; a failure when the scene
+// cannot be read, its frames are invalid, or the run directory cannot be
+// used.
 std::expected<RunPlan, int> PlanRun(const RenderRequest& request,
                                     std::optional<umbra::RunIdentity> report) {
   const auto read =
@@ -690,7 +817,10 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request,
   }
   const std::filesystem::path directory =
       umbra::RunDirectory(request.root, request.scene, read->settings);
-  if (auto checked = umbra::CheckRunDirectory(directory, request.overwrite);
+  if (auto checked =
+          request.start == RunStart::kResume
+              ? umbra::CheckResumable(directory)
+              : umbra::CheckRunDirectory(directory, request.overwrite);
       !checked.has_value()) {
     return std::unexpected(checked.error().code() == ErrorCode::kInvalidArgument
                                ? UsageError(checked.error())

@@ -12,7 +12,7 @@ umbra_add_executable(umbra
                              commands/worker.cc
                              cpu_check.cc device_listing.cc devices.cc
                              frames.cc movies.cc product_file.cc
-                             run_directory.cc stats_report.cc tev.cc
+                             resume.cc run_directory.cc stats_report.cc tev.cc
                      DEPENDS core cluster delegate device device::cpu device::gpu
                              discovery movie remote ext::mdns ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv

@@ -3,7 +3,7 @@
 //
 // `umbra render [--devices=cpu0,gpu0] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[:host[:port]]]
-// [--root=<dir>] [--overwrite] [--stats] [--no-checkpoint]
+// [--root=<dir>] [--overwrite | --resume] [--stats] [--no-checkpoint]
 // [--checkpoint-interval=<duration>] [--cluster=<name> [--interface=<name>]
 // [--port=<port>]] <scene>` chooses among the devices (apps/umbra/devices.h),
 // shows them on stderr, and renders each frame of the scene
@@ -26,7 +26,11 @@
 // SIGINT cancels it: its devices finish their batches, nothing of the
 // frame in progress is written, the checkpoint is deleted, and umbra exits
 // with 130. A second signal ends umbra at once, with 1, leaving the last
-// periodic checkpoint (include/umbra/delegate/checkpoint.h).
+// periodic checkpoint (include/umbra/delegate/checkpoint.h). --resume
+// continues the run whose checkpoint is in the run directory, once it is
+// known to be the same run (apps/umbra/resume.h): it skips the frames
+// written before the checkpoint, renders only the samples the
+// checkpoint's frame in progress does not hold, and appends to the report.
 //
 // With --cluster=<name>, it is also the coordinator of that cluster: it
 // listens for workers (include/umbra/cluster/tcp_transport.h), claims and
@@ -51,19 +55,25 @@
 //    devices. Read the render's plan from the scene's layers, without their
 //    payloads: its frames, refused when there are several and a product's
 //    name has no frame token, and its run directory, refused when it holds
-//    files without --overwrite. Show the devices, with --cluster listen for
+//    files without --overwrite or --resume, or holds no checkpoint with
+//    --resume. Show the devices, with --cluster listen for
 //    workers and claim the cluster's name, so that a name taken stops the
 //    render before anything slow, create the devices and, with --cluster,
 //    start accepting workers as the render's last device.
 // 3. Open a render session on the scene with those devices and the tev
 //    display, if any. Only then, once everything that can fail before a
 //    frame renders has succeeded, empty the run directory for --overwrite,
-//    or create it, and open the report of --stats in it, if asked for, so
-//    that a run that cannot start leaves the previous one's files as they
-//    were. From then on, SIGINT, SIGTERM and SIGTSTP ask the run to stop,
-//    and the checkpoints' thread, unless --no-checkpoint, digests the
-//    stage's layers and writes a checkpoint every interval.
-// 4. Render and write each frame's products in turn, stopping at the first
+//    or create it, unless --resume, and open the report of --stats in it,
+//    if asked for, appended to with --resume, so that a run that cannot
+//    start leaves the previous one's files as they were. From then on,
+//    SIGINT, SIGTERM and SIGTSTP ask the run to stop. The stage's layers
+//    are digested, for the checkpoints and for --resume, which reads the
+//    checkpoint, refuses it, as a usage error, when the run is not the
+//    same, and hands its frame in progress to the session. The
+//    checkpoints' thread, unless --no-checkpoint, writes a checkpoint every
+//    interval.
+// 4. Render and write each frame's products in turn, from the
+//    checkpoint's with --resume, stopping at the first
 //    failure or once the run is asked to stop. Each frame ends with its
 //    summary line and its line of the report, and a render of several
 //    frames with the render's summary line
@@ -100,7 +110,7 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
 // PrepareRunDirectory, ParseRunOptions, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 14> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 15> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices to render on, or none for the "
                      "workers of --cluster alone (default: all)"),
@@ -121,6 +131,9 @@ inline constexpr std::array<cli::OptionSpec, 14> kRenderOptions = {
                      "<dir>/<scene>/<settings> (default: renders)"),
     cli::FlagOption('\0', "overwrite",
                     "delete everything in the run directory first"),
+    cli::FlagOption('\0', "resume",
+                    "continue the suspended or failed run whose "
+                    "checkpoint is in the run directory"),
     cli::FlagOption('\0', "stats",
                     "also write each frame's figures to stats.jsonl "
                     "in the run directory"),

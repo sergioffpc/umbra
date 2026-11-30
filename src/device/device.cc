@@ -112,6 +112,37 @@ PassCounter::PassCounter(std::uint32_t samples_per_pixel,
                          core::ProgressPhase* UMBRA_NULLABLE progress)
     : count_(std::max(samples_per_pixel, 1U)), progress_(progress) {}
 
+PassCounter::PassCounter(std::uint32_t samples_per_pixel,
+                         const PassRanges& held,
+                         core::ProgressPhase* UMBRA_NULLABLE progress)
+    : count_(std::max(samples_per_pixel, 1U)), progress_(progress) {
+  // The complement of `held` within [0, count_), in order.
+  std::uint32_t from = 0;
+  for (const PassBatch& range : held.ranges()) {
+    if (range.first >= count_) {
+      break;
+    }
+    if (range.first > from) {
+      missing_.push_back({.first = from, .end = range.first});
+    }
+    from = std::max(from, std::min(range.end, count_));
+  }
+  if (from < count_) {
+    missing_.push_back({.first = from, .end = count_});
+  }
+  // Missing passes that are one range up to the end are taken from its
+  // first on, as any counter takes them; none missing, from count_.
+  if (missing_.empty() ||
+      (missing_.size() == 1 && missing_.front().end == count_)) {
+    next_.store(missing_.empty() ? count_ : missing_.front().first,
+                std::memory_order_relaxed);
+    missing_.clear();
+  }
+  if (progress_ != nullptr) {
+    progress_->Add(held.passes());
+  }
+}
+
 PassCounter::PassCounter(std::uint32_t samples_per_pixel, PassFeed& feed)
     : count_(std::max(samples_per_pixel, 1U)), feed_(&feed) {}
 
@@ -144,6 +175,29 @@ PassBatch PassCounter::TakeRest(std::uint32_t size) {
     return {.first = count_, .end = count_};
   }
   return rest->Take(size);
+}
+
+PassBatch PassCounter::TakeMissing(std::uint32_t size) {
+  std::uint64_t next = next_.load(std::memory_order_relaxed);
+  while (true) {
+    // The first missing range that ends after `next`.
+    const auto range =
+        std::ranges::upper_bound(missing_, next, {}, &PassBatch::end);
+    if (range == missing_.end()) {
+      // Relaxed, as Take's add: only pass numbers.
+      next_.store(count_, std::memory_order_relaxed);
+      return {.first = count_, .end = count_};
+    }
+    const std::uint64_t first = std::max<std::uint64_t>(next, range->first);
+    const std::uint64_t end = std::min<std::uint64_t>(first + size, range->end);
+    // On failure `next` is reloaded, and the batch cut again from there.
+    if (next_.compare_exchange_weak(next, end, std::memory_order_relaxed)) {
+      return {
+          .first = static_cast<std::uint32_t>(first),
+          .end = static_cast<std::uint32_t>(end),
+      };
+    }
+  }
 }
 
 std::uint32_t PassCounter::taken() const {
