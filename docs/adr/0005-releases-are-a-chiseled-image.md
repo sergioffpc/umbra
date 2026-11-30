@@ -1,5 +1,8 @@
 # Releases are a chiseled OCI image
 
+This decision is revised by docs/adr/0029-linux-arm64-is-a-native-target.md,
+under which the image is a manifest list of `linux/amd64` and `linux/arm64`.
+
 A release of umbra is one container image, `ghcr.io/sergioffpc/umbra`, and
 nothing else. umbra loads about fifty shared libraries: its own toolchain's
 (libc++, libunwind, LLVM), the C++ dependencies built from `third_party/`,
