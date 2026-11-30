@@ -16,6 +16,15 @@
 // the scheduling: the other devices take no batch of the first product
 // until the leaving worker has asked to leave, so passes are always left
 // when it goes.
+//
+// A worker that fails (include/umbra/remote/liveness.h), silent or with a
+// connection closed, sends no film, so every pass of its blocks must reach
+// the merge through the others, exactly once too. A failing worker of the
+// test holds one batch it never renders, so it fails holding passes; the
+// silence is timed by a clock of the test's, which a thread steps a
+// heartbeat at a time, so five seconds of it pass in two: the workers that
+// are alive beat at every step, and the failing one, on a clock of its own
+// that never moves, never does.
 
 #include "umbra/remote/workers.h"
 
@@ -30,17 +39,20 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "umbra/cluster/connection.h"
 #include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
@@ -50,6 +62,7 @@
 #include "umbra/device/device_threads.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
+#include "umbra/remote/liveness.h"
 #include "umbra/remote/worker.h"
 
 namespace umbra::remote {
@@ -250,10 +263,11 @@ struct Part {
 class TestWorker {
  public:
   // A worker called `host`, counting its passes into `tally`, taking `part`
-  // in the first product.
+  // in the first product, its heartbeats and silence timed by `clock`.
   TestWorker(cluster::InMemoryNetwork& network, std::string host,
-             PassTally& tally, Part part = {})
+             PassTally& tally, Part part = {}, Clock clock = SteadyClock())
       : host_(std::move(host)),
+        clock_(std::move(clock)),
         device_(
             host_ + "-cpu0", tally,
             [this, part](int batches) {
@@ -275,7 +289,8 @@ class TestWorker {
     link_ = std::move(*link);
     thread_ = std::jthread([this] {
       std::array<device::Device*, 1> devices = {&device_};
-      end_ = Serve(link_, devices, host_, [this] { return leave_.load(); });
+      end_ = Serve(
+          link_, devices, host_, [this] { return leave_.load(); }, clock_);
     });
   }
 
@@ -301,6 +316,8 @@ class TestWorker {
  private:
   // Its machine's name.
   std::string host_;
+  // What its heartbeats and its coordinator's silence are timed by.
+  Clock clock_;
   // Its one device.
   FakeDevice device_;
   // Its connections to the coordinator.
@@ -311,6 +328,153 @@ class TestWorker {
   std::atomic<bool> left_mid_product_{false};
   // How its service ended, once thread_ has.
   ServiceEnd end_ = ServiceEnd::kCoordinatorLost;
+  // Serves the coordinator.
+  std::jthread thread_;
+};
+
+// A clock of the test's: it stands still until stepped.
+class FakeClock {
+ public:
+  // It, as a Clock; reads it, which outlives the Clock.
+  [[nodiscard]] Clock AsClock() const {
+    return [this] {
+      return std::chrono::steady_clock::time_point(
+          std::chrono::nanoseconds(now_.load()));
+    };
+  }
+
+  // Moves it on by `step`.
+  void Advance(std::chrono::nanoseconds step) { now_.fetch_add(step.count()); }
+
+ private:
+  // The time it shows, in nanoseconds since its epoch.
+  std::atomic<std::int64_t> now_{0};
+};
+
+// How long the stepping thread waits between two steps of a heartbeat
+// each: longer than kPoll, at which a heartbeat thread looks at its clock,
+// so that every live end beats at every step.
+constexpr std::chrono::milliseconds kStepWait{400};
+
+// Steps a FakeClock by a heartbeat every kStepWait, from a thread of its
+// own, while it lives.
+class ClockStepper {
+ public:
+  // Steps `clock`, which outlives it.
+  explicit ClockStepper(FakeClock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : thread_([&clock](const std::stop_token& stop) {
+          while (!stop.stop_requested()) {
+            std::this_thread::sleep_for(kStepWait);
+            clock.Advance(kHeartbeatInterval);
+          }
+        }) {}
+
+ private:
+  // Steps the clock until stopped, which its destructor does.
+  std::jthread thread_;
+};
+
+// A device that takes one batch of each product and holds it, unrendered,
+// until `release` opens: what a machine that vanished leaves behind.
+class StuckDevice final : public device::Device {
+ public:
+  // Opens `held` once it holds its batch; both outlive it.
+  StuckDevice(Gate& held UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              Gate& release UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : held_(&held), release_(&release) {}
+
+  [[nodiscard]] std::string_view name() const override { return "stuck-cpu0"; }
+
+  // Commits nothing; counts the commits.
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    commits_.fetch_add(1);
+    return {};
+  }
+
+  // Takes a batch, says so through held_, and waits for release_; renders
+  // nothing and writes no film.
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& /*frame*/, device::PassCounter& passes,
+      device::HostFilm& /*film*/, device::BatchLog& batches) override {
+    return passes.ForEachBatch(
+        kBatchSize, batches,
+        [this](device::PassBatch /*batch*/) -> std::expected<void, Error> {
+          held_->Open();
+          release_->Wait();
+          return {};
+        });
+  }
+
+  // The commits it ran.
+  [[nodiscard]] int commits() const { return commits_.load(); }
+
+ private:
+  // See the constructor; never null.
+  Gate* held_;
+  Gate* release_;
+  // See commits().
+  std::atomic<int> commits_{0};
+};
+
+// A worker that fails in the middle of the first product, serving the
+// coordinator of `network` on a StuckDevice from a thread of its own: its
+// clock never moves, so it sends no heartbeat, and nothing else once its
+// device holds its batch.
+class FailingWorker {
+ public:
+  // A worker whose device opens `held` once it holds its batch.
+  FailingWorker(cluster::InMemoryNetwork& network,
+                Gate& held UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : clock_(frozen_.AsClock()), device_(held, release_) {
+    auto link = network.Connect({});
+    if (!link.has_value()) {
+      ADD_FAILURE() << link.error().message();
+      return;
+    }
+    link_ = std::move(*link);
+    thread_ = std::jthread([this] {
+      std::array<device::Device*, 1> devices = {&device_};
+      end_ = Serve(link_, devices, "failing", [] { return false; }, clock_);
+    });
+  }
+
+  FailingWorker(const FailingWorker&) = delete;
+  FailingWorker& operator=(const FailingWorker&) = delete;
+  FailingWorker(FailingWorker&&) = delete;
+  FailingWorker& operator=(FailingWorker&&) = delete;
+  // Lets its device go, so that its thread, joined after, ends.
+  ~FailingWorker() { release_.Open(); }
+
+  // Closes its end of its control connection, as a machine whose link
+  // fails.
+  void CloseControl() const { link_.control->Close(); }
+
+  // Lets its device go, and waits until its service has ended, and gives
+  // how.
+  ServiceEnd Join() {
+    release_.Open();
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+    return end_;
+  }
+
+  // Its device.
+  [[nodiscard]] const StuckDevice& device() const { return device_; }
+
+ private:
+  // Its clock, which never moves, and it as a Clock.
+  FakeClock frozen_;
+  Clock clock_;
+  // Opened by Join, to let its device go.
+  Gate release_;
+  // Its one device.
+  StuckDevice device_;
+  // Its connections to the coordinator.
+  cluster::Link link_;
+  // How its service ended, once thread_ has.
+  ServiceEnd end_ = ServiceEnd::kRunEnded;
   // Serves the coordinator.
   std::jthread thread_;
 };
@@ -466,6 +630,109 @@ TEST(WorkersTest, AStayingWorkerRendersWhatALeavingOneReturns) {
 
   workers.reset();
   EXPECT_EQ(staying.Join(), ServiceEnd::kRunEnded);
+}
+
+// The coordinator hears nothing from a worker for kSilence: it holds it
+// failed, and the worker alive renders every pass it held, merged once.
+TEST(WorkersTest, AWorkerSilentForFiveSecondsHasItsPassesRenderedByTheOthers) {
+  cluster::InMemoryNetwork network;
+  FakeClock clock;
+  PassTally tally;
+  auto workers = Workers::Start(network, OwnDevices::kNone, clock.AsClock());
+  // The worker alive waits until the failing one holds its batch, so that
+  // it fails holding passes.
+  Gate held;
+  TestWorker alive(network, "alive", tally,
+                   {.leave_after = std::nullopt, .gate = &held},
+                   clock.AsClock());
+  FailingWorker failing(network, held);
+  const std::array<TestWorker*, 1> joined = {&alive};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+  ASSERT_EQ(failing.device().commits(), 1);
+  const std::array<device::Device*, 1> devices = {workers.get()};
+
+  Product product;
+  std::uint64_t merged = 0;
+  {
+    const ClockStepper stepper(clock);
+    merged = RenderOn(devices, product);
+  }
+  ExpectEveryPassOnce(product, tally, merged);
+
+  workers.reset();
+  EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
+}
+
+// A connection of a worker closes before it leaves: the coordinator holds
+// it failed at once, with no silence at all, its clock never moving.
+TEST(WorkersTest, AClosedConnectionFailsAWorkerAtOnce) {
+  cluster::InMemoryNetwork network;
+  const FakeClock clock;
+  PassTally tally;
+  auto workers = Workers::Start(network, OwnDevices::kNone, clock.AsClock());
+  Gate held;
+  TestWorker alive(network, "alive", tally,
+                   {.leave_after = std::nullopt, .gate = &held},
+                   clock.AsClock());
+  FailingWorker failing(network, held);
+  const std::array<TestWorker*, 1> joined = {&alive};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+  ASSERT_EQ(failing.device().commits(), 1);
+  const std::array<device::Device*, 1> devices = {workers.get()};
+
+  Product product;
+  // Once the failing worker holds its batch, its control connection
+  // closes.
+  const std::jthread closer([&held, &failing] {
+    held.Wait();
+    failing.CloseControl();
+  });
+  const std::uint64_t merged = RenderOn(devices, product);
+  ExpectEveryPassOnce(product, tally, merged);
+
+  workers.reset();
+  EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
+}
+
+// A worker hears nothing from its coordinator: it serves on until kSilence
+// has passed, then its service ends, as of a coordinator lost, and its
+// caller goes back to discovery.
+TEST(WorkerTest, AWorkerWhoseCoordinatorFallsSilentReturnsToDiscovery) {
+  cluster::InMemoryNetwork network;
+  FakeClock clock;
+  const Clock serving_clock = clock.AsClock();
+  PassTally tally;
+  FakeDevice device("cpu0", tally);
+  auto link = network.Connect({});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  // The coordinator's end stays open, and says nothing.
+  auto accepted = network.Accept(std::chrono::milliseconds(0));
+  if (!accepted.has_value() || !accepted->has_value()) {
+    FAIL() << "the worker's connections were not accepted";
+  }
+  const cluster::Link coordinator = std::move(**accepted);
+  std::array<device::Device*, 1> devices = {&device};
+  auto served = std::async(std::launch::async, [&] {
+    return Serve(*link, devices, "worker", [] { return false; }, serving_clock);
+  });
+  // Its silence counts from before the join: once the join is in, the
+  // clock may move.
+  while (true) {
+    const auto received =
+        coordinator.control->Receive(std::chrono::milliseconds(1));
+    ASSERT_TRUE(received.has_value()) << received.error().message();
+    if (received->status == cluster::ReceiveStatus::kMessage) {
+      break;
+    }
+  }
+
+  clock.Advance(kSilence - kHeartbeatInterval);
+  EXPECT_EQ(served.wait_for(kStepWait), std::future_status::timeout)
+      << "the worker gave up before kSilence";
+  clock.Advance(2 * kHeartbeatInterval);
+  EXPECT_EQ(served.get(), ServiceEnd::kCoordinatorLost);
 }
 
 }  // namespace

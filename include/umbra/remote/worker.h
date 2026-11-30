@@ -34,9 +34,15 @@
 // (include/umbra/remote/blocks.h), so none is lost and none renders
 // twice.
 //
-// A worker lives on from one coordinator to the next: when a run ends, the
-// caller destroys the devices, which frees their render data, and looks
-// for the next coordinator.
+// A worker that hears nothing from its coordinator for kSilence, or whose
+// connections close before the run ends, holds the coordinator lost
+// (include/umbra/remote/liveness.h): it drops the product it renders, and
+// its service ends.
+//
+// A worker lives on from one coordinator to the next: when a run ends,
+// however it ends, the caller destroys the devices, which frees their
+// render data, and looks for the next coordinator, which may be the same
+// one again, joining it as a new worker.
 
 #ifndef UMBRA_REMOTE_WORKER_H_
 #define UMBRA_REMOTE_WORKER_H_
@@ -49,6 +55,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
+#include "umbra/remote/liveness.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -58,8 +65,8 @@ namespace umbra::remote {
 enum class ServiceEnd : std::uint8_t {
   // The coordinator ended its run.
   kRunEnded,
-  // The connections closed or failed before the run ended: the
-  // coordinator is gone.
+  // The connections closed or failed before the run ended, or the
+  // coordinator fell silent for kSilence: the coordinator is gone.
   kCoordinatorLost,
   // The worker was asked to stop, and left the run cleanly.
   kLeft,
@@ -67,8 +74,9 @@ enum class ServiceEnd : std::uint8_t {
 
 // Serves the coordinator at the other end of `link` with `devices`, which
 // render the run, from `host`, the machine's name for the coordinator's
-// messages, until the coordinator ends its run, its connections close, or
-// `should_stop` returns true, which it asks at least every 250 ms, and on
+// messages, until the coordinator ends its run, its connections close, it
+// is silent for kSilence of `clock`, or `should_stop` returns true, which
+// it asks at least every 250 ms, and on
 // which it leaves the run cleanly, as above: that waits for the batches
 // its devices hold, and up to 2 s for the coordinator's answer. A
 // heartbeat goes to the coordinator every second, from a thread of its own.
@@ -78,7 +86,8 @@ enum class ServiceEnd : std::uint8_t {
 [[nodiscard]] ServiceEnd Serve(cluster::Link& link,
                                std::span<device::Device* const> devices,
                                std::string_view host,
-                               const std::function<bool()>& should_stop);
+                               const std::function<bool()>& should_stop,
+                               const Clock& clock = SteadyClock());
 
 }  // namespace umbra::remote
 

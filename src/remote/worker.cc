@@ -11,8 +11,10 @@
 //    connection.
 // 2. The calling thread reads the control connection: a product starts a
 //    thread that renders it; a block goes to the feed of the product
-//    rendering; the end of the run or a closed connection ends the
-//    service, and a request to stop has it leave first (step 5).
+//    rendering; the end of the run, a closed connection, its data
+//    connection's reader finding that closed, or kSilence with nothing
+//    heard ends the service, and a request to stop has it leave first
+//    (step 5).
 // 3. A product's thread installs a BlockFeed, which asks for blocks over
 //    the control connection, and a PassCounter fed by it, has every device
 //    render from it on a host thread of its own, then merges the devices'
@@ -79,6 +81,7 @@
 #include "umbra/device/film.h"
 #include "umbra/remote/blocks.h"
 #include "umbra/remote/films.h"
+#include "umbra/remote/liveness.h"
 #include "wire.h"
 
 namespace umbra::remote {
@@ -108,15 +111,17 @@ enum class FilmFate : std::uint8_t {
 // One service of a coordinator: the threads of the worker's side.
 class Service {
  public:
-  // Serves the coordinator of `link` with `devices`, from `host`; all
-  // three outlive it.
+  // Serves the coordinator of `link` with `devices`, from `host`, timing
+  // its silence by `clock`; all four outlive it.
   Service(cluster::Link& link UMBRA_LIFETIME_CAPTURE_BY_THIS,
           std::span<device::Device* const> devices
               UMBRA_LIFETIME_CAPTURE_BY_THIS,
-          std::string_view host UMBRA_LIFETIME_CAPTURE_BY_THIS)
+          std::string_view host UMBRA_LIFETIME_CAPTURE_BY_THIS,
+          const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : link_(link),
         devices_(devices),
         host_(host),
+        clock_(&clock),
         wanted_(static_cast<std::uint32_t>(
             std::max<std::size_t>(devices.size(), 1))) {}
 
@@ -126,9 +131,29 @@ class Service {
  private:
   // Sends the join: the host and the devices' names.
   [[nodiscard]] std::expected<void, Error> Join();
-  // Reads the control connection until the run ends, the connection
-  // closes or `should_stop` returns true, when it leaves the run.
-  [[nodiscard]] ServiceEnd Listen(const std::function<bool()>& should_stop);
+  // Reads the control connection until the run ends, a connection closes,
+  // the coordinator is silent for kSilence by `silence`, or `should_stop`
+  // returns true, when it leaves the run.
+  [[nodiscard]] ServiceEnd Listen(const std::function<bool()>& should_stop,
+                                  SilenceWatch& silence);
+  // What a read of the control connection meant for the run.
+  enum class Answered : std::uint8_t {
+    // It goes on.
+    kRunGoesOn,
+    // The coordinator ended it.
+    kRunEnded,
+    // Nothing was waiting, and nothing was heard for kSilence: the
+    // coordinator is gone.
+    kSilent,
+  };
+
+  // Acts on `received`, a read of the control connection that found a
+  // message or none, the coordinator's silence timed by `silence`.
+  [[nodiscard]] Answered Take(const cluster::Received& received,
+                              SilenceWatch& silence) UMBRA_EXCLUDES(mutex_);
+  // Acts on `received`, a message of the control connection.
+  [[nodiscard]] Answered Handle(const cluster::Received& received)
+      UMBRA_EXCLUDES(mutex_);
   // Leaves the run: its devices finish their batches, the film of the
   // passes they rendered goes out, then the leave, with the passes
   // returned; waits for the coordinator's answer.
@@ -137,7 +162,7 @@ class Service {
   // coordinator answers the leave or the connection closes.
   void AwaitLeaveAnswer() const;
   // Reads the data connection, committing each change set, until it
-  // closes.
+  // closes, which it records in data_link_.
   void ReceiveChangeSets();
   // Has every device commit the change set of `payload`, and answers.
   void Commit(std::span<const std::byte> payload);
@@ -182,6 +207,19 @@ class Service {
   std::span<device::Device* const> devices_;
   // The machine's name.
   std::string_view host_;
+  // What the coordinator's silence is timed by; never null.
+  const Clock* clock_;
+  // Whether the data connection is still open, as its reader found it.
+  enum class DataLink : std::uint8_t {
+    // Open.
+    kOpen,
+    // Closed or failed: the coordinator is gone.
+    kClosed,
+  };
+
+  // See DataLink; written by the data connection's reader, read by the
+  // control connection's.
+  std::atomic<DataLink> data_link_{DataLink::kOpen};
   // Whether the service still renders.
   enum class Serving : std::uint8_t {
     // It renders each product that arrives.
@@ -225,9 +263,12 @@ class Service {
 
 ServiceEnd Service::Run(const std::function<bool()>& should_stop) {
   ServiceEnd end = ServiceEnd::kCoordinatorLost;
+  // The coordinator's silence counts from before the join, which it
+  // answers with nothing but heartbeats until the first commit.
+  SilenceWatch silence(*clock_);
   if (Join().has_value()) {
     StartThreads();
-    end = Listen(should_stop);
+    end = Listen(should_stop, silence);
   }
   End();
   return end;
@@ -235,9 +276,12 @@ ServiceEnd Service::Run(const std::function<bool()>& should_stop) {
 
 void Service::StartThreads() {
   beating_ = std::jthread([this](const std::stop_token& stop) {
-    internal::SendHeartbeats(stop, [this] {
-      return std::vector<cluster::Connection*>{link_.control.get()};
-    });
+    internal::SendHeartbeats(
+        stop,
+        [this] {
+          return std::vector<cluster::Connection*>{link_.control.get()};
+        },
+        *clock_);
   });
   receiving_ = std::jthread([this] { ReceiveChangeSets(); });
 }
@@ -268,7 +312,8 @@ std::expected<void, Error> Service::Join() {
   return internal::SendWritten(*link_.control, MessageKind::kJoin, out);
 }
 
-ServiceEnd Service::Listen(const std::function<bool()>& should_stop) {
+ServiceEnd Service::Listen(const std::function<bool()>& should_stop,
+                           SilenceWatch& silence) {
   while (true) {
     if (should_stop()) {
       Leave();
@@ -276,31 +321,56 @@ ServiceEnd Service::Listen(const std::function<bool()>& should_stop) {
     }
     const auto received = link_.control->Receive(kPoll);
     if (!received.has_value() ||
-        received->status == cluster::ReceiveStatus::kClosed) {
+        received->status == cluster::ReceiveStatus::kClosed ||
+        data_link_.load() == DataLink::kClosed) {
       return ServiceEnd::kCoordinatorLost;
     }
-    if (received->status == cluster::ReceiveStatus::kTimedOut) {
-      continue;
-    }
-    switch (received->kind) {
-      case MessageKind::kHeartbeat:
+    switch (Take(*received, silence)) {
+      case Answered::kRunGoesOn:
         break;
-      case MessageKind::kProduct:
-        StartProduct(received->payload);
-        break;
-      case MessageKind::kBlock:
-        GiveBlock(received->payload);
-        break;
-      case MessageKind::kEnd:
+      case Answered::kRunEnded:
         return ServiceEnd::kRunEnded;
-      default:
-        UMBRA_LOG_WARNING(kCluster,
-                          "the coordinator sent a {} message on the control "
-                          "connection; ignored",
-                          cluster::MessageKindName(received->kind));
-        break;
+      case Answered::kSilent:
+        return ServiceEnd::kCoordinatorLost;
     }
   }
+}
+
+Service::Answered Service::Take(const cluster::Received& received,
+                                SilenceWatch& silence) {
+  // Judged only once nothing is waiting: see liveness.h.
+  if (received.status == cluster::ReceiveStatus::kTimedOut) {
+    if (!silence.IsLong()) {
+      return Answered::kRunGoesOn;
+    }
+    UMBRA_LOG_WARNING(kCluster, "The coordinator sent nothing for {}",
+                      core::FormatDuration(kSilence));
+    return Answered::kSilent;
+  }
+  silence.Heard();
+  return Handle(received);
+}
+
+Service::Answered Service::Handle(const cluster::Received& received) {
+  switch (received.kind) {
+    case MessageKind::kHeartbeat:
+      break;
+    case MessageKind::kProduct:
+      StartProduct(received.payload);
+      break;
+    case MessageKind::kBlock:
+      GiveBlock(received.payload);
+      break;
+    case MessageKind::kEnd:
+      return Answered::kRunEnded;
+    default:
+      UMBRA_LOG_WARNING(kCluster,
+                        "the coordinator sent a {} message on the control "
+                        "connection; ignored",
+                        cluster::MessageKindName(received.kind));
+      break;
+  }
+  return Answered::kRunGoesOn;
 }
 
 void Service::Leave() {
@@ -360,6 +430,7 @@ void Service::ReceiveChangeSets() {
     const auto received = link_.data->Receive(kPoll);
     if (!received.has_value() ||
         received->status == cluster::ReceiveStatus::kClosed) {
+      data_link_.store(DataLink::kClosed);
       return;
     }
     if (received->status == cluster::ReceiveStatus::kTimedOut) {
@@ -576,8 +647,8 @@ void Service::Fail(std::string_view message) const {
 
 ServiceEnd Serve(cluster::Link& link, std::span<device::Device* const> devices,
                  std::string_view host,
-                 const std::function<bool()>& should_stop) {
-  Service service(link, devices, host);
+                 const std::function<bool()>& should_stop, const Clock& clock) {
+  Service service(link, devices, host, clock);
   return service.Run(should_stop);
 }
 

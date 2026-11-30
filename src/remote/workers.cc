@@ -59,7 +59,17 @@
 //    the connection, but drops nothing still to be read. A member that
 //    left is no failure when its connections close, its film is of no pass
 //    when none came, and the commits, products and films after skip it.
-// 7. The destructor stops both threads, sends every member the end of the
+// 7. A member is lost when its reader finds its control connection closed,
+//    or nothing waiting and nothing heard for kSilence; when Render finds
+//    its data connection closed before it left; or when a send to it
+//    fails. Under the lock, unless it left or the run has ended, it
+//    becomes one lost, its link closed, and gives back the passes of its
+//    blocks after those of a film taken in: recalled when it counted them,
+//    returned when held. The requests kept are answered, its connections
+//    closed, so that its reader and a read of its film end, and the blocks
+//    recorded go out. A film read once it is lost is dropped, under its
+//    film lock.
+// 8. The destructor stops both threads, sends every member the end of the
 //    run, waits up to kGoodbyeWait for each to close its connections, then
 //    closes them and joins the readers.
 
@@ -102,6 +112,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/worker_figures.h"
 #include "umbra/remote/films.h"
+#include "umbra/remote/liveness.h"
 #include "wire.h"
 
 namespace umbra::remote {
@@ -231,6 +242,20 @@ void SetNetwork(const LinkCounters& start, const LinkCounters& end,
   figures.network = end.network - start.network;
 }
 
+// The passes of `block` whose places among a worker's passes of the product
+// fall in [from, until), the block's first pass being the `start`th: blocks
+// count a worker's passes in the order they were sent.
+device::PassBatch Slice(const device::PassBatch& block, std::uint64_t start,
+                        std::uint64_t from, std::uint64_t until) {
+  const std::uint64_t end = start + block.size();
+  const std::uint64_t first = std::clamp(from, start, end);
+  const std::uint64_t last = std::clamp(until, first, end);
+  return {
+      .first = block.first + static_cast<std::uint32_t>(first - start),
+      .end = block.first + static_cast<std::uint32_t>(last - start),
+  };
+}
+
 // Adds to `ranges` the first `passes` passes of `blocks`, in their order.
 void AddFirstPasses(std::span<const device::PassBatch> blocks,
                     std::uint64_t passes, device::PassRanges& ranges) {
@@ -320,6 +345,11 @@ struct Workers::MemberState {
     // It left the run cleanly: it renders nothing more of it, and its
     // connections closing is no failure.
     kLeft,
+    // It fell silent for kSilence, or a connection of its failed or closed
+    // before it left (include/umbra/remote/liveness.h): it renders nothing
+    // more of the run, its connections are closed, and what it still sent
+    // is dropped.
+    kLost,
   };
 
   // Whether its connections are open.
@@ -355,6 +385,9 @@ struct Workers::MemberState {
   std::optional<std::string> failure;
   // The passes of the product it has counted into the progress.
   std::uint64_t counted = 0;
+  // The passes of its film of the product, once Render has taken the film
+  // in: the first of its blocks, those that reach the merge.
+  std::uint64_t filmed = 0;
   // The blocks of the product handed to it, in the order sent, which is
   // the order it takes them in: its first `counted` passes are rendered,
   // and the rest may come back.
@@ -388,6 +421,7 @@ struct Workers::MemberState {
   void BeginProduct(const LinkCounters& counters) {
     product_start = counters;
     counted = 0;
+    filmed = 0;
     blocks.clear();
     kept.reset();
     outbox.clear();
@@ -426,22 +460,24 @@ struct Workers::DueFilm {
 };
 
 std::unique_ptr<Workers> Workers::Start(cluster::Listener& listener,
-                                        OwnDevices own) {
-  auto workers = std::make_unique<Workers>(listener, own);
+                                        OwnDevices own, Clock clock) {
+  auto workers = std::make_unique<Workers>(listener, own, std::move(clock));
   workers->accepting_ =
       std::jthread([raw = workers.get()](const std::stop_token& stop) {
         raw->Accept(stop);
       });
   workers->beating_ =
       std::jthread([raw = workers.get()](const std::stop_token& stop) {
-        internal::SendHeartbeats(stop, [raw] { return raw->OpenControls(); });
+        internal::SendHeartbeats(
+            stop, [raw] { return raw->OpenControls(); }, raw->clock_);
       });
   return workers;
 }
 
-Workers::Workers(cluster::Listener& listener, OwnDevices own)
+Workers::Workers(cluster::Listener& listener, OwnDevices own, Clock clock)
     : listener_(&listener),
       own_(own),
+      clock_(std::move(clock)),
       stage_(std::make_unique<internal::StageCopy>()) {}
 
 Workers::~Workers() {
@@ -459,6 +495,8 @@ void Workers::EndRun() {
   std::vector<Member*> joining;
   {
     const std::scoped_lock lock(mutex_);
+    // From here, a member's connections closing is its goodbye.
+    run_ = Run::kEnded;
     for (const auto& member : std::views::values(members_)) {
       members.push_back(member.get());
     }
@@ -639,22 +677,114 @@ std::size_t Workers::OpenMembers() const {
 
 void Workers::Read(Member& member) {
   core::ConfigureThreadFloatingPoint();
+  SilenceWatch silence(clock_);
   while (true) {
     const auto received = member.control->Receive(kPoll);
     if (!received.has_value() ||
         received->status == cluster::ReceiveStatus::kClosed) {
-      MarkClosed(member);
-      UMBRA_LOG_DEBUG(kCluster, "{}: its connections closed{}",
-                      member.Describe(),
-                      received.has_value()
-                          ? std::string()
-                          : std::format(": {}", received.error().message()));
+      EndReading(member, received);
       return;
     }
     if (received->status == cluster::ReceiveStatus::kMessage) {
+      silence.Heard();
       Handle(member, *received);
+    } else if (silence.IsLong()) {
+      // Judged only once nothing is waiting: see liveness.h.
+      Lose(member, std::format("it sent nothing for {}",
+                               core::FormatDuration(kSilence)));
+      return;
     }
   }
+}
+
+void Workers::EndReading(
+    const Member& member,
+    const std::expected<cluster::Received, Error>& received) {
+  UMBRA_LOG_DEBUG(kCluster, "{}: its connections closed{}", member.Describe(),
+                  received.has_value()
+                      ? std::string()
+                      : std::format(": {}", received.error().message()));
+  // Before the link is marked closed, so that no wait sees it closed and
+  // not yet lost.
+  Lose(member, "its connections closed before it left the run");
+  MarkClosed(member);
+}
+
+void Workers::Lose(const Member& member, std::string_view why) {
+  LostPasses passes;
+  {
+    const std::scoped_lock lock(mutex_);
+    MemberState& state = StateOf(member);
+    // One that left, or closes as the run ends, is no failure; one that
+    // reported a failure fails the render already.
+    if (run_ == Run::kEnded || state.role == MemberState::Role::kLeft ||
+        state.role == MemberState::Role::kLost || state.failure.has_value()) {
+      return;
+    }
+    if (product_ != nullptr && product_->members.contains(member.session) &&
+        state.role == MemberState::Role::kRendering) {
+      passes = ReturnLost(state);
+      product_->returned += passes.returned;
+    }
+    state.role = MemberState::Role::kLost;
+    state.link = MemberState::Link::kClosed;
+    state.kept.reset();
+    state.outbox.clear();
+    AnswerKept();
+  }
+  changed_.notify_all();
+  // Its reader, and a read of its film, find them closed: nothing more of
+  // it is taken in.
+  member.control->Close();
+  member.data->Close();
+  FlushBlocks();
+  WarnLost(member, why, passes);
+}
+
+void Workers::WarnLost(const Member& member, std::string_view why,
+                       const LostPasses& passes) {
+  UMBRA_LOG_WARNING(kCluster,
+                    "{} failed: {}; it renders nothing more of the "
+                    "run{}",
+                    member.Describe(), why,
+                    passes.returned > 0
+                        ? std::format(", and {} passes of the product go to "
+                                      "the others",
+                                      core::FormatCount(passes.returned))
+                        : std::string());
+  if (passes.lost > 0) {
+    UMBRA_LOG_WARNING(kCluster,
+                      "{}: {} passes it rendered came after every other "
+                      "device had finished the product; it has fewer samples "
+                      "than it asks for",
+                      member.Describe(), core::FormatCount(passes.lost));
+  }
+}
+
+Workers::LostPasses Workers::ReturnLost(MemberState& state) {
+  // Its blocks, in the order sent: the first `filmed` passes are in its
+  // film, merged; the passes it counted after them were in no film that
+  // arrived, so they are recalled; those it never counted were held, and
+  // return as a leave's do.
+  LostPasses passes;
+  std::uint64_t start = 0;
+  for (device::PassBatch& block : state.blocks) {
+    const std::uint64_t end = start + block.size();
+    const device::PassBatch counted =
+        Slice(block, start, state.filmed, state.counted);
+    const std::uint64_t recalled = returns_->Recall(counted);
+    passes.returned += recalled;
+    passes.lost += counted.size() - recalled;
+    const device::PassBatch held = Slice(block, start, state.counted, end);
+    returns_->Return(held);
+    passes.returned += held.size();
+    // What is left of the block is what its film holds of it.
+    block = Slice(block, start, 0, state.filmed);
+    start = end;
+  }
+  std::erase_if(state.blocks,
+                [](const device::PassBatch& block) { return block.IsEmpty(); });
+  return passes;
 }
 
 void Workers::MarkClosed(const Member& member) {
@@ -1035,22 +1165,6 @@ bool Workers::HasLeft(const Member& member) {
   return StateOf(member).role == MemberState::Role::kLeft;
 }
 
-void Workers::AwaitLeftOrClosed(const Member& member) {
-  const std::scoped_lock lock(mutex_);
-  const MemberState& state = StateOf(member);
-  // The control connection carries the leave before it closes, so a
-  // member whose control connection has closed has left, or never will.
-  while (state.role != MemberState::Role::kLeft &&
-         state.link == MemberState::Link::kOpen) {
-    changed_.wait(mutex_);
-  }
-}
-
-bool Workers::HasLeftAfterWaiting(const Member& member) {
-  AwaitLeftOrClosed(member);
-  return HasLeft(member);
-}
-
 std::vector<Workers::Member*> Workers::Renderers() {
   if (run_ == Run::kBeforeFirstCommit) {
     StartRun();
@@ -1089,7 +1203,6 @@ void Workers::StartRun() {
 std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
   last_commit_workers_.clear();
   Receivers receivers;
-  std::vector<std::expected<void, Error>> sent;
   {
     // A member admitted late gets its snapshot before or after this, never
     // during it: before, and it is among those catching up; after, and the
@@ -1102,20 +1215,9 @@ std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
     }
     internal::WireWriter payload;
     internal::WriteChangeSet(changes, payload);
-    sent = SendChangeSet(receivers.all, payload.parts());
+    SendChangeSet(receivers.all, payload.parts());
   }
-  const std::vector<Member*>& members = receivers.renderers;
-  // The members that render come first in `sent`; a change set not sent to
-  // one catching up shows as its connections closing.
-  for (const auto& [member, result] : std::views::zip(members, sent)) {
-    if (!result.has_value()) {
-      return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("{}: the change set not sent: {}",
-                            member->Describe(), result.error().message())));
-    }
-  }
-  return AwaitCommits(members);
+  return AwaitCommits(receivers.renderers);
 }
 
 Workers::Receivers Workers::OweChangeSet() {
@@ -1146,28 +1248,29 @@ Workers::Receivers Workers::OweChangeSet() {
   return receivers;
 }
 
-std::vector<std::expected<void, Error>> Workers::SendChangeSet(
-    std::span<Member* const> members,
-    std::span<const std::span<const std::byte>> parts) {
+void Workers::SendChangeSet(std::span<Member* const> members,
+                            std::span<const std::span<const std::byte>> parts) {
   // Every member at once, from a thread of its own, so that a slow link
   // holds up no other.
-  std::vector<std::expected<void, Error>> sent(members.size());
   std::vector<std::jthread> senders;
   senders.reserve(members.size());
-  for (const auto& [member, result] : std::views::zip(members, sent)) {
-    senders.emplace_back([member, &result, parts] {
+  for (const Member* member : members) {
+    senders.emplace_back([this, member, parts] {
       core::ConfigureThreadFloatingPoint();
-      result = member->data->SendParts(MessageKind::kChangeSet, parts);
+      SendChangeSetTo(*member, parts);
     });
   }
   // Joins every sender.
   senders.clear();
-  for (const auto& [member, result] : std::views::zip(members, sent)) {
-    if (!result.has_value() && HasLeftAfterWaiting(*member)) {
-      result = {};
-    }
+}
+
+void Workers::SendChangeSetTo(
+    const Member& member, std::span<const std::span<const std::byte>> parts) {
+  if (auto sent = member.data->SendParts(MessageKind::kChangeSet, parts);
+      !sent.has_value()) {
+    Lose(member,
+         std::format("the change set not sent: {}", sent.error().message()));
   }
-  return sent;
 }
 
 std::expected<void, Error> Workers::AwaitCommits(
@@ -1180,37 +1283,48 @@ std::expected<void, Error> Workers::AwaitCommits(
     }
   }
   for (const Member* member : members) {
-    const MemberState& state = StateOf(*member);
-    if (state.role == MemberState::Role::kLeft) {
-      continue;
+    if (auto committed = CommitOf(*member); !committed.has_value()) {
+      return committed;
     }
-    if (state.failure.has_value()) {
-      return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("{}: {}", member->Describe(), *state.failure)));
-    }
-    if (state.change_sets.answered < state.change_sets.sent ||
-        !state.committed.has_value()) {
-      return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("{}: its connections closed during the commit",
-                            member->Describe())));
-    }
-    if (!state.committed->has_value()) {
-      return std::unexpected(
-          Naming(member->Describe(), state.committed->error()));
-    }
-    device::WorkerFigures figures = member->Figures();
-    SetNetwork(state.commit_start, member->Counters(), figures);
-    figures.work = (*state.committed)->work;
-    last_commit_workers_.push_back(std::move(figures));
   }
   return {};
 }
 
-std::expected<void, Error> Workers::SendProduct(
-    std::span<Member* const> members, std::uint32_t number,
-    const device::FrameParameters& frame) {
+std::expected<void, Error> Workers::CommitOf(const Member& member) {
+  const MemberState& state = StateOf(member);
+  if (state.role == MemberState::Role::kLeft) {
+    return {};
+  }
+  if (state.failure.has_value()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("{}: {}", member.Describe(), *state.failure)));
+  }
+  // One lost renders nothing more, and the render goes on without it; it
+  // has no figures of the commit either, as its answer, if any, is dropped.
+  if (state.role == MemberState::Role::kLost) {
+    return {};
+  }
+  if (state.change_sets.answered < state.change_sets.sent ||
+      !state.committed.has_value()) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("{}: its connections closed during the commit",
+                          member.Describe())));
+  }
+  if (!state.committed->has_value()) {
+    return std::unexpected(Naming(member.Describe(), state.committed->error()));
+  }
+  device::WorkerFigures figures = member.Figures();
+  SetNetwork(state.commit_start, member.Counters(), figures);
+  figures.work = (*state.committed)->work;
+  last_commit_workers_.push_back(std::move(figures));
+  return {};
+}
+
+void Workers::SendProduct(std::span<Member* const> members,
+                          std::uint32_t number,
+                          const device::FrameParameters& frame) {
   internal::WireWriter out;
   internal::WriteProduct(number, frame, out);
   const std::span<const std::span<const std::byte>> parts = out.parts();
@@ -1219,14 +1333,11 @@ std::expected<void, Error> Workers::SendProduct(
       continue;
     }
     if (auto sent = member->control->SendParts(MessageKind::kProduct, parts);
-        !sent.has_value() && !HasLeftAfterWaiting(*member)) {
-      return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("{}: the product not sent: {}", member->Describe(),
-                            sent.error().message())));
+        !sent.has_value()) {
+      Lose(*member,
+           std::format("the product not sent: {}", sent.error().message()));
     }
   }
-  return {};
 }
 
 std::expected<std::vector<Workers::Member*>, Error> Workers::ReceiveFilms(
@@ -1309,13 +1420,26 @@ std::optional<Error> Workers::FailureOf(const Member& member) {
 
 std::expected<void, Error> Workers::ReceiveFilm(
     Member& member, std::uint32_t number, const device::FilmLayout& layout) {
+  // Under film_mutex throughout, so that a film read is taken in, or
+  // dropped, before anyone reads another.
+  const std::scoped_lock reading(member.film_mutex);
   // The reader of its leave may have read the film already.
-  if (auto read = EnsureFilm(member, number, layout); !read.has_value()) {
-    return read;
+  if (member.film.product != number) {
+    if (auto read = ReadFilm(member, number, layout); !read.has_value()) {
+      return read;
+    }
   }
   const std::scoped_lock lock(mutex_);
   MemberState& state = StateOf(member);
+  // Lost before its film was taken in, its passes have gone back, every
+  // one: the film would merge them twice.
+  if (state.role == MemberState::Role::kLost) {
+    member.film.passes = 0;
+    member.film.work = std::chrono::nanoseconds(0);
+    return {};
+  }
   const std::uint64_t rendered = member.film.passes;
+  state.filmed = rendered;
   if (rendered <= state.counted) {
     return {};
   }
@@ -1353,7 +1477,8 @@ std::expected<void, Error> Workers::ReadFilm(Member& member,
     const auto received = member.data->Receive(kPoll);
     if (!received.has_value() ||
         received->status == cluster::ReceiveStatus::kClosed) {
-      return EndWithoutFilm(member);
+      EndWithoutFilm(member);
+      return {};
     }
     if (received->status == cluster::ReceiveStatus::kTimedOut) {
       continue;
@@ -1376,18 +1501,16 @@ std::expected<void, Error> Workers::ReadFilm(Member& member,
   }
 }
 
-std::expected<void, Error> Workers::EndWithoutFilm(Member& member) {
-  // A worker sends its film before its leave, so one that left with no film
-  // of this product in its data connection rendered none of it.
-  if (HasLeftAfterWaiting(member)) {
-    member.film.passes = 0;
-    member.film.work = std::chrono::nanoseconds(0);
-    return {};
+void Workers::EndWithoutFilm(Member& member) {
+  // A worker sends its film before its leave, and closes only once the
+  // leave is answered, after its film is read: so one that left with no
+  // film of this product in its data connection rendered none of it. One
+  // that did not leave has failed.
+  if (!HasLeft(member)) {
+    Lose(member, "its data connection closed before it left the run");
   }
-  return std::unexpected(
-      Error(ErrorCode::kUnavailable,
-            std::format("{}: its connections closed during the render",
-                        member.Describe())));
+  member.film.passes = 0;
+  member.film.work = std::chrono::nanoseconds(0);
 }
 
 void Workers::EndProduct(std::uint32_t number,
@@ -1452,9 +1575,8 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
   const std::uint32_t number = next_product_++;
   const std::vector<Member*> members =
       StartProduct(number, frame, *layout, passes);
-  const auto rendered = SendProduct(members, number, frame).and_then([&] {
-    return ReceiveFilms(number, *layout);
-  });
+  SendProduct(members, number, frame);
+  const auto rendered = ReceiveFilms(number, *layout);
   EndProduct(number,
              rendered.transform([](const std::vector<Member*>& /*films*/) {}));
   if (!rendered.has_value()) {
@@ -1467,6 +1589,12 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
 void Workers::RecordRendered(std::span<Member* const> members) {
   const std::scoped_lock lock(mutex_);
   for (const Member* member : members) {
+    // A worker lost during the product has no figures of it: its film, if
+    // one came, was dropped, and its passes went to the others, whose
+    // figures count them. One that left counts, with the film it sent.
+    if (StateOf(*member).role == MemberState::Role::kLost) {
+      continue;
+    }
     device::WorkerFigures figures = member->Figures();
     SetNetwork(StateOf(*member).product_start, member->Counters(), figures);
     figures.passes = member->film.passes;

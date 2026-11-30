@@ -30,6 +30,19 @@
 // of the counter is taken, none is returned and none is held: only then can
 // nothing come back.
 //
+// A worker that fails (include/umbra/remote/liveness.h) sends no film, so
+// none of its passes of the product reaches the merge, not even those it
+// said it had taken, which were counted into the progress and are held no
+// more. All of them come back: the held ones as a leave's do, and the
+// counted ones recalled, which the progress keeps counted. A recall comes
+// too late once the passes are spent, as when the worker had counted every
+// pass it held and the others had finished: nobody takes a pass any more,
+// so those passes are lost to the product, which has fewer samples than it
+// asks for, and the coordinator warns. The progress
+// then counts them twice once they render again, which it shows capped at
+// its total (include/umbra/core/progress.h): a display, not the count of
+// passes merged, which the films give.
+//
 // The counter of a local render, and of a worker's devices, has none of
 // this: its devices end the product on the first empty batch, without a
 // lock.
@@ -84,6 +97,16 @@ class ReturnedPasses final : public device::PassFeed {
   // Count. It allocates, outside the hot path.
   void Return(device::PassBatch range) UMBRA_EXCLUDES(mutex_);
 
+  // Gives back `range`, passes counted as rendered by a worker that then
+  // failed before its film arrived, for the next block or device to take,
+  // as a returned range, unless the passes are spent; gives the passes it
+  // gave back. Spent, nobody takes a pass any more, so the range is lost
+  // to the product rather than recalled: spent passes stay so (IsSpent).
+  // They were held no more, and are not now; the progress keeps them
+  // counted. It allocates, outside the hot path.
+  [[nodiscard]] std::uint64_t Recall(device::PassBatch range)
+      UMBRA_EXCLUDES(mutex_);
+
   // Counts `passes` that a worker rendered into the counter's progress, and
   // as held no more. Counting more passes than are held is a fault of the
   // caller's accounting, which ends the process with a fatal message.
@@ -112,6 +135,8 @@ class ReturnedPasses final : public device::PassFeed {
   void OnCounterStopped() override UMBRA_EXCLUDES(mutex_);
 
  private:
+  // See IsSpent.
+  [[nodiscard]] bool IsSpentLocked() const UMBRA_REQUIRES(mutex_);
   // Takes `passes` off those held, ending the process with a fatal message
   // naming `what` when fewer are held: the accounting has gone wrong, and
   // a pass would be rendered twice or never.

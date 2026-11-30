@@ -44,6 +44,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/remote/liveness.h"
 #include "wire.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -150,12 +151,14 @@ struct FilmMessage {
 inline constexpr std::chrono::milliseconds kPoll{250};
 
 // The body of either end's heartbeat thread: sends a heartbeat on each
-// connection `controls` gives, every kHeartbeatInterval, until `stop`,
-// which interrupts the wait between two at once. A heartbeat not sent is
-// logged at debug level only: the connection's reader finds it closed.
+// connection `controls` gives, every kHeartbeatInterval of `clock`, which
+// it looks at every kPoll, until `stop`, which interrupts the wait between
+// two looks at once (include/umbra/remote/liveness.h). A heartbeat not sent
+// is logged at debug level only: the connection's reader finds it closed.
 void SendHeartbeats(
     const std::stop_token& stop,
-    const std::function<std::vector<cluster::Connection*>()>& controls);
+    const std::function<std::vector<cluster::Connection*>()>& controls,
+    const Clock& clock);
 
 // Each Write* writes the payload of its kind into `out`; each Read* reads
 // it from `payload`, and fails with kOutOfRange when the payload is cut

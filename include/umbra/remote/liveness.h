@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How each end of a distributed render knows the other is still there
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
+// the theory of heartbeats and silence; what the coordinator does with a
+// worker it holds failed is in include/umbra/remote/workers.h, and what a
+// worker does when it loses its coordinator in include/umbra/remote/worker.h.
+//
+// A machine can vanish with its connections open: its power cut, its cable
+// pulled, its process stopped by a debugger. TCP says nothing of it until it
+// has data to send and gives up retransmitting, which takes minutes (RFC
+// 6298, RFC 9293, section 3.8.3), and an end that only waits to receive
+// hears nothing at all. So each end sends a heartbeat on its control
+// connection every kHeartbeatInterval, from a thread of its own, whatever
+// else it is doing, and holds the other failed once it has heard nothing
+// from it for kSilence: no heartbeat, no message of any kind. kSilence is
+// five heartbeats, so that one late or lost on a busy link does not fail a
+// peer that is alive, while a dead one is noticed within seconds rather
+// than minutes. A heartbeat is a frame of a few bytes, nothing against the
+// link (src/remote/messages.h).
+//
+// An end hears a message only when it reads one, so it judges the silence
+// only when a read has found nothing waiting: a reader that spent longer
+// than kSilence on one message, a film on a slow link, finds the heartbeats
+// sent meanwhile queued, and does not mistake its own delay for the peer's
+// silence. Each end measures time with a Clock, the steady clock but in a
+// test, which steps one of its own, so that a silence of seconds takes no
+// seconds to test.
+//
+// TCP keepalive is on as a backstop under both connections
+// (include/umbra/cluster/tcp_transport.h): it ends a connection whose peer
+// has gone even while nothing reads it.
+//
+// Sources: V. Paxson et al., "Computing TCP's Retransmission Timer", RFC
+// 6298, IETF, 2011, https://www.rfc-editor.org/rfc/rfc6298. W. Eddy (ed.),
+// "Transmission Control Protocol (TCP)", RFC 9293, IETF, 2022,
+// https://www.rfc-editor.org/rfc/rfc9293, section 3.8.3.
+
+#ifndef UMBRA_REMOTE_LIVENESS_H_
+#define UMBRA_REMOTE_LIVENESS_H_
+
+#include <chrono>
+#include <functional>
+
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::remote {
+
+// How often each end sends a heartbeat on its control connection: a
+// constant of umbra's, not an option.
+inline constexpr std::chrono::seconds kHeartbeatInterval{1};
+
+// How long an end hears nothing from the other before it holds it failed:
+// a constant of umbra's, not an option.
+inline constexpr std::chrono::seconds kSilence{5};
+
+// What an end reads the time from: the steady clock, or a test's own.
+using Clock = std::function<std::chrono::steady_clock::time_point()>;
+
+// The steady clock, as a Clock.
+[[nodiscard]] inline Clock SteadyClock() {
+  return [] { return std::chrono::steady_clock::now(); };
+}
+
+// How long one end has heard nothing from the other, as the one thread
+// that reads it sees it.
+class SilenceWatch {
+ public:
+  // A watch that reads `clock`, which outlives it, and has just heard the
+  // peer.
+  explicit SilenceWatch(const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : clock_(&clock), heard_((*clock_)()) {}
+
+  // The peer has just been heard from.
+  void Heard() { heard_ = (*clock_)(); }
+
+  // Whether it has heard nothing for longer than kSilence.
+  [[nodiscard]] bool IsLong() const { return (*clock_)() - heard_ > kSilence; }
+
+ private:
+  // See the constructor; never null.
+  const Clock* clock_;
+  // When the peer was last heard from.
+  std::chrono::steady_clock::time_point heard_;
+};
+
+}  // namespace umbra::remote
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_REMOTE_LIVENESS_H_
