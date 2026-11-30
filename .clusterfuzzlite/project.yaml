@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# The ClusterFuzzLite project of the fuzz targets of the network parsers
+# (fuzz/): their language, which tells ClusterFuzzLite how to run them.
+language: c++

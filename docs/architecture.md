@@ -689,8 +689,10 @@ denormals-are-zero) first.
 The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
-explicit conversions, and sanitizers in CI. The rules are in
-[CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
+explicit conversions, and sanitizers in CI. The parsers of bytes from the
+network, the mDNS records decoder and the framing, handshake and change
+sets of a cluster's connections, are fuzzed by ClusterFuzzLite. The rules
+are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
 
 ### Code that teaches
 

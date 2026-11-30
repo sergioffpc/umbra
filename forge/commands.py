@@ -40,6 +40,7 @@ class Preset(enum.StrEnum):
     COVERAGE = "coverage"
     # A build preset only: it writes the coverage report.
     COVERAGE_REPORT = "coverage-report"
+    FUZZ = "fuzz"
 
 
 # The presets that build and check accept: debug, or release (LTO).
@@ -56,6 +57,16 @@ AUDIT_PRESETS = (
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
+
+# The fuzz targets of the network parsers (fuzz/), each with its seed
+# corpus in fuzz/corpus/<target>/.
+FUZZ_TARGETS = (
+    "mdns_records_fuzzer",
+    "cluster_connection_fuzzer",
+    "remote_change_set_fuzzer",
+)
+# How long fuzz runs each target by default, in seconds.
+FUZZ_SECONDS = 60
 
 # The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
 # under.
@@ -90,6 +101,7 @@ class Option(enum.Enum):
     BUNDLE = enum.auto()
     ASSETS_DIR = enum.auto()
     ASSET_FILES = enum.auto()
+    FUZZ = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -145,6 +157,8 @@ class Options:
         pin_tag: The tag of the image, for pin-devcontainer.
         base: The base branch of the pull requests, for bump-submodules.
         pr_label: The label of the pull requests, for bump-submodules.
+        fuzz_targets: The targets that fuzz runs.
+        fuzz_seconds: How long fuzz runs each target, in seconds.
     """
 
     preset: Preset = Preset.DEBUG
@@ -177,6 +191,8 @@ class Options:
     sbom: str = ""
     provenance: str | None = None
     signature: str | None = None
+    fuzz_targets: tuple[str, ...] = FUZZ_TARGETS
+    fuzz_seconds: int = FUZZ_SECONDS
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -451,6 +467,31 @@ def coverage(options: Options) -> list[Step]:
             ]
         ),
     ]
+
+
+def fuzz(options: Options) -> list[Step]:
+    """Returns the steps that build the fuzz targets and run each in turn.
+
+    A target starts from its seed corpus and from what earlier runs kept in
+    build/fuzz/corpus/<target>, where it keeps the inputs that reach new
+    code; the input of a crash is written to build/fuzz/<target>-crash-*.
+    """
+    fuzz_preset = options.with_preset(Preset.FUZZ)
+    steps: list[Step] = list(build(fuzz_preset))
+    for target in options.fuzz_targets:
+        steps.append(
+            Program(
+                [
+                    f"build/fuzz/fuzz/{target}",
+                    f"-max_total_time={options.fuzz_seconds}",
+                    "-create_missing_dirs=1",
+                    f"-artifact_prefix=build/fuzz/{target}-",
+                    f"build/fuzz/corpus/{target}",
+                    f"fuzz/corpus/{target}",
+                ]
+            )
+        )
+    return steps
 
 
 def format_sources(options: Options) -> list[Step]:
@@ -821,6 +862,19 @@ COMMANDS = (
         details=(
             "Clang source-based coverage of umbra's sources, tests excluded, "
             "for local use: CI does not run it."
+        ),
+    ),
+    Command(
+        "fuzz",
+        "Build the fuzz targets of the network parsers and fuzz each one, or"
+        " the one given, for a while.",
+        fuzz,
+        (Option.FUZZ, Option.VERBOSE),
+        details=(
+            "libFuzzer under ASan and UBSan, from each target's seed corpus"
+            " (fuzz/corpus/) and the corpus that earlier runs kept in"
+            " build/fuzz/corpus/; a crash stops the command and leaves its"
+            " input in build/fuzz/."
         ),
     ),
     Command(
