@@ -222,12 +222,12 @@ class Workers final : public device::Device {
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override;
 
-  // One entry per worker that answered the last commit, or whose film the
-  // last render merged, in the order of their session ids.
+  // See last_commit_workers_.
   [[nodiscard]] std::vector<device::WorkerFigures> last_commit_workers()
       const override {
     return last_commit_workers_;
   }
+  // See last_render_workers_.
   [[nodiscard]] std::vector<device::WorkerFigures> last_render_workers()
       const override {
     return last_render_workers_;
@@ -562,9 +562,14 @@ class Workers final : public device::Device {
   std::unique_ptr<ReturnedPasses> returns_ UMBRA_GUARDED_BY(mutex_);
   // The number of the next product, from 0; Render's alone.
   std::uint32_t next_product_ = 0;
-  // See last_commit_workers() and last_render_workers(): written by Commit
-  // and Render, on their caller's thread, and read by it after them.
+  // One entry per worker that answered the last commit, in the order of
+  // their session ids: written by Commit, on its caller's thread, and read
+  // by it once Commit has returned.
   std::vector<device::WorkerFigures> last_commit_workers_;
+  // One entry per worker whose film the last render received, a worker
+  // that left mid-product with no film of it among them, its passes and
+  // work 0; in the order of their session ids, written by Render and read
+  // as last_commit_workers_ is.
   std::vector<device::WorkerFigures> last_render_workers_;
   // Accepts workers, until the destructor stops it.
   std::jthread accepting_;

@@ -646,8 +646,7 @@ reading:
  "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "tests/scenes/cornell_box.usda",
          "settings": "/Render/settings",
          "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
-                     {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}],
-         "workers": []},
+                     {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
  "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
           "fileless_layers": 0, "blocked_seconds": 0, "major_faults": 0,
           "read_bytes": 0, "written_bytes": 0},
@@ -670,13 +669,11 @@ reading:
                          "copied_bytes": 2560, "copy_seconds": 0.0008,
                          "structures_kept": 0, "structures_refit": 0,
                          "structures_rebuilt": 8, "structures_seconds": 0.0013,
-                         "top_level_instances": 8, "top_level_seconds": 0.0008}],
-            "workers": []},
+                         "top_level_instances": 8, "top_level_seconds": 0.0008}]},
  "products": [{"file": "renders/cornell_box/settings/cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
                           "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
-                                      {"name": "gpu0", "passes": 112, "seconds": 1.61}],
-                          "workers": []},
+                                      {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
                "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
                "denoise": {"seconds": 0.174, "device": "gpu0"},
                "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
@@ -697,7 +694,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `run.scene` | The scene, as given on the command line. |
 | `run.settings` | The path of the RenderSettings prim rendered with. |
 | `run.devices` | The devices rendered on, in order: each one's `name` (`cpu0`, `gpu0`) and `model`, the CPU's model or the GPU's name (null when unknown). |
-| `run.workers` | The remote workers of the frame's commit and renders, each once: each one's `name`, its host's, and its `devices`, each with its `name` and a `model` of null. Empty without a cluster. |
+| `run.workers` | The remote workers of the frame's commit and renders, each once: each one's `name`, its host's (two workers of one host are one entry), and its `devices`, each with its `name` and a `model` of null. Absent without a cluster. |
 | `load.seconds` | The time of loading the stage. |
 | `load.layers` | The layers composed into the stage. |
 | `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
@@ -728,14 +725,14 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `commit.devices[].structures_seconds` | The time of the refits and builds. |
 | `commit.devices[].top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
 | `commit.devices[].top_level_seconds` | The time of that rebuild. |
-| `commit.workers` | Each remote worker's part of the commit, in the order they joined: its `name`; the `sent_bytes` and `received_bytes` that crossed its connections and the `network_seconds` they took, sending and receiving, not waiting; and the `work_seconds` of its devices' commits, on its machine. Empty without a cluster. |
+| `commit.workers` | Each remote worker's part of the commit, in the order they joined: its `name`; the `sent_bytes` and `received_bytes` that crossed its connections and the `network_seconds` they took, sending and receiving, not waiting; and the `work_seconds` of its devices' commits, on its machine. Absent without a cluster. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, and the `seconds` it spent rendering. |
-| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine. Empty without a cluster. |
+| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine. Absent without a cluster. |
 | `products[].merge.seconds` | The time of merging the devices' images into the product's. |
 | `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
 | `products[].merge.bytes` | The bytes those images hold. |

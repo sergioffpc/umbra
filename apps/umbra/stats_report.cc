@@ -59,8 +59,9 @@
 // The run's workers are those of the frame's commit and renders, each
 // once, in the order they first appear: a worker may join or leave between
 // frames, so they are the frame's, and their devices' models are null,
-// since a worker's join names its devices only. A render without workers
-// has an empty list of them in each place.
+// since a worker's join names its devices only; two workers of one host
+// are one entry. A render without workers writes no `workers` member at
+// all, so that its line is the same as before workers existed.
 
 #include "stats_report.h"
 
@@ -179,18 +180,29 @@ std::vector<device::WorkerFigures> WorkersOf(
   return workers;
 }
 
+// Appends to `members` the member `workers`, the array of `value_of` of
+// each of `items`, unless `items` is empty.
+template <typename Item, typename ValueOf>
+void AddWorkers(Object& members, const std::vector<Item>& items,
+                const ValueOf& value_of) {
+  if (!items.empty()) {
+    members.push_back({.name = "workers", .value = ArrayOf(items, value_of)});
+  }
+}
+
 // The run's identity, with the render settings prim of `settings_path`
 // and the workers of `frame`.
 Value RunOf(const RunIdentity& run, const std::string& settings_path,
             const delegate::FrameStatistics& frame) {
-  return Object{
+  Object members{
       {.name = "umbra", .value = run.umbra},
       {.name = "commit", .value = TextOrNull(run.commit)},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = settings_path},
       {.name = "devices", .value = ArrayOf(run.devices, ReportDeviceOf)},
-      {.name = "workers", .value = ArrayOf(WorkersOf(frame), RunWorkerOf)},
   };
+  AddWorkers(members, WorkersOf(frame), RunWorkerOf);
+  return members;
 }
 
 // The load of the stage: its time, its layers and the prims a render
@@ -305,11 +317,12 @@ Value WorkerCommitOf(const device::WorkerFigures& worker) {
 // The commit: its time, and each device's, in the devices' order, then
 // each worker's.
 Value CommitOf(const delegate::CommitStatistics& commit) {
-  return Object{
+  Object members{
       {.name = "seconds", .value = Seconds(commit.time)},
       {.name = "devices", .value = ArrayOf(commit.by_device, DeviceCommitOf)},
-      {.name = "workers", .value = ArrayOf(commit.workers, WorkerCommitOf)},
   };
+  AddWorkers(members, commit.workers, WorkerCommitOf);
+  return members;
 }
 
 // One device's part of a product's render: its name, its passes and its
@@ -339,12 +352,13 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
 // A product's render: its time, its samples per pixel, and each device's
 // part, in the devices' order, then each worker's.
 Value RenderOf(const delegate::RenderStatistics& render) {
-  return Object{
+  Object members{
       {.name = "seconds", .value = Seconds(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
       {.name = "devices", .value = ArrayOf(render.devices, DeviceRenderOf)},
-      {.name = "workers", .value = ArrayOf(render.workers, WorkerRenderOf)},
   };
+  AddWorkers(members, render.workers, WorkerRenderOf);
+  return members;
 }
 
 // A product's merge of its films: its time, the films merged and the bytes

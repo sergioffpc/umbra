@@ -1444,11 +1444,11 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
                                            device::PassCounter& passes,
                                            device::HostFilm& film,
                                            device::BatchLog& /*batches*/) {
+  last_render_workers_.clear();
   const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
   if (!layout.has_value()) {
     return {};
   }
-  last_render_workers_.clear();
   const std::uint32_t number = next_product_++;
   const std::vector<Member*> members =
       StartProduct(number, frame, *layout, passes);
