@@ -89,7 +89,11 @@ podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
 
 The image holds the license texts of Umbra and of every component in it in
 `/opt/umbra/share/licenses/`, and the copyright file of each Ubuntu package
-in `/usr/share/doc/<package>/`.
+in `/usr/share/doc/<package>/`. FFmpeg's libraries, `libavcodec`,
+`libavformat` and `libavutil` in `/opt/umbra/lib/`, are under the LGPL
+2.1 or later: you may replace them with your own build, and their source,
+with the script that configured it, is in
+`/opt/umbra/share/source/FFmpeg.tar.gz`.
 
 ### Verify the image
 
@@ -409,7 +413,7 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
 - **Levels**: `debug`, and `trace`, which only debug builds have; the
   release image is a release build.
 - **Components**: `core`, `device`, `gpu`, `usd`, `osl`, `oiio`, `ocio`,
-  `oidn`, `vdb`, `osd`, `embree` and `cluster`.
+  `oidn`, `vdb`, `osd`, `embree`, `cluster` and `ffmpeg`.
 - **Destinations**: a file descriptor from 2 to 9, or the absolute path of a
   file the messages are appended to. A destination that cannot be opened
   stops umbra before any work starts.

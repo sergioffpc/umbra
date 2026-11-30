@@ -40,6 +40,7 @@ REQUIRED = (
     "opt/umbra/bin/umbra",
     "opt/umbra/lib/libumbra-gpu.so",
     "opt/umbra/share/licenses/umbra/LICENSE",
+    "opt/umbra/share/source/FFmpeg.tar.gz",
     "etc/passwd",
     "etc/group",
 )

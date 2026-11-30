@@ -16,6 +16,9 @@
 #   share/licenses/<component>/
 #                         the license texts of umbra and of every component
 #                         in lib/ and plugin/
+#   share/source/FFmpeg.tar.gz
+#                         the corresponding source of FFmpeg's libraries,
+#                         which their LGPL asks for
 #
 # The binaries find their libraries through RUNPATH=$ORIGIN/../lib, so the
 # tree works from any prefix, without LD_LIBRARY_PATH. The libraries are

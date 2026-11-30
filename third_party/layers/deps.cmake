@@ -4,8 +4,8 @@
 # Layer "deps": the libraries umbra builds against (GoogleTest, Google
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
-# mjansson/mdns, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL, OpenUSD
-# and Open Image Denoise),
+# mjansson/mdns, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL, OpenUSD,
+# Open Image Denoise, libaom and FFmpeg),
 # built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for x86-64-v3, without exceptions where the project allows it, and finds
@@ -81,7 +81,7 @@ endif()
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
   yaml-cpp pystring OpenColorIO fmt robin-map json mdns libtiff pugixml
-  ptex OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn)
+  ptex OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
@@ -116,6 +116,60 @@ foreach(dependency IN LISTS umbra_deps)
       ${umbra_deps_args_${dependency}}
       -C "${CMAKE_CURRENT_LIST_DIR}/../config/${dependency}.cmake")
 endforeach()
+
+# FFmpeg, whose build is its own configure script and make, not CMake: its
+# configure step is config/FFmpeg.cmake, which holds its options, and its
+# build and install run make (an Ubuntu package of the build stage, as are
+# nasm and pkgconf). It is built as the dependencies above are, from the
+# source in third_party/FFmpeg patched by patches/FFmpeg, in its own build
+# tree, against the layer's libaom, but without ccache: configure tells the
+# compiler's kind from the command it is given, which a launcher in front
+# would hide. It writes no compile database, and stays out of the clangd
+# index below.
+find_program(UMBRA_MAKE make REQUIRED)
+cmake_host_system_information(RESULT umbra_ffmpeg_jobs
+                              QUERY NUMBER_OF_LOGICAL_CORES)
+if(UMBRA_BUILD_CACHE_DIR)
+  set(umbra_ffmpeg_binary_dir "${UMBRA_BUILD_CACHE_DIR}/FFmpeg")
+else()
+  set(umbra_ffmpeg_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/FFmpeg")
+endif()
+set(umbra_ffmpeg_install_env "")
+if(UMBRA_STAGING_DIR)
+  set(umbra_ffmpeg_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
+endif()
+ExternalProject_Add(FFmpeg
+  SOURCE_DIR "${UMBRA_THIRD_PARTY_DIR}/FFmpeg"
+  BINARY_DIR "${umbra_ffmpeg_binary_dir}"
+  STAMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/stamps/FFmpeg"
+  TMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/tmp/FFmpeg"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/FFmpeg"
+                "-DPATCH_DIR=${UMBRA_THIRD_PARTY_DIR}/patches/FFmpeg"
+                -P "${UMBRA_THIRD_PARTY_DIR}/cmake/ApplyPatches.cmake"
+  CONFIGURE_COMMAND ${CMAKE_COMMAND}
+                    "-DSOURCE_DIR=<SOURCE_DIR>"
+                    "-DPREFIX=${CMAKE_INSTALL_PREFIX}"
+                    "-DSTAGING_DIR=${UMBRA_STAGING_DIR}"
+                    "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                    "-DAR=${CMAKE_AR}"
+                    "-DRANLIB=${CMAKE_RANLIB}"
+                    "-DNM=${CMAKE_NM}"
+                    "-DARCH=${umbra_deps_arch}"
+                    -P "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake"
+  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_ffmpeg_jobs}
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_ffmpeg_install_env}
+                  ${UMBRA_MAKE} install
+  DEPENDS libaom
+  EXCLUDE_FROM_ALL TRUE
+  USES_TERMINAL_CONFIGURE TRUE
+  USES_TERMINAL_BUILD TRUE
+  USES_TERMINAL_INSTALL TRUE)
+# Its options are in that script, so a change to it configures FFmpeg again.
+ExternalProject_Add_StepDependencies(FFmpeg configure
+  "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake")
 
 # A second libtbb, instrumented with ThreadSanitizer, for the tsan preset of
 # umbra, in its own prefix <prefix>/tsan (include/, lib/, lib/cmake/TBB/).
@@ -212,4 +266,4 @@ add_custom_target(deps-clangd-index
   VERBATIM)
 add_dependencies(deps-clangd-index ${umbra_deps})
 
-umbra_add_layer(deps DEPENDENCIES ${umbra_deps} deps-clangd-index)
+umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg deps-clangd-index)

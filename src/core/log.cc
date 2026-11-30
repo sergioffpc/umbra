@@ -48,8 +48,8 @@ namespace {
 
 // The name of each component in lines and filters, indexed by LogComponent.
 constexpr std::array<std::string_view, kLogComponentCount> kComponentNames = {
-    "core", "gpu", "usd",    "osl",    "oiio", "ocio",
-    "vdb",  "osd", "embree", "device", "oidn", "cluster",
+    "core", "gpu",    "usd",    "osl",  "oiio",    "ocio",   "vdb",
+    "osd",  "embree", "device", "oidn", "cluster", "ffmpeg",
 };
 
 // The levels UMBRA_LOG enables; the others are always shown.

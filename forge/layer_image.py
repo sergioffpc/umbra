@@ -119,6 +119,8 @@ LAYERS = {
                     "OpenShadingLanguage",
                     "OpenUSD",
                     "oidn",
+                    "libaom",
+                    "FFmpeg",
                 )
                 for path in dependency(name)
             ),

@@ -12,6 +12,8 @@
 #   /opt/umbra/plugin/usd/        OpenUSD's other plugins
 #   /opt/umbra/share/licenses/    the license texts of umbra and of each
 #                                 component under /opt/umbra
+#   /opt/umbra/share/source/      FFmpeg.tar.gz, the corresponding source of
+#                                 FFmpeg's LGPL libraries
 #   /usr/lib/<triplet>/           the Ubuntu libraries, with their copyright
 #                                 files in /usr/share/doc/<package>/
 #   /var/lib/chisel/              Chisel's manifest of the slices and files
