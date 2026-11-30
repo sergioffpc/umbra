@@ -10,6 +10,7 @@ umbra_add_module(
   device
   SOURCES
   accel_update.cc
+  base_color.cc
   camera_rays.cc
   device.cc
   device_threads.cc

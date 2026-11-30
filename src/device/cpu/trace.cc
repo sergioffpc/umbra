@@ -31,12 +31,15 @@
 #include <embree4/rtcore_ray.h>
 #include <embree4/rtcore_scene.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 
 #include "bvh.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
 
 namespace umbra::device::cpu::internal {
@@ -105,6 +108,27 @@ Imath::V3f WorldNormal(RTCScene top, unsigned int instance, float time,
   return world.dot(direction) > 0.0F ? -world : world;
 }
 
+// The material of the triangle `primitive` of the prototype `placement`
+// places: the first of its materials when it gives none per triangle; none
+// when it has none, or the index is out of range.
+std::optional<device::MaterialId> MaterialOf(const Placement& placement,
+                                             std::uint32_t primitive)
+    [[clang::nonblocking]] {
+  const std::span<const std::uint32_t> per_triangle =
+      placement.triangle_materials;
+  std::size_t index = 0;
+  if (!per_triangle.empty()) {
+    if (primitive >= per_triangle.size()) {
+      return std::nullopt;
+    }
+    index = per_triangle.subspan(primitive, 1).front();
+  }
+  if (index >= placement.materials.size()) {
+    return std::nullopt;
+  }
+  return placement.materials.subspan(index, 1).front();
+}
+
 }  // namespace
 
 std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
@@ -123,13 +147,13 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
   // it. at() may throw: the hardened span checks the bounds and aborts.
   const Placement& placement =
       placements.subspan(ray_hit.hit.instID[0], 1).front();
+  const bool prototype = placement.kind == HitKind::kPrototype;
   return Hit{
       .kind = placement.kind,
       .id = placement.id,
       .instance = placement.instance,
       // A light's user geometry has one primitive.
-      .primitive =
-          placement.kind == HitKind::kPrototype ? ray_hit.hit.primID : 0U,
+      .primitive = prototype ? ray_hit.hit.primID : 0U,
       // Embree shortened tfar to the hit, in units of the ray's direction,
       // the same in object and in world space.
       .distance = ray_hit.ray.tfar,
@@ -138,6 +162,8 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
           WorldNormal(top, ray_hit.hit.instID[0], ray.time,
                       {ray_hit.hit.Ng_x, ray_hit.hit.Ng_y, ray_hit.hit.Ng_z},
                       ray.direction),
+      .material =
+          prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
 }
 

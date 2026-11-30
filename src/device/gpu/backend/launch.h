@@ -25,6 +25,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu::backend {
 
+// Where the materials of a prototype lie in the GPU's memory, which the
+// closest-hit program of triangles reads by the prototype's id to find the
+// material of the triangle a ray meets (device::Prototype gives what each
+// array holds).
+struct PrototypeMaterials {
+  // Its materials, a device::MaterialId each.
+  CUdeviceptr materials = 0;
+  std::uint32_t material_count = 0;
+  // The index into `materials` of each triangle's material, a std::uint32_t
+  // each; none when every triangle has the first.
+  CUdeviceptr triangle_materials = 0;
+  std::uint32_t triangle_count = 0;
+};
+
 // The parameters of a launch, which renders a batch of sample passes over
 // the whole data window: one thread per pixel, the launch index (x, y) the
 // pixel (x, y) from the window's top-left corner, which draws one sample
@@ -43,6 +57,18 @@ struct LaunchParams {
   // for a light without one. The intersection program indexes it with the
   // instance id, which is the light's id.
   CUdeviceptr light_shapes = 0;
+  // The color of each light, by light id, an Imath::V3f each, which the
+  // closest-hit program of lights' shapes indexes with the instance id.
+  CUdeviceptr light_colors = 0;
+  // The materials of each prototype, by prototype id, a PrototypeMaterials
+  // each, which the closest-hit program of triangles indexes with the
+  // instance id, the prototype's id.
+  CUdeviceptr prototype_materials = 0;
+  std::uint32_t prototype_count = 0;
+  // The base color of each material, by material id, an Imath::V3f each
+  // (include/umbra/device/base_color.h).
+  CUdeviceptr base_colors = 0;
+  std::uint32_t base_color_count = 0;
   // The film: `layout.floats` floats, each plane laid out as its render
   // buffer.
   CUdeviceptr film = 0;

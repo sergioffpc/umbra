@@ -198,6 +198,8 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   held.id = light.id;
   held.path = light.path;
   held.shape = device::ShapeOf(light.shape);
+  held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
+                          light.color.rgb.at(2));
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)
       .and_then([&] { return UploadPlacements(light.instances, gpu.stream); })
       .and_then([&](HeldPlacements placements) {

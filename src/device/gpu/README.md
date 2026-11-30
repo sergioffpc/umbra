@@ -87,17 +87,19 @@ rebuilt, and the IAS, at trace.
 
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so that every device commits on a host
-thread of its own. Of materials and textures, a device holds the ids that
-prototypes and lights refer to.
+thread of its own. Of each material, a device holds its base color
+(`umbra/device/base_color.h`), and of textures the ids that prototypes and
+lights refer to.
 
 A device renders with the placeholder integrator's OptiX pipeline
 (`placeholder.cu`): a ray generation program that runs the single-source
 placeholder pixel and film of `umbra/device/film.h`, with the camera model,
 pixel filter and sampler, one thread per pixel of the data window, which
 draws the batch's samples of its pixel and takes their mean into the film's
-running mean; a closest-hit program for triangles; and an
-intersection and a closest-hit program for the lights' shapes, which read
-each light's shape by its id. It traces graphs of any kind, with motion
+running mean; a closest-hit program for triangles, which finds the base
+color of the triangle's material by the prototype's id and the triangle's
+index; and an intersection and a closest-hit program for the lights'
+shapes, which read each light's shape and color by its id. It traces graphs of any kind, with motion
 blur, up to three levels deep. It writes the color, depth, normal and
 albedo the CPU devices write. The module makes each product's camera
 model on the host, from the device's copy of the camera, with the camera

@@ -22,6 +22,7 @@
 
 #include "umbra/device/cpu/cpu_device.h"
 
+#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <cstdint>
@@ -45,6 +46,7 @@
 #include "trace.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/base_color.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
@@ -174,6 +176,23 @@ std::optional<Hit> CpuDevice::Intersect(const Ray& ray) const
     [[clang::nonblocking]] {
   return internal::Intersect(state_->held.top.get(), state_->held.placements,
                              ray);
+}
+
+Imath::V3f CpuDevice::BaseColorOf(const Hit& hit) const [[clang::nonblocking]] {
+  const internal::Held& held = state_->held;
+  if (hit.kind == HitKind::kLight) {
+    return hit.id < held.light_colors.size()
+               ? std::span(held.light_colors).subspan(hit.id, 1).front()
+               : Imath::V3f(0.0F);
+  }
+  const auto fallback = Imath::V3f(device::kFallbackBaseColor);
+  if (!hit.material.has_value()) {
+    return fallback;
+  }
+  const auto material = std::to_underlying(*hit.material);
+  return material < held.base_colors.size()
+             ? std::span(held.base_colors).subspan(material, 1).front()
+             : fallback;
 }
 
 }  // namespace umbra::device::cpu
