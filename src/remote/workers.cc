@@ -36,16 +36,17 @@
 //    product goes to, and sends it the product.
 // 5. Render then waits, on changed_ alone, for the film of each member the
 //    product goes to, reading each from its data connection as soon as one
-//    is due, until the counter is spent or no worker can take part in the
-//    product any more. The counter wakes that wait when a device of the
-//    coordinator's finds no pass to take; every change of a member's state
-//    wakes it too. Then it forgets the product, so a late request gets an
-//    empty block, and merges the films in the order of session ids into
-//    its own. However it ends, it has the counter hold no block any more,
-//    so that no device of the coordinator waits for one.
+//    is due, until the passes are spent or no worker can take part in the
+//    product any more. A device of the coordinator's wakes that wait once
+//    it has taken from the returned passes, or found none; every change of
+//    a member's state wakes it too. Then it forgets the product, so a late
+//    request gets an empty block, and merges the films in the order of
+//    session ids into its own. However it ends, it has the returned passes
+//    hold no block any more, so that no device of the coordinator waits for
+//    one.
 // 6. A leave makes the member one that left. Of the blocks recorded for
 //    it, the first passes, as many as it says it took, are counted as
-//    rendered, and the rest return to the counter. The leave is answered
+//    rendered, and the rest are returned ranges. The leave is answered
 //    with the end of the run, after which the member closes, once the film
 //    it sent before the leave is read: by its reader, unless Render read
 //    it first, each under the member's film lock. Its close may then reset
@@ -327,12 +328,9 @@ struct Workers::MemberState {
 struct Workers::Product {
   // Its number in the run.
   std::uint32_t number = 0;
-  // Its counter, which the coordinator's devices take batches from too,
-  // and the workers' blocks are cut from; never null.
-  device::PassCounter* passes;
   // How its films are laid out.
   device::FilmLayout layout;
-  // The passes that workers which left returned to the counter.
+  // The passes that workers which left returned.
   std::uint64_t returned = 0;
   // Its frame parameters, valid while Render runs; never null.
   const device::FrameParameters* frame;
@@ -688,7 +686,7 @@ Workers::CaughtUp Workers::CatchUp(Member& member, internal::WireWriter& out) {
   // instead. Otherwise it takes its blocks as any worker of the product,
   // returned ranges first.
   if (product_ == nullptr || product_->joining == Product::Joining::kClosed ||
-      product_->passes->IsSpent()) {
+      returns_->IsSpent()) {
     return CaughtUp::kNextProduct;
   }
   product_->members.emplace(member.session, &member);
@@ -758,17 +756,17 @@ std::optional<device::PassBatch> Workers::HandBlock(
 
 std::optional<device::PassBatch> Workers::TakeFor(MemberState& state,
                                                   std::uint32_t wanted) {
-  device::PassCounter& passes = *product_->passes;
+  ReturnedPasses& returned = *returns_;
   // A block is a batch of the counter, of the size the worker asks for,
   // or the first passes of a returned range (include/umbra/remote/blocks.h).
-  const device::PassBatch block = passes.TakeBlock(std::max(wanted, 1U));
+  const device::PassBatch block = returned.TakeBlock(std::max(wanted, 1U));
   if (!block.IsEmpty()) {
     state.blocks.push_back(block);
     return block;
   }
-  // Spent, the counter stays so: only a block held can come back, and
+  // Spent, the passes stay so: only a block held can come back, and
   // none is.
-  if (passes.IsSpent()) {
+  if (returned.IsSpent()) {
     return block;
   }
   return std::nullopt;
@@ -786,7 +784,7 @@ void Workers::CountTaken(MemberState& state, std::uint64_t taken) {
   // The passes its devices have taken count into the progress as they are
   // reported, each once, and are held no more.
   if (taken > state.counted) {
-    product_->passes->Count(taken - state.counted);
+    returns_->Count(taken - state.counted);
     state.counted = taken;
   }
 }
@@ -951,7 +949,7 @@ std::uint64_t Workers::ReturnBlocks(MemberState& state, std::uint64_t taken) {
         .end = block.end,
     };
     skip = 0;
-    product_->passes->Return(rest);
+    returns_->Return(rest);
     returned += rest.size();
   }
   state.blocks.clear();
@@ -1155,12 +1153,10 @@ std::expected<void, Error> Workers::SendProduct(
 }
 
 std::expected<std::vector<Workers::Member*>, Error> Workers::ReceiveFilms(
-    std::uint32_t number, const device::FilmLayout& layout,
-    device::PassCounter& passes) {
+    std::uint32_t number, const device::FilmLayout& layout) {
   std::vector<std::uint32_t> received;
-  while (Member* next = NextFilm(received, passes)) {
-    if (auto film = ReceiveFilm(*next, number, layout, passes);
-        !film.has_value()) {
+  while (Member* next = NextFilm(received)) {
+    if (auto film = ReceiveFilm(*next, number, layout); !film.has_value()) {
       return std::unexpected(std::move(film.error()));
     }
     received.push_back(next->session);
@@ -1178,20 +1174,21 @@ std::expected<std::vector<Workers::Member*>, Error> Workers::ReceiveFilms(
 }
 
 Workers::Member* UMBRA_NULLABLE
-Workers::NextFilm(const std::vector<std::uint32_t>& received,
-                  const device::PassCounter& passes) {
+Workers::NextFilm(const std::vector<std::uint32_t>& received) {
   const std::scoped_lock lock(mutex_);
   // One wait for every way the product ends, with no timeout: each change
-  // of what it looks at wakes changed_, the counter's through
-  // OnCounterChanged.
+  // of what it looks at wakes changed_. The counter's last pass is seen
+  // through a device of the coordinator's, which wakes it once it has
+  // taken from the returned passes; a counter its devices emptied before
+  // StartProduct is seen by the first look, which follows ContinueWith.
   while (true) {
     if (Member* pending = PendingFilm(received); pending != nullptr) {
       return pending;
     }
     // Every film is in. A member that still renders may yet return passes,
     // with a leave on its way, and one that catches up may yet join while
-    // the counter is not spent; spent, the counter stays so.
-    if (passes.IsSpent() || !HasWorkerToWaitFor()) {
+    // the passes are not spent; spent, they stay so.
+    if (returns_->IsSpent() || !HasWorkerToWaitFor()) {
       product_->joining = Product::Joining::kClosed;
       return nullptr;
     }
@@ -1223,13 +1220,6 @@ bool Workers::HasWorkerToWaitFor() const {
   return false;
 }
 
-void Workers::OnCounterChanged() {
-  // Under the lock, so that the wake cannot fall between a wait's look at
-  // the counter and its sleep.
-  const std::scoped_lock lock(mutex_);
-  changed_.notify_all();
-}
-
 std::optional<Error> Workers::FailureOf(const Member& member) {
   const std::scoped_lock lock(mutex_);
   const MemberState& state = StateOf(member);
@@ -1241,8 +1231,7 @@ std::optional<Error> Workers::FailureOf(const Member& member) {
 }
 
 std::expected<void, Error> Workers::ReceiveFilm(
-    Member& member, std::uint32_t number, const device::FilmLayout& layout,
-    device::PassCounter& passes) {
+    Member& member, std::uint32_t number, const device::FilmLayout& layout) {
   // The reader of its leave may have read the film already.
   if (auto read = EnsureFilm(member, number, layout); !read.has_value()) {
     return read;
@@ -1261,7 +1250,7 @@ std::expected<void, Error> Workers::ReceiveFilm(
               std::format("{}: its film holds {} passes, of {} handed to it",
                           member.Describe(), rendered, state.Handed())));
   }
-  passes.Count(rendered - state.counted);
+  returns_->Count(rendered - state.counted);
   state.counted = rendered;
   return {};
 }
@@ -1322,19 +1311,21 @@ std::expected<void, Error> Workers::EndWithoutFilm(Member& member) {
                         member.Describe())));
 }
 
-void Workers::EndProduct(std::uint32_t number, device::PassCounter& passes,
+void Workers::EndProduct(std::uint32_t number,
                          const std::expected<void, Error>& rendered) {
   std::uint64_t returned = 0;
+  bool spent = false;
   {
     const std::scoped_lock lock(mutex_);
     returned = product_->returned;
     product_.reset();
+    // No block can come back now: the coordinator's devices stop waiting.
+    returns_->ForgetHeld();
+    spent = returns_->IsSpent();
   }
-  // No block can come back now: the coordinator's devices stop waiting.
-  passes.ForgetHeld();
   // A render that failed has said why already.
   if (rendered.has_value() && own_ == OwnDevices::kNone && returned > 0 &&
-      !passes.IsSpent()) {
+      !spent) {
     UMBRA_LOG_WARNING(kCluster,
                       "product {}: the workers that left returned passes "
                       "no worker was left to render; it has fewer samples "
@@ -1350,9 +1341,13 @@ std::vector<Workers::Member*> Workers::StartProduct(
   // member that catches up meanwhile joins the product, or is among them.
   const std::scoped_lock lock(mutex_);
   std::vector<Member*> members = Renderers();
+  // Before any block is taken, which needs the product: the coordinator's
+  // devices go on to the returned passes once the counter has none. The
+  // last product's are gone, as its devices are done.
+  returns_ = std::make_unique<ReturnedPasses>(passes, mutex_, changed_);
+  passes.ContinueWith(*returns_);
   product_ = std::make_unique<Product>(Product{
       .number = number,
-      .passes = &passes,
       .layout = layout,
       .returned = 0,
       .frame = &frame,
@@ -1375,15 +1370,12 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
     return {};
   }
   const std::uint32_t number = next_product_++;
-  // From here on, the coordinator's devices tell Workers when they may
-  // have spent the counter; Workers outlives it.
-  passes.Watch(*this);
   const std::vector<Member*> members =
       StartProduct(number, frame, *layout, passes);
   const auto rendered = SendProduct(members, number, frame).and_then([&] {
-    return ReceiveFilms(number, *layout, passes);
+    return ReceiveFilms(number, *layout);
   });
-  EndProduct(number, passes,
+  EndProduct(number,
              rendered.transform([](const std::vector<Member*>& /*films*/) {}));
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());

@@ -42,15 +42,16 @@
 //                                ◄── film (data) ── the passes it rendered
 //                                ◄── leave ── the passes it returns
 //   returns the rest of its      ── end ───►  closes
-//   blocks to the counter
+//   blocks, as returned ranges
 //
 // The coordinator records the blocks it hands each worker of the product,
 // in the order it sends them, which is the order the worker takes them in,
 // so the passes the worker took are the first of them. On its leave it
-// returns to the product's counter the rest of its blocks, from its own
-// record rather than the worker's list, since a block may have been on its
-// way when the worker left. A request the counter has no pass for waits
-// until a range is returned or no pass is held anywhere
+// returns the rest of its blocks, from its own record rather than the
+// worker's list, since a block may have been on its way when the worker
+// left, as returned ranges, which it keeps beside the product's counter
+// (include/umbra/remote/returned_passes.h). A request no pass is at hand
+// for waits until a range is returned or no pass is held anywhere
 // (include/umbra/remote/blocks.h); then an empty block ends the product
 // for the worker. A worker that left renders nothing more of the run.
 //
@@ -120,6 +121,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/remote/returned_passes.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -156,9 +158,10 @@ enum class OwnDevices : std::uint8_t {
 // accepts the workers that connect, from a thread of its own, and sends
 // each a heartbeat every second, from another. Its name is "workers"; it is
 // not counted in the frame's figures, since it is no device of the
-// coordinator's. It watches each product's counter, so that its devices
-// tell it when they may have spent it.
-class Workers final : public device::Device, private device::PassWatcher {
+// coordinator's. It keeps the returned passes of the product it renders,
+// which the coordinator's devices take from once the product's counter has
+// no new pass, and which wake its wait for the product's end.
+class Workers final : public device::Device {
  public:
   // Accepts the workers that connect through `listener`, which outlives
   // it, for a coordinator with `own` devices.
@@ -197,9 +200,10 @@ class Workers final : public device::Device, private device::PassWatcher {
   // left, and every worker that catches up while some are left too, then
   // merges their films in the order of their session ids into `film`,
   // once, after the last. A worker that leaves returns the passes it did
-  // not render to `passes`, for the others and the coordinator's devices to
-  // take. It returns once every worker the product went to has sent its
-  // film and `passes` is spent, or once no worker can take part in the
+  // not render, which the others, and the coordinator's devices once
+  // `passes` has no new pass, take. It returns once every worker the
+  // product went to has sent its film and no pass is left, returned or
+  // held, or once no worker can take part in the
   // product any more. A product no worker rendered a pass of leaves `film`
   // with none. `batches` stays empty: the batches are the workers'. Fails
   // with the first error, as Commit.
@@ -208,10 +212,6 @@ class Workers final : public device::Device, private device::PassWatcher {
       device::HostFilm& film, device::BatchLog& batches) override;
 
  private:
-  // Wakes the waits on changed_: a device of the coordinator's may have
-  // spent the product's counter.
-  void OnCounterChanged() override UMBRA_EXCLUDES(mutex_);
-
   // One worker, as it joined, defined in src/remote/workers.cc.
   struct Member;
   // What changes of a worker during the run, defined there too.
@@ -296,7 +296,8 @@ class Workers final : public device::Device, private device::PassWatcher {
       std::span<Member* const> members) UMBRA_EXCLUDES(mutex_);
   // Records product `number`, of `frame`, its films laid out as `layout`,
   // rendered from `passes`, as the one rendering, going to every worker
-  // that renders, and gives them.
+  // that renders, and gives them. Has the coordinator's devices take from
+  // the product's returned passes, kept anew, once `passes` has no new pass.
   [[nodiscard]] std::vector<Member*> StartProduct(
       std::uint32_t number, const device::FrameParameters& frame,
       const device::FilmLayout& layout, device::PassCounter& passes)
@@ -311,19 +312,18 @@ class Workers final : public device::Device, private device::PassWatcher {
   // finds the product settled, and gives those members, in the order of
   // session ids. Fails with the first film that fails.
   [[nodiscard]] std::expected<std::vector<Member*>, core::Error> ReceiveFilms(
-      std::uint32_t number, const device::FilmLayout& layout,
-      device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+      std::uint32_t number, const device::FilmLayout& layout)
+      UMBRA_EXCLUDES(mutex_);
   // The end of a product, in one wait on changed_: the first member the
   // product goes to whose session is not in `received`, as soon as there
-  // is one; null once the product is settled, when `passes` is spent or no
-  // worker can take part in it any more (HasWorkerToWaitFor), and then it
-  // marks the product settled, so that no member joins it. The counter
-  // wakes the wait when a device of the coordinator's finds no pass to
-  // take; Workers itself wakes it when a block is handed out or counted, a
-  // member catches up, leaves, fails or closes.
+  // is one; null once the product is settled, when its passes are spent or
+  // no worker can take part in it any more (HasWorkerToWaitFor), and then
+  // it marks the product settled, so that no member joins it. A device of
+  // the coordinator's wakes the wait once it has taken from the returned
+  // passes, or found none; Workers itself wakes it when a block is handed
+  // out or counted, a member catches up, leaves, fails or closes.
   [[nodiscard]] Member* UMBRA_NULLABLE
-  NextFilm(const std::vector<std::uint32_t>& received,
-           const device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+  NextFilm(const std::vector<std::uint32_t>& received) UMBRA_EXCLUDES(mutex_);
   // The first member the product goes to whose session is not in
   // `received`, or null.
   [[nodiscard]] Member* UMBRA_NULLABLE PendingFilm(
@@ -348,11 +348,11 @@ class Workers final : public device::Device, private device::PassWatcher {
   [[nodiscard]] Receivers OweChangeSet() UMBRA_EXCLUDES(mutex_);
   // Waits for `member`'s film of product `number`, laid out as `layout`,
   // unless the reader of its leave has read it, and counts its passes into
-  // `passes`' progress. Fails when the film holds more passes than were
+  // the product's progress. Fails when the film holds more passes than were
   // handed to the member.
   [[nodiscard]] std::expected<void, core::Error> ReceiveFilm(
-      Member& member, std::uint32_t number, const device::FilmLayout& layout,
-      device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+      Member& member, std::uint32_t number, const device::FilmLayout& layout)
+      UMBRA_EXCLUDES(mutex_);
   // Has `member`'s film of product `number`, laid out as `layout`, in the
   // member: reads it, as ReadFilm, under its film_mutex, unless it is
   // there already.
@@ -460,12 +460,12 @@ class Workers final : public device::Device, private device::PassWatcher {
   // before one came: of no pass when the member left, a failure otherwise.
   [[nodiscard]] std::expected<void, core::Error> EndWithoutFilm(Member& member)
       UMBRA_EXCLUDES(mutex_);
-  // Forgets the product, numbered `number`, of `passes`: a late request
-  // gets an empty block, and the coordinator's devices stop waiting for a
-  // block to come back. Warns, when the product `rendered` without error,
-  // that passes workers returned as they left are left unrendered, with
-  // no device of the coordinator's to take them.
-  void EndProduct(std::uint32_t number, device::PassCounter& passes,
+  // Forgets the product, numbered `number`: a late request gets an empty
+  // block, and the coordinator's devices stop waiting for a block to come
+  // back. Warns, when the product `rendered` without error, that passes
+  // workers returned as they left are left unrendered, with no device of
+  // the coordinator's to take them.
+  void EndProduct(std::uint32_t number,
                   const std::expected<void, core::Error>& rendered)
       UMBRA_EXCLUDES(mutex_);
   // Starts the run at its first commit: waits for the joins on their way,
@@ -500,8 +500,8 @@ class Workers final : public device::Device, private device::PassWatcher {
   // Guards the members, their states, the run and the product.
   mutable std::mutex mutex_;
   // Woken when a worker connects, commits, catches up, takes or counts
-  // passes, leaves, fails or closes, and by the product's counter when a
-  // device of the coordinator's finds no pass to take; waits on mutex_
+  // passes, leaves, fails or closes, and by the returned passes when a
+  // device of the coordinator's has taken from them; waits on mutex_
   // itself.
   std::condition_variable_any changed_;
   // Every worker that joined, by session id; none is removed before the
@@ -522,6 +522,13 @@ class Workers final : public device::Device, private device::PassWatcher {
   Run run_ UMBRA_GUARDED_BY(mutex_) = Run::kBeforeFirstCommit;
   // The product Render renders, while it does; null otherwise.
   std::unique_ptr<Product> product_ UMBRA_GUARDED_BY(mutex_);
+  // The returned passes of the last product Render started, kept until the
+  // next starts: the coordinator's devices may still take from them after
+  // Render has returned, until the render pass's own render returns. Called
+  // only while product_ is not null, since its counter ends with the
+  // product. Null before the first product. Its members take a lock of
+  // their own, after mutex_ when both are held.
+  std::unique_ptr<ReturnedPasses> returns_ UMBRA_GUARDED_BY(mutex_);
   // The number of the next product, from 0; Render's alone.
   std::uint32_t next_product_ = 0;
   // Accepts workers, until the destructor stops it.

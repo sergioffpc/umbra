@@ -12,13 +12,13 @@ Public headers (`include/umbra/remote/`):
 - `workers.h`: the run of a distributed render, and `Workers`, the
   coordinator's workers as the last device of its render. It accepts the
   workers that connect, sends each change set to those that render the run,
-  hands them blocks of the product's passes, returns to the product's
-  counter the passes a worker that leaves did not render, and merges their
-  films. Those
-  present at the run's first commit render it; without devices of its own,
-  the coordinator waits there for one. One that joins later catches up from
-  a snapshot of the stage, then renders the product rendering, unless its
-  counter is spent, or the next. Both ends send a heartbeat every second.
+  hands them blocks of the product's passes, takes back as returned ranges
+  the passes a worker that leaves did not render, and merges their films.
+  Those present at the run's first commit render it; without devices of its
+  own, the coordinator waits there for one. One that joins later catches up
+  from a snapshot of the stage, then renders the product rendering, unless
+  its passes are spent, or the next. Both ends send a heartbeat every
+  second.
 - `worker.h`: `Serve`, a worker's service of one coordinator: its devices
   commit each change set and render each product from the blocks it asks
   for, and it sends one merged film per product. Asked to stop, it leaves
@@ -29,6 +29,12 @@ Public headers (`include/umbra/remote/`):
   its devices and asks for the next block, sized for about half a second
   of work, before they run out, and how it stops handing them out when the
   worker leaves.
+- `returned_passes.h`: `ReturnedPasses`, where the coordinator keeps the
+  returned ranges of the product it renders and the passes of the blocks its
+  workers hold, beside the product's counter, under a lock of its own. Its
+  workers' blocks take a returned range before new passes, and the
+  coordinator's devices take from it once the counter has no new pass,
+  waiting while a block is held, so every pass is merged exactly once.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
 
