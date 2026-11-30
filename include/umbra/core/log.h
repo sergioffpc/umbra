@@ -78,11 +78,14 @@ enum class LogComponent : std::uint8_t {
   kDevice,
   // Open Image Denoise.
   kOidn,
+  // A coordinator and its workers: how they find each other by mDNS, their
+  // connections and their handshake.
+  kCluster,
 };
 
 // The number of LogComponent enumerators, which index LogFilter's arrays;
 // it changes with them.
-inline constexpr std::size_t kLogComponentCount = 11;
+inline constexpr std::size_t kLogComponentCount = 12;
 
 // The name of a level as it appears in a line and in a filter ("warning").
 [[nodiscard]] std::string_view LogLevelName(LogLevel level);

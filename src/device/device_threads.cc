@@ -11,7 +11,7 @@
 // 3. The results are read in the devices' order, and the first error is
 //    returned with its device's name.
 
-#include "device_threads.h"
+#include "umbra/device/device_threads.h"
 
 #include <expected>
 #include <format>
@@ -24,7 +24,7 @@
 #include "umbra/core/floating_point.h"
 #include "umbra/device/device.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::device {
 
 namespace {
 
@@ -32,7 +32,7 @@ namespace {
 // run on a host thread of its own whose floating point is configured
 // first; once all are done.
 std::vector<std::expected<void, core::Error>> RunOnThreads(
-    std::span<device::Device* const> devices, const DeviceWork& work) {
+    std::span<Device* const> devices, const DeviceWork& work) {
   std::vector<std::expected<void, core::Error>> results(devices.size());
   std::vector<std::jthread> threads;
   threads.reserve(devices.size());
@@ -49,8 +49,8 @@ std::vector<std::expected<void, core::Error>> RunOnThreads(
 
 }  // namespace
 
-std::expected<void, core::Error> OnEachDevice(
-    std::span<device::Device* const> devices, const DeviceWork& work) {
+std::expected<void, core::Error> OnEachDevice(std::span<Device* const> devices,
+                                              const DeviceWork& work) {
   const std::vector<std::expected<void, core::Error>> results =
       RunOnThreads(devices, work);
   for (const auto& [device, result] : std::views::zip(devices, results)) {
@@ -63,4 +63,4 @@ std::expected<void, core::Error> OnEachDevice(
   return {};
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::device

@@ -16,9 +16,21 @@
 // Denoise, on the chosen GPU of the lowest CUDA ordinal or else on the CPU,
 // and writes the products as OpenEXR files (product_file.h); with --stats,
 // it writes each frame's figures to a JSON Lines report (stats_report.h).
-// `umbra version [--build-options]` (or `umbra --version`) shows the
-// version, and
-// `umbra help [<command>]` (or -h, before or after a command) the help.
+// With --cluster=<name>, it is also the coordinator of that cluster: it
+// listens for workers (include/umbra/cluster/tcp_transport.h), claims and
+// announces the cluster's name by mDNS while it renders, refusing to start
+// when another machine has it, and withdraws it when the run ends
+// (include/umbra/discovery/announcer.h); its workers render as one more
+// device (include/umbra/remote/workers.h), and --devices=none leaves the
+// render to them. `umbra worker --cluster=<name> [--devices=<list>]`
+// searches the network for the coordinator of its cluster
+// (include/umbra/discovery/finder.h), joins it and renders its run on its
+// devices (include/umbra/remote/worker.h), then searches for the next,
+// until SIGINT or SIGTERM stops it. --interface=<name>,
+// in both, limits the announcement, the search and the listening socket to
+// one network interface. `umbra version [--build-options]` (or `umbra
+// --version`) shows the version, and `umbra help [<command>]` (or -h,
+// before or after a command) the help.
 // Without a command, umbra shows its help and fails; -q silences it.
 //
 // Diagnostics go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md):
@@ -42,20 +54,36 @@
 //    every later message, the libraries' included, is filtered.
 // 4. Answer --help, --version, `help` and `version` without touching the
 //    hardware or the libraries.
-// 5. For `render`, check its options and scene before anything slow, so a
+// 5. For `worker`, check its options, initialize the libraries, resolve
+//    its devices, open the mDNS sockets, then, until a signal stops it,
+//    search for the coordinator of its cluster, connect, create the
+//    devices, serve the run, and destroy them, which frees the run's render
+//    data.
+// 6. For `render`, check its options and scene before anything slow, so a
 //    usage error costs nothing.
-// 6. Initialize the libraries, read the hardware, and either list the
+// 7. Initialize the libraries, read the hardware, and either list the
 //    devices or resolve the chosen ones, open the report of --stats, if
-//    any, and show and create the devices.
-// 7. Open a render session on the scene with those devices and the tev
+//    any, show the devices, with --cluster listen for workers and claim the
+//    cluster's name, so that a name taken stops the render before anything
+//    slow, create the devices and, with --cluster, start accepting workers
+//    as the render's last device.
+// 8. Open a render session on the scene with those devices and the tev
 //    display, if any, work out its frames, and render and write each
 //    frame's products in turn, stopping at the first failure. Each frame
 //    ends with its summary line and its line of the report, and a render of
 //    several frames with the render's summary line
-//    (docs/adr/0023-phases-are-timed-and-reported.md).
+//    (docs/adr/0023-phases-are-timed-and-reported.md). The cluster's
+//    announcement is withdrawn as the render returns, whether it
+//    succeeded or not.
+
+// sigaction and its flags are POSIX's, which <csignal> does not declare.
+// NOLINTNEXTLINE(modernize-deprecated-headers): see above.
+#include <signal.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -69,7 +97,9 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 #include "cli/parser.h"
 #include "device_listing.h"
@@ -78,6 +108,9 @@
 #include "product_file.h"
 #include "stats_report.h"
 #include "tev.h"
+#include "umbra/cluster/message.h"
+#include "umbra/cluster/tcp_transport.h"
+#include "umbra/cluster/transport.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
@@ -87,7 +120,12 @@
 #include "umbra/core/version.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/device.h"
+#include "umbra/discovery/announcer.h"
+#include "umbra/discovery/cluster.h"
+#include "umbra/discovery/finder.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/ext/mdns/socket.h"
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/oidn/oidn.h"
 #include "umbra/ext/oiio/oiio.h"
@@ -95,6 +133,8 @@
 #include "umbra/ext/openvdb/openvdb.h"
 #include "umbra/ext/osl/osl.h"
 #include "umbra/ext/usd/usd.h"
+#include "umbra/remote/worker.h"
+#include "umbra/remote/workers.h"
 
 namespace {
 
@@ -136,12 +176,23 @@ constexpr CommandSpec kProgram = {
 // The options of a command that has no options of its own.
 constexpr std::array<OptionSpec, 1> kHelpOnly = {kHelpOption};
 
+// --cluster, taken by `render` and `worker`.
+constexpr OptionSpec kClusterOption = umbra::cli::ValueOption(
+    '\0', "cluster", "name", {},
+    "the cluster to be the coordinator of, announced by mDNS");
+
+// --interface, taken by `render` and `worker`.
+constexpr OptionSpec kInterfaceOption = umbra::cli::ValueOption(
+    '\0', "interface", "name", {},
+    "the network interface of the cluster (default: all)");
+
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
-// StatsReport::Open).
-constexpr std::array<OptionSpec, 7> kRenderOptions = {
+// StatsReport::Open, ParseClusterOptions).
+constexpr std::array<OptionSpec, 9> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
-                            "the devices to render on (default: all)"),
+                            "the devices to render on, or none for the "
+                            "workers of --cluster alone (default: all)"),
     umbra::cli::ValueOption('\0', "settings", "prim", {},
                             "the RenderSettings prim to render with "
                             "(default: the stage's)"),
@@ -157,6 +208,19 @@ constexpr std::array<OptionSpec, 7> kRenderOptions = {
     umbra::cli::ValueOption('\0', "stats", "file", {},
                             "also write each frame's figures to file, as "
                             "JSON Lines (truncated first)"),
+    kClusterOption,
+    kInterfaceOption,
+    kHelpOption,
+};
+
+// The options of `umbra worker`; --devices is checked by ResolveDevices.
+constexpr std::array<OptionSpec, 4> kWorkerOptions = {
+    umbra::cli::ValueOption('\0', "cluster", "name", {},
+                            "the cluster whose coordinator to render for "
+                            "(required)"),
+    umbra::cli::ValueOption('\0', "devices", "list", {},
+                            "the devices to render on (default: all)"),
+    kInterfaceOption,
     kHelpOption,
 };
 
@@ -167,7 +231,7 @@ constexpr std::array<OptionSpec, 2> kVersionOptions = {
 };
 
 // umbra's commands, in the order its help lists them.
-constexpr std::array<CommandSpec, 4> kCommands = {
+constexpr std::array<CommandSpec, 5> kCommands = {
     CommandSpec{
         .name = "devices",
         .summary = "List the devices umbra can render on",
@@ -179,6 +243,12 @@ constexpr std::array<CommandSpec, 4> kCommands = {
         .summary = "Render a scene on the chosen devices",
         .options = kRenderOptions,
         .arguments = "<scene>",
+    },
+    CommandSpec{
+        .name = "worker",
+        .summary = "Render for the coordinator of a cluster",
+        .options = kWorkerOptions,
+        .arguments = {},
     },
     CommandSpec{
         .name = "version",
@@ -332,6 +402,43 @@ void PrintRenderBlock(const umbra::devices::Hardware& hardware,
              umbra::devices::FormatRenderDevices(hardware, chosen));
 }
 
+// The cluster a render coordinates, or a worker works for, and where.
+struct ClusterOptions {
+  // The cluster's name, of --cluster, which CheckClusterName accepts; none
+  // for a render of the machine's own devices alone. Viewing argv.
+  std::optional<std::string_view> cluster;
+  // The network interface of --interface, or none for every interface with
+  // multicast. Viewing argv.
+  std::optional<std::string_view> interface;
+};
+
+// The --cluster and --interface of `command`. Fails when the name is no
+// cluster's, or --interface comes without --cluster.
+std::expected<ClusterOptions, Error> ParseClusterOptions(
+    const ParsedCommand& command) {
+  ClusterOptions options;
+  if (command.Count("cluster") > 0) {
+    const std::string_view name = command.Value("cluster");
+    if (auto checked = umbra::discovery::CheckClusterName(name);
+        !checked.has_value()) {
+      return std::unexpected(
+          Error(ErrorCode::kInvalidArgument,
+                std::format("{}: --cluster: {}", command.name(),
+                            checked.error().message())));
+    }
+    options.cluster = name;
+  }
+  if (command.Count("interface") > 0) {
+    if (!options.cluster.has_value()) {
+      return std::unexpected(Error(
+          ErrorCode::kInvalidArgument,
+          std::format("{}: --interface needs --cluster", command.name())));
+    }
+    options.interface = command.Value("interface");
+  }
+  return options;
+}
+
 // What `umbra render` renders: its scene, how to load it, its frames, and
 // the devices it renders them on and the display it shows them on.
 struct RenderRequest {
@@ -349,6 +456,8 @@ struct RenderRequest {
   std::optional<umbra::TevAddress> display;
   // The report file of --stats, if any; viewing argv.
   std::optional<std::string_view> stats;
+  // The cluster it coordinates, if any.
+  ClusterOptions cluster;
 };
 
 // The scene `render` renders: its one argument.
@@ -412,6 +521,10 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
   if (!display.has_value()) {
     return std::unexpected(display.error());
   }
+  const auto cluster = ParseClusterOptions(render);
+  if (!cluster.has_value()) {
+    return std::unexpected(cluster.error());
+  }
   RenderRequest request{
       .scene = *scene,
       .options = {.settings = std::string(render.Value("settings"))},
@@ -421,6 +534,7 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
       .display = std::move(*display),
       .stats = render.Count("stats") > 0 ? std::optional(render.Value("stats"))
                                          : std::nullopt,
+      .cluster = *cluster,
   };
   if (auto parsed = ParseFrameOptions(render, request); !parsed.has_value()) {
     return std::unexpected(parsed.error());
@@ -480,10 +594,12 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
   return report->report.Write(report->run, session);
 }
 
-// Renders each frame `request` renders of its scene on `devices`, writes
-// its products, and writes each frame's line to `report`, if any.
+// Renders each frame `request` renders of its scene on `devices`, denoising
+// on the GPU of `gpus` it chooses, writes its products, and writes each
+// frame's line to `report`, if any.
 int RenderFrames(const RenderRequest& request,
-                 const umbra::devices::CreatedDevices& devices,
+                 std::span<umbra::device::Device* const> devices,
+                 std::span<const umbra::delegate::Gpu> gpus,
                  RunReport* UMBRA_NULLABLE report) {
   // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
@@ -491,7 +607,7 @@ int RenderFrames(const RenderRequest& request,
     display.emplace(*request.display);
   }
   const auto session = umbra::delegate::OpenSession(
-      request.scene, request.options, devices.devices, devices.gpus,
+      request.scene, request.options, devices, gpus,
       display.has_value() ? &*display : nullptr);
   if (!session.has_value()) {
     return Failure(session.error());
@@ -531,8 +647,91 @@ umbra::RunIdentity IdentityOf(
   return run;
 }
 
+// A coordinator's presence on the network: the socket its workers connect
+// to, and the announcement of its cluster, which names the socket's port.
+struct Coordination {
+  // Listens for the workers; declared first, so that it closes after the
+  // announcement is withdrawn.
+  std::unique_ptr<umbra::cluster::TcpListener> listener;
+  // Claims the cluster's name; destroying it withdraws the announcement.
+  std::unique_ptr<umbra::discovery::Announcer> announcer;
+};
+
+// Listens for the workers of `options`' cluster, if it names one, and
+// claims its name, on its interface, if it names one: the listening socket
+// on that interface's address. Returns nullopt for a render without a
+// cluster. Fails when no socket opens, or another machine announces the
+// cluster.
+std::expected<std::optional<Coordination>, Error> Coordinate(
+    const ClusterOptions& options) {
+  if (!options.cluster.has_value()) {
+    return std::nullopt;
+  }
+  auto sockets = umbra::ext::mdns::OpenSockets(options.interface);
+  if (!sockets.has_value()) {
+    return std::unexpected(sockets.error());
+  }
+  // On the interface's address, or on every address (0.0.0.0); the system
+  // chooses the port.
+  umbra::cluster::Endpoint where;
+  if (options.interface.has_value()) {
+    where.address = sockets->front().address().octets;
+  }
+  auto listener = umbra::cluster::TcpListener::Open(where);
+  if (!listener.has_value()) {
+    return std::unexpected(listener.error());
+  }
+  const umbra::discovery::Service service{
+      .cluster = *options.cluster,
+      .port = (*listener)->port(),
+      .protocol = umbra::cluster::kProtocolVersion,
+  };
+  auto announcer =
+      umbra::discovery::Announcer::Start(std::move(*sockets), service);
+  if (!announcer.has_value()) {
+    return std::unexpected(announcer.error());
+  }
+  UMBRA_LOG_INFO(kCluster, "Coordinating cluster '{}' from {}, port {}",
+                 service.cluster, (*announcer)->host(), service.port);
+  return Coordination{
+      .listener = std::move(*listener),
+      .announcer = std::move(*announcer),
+  };
+}
+
+// Claims the cluster of `request`, if any, creates the devices of `chosen`,
+// with the cluster's workers after them, and renders every frame of the
+// scene on them, recording each in `report`, if any.
+int RenderOn(const RenderRequest& request,
+             std::span<const umbra::devices::RenderDevice> chosen,
+             RunReport* UMBRA_NULLABLE report) {
+  // Withdrawn when the render returns, whether it succeeded or not.
+  const auto coordination = Coordinate(request.cluster);
+  if (!coordination.has_value()) {
+    return Failure(coordination.error());
+  }
+  const auto created = umbra::devices::CreateDevices(chosen);
+  if (!created.has_value()) {
+    return Failure(created.error());
+  }
+  // The workers of the cluster render as the last device, after the
+  // coordinator's own; destroyed first, they end the run before the
+  // announcement is withdrawn.
+  std::vector<umbra::device::Device*> devices = created->devices;
+  std::unique_ptr<umbra::remote::Workers> workers;
+  if (coordination->has_value()) {
+    workers = umbra::remote::Workers::Start(
+        *(*coordination)->listener, chosen.empty()
+                                        ? umbra::remote::OwnDevices::kNone
+                                        : umbra::remote::OwnDevices::kSome);
+    devices.push_back(workers.get());
+  }
+  return RenderFrames(request, devices, created->gpus, report);
+}
+
 // `umbra render`: resolves the devices, opens the report, if any, shows the
-// devices, renders each frame of the scene on them and writes its products.
+// devices, claims its cluster, if any, renders each frame of the scene on
+// them and writes its products.
 int Render(const ParsedCommand& global, const RenderRequest& request) {
   const auto hardware = umbra::devices::ReadHardware();
   if (!hardware.has_value()) {
@@ -542,6 +741,11 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
       request.devices, umbra::devices::RenderDevices(*hardware));
   if (!chosen.has_value()) {
     return UsageError(chosen.error());
+  }
+  if (chosen->empty() && !request.cluster.cluster.has_value()) {
+    return UsageError(Error(ErrorCode::kInvalidArgument,
+                            "render: --devices=none renders on the workers "
+                            "of a cluster, and needs --cluster"));
   }
   // The report is opened, and truncated, before anything slow, so that a
   // file that cannot be written stops the render before the stage loads.
@@ -556,12 +760,181 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   if (global.Count("quiet") == 0) {
     PrintRenderBlock(*hardware, *chosen);
   }
-  const auto created = umbra::devices::CreateDevices(*chosen);
-  if (!created.has_value()) {
-    return Failure(created.error());
+  return RenderOn(request, *chosen, report.has_value() ? &*report : nullptr);
+}
+
+// Set by SIGINT and SIGTERM, which stop a worker; read by its search. A
+// signal handler reaches nothing but a global.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
+volatile std::sig_atomic_t stop_requested = 0;
+
+// The handler of SIGINT and SIGTERM: asks the worker to stop.
+extern "C" void RequestStop(int /*signal*/) { stop_requested = 1; }
+
+// Has SIGINT and SIGTERM stop the worker, once each: a second one ends it
+// at once, as the default action does. Without SA_RESTART, a signal
+// interrupts the search's wait, which then sees the request. Fails with
+// kUnavailable when the system refuses a handler.
+std::expected<void, Error> HandleStopSignals() {
+  struct sigaction action{};
+  action.sa_handler = RequestStop;
+  sigemptyset(&action.sa_mask);
+  action.sa_flags = static_cast<int>(SA_RESETHAND);
+  if (sigaction(SIGINT, &action, nullptr) != 0 ||
+      sigaction(SIGTERM, &action, nullptr) != 0) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot handle SIGINT and SIGTERM: {}",
+                          std::system_category().message(errno))));
   }
-  return RenderFrames(request, *created,
-                      report.has_value() ? &*report : nullptr);
+  return {};
+}
+
+// The search for the coordinator of `cluster` on `interface`, or on every
+// interface with multicast, with SIGINT and SIGTERM handled. Fails when no
+// socket opens or a handler is refused.
+std::expected<umbra::discovery::Finder, Error> OpenFinder(
+    std::string_view cluster, std::optional<std::string_view> interface) {
+  auto sockets = umbra::ext::mdns::OpenSockets(interface);
+  if (!sockets.has_value()) {
+    return std::unexpected(sockets.error());
+  }
+  auto finder = umbra::discovery::Finder::Create(
+      std::move(*sockets), cluster, umbra::cluster::kProtocolVersion);
+  if (!finder.has_value()) {
+    return std::unexpected(finder.error());
+  }
+  if (auto handled = HandleStopSignals(); !handled.has_value()) {
+    return std::unexpected(handled.error());
+  }
+  return finder;
+}
+
+// Connects to `coordinator`, which `finder` found, and serves its run on
+// the devices of `chosen`, created for it, from `host`: destroying them as
+// the run ends frees their render data. Tells `finder` how it went. Fails
+// only when the devices cannot be created.
+std::expected<void, Error> ServeCoordinator(
+    const umbra::discovery::Coordinator& coordinator,
+    std::span<const umbra::devices::RenderDevice> chosen, std::string_view host,
+    umbra::discovery::Finder& finder) {
+  umbra::cluster::TcpDialer dialer;
+  auto link = dialer.Connect(
+      {.address = coordinator.address.octets, .port = coordinator.port});
+  if (!link.has_value()) {
+    UMBRA_LOG_WARNING(kCluster, "Cannot join {}: {}",
+                      umbra::discovery::Describe(coordinator),
+                      link.error().message());
+    finder.Failed();
+    return {};
+  }
+  finder.Joined(coordinator);
+  UMBRA_LOG_INFO(kCluster, "Joined {} as worker {}",
+                 umbra::discovery::Describe(coordinator), link->session);
+  {
+    const auto created = umbra::devices::CreateDevices(chosen);
+    if (!created.has_value()) {
+      return std::unexpected(created.error());
+    }
+    switch (umbra::remote::Serve(*link, created->devices, host,
+                                 [] { return stop_requested != 0; })) {
+      case umbra::remote::ServiceEnd::kRunEnded:
+        UMBRA_LOG_INFO(kCluster, "The run of {} ended",
+                       umbra::discovery::Describe(coordinator));
+        break;
+      case umbra::remote::ServiceEnd::kCoordinatorLost:
+        UMBRA_LOG_WARNING(kCluster, "Lost {} before its run ended",
+                          umbra::discovery::Describe(coordinator));
+        break;
+      case umbra::remote::ServiceEnd::kStopped:
+        break;
+    }
+  }
+  finder.Left();
+  return {};
+}
+
+// The devices `worker`'s --devices names, all by default. Fails with a
+// usage error, kInvalidArgument, for a name that is no device, or for
+// none: a worker renders on devices of its own.
+std::expected<std::vector<umbra::devices::RenderDevice>, Error> WorkerDevices(
+    const ParsedCommand& worker) {
+  const auto hardware = umbra::devices::ReadHardware();
+  if (!hardware.has_value()) {
+    return std::unexpected(hardware.error());
+  }
+  auto chosen = umbra::devices::ResolveDevices(
+      worker.Value("devices"), umbra::devices::RenderDevices(*hardware));
+  if (chosen.has_value() && chosen->empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              "worker: --devices=none leaves the worker nothing to render on"));
+  }
+  return chosen;
+}
+
+// Searches with `finder` for each coordinator in turn, and serves its run
+// on the devices of `chosen`, from `host`, until SIGINT or SIGTERM. Fails
+// when the search fails or the devices cannot be created.
+std::expected<void, Error> ServeCoordinators(
+    umbra::discovery::Finder& finder,
+    std::span<const umbra::devices::RenderDevice> chosen,
+    std::string_view host) {
+  while (stop_requested == 0) {
+    const auto found = finder.Next([] { return stop_requested != 0; });
+    if (!found.has_value()) {
+      return std::unexpected(found.error());
+    }
+    if (!found->has_value()) {
+      return {};
+    }
+    if (auto served = ServeCoordinator(**found, chosen, host, finder);
+        !served.has_value()) {
+      return served;
+    }
+  }
+  return {};
+}
+
+// `umbra worker`: renders for the coordinator of its cluster on its devices,
+// from one coordinator to the next, until SIGINT or SIGTERM: it searches for
+// the coordinator, joins it and serves its run, saying on stderr when it
+// finds one, joins it, and when the run ends or the coordinator is gone,
+// then searches for the next.
+int Worker(const ParsedCommand& worker) {
+  const auto options = ParseClusterOptions(worker);
+  if (!options.has_value()) {
+    return UsageError(options.error());
+  }
+  if (!options->cluster.has_value()) {
+    return UsageError(Error(ErrorCode::kInvalidArgument,
+                            "worker: missing --cluster=<name>; see 'umbra "
+                            "worker -h'"));
+  }
+  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+    return Failure(initialized.error());
+  }
+  const auto chosen = WorkerDevices(worker);
+  if (!chosen.has_value()) {
+    return chosen.error().code() == ErrorCode::kInvalidArgument
+               ? UsageError(chosen.error())
+               : Failure(chosen.error());
+  }
+  const auto host = umbra::discovery::HostLabel();
+  if (!host.has_value()) {
+    return Failure(host.error());
+  }
+  auto finder = OpenFinder(*options->cluster, options->interface);
+  if (!finder.has_value()) {
+    return Failure(finder.error());
+  }
+  UMBRA_LOG_INFO(kCluster, "Looking for the coordinator of cluster '{}'",
+                 *options->cluster);
+  if (auto served = ServeCoordinators(*finder, *chosen, *host);
+      !served.has_value()) {
+    return Failure(served.error());
+  }
+  return kExitSuccess;
 }
 
 // `umbra help [<command>]`: the help of umbra, or of a command.
@@ -616,6 +989,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.name() == "version") {
     PrintVersion(command);
     return kExitSuccess;
+  }
+  if (command.name() == "worker") {
+    return Worker(command);
   }
   return RunOnHardware(global, command);
 }

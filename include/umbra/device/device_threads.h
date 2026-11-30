@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One host thread per device: how the delegate has every device commit
-// and render at the same time.
+// One host thread per device: how the render delegate, and a worker of a
+// distributed render, have every device commit and render at the same
+// time.
 //
 // Each device works from its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md) and parallelizes
@@ -14,8 +15,8 @@
 // floating point modes every thread of the render shares, denormals
 // flushed to zero (see include/umbra/core/floating_point.h).
 
-#ifndef UMBRA_DELEGATE_DEVICE_THREADS_H_
-#define UMBRA_DELEGATE_DEVICE_THREADS_H_
+#ifndef UMBRA_DEVICE_DEVICE_THREADS_H_
+#define UMBRA_DEVICE_DEVICE_THREADS_H_
 
 #include <expected>
 #include <functional>
@@ -27,23 +28,22 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::device {
 
 // What a device does on its thread: commit a change set, or render a
 // product. It must be safe to call on several devices at once, each from
 // its own thread.
-using DeviceWork =
-    std::function<std::expected<void, core::Error>(device::Device&)>;
+using DeviceWork = std::function<std::expected<void, core::Error>(Device&)>;
 
 // Runs `work` on every device of `devices` in parallel, each on a host
 // thread of its own whose floating point is configured first (FTZ/DAZ).
 // Once all are done, fails with the error of the first, in their order,
 // that fails, naming its device.
 [[nodiscard]] std::expected<void, core::Error> OnEachDevice(
-    std::span<device::Device* const> devices, const DeviceWork& work);
+    std::span<Device* const> devices, const DeviceWork& work);
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_DEVICE_THREADS_H_
+#endif  // UMBRA_DEVICE_DEVICE_THREADS_H_

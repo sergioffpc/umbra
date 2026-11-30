@@ -40,7 +40,6 @@ umbra_add_module(
   commit_warnings.cc
   denoiser.cc
   device_lines.cc
-  device_threads.cc
   dicing.cc
   frame_summary.cc
   host_copy.cc

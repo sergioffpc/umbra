@@ -42,7 +42,6 @@
 #include "commit_products.h"
 #include "commit_textures.h"
 #include "commit_warnings.h"
-#include "device_threads.h"
 #include "hydra.h"
 #include "ledger.h"
 #include "umbra/core/error.h"
@@ -51,6 +50,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/device_threads.h"
 #include "views.h"
 
 namespace umbra::delegate::internal {
@@ -267,7 +267,8 @@ std::expected<Committed, Error> Commit(
   const auto commit_on_device = [&change_set](device::Device& device) {
     return device.Commit(change_set);
   };
-  if (auto done = OnEachDevice(devices, commit_on_device); !done.has_value()) {
+  if (auto done = device::OnEachDevice(devices, commit_on_device);
+      !done.has_value()) {
     return std::unexpected(std::move(done.error()));
   }
   // Freed ids become free only now, so that no id is removed and added in

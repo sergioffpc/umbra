@@ -12,6 +12,7 @@ umbra_add_module(
   accel_update.cc
   camera_rays.cc
   device.cc
+  device_threads.cc
   diagnostic_device.cc
   film.cc
   image.cc

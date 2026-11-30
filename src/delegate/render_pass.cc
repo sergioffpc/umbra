@@ -75,7 +75,6 @@
 #include <vector>
 
 #include "denoiser.h"
-#include "device_threads.h"
 #include "render_vars.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
@@ -87,6 +86,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
+#include "umbra/device/device_threads.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 
@@ -240,7 +240,7 @@ std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
     shown.emplace(Feed, std::ref(*feed.display), std::cref(feed));
   }
   auto rendered =
-      OnEachDevice(render.devices, [&render](device::Device& device) {
+      device::OnEachDevice(render.devices, [&render](device::Device& device) {
         const std::size_t index = IndexOf(render.devices, device);
         DeviceRun& run = At(render.runs, index);
         const auto start = std::chrono::steady_clock::now();

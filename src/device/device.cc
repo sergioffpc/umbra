@@ -44,17 +44,14 @@ PassCounter::PassCounter(std::uint32_t samples_per_pixel,
                          core::ProgressPhase* UMBRA_NULLABLE progress)
     : count_(std::max(samples_per_pixel, 1U)), progress_(progress) {}
 
+PassCounter::PassCounter(std::uint32_t samples_per_pixel, PassFeed& feed)
+    : count_(std::max(samples_per_pixel, 1U)), feed_(&feed) {}
+
 std::uint32_t PassCounter::taken() const {
   return static_cast<std::uint32_t>(
       std::min<std::uint64_t>(next_.load(std::memory_order_relaxed), count_));
 }
 
-namespace {
-
-// Takes `film` into the render buffers of `vars`, whose planes `layout`
-// lays out, which hold the mean of `merged` passes, and returns the passes
-// it took in: none for a film of no pass, which is left out. A plane the
-// film or the buffer is too small for is left as it was.
 std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
                         const FilmLayout& layout,
                         std::span<const FilmVar> vars) {
@@ -74,8 +71,6 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
   }
   return film.passes;
 }
-
-}  // namespace
 
 std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,

@@ -43,9 +43,21 @@ Public headers (`include/umbra/device/`):
   devices' films into the render buffers, the mean of their means weighted
   by their passes, in the devices' order
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+  A `PassFeed` can stand between the counter and the devices: a counter
+  made over one hands out the feed's passes instead of its own, which is
+  how a worker of a distributed render feeds its devices the blocks of
+  passes it receives (`include/umbra/remote/blocks.h`). `MergeFilm` merges
+  one film into render buffers already holding a merge of others, the step
+  `MergeFilms` repeats, and which the coordinator of a distributed render
+  folds its workers' films with.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
   `Device::last_commit` hands back the figures a device counted of its last
   commit.
+- `device_threads.h`: `OnEachDevice`, how every device commits and
+  renders at the same time, each on a host thread of its own, with the
+  first failure in the devices' order reported after every device has
+  finished. The render delegate drives its devices with it, and a worker
+  of a distributed render its own.
 - `commit_figures.h`: `CommitFigures`, what a device counts of its own
   commit: the bytes its allocations hold after it, those it copied, its
   bottom-level structures kept, refitted and rebuilt, its top level's
