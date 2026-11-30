@@ -20,13 +20,7 @@ from forge import github
 
 def is_published(ref: str) -> bool:
     """Returns whether the registry has the image ``ref``."""
-    try:
-        status = git.call(
-            ["docker", "manifest", "inspect", ref], capture=True
-        ).returncode
-    except OSError:
-        return False
-    return status == 0
+    return digest_of(ref) is not None
 
 
 def digest_of(ref: str) -> str | None:
@@ -38,6 +32,9 @@ def digest_of(ref: str) -> str | None:
 
     Returns:
         The 64 hex digits, or None when the registry has no such image.
+
+    Raises:
+        StepError: docker describes the image without a SHA-256 digest.
     """
     try:
         process = git.call(
@@ -56,8 +53,14 @@ def digest_of(ref: str) -> str | None:
         return None
     if process.returncode:
         return None
-    algorithm, _, digest = json.loads(process.stdout)["digest"].partition(":")
-    return digest if algorithm == "sha256" else None
+    try:
+        descriptor = json.loads(process.stdout)["digest"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise github.StepError(f"no digest of {ref}: {error}") from error
+    algorithm, _, digest = descriptor.partition(":")
+    if algorithm != "sha256":
+        raise github.StepError(f"{ref} has a {algorithm} digest, not sha256")
+    return digest
 
 
 def main(argv: Sequence[str] | None = None) -> int:

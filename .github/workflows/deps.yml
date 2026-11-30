@@ -59,7 +59,7 @@ jobs:
       CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
     outputs:
       ref: ${{ steps.image.outputs.ref }}
-      sha256: ${{ steps.digest.outputs.sha256 }}
+      sha256: ${{ steps.published.outputs.sha256 || steps.pushed.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,16 +204,19 @@ jobs:
           min-versions-to-keep: 5
 
       # The deps image is built on the toolchain image by the digest of its
-      # manifest. A read-only token leaves an image that is not published
-      # without one, and the deps job fails to pull it.
-      - name: Resolve the image digest
-        id: digest
+      # manifest: that of the image found published, or of the one pushed.
+      - name: Resolve the pushed image's digest
+        id: pushed
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
           REF: ${{ steps.image.outputs.ref }}
         run: python3 -m forge published "${REF}"
 
+  # Skipped when the toolchain image has no digest: a read-only token built
+  # it without publishing it, so there is no image to build on.
   deps:
     needs: toolchain
+    if: needs.toolchain.outputs.sha256 != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:

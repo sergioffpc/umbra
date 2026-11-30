@@ -733,10 +733,10 @@ the parsers, is added. `fuzz/fuzz.h` explains what a target checks.
   "Proprietary build-time downloads" in `third_party/versions.md`. Nothing of
   it is compiled into umbra except the CUDA runtime, linked statically into
   `libumbra-gpu.so` as its license allows.
-- Container images are pinned by digest. The Ubuntu image is named once, in
-  the `base` stage of `docker/toolchain.Dockerfile`, as
-  `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform image
-  index; the other stages, and the helper image of `python3 -m forge
+- The images the Dockerfiles build on are pinned by digest. The Ubuntu
+  image is named once, in the `base` stage of `docker/toolchain.Dockerfile`,
+  as `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform
+  image index; the other stages, and the helper image of `python3 -m forge
   buildkit-cache`, start from it. The deps and release Dockerfiles take the
   image they build on as two build arguments, its content-hash tag and the
   digest of its manifest (`TOOLCHAIN_IMAGE` and `TOOLCHAIN_SHA256`,
