@@ -949,8 +949,19 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
 - **commit-msg** validates the Conventional Commit format and the
   Developer Certificate of Origin sign-off, except on merge commits of a
   release or hotfix branch.
-- **pre-push** validates branch names, rejects unsigned commits, and runs a
-  quick debug build and test.
+- **pre-push** validates branch names, rejects unsigned commits, then checks
+  what the new commits change, those on no branch of the remote yet, by the
+  kinds `python3 -m forge changes` gives their files: the shared validators
+  on every changed file, pylint on every Python file when one is `python`,
+  actionlint on every workflow when one is `workflows`, and a debug build
+  and every test (`python3 -m forge check`) when one is `cpp`. The build is
+  skipped when the commits change only documentation, Python or workflows,
+  and when the tree of every pushed commit passed it already: a build and
+  test that pass on a working tree with nothing changed, staged or
+  untracked record the tree of HEAD in `.git/umbra-checked-trees`, so
+  pushing the same tree again builds nothing. A rebase changes the tree,
+  even when it keeps the patch, so a rebased branch is built again. Each
+  check skipped is printed with why.
 
 The hooks use LLVM's own tools (git-clang-format, run-clang-tidy,
 clang-query) rather than reimplementations.
