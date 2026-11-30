@@ -16,7 +16,7 @@
 //    columns under its first token, and lists each option with its help
 //    starting at column 28, or on the next line when its names are wider.
 
-#include "cli/parser.h"
+#include "command_line.h"
 
 #include <algorithm>
 #include <charconv>
