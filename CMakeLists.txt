@@ -21,6 +21,16 @@ include(UmbraSanitizers)
 include(UmbraHardening)
 include(UmbraCoverage)
 include(UmbraBuildInfo)
+
+# The fuzz targets of the parsers of bytes from the network build alone, from
+# the parsers' sources, without the dependencies of a render: see
+# tests/fuzz/CMakeLists.txt.
+option(UMBRA_FUZZ "Build only the fuzz targets of the network parsers" OFF)
+if(UMBRA_FUZZ)
+  add_subdirectory(tests/fuzz)
+  return()
+endif()
+
 include(UmbraModules)
 include(UmbraCuda)
 

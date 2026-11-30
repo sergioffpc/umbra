@@ -117,7 +117,7 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/scenes/` holds the reference scenes |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/scenes/` holds the reference scenes, and `tests/fuzz/` the fuzz targets of the network parsers with their seed corpora |
 | `benchmarks/` | Google Benchmark benchmarks |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
@@ -128,6 +128,7 @@ of the repository:
 | `docs/` | The architecture, the ADRs (`docs/adr/`), the rendering references and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
+| `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |
 | `.github/` | Workflows, issue forms and repository metadata |
 
 ## Environment
@@ -295,6 +296,7 @@ python3 -m forge build                # debug build
 python3 -m forge check                # build and run the tests
 python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
+python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check-all            # everything to run before a pull request
 ```
@@ -669,6 +671,37 @@ double focus_distance = 0.0;
   (`ctest -LE gpu`); run them on a GPU host with
   `python3 -m forge check --label gpu` (`ctest -L gpu`). CI still builds
   them, and the GPU module.
+
+#### Fuzz targets
+
+The three parsers of bytes from the network, which any machine on the link
+can reach, have libFuzzer targets in `tests/fuzz/`: the mDNS records
+decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
+connection (`cluster_connection_fuzzer`) and the change set wire format
+(`remote_change_set_fuzzer`). They are the one exception to the rule above,
+granted for these parsers only: no other fuzz target, and no unit test of
+the parsers, is added. `tests/fuzz/fuzz.h` explains what a target checks.
+
+- They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan
+  preset's sanitizers), which builds nothing else; the other presets and
+  `check` never build them.
+- `python3 -m forge fuzz [TARGET] [--seconds N]` builds them and fuzzes each
+  one, or the one named, for 60 seconds or N. A target starts from its seed
+  corpus, `tests/fuzz/corpus/<target>/`, and from what earlier runs kept in
+  `build/fuzz/corpus/<target>/`. A crash stops the command and leaves its
+  input in `build/fuzz/`, named after the target; run the target on that file
+  (`build/fuzz/tests/fuzz/<target> <file>`) to reproduce it.
+- The seed corpora are written by the encoders the parsers answer: when an
+  encoder changes, rewrite them with
+  `cmake --build --preset fuzz-seeds` and commit them.
+- ClusterFuzzLite runs them in CI (`.github/workflows/fuzz.yml`): five
+  minutes under ASan and under UBSan on a pull request that changes a
+  parser or its targets, an hour every day on `develop`, which keeps the
+  corpus the pull requests start from, and a weekly pruning of that corpus.
+  It builds them in its own image, `.clusterfuzzlite/Dockerfile`, on
+  OSS-Fuzz's builder rather than umbra's toolchain image: it runs them in
+  OSS-Fuzz's runner image, whose C library is older than the toolchain
+  image's. A crash fails the job; its input is an artifact of the run.
 
 ## Third-party dependencies
 

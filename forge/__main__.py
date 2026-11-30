@@ -171,6 +171,23 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         metavar="NAME",
         help="the label of the pull requests, created when missing",
     )
+    fuzz = argparse.ArgumentParser(add_help=False)
+    fuzz.add_argument(
+        "fuzz_target",
+        nargs="?",
+        choices=commands.FUZZ_TARGETS,
+        metavar="TARGET",
+        help="the target to fuzz: "
+        + ", ".join(commands.FUZZ_TARGETS)
+        + "; every one when none is given",
+    )
+    fuzz.add_argument(
+        "--seconds",
+        type=int,
+        default=commands.FUZZ_SECONDS,
+        metavar="N",
+        help=f"how long to fuzz each target (default {commands.FUZZ_SECONDS})",
+    )
     return {
         commands.Option.PRESET: preset,
         commands.Option.AUDIT_PRESET: audit_preset,
@@ -197,6 +214,7 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         commands.Option.BUNDLE: bundle,
         commands.Option.ASSETS_DIR: assets_dir,
         commands.Option.ASSET_FILES: asset_files,
+        commands.Option.FUZZ: fuzz,
     }
 
 
@@ -277,6 +295,11 @@ def parser() -> argparse.ArgumentParser:
     return root
 
 
+def fuzz_targets(target: str | None) -> tuple[str, ...]:
+    """Returns the fuzz targets to run: `target`, or every one when None."""
+    return commands.FUZZ_TARGETS if target is None else (target,)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the forge command given on the command line.
 
@@ -319,6 +342,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         sbom=getattr(args, "sbom", ""),
         provenance=getattr(args, "provenance", None),
         signature=getattr(args, "signature", None),
+        fuzz_targets=fuzz_targets(getattr(args, "fuzz_target", None)),
+        seconds=getattr(args, "seconds", commands.FUZZ_SECONDS),
     )
     return commands.execute(args.command.steps(options))
 

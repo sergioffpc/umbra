@@ -70,6 +70,16 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_COVERAGE": "ON"
       }
+    },
+    {
+      "name": "fuzz",
+      "displayName": "Fuzz targets of the network parsers (libFuzzer, ASan + UBSan)",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "UMBRA_FUZZ": "ON",
+        "UMBRA_SANITIZER": "address"
+      }
     }
   ],
   "buildPresets": [
@@ -102,6 +112,17 @@
       "configurePreset": "coverage",
       "targets": [
         "coverage-report"
+      ]
+    },
+    {
+      "name": "fuzz",
+      "configurePreset": "fuzz"
+    },
+    {
+      "name": "fuzz-seeds",
+      "configurePreset": "fuzz",
+      "targets": [
+        "fuzz-seeds"
       ]
     }
   ],

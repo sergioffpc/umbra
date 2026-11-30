@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+name: fuzz
+
+# ClusterFuzzLite fuzzes the parsers of bytes from the network with their
+# libFuzzer targets (tests/fuzz/), built in the image of .clusterfuzzlite/:
+#
+# - a pull request that changes a parser, its targets or their build fuzzes
+#   each target for a short while, under ASan and under UBSan, starting from
+#   the corpus that the batch runs keep;
+# - every day, a batch run on develop fuzzes each target at length, under
+#   ASan, and keeps the corpus it grows as an artifact of the run, which the
+#   next runs start from;
+# - every week, a pruning run drops the inputs of the corpus that add no
+#   coverage.
+#
+# A crash fails the job, and its input is an artifact of the run.
+on:
+  pull_request:
+    paths:
+      - .clusterfuzzlite/**
+      - .github/workflows/fuzz.yml
+      - CMakeLists.txt
+      - cmake/UmbraCompiler.cmake
+      - include/umbra/cluster/**
+      - include/umbra/core/**
+      - include/umbra/device/change_set.h
+      - include/umbra/device/render_data.h
+      - include/umbra/ext/mdns/records.h
+      - src/cluster/**
+      - src/core/error.cc
+      - src/core/log.cc
+      - src/core/stderr_output.*
+      - src/ext/mdns/records.cc
+      - src/remote/change_set_wire.*
+      - src/remote/wire.h
+      - tests/fuzz/**
+      - third_party/Imath
+      - third_party/mdns
+  schedule:
+    # The batch run, every day.
+    - cron: '17 3 * * *'
+    # The pruning run, every Sunday.
+    - cron: '47 5 * * 0'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event.schedule || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pull-request:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      # Downloads the corpus that the batch runs keep as artifacts.
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, undefined]
+    steps:
+      - name: Build the fuzz targets
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          sanitizer: ${{ matrix.sanitizer }}
+
+      # Five minutes in all, shared by the targets.
+      - name: Fuzz
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 300
+          mode: code-change
+          sanitizer: ${{ matrix.sanitizer }}
+
+  # The batch run, every day and when dispatched; the corpus it keeps is
+  # that of the ASan build, which every run shares.
+  batch:
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || github.event.schedule == '17 3 * * *'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Build the fuzz targets
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          sanitizer: address
+
+      # An hour in all, shared by the targets.
+      - name: Fuzz
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 3600
+          mode: batch
+          sanitizer: address
+
+  prune:
+    if: github.event.schedule == '47 5 * * 0'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Build the fuzz targets
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: c++
+          sanitizer: address
+
+      - name: Prune the corpus
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 600
+          mode: prune
+          sanitizer: address
