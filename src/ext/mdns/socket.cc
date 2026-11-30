@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The mjansson/mdns bridge on the network: one socket per interface, set up
+// with the library and the options the shared port needs. Why each option
+// is set is explained in include/umbra/ext/mdns/socket.h.
+//
+// How the sockets open:
+//   1. List the interfaces with getifaddrs(3) and keep, per interface name,
+//      the first IPv4 address of one that is up, has multicast and is not
+//      loopback, or of the one interface asked for.
+//   2. For each, create a UDP socket, and set SO_REUSEADDR, SO_REUSEPORT
+//      and IP_MULTICAST_ALL, checking each: the library sets the first two
+//      too, but without checking, and a socket that cannot share the port
+//      must fail here, not bind alone.
+//   3. Let the library join the group on the interface's address, send by
+//      it (IP_MULTICAST_IF), bind port 5353 of every address and make the
+//      socket non-blocking.
+//   4. Raise the multicast TTL from the library's 1 to 255.
+// A message is sent with the library, to the group of the socket's family;
+// a datagram is received with recvfrom(2), which the library would only
+// hand to its own parser.
+
+#include "umbra/ext/mdns/socket.h"
+
+#include <asm-generic/socket.h>
+#include <ifaddrs.h>
+#include <mdns.h>
+#include <net/if.h>  // IWYU pragma: keep, for IFF_UP and the other flags.
+#include <netinet/in.h>
+#include <sys/poll.h>
+#include <sys/socket.h>
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cerrno>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/error.h"
+#include "umbra/core/handle_owner.h"
+#include "umbra/core/safety.h"
+#include "umbra/ext/mdns/records.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::ext::mdns {
+namespace {
+
+using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
+
+// The IP TTL of every message sent (RFC 6762, section 11).
+constexpr unsigned char kMulticastTtl = 255;
+
+// The interface list of getifaddrs(3), freed with freeifaddrs.
+using InterfaceList = core::HandleOwner<ifaddrs*, freeifaddrs>;
+
+// An interface the sockets open on.
+struct Interface {
+  // Its name, "eth0".
+  std::string name;
+  // Its first IPv4 address, port 0.
+  sockaddr_in address{};
+};
+
+// The kUnavailable error of a system call that set errno: `what` failed on
+// `interface_name`.
+Error SystemError(std::string_view what, std::string_view interface_name) {
+  return {ErrorCode::kUnavailable,
+          std::format("mdns: cannot {} on {}: {}", what, interface_name,
+                      std::generic_category().message(errno))};
+}
+
+// The IPv4 address of `address`, an AF_INET socket address.
+Ipv4Address AddressOf(const sockaddr_in& address) {
+  return {
+      .octets =
+          std::bit_cast<std::array<std::uint8_t, 4>>(address.sin_addr.s_addr),
+  };
+}
+
+// Whether `entry` is an IPv4 address of an interface mDNS runs on: up,
+// with multicast, not loopback, and named `wanted` when there is one.
+bool IsCandidate(const ifaddrs& entry, std::optional<std::string_view> wanted) {
+  constexpr unsigned kNeeded = IFF_UP | IFF_MULTICAST;
+  if (entry.ifa_addr == nullptr || entry.ifa_addr->sa_family != AF_INET ||
+      (entry.ifa_flags & kNeeded) != kNeeded ||
+      (entry.ifa_flags & IFF_LOOPBACK) != 0) {
+    return false;
+  }
+  return !wanted.has_value() || std::string_view(entry.ifa_name) == *wanted;
+}
+
+// The interfaces to open sockets on, each once, in the system's order.
+std::expected<std::vector<Interface>, Error> FindInterfaces(
+    std::optional<std::string_view> wanted) {
+  ifaddrs* UMBRA_NULLABLE head = nullptr;
+  if (getifaddrs(&head) != 0) {
+    return std::unexpected(SystemError("list the interfaces", "this machine"));
+  }
+  const InterfaceList list(head);
+  std::vector<Interface> interfaces;
+  for (const ifaddrs* UMBRA_NULLABLE entry = list.get(); entry != nullptr;
+       entry = entry->ifa_next) {
+    const bool seen = std::ranges::contains(
+        interfaces, std::string_view(entry->ifa_name), &Interface::name);
+    if (seen || !IsCandidate(*entry, wanted)) {
+      continue;
+    }
+    // An AF_INET address is a sockaddr_in behind the generic sockaddr.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    interfaces.push_back({.name = entry->ifa_name, .address = *address});
+  }
+  if (interfaces.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kNotFound,
+              wanted ? std::format("mdns: the interface {} is not up with IPv4 "
+                                   "multicast, or does not exist",
+                                   *wanted)
+                     : std::string("mdns: no interface but loopback is up with "
+                                   "IPv4 multicast")));
+  }
+  return interfaces;
+}
+
+// An integer socket option and the value a socket on the shared port
+// needs.
+struct Option {
+  // The protocol level it belongs to, SOL_SOCKET or IPPROTO_IP.
+  int level;
+  // The option, SO_REUSEADDR for one.
+  int name;
+  // The value it is set to: 1 turns a flag on, 0 off.
+  int value;
+  // What setting it is, for an error: "set SO_REUSEADDR".
+  std::string_view what;
+};
+
+// The options of a socket on the shared port, set before it binds.
+constexpr std::array<Option, 3> kSharedPortOptions{
+    {
+        {
+            .level = SOL_SOCKET,
+            .name = SO_REUSEADDR,
+            .value = 1,
+            .what = "set SO_REUSEADDR",
+        },
+        {
+            .level = SOL_SOCKET,
+            .name = SO_REUSEPORT,
+            .value = 1,
+            .what = "set SO_REUSEPORT",
+        },
+        {
+            .level = IPPROTO_IP,
+            .name = IP_MULTICAST_ALL,
+            .value = 0,
+            .what = "clear IP_MULTICAST_ALL",
+        },
+    },
+};
+
+// Sets the options of kSharedPortOptions on `descriptor`.
+std::expected<void, Error> ShareThePort(int descriptor,
+                                        std::string_view interface_name) {
+  for (const Option& option : kSharedPortOptions) {
+    if (setsockopt(descriptor, option.level, option.name, &option.value,
+                   sizeof(option.value)) != 0) {
+      return std::unexpected(SystemError(option.what, interface_name));
+    }
+  }
+  return {};
+}
+
+// Sets up `descriptor`, a new UDP socket, on `interface`.
+std::expected<void, Error> SetUp(int descriptor, const Interface& interface) {
+  if (auto shared = ShareThePort(descriptor, interface.name); !shared) {
+    return shared;
+  }
+  sockaddr_in address = interface.address;
+  address.sin_port = htons(MDNS_PORT);
+  if (mdns_socket_setup_ipv4(descriptor, &address) != 0) {
+    return std::unexpected(
+        SystemError("join the mDNS group and bind port 5353", interface.name));
+  }
+  if (setsockopt(descriptor, IPPROTO_IP, IP_MULTICAST_TTL, &kMulticastTtl,
+                 sizeof(kMulticastTtl)) != 0) {
+    return std::unexpected(SystemError("set IP_MULTICAST_TTL", interface.name));
+  }
+  return {};
+}
+
+}  // namespace
+
+Socket::Socket(int descriptor, std::string interface_name, Ipv4Address address)
+    : descriptor_(descriptor),
+      interface_(std::move(interface_name)),
+      address_(address) {}
+
+Socket::Socket(Socket&& other) noexcept
+    : descriptor_(std::exchange(other.descriptor_, -1)),
+      interface_(std::move(other.interface_)),
+      address_(other.address_) {}
+
+Socket& Socket::operator=(Socket&& other) noexcept {
+  if (this != &other) {
+    Close();
+    descriptor_ = std::exchange(other.descriptor_, -1);
+    interface_ = std::move(other.interface_);
+    address_ = other.address_;
+  }
+  return *this;
+}
+
+Socket::~Socket() { Close(); }
+
+void Socket::Close() {
+  if (descriptor_ >= 0) {
+    mdns_socket_close(std::exchange(descriptor_, -1));
+  }
+}
+
+std::expected<void, Error> Socket::Send(
+    std::span<const std::byte> message) const {
+  if (message.size() > kMaxMessageSize) {
+    return std::unexpected(
+        Error(ErrorCode::kOutOfRange,
+              std::format("mdns: a message of {} bytes is longer than {}",
+                          message.size(), kMaxMessageSize)));
+  }
+  if (mdns_multicast_send(descriptor_, message.data(), message.size()) != 0) {
+    return std::unexpected(SystemError("send", interface_));
+  }
+  return {};
+}
+
+std::expected<std::optional<Datagram>, Error> Socket::Receive() const {
+  std::vector<std::byte> bytes(kMaxMessageSize);
+  sockaddr_in source{};
+  socklen_t source_size = sizeof(source);
+  // The address is written as the generic sockaddr the call takes, which
+  // an AF_INET socket fills as a sockaddr_in.
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+  auto* generic_source = reinterpret_cast<sockaddr*>(&source);
+  const auto received = recvfrom(descriptor_, bytes.data(), bytes.size(), 0,
+                                 generic_source, &source_size);
+  if (received < 0) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+      return std::nullopt;
+    }
+    return std::unexpected(SystemError("receive", interface_));
+  }
+  bytes.resize(static_cast<std::size_t>(received));
+  return Datagram{
+      .source = AddressOf(source),
+      .source_port = ntohs(source.sin_port),
+      .bytes = std::move(bytes),
+  };
+}
+
+std::expected<std::vector<Socket>, Error> OpenSockets(
+    std::optional<std::string_view> interface_name) {
+  auto interfaces = FindInterfaces(interface_name);
+  if (!interfaces) {
+    return std::unexpected(std::move(interfaces).error());
+  }
+  std::vector<Socket> sockets;
+  for (const Interface& interface : *interfaces) {
+    const int descriptor =
+        socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, IPPROTO_UDP);
+    if (descriptor < 0) {
+      return std::unexpected(
+          SystemError("create a UDP socket", interface.name));
+    }
+    // Owned at once, so that a failed setup closes it.
+    Socket owned(descriptor, interface.name, AddressOf(interface.address));
+    if (auto set_up = SetUp(descriptor, interface); !set_up) {
+      return std::unexpected(std::move(set_up).error());
+    }
+    sockets.push_back(std::move(owned));
+  }
+  return sockets;
+}
+
+std::expected<void, Error> WaitForDatagrams(std::span<const Socket> sockets,
+                                            std::chrono::milliseconds timeout) {
+  std::vector<pollfd> descriptors;
+  descriptors.reserve(sockets.size());
+  for (const Socket& socket : sockets) {
+    descriptors.push_back({
+        .fd = socket.descriptor(),
+        .events = POLLIN,
+        .revents = 0,
+    });
+  }
+  if (poll(descriptors.data(), static_cast<nfds_t>(descriptors.size()),
+           static_cast<int>(timeout.count())) < 0 &&
+      errno != EINTR) {
+    return std::unexpected(
+        SystemError("wait for a datagram", "the mDNS sockets"));
+  }
+  return {};
+}
+
+}  // namespace umbra::ext::mdns
+
+UMBRA_ASSUME_NONNULL_END

@@ -58,6 +58,17 @@ JSON, with bytes that are not UTF-8 replaced by U+FFFD, never thrown on. It
 writes and never parses. nlohmann/json is header-only, so the bridge is
 compiled into umbra and links no library.
 
+The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
+DNS-SD for one service instance of `_umbra._tcp.local.`. It encodes the
+query, the probe, the announcement and the goodbye of an instance, given as
+an instance name, a host, a port, IPv4 addresses and TXT key/value pairs,
+and decodes any mDNS message into questions and PTR, SRV, A and TXT
+records, on bytes (`records.h`). It opens one socket per interface with
+multicast, or on one interface named, on port 5353 shared with
+`SO_REUSEPORT`, and sends, receives and waits on them (`socket.h`).
+mjansson/mdns is a header of C, so the bridge is compiled into umbra and
+links no library.
+
 Rules:
 
 - Bridges and the render delegate (`src/delegate/`) are the only targets
