@@ -5,7 +5,9 @@ the geometry lives, docs/adr/0004-render-devices.md on what a CPU device
 shares, and docs/adr/0008-materials-cross-as-neutral-networks.md on where
 shaders compile. It is revised by
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md on what
-devices share after the commit.
+devices share after the commit, and by
+docs/adr/0027-devices-run-one-frame-ahead.md, under which each device takes
+the commit of a frame when it moves to that frame.
 
 Every device renders as if it were a machine of its own. A device's hot
 path reads only its own memory: its acceleration structures, its geometry,

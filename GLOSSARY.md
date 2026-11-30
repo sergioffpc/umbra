@@ -34,9 +34,10 @@ The prims added, updated and removed since the last commit, by id, with
 what changed in each (docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Commit**:
-The hand-off of the change set to every device, between the sync of the
-prims and the render pass
-(docs/adr/0013-devices-render-from-their-own-memory.md).
+The hand-off of a frame's change set to a device, which applies it to its
+render data when it moves to that frame
+(docs/adr/0013-devices-render-from-their-own-memory.md,
+docs/adr/0027-devices-run-one-frame-ahead.md).
 
 **Frame parameters**:
 What a device receives for each render product of a frame besides render
@@ -193,6 +194,20 @@ disable motion blur (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 The value of a transform or of a mesh's points at one of the equally spaced
 times within the shutter, for a prim that moves
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Run**:
+One `umbra render` over its frames, from its first frame to its last,
+across every process that resumes it; it is pending, running, suspended,
+completed, cancelled or failed
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ job, render for the whole run
+
+**Checkpoint**:
+The one file that holds a run's frames in progress, their films and the
+passes they hold, with the run's identity, from which a suspended or
+failed run is resumed
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ snapshot (a worker's snapshot is a change set)
 
 **Phase**:
 One part of a render that umbra times and reports: loading the stage, the
