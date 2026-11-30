@@ -12,7 +12,9 @@
 //            "settings": "/Render/Settings",
 //            "devices": [{"name": "cpu0", "model": "AMD Ryzen ..."}]},
 //    "load": {"seconds": 0.412, "layers": 3, "prims": 1204,
-//             "layer_bytes": 1288490, "fileless_layers": 1},
+//             "layer_bytes": 1288490, "fileless_layers": 1,
+//             "blocked_seconds": 0.002, "major_faults": 12,
+//             "read_bytes": 0, "written_bytes": 0},
 //    "frame": 1001, "seconds": 78.6, "peak_rss_bytes": 10522669875,
 //    "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000,
 //             "host_copy_bytes": 1288490188, "host_copies": {...},
@@ -34,13 +36,16 @@
 //                  "render": {"seconds": 72.0, "samples_per_pixel": 512},
 //                  "merge": {"seconds": 0.038},
 //                  "denoise": {"seconds": 0.845},
-//                  "write": {"seconds": 0.096}}]}
+//                  "write": {"seconds": 0.096, ...,
+//                            "blocked_seconds": null, ...}}]}
 //
 // A product's pixels are its render's, which its denoise, when it has one,
 // denoises all of. The commit's count of devices, and a product's count of
 // files written, always one, are left out: the run lists the devices, and
 // docs/adr/0023-phases-are-timed-and-reported.md gives the commit's
-// `devices` and the write's fields to other figures.
+// `devices` and the write's fields to other figures. A blocked time is null
+// when the PSI of umbra's cgroup could not be read
+// (include/umbra/core/io_wait.h).
 
 #include "stats_report.h"
 
@@ -61,6 +66,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/commit_figures.h"
@@ -86,6 +92,11 @@ Value TextOrNull(const std::string& text) {
 
 // A phase's time, in seconds.
 Value Seconds(delegate::PhaseTime time) { return time.count(); }
+
+// The time a phase was blocked on IO, in seconds; null without PSI.
+Value BlockedOf(const core::IoFigures& figures) {
+  return figures.blocked.has_value() ? Seconds(*figures.blocked) : Value();
+}
 
 // The frame's time code: an integer when it is one ("frame": 1001), else a
 // number, and null for the default time.
@@ -132,7 +143,7 @@ Value RunOf(const RunIdentity& run, const std::string& settings_path) {
 }
 
 // The load of the stage: its time, its layers and the prims a render
-// traverses, and the layers' bytes on disk.
+// traverses, the layers' bytes on disk, and its IO.
 Value LoadOf(const delegate::LoadStatistics& load) {
   return Object{
       {.name = "seconds", .value = Seconds(load.time)},
@@ -140,6 +151,10 @@ Value LoadOf(const delegate::LoadStatistics& load) {
       {.name = "prims", .value = load.prims},
       {.name = "layer_bytes", .value = load.layer_bytes},
       {.name = "fileless_layers", .value = load.fileless_layers},
+      {.name = "blocked_seconds", .value = BlockedOf(load.io)},
+      {.name = "major_faults", .value = load.io.major_faults},
+      {.name = "read_bytes", .value = load.io.read_bytes},
+      {.name = "written_bytes", .value = load.io.written_bytes},
   };
 }
 
@@ -271,7 +286,7 @@ Value DenoiseOf(const delegate::DenoiseStatistics& denoise) {
 }
 
 // A product's write: its time, the file's bytes on disk, its vars and
-// channels, and how its pixels are compressed.
+// channels, how its pixels are compressed, and its IO.
 Value WriteOf(const delegate::WriteStatistics& write) {
   return Object{
       {.name = "seconds", .value = Seconds(write.time)},
@@ -279,6 +294,10 @@ Value WriteOf(const delegate::WriteStatistics& write) {
       {.name = "vars", .value = write.vars},
       {.name = "channels", .value = write.channels},
       {.name = "compression", .value = write.compression},
+      {.name = "blocked_seconds", .value = BlockedOf(write.io)},
+      {.name = "major_faults", .value = write.io.major_faults},
+      {.name = "read_bytes", .value = write.io.read_bytes},
+      {.name = "written_bytes", .value = write.io.written_bytes},
   };
 }
 

@@ -114,6 +114,7 @@
 #include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
@@ -550,10 +551,49 @@ struct RunReport {
   umbra::RunIdentity run;
 };
 
-// Renders `frame` in `session`, writes its products, each as a phase of the
-// render, "Writing <file>", which keeps its time and the bytes written in
-// the frame's statistics and logs its vars, channels and compression at
-// debug, ends the frame and writes its line to `report`, if any.
+// Writes `product` of `frame`, at the stage's `time_codes_per_second`, as a
+// phase of the render, "Writing <file>", which keeps its time, the bytes
+// written and its IO (include/umbra/core/io_wait.h) in `statistics`, and
+// logs its vars, channels, compression and IO at debug.
+std::expected<void, Error> WritePhase(
+    const umbra::delegate::RenderedProduct& product,
+    std::optional<double> frame, double time_codes_per_second,
+    umbra::delegate::WriteStatistics& statistics) {
+  // The IO is read over the phase's span: the meter starts before it, and
+  // is read as it finishes.
+  const umbra::core::IoMeter meter;
+  // The phase ends, failed, before the error is reported.
+  umbra::core::ProgressPhase phase(
+      std::format("Writing {}", product.product->file), "files", 1);
+  const auto written =
+      umbra::WriteProduct(product, frame, time_codes_per_second);
+  if (!written.has_value()) {
+    return std::unexpected(written.error());
+  }
+  phase.Add(1);
+  const umbra::core::PhaseSize bytes{
+      .value = written->bytes,
+      .noun = "",
+      .unit = umbra::core::SizeUnit::kBytes,
+  };
+  statistics = {
+      .time = phase.Finish({bytes}),
+      .files = 1,
+      .bytes = written->bytes,
+      .vars = product.vars.size(),
+      .channels = written->channels,
+      .compression = std::string(umbra::ext::oiio::kExrCompression),
+      .io = meter.Read(),
+  };
+  UMBRA_LOG_DEBUG(kOiio, "write {}: {} vars, {} channels, {} compression; {}",
+                  product.product->file, statistics.vars, statistics.channels,
+                  statistics.compression,
+                  umbra::core::FormatIoFigures(statistics.io));
+  return {};
+}
+
+// Renders `frame` in `session`, writes its products, each by WritePhase,
+// ends the frame and writes its line to `report`, if any.
 std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
                                           std::optional<double> frame,
                                           RunReport* UMBRA_NULLABLE report) {
@@ -562,31 +602,11 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
   }
   for (const auto& [product, statistics] :
        std::views::zip(session.Rendered(), session.statistics().products)) {
-    // The phase ends, failed, before the error is reported.
-    umbra::core::ProgressPhase phase(
-        std::format("Writing {}", product.product->file), "files", 1);
-    const auto written =
-        umbra::WriteProduct(product, frame, session.time_codes_per_second());
-    if (!written.has_value()) {
-      return std::unexpected(written.error());
+    if (auto written = WritePhase(
+            product, frame, session.time_codes_per_second(), statistics.write);
+        !written.has_value()) {
+      return written;
     }
-    phase.Add(1);
-    const umbra::core::PhaseSize bytes{
-        .value = written->bytes,
-        .noun = "",
-        .unit = umbra::core::SizeUnit::kBytes,
-    };
-    statistics.write = {
-        .time = phase.Finish({bytes}),
-        .files = 1,
-        .bytes = written->bytes,
-        .vars = product.vars.size(),
-        .channels = written->channels,
-        .compression = std::string(umbra::ext::oiio::kExrCompression),
-    };
-    UMBRA_LOG_DEBUG(kOiio, "write {}: {} vars, {} channels, {} compression",
-                    product.product->file, statistics.write.vars,
-                    statistics.write.channels, statistics.write.compression);
   }
   session.EndFrame();
   if (report == nullptr) {

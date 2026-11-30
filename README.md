@@ -356,7 +356,9 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
   stops umbra before any work starts.
 
 At `debug`, the `usd` component breaks loading the stage and the sync
-down: the bytes of the stage's layers on disk; the prims that synced by
+down: the bytes of the stage's layers on disk; the time loading spent
+blocked on IO, and the major page faults and bytes umbra read and wrote
+meanwhile (see `blocked_seconds` below); the prims that synced by
 type, the meshes with how many were diced; each type's work, summed across
 the threads that sync prims in parallel, so it can exceed the sync's own
 time; the dicing's work beside its wall time and the CPU time umbra used
@@ -366,6 +368,7 @@ At `trace`, each diced mesh has a line of its own.
 
 ```text
 debug: usd: layers: 1 layer, 6.3 KiB on disk (0 with no file)
+debug: usd: load: blocked on IO 0 ms; 0 major faults, 0 B read, 0 B written
 debug: usd: sync: 7 meshes (7 diced), 3 materials, 1 light, 1 camera, 1 render settings
 debug: usd: sync work: meshes 1.36 s, materials 1 ms, lights 1 ms, cameras 0 ms, render settings 0 ms
 debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,653,167 triangles
@@ -378,7 +381,7 @@ bytes it copied into its memory, its acceleration structures kept, refitted
 and rebuilt, and its top level, each with its time. Each product's render
 gives each device's sample passes, its share of them and its time, then the
 merge of the devices' films, and the write the file's vars, channels and
-compression:
+compression, and the same IO figures as the load's:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
@@ -386,7 +389,7 @@ debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures 
 debug: device: render cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
 debug: device: render cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
 debug: device: merge cornell_box.exr: 2 films, 22.0 MiB, 38 ms
-debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression
+debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
 ```
 
 At `trace`, each device's line is followed by each batch of passes it
@@ -425,7 +428,8 @@ reading:
          "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
                      {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
  "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
-          "fileless_layers": 0},
+          "fileless_layers": 0, "blocked_seconds": 0, "major_faults": 0,
+          "read_bytes": 0, "written_bytes": 0},
  "frame": 1, "seconds": 2.61, "peak_rss_bytes": 920674304,
  "sync": {"seconds": 0.014, "prims": 13, "triangles": 30, "host_copy_bytes": 4691,
           "host_copies": {"points_bytes": 576, "indices_bytes": 540, "primvars_bytes": 432,
@@ -453,7 +457,9 @@ reading:
                "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
                "denoise": {"seconds": 0.174, "device": "gpu0"},
                "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
-                         "compression": "zip"}}]}
+                         "compression": "zip", "blocked_seconds": 0.001,
+                         "major_faults": 0, "read_bytes": 0,
+                         "written_bytes": 421888}}]}
 ```
 
 Sizes and counts are integers, and times are seconds as numbers. A field's
@@ -472,6 +478,10 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
 | `load.layer_bytes` | The on-disk sizes of the stage's layers backed by a file, summed. |
 | `load.fileless_layers` | The layers backed by no file (anonymous, in memory), which count 0 in `layer_bytes`. |
+| `load.blocked_seconds` | The time of the load during which umbra's cgroup was blocked on IO, from its pressure stall information; null when it cannot be read. See below. |
+| `load.major_faults` | The page faults of the load that read their page from the disk: OpenUSD memory-maps `.usdc` layers, so these are its reads of them. |
+| `load.read_bytes` | The bytes the load read from the disk; those the page cache served count 0. |
+| `load.written_bytes` | The bytes the load wrote to the disk. |
 | `frame` | The frame's time code; null for the default time of a stage without one. |
 | `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
 | `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
@@ -509,6 +519,23 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.vars` | The product's render vars, each a layer of the file. |
 | `products[].write.channels` | The channels of every layer of the file. |
 | `products[].write.compression` | How the file's pixels are compressed: `zip`. |
+| `products[].write.blocked_seconds` | The time of the write during which umbra's cgroup was blocked on IO, as `load.blocked_seconds`. |
+| `products[].write.major_faults` | The page faults of the write that read their page from the disk. |
+| `products[].write.read_bytes` | The bytes the write read from the disk. |
+| `products[].write.written_bytes` | The bytes the write wrote, counted as they reach the page cache, before the kernel writes them to the disk: about the file's size. |
+
+The time blocked on IO tells a load or a write that waited on the disk from
+one that parsed or compressed: a large share of `seconds` in
+`blocked_seconds`, with `read_bytes` or `major_faults` high, means a slow,
+cold or throttled disk; near zero, from a warm page cache, means the time
+went to umbra's own work. It is the wall time during which at least one
+task of umbra's cgroup (v2) was stalled on IO, read from the `io.pressure`
+file of that cgroup. In a container, the cgroup is the container's, and the
+time is umbra's. Outside one, the cgroup is the user's session, so the IO
+of every other process of the session in the same span counts too. Without
+cgroup v2, or with the kernel's pressure stall information disabled, it is
+`null`, and the other three figures are still given; they are umbra's own
+wherever it runs.
 
 Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does
