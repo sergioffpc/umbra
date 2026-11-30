@@ -19,16 +19,19 @@
 #include "cli/parser.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -458,6 +461,23 @@ std::string FormatCommandHelp(const CommandSpec& program,
     }
   }
   return help;
+}
+
+std::expected<std::uint16_t, Error> ParsePort(std::string_view text,
+                                              std::string_view option) {
+  // Read into a wider integer, so that a number above 65535 is caught by the
+  // range check rather than wrapped; the whole text must be the number.
+  std::uint32_t port = 0;
+  const char* const first = std::to_address(text.begin());
+  const char* const last = std::to_address(text.end());
+  const auto [end, error] = std::from_chars(first, last, port);
+  if (error != std::errc() || end != last || port == 0 || port > 65535) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("invalid port '{}' for {}: a number from 1 to 65535",
+                          text, option)));
+  }
+  return static_cast<std::uint16_t>(port);
 }
 
 }  // namespace umbra::cli
