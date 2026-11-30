@@ -201,6 +201,14 @@ and write. Loading the stage happens once; the others happen once per
 frame (docs/adr/0023-phases-are-timed-and-reported.md).
 _Avoid:_ stage or step for a phase
 
+**Hint**:
+Advice umbra gives at the end of a run when its figures show the render
+waited on the system: what was measured, the state of the system that
+explains it, and the setting that would lift it, as a value or as the
+commands that measure one
+(docs/adr/0025-a-run-ends-with-measured-hints.md).
+_Avoid:_ suggestion, tip, recommendation
+
 ## Color
 
 **Reference color space**:
