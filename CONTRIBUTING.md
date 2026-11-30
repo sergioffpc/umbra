@@ -598,8 +598,8 @@ the `descriptions` job checks only that every file has a description block.
   lists included, and are not redefined in code. Computer graphics terms
   (radiance, BSDF, PDF, Monte Carlo estimator, tangent space) are defined in
   full in their owner file, and in one sentence with a pointer to the owner
-  where another file first uses them. `GLOSSARY.md` holds umbra's domain
-  only.
+  where another file first uses them. `GLOSSARY.md` holds umbra's domain,
+  and what the acronyms of umbra's documents and code stand for.
 - **File description.** One block that continues the SPDX header's comment
   after a bare `//` line, in prose, without mandatory headings, always in
   this order:
