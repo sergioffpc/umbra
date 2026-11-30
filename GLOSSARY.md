@@ -224,6 +224,17 @@ commands that measure one
 (docs/adr/0025-a-run-ends-with-measured-hints.md).
 _Avoid:_ suggestion, tip, recommendation
 
+**Movie**:
+One HDR10 AV1 file in MP4 that `umbra encode` makes from a sequence of
+render products, for people to play
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+_Avoid:_ video, clip, sequence (the frames it is made from)
+
+**Encode**:
+Turning a sequence of render products into a movie, from the files alone,
+without the stage (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+_Avoid:_ export, transcode, render (which makes the frames)
+
 ## Color
 
 **Reference color space**:
