@@ -263,3 +263,507 @@ texel once the renderer reads it
 The conversion of an ACEScg color into a spectrum the renderer samples per
 wavelength, scaled by its spectral kind: reflectance, unbounded or
 illuminant (docs/adr/0007-spectral-rendering-from-acescg.md).
+
+## Acronyms
+
+What the acronyms and abbreviations of umbra's documents and code stand
+for. Where umbra has a term of its own for the concept, the entry names it.
+
+**AABB**:
+Axis-aligned bounding box: the smallest box, with faces parallel to the
+axes, that holds a piece of geometry; every node of a BVH holds one
+(include/umbra/device/accel_update.h).
+
+**ABI**:
+Application binary interface: how compiled code calls other compiled code,
+its calling convention, type layouts and symbol names.
+
+**ACES**:
+Academy Color Encoding System: the Academy of Motion Picture Arts and
+Sciences' framework of color spaces and transforms for film and television.
+
+**ACEScg**:
+The ACES color space for computer graphics: linear, on the AP1 primaries,
+with the ACES white point, near D60. It is umbra's reference color space.
+
+**ACLE**:
+Arm C Language Extensions: the intrinsics and macros through which C and
+C++ reach Arm instructions and system registers, such as the FPCR.
+
+**ACM**:
+Association for Computing Machinery: the society that publishes TOG and
+holds SIGGRAPH.
+
+**ADR**:
+Architecture decision record: one decision about how umbra is built, with
+its context and its consequences, in `docs/adr/`.
+
+**AOV**:
+Arbitrary output variable: a quantity per pixel a renderer writes besides
+its color; Hydra binds render buffers by AOV name. umbra says render var.
+
+**AP1**:
+ACES primaries 1: the red, green and blue primaries of ACEScg.
+
+**Ar**:
+Asset resolution: OpenUSD's library that resolves an asset path, such as a
+texture's or an `.oso` shader's, to the file it names.
+
+**ASan**:
+AddressSanitizer: a compiler instrumentation that stops a program at an
+out-of-bounds access, a use after free or a leak.
+
+**AV1**:
+AOMedia Video 1: the royalty-free video codec of the Alliance for Open
+Media, which libaom encodes; the codec of a movie.
+
+**AVX2, AVX-512**:
+Advanced Vector Extensions 2 and 512: x86 SIMD instruction sets on 256-bit
+and 512-bit registers.
+
+**BMI2**:
+Bit Manipulation Instruction Set 2: x86 instructions on the bits of an
+integer, part of `x86-64-v3`.
+
+**BOLT**:
+Binary Optimization and Layout Tool: LLVM's optimizer that reorders the
+code of a linked binary from a profile of its runs.
+
+**BRDF**:
+Bidirectional reflectance distribution function: the reflective half of a
+BSDF (src/delegate/material.h).
+
+**BSDF**:
+Bidirectional scattering distribution function: how much of the light
+arriving at a surface point from one direction leaves it in another, by
+reflection or transmission (src/delegate/material.h).
+
+**BT.709, BT.2020, BT.2100**:
+ITU-R Recommendations of the BT series (broadcasting service, television),
+also written Rec.709, Rec.2020 and Rec.2100: the color spaces of HD
+television, of UHD television's wide gamut, and of HDR television, whose
+PQ encoding a movie uses.
+
+**BTDF**:
+Bidirectional transmittance distribution function: the transmissive half
+of a BSDF (src/delegate/material.h).
+
+**BVH**:
+Bounding volume hierarchy: a tree of AABBs over geometry, through which a
+ray finds what it hits without testing every triangle. A CPU device's
+acceleration structures are BVHs, and so are OptiX's GAS and IAS on a GPU
+(include/umbra/device/accel_update.h).
+
+**CCCL**:
+CUDA Core Compute Libraries: the C++ libraries of the CUDA toolkit (Thrust,
+CUB and libcu++).
+
+**CDI**:
+Container Device Interface: the specification by which a container runtime
+gives a container its host's devices, such as its GPUs.
+
+**CI**:
+Continuous integration: the GitHub Actions workflows that build and check
+every pull request.
+
+**CIE**:
+Commission Internationale de l'Éclairage, the International Commission on
+Illumination. Its 1931 standard observer defines the XYZ color space, from
+which every RGB color space is built, and the xy chromaticities its
+primaries and white points are given in.
+
+**CLF, CTF**:
+Common LUT Format, of the Academy, and Color Transform Format, its
+OpenColorIO superset: files that hold a chain of color transforms.
+
+**CTA-861**:
+The Consumer Technology Association's standard for uncompressed video over
+digital interfaces; its part 3, CTA-861.3, defines MaxCLL and MaxFALL.
+
+**CUDA**:
+NVIDIA's platform and C++ dialect for programs that run on its GPUs;
+originally Compute Unified Device Architecture.
+
+**D60, D65**:
+CIE daylight illuminants of about 6000 K and 6504 K, used as white points:
+D60 is near the ACES white point, D65 is that of sRGB, BT.2020 and P3-D65.
+
+**DAZ**:
+Denormals are zero: a floating-point mode that reads subnormal inputs as
+zero (include/umbra/core/floating_point.h).
+
+**DCC**:
+Digital content creation: an application artists build scenes in, such as
+Houdini, Maya or Blender.
+
+**DCO**:
+Developer Certificate of Origin: the statement, in `DCO`, that a
+contributor signs off on each commit, with `git commit -s`.
+
+**DNS-SD**:
+DNS-based service discovery (RFC 6763): finding the instances of a service
+through their PTR, SRV and TXT records. Over mDNS, a worker finds its
+coordinator by it
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
+**DOI**:
+Digital object identifier: the persistent identifier of a paper, resolved
+at `https://doi.org/`.
+
+**DSSE**:
+Dead Simple Signing Envelope: the format of a signed attestation, which
+holds an in-toto statement and its signatures.
+
+**EGSR**:
+Eurographics Symposium on Rendering: the yearly conference on rendering of
+the Eurographics association.
+
+**ELF**:
+Executable and Linkable Format: the file format of Linux executables and
+shared libraries.
+
+**EXR**:
+OpenEXR: the high dynamic range image file format, of floating-point
+channels in one or several parts, that render products and checkpoints are
+written in.
+
+**F16C**:
+x86 instructions that convert between 16-bit and 32-bit floats.
+
+**FMA**:
+Fused multiply-add: `a × b + c` in one instruction, rounded once.
+
+**FNV-1a**:
+Fowler–Noll–Vo hash, variant 1a: a fast, non-cryptographic hash of bytes.
+
+**FPCR**:
+Floating-point control register: the arm64 register of a thread that sets
+its rounding and its FTZ mode (include/umbra/core/floating_point.h).
+
+**FTZ**:
+Flush to zero: a floating-point mode that writes subnormal results as zero
+(include/umbra/core/floating_point.h).
+
+**GAS**:
+Geometry acceleration structure: OptiX's BVH over the triangles of a
+prototype (src/device/gpu/backend/accel.h).
+
+**GHCR**:
+GitHub Container Registry, `ghcr.io`: where umbra's container images are
+published.
+
+**HDR**:
+High dynamic range: images and displays whose luminance reaches far beyond
+a paper white, as opposed to SDR.
+
+**HDR10**:
+The HDR video format of a movie: 10-bit PQ on BT.2020 primaries, with the
+static metadata of SMPTE ST 2086 and CTA-861.3
+(include/umbra/movie/hdr10.h).
+
+**HPG**:
+High-Performance Graphics: the yearly conference on the performance of
+graphics systems and algorithms.
+
+**I3D**:
+ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games.
+
+**IAS**:
+Instance acceleration structure: OptiX's BVH over the instances, each
+pointing at its prototype's GAS (src/device/gpu/backend/accel.h).
+
+**IES**:
+Illuminating Engineering Society: the North American lighting society. An
+IES profile is a file in its LM-63 format, which a light's
+`shaping:ies:file` names (src/delegate/ies_profile.h).
+
+**IESNA**:
+Illuminating Engineering Society of North America: the IES's former name,
+under which LM-63 was first published.
+
+**IETF**:
+Internet Engineering Task Force: the body that publishes the internet's
+standards as RFCs.
+
+**ISA**:
+Instruction set architecture: the instructions a processor runs, such as
+x86-64 with AVX2, or arm64 with NEON.
+
+**ISOBMFF**:
+ISO base media file format (ISO/IEC 14496-12): the structure of boxes MP4
+files are made of.
+
+**ISPC**:
+Intel Implicit SPMD Program Compiler: the compiler of Open Image Denoise's
+CPU kernels, which runs one instance of a program per SIMD lane.
+
+**IWYU**:
+Include what you use: the rule, and its tool, that a file includes the
+header of every name it uses, and no other.
+
+**JCGT**:
+Journal of Computer Graphics Techniques: an open-access journal of
+practical rendering methods.
+
+**LFS**:
+Git Large File Storage: a Git extension that keeps large files outside the
+repository, by pointer.
+
+**LM-63**:
+The IES standard file format for photometric data (ANSI/IES LM-63-19), in
+which an IES profile is written; LM names the IES's series of lighting
+measurement documents (src/delegate/ies_profile.h).
+
+**LTO**:
+Link-time optimization: optimizing across translation units when the
+program is linked; the release preset uses it.
+
+**MaxCLL, MaxFALL**:
+Maximum content light level and maximum frame-average light level
+(CTA-861.3): the brightest pixel of a movie and the brightest mean of one
+of its frames, in cd/m², which an HDR10 player reads to tone-map it.
+
+**mDNS**:
+Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
+the local link, with no DNS server. A coordinator announces its cluster by
+it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
+**MIS**:
+Multiple importance sampling: combining samples drawn from several
+distributions, each weighted by how well its distribution suits it.
+
+**MP4**:
+MPEG-4 Part 14 (ISO/IEC 14496-14): the file format, on ISOBMFF, that holds
+a movie.
+
+**MPI**:
+Message Passing Interface: the standard interface of programs that run
+across the machines of a cluster.
+
+**MXCSR**:
+The control and status register of x86 SSE: it sets a thread's rounding
+and its FTZ and DAZ modes (include/umbra/core/floating_point.h).
+
+**NDC**:
+Normalized device coordinates: positions on an image or a screen window,
+scaled so the window spans 0 to 1 on each axis
+(include/umbra/device/camera_rays.h).
+
+**NEON**:
+Arm's SIMD instruction set on 128-bit registers, Advanced SIMD; a name, not
+an acronym.
+
+**NTSC**:
+National Television System Committee: its color television slowed frame
+rates by 1000/1001, so that 24 frames per second became 23.976.
+
+**NUMA**:
+Non-uniform memory access: a machine whose memory is split among nodes,
+each closest to its own cores. A CPU device is one NUMA node.
+
+**OBU**:
+Open bitstream unit: the unit an AV1 stream is made of, a header and its
+payload.
+
+**OCI**:
+Open Container Initiative: the specifications of container images and
+runtimes that umbra's images follow.
+
+**OCIO**:
+OpenColorIO: the library of color transforms; `$OCIO` names its config.
+
+**OIDC**:
+OpenID Connect: an identity layer over OAuth 2.0; a GitHub Actions job
+proves its identity by an OIDC token when it signs a release.
+
+**OIDN**:
+Intel Open Image Denoise: the library that denoises a render product's
+color into its denoised color.
+
+**OIIO**:
+OpenImageIO: the library that reads and writes umbra's images.
+
+**OpenSSF**:
+Open Source Security Foundation: the foundation whose Best Practices badge
+umbra holds.
+
+**OSL**:
+Open Shading Language: a language of shaders for path tracers; an `.oso`
+file is a shader compiled by `oslc`.
+
+**P3, P3-D65**:
+The wide color gamut of DCI-P3, from the Digital Cinema Initiatives, here
+with the D65 white point: the mastering display of a movie.
+
+**PBRT**:
+Physically Based Rendering: From Theory to Implementation, by Pharr, Jakob
+and Humphreys, and its renderer, pbrt.
+
+**PCIe**:
+PCI Express (Peripheral Component Interconnect Express): the bus that joins
+a GPU to its host's CPU and memory.
+
+**PDF**:
+Probability density function: in a Monte Carlo estimator, the density with
+which a sample is drawn, by which its contribution is divided
+(include/umbra/device/sampler.h).
+
+**PMJ02**:
+Progressive multi-jittered (0, 2) sequence: the sequence a pixel's samples
+are drawn from, well spread at every prefix
+(include/umbra/device/sampler.h).
+
+**PQ**:
+Perceptual quantizer (SMPTE ST 2084): the transfer function of HDR10, which
+encodes absolute luminance, up to 10000 cd/m², in steps the eye cannot
+tell apart (include/umbra/movie/hdr10.h).
+
+**PSI**:
+Pressure stall information: the share of time Linux reports that tasks
+stalled waiting for CPU, memory or IO, per system and per cgroup
+(include/umbra/core/io_wait.h).
+
+**PTR, SRV, TXT**:
+DNS records: a PTR (pointer) record names an instance of a service, an SRV
+(service) record its host and port, and a TXT (text) record its
+attributes (RFC 6763).
+
+**PTX**:
+Parallel Thread Execution: NVIDIA's virtual instruction set, which its
+driver compiles to a GPU's SASS when a module is loaded.
+
+**QUIC**:
+A transport protocol over UDP, with streams and built-in encryption
+(RFC 9000); a name, not an acronym.
+
+**RDMA**:
+Remote direct memory access: one machine's network card reading or writing
+another machine's memory without either machine's CPU.
+
+**RFC**:
+Request for Comments: the IETF's numbered documents, the internet's
+standards among them.
+
+**RSS**:
+Resident set size: the memory of a process held in RAM; a run reports the
+host's peak RSS.
+
+**RTSan**:
+RealtimeSanitizer: a compiler instrumentation that stops a program when a
+function declared `[[clang::nonblocking]]` allocates, locks or makes a
+blocking call.
+
+**RTTI**:
+Run-time type information: the type data `dynamic_cast` and `typeid` read;
+umbra's code is built without it, except its bridges and its render
+delegate.
+
+**SAH**:
+Surface area heuristic: the expected cost of tracing a ray through a BVH,
+from the surface areas of its nodes; the standard measure of a tree's
+quality (include/umbra/device/accel_update.h).
+
+**SARIF**:
+Static Analysis Results Interchange Format: the JSON format of the results
+GitHub's code scanning reads.
+
+**SASS**:
+NVIDIA's native instruction set of one GPU architecture, to which PTX is
+compiled.
+
+**SBOM**:
+Software bill of materials: the list of every component of a release and
+its license, written in SPDX.
+
+**SBT**:
+Shader binding table: OptiX's table of records, each a program's header and
+its data, from which a ray's hit picks the program that shades it
+(src/device/gpu/backend/pipeline.h).
+
+**SDR**:
+Standard dynamic range: images and displays of a conventional range of
+luminance, up to a paper white of about 100 cd/m².
+
+**SHA-256**:
+Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a
+download.
+
+**SIGGRAPH**:
+The ACM's Special Interest Group on Computer Graphics and Interactive
+Techniques, and its yearly conference, whose papers appear in TOG.
+
+**SIMD**:
+Single instruction, multiple data: one instruction applied to every lane of
+a vector register, such as AVX2's or NEON's.
+
+**SLSA**:
+Supply-chain Levels for Software Artifacts: the framework whose build
+provenance a release attests, which says what workflow built it from what
+commit.
+
+**SMPTE ST 2084, ST 2086**:
+Standards of the Society of Motion Picture and Television Engineers: ST 2084
+defines PQ, and ST 2086 the metadata of a mastering display, its
+primaries, white point and range of luminance.
+
+**SPDX**:
+Software Package Data Exchange: the standard identifiers of licenses, which
+every file declares in its `SPDX-License-Identifier` header, and the format
+of an SBOM.
+
+**sRGB**:
+Standard RGB (IEC 61966-2-1): the BT.709 primaries with the D65 white point
+and an encoding near a gamma of 2.2; the usual color space of 8-bit
+textures.
+
+**SSE**:
+Streaming SIMD Extensions: the x86 SIMD instruction sets on 128-bit
+registers, whose control register is the MXCSR.
+
+**TBB**:
+Threading Building Blocks, oneTBB: the library of the thread pool and the
+parallel loops umbra's CPU work runs on
+(docs/adr/0001-onetbb-thread-pool.md).
+
+**TILT**:
+Not an acronym: the keyword of the line of an IES profile that says whether
+a lamp's output changes with the inclination of its luminaire, as `NONE`,
+`INCLUDE` or the name of a file, and the data that line points at, from
+which the tilt factor comes (src/delegate/ies_tilt.h).
+
+**TOG**:
+ACM Transactions on Graphics: the journal in which SIGGRAPH and SIGGRAPH
+Asia technical papers appear.
+
+**TSan**:
+ThreadSanitizer: a compiler instrumentation that stops a program at a data
+race.
+
+**TTL**:
+Time to live: how long, in seconds, a cache may keep a DNS record; a
+withdrawn announcement has a TTL of 0.
+
+**TU**:
+Translation unit: one source file with the headers it includes, as the
+compiler sees it.
+
+**UBSan**:
+UndefinedBehaviorSanitizer: a compiler instrumentation that stops a program
+at undefined behavior, such as a signed overflow or a misaligned access.
+
+**UCX**:
+Unified Communication X: a library of communication over RDMA and other
+fast networks.
+
+**UDIM**:
+U dimension: a texture split into tiles of 1 × 1 in UV space, the tile at
+(u, v) numbered 1001 + u + 10 v, whose files a `<UDIM>` token in its path
+names.
+
+**USD**:
+Universal Scene Description: Pixar's scene format and its library,
+OpenUSD; umbra renders USD stages through Hydra.
+
+**VFX**:
+Visual effects: imagery made or added in computer graphics for film and
+television.
