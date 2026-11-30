@@ -16,8 +16,9 @@ Public headers (`include/umbra/remote/`):
   counter the passes a worker that leaves did not render, and merges their
   films. Those
   present at the run's first commit render it; without devices of its own,
-  the coordinator waits there for one. Both ends send a heartbeat every
-  second.
+  the coordinator waits there for one. One that joins later catches up from
+  a snapshot of the stage, then renders the product rendering, unless its
+  counter is spent, or the next. Both ends send a heartbeat every second.
 - `worker.h`: `Serve`, a worker's service of one coordinator: its devices
   commit each change set and render each product from the blocks it asks
   for, and it sends one merged film per product. Asked to stop, it leaves
@@ -33,8 +34,9 @@ Public headers (`include/umbra/remote/`):
 
 Private headers (`src/remote/`): `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
-threads, and the heartbeat loop both ends run; `change_set_wire.h`, a
-change set written to and read from the network, read into a view over
-storage of its own; `wire.h`, the little-endian writer and reader the
-payloads are built with, which views large arrays in place instead of
-copying them.
+threads, and the heartbeat loop both ends run; `stage_copy.h`, the
+coordinator's copy of the stage as of its last commit, which it writes a
+late worker's snapshot from; `change_set_wire.h`, a change set written to
+and read from the network, read into a view over storage of its own;
+`wire.h`, the little-endian writer and reader the payloads are built with,
+which views large arrays in place instead of copying them.

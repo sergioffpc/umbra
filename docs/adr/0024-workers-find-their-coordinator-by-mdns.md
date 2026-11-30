@@ -86,12 +86,17 @@ it; nothing ends the wait but a worker or an interrupt.
 Every worker receives a session id from the coordinator when it connects,
 counting up from 1; the coordinator's own devices are 0. A worker that
 connects while a run renders receives a snapshot over its data connection:
-the change set of the whole stage as of the last commit, every prim added,
-built from the committer's ledger. The change sets of later commits follow
-it, in order, on the same connection, as for every worker. Once the worker
-has built its render data from them, it asks for blocks of passes of the
-product that is rendering, or of the next product when this one has none
-left to hand out.
+the change set of the whole stage as of the last commit, every prim added.
+The committer's ledger holds only ids, and the host copies are freed after
+each commit, so the snapshot is built from the coordinator's own copy of
+the stage, which the device that stands for the workers keeps, as every
+device keeps its render data, from the change sets it commits. The cost is
+memory: a cluster coordinator holds the stage a second time, in host
+memory, for the whole run. The change sets of later commits follow the
+snapshot, in order, on the same connection, as for every worker. Once the
+worker has built its render data from them, it asks for blocks of passes of
+the product that is rendering, or of the next product when this one has
+none left to hand out.
 
 Pass s is the same computation on every device
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), so a
@@ -212,9 +217,10 @@ and that the images match a reference, up to rounding. It needs
   versions manifest.
 - umbra gains a command, `umbra worker`, and the options `--cluster` and
   `--interface`; `--devices` accepts `none` on the coordinator.
-- The committer builds a snapshot of the whole stage from its ledger, for
-  every worker that joins after the first commit; a large stage makes a late
-  worker wait before it renders.
+- The device that stands for the workers keeps a copy of the stage in the
+  coordinator's host memory, the stage held a second time, and builds from
+  it a snapshot of the whole stage for every worker that joins after the
+  first commit; a large stage makes a late worker wait before it renders.
 - The counter of ADR 0021 holds returned ranges besides its atomic, and the
   coordinator tracks which blocks each worker holds of the current product.
 - A worker that fails costs its share of the current product, rendered

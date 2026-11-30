@@ -15,7 +15,8 @@
 //    off, and taking off more than are held is a fault that ends the
 //    process, since a pass would then render twice or never. A device that
 //    finds the counter exhausted takes the lock and cuts its batch from a
-//    returned range, waiting while there is none and passes are held.
+//    returned range, waiting while there is none and passes are held, then
+//    tells the counter's watcher, which waits for the counter to be spent.
 // 2. MergeFilms folds the films into the render buffers one after another,
 //    in the devices' order, with the running mean of
 //    include/umbra/device/film.h: a film of m passes taken into buffers
@@ -115,6 +116,14 @@ PassBatch PassCounter::TakeReturned(std::uint32_t size) {
                               ? PassBatch{.first = count_, .end = count_}
                               : CutReturned(size);
   returns_mutex_.unlock();
+  // After the unlock: the watcher calls the counter under a lock of its
+  // own, which a call made under returns_mutex_ would take in the opposite
+  // order.
+  if (PassWatcher* UMBRA_NULLABLE watcher =
+          watcher_.load(std::memory_order_acquire);
+      watcher != nullptr) {
+    watcher->OnCounterChanged();
+  }
   return batch;
 }
 

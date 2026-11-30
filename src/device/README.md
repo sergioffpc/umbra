@@ -37,7 +37,9 @@ Public headers (`include/umbra/device/`):
   `PassCounter::ForEachBatch` is the loop every device takes its batches
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
-  there, for the trace the render pass writes after the render. A device
+  there, for the trace the render pass writes after the render; a
+  `PassWatcher`, on a coordinator `Workers`, is told when a device may have
+  spent the counter, so that it waits for that with no polling. A device
   hands its film and its count of passes to a `HostFilm`, after its last
   batch or, for a display, after every batch, and `MergeFilms` merges the
   devices' films into the render buffers, the mean of their means weighted

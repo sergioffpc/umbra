@@ -263,16 +263,17 @@ A worker renders on every device of its machine, or on those
 umbra worker --cluster=studio --devices=gpu0,gpu1
 ```
 
-The coordinator says when each worker joins, with its devices. The workers
-that render a scene are those that joined before its first frame was
-handed to the devices; one that joins later waits, idle, for the next
-render. The coordinator renders on its own devices too, splitting every
-image's samples with its workers, merges what they rendered, then
-denoises and writes each image itself; the images are those one machine
-renders, up to the rounding of the last bits of a float, which varies from
-run to run as the samples split differently. With `--devices=none` the
-coordinator renders on none of its own devices, and waits for a worker
-before its first frame:
+The coordinator says when each worker joins, with its devices. A worker
+may join at any time: one that joins while the coordinator renders first
+receives the whole scene as the coordinator holds it, then takes its share
+of the image rendering, or of the next one when that image has no samples
+left to hand out. The coordinator renders on its own devices too,
+splitting every image's samples with its workers, merges what they
+rendered, then denoises and writes each image itself; the images are
+those one machine renders, up to the rounding of the last bits of a float,
+which varies from run to run as the samples split differently. With
+`--devices=none` the coordinator renders on none of its own devices, and
+waits for a worker before its first frame:
 
 ```sh
 umbra render scene.usda --cluster=studio --devices=none

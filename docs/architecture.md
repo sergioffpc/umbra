@@ -169,7 +169,7 @@ module depends on `device`, never the reverse.
 | `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. | `apps/umbra/main.cc` |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -383,6 +383,11 @@ sample. On one device the image is the same bit for bit from run to run.
                                      ◄──film──── their films, sends one (data)
      Workers merges the workers' films in session order, the render pass merges
        them after its own devices', denoises and writes
+ a worker that joins while the run renders ◄─join── its host and its devices' names
+   snapshot of the stage (data) ─────────────► its devices commit it, then every
+   later change sets (data)      ◄─committed── later change set, in order
+   once it has committed them all ─product───► it renders the product rendering,
+                                                 unless its counter is spent, or the next
  the run ends ─────────────────────── end ─────► destroys its devices, freeing
                                                  their render data; searches again
  both ends: a heartbeat every second on the control connection
@@ -442,13 +447,39 @@ from the host copies. A worker belongs to the run once its join, which it
 sends first, has arrived, each read on a thread of the worker's own. The
 workers that render a run are those joined, and still connected, at its
 first commit, which waits for the joins on their way; a coordinator with
-`--devices=none` waits there for one, saying so. One that joins later
-stays idle for the run, and one that left renders nothing more of it. A
-worker that fails a commit or a render, or whose connections close without
-leaving, fails the render with an error naming it. When the coordinator's render returns, `Workers`
-tells every worker the run is over and closes the connections; the worker
-destroys its devices, which frees their render data, and searches for the
-next coordinator.
+`--devices=none` waits there for one, saying so. One that left renders
+nothing more of the run.
+
+A worker that joins later catches up from a snapshot
+([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change
+set of the whole stage as of the last commit, every prim added, followed on
+the same data connection by the change set of every later commit, in order.
+The render delegate keeps no prim beyond its commit, so `Workers`, as every
+device does, keeps its own copy of the stage, in host memory, from the
+change sets it commits (`src/remote/stage_copy.h`), each prim in storage of
+its own, and writes the snapshot from it: a cluster coordinator holds the
+stage a second time. A lock orders the snapshot against the commits: one
+that joins during a commit gets its snapshot once the commit has gone out,
+and that commit with it. A commit does not wait for a worker catching up.
+Once the worker has answered every change set it was sent, it renders: the
+product rendering, which `Workers` sends it, as long as the product's
+counter is not spent, returned ranges included, and the next product
+otherwise.
+
+`Workers::Render` therefore ends a product with one wait, on a condition
+variable, until the counter is spent: nothing left to hand out and no block
+held that can come back. It is woken when a film arrives, a block is handed
+out or counted, a worker catches up, leaves, fails or closes, and when one
+of the coordinator's devices finds no pass left to take, which the counter
+signals. It stops waiting sooner only once no worker can take part in the
+product any more: none renders it, and none catches up. A worker that
+renders and fails a commit or a render, or whose connections close without
+leaving, fails the render with an error naming it; one that fails while it
+catches up renders nothing of the run, with a warning.
+
+When the coordinator's render returns, `Workers` tells every worker the
+run is over and closes the connections; the worker destroys its devices,
+which frees their render data, and searches for the next coordinator.
 
 ### Finding the coordinator
 

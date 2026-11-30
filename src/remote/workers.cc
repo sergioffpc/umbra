@@ -9,30 +9,41 @@
 //    that renders the run when it joined before the first commit, then
 //    reads its control connection until it closes. Another thread sends every
 //    member a heartbeat each second.
-// 2. Commit takes the members that render; at the first commit, every
-//    member still connected, after waiting for the joins on their way, and
-//    for one when the coordinator has no device of its own. It writes the
-//    change set once, as parts that view the host copies, sends them to every
-//    member at once, each from a thread of its own, and waits until every
-//    reader has seen the member's answer.
-// 3. Render records the product and its counter, then sends every member
-//    the product's frame parameters. The readers count the passes a member
-//    says it has taken into the product's progress, and answer each request
-//    for a block, under the lock, with a block taken from the counter,
-//    returned ranges first, which they record in the member's state and
-//    its outbox. Once the lock is released, they send the outbox under the
-//    member's send lock, so that the member receives its blocks in the
-//    order recorded and no thread waits on a socket under the lock. A
-//    request the counter has no pass for
-//    is kept, unless the counter is spent, when an empty block answers it;
-//    whenever a request or a leave may have changed that, every request
-//    kept that can now be answered is. Render reads every member's film
-//    from its data connection, in the order of session ids, waits until no
-//    leave on its way can still return passes, then forgets the product,
-//    so a late request gets an empty block, and merges the films in that
-//    order into its own. However it ends, it has the counter hold no block
-//    any more, so that no device of the coordinator waits for one.
-// 4. A leave makes the member one that left. Of the blocks recorded for
+// 2. A member admitted after the first commit catches up: under the stage
+//    lock, it is counted as owed one change set, and the snapshot of the
+//    copy of the stage goes out on its data connection.
+// 3. Commit takes the stage lock, then the members that render; at the
+//    first commit, every member still connected, after waiting for the
+//    joins on their way, and for one when the coordinator has no device of
+//    its own. It applies the change set to the copy of the stage, writes it
+//    once, as parts that view the host copies, counts it owed by the members
+//    that render and those catching up, sends it to them at once, each from
+//    a thread of its own, and releases the stage lock. It then waits until
+//    every member that renders has answered every change set it was sent.
+// 4. Render records the product, its counter, its frame parameters and the
+//    members it goes to, then sends them the product. The readers count the
+//    passes a member says it has taken into the product's progress, and
+//    answer each request for a block, under the lock, with a block taken
+//    from the counter, returned ranges first, which they record in the
+//    member's state and its outbox. Once the lock is released, they send
+//    the outbox under the member's send lock, so that the member receives
+//    its blocks in the order recorded and no thread waits on a socket under
+//    the lock. A request the counter has no pass for is kept, unless the
+//    counter is spent, when an empty block answers it; whenever a request or a
+//    leave may have changed that, every request kept that can now be answered
+//    is. A reader whose member catching up has answered every change set it
+//    owes makes it one that renders, and, unless the counter is spent, one the
+//    product goes to, and sends it the product.
+// 5. Render then waits, on changed_ alone, for the film of each member the
+//    product goes to, reading each from its data connection as soon as one
+//    is due, until the counter is spent or no worker can take part in the
+//    product any more. The counter wakes that wait when a device of the
+//    coordinator's finds no pass to take; every change of a member's state
+//    wakes it too. Then it forgets the product, so a late request gets an
+//    empty block, and merges the films in the order of session ids into
+//    its own. However it ends, it has the counter hold no block any more,
+//    so that no device of the coordinator waits for one.
+// 6. A leave makes the member one that left. Of the blocks recorded for
 //    it, the first passes, as many as it says it took, are counted as
 //    rendered, and the rest return to the counter. The leave is answered
 //    with the end of the run, after which the member closes, once the film
@@ -41,7 +52,7 @@
 //    the connection, but drops nothing still to be read. A member that
 //    left is no failure when its connections close, its film is of no pass
 //    when none came, and the commits, products and films after skip it.
-// 5. The destructor stops both threads, sends every member the end of the
+// 7. The destructor stops both threads, sends every member the end of the
 //    run, waits up to kGoodbyeWait for each to close its connections, then
 //    closes them and joins the readers.
 
@@ -54,6 +65,8 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -68,6 +81,7 @@
 
 #include "change_set_wire.h"
 #include "messages.h"
+#include "stage_copy.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
@@ -235,10 +249,10 @@ struct Workers::MemberState {
     kReady,
     // It renders the run.
     kRendering,
-    // Joined after the first commit. It renders nothing of the run, since
-    // it holds none of the render data the change sets before built: were
-    // it to render, the next change set would update prims it never held.
-    kIdle,
+    // Joined after the first commit: it builds its render data from the
+    // snapshot and the change sets after it, and renders once it has
+    // committed them all. One that fails stays here, and renders nothing.
+    kCatchingUp,
     // It left the run cleanly: it renders nothing more of it, and its
     // connections closing is no failure.
     kLeft,
@@ -256,7 +270,18 @@ struct Workers::MemberState {
   Role role = Role::kReady;
   // See Link.
   Link link = Link::kOpen;
-  // Its answer to the commit in flight, until the next commit.
+  // The change sets sent to it, the snapshot among them, and those it has
+  // answered, counted.
+  struct ChangeSets {
+    // Sent.
+    std::uint64_t sent = 0;
+    // Answered: it holds the stage of the last commit once all are.
+    std::uint64_t answered = 0;
+  };
+
+  // See ChangeSets.
+  ChangeSets change_sets;
+  // Its answer to the change set it answered last.
   std::optional<std::expected<internal::CommittedMessage, Error>> committed;
   // What it said failed, if it did.
   std::optional<std::string> failure;
@@ -282,6 +307,21 @@ struct Workers::MemberState {
     }
     return handed;
   }
+
+  // Whether a commit still waits for its answer: a change set sent to it
+  // is unanswered, and it has neither failed, closed nor left.
+  [[nodiscard]] bool IsAwaitingAnswer() const {
+    return change_sets.answered < change_sets.sent && !failure.has_value() &&
+           link == Link::kOpen && role != Role::kLeft;
+  }
+
+  // Starts it on a product: nothing counted, handed, kept or to send yet.
+  void BeginProduct() {
+    counted = 0;
+    blocks.clear();
+    kept.reset();
+    outbox.clear();
+  }
 };
 
 struct Workers::Product {
@@ -294,6 +334,21 @@ struct Workers::Product {
   device::FilmLayout layout;
   // The passes that workers which left returned to the counter.
   std::uint64_t returned = 0;
+  // Its frame parameters, valid while Render runs; never null.
+  const device::FrameParameters* frame;
+  // The members it is sent to, by session id: those that rendered as it
+  // started, and those that caught up while its counter was not spent.
+  std::map<std::uint32_t, Member*> members;
+  // Whether a member that catches up may still join it.
+  enum class Joining : std::uint8_t {
+    // It may.
+    kOpen,
+    // Its end is settled: none joins it any more.
+    kClosed,
+  };
+
+  // See Joining.
+  Joining joining = Joining::kOpen;
 };
 
 struct Workers::DueFilm {
@@ -318,7 +373,9 @@ std::unique_ptr<Workers> Workers::Start(cluster::Listener& listener,
 }
 
 Workers::Workers(cluster::Listener& listener, OwnDevices own)
-    : listener_(&listener), own_(own) {}
+    : listener_(&listener),
+      own_(own),
+      stage_(std::make_unique<internal::StageCopy>()) {}
 
 Workers::~Workers() {
   for (std::jthread* thread : {&accepting_, &beating_}) {
@@ -433,32 +490,59 @@ void Workers::Serve(Member& member, const std::stop_token& stop) {
 }
 
 void Workers::Admit(Member& member) {
-  MemberState::Role role = MemberState::Role::kReady;
   {
     const std::scoped_lock lock(mutex_);
-    if (run_ != Run::kBeforeFirstCommit) {
-      role = MemberState::Role::kIdle;
+    // Once the first commit has gone out, the run never goes back to
+    // before it: AdmitLate need not look again.
+    if (run_ == Run::kBeforeFirstCommit) {
+      states_.emplace(member.session, std::make_unique<MemberState>());
+      members_.insert(joining_.extract(member.session));
+      --awaited_joins_;
+      changed_.notify_all();
+      UMBRA_LOG_INFO(kCluster, "{} joined from {}, with {}", member.Describe(),
+                     cluster::FormatEndpoint(member.peer),
+                     Listed(member.devices));
+      return;
     }
-    states_.emplace(member.session, std::make_unique<MemberState>(MemberState{
-                                        .role = role,
-                                        .link = MemberState::Link::kOpen,
-                                        .committed = std::nullopt,
-                                        .failure = std::nullopt,
-                                        .counted = 0,
-                                        .blocks = {},
-                                        .kept = std::nullopt,
-                                        .outbox = {},
-                                    }));
+  }
+  AdmitLate(member);
+}
+
+void Workers::AdmitLate(Member& member) {
+  // Under the stage lock, no commit runs: the snapshot holds the last, and
+  // the next commit, which counts the member as catching up, sends it its
+  // change set after the snapshot.
+  const std::scoped_lock stage_lock(stage_mutex_);
+  {
+    const std::scoped_lock lock(mutex_);
+    auto state = std::make_unique<MemberState>();
+    state->role = MemberState::Role::kCatchingUp;
+    state->change_sets.sent = 1;
+    states_.emplace(member.session, std::move(state));
     members_.insert(joining_.extract(member.session));
     --awaited_joins_;
   }
   changed_.notify_all();
-  UMBRA_LOG_INFO(kCluster, "{} joined from {}, with {}{}", member.Describe(),
-                 cluster::FormatEndpoint(member.peer), Listed(member.devices),
-                 role == MemberState::Role::kIdle
-                     ? ", after the run's first commit: it renders nothing "
-                       "of this run"
-                     : "");
+  UMBRA_LOG_INFO(kCluster,
+                 "{} joined from {}, with {}, while the run renders: it "
+                 "catches up from a snapshot of the stage",
+                 member.Describe(), cluster::FormatEndpoint(member.peer),
+                 Listed(member.devices));
+  // Sent under the stage lock too, which holds up a commit meanwhile. The
+  // snapshot's parts view the copy of the stage in place, which the next
+  // commit changes; and every change set after it must follow it on the
+  // data connection, which Commit's senders, under the same lock, would
+  // otherwise race. Building it apart would copy the whole stage once
+  // more, and Commit would still wait for its send to order its own.
+  internal::WireWriter snapshot;
+  stage_->WriteSnapshot(snapshot);
+  if (auto sent =
+          member.data->SendParts(MessageKind::kChangeSet, snapshot.parts());
+      !sent.has_value()) {
+    // Its reader finds its connections closed.
+    UMBRA_LOG_DEBUG(kCluster, "{}: the snapshot not sent: {}",
+                    member.Describe(), sent.error().message());
+  }
 }
 
 std::vector<cluster::Connection*> Workers::OpenControls() const {
@@ -543,21 +627,91 @@ void Workers::Handle(Member& member, const cluster::Received& received) {
 }
 
 void Workers::RecordCommitted(
-    const Member& member,
+    Member& member,
     std::expected<internal::CommittedMessage, Error> committed) {
+  CaughtUp caught_up = CaughtUp::kNo;
+  internal::WireWriter product;
+  std::string failure;
   {
     const std::scoped_lock lock(mutex_);
-    StateOf(member).committed = std::move(committed);
+    MemberState& state = StateOf(member);
+    state.committed = std::move(committed);
+    ++state.change_sets.answered;
+    caught_up = CatchUp(member, product);
+    if (caught_up == CaughtUp::kFailed && state.failure.has_value()) {
+      failure = *state.failure;
+    }
   }
   changed_.notify_all();
+  if (caught_up == CaughtUp::kFailed) {
+    UMBRA_LOG_WARNING(kCluster, "{}: {}; it renders nothing of this run",
+                      member.Describe(), failure);
+    return;
+  }
+  if (caught_up == CaughtUp::kNo) {
+    return;
+  }
+  UMBRA_LOG_INFO(
+      kCluster, "{} has caught up: it renders from {}", member.Describe(),
+      caught_up == CaughtUp::kProductRendering ? "the product rendering"
+                                               : "the next product");
+  if (caught_up == CaughtUp::kProductRendering) {
+    // The product's film is waited for once it is sent: a send that fails
+    // fails the render as the member's connections close.
+    if (auto sent = internal::SendWritten(*member.control,
+                                          MessageKind::kProduct, product);
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "{}: the product not sent: {}",
+                      member.Describe(), sent.error().message());
+    }
+  }
+}
+
+Workers::CaughtUp Workers::CatchUp(Member& member, internal::WireWriter& out) {
+  MemberState& state = StateOf(member);
+  if (state.role != MemberState::Role::kCatchingUp ||
+      state.failure.has_value() || !state.committed.has_value()) {
+    return CaughtUp::kNo;
+  }
+  // A change set it failed, or whose answer was unreadable, leaves it with
+  // render data it cannot render from: it fails, and nothing waits for it.
+  if (!state.committed->has_value()) {
+    state.failure = std::string(state.committed->error().message());
+    return CaughtUp::kFailed;
+  }
+  if (state.change_sets.answered != state.change_sets.sent) {
+    return CaughtUp::kNo;
+  }
+  state.role = MemberState::Role::kRendering;
+  // With the counter spent, no pass is left for it, now or later, and a
+  // settled product takes no member more: it starts on the next product
+  // instead. Otherwise it takes its blocks as any worker of the product,
+  // returned ranges first.
+  if (product_ == nullptr || product_->joining == Product::Joining::kClosed ||
+      product_->passes->IsSpent()) {
+    return CaughtUp::kNextProduct;
+  }
+  product_->members.emplace(member.session, &member);
+  state.BeginProduct();
+  // Written under the lock: the frame parameters are valid while the
+  // product is.
+  internal::WriteProduct(product_->number, *product_->frame, out);
+  return CaughtUp::kProductRendering;
 }
 
 void Workers::Fail(const Member& member, std::string failure) {
+  bool catching_up = false;
   {
     const std::scoped_lock lock(mutex_);
-    StateOf(member).failure = std::move(failure);
+    MemberState& state = StateOf(member);
+    catching_up = state.role == MemberState::Role::kCatchingUp;
+    state.failure = failure;
   }
   changed_.notify_all();
+  if (catching_up) {
+    UMBRA_LOG_WARNING(kCluster, "{}: {}; it renders nothing of this run",
+                      member.Describe(), failure);
+  }
 }
 
 void Workers::AnswerRequest(Member& member,
@@ -577,8 +731,8 @@ void Workers::AnswerRequest(Member& member,
     }
     AnswerKept();
   }
-  // A count of passes taken that is more than were handed out fails the
-  // member.
+  // The passes counted, or the blocks taken, may have spent the counter,
+  // and a count of more passes than were handed out fails the member.
   changed_.notify_all();
   FlushBlocks();
 }
@@ -587,6 +741,7 @@ std::optional<device::PassBatch> Workers::HandBlock(
     const Member& member, const internal::BlockRequest& request) {
   MemberState& state = StateOf(member);
   if (product_ == nullptr || product_->number != request.product ||
+      !product_->members.contains(member.session) ||
       state.role != MemberState::Role::kRendering) {
     return device::PassBatch{.first = 0, .end = 0};
   }
@@ -749,8 +904,9 @@ std::optional<Workers::DueFilm> Workers::FilmDue(
 std::uint64_t Workers::RecordLeave(Member& member,
                                    const internal::LeaveMessage& leave) {
   MemberState& state = StateOf(member);
-  const bool rendering =
-      state.role == MemberState::Role::kRendering && product_ != nullptr;
+  const bool rendering = product_ != nullptr &&
+                         product_->members.contains(member.session) &&
+                         state.role == MemberState::Role::kRendering;
   state.role = MemberState::Role::kLeft;
   state.kept.reset();
   if (!rendering) {
@@ -823,27 +979,7 @@ bool Workers::HasLeftAfterWaiting(const Member& member) {
   return HasLeft(member);
 }
 
-void Workers::AwaitSettled(std::span<Member* const> members,
-                           device::PassCounter& passes) {
-  const std::scoped_lock lock(mutex_);
-  // Every film is in, so a member that still renders and may return
-  // passes is one whose leave is on its way: it sent its film before it.
-  const auto may_return = [this, &members] UMBRA_REQUIRES(mutex_) {
-    return std::ranges::any_of(
-        members, [this](const Member* member) UMBRA_REQUIRES(mutex_) {
-          const MemberState& state = StateOf(*member);
-          return state.role == MemberState::Role::kRendering &&
-                 state.link == MemberState::Link::kOpen &&
-                 !state.failure.has_value();
-        });
-  };
-  while (!passes.IsSpent() && may_return()) {
-    changed_.wait(mutex_);
-  }
-}
-
 std::vector<Workers::Member*> Workers::Renderers() {
-  const std::scoped_lock lock(mutex_);
   if (run_ == Run::kBeforeFirstCommit) {
     StartRun();
   }
@@ -879,20 +1015,25 @@ void Workers::StartRun() {
 }
 
 std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
-  const std::vector<Member*> members = Renderers();
-  if (members.empty()) {
-    return {};
-  }
+  Receivers receivers;
+  std::vector<std::expected<void, Error>> sent;
   {
-    const std::scoped_lock lock(mutex_);
-    for (const Member* member : members) {
-      StateOf(*member).committed.reset();
+    // A member admitted late gets its snapshot before or after this, never
+    // during it: before, and it is among those catching up; after, and the
+    // snapshot holds this commit.
+    const std::scoped_lock stage_lock(stage_mutex_);
+    stage_->Apply(changes);
+    receivers = OweChangeSet();
+    if (receivers.all.empty()) {
+      return {};
     }
+    internal::WireWriter payload;
+    internal::WriteChangeSet(changes, payload);
+    sent = SendChangeSet(receivers.all, payload.parts());
   }
-  internal::WireWriter payload;
-  internal::WriteChangeSet(changes, payload);
-  const std::vector<std::expected<void, Error>> sent =
-      SendChangeSet(members, payload.parts());
+  const std::vector<Member*>& members = receivers.renderers;
+  // The members that render come first in `sent`; a change set not sent to
+  // one catching up shows as its connections closing.
   for (const auto& [member, result] : std::views::zip(members, sent)) {
     if (!result.has_value()) {
       return std::unexpected(
@@ -902,6 +1043,32 @@ std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
     }
   }
   return AwaitCommits(members);
+}
+
+Workers::Receivers Workers::OweChangeSet() {
+  // One look at the roles, so that a member that catches up meanwhile is
+  // counted once, as either.
+  const std::scoped_lock lock(mutex_);
+  if (run_ == Run::kBeforeFirstCommit) {
+    StartRun();
+  }
+  Receivers receivers;
+  std::vector<Member*> catching_up;
+  for (const auto& [session, member] : members_) {
+    const MemberState& state = *states_.at(session);
+    if (state.role == MemberState::Role::kRendering) {
+      receivers.renderers.push_back(member.get());
+    } else if (state.role == MemberState::Role::kCatchingUp &&
+               state.link == MemberState::Link::kOpen) {
+      catching_up.push_back(member.get());
+    }
+  }
+  receivers.all = receivers.renderers;
+  std::ranges::copy(catching_up, std::back_inserter(receivers.all));
+  for (const Member* member : receivers.all) {
+    ++StateOf(*member).change_sets.sent;
+  }
+  return receivers;
 }
 
 std::vector<std::expected<void, Error>> Workers::SendChangeSet(
@@ -933,9 +1100,7 @@ std::expected<void, Error> Workers::AwaitCommits(
   const std::scoped_lock lock(mutex_);
   for (const Member* member : members) {
     const MemberState& state = StateOf(*member);
-    while (!state.committed.has_value() && !state.failure.has_value() &&
-           state.link == MemberState::Link::kOpen &&
-           state.role != MemberState::Role::kLeft) {
+    while (state.IsAwaitingAnswer()) {
       changed_.wait(mutex_);
     }
   }
@@ -949,7 +1114,8 @@ std::expected<void, Error> Workers::AwaitCommits(
           Error(ErrorCode::kUnavailable,
                 std::format("{}: {}", member->Describe(), *state.failure)));
     }
-    if (!state.committed.has_value()) {
+    if (state.change_sets.answered < state.change_sets.sent ||
+        !state.committed.has_value()) {
       return std::unexpected(
           Error(ErrorCode::kUnavailable,
                 std::format("{}: its connections closed during the commit",
@@ -988,16 +1154,80 @@ std::expected<void, Error> Workers::SendProduct(
   return {};
 }
 
-std::expected<void, Error> Workers::ReceiveFilms(
-    std::span<Member* const> members, std::uint32_t number,
-    const device::FilmLayout& layout, device::PassCounter& passes) {
-  for (Member* member : members) {
-    if (auto received = ReceiveFilm(*member, number, layout, passes);
-        !received.has_value()) {
-      return received;
+std::expected<std::vector<Workers::Member*>, Error> Workers::ReceiveFilms(
+    std::uint32_t number, const device::FilmLayout& layout,
+    device::PassCounter& passes) {
+  std::vector<std::uint32_t> received;
+  while (Member* next = NextFilm(received, passes)) {
+    if (auto film = ReceiveFilm(*next, number, layout, passes);
+        !film.has_value()) {
+      return std::unexpected(std::move(film.error()));
+    }
+    received.push_back(next->session);
+  }
+  // Settled, the product takes no member more: the films received are all
+  // of it, from members_ in the order of session ids.
+  const std::scoped_lock lock(mutex_);
+  std::vector<Member*> members;
+  for (const auto& [session, member] : members_) {
+    if (std::ranges::contains(received, session)) {
+      members.push_back(member.get());
     }
   }
-  return {};
+  return members;
+}
+
+Workers::Member* UMBRA_NULLABLE
+Workers::NextFilm(const std::vector<std::uint32_t>& received,
+                  const device::PassCounter& passes) {
+  const std::scoped_lock lock(mutex_);
+  // One wait for every way the product ends, with no timeout: each change
+  // of what it looks at wakes changed_, the counter's through
+  // OnCounterChanged.
+  while (true) {
+    if (Member* pending = PendingFilm(received); pending != nullptr) {
+      return pending;
+    }
+    // Every film is in. A member that still renders may yet return passes,
+    // with a leave on its way, and one that catches up may yet join while
+    // the counter is not spent; spent, the counter stays so.
+    if (passes.IsSpent() || !HasWorkerToWaitFor()) {
+      product_->joining = Product::Joining::kClosed;
+      return nullptr;
+    }
+    changed_.wait(mutex_);
+  }
+}
+
+Workers::Member* UMBRA_NULLABLE
+Workers::PendingFilm(const std::vector<std::uint32_t>& received) const {
+  for (const auto& [session, member] : product_->members) {
+    if (!std::ranges::contains(received, session)) {
+      return member;
+    }
+  }
+  return nullptr;
+}
+
+bool Workers::HasWorkerToWaitFor() const {
+  for (const auto& [session, state] : states_) {
+    if (state->link != MemberState::Link::kOpen || state->failure.has_value()) {
+      continue;
+    }
+    if (state->role == MemberState::Role::kCatchingUp ||
+        (state->role == MemberState::Role::kRendering &&
+         product_->members.contains(session))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void Workers::OnCounterChanged() {
+  // Under the lock, so that the wake cannot fall between a wait's look at
+  // the counter and its sleep.
+  const std::scoped_lock lock(mutex_);
+  changed_.notify_all();
 }
 
 std::optional<Error> Workers::FailureOf(const Member& member) {
@@ -1113,44 +1343,52 @@ void Workers::EndProduct(std::uint32_t number, device::PassCounter& passes,
   }
 }
 
+std::vector<Workers::Member*> Workers::StartProduct(
+    std::uint32_t number, const device::FrameParameters& frame,
+    const device::FilmLayout& layout, device::PassCounter& passes) {
+  // The members that render, and the product they render, in one look: a
+  // member that catches up meanwhile joins the product, or is among them.
+  const std::scoped_lock lock(mutex_);
+  std::vector<Member*> members = Renderers();
+  product_ = std::make_unique<Product>(Product{
+      .number = number,
+      .passes = &passes,
+      .layout = layout,
+      .returned = 0,
+      .frame = &frame,
+      .members = {},
+      .joining = Product::Joining::kOpen,
+  });
+  for (Member* member : members) {
+    product_->members.emplace(member->session, member);
+    StateOf(*member).BeginProduct();
+  }
+  return members;
+}
+
 std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
                                            device::PassCounter& passes,
                                            device::HostFilm& film,
                                            device::BatchLog& /*batches*/) {
-  const std::vector<Member*> members = Renderers();
   const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
-  if (members.empty() || !layout.has_value()) {
+  if (!layout.has_value()) {
     return {};
   }
   const std::uint32_t number = next_product_++;
-  {
-    const std::scoped_lock lock(mutex_);
-    product_ = std::make_unique<Product>(Product{
-        .number = number,
-        .passes = &passes,
-        .layout = *layout,
-        .returned = 0,
-    });
-    for (const Member* member : members) {
-      MemberState& state = StateOf(*member);
-      state.counted = 0;
-      state.blocks.clear();
-      state.kept.reset();
-      state.outbox.clear();
-    }
-  }
-  auto rendered = SendProduct(members, number, frame);
-  if (rendered.has_value()) {
-    rendered = ReceiveFilms(members, number, *layout, passes);
-  }
-  if (rendered.has_value()) {
-    AwaitSettled(members, passes);
-  }
-  EndProduct(number, passes, rendered);
+  // From here on, the coordinator's devices tell Workers when they may
+  // have spent the counter; Workers outlives it.
+  passes.Watch(*this);
+  const std::vector<Member*> members =
+      StartProduct(number, frame, *layout, passes);
+  const auto rendered = SendProduct(members, number, frame).and_then([&] {
+    return ReceiveFilms(number, *layout, passes);
+  });
+  EndProduct(number, passes,
+             rendered.transform([](const std::vector<Member*>& /*films*/) {}));
   if (!rendered.has_value()) {
-    return rendered;
+    return std::unexpected(rendered.error());
   }
-  return MergeFilms(members, *layout, film);
+  return MergeFilms(*rendered, *layout, film);
 }
 
 std::expected<void, Error> Workers::MergeFilms(std::span<Member* const> members,

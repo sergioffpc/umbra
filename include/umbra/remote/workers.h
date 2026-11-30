@@ -64,15 +64,35 @@
 // from 1 up (see include/umbra/remote/films.h). The denoiser then runs once,
 // on the coordinator, on the merged render buffers.
 //
-// A worker is one of the run once its join has arrived. The workers that
-// render are those joined, and still connected, at the run's first commit,
-// which waits for the joins on their way:
-// a worker that joins later stays connected and renders nothing of this
-// run, since it has missed the change sets before it. A coordinator with no
-// device of its own waits, at its first commit, for a worker to join.
-// A worker that fails a commit or a render, or whose connections close
-// during the run without leaving it, fails the render with an error that
-// names it.
+// A worker is one of the run once its join has arrived. The workers joined,
+// and still connected, at the run's first commit, which waits for the joins
+// on their way, render from it. A coordinator with no device of its own
+// waits, at its first commit, for a worker to join.
+//
+// A worker may join at any time after, while the run renders. It has
+// missed the change sets before it, so it first receives a snapshot of the
+// stage as of the last commit (src/remote/stage_copy.h), then the change
+// set of every later commit, in order, on the same data connection:
+//
+//   coordinator                              worker
+//   ... the run renders              ◄── join ── its host and its devices
+//     snapshot (data)                ─────────►  its devices commit it
+//     later change sets (data)       ─────────►  and each after it
+//                                    ◄── committed ── one per change set
+//   once it has committed them all, the product rendering, unless its
+//   counter is spent, or else the next product:
+//     product (control)              ─────────►  as any worker
+//
+// Its blocks come from the product's counter, returned ranges first, as
+// every other worker's, so a worker that joins late changes which machine
+// renders a pass, not whether the pass is merged once. Its film merges in the
+// order of its session id, after those of the workers before it. A commit does
+// not wait for a worker that is still catching up, nor does its failure
+// stop the render: it renders nothing of the run, with a warning.
+//
+// A worker that renders, and fails a commit or a render, or whose
+// connections close during the run without leaving it, fails the render
+// with an error that names it.
 
 #ifndef UMBRA_REMOTE_WORKERS_H_
 #define UMBRA_REMOTE_WORKERS_H_
@@ -117,6 +137,11 @@ struct CommittedMessage;
 struct BlockRequest;
 struct LeaveMessage;
 struct BlockMessage;
+// The copy of the stage that snapshots are written from, in
+// src/remote/stage_copy.h.
+class StageCopy;
+// The writer of a message's payload, in src/remote/wire.h.
+class WireWriter;
 }  // namespace internal
 
 // Whether a coordinator renders on devices of its own besides its workers.
@@ -131,8 +156,9 @@ enum class OwnDevices : std::uint8_t {
 // accepts the workers that connect, from a thread of its own, and sends
 // each a heartbeat every second, from another. Its name is "workers"; it is
 // not counted in the frame's figures, since it is no device of the
-// coordinator's.
-class Workers final : public device::Device {
+// coordinator's. It watches each product's counter, so that its devices
+// tell it when they may have spent it.
+class Workers final : public device::Device, private device::PassWatcher {
  public:
   // Accepts the workers that connect through `listener`, which outlives
   // it, for a coordinator with `own` devices.
@@ -154,12 +180,13 @@ class Workers final : public device::Device {
   // "workers".
   [[nodiscard]] std::string_view name() const override { return "workers"; }
 
-  // Sends `changes` to every worker that renders this run, at the run's
-  // first commit every worker connected so far, and waits until each has
-  // committed it. Without devices of its own, the first commit first waits
-  // for a worker, saying so on stderr. Fails with the first error in the
-  // order of session ids, naming its worker, when one fails to commit or
-  // its connections close.
+  // Applies `changes` to the copy of the stage, sends it to every worker
+  // that renders this run, at the run's first commit every worker
+  // connected so far, and to every worker catching up, and waits until
+  // each that renders has committed it. Without devices of its own, the
+  // first commit first waits for a worker, saying so on stderr. Fails with
+  // the first error in the order of session ids, naming its worker, when
+  // one that renders fails to commit or its connections close.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override;
 
@@ -167,10 +194,13 @@ class Workers final : public device::Device {
   [[nodiscard]] bool IsCounted() const override { return false; }
 
   // Has every worker that renders take blocks of `passes` until none is
-  // left, then merges their films in the order of their session ids into
-  // `film`, once, after the last. A worker that leaves returns the passes
-  // it did not render to `passes`, for the others and the coordinator's
-  // devices to take. A product no worker rendered a pass of leaves `film`
+  // left, and every worker that catches up while some are left too, then
+  // merges their films in the order of their session ids into `film`,
+  // once, after the last. A worker that leaves returns the passes it did
+  // not render to `passes`, for the others and the coordinator's devices to
+  // take. It returns once every worker the product went to has sent its
+  // film and `passes` is spent, or once no worker can take part in the
+  // product any more. A product no worker rendered a pass of leaves `film`
   // with none. `batches` stays empty: the batches are the workers'. Fails
   // with the first error, as Commit.
   [[nodiscard]] std::expected<void, core::Error> Render(
@@ -178,6 +208,10 @@ class Workers final : public device::Device {
       device::HostFilm& film, device::BatchLog& batches) override;
 
  private:
+  // Wakes the waits on changed_: a device of the coordinator's may have
+  // spent the product's counter.
+  void OnCounterChanged() override UMBRA_EXCLUDES(mutex_);
+
   // One worker, as it joined, defined in src/remote/workers.cc.
   struct Member;
   // What changes of a worker during the run, defined there too.
@@ -192,8 +226,8 @@ class Workers final : public device::Device {
   enum class Run : std::uint8_t {
     // No commit yet: every worker that connects will render.
     kBeforeFirstCommit,
-    // The first commit has gone out: a worker that connects now renders
-    // nothing of the run.
+    // The first commit has gone out: a worker that connects now catches up
+    // from a snapshot.
     kCommitted,
   };
 
@@ -205,10 +239,16 @@ class Workers final : public device::Device {
   // kJoinWait, or before `stop`.
   void Serve(Member& member, const std::stop_token& stop)
       UMBRA_EXCLUDES(mutex_);
-  // Moves `member`, whose join has arrived, from joining_ to members_, as
-  // a worker that renders the run when the run's first commit is still to
-  // come, and says so on stderr.
-  void Admit(Member& member) UMBRA_EXCLUDES(mutex_);
+  // Moves `member`, whose join has arrived, from joining_ to members_, and
+  // says so on stderr: as a worker that renders the run when the run's
+  // first commit is still to come, and otherwise as one that catches up,
+  // sending it the snapshot.
+  void Admit(Member& member) UMBRA_EXCLUDES(mutex_, stage_mutex_);
+  // Admits `member` once the run's first commit has gone out: sends it the
+  // snapshot of the stage, under stage_mutex_, so that the change sets of
+  // later commits follow it, and the copy of the stage, which the snapshot
+  // views, does not change while it goes out; a commit waits meanwhile.
+  void AdmitLate(Member& member) UMBRA_EXCLUDES(mutex_, stage_mutex_);
   // The control connections of the members still connected.
   [[nodiscard]] std::vector<cluster::Connection*> OpenControls() const
       UMBRA_EXCLUDES(mutex_);
@@ -249,22 +289,63 @@ class Workers final : public device::Device {
   // The workers that render this run, in the order of session ids; at the
   // first commit, every member still connected becomes one of them. Waits
   // first, without devices of its own, until a worker has joined.
-  [[nodiscard]] std::vector<Member*> Renderers() UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] std::vector<Member*> Renderers() UMBRA_REQUIRES(mutex_);
   // Waits until each of `members` has answered the commit, and gives the
   // first failure, in their order.
   [[nodiscard]] std::expected<void, core::Error> AwaitCommits(
       std::span<Member* const> members) UMBRA_EXCLUDES(mutex_);
+  // Records product `number`, of `frame`, its films laid out as `layout`,
+  // rendered from `passes`, as the one rendering, going to every worker
+  // that renders, and gives them.
+  [[nodiscard]] std::vector<Member*> StartProduct(
+      std::uint32_t number, const device::FrameParameters& frame,
+      const device::FilmLayout& layout, device::PassCounter& passes)
+      UMBRA_EXCLUDES(mutex_);
   // Sends product `number`, of `frame`, to each of `members`; one that has
   // left is skipped.
   [[nodiscard]] std::expected<void, core::Error> SendProduct(
       std::span<Member* const> members, std::uint32_t number,
       const device::FrameParameters& frame) UMBRA_EXCLUDES(mutex_);
-  // Waits for the film of product `number` of each of `members`, in their
-  // order, as ReceiveFilm.
-  [[nodiscard]] std::expected<void, core::Error> ReceiveFilms(
-      std::span<Member* const> members, std::uint32_t number,
-      const device::FilmLayout& layout, device::PassCounter& passes)
-      UMBRA_EXCLUDES(mutex_);
+  // Waits for the film of product `number` of every member it goes to,
+  // those that join it while it renders too, as ReceiveFilm, until NextFilm
+  // finds the product settled, and gives those members, in the order of
+  // session ids. Fails with the first film that fails.
+  [[nodiscard]] std::expected<std::vector<Member*>, core::Error> ReceiveFilms(
+      std::uint32_t number, const device::FilmLayout& layout,
+      device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+  // The end of a product, in one wait on changed_: the first member the
+  // product goes to whose session is not in `received`, as soon as there
+  // is one; null once the product is settled, when `passes` is spent or no
+  // worker can take part in it any more (HasWorkerToWaitFor), and then it
+  // marks the product settled, so that no member joins it. The counter
+  // wakes the wait when a device of the coordinator's finds no pass to
+  // take; Workers itself wakes it when a block is handed out or counted, a
+  // member catches up, leaves, fails or closes.
+  [[nodiscard]] Member* UMBRA_NULLABLE
+  NextFilm(const std::vector<std::uint32_t>& received,
+           const device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+  // The first member the product goes to whose session is not in
+  // `received`, or null.
+  [[nodiscard]] Member* UMBRA_NULLABLE PendingFilm(
+      const std::vector<std::uint32_t>& received) const UMBRA_REQUIRES(mutex_);
+  // Whether a worker may still take part in the product, so that its
+  // counter may yet be spent by a worker: one it goes to that still renders
+  // it, connected and not failed, which may return passes as it leaves, or
+  // one catching up, connected and not failed, which may join it.
+  [[nodiscard]] bool HasWorkerToWaitFor() const UMBRA_REQUIRES(mutex_);
+  // The members a change set goes to.
+  struct Receivers {
+    // Those that render, which the commit waits for, in the order of
+    // session ids.
+    std::vector<Member*> renderers;
+    // Those, then the members catching up still connected.
+    std::vector<Member*> all;
+  };
+
+  // Counts the change set of a commit as owed by every member that renders,
+  // at the run's first commit after StartRun, and by every member catching
+  // up still connected, and gives them.
+  [[nodiscard]] Receivers OweChangeSet() UMBRA_EXCLUDES(mutex_);
   // Waits for `member`'s film of product `number`, laid out as `layout`,
   // unless the reader of its leave has read it, and counts its passes into
   // `passes`' progress. Fails when the film holds more passes than were
@@ -302,12 +383,35 @@ class Workers final : public device::Device {
   static void Disconnect(Member& member);
   // Records that `member`'s connections closed, and wakes the waits.
   void MarkClosed(const Member& member) UMBRA_EXCLUDES(mutex_);
-  // Records `member`'s answer to the commit, `committed`, and wakes the
-  // waits.
+  // Records `member`'s answer to a change set, `committed`, and wakes the
+  // waits. A member catching up that has now committed every change set
+  // sent to it renders from then on: the product rendering, which is sent
+  // it, when its counter has passes left, or else the next.
   void RecordCommitted(
-      const Member& member,
+      Member& member,
       std::expected<internal::CommittedMessage, core::Error> committed)
       UMBRA_EXCLUDES(mutex_);
+  // Whether a member catching up has caught up, and what it renders first.
+  enum class CaughtUp : std::uint8_t {
+    // It has not: it is not catching up, or has a change set to answer, or
+    // failed one.
+    kNo,
+    // It renders the product rendering, which is written for it.
+    kProductRendering,
+    // The product rendering has no pass left: it renders from the next.
+    kNextProduct,
+    // It failed a change set, or its answer was unreadable: it renders
+    // nothing of the run.
+    kFailed,
+  };
+
+  // Makes `member` one that renders when it was catching up and has
+  // answered, well, every change set it was sent, and then one of the
+  // members the product rendering goes to, unless its counter is spent or
+  // it is settled, writing the product into `out`. Records a failure of
+  // the member when its last answer is one.
+  [[nodiscard]] CaughtUp CatchUp(Member& member, internal::WireWriter& out)
+      UMBRA_REQUIRES(mutex_);
   // The block that answers `member`'s `request`, from the product's
   // counter, after counting the passes it has taken into the progress;
   // empty when it renders no product of that number, or the counter is
@@ -364,12 +468,6 @@ class Workers final : public device::Device {
   void EndProduct(std::uint32_t number, device::PassCounter& passes,
                   const std::expected<void, core::Error>& rendered)
       UMBRA_EXCLUDES(mutex_);
-  // Once every film of the product is in, waits until no worker of
-  // `members` that still renders it can return a pass: the counter is
-  // spent, or each has left, closed or failed, so that a leave on its way
-  // has returned its passes before the product ends.
-  void AwaitSettled(std::span<Member* const> members,
-                    device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
   // Starts the run at its first commit: waits for the joins on their way,
   // and for a worker without devices of its own, then has every member
   // still connected render it.
@@ -391,10 +489,20 @@ class Workers final : public device::Device {
   cluster::Listener* listener_;
   // See OwnDevices.
   OwnDevices own_;
+  // Held while the copy of the stage changes, and while a snapshot or a
+  // change set goes out, so that every worker receives its snapshot and
+  // the change sets after it in the order of the commits. Taken before
+  // mutex_, never after.
+  std::mutex stage_mutex_;
+  // The stage as of the last commit, which a worker that joins late
+  // catches up from; never null.
+  std::unique_ptr<internal::StageCopy> stage_ UMBRA_GUARDED_BY(stage_mutex_);
   // Guards the members, their states, the run and the product.
   mutable std::mutex mutex_;
-  // Woken when a worker connects, commits, fails or closes; waits on
-  // mutex_ itself.
+  // Woken when a worker connects, commits, catches up, takes or counts
+  // passes, leaves, fails or closes, and by the product's counter when a
+  // device of the coordinator's finds no pass to take; waits on mutex_
+  // itself.
   std::condition_variable_any changed_;
   // Every worker that joined, by session id; none is removed before the
   // destructor, so a Member* stays valid.
