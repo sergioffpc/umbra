@@ -189,6 +189,13 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         metavar="N",
         help=f"how long to fuzz each target (default {commands.FUZZ_SECONDS})",
     )
+    since = argparse.ArgumentParser(add_help=False)
+    since.add_argument(
+        "--since",
+        metavar="BASE",
+        help="analyse only the files changed since the commit BASE, and what"
+        " they affect",
+    )
     return {
         commands.Option.PRESET: preset,
         commands.Option.AUDIT_PRESET: audit_preset,
@@ -216,6 +223,7 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         commands.Option.ASSETS_DIR: assets_dir,
         commands.Option.ASSET_FILES: asset_files,
         commands.Option.FUZZ: fuzz,
+        commands.Option.SINCE: since,
     }
 
 
@@ -345,6 +353,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         signature=getattr(args, "signature", None),
         fuzz_targets=fuzz_targets(getattr(args, "fuzz_target", None)),
         fuzz_seconds=getattr(args, "fuzz_seconds", commands.FUZZ_SECONDS),
+        since=getattr(args, "since", None),
     )
     return commands.execute(args.command.steps(options))
 
