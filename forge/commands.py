@@ -102,6 +102,7 @@ class Option(enum.Enum):
     ASSETS_DIR = enum.auto()
     ASSET_FILES = enum.auto()
     FUZZ = enum.auto()
+    SINCE = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -159,6 +160,8 @@ class Options:
         pr_label: The label of the pull requests, for bump-submodules.
         fuzz_targets: The targets that fuzz runs.
         fuzz_seconds: How long fuzz runs each target, in seconds.
+        since: The commit lint compares HEAD with, linting only what
+            changed since; None to lint every file.
     """
 
     preset: Preset = Preset.DEBUG
@@ -193,6 +196,7 @@ class Options:
     signature: str | None = None
     fuzz_targets: tuple[str, ...] = FUZZ_TARGETS
     fuzz_seconds: int = FUZZ_SECONDS
+    since: str | None = None
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -425,15 +429,17 @@ def lint(options: Options) -> list[Step]:
     The validators shared with the git hooks (the file validators on every
     tracked file, the current branch name, the commit messages since
     develop), the formatting, then clang-tidy, the clang-query rules, pylint,
-    actionlint and the Python embedded in the workflows.
+    actionlint and the Python embedded in the workflows: over every file, or
+    with --since over the files changed since that commit and what they
+    affect (see checks/lint.py).
     """
-    del options  # Unused: lint takes no options.
+    since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
-        Call("checks.lint"),
+        Call("checks.lint", since),
     ]
 
 
@@ -890,12 +896,16 @@ COMMANDS = (
         "Check without changing any file: validators, formatting, static"
         " analysis.",
         lint,
+        (Option.SINCE,),
         details=(
             "Runs the validators shared with the git hooks (the file "
             "validators on every tracked file, the current branch name, the "
             "commit messages since develop), the formatting check, then "
             "clang-tidy, the clang-query rules, pylint, actionlint and the "
-            "embedded Python checks."
+            "embedded Python checks. With --since BASE, the static analysis "
+            "covers only the files changed since BASE and the translation "
+            "units they affect, or every file when the change reaches them "
+            "all (the build configuration, the image, the rules)."
         ),
     ),
     Command(

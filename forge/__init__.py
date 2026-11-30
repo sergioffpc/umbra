@@ -12,7 +12,7 @@ parses the command line. The pre-push hook builds and tests through
 ``main(argv)``: ``pin`` (the devcontainer's image pin), ``pull_request`` (the
 branch name, title and commits of a pull request), ``third_party`` (the
 versions manifest and licenses), ``release`` (the version, changelog and tags
-of a release branch), ``changes`` (whether a pull request changes code),
+of a release branch), ``changes`` (which jobs a pull request needs),
 ``image`` (the pinned image), ``gpu_module`` (the GPU module of a build tree),
 ``no_gcc_runtime`` and ``no_libcuda`` (the libraries that ELF files need,
 read by ``elf``) and ``modules`` (an acyclic target graph). Those of the deps

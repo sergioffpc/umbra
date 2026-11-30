@@ -132,12 +132,12 @@ jobs:
       - name: Versions, changelog and tags
         run: python3 -m forge release
 
-  # Whether a pull request changes more than documentation: Markdown files and
-  # docs/. One that does not skips the image job and so every job that runs in
-  # the image (build, sanitizers, format, lint, modules); GitHub counts a
-  # skipped required check as passed. The files are those of the whole pull
-  # request, renames counted by both names. Pushes and dispatched runs always
-  # build.
+  # Which jobs a pull request needs, by the kinds of files it changes (see
+  # forge/changes.py): `code` when it changes more than documentation, which
+  # the image job and the jobs that need only the image (format, lint) run
+  # on; `cpp` when it changes the C++ code or what builds it, which the
+  # build, sanitizer and module jobs run on. GitHub counts a skipped required
+  # check as passed. Pushes and dispatched runs run every job.
   changes:
     runs-on: ubuntu-26.04
     permissions:
@@ -145,6 +145,7 @@ jobs:
       pull-requests: read
     outputs:
       code: ${{ steps.files.outputs.code }}
+      cpp: ${{ steps.files.outputs.cpp }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -188,7 +189,8 @@ jobs:
         run: python3 -m forge image
 
   build-debug:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -215,7 +217,8 @@ jobs:
         run: python3 -m forge audit --preset debug
 
   build-release:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -322,7 +325,8 @@ jobs:
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
   sanitize-address:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -352,7 +356,8 @@ jobs:
   # with address space randomization disabled when the runner's randomization
   # is too strong for its memory layout.
   sanitize-thread:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -380,7 +385,8 @@ jobs:
   # RTSan: the functions declared [[clang::nonblocking]], and what they call
   # in third-party libraries, neither allocate, lock nor block.
   sanitize-realtime:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -431,9 +437,13 @@ jobs:
 
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
   # then clang-tidy, the clang-query rules, pylint, actionlint and the checks
-  # of the Python embedded in the workflows. clang-tidy's cache (see
-  # checks/lint.py) is restored from the latest one of the image, on the
-  # branch or else its base branch, and saved even when the job fails.
+  # of the Python embedded in the workflows. On a pull request, the static
+  # analysis covers only the files it changes and what they affect: the
+  # checkout is the merge of the pull request into its base, whose first
+  # parent is the base (see checks/lint.py). A push lints every file, which
+  # keeps the cache warm for the pull requests. clang-tidy's cache is
+  # restored from the latest one of the image, on the branch or else its
+  # base branch, and saved even when the job fails.
   lint:
     needs: image
     runs-on: ubuntu-26.04
@@ -450,6 +460,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents: the base and the head.
+          fetch-depth: 2
 
       # The job runs as root on a checkout owned by the runner's user.
       - name: Trust the checkout
@@ -463,7 +475,9 @@ jobs:
           restore-keys: clang-tidy-${{ needs.image.outputs.ref }}-
 
       - name: Lint
-        run: python3 -m forge lint
+        env:
+          SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python3 -m forge lint ${SINCE:+--since "$SINCE"}
 
       - name: Save the clang-tidy cache
         if: always()
@@ -476,7 +490,8 @@ jobs:
   # accepts cycles between static libraries, so forge checks the graph that
   # CMake writes.
   modules:
-    needs: image
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
     runs-on: ubuntu-26.04
     permissions:
       contents: read

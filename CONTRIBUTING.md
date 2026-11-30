@@ -319,6 +319,24 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `format --check`, `lint` and the commands that check what CI checks, such as
 `pin`, `third-party`, `descriptions`, `modules` and `release-image`.
 
+A pull request runs only the jobs its changes need, by the kinds of files it
+changes (`forge/changes.py`):
+
+| Changes | Jobs beyond `conventions`, `third-party` and `descriptions` |
+| --- | --- |
+| Documentation only: Markdown files and `docs/` | none |
+| Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `format` and `lint` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job |
+
+On a pull request, `lint` analyses only what it changes: clang-tidy and the
+clang-query rules the translation units its files affect, pylint every
+Python file when it changes one, actionlint every workflow when it changes
+one. It lints every file when the pull request changes what they all depend
+on: a `CMakeLists.txt`, `cmake/`, `CMakePresets.json`, the image
+(`docker/`, `.devcontainer/`, `third_party/`), a linter's configuration or
+rules, or the scripts that select the files and run the linters. A push to `develop` or `main` runs every
+job over every file.
+
 ## Writing code
 
 ### Safety rules
@@ -816,6 +834,12 @@ Umbra follows git flow:
   on GitHub once its required checks pass. The repository's rulesets apply
   to administrators too: nobody pushes to `main` or `develop` directly, and
   a push to a pull request's branch dismisses the reviews it had.
+- The ruleset of `main` requires a pull request to be up to date with it
+  before it merges; that of `develop` does not, so that a merge does not
+  send every other open pull request through a rebase and its CI again.
+  The squash merge keeps `develop` linear, and the CI of the push to
+  `develop` checks what the merges made: when it fails, fix or revert the
+  merge that broke it at once.
 - Features and bugfixes are **squash-merged** into `develop`. The ruleset of
   `main` allows only merge commits, and that of `develop` both squash and
   merge commits, since a release or hotfix is merged into it too. GitHub
