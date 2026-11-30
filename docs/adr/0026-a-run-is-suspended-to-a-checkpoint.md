@@ -1,5 +1,11 @@
 # A run is suspended to a checkpoint, resumed from it, or cancelled
 
+This decision is revised by
+docs/adr/0030-a-run-writes-into-its-own-directory.md, under which the
+checkpoint is the file `checkpoint` in the run's directory,
+`--checkpoint=<file>` and `--resume=<file>` are gone, and
+`--checkpoint=none` is `--no-checkpoint`.
+
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred
 frames runs for hours, often under a scheduler, in a container, or on a

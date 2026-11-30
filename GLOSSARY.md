@@ -202,6 +202,12 @@ completed, cancelled or failed
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ job, render for the whole run
 
+**Run directory**:
+The directory that holds every file a run writes: its render products, its
+checkpoint, its report and its movies, at `<root>/<scene>/<settings>/`. It
+belongs to umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
+_Avoid:_ output directory, render folder
+
 **Checkpoint**:
 The one file that holds a run's frames in progress, their films and the
 passes they hold, with the run's identity, from which a suspended or
