@@ -76,6 +76,8 @@ MP4 file with one AV1 stream, given a size, a sample aspect ratio, a frame
 rate, the color description and the HDR10 static metadata, encodes the
 10-bit Y′CbCr 4:2:0 pictures appended to it with libaom at constant
 quality, and finishes it, into a temporary file renamed over the movie's.
+`umbra::movie` (`src/movie/`) computes the pictures and the metadata it
+writes.
 FFmpeg is linked as its shared LGPL libraries, libavcodec, libavformat and
 libavutil, and libaom through libavcodec
 (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).

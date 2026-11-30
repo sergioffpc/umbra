@@ -3,7 +3,8 @@
 //
 // The bridge to OpenImageIO, which reads and writes umbra's images: it runs
 // on the oneTBB pool (docs/adr/0001-onetbb-thread-pool.md), with OpenEXR's own
-// thread pool off. It writes the render products as OpenEXR files.
+// thread pool off. It writes the render products as OpenEXR files, and
+// reads them back to encode a movie of them.
 //
 // OpenEXR stores scene-linear values as they are, unclamped, in half
 // (16-bit) or full (32-bit) floats, so a render product keeps the radiance
@@ -22,7 +23,9 @@
 #include <expected>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -115,6 +118,40 @@ struct ExrWritten {
 // kUnavailable when it cannot, the file left as it was.
 [[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
     const ExrImage& image);
+
+// What ReadExrHeader reads of an OpenEXR file: its windows, its layers and
+// the attributes of a frame of a sequence.
+struct ExrHeader {
+  // The display window: its top left pixel, and its width and height.
+  std::array<std::int32_t, 2> display_origin{};
+  std::array<std::int32_t, 2> display_size{};
+  // The data window: its top left pixel, and its width and height.
+  std::array<std::int32_t, 2> data_origin{};
+  std::array<std::int32_t, 2> data_size{};
+  // The width of a pixel over its height, as displayed.
+  float pixel_aspect_ratio = 1.0F;
+  // The layers, the prefixes of its channels before their last dot, in the
+  // order of their first channel; a channel without a dot is in the layer
+  // "".
+  std::vector<std::string> layers;
+  // Its frame attribute, if it has one.
+  std::optional<double> frame;
+  // Its framesPerSecond attribute, if it has one.
+  std::optional<ExrRational> frames_per_second;
+};
+
+// Reads the header of the OpenEXR file `file`, its first part, without its
+// pixels. Fails with kNotFound when it does not exist, and kUnavailable when
+// it cannot be read or is not an OpenEXR file.
+[[nodiscard]] std::expected<ExrHeader, core::Error> ReadExrHeader(
+    std::string_view file);
+
+// The R, G and B channels of `layer` of the OpenEXR file `file`, its first
+// part, over its data window, as floats: three per pixel, the pixels row by
+// row from the top left. Fails with kInvalidArgument when the layer lacks
+// one of them, and kUnavailable when the file cannot be read.
+[[nodiscard]] std::expected<std::vector<float>, core::Error> ReadExrRgb(
+    std::string_view file, std::string_view layer);
 
 }  // namespace umbra::ext::oiio
 

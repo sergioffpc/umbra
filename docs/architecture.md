@@ -63,7 +63,8 @@ shows the direction of the camera rays (see the README's Status).
   USD stage (.usda, .usdc, .usdz,  ──────────────► │              │ ──► OpenEXR files,
   with its layers, textures,        read through   │              │     one per render
   IES profiles, .oso shaders)       Hydra          │              │     product and frame
-                                                   │              │
+                                                   │              │ ──► MP4 movies, one
+                                                   │              │     per product (encode)
   $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
                                                    │              │     images over TCP
   other machines of its    ◄──── mDNS, TCP ──────► │              │
@@ -83,7 +84,8 @@ shows the direction of the camera rays (see the README's Status).
 | User | The command and its options in; on stderr, the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)); the exit status. |
 | USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
-| OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`). |
+| OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`); `umbra encode` reads them back. |
+| MP4 movies | `umbra encode`'s movie of each product of a run: HDR10 AV1, its rate from the frames' `framesPerSecond` and spacing ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
 | Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each worker's two TCP connections to the coordinator: its join and the change sets, blocks of sample passes and frame parameters it renders from, one merged film per render product back, its leave with the passes it returns, and heartbeats both ways ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)). |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
@@ -109,6 +111,7 @@ own, and other operating systems or GPU vendors.
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Remote devices are reached over TCP ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)) | A coordinator's workers render as one more device of its render: each holds a replica of the render data, built from the change sets it receives, takes blocks of passes from the product's counter, and sends back one merged film; the coordinator merges and denoises. |
 | Workers find their coordinator by mDNS ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a worker browses for it. umbra speaks mDNS itself, with no daemon. |
+| Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` reads a completed run's frames from its run directory, through the stage's render settings, and encodes each product's into one HDR10 AV1 MP4 in two passes, through OpenColorIO's ACES 2.0 HDR view. |
 
 ## 5. Building block view
 
@@ -151,6 +154,11 @@ own, and other operating systems or GPU vendors.
 │       ocio, osl, opensubdiv, openvdb, json, mdns, ffmpeg             │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
+│ movie  for `umbra encode` of apps/umbra: a product's frames into an  │
+│        HDR10 AV1 movie, PQ, Y′CbCr 4:2:0 and MaxCLL, over the ext    │
+│        bridges oiio, ocio and ffmpeg                                 │
+└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
 │ cluster  the transport between a coordinator and its workers: two    │
 │          connections each, framed messages, handshake; TCP or memory │
 └──────────────────────────────────────────────────────────────────────┘
@@ -167,7 +175,8 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, refuses a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. | `apps/umbra/main.cc` |
+| `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
@@ -496,6 +505,43 @@ When the coordinator's render returns, `Workers` tells every worker the
 run is over and closes the connections; the worker destroys its devices,
 which frees their render data, and searches for the next coordinator.
 
+### Encoding a movie
+
+```text
+umbra encode scene.usda                                     apps/umbra
+  read the render settings and the products' names from     delegate
+    the stage's layers, without payloads
+  the run directory <root>/<scene>/<settings>: missing,     apps/umbra
+    or holding a checkpoint: usage error
+  for each product with a frame token: its frames, the      apps/umbra
+    files its productName gives for some frame, and its
+    movie <product>.mp4 beside them, refused if it exists
+  for each movie: read every frame's header; one rate,      movie, ext::oiio
+    window and aspect ratio, even size, evenly spaced,
+    the layer present
+  for each movie:
+    each frame: read its layer into the     [measuring]     movie, ext::oiio
+      display window, convert it through                    ext::ocio
+      the ACES 2.0 HDR view to PQ, and
+      measure its light levels
+    open <product>.mp4.tmp with MaxCLL and MaxFALL          ext::ffmpeg
+    each frame: read and convert it again,  [encoding]      movie, ext::ocio
+      into Y′CbCr 4:2:0, and append it                      ext::ffmpeg
+    finish the movie, renamed over <product>.mp4            ext::ffmpeg
+    the movie's summary line                                apps/umbra
+```
+
+Every check runs before the first frame is converted, so a usage error
+costs a read of the headers. The frames are read twice rather than kept,
+since the movie's static metadata must be in its header, before the first
+picture, and is known only once every picture is seen; a long movie needs
+the memory of one picture. The rate is `framesPerSecond` over the time
+codes between two frames, as exact fractions; frames missing between the
+first and the last are listed. libaom encodes on its own threads, at a
+fixed constant quality. The two bracketed steps are phases of the progress,
+"Measuring <movie>" and "Encoding <movie>"
+([0023](adr/0023-phases-are-timed-and-reported.md)).
+
 ### Finding the coordinator
 
 ```text
@@ -650,7 +696,10 @@ logic stays outside the bridges
 ACEScg is the reference color space. OpenColorIO, through its bridge,
 converts every color the delegate syncs from the color space it was authored
 in, with the config `$OCIO` names or OpenColorIO's built-in CG config
-([0007](adr/0007-spectral-rendering-from-acescg.md)). Color spaces, the
+([0007](adr/0007-spectral-rendering-from-acescg.md)). Movies leave ACEScg
+through the config's display `Rec.2100-PQ - Display` and its view
+`ACES 2.0 - HDR 1000 nits (P3 D65)`
+([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). Color spaces, the
 config and the transforms between them are explained in
 `include/umbra/ext/ocio/ocio.h`.
 

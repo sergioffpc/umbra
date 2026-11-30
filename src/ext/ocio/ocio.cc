@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The OpenColorIO bridge: its logging, its config, and the conversion of
-// colors into ACEScg. Color spaces and their transforms are explained in
-// include/umbra/ext/ocio/ocio.h.
+// colors into ACEScg and out of it, through a view, to a display. Color spaces
+// and their transforms are explained in include/umbra/ext/ocio/ocio.h.
 //
 // How a color converts into ACEScg:
 //   1. Check that the numbers are whole RGB triples.
@@ -17,6 +17,7 @@
 
 #include "umbra/ext/ocio/ocio.h"
 
+#include <Imath/ImathVec.h>
 #include <OpenColorIO/OpenColorABI.h>
 #include <OpenColorIO/OpenColorIO.h>
 #include <OpenColorIO/OpenColorTypes.h>
@@ -118,6 +119,25 @@ std::expected<colorio::ConstColorSpaceRcPtr, Error> FindColorSpace(
   return space;
 }
 
+// Checks that `config` has the display `display` and its view `view`; fails
+// with kNotFound, naming both and the config, otherwise.
+std::expected<void, Error> FindDisplayView(const colorio::Config& config,
+                                           std::string_view display,
+                                           std::string_view view) {
+  const std::string display_name(display);
+  const int views = config.getNumViews(display_name.c_str());
+  for (int index = 0; index < views; ++index) {
+    if (std::string_view(config.getView(display_name.c_str(), index)) == view) {
+      return {};
+    }
+  }
+  return std::unexpected(Error(
+      ErrorCode::kNotFound,
+      std::format("OpenColorIO: the config '{}' has no display '{}' with a "
+                  "view '{}'",
+                  config.getName(), display, view)));
+}
+
 }  // namespace
 
 std::expected<void, Error> Initialize() {
@@ -182,6 +202,47 @@ std::expected<void, Error> ConvertToAcescg(std::string_view color_space,
         Error(ErrorCode::kInvalidArgument,
               std::format("OpenColorIO: cannot convert '{}' into {}: {}",
                           color_space, kReferenceSpace, error.what())));
+  }
+  return {};
+}
+
+// OpenColorIO reads a V3f as packed RGB, three floats and nothing else.
+static_assert(sizeof(Imath::V3f) == 3 * sizeof(float));
+
+std::expected<void, Error> ConvertToDisplay(std::string_view display,
+                                            std::string_view view,
+                                            std::span<Imath::V3f> pixels) {
+  try {
+    const colorio::ConstConfigRcPtr config = colorio::GetCurrentConfig();
+    if (auto reference = FindColorSpace(*config, kReferenceSpace);
+        !reference.has_value()) {
+      return std::unexpected(reference.error());
+    }
+    if (auto found = FindDisplayView(*config, display, view);
+        !found.has_value()) {
+      return found;
+    }
+    if (pixels.empty()) {
+      return {};
+    }
+    const colorio::DisplayViewTransformRcPtr transform =
+        colorio::DisplayViewTransform::Create();
+    transform->setSrc(kReferenceSpace);
+    transform->setDisplay(std::string(display).c_str());
+    transform->setView(std::string(view).c_str());
+    // The config caches its processors: asking again is cheap.
+    const colorio::ConstCPUProcessorRcPtr processor =
+        config->getProcessor(transform)->getDefaultCPUProcessor();
+    // The pixels are packed RGB, as an image one row high.
+    const colorio::PackedImageDesc image(
+        pixels.data(), static_cast<std::int64_t>(pixels.size()), 1, 3);
+    processor->apply(image);
+  } catch (const std::exception& error) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("OpenColorIO: cannot convert {} to the display '{}' "
+                          "through the view '{}': {}",
+                          kReferenceSpace, display, view, error.what())));
   }
   return {};
 }

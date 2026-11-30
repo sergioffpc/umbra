@@ -246,8 +246,10 @@ render products, for people to play
 _Avoid:_ video, clip, sequence (the frames it is made from)
 
 **Encode**:
-Turning a sequence of render products into a movie, from the files alone,
-without the stage (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+Turning the frames of a render product of a completed run into a movie,
+finding them in the run directory through the stage's render settings
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md,
+docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ export, transcode, render (which makes the frames)
 
 ## Color

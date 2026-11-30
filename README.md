@@ -171,7 +171,8 @@ Every render writes into a run directory of its own,
 
 So a preview and a final render of one scene sit side by side. In it, each
 render product is written where its `productName` says, relative to the run
-directory, and `--stats` writes `stats.jsonl`. A product whose `productName`
+directory, `--stats` writes `stats.jsonl`, and `umbra encode` writes each
+product's movie (see [Making a movie](#making-a-movie)). A product whose `productName`
 is an absolute path is written there, outside the run directory.
 
 ```sh
@@ -228,6 +229,65 @@ its files carry `frame` alone.
 ```sh
 oiiotool --info -v renders/scene/final/frame.0001.exr    # shows frame and framesPerSecond
 ```
+
+### Making a movie
+
+```sh
+umbra render shot010.usda --frames=1..240    # renders/shot010/<settings>/beauty.0001.exr, ...
+umbra encode shot010.usda                    # renders/shot010/<settings>/beauty.mp4
+```
+
+`umbra encode` turns the frames of a completed run into one movie per render
+product, to play in any player or browser: HDR10 AV1 video in an MP4 file. It
+takes the scene and the options of the run it encodes, `--settings=<prim>`
+and `--root=<dir>`, and finds its run directory as `umbra render` does. It
+reads only the stage's render settings, without loading its payloads, so the
+scene must still be there. For each product whose `productName` has a frame
+token, it finds the product's frames in the run directory and writes the
+movie beside them, named after the product's file name without its frame
+token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A product without
+a frame token holds one image, which makes no movie: it is left out with a
+warning. Settings without products render `<scene>.<frame>.exr`, whose movie
+is `<scene>.mp4`.
+
+Before it encodes anything, `umbra encode` fails with a usage error (exit
+status 2) when:
+
+- the run directory does not exist;
+- the run directory holds a `checkpoint`: the run has not completed, since
+  it is suspended, failed or still rendering;
+- a product with a frame token has no frames, as after a rename in the
+  scene;
+- a frame lacks `frame` or `framesPerSecond`, the frames disagree on their
+  rate, display window or pixel aspect ratio, the display window's width or
+  height is odd, or frames are missing between the first and the last, which
+  the error lists;
+- a movie exists, unless `--overwrite` says to encode it again.
+
+The movie plays at `framesPerSecond` over the time codes between two
+frames: frames rendered with `--step=2` from a stage of 24 time codes per
+second play at 12 frames per second, so the movie lasts as long as the
+animation. There is no option for the rate. Each picture is the frames'
+display window, black where the data window does not reach, with their pixel
+aspect ratio. It shows the layer `denoisedColor` when the frames have one,
+`color` otherwise, or the one `--layer=<name>` names.
+
+The colors go through OpenColorIO's display `Rec.2100-PQ - Display` and its
+view `ACES 2.0 - HDR 1000 nits (P3 D65)`, from the config `$OCIO` names or
+OpenColorIO's built-in CG config: the view maps the scene's light to at most
+1000 cd/m² in the P3-D65 gamut, and the display encodes it with PQ. The movie
+is 10-bit Y′CbCr 4:2:0 with BT.2020's matrix, in limited range, flagged as
+BT.2020 primaries and PQ, with the view's mastering display (P3-D65, 0.0001
+to 1000 cd/m²) and the MaxCLL and MaxFALL measured over its pictures, so a
+first pass reads every frame before the second encodes it. An HDR screen
+shows its highlights; on an SDR screen, the player tone-maps it.
+
+libaom encodes at a constant quality, `cq-level` 20, with `cpu-used` 6,
+rows in parallel, on every hardware thread. The values are fixed: they keep
+a render's noise and gradients free of visible artifacts. The movie is
+written into its name with `.tmp` appended and renamed when complete, so a
+failed encode leaves nothing behind. The progress of both passes and a
+summary line, with the rate, the size, MaxCLL and MaxFALL, go to stderr.
 
 ### Watching a render
 
@@ -632,7 +692,7 @@ not know reads every line of the same `schema`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--overwrite`, or several frames into a product without a frame token. |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--overwrite`, several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 
 ## Preparing a scene
 
