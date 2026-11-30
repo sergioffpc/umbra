@@ -11,7 +11,7 @@
 # builder's clang, libc++ and libFuzzer are built for it. umbra's toolchain
 # image is Ubuntu 26.04, whose C library is newer than the runner's, and a
 # private package. The targets need only Imath and mjansson/mdns, which
-# build.sh builds from their submodules, and CMake 4.2, which umbra's
+# build.sh builds from the commits of their submodules, and CMake 4.2, which umbra's
 # CMakeLists.txt requires and the builder's CMake predates.
 #
 # Built by ClusterFuzzLite from the repository root, as its context.
@@ -33,10 +33,15 @@ ${ARCHIVE}.tar.gz"; \
   rm /tmp/cmake.tar.gz
 ENV PATH="/opt/cmake/bin:${PATH}"
 
-# The repository, with the submodules of the targets' dependencies at the
-# commits it records.
+# The repository, and the sources of the targets' dependencies at the
+# commits its submodules record, copied out of it to SRC/deps: the build
+# mounts its own checkout of the repository, without submodules, over
+# SRC/umbra.
 COPY . "${SRC}/umbra"
 RUN git -C "${SRC}/umbra" submodule update --init --depth 1 \
-  third_party/Imath third_party/mdns
+    third_party/Imath third_party/mdns; \
+  mkdir "${SRC}/deps"; \
+  cp -r "${SRC}/umbra/third_party/Imath" "${SRC}/umbra/third_party/mdns" \
+    "${SRC}/deps/"
 WORKDIR ${SRC}/umbra
 COPY .clusterfuzzlite/build.sh "${SRC}/"
