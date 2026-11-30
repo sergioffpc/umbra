@@ -62,6 +62,20 @@
 // since a worker's join names its devices only; two workers of one host
 // are one entry. A render without workers writes no `workers` member at
 // all, so that its line is the same as before workers existed.
+//
+// The hints the frame fired (include/umbra/delegate/hints.h) come last,
+// under `hints`, each with its rule, the worker it is about if any, the
+// figures it read, its finding and its remedy:
+//
+//    "hints": [{"rule": "cpu-limit",
+//               "figures": {"throttled_seconds": 12.0, "frame_seconds": 40.0,
+//                           "cpu_limit": 4, "cpus": 32},
+//               "finding": "the container's CPU limit, 4 CPUs, held umbra back
+//               ...", "remedy": "Give the container the CPUs umbra runs
+//               on:\n..."}]
+//
+// A healthy frame fires none and writes no `hints` member, so that its line
+// is the same as before hints existed.
 
 #include "stats_report.h"
 
@@ -85,6 +99,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/delegate/frame_statistics.h"
+#include "umbra/delegate/hints.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/worker_figures.h"
@@ -420,14 +435,45 @@ Value CheckpointsOf(const delegate::CheckpointStatistics& checkpoints) {
   };
 }
 
-// The whole line of `frame`, in the order the README lists its fields.
+// A figure a hint read: an integer when it is one, as its bytes and counts
+// are, else a number, as its seconds and shares are.
+Value HintFigureOf(double value) {
+  // Below 2^53 a double holds every integer exactly.
+  constexpr double kLargestExact = 9007199254740992.0;
+  if (value >= 0.0 && std::trunc(value) == value && value <= kLargestExact) {
+    return static_cast<std::uint64_t>(value);
+  }
+  return value;
+}
+
+// A hint the frame fired: its rule, the worker it is about when it is
+// about one, the figures it read, its finding and its remedy.
+Value HintOf(const delegate::Hint& hint) {
+  Object figures;
+  figures.reserve(hint.figures.size());
+  for (const delegate::HintFigure& figure : hint.figures) {
+    figures.push_back(
+        {.name = figure.name, .value = HintFigureOf(figure.value)});
+  }
+  Object members{{.name = "rule", .value = hint.rule}};
+  if (!hint.worker.empty()) {
+    members.push_back({.name = "worker", .value = hint.worker});
+  }
+  members.push_back({.name = "figures", .value = std::move(figures)});
+  members.push_back({.name = "finding", .value = hint.finding});
+  members.push_back({.name = "remedy", .value = hint.remedy});
+  return members;
+}
+
+// The whole line of `frame`, in the order the README lists its fields;
+// `hints` last, when the frame fired any.
 Value LineOf(const RunIdentity& run, const std::string& settings_path,
-             const delegate::LoadStatistics& load,
-             const delegate::FrameStatistics& frame) {
-  return Object{
+             const delegate::Session& session) {
+  const delegate::FrameStatistics& frame = session.statistics();
+  Object members{
       {.name = "schema", .value = kSchema},
       {.name = "run", .value = RunOf(run, settings_path, frame)},
-      {.name = "load", .value = LoadOf(load)},
+      {.name = "load", .value = LoadOf(session.load_statistics())},
       {.name = "frame", .value = FrameOf(frame.frame)},
       {.name = "seconds", .value = Seconds(frame.time)},
       {.name = "peak_rss_bytes", .value = frame.peak_rss_bytes},
@@ -436,6 +482,11 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
       {.name = "products", .value = ArrayOf(frame.products, ProductOf)},
       {.name = "checkpoints", .value = CheckpointsOf(frame.checkpoints)},
   };
+  if (!session.hints().empty()) {
+    members.push_back(
+        {.name = "hints", .value = ArrayOf(session.hints(), HintOf)});
+  }
+  return members;
 }
 
 // Writes all of `bytes` to `file`, the report at `path`. write(2) may write
@@ -502,9 +553,8 @@ StatsReport::~StatsReport() {
 
 std::expected<void, Error> StatsReport::Write(
     const RunIdentity& run, const delegate::Session& session) {
-  auto line = ext::json::Serialize(LineOf(run, session.settings().path,
-                                          session.load_statistics(),
-                                          session.statistics()));
+  auto line =
+      ext::json::Serialize(LineOf(run, session.settings().path, session));
   if (!line.has_value()) {
     return std::unexpected(Error(
         line.error().code(), std::format("cannot write the stats file '{}': {}",

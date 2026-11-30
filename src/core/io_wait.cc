@@ -4,18 +4,12 @@
 // How a phase's IO figures are read. What they mean: see
 // include/umbra/core/io_wait.h.
 //
-// 1. At construction the meter finds umbra's cgroup v2: the line of
-//    /proc/self/cgroup whose hierarchy is 0 and whose controllers are none,
-//    "0::/user.slice/...". Its path, under /sys/fs/cgroup, holds the
-//    io.pressure file. A system with only cgroup v1 has no such line.
-// 2. A sample reads that file and keeps the `total` of its `some` line:
-//
-//      some avg10=0.00 avg60=0.00 avg300=0.00 total=756202
-//      full avg10=0.00 avg60=0.00 avg300=0.00 total=736243
-//
-//    The file is missing for the root cgroup and when the kernel has no
-//    PSI, and reading it fails when PSI is disabled at boot (psi=0); then
-//    the sample has no total.
+// 1. At construction the meter finds the io.pressure file of umbra's
+//    cgroup v2 (src/core/cgroup.h). A system with only cgroup v1 has none.
+// 2. A sample reads the `total` of that file's `some` line. The file is
+//    missing for the root cgroup and when the kernel has no PSI, and
+//    reading it fails when PSI is disabled at boot (psi=0); then the sample
+//    has no total.
 // 3. It also reads getrusage(RUSAGE_SELF), whose ru_majflt, ru_inblock and
 //    ru_oublock sum every thread of the process, living or joined.
 // 4. Read() takes a second sample from the same file and subtracts. A
@@ -25,18 +19,13 @@
 
 #include <sys/resource.h>
 
-#include <charconv>
 #include <chrono>
-#include <cstddef>
 #include <cstdint>
 #include <format>
-#include <fstream>
-#include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
-#include <system_error>
 
+#include "cgroup.h"
 #include "umbra/core/number_format.h"
 
 namespace umbra::core {
@@ -46,71 +35,10 @@ namespace {
 // own block size.
 constexpr std::uint64_t kBlockBytes = 512;
 
-// Where the cgroup v2 hierarchy is mounted.
-constexpr std::string_view kCgroupRoot = "/sys/fs/cgroup";
-
-// The prefix of the cgroup v2 line of /proc/self/cgroup: hierarchy 0, no
-// controllers.
-constexpr std::string_view kUnifiedPrefix = "0::";
-
-// The field of a PSI line that holds its total, in µs.
-constexpr std::string_view kTotalField = "total=";
-
-// The decimal number `text` starts with, or none.
-std::optional<std::uint64_t> LeadingNumber(std::string_view text) {
-  std::uint64_t value = 0;
-  const char* const begin = std::to_address(text.begin());
-  const auto [end, error] =
-      std::from_chars(begin, std::to_address(text.end()), value);
-  if (error != std::errc() || end == begin) {
-    return std::nullopt;
-  }
-  return value;
-}
-
-// The io.pressure file of the cgroup v2 path in /proc/self/cgroup, or empty
-// when the process has none.
+// The io.pressure file of umbra's cgroup, or empty when it has none.
 std::string PressurePath() {
-  std::ifstream file("/proc/self/cgroup");
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.starts_with(kUnifiedPrefix)) {
-      continue;
-    }
-    std::string_view path(line);
-    path.remove_prefix(kUnifiedPrefix.size());
-    // "/" is the root of the hierarchy umbra sees: in a container's cgroup
-    // namespace the container's own cgroup, whose io.pressure is there;
-    // outside one the machine's root, which may have none, and then the
-    // blocked time is absent.
-    if (path == "/") {
-      path = "";
-    }
-    return std::format("{}{}/io.pressure", kCgroupRoot, path);
-  }
-  return {};
-}
-
-// The total of the `some` line of the io.pressure file at `path`, in µs, or
-// none when it cannot be read or has no such line.
-std::optional<std::uint64_t> SomeTotal(const std::string& path) {
-  if (path.empty()) {
-    return std::nullopt;
-  }
-  std::ifstream file(path);
-  std::string line;
-  while (std::getline(file, line)) {
-    if (!line.starts_with("some ")) {
-      continue;
-    }
-    const std::size_t total = line.find(kTotalField);
-    if (total == std::string::npos) {
-      return std::nullopt;
-    }
-    return LeadingNumber(
-        std::string_view(line).substr(total + kTotalField.size()));
-  }
-  return std::nullopt;
+  const std::string directory = internal::CgroupDirectory();
+  return directory.empty() ? std::string() : directory + "/io.pressure";
 }
 
 // `end` − `start`, or 0 when the counter fell.
@@ -155,7 +83,7 @@ IoFigures IoMeter::Read() const {
 
 IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
   Sample sample{
-      .stalled_us = SomeTotal(pressure_path),
+      .stalled_us = internal::PsiSomeTotal(pressure_path),
       .major_faults = 0,
       .read_blocks = 0,
       .written_blocks = 0,

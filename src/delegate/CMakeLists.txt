@@ -43,6 +43,7 @@ umbra_add_module(
   dicing.cc
   frame_progress.cc
   frame_summary.cc
+  hints.cc
   host_copy.cc
   hydra.cc
   ies_profile.cc

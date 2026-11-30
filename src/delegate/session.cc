@@ -36,7 +36,11 @@
 //    becomes an error, as no exception leaves the render delegate.
 // 5. Once the caller has written the products, EndFrame reads the peak RSS
 //    and logs the frame's summary, and EndRender the render's, for more
-//    than one frame (src/delegate/frame_summary.h).
+//    than one frame (src/delegate/frame_summary.h). EndFrame also reads the
+//    system's figures since RenderFrame began, and the file systems of the
+//    scene and of the products' files, and evaluates the hints' rules on
+//    them with the frame's statistics (include/umbra/delegate/hints.h);
+//    EndRender logs each finding once, after the render's summary.
 // 6. The session keeps a frame's progress for a checkpoint
 //    (src/delegate/frame_progress.h): the render task tells it the products
 //    and the render passes their renders, each commit the textures the
@@ -117,8 +121,10 @@
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/system_figures.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
+#include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/worker_figures.h"
@@ -165,6 +171,14 @@ struct Session::State {
   // When loading the stage started, and the frame rendering last.
   std::chrono::steady_clock::time_point render_start;
   std::chrono::steady_clock::time_point frame_start;
+  // The state of the system since the frame rendering last started; none
+  // before the first frame.
+  std::optional<core::SystemMeter> system;
+  // See Session::hints.
+  std::vector<Hint> hints;
+  // Each finding the frames ended fired, once, as the first frame to fire
+  // it measured it; EndRender writes them.
+  std::vector<Hint> run_hints;
   // umbra's render delegate; null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
@@ -750,6 +764,7 @@ std::expected<FrameEnd, Error> Session::RenderFrame(
   }
   const pxr::UsdTimeCode time = TimeOf(frame);
   state.frame_start = std::chrono::steady_clock::now();
+  state.system.emplace();
   state.statistics = FrameStatistics();
   state.statistics.frame = frame;
   std::expected<std::string, Error> committed;
@@ -809,12 +824,58 @@ std::vector<LayerSource> Session::Layers() const {
   return sources;
 }
 
+namespace {
+
+// What the hint rules read of the frame `state` is ending, besides its
+// statistics: the system since the frame started, the load for the first
+// frame, and the file systems of the scene's file and the products'.
+HintContext HintContextOf(const Session::State& state) {
+  HintContext context;
+  if (state.system.has_value()) {
+    context.system = state.system->Read();
+  }
+  if (state.ended == 0) {
+    context.load = state.load;
+    context.scene_file_system =
+        core::NetworkFileSystemOf(state.inputs.scene_path);
+  }
+  for (const ProductStatistics& product : state.statistics.products) {
+    context.product_file_systems.emplace_back(
+        core::NetworkFileSystemOf(product.file));
+  }
+  return context;
+}
+
+// Whether `kept` holds the finding of `hint`.
+bool HasFinding(std::span<const Hint> kept, const Hint& hint) {
+  return std::ranges::any_of(
+      kept, [&hint](const Hint& other) { return IsSameFinding(hint, other); });
+}
+
+// The hints of `run_hints`, then each of `hints` whose finding they do not
+// hold yet.
+std::vector<Hint> KeepFindings(std::vector<Hint> run_hints,
+                               std::span<const Hint> hints) {
+  for (const Hint& hint : hints) {
+    if (!HasFinding(run_hints, hint)) {
+      run_hints.push_back(hint);
+    }
+  }
+  return run_hints;
+}
+
+}  // namespace
+
+const std::vector<Hint>& Session::hints() const { return state_->hints; }
+
 void Session::EndFrame() {
   State& state = *state_;
   FrameStatistics& statistics = state.statistics;
   statistics.peak_rss_bytes = internal::PeakRssBytes();
   statistics.time = std::chrono::steady_clock::now() - state.frame_start;
   UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
+  state.hints = HintsOf(statistics, HintContextOf(state));
+  state.run_hints = KeepFindings(std::move(state.run_hints), state.hints);
   internal::Accumulate(state.sums, internal::SumsOf(statistics));
   ++state.ended;
   state.progress.EndFrame();
@@ -822,14 +883,17 @@ void Session::EndFrame() {
 
 void Session::EndRender() const {
   const State& state = *state_;
-  if (state.ended < 2) {
-    return;
+  if (state.ended >= 2) {
+    const PhaseTime total =
+        std::chrono::steady_clock::now() - state.render_start;
+    UMBRA_LOG_INFO(
+        kUsd, "{}",
+        internal::RenderSummary(state.ended, total, state.load, state.sums,
+                                state.statistics.peak_rss_bytes));
   }
-  const PhaseTime total = std::chrono::steady_clock::now() - state.render_start;
-  UMBRA_LOG_INFO(
-      kUsd, "{}",
-      internal::RenderSummary(state.ended, total, state.load, state.sums,
-                              state.statistics.peak_rss_bytes));
+  for (const Hint& hint : state.run_hints) {
+    UMBRA_LOG_INFO(kCore, "{}", HintLine(hint));
+  }
 }
 
 std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,

@@ -24,6 +24,9 @@ Public headers (`include/umbra/delegate/`):
 - `frame_statistics.h`: the figures of a render: each phase's time and
   sizes, per frame and per render product, and the host's peak RSS, which
   the session keeps as each phase ends.
+- `hints.h`: the hints a frame's figures fire, with the state of the
+  system, when they show that the render waited on something outside umbra:
+  each rule, its thresholds, and the remedy it gives.
 - `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
   cancel, `RunControl`, how its frames end, and what a checkpoint holds of
   its frame in progress.

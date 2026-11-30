@@ -69,6 +69,10 @@ class TcpConnection final : public Connection {
   // Closes the socket.
   ~TcpConnection() override;
 
+  // See Connection: the socket's TCP_INFO, and the ceilings of a data
+  // connection's buffers under this machine's limits.
+  [[nodiscard]] std::optional<LinkFigures> link() const override;
+
  private:
   // The flags of a send of part of a message: MSG_MORE holds it back while
   // more of the message follows.

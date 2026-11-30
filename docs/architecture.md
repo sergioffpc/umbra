@@ -274,11 +274,12 @@ umbra render scene.usda                                     apps/umbra
         the whole image
       the product is written as an        [write]           apps/umbra
         OpenEXR file in the run directory
-    the frame's summary line                                delegate
+    the frame's summary line, and its hints' rules          delegate
     the frame's line of the --stats report                  apps/umbra
   completed or cancelled: delete the checkpoint;            apps/umbra
     suspended: write it            [checkpoint]
-  the render's summary line, for more than one frame        delegate
+  the render's summary line, for more than one frame,       delegate
+    then each hint the frames fired, once
   with --cluster: withdraw the announcement                 discovery
 ```
 
@@ -324,6 +325,27 @@ run's identity included, serialized by `ext::json` and written to
 `stats.jsonl` in the run directory in one `write(2)`; the file is opened
 once the stage has loaded, as the run directory is prepared, before the
 first frame.
+
+The same figures feed the hints
+([0025](adr/0025-a-run-ends-with-measured-hints.md)): when they show that
+the render waited on something outside umbra, a hint says which setting of
+the system would lift it. The rules live in the delegate
+(`include/umbra/delegate/hints.h`), as one pure function from a frame's
+statistics and the state of the system to the hints they fire. The state
+of the system comes from a `SystemMeter` of core
+(`include/umbra/core/system_figures.h`), started as the frame starts and
+read as it ends: the major faults, the cgroup's memory and CPU limits, the
+times it reached them and the time they throttled umbra, and the CPUs umbra
+may run on, each from a file of umbra's cgroup v2 or a system call, never
+on a device's thread. For a distributed render, `Workers` adds to each
+worker's figures the TCP segments sent to it and sent again, from each
+connection's `TCP_INFO` (`Connection::link`), and the largest this
+machine's kernel lets the data connection's buffers grow. `EndFrame`
+evaluates the rules, after the frame's summary, with the file system of the
+scene's file and of each product's, from `statfs`; the frame's line of the
+report carries what fired, under `hints`, and `EndRender` logs each finding
+once, at info, after the render's summary. umbra never changes the system
+and runs none of the commands a hint suggests.
 
 ### Suspending, cancelling and checkpoints
 

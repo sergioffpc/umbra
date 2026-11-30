@@ -91,6 +91,7 @@
 #include "stage_copy.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
+#include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
@@ -207,9 +208,20 @@ struct LinkCounters {
   std::uint64_t received_bytes = 0;
   // Time spent sending and receiving them.
   std::chrono::nanoseconds network{0};
+  // TCP segments sent to it, and of them those sent again; 0 over a
+  // transport in memory.
+  std::uint64_t segments_sent = 0;
+  // See segments_sent.
+  std::uint64_t segments_retransmitted = 0;
+  // The ceilings of its data connection's send and receive buffers on this
+  // machine; none over a transport in memory.
+  std::optional<std::uint64_t> send_buffer_ceiling;
+  // See send_buffer_ceiling.
+  std::optional<std::uint64_t> receive_buffer_ceiling;
 };
 
-// The counters of `control` and `data` together.
+// The counters of `control` and `data` together, the buffers' ceilings
+// those of `data`. Reads each link's state: a few system calls per member.
 LinkCounters CountersOf(const cluster::Connection& control,
                         const cluster::Connection& data) {
   LinkCounters counters;
@@ -218,17 +230,29 @@ LinkCounters CountersOf(const cluster::Connection& control,
     counters.sent_bytes += figures.sent_bytes;
     counters.received_bytes += figures.received_bytes;
     counters.network += figures.send_time + figures.receive_time;
+    if (const auto link = connection->link(); link.has_value()) {
+      counters.segments_sent += link->segments_sent;
+      counters.segments_retransmitted += link->segments_retransmitted;
+      counters.send_buffer_ceiling = link->send_buffer_ceiling;
+      counters.receive_buffer_ceiling = link->receive_buffer_ceiling;
+    }
   }
   return counters;
 }
 
 // Sets the network figures of `figures` to what crossed between `start`
-// and `end`.
+// and `end`, and the buffers' ceilings to those at `end`.
 void SetNetwork(const LinkCounters& start, const LinkCounters& end,
                 device::WorkerFigures& figures) {
   figures.sent_bytes = end.sent_bytes - start.sent_bytes;
   figures.received_bytes = end.received_bytes - start.received_bytes;
   figures.network = end.network - start.network;
+  figures.segments_sent = end.segments_sent - start.segments_sent;
+  figures.segments_retransmitted =
+      end.segments_retransmitted - start.segments_retransmitted;
+  figures.buffer_wanted = static_cast<std::uint64_t>(cluster::kDataBufferBytes);
+  figures.send_buffer_ceiling = end.send_buffer_ceiling;
+  figures.receive_buffer_ceiling = end.receive_buffer_ceiling;
 }
 
 // Adds to `ranges` the first `passes` passes of `blocks`, in their order.
@@ -297,7 +321,10 @@ struct Workers::Member {
 
   // Its figures, but those of the phase: its name and its devices.
   [[nodiscard]] device::WorkerFigures Figures() const {
-    return {.name = host, .devices = devices};
+    device::WorkerFigures figures;
+    figures.name = host;
+    figures.devices = devices;
+    return figures;
   }
 
   // "worker 2 (render02)", for messages.
