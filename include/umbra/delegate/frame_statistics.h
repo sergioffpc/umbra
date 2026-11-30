@@ -33,6 +33,12 @@
 //       MergeStatistics    films, bytes
 //       DenoiseStatistics  pixels, device             if it denoises
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
+//     CheckpointStatistics  written, bytes            while it rendered
+//
+// The checkpoints of a run (include/umbra/delegate/checkpoint.h) are written
+// by a thread of their own while the frame renders, so the caller that
+// writes the products keeps theirs in the frame's statistics too, as it
+// ends the frame.
 //
 // The load and the writes read and write files, so they also keep their IO:
 // the time they spent blocked on it, and the IO umbra caused meanwhile
@@ -350,6 +356,18 @@ struct WriteStatistics {
   core::IoFigures io;
 };
 
+// The checkpoints written while a frame rendered, from the end of the frame
+// before to the end of this one, summed.
+struct CheckpointStatistics {
+  // Their time: each merged from the devices' films and written, flushed
+  // and renamed into place, summed.
+  PhaseTime time{};
+  // How many were written.
+  std::uint64_t written = 0;
+  // The bytes of the files written, as they lie on disk, summed.
+  std::uint64_t bytes = 0;
+};
+
 // The phases of one render product of a frame.
 struct ProductStatistics {
   // The product's file, as its lines name it ("beauty.exr").
@@ -379,6 +397,8 @@ struct FrameStatistics {
   CommitStatistics commit;
   // One per render product, in the render settings' order.
   std::vector<ProductStatistics> products;
+  // The checkpoints written while it rendered.
+  CheckpointStatistics checkpoints;
   // The host's peak resident set size since umbra started, read once as
   // the frame ends, so never below an earlier frame's.
   std::uint64_t peak_rss_bytes = 0;

@@ -57,10 +57,16 @@ product's samples per pixel are taken
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
-render product's data window, with its count of passes. Once the devices
-are done, the films are merged into the render buffers, weighted by their
-counts
+render product's data window, with the ranges of passes it holds. Once the
+devices are done, the films are merged into the render buffers, weighted by
+their counts of passes
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+
+**Pass ranges**:
+Which sample passes a film's means average, as sorted, disjoint half-open
+ranges of pass numbers, written with the means, so that a merge of films
+copied while the devices render knows exactly the passes it holds.
+_Avoid:_ pass count, for which passes
 
 **Display**:
 What shows the render products while they render, the whole data window
@@ -223,6 +229,18 @@ passes they hold, with the run's identity, from which a suspended or
 failed run is resumed
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ snapshot (a worker's snapshot is a change set)
+
+**Suspend**:
+Stopping a running run so that it can be resumed: its devices finish the
+batch each renders, and its frame in progress is written to its checkpoint
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ pause, for a run that ends its process
+
+**Cancel**:
+Stopping a running run for good: its devices finish the batch each renders,
+nothing of its frame in progress is written, and its checkpoint is deleted
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ abort, kill
 
 **Phase**:
 One part of a render that umbra times and reports: loading the stage, the

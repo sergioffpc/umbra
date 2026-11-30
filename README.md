@@ -171,8 +171,11 @@ Every render writes into a run directory of its own,
 
 So a preview and a final render of one scene sit side by side. In it, each
 render product is written where its `productName` says, relative to the run
-directory, `--stats` writes `stats.jsonl`, and `umbra encode` writes each
-product's movie (see [Making a movie](#making-a-movie)). A product whose `productName`
+directory, `--stats` writes `stats.jsonl`, the render keeps its
+`checkpoint` while it runs (see
+[Suspending and cancelling a render](#suspending-and-cancelling-a-render)),
+and `umbra encode` writes each product's movie (see
+[Making a movie](#making-a-movie)). A product whose `productName`
 is an absolute path is written there, outside the run directory.
 
 ```sh
@@ -324,6 +327,62 @@ umbra render scene.usda --display=tev:127.0.0.1:9000
 
 If umbra cannot reach tev, or tev stops answering for a second, umbra warns
 once and keeps rendering without showing the frames.
+
+### Suspending and cancelling a render
+
+A render is running from its first frame until it completes, is suspended,
+is cancelled or fails. Signals end it early:
+
+| Signal | The render is | What happens | Exit status |
+| --- | --- | --- | --- |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The devices finish the batch of samples each renders, and the frame in progress is written to the checkpoint. | 75 |
+| SIGINT (Ctrl-C) | cancelled | The devices finish the batch of samples each renders, nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
+| A second one of any | ended at once | umbra exits without waiting for the devices, and the last checkpoint written every interval stays. | 1 |
+
+The frames written before the one in progress stay either way. A render
+that completes deletes its checkpoint; one that fails keeps the last one it
+wrote. Until the run directory is ready, a signal ends umbra as it does any
+program, with nothing written.
+
+While it renders, umbra writes the frame in progress to `checkpoint` in the
+run directory every 10 minutes, so that a crash loses at most that much of
+it. `--checkpoint-interval=<duration>` writes it as often as a whole number
+with its unit says, `s`, `m` or `h` (`90s`, `10m`, `2h`; a number alone is
+seconds), and `--no-checkpoint` writes none, so that a suspended render
+keeps nothing of its frame in progress.
+
+```sh
+umbra render scene.usda --checkpoint-interval=30m
+umbra render scene.usda --no-checkpoint
+```
+
+The checkpoint is one multipart OpenEXR file, without the `.exr` suffix so
+that a glob of the run's images leaves it out. It holds one part per render
+var of each product of the frame, named `<product>/<var>` with the product's
+index in the render settings (`0/color`), as float32 means of the samples
+rendered so far. Each part's header says which: `umbra:frame`,
+`umbra:product`, `umbra:file`, `umbra:var`, `umbra:samplesPerPixel`, the
+samples per pixel of the product, `umbra:passes`, those rendered, and
+`umbra:passRanges`, which ones, as half-open ranges (`[0,36) [40,52)`). It
+also names the run, so that the checkpoint is known to belong to it:
+`umbra:version`, `umbra:commit`, `umbra:scene`, `umbra:settings`,
+`umbra:layers`, the SHA-1 of every layer of the stage, and `umbra:files`,
+the size and modification time of every texture the render reads.
+
+```sh
+oiiotool --info -v renders/scene/final/checkpoint    # its parts and their headers
+```
+
+A checkpoint is written next to the last one and renamed over it once it is
+on the disk, so a crash while it writes leaves the last one whole. The
+devices never wait for it: each copies its image for it between two batches
+of samples. A checkpoint that takes more than 5% of the interval is warned
+about; a longer interval costs the render less. The run directory holds the
+checkpoint after a suspend, so the next render into it needs `--overwrite`.
+
+On a cluster, the coordinator's workers finish the samples they hold, send
+the coordinator what they rendered, which goes into its checkpoint, and look
+for the next coordinator, as at the end of any render.
 
 ### Clusters
 
@@ -605,7 +664,8 @@ reading:
                "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
                          "compression": "zip", "blocked_seconds": 0.001,
                          "major_faults": 0, "read_bytes": 0,
-                         "written_bytes": 421888}}]}
+                         "written_bytes": 421888}}],
+ "checkpoints": {"seconds": 0, "written": 0, "bytes": 0}}
 ```
 
 Sizes and counts are integers, and times are seconds as numbers. A field's
@@ -669,6 +729,9 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].write.major_faults` | The page faults of the write that read their page from the disk. |
 | `products[].write.read_bytes` | The bytes the write read from the disk. |
 | `products[].write.written_bytes` | The bytes the write wrote, counted as they reach the page cache, before the kernel writes them to the disk: about the file's size. |
+| `checkpoints.seconds` | The time of writing the checkpoints written while the frame rendered, since the frame before ended, summed: each waits for the devices' images, then writes, flushes and renames its file. |
+| `checkpoints.written` | How many were written. |
+| `checkpoints.bytes` | Their sizes on disk, summed. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
 one that parsed or compressed: a large share of `seconds` in
@@ -694,6 +757,8 @@ not know reads every line of the same `schema`.
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--overwrite`, several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 75 | A render suspended by SIGTERM or SIGTSTP, its frame in progress in its checkpoint. |
+| 130 | A render cancelled by SIGINT. |
 
 ## Preparing a scene
 

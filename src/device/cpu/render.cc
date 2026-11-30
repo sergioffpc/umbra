@@ -17,9 +17,10 @@
 //    rays of the batch's samples, traces each to its first hit and averages
 //    them, and the average is taken into each var's plane of the film as a
 //    running mean over the passes the device has rendered.
-// 4. The film and the device's count of passes are copied into the host's
-//    film after every batch when a display asks for it, and otherwise once,
-//    after the last batch.
+// 4. The film and the ranges of the passes it holds are copied into the
+//    host's film as device::FilmHandOff decides: after every batch when a
+//    display asks for it, after the batch that follows a copy request of a
+//    checkpoint, and once after the last batch when no copy holds it yet.
 
 #include "render.h"
 
@@ -96,15 +97,12 @@ void RenderRow(const BatchJob& job, std::int32_t row) [[clang::nonblocking]] {
   }
 }
 
-// Copies the film of `target`, the mean of `passes` passes, into `host`.
-std::expected<void, core::Error> HandOff(device::HostFilm& host,
-                                         const FilmTarget& target,
-                                         std::uint64_t passes) {
-  return host.Write(
-      target.layout->floats, passes, [&target](std::span<float> into) {
-        std::ranges::copy(target.film.first(into.size()), into.begin());
-        return std::expected<void, core::Error>();
-      });
+// Copies the film of `target` into the span it is given.
+auto CopyOf(const FilmTarget& target) {
+  return [&target](std::span<float> into) {
+    std::ranges::copy(target.film.first(into.size()), into.begin());
+    return std::expected<void, core::Error>();
+  };
 }
 
 // Logs, at debug level, the NUMA node of `what`, which `device` allocated
@@ -141,9 +139,8 @@ std::expected<void, core::Error> RenderBatches(
     const RenderInputs& inputs, const device::FrameParameters& frame,
     const BatchSource& passes, device::HostFilm& host,
     const FilmTarget& target) {
-  const bool mirrored = frame.mirroring == device::FilmMirroring::kEveryBatch;
-  // The passes the film holds: n of its running means.
-  std::uint64_t rendered = 0;
+  device::FilmHandOff hand_off(frame, host);
+  const auto copy = CopyOf(target);
   auto result = passes.counter->ForEachBatch(
       kPassesPerBatch, *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
@@ -155,7 +152,7 @@ std::expected<void, core::Error> RenderBatches(
                     .sampler_cache = inputs.sampler_cache,
                     .passes = batch,
                 },
-            .counts = {.before = rendered, .batch = batch.size()},
+            .counts = {.before = hand_off.passes(), .batch = batch.size()},
             .window = frame.image.window,
             .layout = target.layout,
             .film = target.film,
@@ -163,16 +160,12 @@ std::expected<void, core::Error> RenderBatches(
         tbb::parallel_for(job.window.y_min, job.window.y_end,
                           [&job](std::int32_t row)
                               [[clang::nonblocking]] { RenderRow(job, row); });
-        rendered += batch.size();
-        return mirrored ? HandOff(host, target, rendered)
-                        : std::expected<void, core::Error>();
+        return hand_off.AfterBatch(batch, target.layout->floats, copy);
       });
-  // Mirrored, the last batch's copy is the hand-off; a device that took no
-  // pass hands nothing.
-  if (!result.has_value() || mirrored || rendered == 0) {
+  if (!result.has_value()) {
     return result;
   }
-  return HandOff(host, target, rendered);
+  return hand_off.AtTheEnd(target.layout->floats, copy);
 }
 
 }  // namespace umbra::device::cpu::internal

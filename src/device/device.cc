@@ -13,13 +13,20 @@
 //    counter, and takes from it if there is anything; ContinueWith and
 //    that look each pass a sequentially consistent fence, so that a
 //    device either sees what follows or took its last empty batch before
-//    anything else could take a pass.
+//    anything else could take a pass. A stopped counter hands out nothing,
+//    and tells what follows it, which then gives nothing either.
 // 2. MergeFilms folds the films into the render buffers one after another,
 //    in the devices' order, with the running mean of
 //    include/umbra/device/film.h: a film of m passes taken into buffers
 //    that hold the mean of n is a batch of m samples taken into a mean of
 //    n, so the result is the count-weighted mean of the films, and the
-//    first film is copied as it is.
+//    first film is copied as it is. The passes of each film taken in are
+//    read with its means, under its lock, so the ranges merged are exactly
+//    the passes the merged means average.
+// 3. PassRanges keeps its ranges sorted by their first pass: a batch is
+//    inserted where it belongs, then merged with the range before it and
+//    those after it that it touches or overlaps, so that no two ranges
+//    touch.
 
 #include "umbra/device/device.h"
 
@@ -27,6 +34,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
+#include <iterator>
 #include <ranges>
 #include <span>
 
@@ -37,6 +46,58 @@
 #include "umbra/device/render_data.h"
 
 namespace umbra::device {
+
+PassRanges::PassRanges(std::initializer_list<PassBatch> ranges) {
+  for (const PassBatch& range : ranges) {
+    Add(range);
+  }
+}
+
+void PassRanges::Add(PassBatch batch) {
+  if (batch.IsEmpty()) {
+    return;
+  }
+  // The first range that ends at or after the batch's first pass: the
+  // first the batch may touch.
+  const auto first =
+      std::ranges::lower_bound(ranges_, batch.first, {}, &PassBatch::end);
+  // Past the last range the batch touches.
+  auto last = first;
+  while (last != ranges_.end() && last->first <= batch.end) {
+    ++last;
+  }
+  if (first == last) {
+    ranges_.insert(first, batch);
+    passes_ += batch.size();
+    return;
+  }
+  const PassBatch merged{
+      .first = std::min(batch.first, first->first),
+      .end = std::max(batch.end, std::prev(last)->end),
+  };
+  for (auto range = first; range != last; ++range) {
+    passes_ -= range->size();
+  }
+  passes_ += merged.size();
+  *first = merged;
+  ranges_.erase(std::next(first), last);
+}
+
+void PassRanges::Reserve(std::size_t ranges) { ranges_.reserve(ranges); }
+
+void PassRanges::Add(const PassRanges& other) {
+  for (const PassBatch& range : other.ranges_) {
+    Add(range);
+  }
+}
+
+bool operator==(const PassRanges& left, const PassRanges& right) {
+  return std::ranges::equal(left.ranges_, right.ranges_,
+                            [](const PassBatch& one, const PassBatch& other) {
+                              return one.first == other.first &&
+                                     one.end == other.end;
+                            });
+}
 
 std::size_t Primvar::Count() const {
   // A primvar holds either floats or integers, `components` per value; a
@@ -62,6 +123,15 @@ void PassCounter::ContinueWith(PassFeed& rest) {
   // counter, to come back, for a device that will not see where it comes
   // back to.
   std::atomic_thread_fence(std::memory_order_seq_cst);
+}
+
+void PassCounter::Stop() {
+  stopped_.store(true, std::memory_order_relaxed);
+  if (PassFeed* UMBRA_NULLABLE const rest =
+          rest_.load(std::memory_order_acquire);
+      rest != nullptr) {
+    rest->OnCounterStopped();
+  }
 }
 
 PassBatch PassCounter::TakeRest(std::uint32_t size) {
@@ -101,12 +171,18 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
 
 std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,
-                         std::span<const FilmVar> vars) {
+                         std::span<const FilmVar> vars,
+                         PassRanges* UMBRA_NULLABLE ranges) {
   std::uint64_t merged = 0;
+  const auto merge = [&](const FilmView& view) {
+    const std::uint64_t taken = MergeFilm(view, merged, layout, vars);
+    merged += taken;
+    if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
+      ranges->Add(*view.ranges);
+    }
+  };
   for (const HostFilm& film : films) {
-    film.Read([&](const FilmView& view) {
-      merged += MergeFilm(view, merged, layout, vars);
-    });
+    film.Read(merge);
   }
   return merged;
 }

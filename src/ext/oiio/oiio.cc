@@ -19,6 +19,12 @@
 //   5. Rename it over the file, so the file is never left half written; on
 //      any failure, remove the temporary file.
 //
+// A multipart file is written the same way, one spec per part, all float,
+// each named and carrying its attributes; the temporary file is opened with
+// every part's spec, each part appended in turn, and flushed to the disk
+// (fsync) before the rename, so that the rename never puts in place a file
+// the disk does not hold yet.
+//
 // How the R, G and B of a layer are read:
 //   1. Open the file and find the three channels "<layer>.R", "<layer>.G"
 //      and "<layer>.B" among its channels, in whatever order it keeps them.
@@ -28,6 +34,7 @@
 
 #include "umbra/ext/oiio/oiio.h"
 
+#include <OpenImageIO/hash.h>
 #include <OpenImageIO/imageio.h>
 #include <OpenImageIO/nsversions.h>
 #include <OpenImageIO/span.h>
@@ -35,6 +42,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -47,11 +55,17 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+
+// open, fsync and close are POSIX's.
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace umbra::ext::oiio {
 namespace {
@@ -377,6 +391,183 @@ std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
   return PickRgb(channels, run, first, *indices);
 }
 
+// Sets the attribute `name` of `spec` to `value`: a string or an int as
+// OIIO takes them, a double as one, which OIIO would take as a float.
+template <typename Value>
+void SetAttribute(OIIO::ImageSpec& spec, std::string_view name,
+                  const Value& value) {
+  if constexpr (std::is_same_v<Value, double>) {
+    spec.attribute(name, OIIO::TypeDesc::DOUBLE, &value);
+  } else {
+    spec.attribute(name, value);
+  }
+}
+
+// The spec of `part`: its windows, its float channels, its name and its
+// attributes.
+OIIO::ImageSpec SpecOf(const ExrPart& part) {
+  std::vector<std::string> names;
+  for (const ExrLayer& layer : part.layers) {
+    for (const std::string_view channel : layer.channels) {
+      names.push_back(std::format("{}.{}", layer.name, channel));
+    }
+  }
+  OIIO::ImageSpec spec(part.data_size.at(0), part.data_size.at(1),
+                       static_cast<int>(names.size()), OIIO::TypeDesc::FLOAT);
+  spec.x = part.data_origin.at(0);
+  spec.y = part.data_origin.at(1);
+  spec.full_x = 0;
+  spec.full_y = 0;
+  spec.full_width = part.resolution.at(0);
+  spec.full_height = part.resolution.at(1);
+  spec.channelnames = std::move(names);
+  spec.attribute("compression", kExrCompression);
+  spec.attribute("name", part.name);
+  for (const ExrAttribute& attribute : part.attributes) {
+    std::visit(
+        [&spec, &attribute](const auto& value) {
+          SetAttribute(spec, attribute.name, value);
+        },
+        attribute.value);
+  }
+  return spec;
+}
+
+// The pixels of `part`'s layers, interleaved as Interleaved does.
+std::vector<float> InterleavedOf(const ExrPart& part, std::size_t channels) {
+  const ExrImage image{
+      .file = {},
+      .resolution = part.resolution,
+      .data_origin = part.data_origin,
+      .data_size = part.data_size,
+      .layers = part.layers,
+      .world_to_camera = {},
+      .world_to_ndc = {},
+      .pixel_aspect_ratio = 1.0F,
+      .software = {},
+      .frame = std::nullopt,
+      .frames_per_second = std::nullopt,
+  };
+  return Interleaved(image, channels);
+}
+
+// Flushes the file at `path` to the disk. Fails with kUnavailable and the
+// system's reason.
+std::expected<void, Error> Flush(std::string_view file,
+                                 const std::filesystem::path& path) {
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX's open.
+  const int descriptor = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (descriptor < 0) {
+    return std::unexpected(
+        CannotWrite(file, std::system_category().message(errno)));
+  }
+  const bool flushed = fsync(descriptor) == 0;
+  const int error = errno;
+  close(descriptor);
+  if (!flushed) {
+    return std::unexpected(
+        CannotWrite(file, std::system_category().message(error)));
+  }
+  return {};
+}
+
+// Writes `parts` to `path`, the temporary file of `file`, and flushes it.
+// Fails with kUnavailable and OpenImageIO's or the system's reason.
+std::expected<void, Error> WritePartsTo(std::string_view file,
+                                        std::span<const ExrPart> parts,
+                                        const std::filesystem::path& path) {
+  std::vector<OIIO::ImageSpec> specs;
+  specs.reserve(parts.size());
+  for (const ExrPart& part : parts) {
+    specs.push_back(SpecOf(part));
+  }
+  const std::unique_ptr<OIIO::ImageOutput> output =
+      OIIO::ImageOutput::create("openexr");
+  if (output == nullptr) {
+    return std::unexpected(CannotWrite(file, OIIO::geterror()));
+  }
+  if (!output->open(path.string(), static_cast<int>(specs.size()),
+                    specs.data())) {
+    return std::unexpected(CannotWrite(file, output->geterror()));
+  }
+  for (std::size_t index = 0; index < parts.size(); ++index) {
+    const OIIO::ImageSpec& spec = specs.at(index);
+    const std::vector<float> pixels =
+        InterleavedOf(parts.subspan(index, 1).front(),
+                      static_cast<std::size_t>(spec.nchannels));
+    if ((index > 0 && !output->open(path.string(), spec,
+                                    OIIO::ImageOutput::AppendSubimage)) ||
+        !output->write_image(OIIO::TypeDesc::FLOAT, pixels.data())) {
+      return std::unexpected(CannotWrite(file, output->geterror()));
+    }
+  }
+  if (!output->close()) {
+    return std::unexpected(CannotWrite(file, output->geterror()));
+  }
+  return Flush(file, path);
+}
+
+// The channels of every layer of `parts`.
+std::uint64_t ChannelCountOf(std::span<const ExrPart> parts) {
+  std::uint64_t channels = 0;
+  for (const ExrPart& part : parts) {
+    for (const ExrLayer& layer : part.layers) {
+      channels += layer.channels.size();
+    }
+  }
+  return channels;
+}
+
+// Checks that every layer of `part` holds one value per channel per pixel
+// of its data window.
+std::expected<void, Error> CheckLayers(std::string_view file,
+                                       const ExrPart& part) {
+  for (const ExrLayer& layer : part.layers) {
+    const std::size_t expected =
+        static_cast<std::size_t>(part.data_size.at(0)) *
+        static_cast<std::size_t>(part.data_size.at(1)) * layer.channels.size();
+    if (layer.pixels.size() != expected) {
+      return std::unexpected(Error(
+          ErrorCode::kInternal,
+          std::format("{}: part {} layer {} has {} values, not {}", file,
+                      part.name, layer.name, layer.pixels.size(), expected)));
+    }
+  }
+  return {};
+}
+
+// Checks that `parts`, of the file `file`, are at least one, and that
+// their layers are whole, as CheckLayers does.
+std::expected<void, Error> CheckParts(std::string_view file,
+                                      std::span<const ExrPart> parts) {
+  if (parts.empty()) {
+    return std::unexpected(Error(ErrorCode::kInternal,
+                                 std::format("{}: a file of no part", file)));
+  }
+  for (const ExrPart& part : parts) {
+    if (auto checked = CheckLayers(file, part); !checked.has_value()) {
+      return checked;
+    }
+  }
+  return {};
+}
+
+// Renames `temporary`, written whole, over `target`, the file `file`, and
+// gives its size.
+std::expected<std::uintmax_t, Error> RenameOver(
+    std::string_view file, const std::filesystem::path& temporary,
+    const std::filesystem::path& target) {
+  std::error_code error;
+  const std::uintmax_t bytes = std::filesystem::file_size(temporary, error);
+  if (!error) {
+    std::filesystem::rename(temporary, target, error);
+  }
+  if (error) {
+    return std::unexpected(CannotWrite(file, error.message()));
+  }
+  return bytes;
+}
+
 }  // namespace
 
 std::expected<ExrHeader, Error> ReadExrHeader(std::string_view file) {
@@ -404,6 +595,73 @@ std::expected<std::vector<float>, Error> ReadExrRgb(std::string_view file,
   } catch (const std::exception& exception) {
     return std::unexpected(CannotRead(file, exception.what()));
   }
+}
+
+std::expected<ExrWritten, Error> WriteMultipartExr(
+    std::string_view file, std::span<const ExrPart> parts) {
+  if (auto checked = CheckParts(file, parts); !checked.has_value()) {
+    return std::unexpected(checked.error());
+  }
+  const std::filesystem::path target(file);
+  const std::filesystem::path temporary(std::string(file) + ".tmp");
+  std::error_code error;
+  if (target.has_parent_path()) {
+    std::filesystem::create_directories(target.parent_path(), error);
+    if (error) {
+      return std::unexpected(CannotWrite(file, error.message()));
+    }
+  }
+  std::expected<void, Error> written;
+  try {
+    written = WritePartsTo(file, parts, temporary);
+  } catch (const std::exception& exception) {
+    written = std::unexpected(CannotWrite(file, exception.what()));
+  }
+  auto bytes =
+      written.and_then([&] { return RenameOver(file, temporary, target); });
+  if (!bytes.has_value()) {
+    std::filesystem::remove(temporary, error);
+    return std::unexpected(bytes.error());
+  }
+  return ExrWritten{.bytes = *bytes, .channels = ChannelCountOf(parts)};
+}
+
+std::string Sha1(std::span<const std::byte> bytes) {
+  OIIO::SHA1 digest(bytes.data(), bytes.size());
+  return digest.digest();
+}
+
+std::expected<std::string, Error> Sha1OfFile(std::string_view path) {
+  const auto cannot_read = [path](std::string_view reason) {
+    return Error(ErrorCode::kUnavailable,
+                 std::format("cannot read '{}': {}", path, reason));
+  };
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): POSIX's open.
+  const int descriptor = open(std::string(path).c_str(), O_RDONLY | O_CLOEXEC);
+  if (descriptor < 0) {
+    return std::unexpected(cannot_read(std::system_category().message(errno)));
+  }
+  constexpr std::size_t kChunk = std::size_t{1} << 20U;
+  std::vector<std::byte> chunk(kChunk);
+  OIIO::SHA1 digest;
+  while (true) {
+    const auto count = read(descriptor, chunk.data(), chunk.size());
+    if (count < 0 && errno == EINTR) {
+      continue;
+    }
+    if (count < 0) {
+      const int error = errno;
+      close(descriptor);
+      return std::unexpected(
+          cannot_read(std::system_category().message(error)));
+    }
+    if (count == 0) {
+      break;
+    }
+    digest.append(chunk.data(), static_cast<std::size_t>(count));
+  }
+  close(descriptor);
+  return digest.digest();
 }
 
 std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {

@@ -37,6 +37,12 @@
 // 5. Once the caller has written the products, EndFrame reads the peak RSS
 //    and logs the frame's summary, and EndRender the render's, for more
 //    than one frame (src/delegate/frame_summary.h).
+// 6. The session keeps a frame's progress for a checkpoint
+//    (src/delegate/frame_progress.h): the render task tells it the products
+//    and the render passes their renders, each commit the textures the
+//    devices hold, and EndFrame that the frame is written. A run asked to
+//    stop (include/umbra/delegate/checkpoint.h) renders no frame from then
+//    on, nor any product of the frame rendering after the one rendering.
 
 #include "umbra/delegate/session.h"
 
@@ -84,6 +90,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -94,6 +101,7 @@
 #include "commit_products.h"
 #include "denoiser.h"
 #include "device_lines.h"
+#include "frame_progress.h"
 #include "frame_summary.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -109,6 +117,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
@@ -168,6 +177,12 @@ struct Session::State {
   // See Session::settings and Session::frame.
   RenderSettings settings;
   device::FrameParameters frame;
+  // What asks the run to stop, if anything; it outlives the session.
+  const RunControl* UMBRA_NULLABLE control = nullptr;
+  // How far the frame rendering is, for a checkpoint.
+  internal::FrameProgress progress;
+  // How the last frame's render ended, once it did.
+  FrameEnd frame_end = FrameEnd::kRendered;
 };
 
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -352,6 +367,18 @@ std::vector<DeviceCommitStatistics> CountedCommitsOf(
   return commits;
 }
 
+// The files of the textures `ledger` holds, each once: a file read in two
+// color spaces is one file.
+std::vector<std::string> TextureFilesOf(const internal::Ledger& ledger) {
+  std::vector<std::string> files;
+  for (const auto& [texture, held] : ledger.textures) {
+    if (!std::ranges::contains(files, texture.file)) {
+      files.push_back(texture.file);
+    }
+  }
+  return files;
+}
+
 // Commits `prims` to the devices, as the frame's phase "Committing scene" or
 // "Committing frame <frame>", once the sync's phase has ended; keeps its
 // time and each counted device's figures in the frame's statistics (see
@@ -392,6 +419,7 @@ std::expected<internal::Committed, Error> CommitPhase(
        state.statistics.commit.by_device) {
     UMBRA_LOG_DEBUG(kDevice, "{}", internal::DeviceCommitLine(commit));
   }
+  state.progress.SetFiles(TextureFilesOf(state.ledger));
   return committed;
 }
 
@@ -425,6 +453,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   state.task = std::make_shared<internal::RenderTask>(
       *state.delegate, state.inputs.settings, state.denoise_device,
       state.statistics, state.display);
+  state.task->SetTracking(&state.progress, state.control);
   state.tasks = {state.task};
   return {};
 }
@@ -456,7 +485,8 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   if (!committed->has_value()) {
     return std::unexpected(std::move(committed->error()));
   }
-  std::optional<std::expected<void, Error>> rendered = state.task->TakeResult();
+  std::optional<std::expected<FrameEnd, Error>> rendered =
+      state.task->TakeResult();
   if (!rendered.has_value()) {
     return std::unexpected(
         Error(ErrorCode::kInternal, "Hydra did not render the products"));
@@ -464,6 +494,7 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   if (!rendered->has_value()) {
     return std::unexpected(std::move(rendered->error()));
   }
+  state.frame_end = **rendered;
   state.settings = std::move((*committed)->settings);
   state.frame = (*committed)->frame;
   return std::move((*committed)->description);
@@ -483,6 +514,7 @@ std::expected<std::string, Error> Sync(Session::State& state,
   } else {
     SetTime(state, time);
   }
+  state.task->SetFrame(frame);
   return Execute(state);
 }
 
@@ -665,8 +697,13 @@ const FrameStatistics& Session::statistics() const {
 
 const LoadStatistics& Session::load_statistics() const { return state_->load; }
 
-std::expected<void, Error> Session::RenderFrame(std::optional<double> frame) {
+std::expected<FrameEnd, Error> Session::RenderFrame(
+    std::optional<double> frame) {
   State& state = *state_;
+  if (state.control != nullptr &&
+      state.control->requested() != RunStop::kNone) {
+    return FrameEnd::kStopped;
+  }
   const pxr::UsdTimeCode time = TimeOf(frame);
   state.frame_start = std::chrono::steady_clock::now();
   state.statistics = FrameStatistics();
@@ -699,7 +736,33 @@ std::expected<void, Error> Session::RenderFrame(std::optional<double> frame) {
   UMBRA_LOG_DEBUG(kUsd, "{} committed: {}", FrameName(state.frames, time),
                   *committed);
   ++state.frames;
-  return {};
+  return state.frame_end;
+}
+
+std::optional<CheckpointFrame> Session::Checkpoint(
+    std::optional<double> frame, const std::stop_token& stop) {
+  return state_->progress.Checkpoint(frame, stop);
+}
+
+void Session::SetRunControl(const RunControl& control) {
+  state_->control = &control;
+}
+
+std::vector<LayerSource> Session::Layers() const {
+  std::vector<LayerSource> sources;
+  for (const pxr::SdfLayerHandle& layer : state_->stage->GetUsedLayers()) {
+    LayerSource& source = sources.emplace_back();
+    source.identifier = layer->GetIdentifier();
+    const std::string path =
+        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
+    std::error_code error;
+    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
+      source.file = path;
+    } else {
+      layer->ExportToString(&source.text);
+    }
+  }
+  return sources;
 }
 
 void Session::EndFrame() {
@@ -710,6 +773,7 @@ void Session::EndFrame() {
   UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
   internal::Accumulate(state.sums, internal::SumsOf(statistics));
   ++state.ended;
+  state.progress.EndFrame();
 }
 
 void Session::EndRender() const {
@@ -746,6 +810,7 @@ std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
   }
   return RenderPlan{
       .settings = settings_path->GetName(),
+      .settings_path = settings_path->GetString(),
       .products = PlannedProducts(**stage, settings),
       .time_codes = TimeCodesOf(**stage),
   };

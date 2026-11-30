@@ -38,11 +38,15 @@ Public headers (`include/umbra/device/`):
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
   there, for the trace the render pass writes after the render. The
-  counter takes no lock: a device that finds every pass taken is done. A
-  device hands its film and its count of passes to a `HostFilm`, after its
-  last batch or, for a display, after every batch, and `MergeFilms` merges
-  the devices' films into the render buffers, the mean of their means
-  weighted by their passes, in the devices' order
+  counter takes no lock: a device that finds every pass taken is done.
+  `Stop` ends the product early, as a run suspends or is cancelled. A
+  device
+  hands its film and the ranges of passes it holds, `PassRanges`, to a
+  `HostFilm` through a `FilmHandOff`, after its last batch or, for a
+  display or a raised `CopyRequest`, after a batch, and `MergeFilms`
+  merges the devices' films into the render buffers, the mean of their
+  means weighted by their passes, in the devices' order, with the ranges
+  of the passes merged
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   A `PassFeed` can stand between the counter and the devices: a counter
   made over one hands out the feed's passes instead of its own, which is

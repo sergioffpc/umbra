@@ -178,8 +178,9 @@ class ModuleBackedDevice final : public device::Device {
 
   // Takes batches of kPassesPerLaunch passes, renders each in one launch
   // and waits for it before it takes the next, then has the module copy
-  // the film into `film`: after every batch when `frame` asks for it, and
-  // otherwise once, after the last. The loop runs here, on the host thread
+  // the film into `film`, as a FilmHandOff decides: after every batch when
+  // `frame` asks for it or a copy is requested, and once after the last
+  // when no copy holds it yet. The loop runs here, on the host thread
   // that drives the GPU, so each batch is recorded into `batches` on this
   // side of the module, and no record crosses it.
   [[nodiscard]] std::expected<void, Error> Render(
@@ -192,40 +193,28 @@ class ModuleBackedDevice final : public device::Device {
     // The module planned the same layout: prepare_render fails without one.
     const std::uint64_t floats =
         device::PlanFilm(frame).value_or(device::FilmLayout()).floats;
-    const bool mirrored = frame.mirroring == device::FilmMirroring::kEveryBatch;
-    // The passes the film holds: n of its running means.
-    std::uint64_t rendered = 0;
+    device::FilmHandOff hand_off(frame, film);
+    // Has the module copy its film into the span it is given.
+    const auto copy = [this](std::span<float> into) {
+      return ResultOf(api_->copy_film(held_, into));
+    };
     auto result = passes.ForEachBatch(
         kPassesPerLaunch, batches,
         [&](const device::PassBatch& batch) -> std::expected<void, Error> {
-          if (auto launched =
-                  ResultOf(api_->render_passes(held_, batch, rendered));
+          if (auto launched = ResultOf(
+                  api_->render_passes(held_, batch, hand_off.passes()));
               !launched.has_value()) {
             return launched;
           }
-          rendered += batch.size();
-          return mirrored ? HandOff(film, floats, rendered)
-                          : std::expected<void, Error>();
+          return hand_off.AfterBatch(batch, floats, copy);
         });
-    // Mirrored, the last batch's copy is the hand-off; a device that took
-    // no pass hands nothing.
-    if (!result.has_value() || mirrored || rendered == 0) {
+    if (!result.has_value()) {
       return result;
     }
-    return HandOff(film, floats, rendered);
+    return hand_off.AtTheEnd(floats, copy);
   }
 
  private:
-  // Has the module copy its film, `floats` floats averaging `passes`
-  // passes, into `film`.
-  [[nodiscard]] std::expected<void, Error> HandOff(device::HostFilm& film,
-                                                   std::uint64_t floats,
-                                                   std::uint64_t passes) {
-    return film.Write(floats, passes, [this](std::span<float> into) {
-      return ResultOf(api_->copy_film(held_, into));
-    });
-  }
-
   // The module's table, valid while the module is loaded.
   const ModuleApi* api_;
   // The module's device, which only the module reads.

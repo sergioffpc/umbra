@@ -16,7 +16,12 @@
 //    the denoiser is created on the first product that needs it; and the
 //    product's pass renders into the bound buffers, keeping its figures in
 //    the product's statistics. The first product that fails stops the
-//    frame.
+//    frame, and so does a run asked to stop, before each product.
+// 5. With a progress, Render first tells it the frame's products, each with
+//    the vars its devices render: those of its buffer layout whose AOV a
+//    device renders, named after the product's var, or after their AOV for
+//    the inputs of the denoise it has no var of, in the order the render
+//    pass binds their films.
 
 #include "render_task.h"
 
@@ -48,10 +53,12 @@
 
 #include "buffer_layout.h"
 #include "denoiser.h"
+#include "frame_progress.h"
 #include "hydra.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
@@ -128,6 +135,33 @@ pxr::HdRenderPassAovBindingVector BindingsOf(const BufferLayout& layout,
   return bindings;
 }
 
+// `product` as its progress follows it: its windows, its samples per
+// pixel and the vars its devices render, in the order of its buffers, which
+// is its film's.
+ProgressProduct ProgressProductOf(const RenderProduct& product) {
+  ProgressProduct out{
+      .file = product.file,
+      .resolution = product.resolution,
+      .data_origin = {product.window.x_min, product.window.y_min},
+      .data_size = {product.window.width(), product.window.height()},
+      .samples_per_pixel = product.samples_per_pixel,
+      .vars = {},
+  };
+  const BufferLayout layout = LayoutOf(product);
+  for (std::size_t slot = 0; slot < layout.slots.size(); ++slot) {
+    const BufferSlot& buffer = layout.slots.at(slot);
+    if (!RenderedSourceOf(AovName(buffer.source)).has_value()) {
+      continue;
+    }
+    out.vars.push_back({
+        .name = slot < product.vars.size() ? product.vars.at(slot).name
+                                           : AovName(buffer.source).GetString(),
+        .channels = buffer.channels,
+    });
+  }
+  return out;
+}
+
 }  // namespace
 
 RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
@@ -140,6 +174,12 @@ RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
       denoise_device_(std::move(denoise_device)),
       statistics_(&statistics),
       display_(display) {}
+
+void RenderTask::SetTracking(FrameProgress* UMBRA_NULLABLE progress,
+                             const RunControl* UMBRA_NULLABLE control) {
+  progress_ = progress;
+  control_ = control;
+}
 
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
@@ -172,7 +212,7 @@ const pxr::TfTokenVector& RenderTask::GetRenderTags() const {
   return render_tags_;
 }
 
-std::optional<std::expected<void, core::Error>> RenderTask::TakeResult() {
+std::optional<std::expected<FrameEnd, core::Error>> RenderTask::TakeResult() {
   return std::exchange(result_, std::nullopt);
 }
 
@@ -191,7 +231,23 @@ std::expected<Denoiser * UMBRA_NULLABLE, core::Error> RenderTask::DenoiserOf(
   return denoiser_.get();
 }
 
-std::expected<void, core::Error> RenderTask::Render(
+bool RenderTask::IsStopRequested() const {
+  return control_ != nullptr && control_->requested() != RunStop::kNone;
+}
+
+void RenderTask::BeginFrame(const Committed& committed) {
+  if (progress_ == nullptr) {
+    return;
+  }
+  std::vector<ProgressProduct> products;
+  products.reserve(committed.settings.products.size());
+  for (const RenderProduct& product : committed.settings.products) {
+    products.push_back(ProgressProductOf(product));
+  }
+  progress_->BeginFrame(frame_, std::move(products));
+}
+
+std::expected<FrameEnd, core::Error> RenderTask::Render(
     const Committed& committed) {
   if (index_ == nullptr) {
     return std::unexpected(core::Error(core::ErrorCode::kInternal,
@@ -217,12 +273,16 @@ std::expected<void, core::Error> RenderTask::Render(
                                pxr::HdTokens->geometry,
                                pxr::HdReprSelector(pxr::HdReprTokens->hull)))));
   }
+  BeginFrame(committed);
   for (std::size_t index = 0; index < products.size(); ++index) {
+    if (IsStopRequested()) {
+      return FrameEnd::kStopped;
+    }
     if (auto rendered = RenderOne(committed, index); !rendered.has_value()) {
-      return rendered;
+      return std::unexpected(std::move(rendered.error()));
     }
   }
-  return {};
+  return IsStopRequested() ? FrameEnd::kStopped : FrameEnd::kRendered;
 }
 
 std::expected<void, core::Error> RenderTask::Bind(const RenderProduct& product,
@@ -258,6 +318,8 @@ std::expected<void, core::Error> RenderTask::RenderOne(
   RenderPass& pass = *passes_.at(index);
   pass.SetProduct(product, committed.frame, statistics_->products.at(index),
                   *denoiser, display_);
+  pass.SetTracking(
+      {.progress = progress_, .index = index, .control = control_});
   pass.Execute(states_.at(index), render_tags_);
   return pass.TakeResult();
 }
