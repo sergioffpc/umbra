@@ -56,7 +56,9 @@ struct PhaseSums {
 // The phases of `frame`, its products' summed.
 [[nodiscard]] PhaseSums SumsOf(const FrameStatistics& frame);
 
-// The info line of `frame`, once its time and peak RSS are set.
+// The info line of `frame`, once its time and peak RSS are set. It names the
+// frame by its time code, or `Frame default` at the default time of a stage
+// without time codes.
 [[nodiscard]] std::string FrameSummary(const FrameStatistics& frame);
 
 // The info line of a render of `frames` frames that took `total`, from the

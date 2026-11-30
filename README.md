@@ -408,8 +408,11 @@ Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
 Rendering renders/cornell_box/settings/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
 Denoising renders/cornell_box/settings/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
 Writing renders/cornell_box/settings/cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
-Frame 1: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
+Frame default: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
 ```
+
+A frame is named by its time code; the one frame of a stage without time
+codes, rendered at USD's default time, is named `Frame default`.
 
 A render of more than one frame ends with one more line: its whole time,
 from loading the stage to writing the last file, the time of loading the

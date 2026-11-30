@@ -85,7 +85,7 @@ void Accumulate(PhaseSums& sums, const PhaseSums& frame) {
 std::string FrameSummary(const FrameStatistics& frame) {
   const std::string name = frame.frame.has_value()
                                ? std::format("Frame {}", *frame.frame)
-                               : std::string("Default time");
+                               : std::string("Frame default");
   return std::format(
       "{}: {} ({}), peak RSS {}", name, core::FormatDuration(frame.time),
       PhaseList(SumsOf(frame), 1.0), core::FormatBytes(frame.peak_rss_bytes));
