@@ -48,6 +48,10 @@ struct LoadOptions {
   // The path of the RenderSettings prim to render with, or empty for the
   // stage's renderSettingsPrimPath.
   std::string settings;
+  // The directory a product's relative productName is resolved against,
+  // or empty for the current directory. An absolute productName is
+  // written where it says.
+  std::string directory;
 };
 
 // The time codes a stage's animation spans, both included.
@@ -56,6 +60,29 @@ struct TimeCodes {
   double start = 0.0;
   // The last.
   double end = 0.0;
+};
+
+// A render product as authored, before the render converts it.
+struct PlannedProduct {
+  // The RenderProduct prim's path ("/Render/beauty").
+  std::string path;
+  // Its productName, its frame tokens unexpanded (see ExpandFrame in
+  // src/delegate/outputs.h); empty when unauthored.
+  std::string name;
+};
+
+// What a stage renders, as read before it is loaded: where its files go
+// and whether its frames get files of their own.
+struct RenderPlan {
+  // The name of the RenderSettings prim the render uses, the last element
+  // of its path: "final" for /Render/final.
+  std::string settings;
+  // The products of the settings, in their order. Empty for settings
+  // without products, whose implicit product's file always holds the frame.
+  std::vector<PlannedProduct> products;
+  // The stage's startTimeCode and endTimeCode: the one it authors for both
+  // when it authors only one, and none when it authors neither.
+  std::optional<TimeCodes> time_codes;
 };
 
 // A render var of a product rendered, and its pixels: float32, `channels`
@@ -122,10 +149,6 @@ class Session {
   [[nodiscard]] const device::FrameParameters& frame() const
       UMBRA_LIFETIMEBOUND;
 
-  // The stage's startTimeCode and endTimeCode: the one it authors for both
-  // when it authors only one, and none when it authors neither.
-  [[nodiscard]] std::optional<TimeCodes> time_codes() const;
-
   // The stage's timeCodesPerSecond: how many of its time codes make a
   // second, which maps its frames, and their shutters, to seconds. USD
   // falls back to the stage's framesPerSecond when it is not authored, and
@@ -173,12 +196,14 @@ class Session {
   // since the last, with what changed in each, and the prims removed. The
   // stage, its textures and what does not change are loaded once. A frame
   // commits the render settings, which stay on the host, their camera and their
-  // products, whose files are checked writable, their missing directories
-  // created. Settings without products write <scene-stem>.<frame>.exr, in the
-  // current directory, with the color. The lpe and primvar render vars are read
-  // with their expression or primvar's name, unchecked; the intrinsic ones and
-  // the raw ones umbra does not know are left out, with one warning. The
-  // cameras committed are those the settings and their products see through.
+  // products, whose files, resolved against the directory of the session's
+  // LoadOptions unless absolute, are checked writable, their missing
+  // directories created. Settings without products write
+  // <scene-stem>.<frame>.exr there, with the color. The lpe and primvar render
+  // vars are read with their expression or primvar's name, unchecked; the
+  // intrinsic ones and the raw ones umbra does not know are left out, with one
+  // warning. The cameras committed are those the settings and their products
+  // see through.
   // The visible meshes, implicit surfaces among them, become prototypes, held
   // once, with their instances: one for a mesh not instanced, and one for
   // each instance of native instancing and PointInstancers, nested
@@ -278,6 +303,18 @@ class Session {
   std::unique_ptr<State> state_;
 };
 
+// Reads the plan of a render of the USD file at `path` with `options`
+// from its layers, loading only the payloads that hold the settings and
+// their products, so that a caller can check where the render writes
+// before anything slow. The RenderSettings
+// prim is chosen as OpenSession chooses it. Its composition warnings are
+// logged, as OpenSession logs them again.
+//
+// Fails as OpenSession does, and with kNotFound when no RenderSettings
+// prim is at the settings' path.
+[[nodiscard]] std::expected<RenderPlan, core::Error> ReadRenderPlan(
+    std::string_view path, const LoadOptions& options);
+
 // Opens a session on the USD file at `path`, as the render's first phase,
 // "Loading stage", which counts the layers and whose line ends with the
 // prims: opens its stage, with every payload loaded and no
@@ -286,6 +323,7 @@ class Session {
 // session, its products' denoisedColor vars denoised on the GPU of `gpus`,
 // the GPUs among `devices`, of the lowest CUDA ordinal, else on the CPU,
 // and its products shown on `display`, if any, which must outlive it too.
+// Its products' relative files are written in `options.directory`.
 //
 // Fails with kNotFound when the file does not exist, and kInvalidArgument
 // when the file cannot be read or its stage does not open or compose, there

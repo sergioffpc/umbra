@@ -129,12 +129,12 @@ one. The sections below show the options each task needs.
 umbra render scene.usda
 ```
 
-A render writes its render products into the directory it runs in, named as
-the stage's render settings say (see [Preparing a scene](#preparing-a-scene)),
+A render writes its render products into its run directory, named as the
+stage's render settings say (see [Preparing a scene](#preparing-a-scene)),
 and shows on stderr the devices it renders on and the progress of each phase.
 The repository's reference scene, the Cornell box, renders a 512×512 image
 with its color, albedo, normal, depth and denoised color into
-`cornell_box.exr`:
+`renders/cornell_box/settings/cornell_box.exr`:
 
 ```sh
 umbra render tests/scenes/cornell_box.usda
@@ -142,6 +142,37 @@ umbra render tests/scenes/cornell_box.usda
 
 `--settings=<prim>` renders with another RenderSettings prim than the one
 the stage names.
+
+### Where a render writes
+
+Every render writes into a run directory of its own,
+`<root>/<scene>/<settings>/`:
+
+- `<root>` is `renders/`, in the directory umbra runs in, or the directory
+  `--root=<dir>` names.
+- `<scene>` is the scene file's name without its extension: `shot010` for
+  `shot010.usda`.
+- `<settings>` is the name of the RenderSettings prim the render uses:
+  `final` for `/Render/final`.
+
+So a preview and a final render of one scene sit side by side. In it, each
+render product is written where its `productName` says, relative to the run
+directory, and `--stats` writes `stats.jsonl`. A product whose `productName`
+is an absolute path is written there, outside the run directory.
+
+```sh
+umbra render shot010.usda --settings=/Render/final   # into renders/shot010/final/
+umbra render shot010.usda --root=/mnt/renders         # into /mnt/renders/shot010/<settings>/
+```
+
+The run directory belongs to umbra. A render starts only when it is empty
+or missing; when it holds any file, umbra refuses to render, with a usage
+error that names it. `--overwrite` deletes everything in it, files you put
+there included, then renders. It deletes them only once the render is ready
+to start: the cluster's name claimed, the devices created and the stage
+loaded. A render that fails before then leaves the previous run's files as
+they were; one that fails in its first frame leaves the directory empty. On
+a cluster, only the coordinator writes files.
 
 ### Choosing the devices
 
@@ -164,7 +195,10 @@ umbra render scene.usda --frames=1..24 --step=2    # every other time code
 ```
 
 By default, a render covers the stage's start to end time codes. Put `$F4`
-in a product's name to write each frame to its own file.
+in a product's name to write each frame to its own file. A render of several
+frames needs one in every product's name, or each frame would write over the
+last: without one, umbra refuses with a usage error before anything renders.
+A render of one frame may name its product without one.
 
 Each file of a frame holds two OpenEXR attributes that place it in its
 sequence: `frame`, its time code, and `framesPerSecond`, the stage's
@@ -178,7 +212,7 @@ denominator of at most 1000, exact for up to three decimals (12.5 is
 its files carry `frame` alone.
 
 ```sh
-oiiotool --info -v frame.0001.exr    # shows frame and framesPerSecond
+oiiotool --info -v renders/scene/final/frame.0001.exr    # shows frame and framesPerSecond
 ```
 
 ### Watching a render
@@ -351,9 +385,9 @@ each frame with a summary of its phases and the peak memory umbra held:
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
 Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
 Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
-Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
-Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
-Writing cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
+Rendering renders/cornell_box/settings/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+Denoising renders/cornell_box/settings/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Writing renders/cornell_box/settings/cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
 Frame 1: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
 ```
 
@@ -411,10 +445,10 @@ compression, and the same IO figures as the load's:
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
 debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
-debug: device: render cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
-debug: device: render cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
-debug: device: merge cornell_box.exr: 2 films, 22.0 MiB, 38 ms
-debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
+debug: device: render renders/cornell_box/settings/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render renders/cornell_box/settings/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
+debug: device: merge renders/cornell_box/settings/cornell_box.exr: 2 films, 22.0 MiB, 38 ms
+debug: oiio: write renders/cornell_box/settings/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
 ```
 
 At `trace`, each device's line is followed by each batch of passes it
@@ -426,20 +460,19 @@ prints.
 
 ### Reporting a render's figures
 
-`--stats=<file>` also writes the figures of each frame to a file, for a
-script to read, as [JSON Lines](https://jsonlines.org/): one JSON object per
-line, one line per frame.
+`--stats` also writes the figures of each frame to `stats.jsonl` in the run
+directory, for a script to read, as [JSON Lines](https://jsonlines.org/):
+one JSON object per line, one line per frame.
 
 ```sh
-umbra render scene.usda --frames=1..24 --stats=scene.jsonl
-jq '.products[].render.seconds' scene.jsonl       # each frame's render time
+umbra render scene.usda --settings=/Render/final --frames=1..24 --stats
+jq '.products[].render.seconds' renders/scene/final/stats.jsonl   # each frame's render time
 ```
 
-The file is truncated when the render starts; a file that cannot be opened
-stops umbra before the stage loads. Each line is written as its frame ends,
-so the lines of the frames done survive a render that is interrupted, and
-the file can be read while the render goes on. The option changes nothing on
-stderr, and writes nothing to stdout. A render of several frames has no line
+A file that cannot be opened stops umbra before the first frame. Each line
+is written as its frame ends, so the lines of the frames done survive a
+render that is interrupted, and the file can be read while the render goes
+on. The option changes nothing on stderr, and writes nothing to stdout. A render of several frames has no line
 of totals: its frames' lines add up to it.
 
 Each line stands alone: it says which run it measured, and carries the
@@ -475,7 +508,7 @@ reading:
                          "structures_kept": 0, "structures_refit": 0,
                          "structures_rebuilt": 8, "structures_seconds": 0.0013,
                          "top_level_instances": 8, "top_level_seconds": 0.0008}]},
- "products": [{"file": "cornell_box.exr", "pixels": 262144,
+ "products": [{"file": "renders/cornell_box/settings/cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
                           "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
                                       {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
@@ -572,7 +605,7 @@ not know reads every line of the same `schema`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, or a bad `UMBRA_LOG`. |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--overwrite`, or several frames into a product without a frame token. |
 
 ## Preparing a scene
 
@@ -582,10 +615,12 @@ Umbra renders a stage through its `UsdRender` settings:
   stage's `renderSettingsPrimPath` names. They must name a camera.
   `disableMotionBlur` and `disableDepthOfField` are honoured.
 - **Render products**: each is written as the OpenEXR file its
-  `productName` names (`.exr` only), relative to the directory umbra runs
-  in, its directories created. `$F`, `$F4` and `$FF` in the name expand to
-  the frame, whole, zero-padded to 4 digits, or exact. Settings with no
-  product render one, `<scene>.exr`, with its color.
+  `productName` names (`.exr` only), relative to the run directory (see
+  [Where a render writes](#where-a-render-writes)) unless absolute, its
+  directories created. `$F`, `$F4` and `$FF` in the name expand to the
+  frame, whole, zero-padded to 4 digits, or exact. Settings with no product
+  render one, `<scene>.<frame>.exr` (`<scene>.exr` at the default time),
+  with its color.
 - **Render vars**: the raw sources `color`, `albedo`, `normal`, `depth` and
   `denoisedColor`, the source name defaulting to the var's name. Channels are
   half, or float when the var's `dataType` is a float type. `lpe` and

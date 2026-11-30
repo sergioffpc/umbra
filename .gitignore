@@ -2,8 +2,8 @@
 /build/
 /out/
 
-# Renders written to the repository root
-/*.exr
+# The run directories of renders started at the repository root
+/renders/
 
 # CMake
 CMakeUserPresets.json

@@ -43,6 +43,9 @@ struct CommitInputs {
   // The scene's file, which names the implicit product, the one a render
   // settings prim with no products writes.
   std::string scene_path;
+  // The directory a product's relative file is resolved against; empty
+  // for the current directory. An absolute file is kept as it is.
+  std::string directory;
   // The frame, or none for the default time; it fills the frame number in
   // the products' file names.
   std::optional<double> frame;

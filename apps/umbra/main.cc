@@ -8,14 +8,16 @@
 // `umbra devices` lists the devices it can render on, with their hardware
 // (see device_listing.h); `umbra render [--devices=cpu0,gpu0]
 // [--settings=<prim>] [--frames=<start>..<end>] [--step=<step>]
-// [--stats=<file>] <scene>` chooses among them (devices.h), shows them on
-// stderr, and renders each frame of the scene (frames.h) through Hydra:
+// [--root=<dir>] [--overwrite] [--stats] <scene>` chooses among them
+// (devices.h), shows them on stderr, and renders each frame of the scene
+// (frames.h) through Hydra, into its run directory (run_directory.h):
 // it commits what changed since the last to the devices, which build their
 // acceleration structures from it, has them render each render product,
 // denoises the color of the products that ask for it through Open Image
 // Denoise, on the chosen GPU of the lowest CUDA ordinal or else on the CPU,
 // and writes the products as OpenEXR files (product_file.h); with --stats,
-// it writes each frame's figures to a JSON Lines report (stats_report.h).
+// it writes each frame's figures to a JSON Lines report (stats_report.h)
+// in the run directory.
 // With --cluster=<name>, it is also the coordinator of that cluster: it
 // listens for workers (include/umbra/cluster/tcp_transport.h), claims and
 // announces the cluster's name by mDNS while it renders, refusing to start
@@ -64,13 +66,20 @@
 // 6. For `render`, check its options and scene before anything slow, so a
 //    usage error costs nothing.
 // 7. Initialize the libraries, read the hardware, and either list the
-//    devices or resolve the chosen ones, open the report of --stats, if
-//    any, show the devices, with --cluster listen for workers and claim the
+//    devices or resolve the chosen ones. For a render, read its plan from
+//    the scene's layers, without their payloads: its frames, refused when
+//    there are several and a product's name has no frame token, and its
+//    run directory, refused when it holds files without --overwrite. Show
+//    the devices, with --cluster listen for workers and claim the
 //    cluster's name, so that a name taken stops the render before anything
 //    slow, create the devices and, with --cluster, start accepting workers
 //    as the render's last device.
 // 8. Open a render session on the scene with those devices and the tev
-//    display, if any, work out its frames, and render and write each
+//    display, if any. Only then, once everything that can fail before a
+//    frame renders has succeeded, empty the run directory for --overwrite,
+//    or create it, and open the report of --stats in it, if asked for, so
+//    that a run that cannot start leaves the previous one's files as they
+//    were. Then render and write each
 //    frame's products in turn, stopping at the first failure. Each frame
 //    ends with its summary line and its line of the report, and a render of
 //    several frames with the render's summary line
@@ -91,6 +100,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
@@ -108,6 +118,7 @@
 #include "devices.h"
 #include "frames.h"
 #include "product_file.h"
+#include "run_directory.h"
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/cluster/message.h"
@@ -191,8 +202,8 @@ constexpr OptionSpec kInterfaceOption = umbra::cli::ValueOption(
 
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
-// StatsReport::Open, ParseClusterOptions).
-constexpr std::array<OptionSpec, 9> kRenderOptions = {
+// PrepareRunDirectory, ParseClusterOptions).
+constexpr std::array<OptionSpec, 11> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
                             "the devices to render on, or none for the "
                             "workers of --cluster alone (default: all)"),
@@ -208,9 +219,14 @@ constexpr std::array<OptionSpec, 9> kRenderOptions = {
                             "also show the frames in tev as they render "
                             "(an IPv6 host goes in brackets, as [::1]; "
                             "default port: 14158)"),
-    umbra::cli::ValueOption('\0', "stats", "file", {},
-                            "also write each frame's figures to file, as "
-                            "JSON Lines (truncated first)"),
+    umbra::cli::ValueOption('\0', "root", "dir", {},
+                            "the directory of the run directories, "
+                            "<dir>/<scene>/<settings> (default: renders)"),
+    umbra::cli::FlagOption('\0', "overwrite",
+                           "delete everything in the run directory first"),
+    umbra::cli::FlagOption('\0', "stats",
+                           "also write each frame's figures to stats.jsonl "
+                           "in the run directory"),
     kClusterOption,
     kInterfaceOption,
     kHelpOption,
@@ -442,6 +458,14 @@ std::expected<ClusterOptions, Error> ParseClusterOptions(
   return options;
 }
 
+// Whether a render writes the report of --stats.
+enum class Report : std::uint8_t {
+  // No report file is opened or written.
+  kNone,
+  // stats.jsonl in the run directory.
+  kStats,
+};
+
 // What `umbra render` renders: its scene, how to load it, its frames, and
 // the devices it renders them on and the display it shows them on.
 struct RenderRequest {
@@ -457,8 +481,13 @@ struct RenderRequest {
   std::string_view devices;
   // The tev of --display, if any.
   std::optional<umbra::TevAddress> display;
-  // The report file of --stats, if any; viewing argv.
-  std::optional<std::string_view> stats;
+  // The root of the run directories, of --root, or kDefaultRoot; viewing
+  // argv or static.
+  std::string_view root = umbra::kDefaultRoot;
+  // Whether --overwrite empties the run directory first.
+  umbra::Overwrite overwrite = umbra::Overwrite::kNo;
+  // Whether --stats asks for the report.
+  Report report = Report::kNone;
   // The cluster it coordinates, if any.
   ClusterOptions cluster;
 };
@@ -530,15 +559,26 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
   }
   RenderRequest request{
       .scene = *scene,
-      .options = {.settings = std::string(render.Value("settings"))},
+      .options =
+          {
+              .settings = std::string(render.Value("settings")),
+              .directory = {},
+          },
       .frames = std::nullopt,
       .step = 1.0,
       .devices = render.Value("devices"),
       .display = std::move(*display),
-      .stats = render.Count("stats") > 0 ? std::optional(render.Value("stats"))
-                                         : std::nullopt,
+      .root =
+          render.Count("root") > 0 ? render.Value("root") : umbra::kDefaultRoot,
+      .overwrite = render.Count("overwrite") > 0 ? umbra::Overwrite::kYes
+                                                 : umbra::Overwrite::kNo,
+      .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
       .cluster = *cluster,
   };
+  if (request.root.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
+  }
   if (auto parsed = ParseFrameOptions(render, request); !parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
@@ -617,39 +657,84 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
   return report->report.Write(report->run, session);
 }
 
-// Renders each frame `request` renders of its scene on `devices`, denoising
-// on the GPU of `gpus` it chooses, writes its products, and writes each
-// frame's line to `report`, if any.
-int RenderFrames(const RenderRequest& request,
+// What a run does, as its plan decides before it starts: how it loads the
+// scene, its products written in the run directory, and its frames.
+struct RunPlan {
+  // The options of the request, with the run directory.
+  umbra::delegate::LoadOptions options;
+  // The frames it renders.
+  umbra::Frames frames;
+  // What its report says of it, with --stats; none without.
+  std::optional<umbra::RunIdentity> report;
+};
+
+// Starts the run of `plan` in its run directory, once nothing but its
+// frames is left to fail: creates the directory, or empties it for
+// --overwrite (`overwrite`), and opens the report of --stats in it, if
+// `plan` has one. Reports its error and gives its exit code when it fails:
+// a usage error when the directory has gained files since the plan
+// checked it, without --overwrite; a failure when it cannot be used or the
+// report cannot be opened, after the directory was emptied. Gives the
+// report, or none without --stats.
+std::expected<std::optional<RunReport>, int> StartRun(
+    const RunPlan& plan, umbra::Overwrite overwrite) {
+  const std::filesystem::path directory(plan.options.directory);
+  if (auto prepared = umbra::PrepareRunDirectory(directory, overwrite);
+      !prepared.has_value()) {
+    return std::unexpected(prepared.error().code() ==
+                                   ErrorCode::kInvalidArgument
+                               ? UsageError(prepared.error())
+                               : Failure(prepared.error()));
+  }
+  if (!plan.report.has_value()) {
+    return std::nullopt;
+  }
+  auto file =
+      umbra::StatsReport::Open((directory / umbra::kStatsFile).string());
+  if (!file.has_value()) {
+    return std::unexpected(Failure(file.error()));
+  }
+  return RunReport{.report = std::move(*file), .run = *plan.report};
+}
+
+// Renders the frames of `plan` of `request`'s scene on `devices`, denoising
+// on the GPU of `gpus` it chooses, starts the run once the session is open,
+// writes its products, and writes each frame's line to its report, if any.
+// After the run directory is emptied, the run can still fail before a file
+// is written: when the report cannot be opened, and in the first frame's
+// sync, commit (a product's file not writable, invalid settings), render
+// or denoise.
+int RenderFrames(const RenderRequest& request, const RunPlan& plan,
                  std::span<umbra::device::Device* const> devices,
-                 std::span<const umbra::delegate::Gpu> gpus,
-                 RunReport* UMBRA_NULLABLE report) {
+                 std::span<const umbra::delegate::Gpu> gpus) {
   // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
   if (request.display.has_value()) {
     display.emplace(*request.display);
   }
-  const auto session = umbra::delegate::OpenSession(
-      request.scene, request.options, devices, gpus,
-      display.has_value() ? &*display : nullptr);
+  const auto session =
+      umbra::delegate::OpenSession(request.scene, plan.options, devices, gpus,
+                                   display.has_value() ? &*display : nullptr);
   if (!session.has_value()) {
     return Failure(session.error());
   }
-  const auto frames =
-      umbra::FramesOf(request.frames, (*session)->time_codes(), request.step);
-  if (!frames.has_value()) {
-    return Failure(frames.error());
+  auto report = StartRun(plan, request.overwrite);
+  if (!report.has_value()) {
+    return report.error();
   }
+  RunReport* UMBRA_NULLABLE const lines =
+      report->has_value() ? &**report : nullptr;
+  const umbra::Frames& frames = plan.frames;
   // A frame's files carry the stage's rate only when it has a fraction.
   const double rate = (*session)->time_codes_per_second();
-  if (frames->At(0).has_value() && !umbra::FrameRateOf(rate).has_value()) {
+  if (frames.At(0).has_value() && !umbra::FrameRateOf(rate).has_value()) {
     UMBRA_LOG_WARNING(kCore,
                       "The stage's timeCodesPerSecond, {}, is no frame rate; "
                       "the files will carry no framesPerSecond",
                       rate);
   }
-  for (std::uint64_t index = 0; index < frames->count(); ++index) {
-    if (auto rendered = RenderAndWrite(**session, frames->At(index), report);
+  for (std::uint64_t index = 0; index < frames.count(); ++index) {
+    if (auto rendered = RenderAndWrite(**session, frames.At(index), lines);
         !rendered.has_value()) {
       return Failure(rendered.error());
     }
@@ -731,11 +816,11 @@ std::expected<std::optional<Coordination>, Error> Coordinate(
 }
 
 // Claims the cluster of `request`, if any, creates the devices of `chosen`,
-// with the cluster's workers after them, and renders every frame of the
-// scene on them, recording each in `report`, if any.
-int RenderOn(const RenderRequest& request,
-             std::span<const umbra::devices::RenderDevice> chosen,
-             RunReport* UMBRA_NULLABLE report) {
+// with the cluster's workers after them, and renders every frame of `plan`
+// on them. Only this process, the coordinator, writes files: the workers
+// send it what they render.
+int RenderOn(const RenderRequest& request, const RunPlan& plan,
+             std::span<const umbra::devices::RenderDevice> chosen) {
   // Withdrawn when the render returns, whether it succeeded or not.
   const auto coordination = Coordinate(request.cluster);
   if (!coordination.has_value()) {
@@ -757,12 +842,53 @@ int RenderOn(const RenderRequest& request,
                                         : umbra::remote::OwnDevices::kSome);
     devices.push_back(workers.get());
   }
-  return RenderFrames(request, devices, created->gpus, report);
+  return RenderFrames(request, plan, devices, created->gpus);
 }
 
-// `umbra render`: resolves the devices, opens the report, if any, shows the
-// devices, claims its cluster, if any, renders each frame of the scene on
-// them and writes its products.
+// The plan of `request`: reads the scene's render settings, its products'
+// names and its time codes from its layers, works out its frames, and
+// checks its run directory, which it leaves as it is: StartRun prepares
+// it. `report` is what the report of --stats says of the run, if asked
+// for. Reports its error and gives its exit code when it fails: a usage
+// error when it renders several frames and a product's name has no frame
+// token, or its run directory holds files and --overwrite is not given; a
+// failure when the scene cannot be read, its frames are invalid, or the
+// run directory cannot be used.
+std::expected<RunPlan, int> PlanRun(const RenderRequest& request,
+                                    std::optional<umbra::RunIdentity> report) {
+  const auto read =
+      umbra::delegate::ReadRenderPlan(request.scene, request.options);
+  if (!read.has_value()) {
+    return std::unexpected(Failure(read.error()));
+  }
+  auto frames = umbra::FramesOf(request.frames, read->time_codes, request.step);
+  if (!frames.has_value()) {
+    return std::unexpected(Failure(frames.error()));
+  }
+  if (auto checked = umbra::CheckFrameTokens(read->products, frames->count());
+      !checked.has_value()) {
+    return std::unexpected(UsageError(checked.error()));
+  }
+  const std::filesystem::path directory =
+      umbra::RunDirectory(request.root, request.scene, read->settings);
+  if (auto checked = umbra::CheckRunDirectory(directory, request.overwrite);
+      !checked.has_value()) {
+    return std::unexpected(checked.error().code() == ErrorCode::kInvalidArgument
+                               ? UsageError(checked.error())
+                               : Failure(checked.error()));
+  }
+  RunPlan plan{
+      .options = request.options,
+      .frames = *frames,
+      .report = std::move(report),
+  };
+  plan.options.directory = directory.string();
+  return plan;
+}
+
+// `umbra render`: resolves the devices, plans the run, shows the devices,
+// claims its cluster, if any, renders each frame of the scene on them and
+// writes its products, and its report, if any, in the run directory.
 int Render(const ParsedCommand& global, const RenderRequest& request) {
   const auto hardware = umbra::devices::ReadHardware();
   if (!hardware.has_value()) {
@@ -778,20 +904,17 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
                             "render: --devices=none renders on the workers "
                             "of a cluster, and needs --cluster"));
   }
-  // The report is opened, and truncated, before anything slow, so that a
-  // file that cannot be written stops the render before the stage loads.
-  std::optional<RunReport> report;
-  if (request.stats.has_value()) {
-    auto file = umbra::StatsReport::Open(*request.stats);
-    if (!file.has_value()) {
-      return Failure(file.error());
-    }
-    report.emplace(std::move(*file), IdentityOf(request, *hardware, *chosen));
+  const auto plan = PlanRun(
+      request, request.report == Report::kStats
+                   ? std::optional(IdentityOf(request, *hardware, *chosen))
+                   : std::nullopt);
+  if (!plan.has_value()) {
+    return plan.error();
   }
   if (global.Count("quiet") == 0) {
     PrintRenderBlock(*hardware, *chosen);
   }
-  return RenderOn(request, *chosen, report.has_value() ? &*report : nullptr);
+  return RenderOn(request, *plan, *chosen);
 }
 
 // Set by SIGINT and SIGTERM, which stop a worker; read by its search and

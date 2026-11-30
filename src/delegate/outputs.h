@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The files of the render products: their names, with the frame expanded,
-// and the check that umbra can write them before the render starts, so
-// that a render never spends its time on an image it cannot save. A render
-// product is one image file holding render vars; see
-// src/delegate/render_vars.h.
+// The files of the render products: their names, with the frame expanded
+// and resolved against the render's directory, and the check that umbra can
+// write them before the render starts, so that a render never spends its
+// time on an image it cannot save. A render product is one image file
+// holding render vars; see src/delegate/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_OUTPUTS_H_
 #define UMBRA_DELEGATE_OUTPUTS_H_
@@ -35,6 +35,11 @@ namespace umbra::delegate::internal {
 // "<scene-stem>.exr" at the default time.
 [[nodiscard]] std::string ImplicitProductFile(std::string_view scene_path,
                                               std::optional<double> frame);
+
+// `file` resolved against `directory`: `file` itself when it is absolute
+// or `directory` is empty, else "<directory>/<file>".
+[[nodiscard]] std::string InDirectory(std::string_view directory,
+                                      std::string_view file);
 
 // Checks that umbra can write `file`, an EXR file: its extension is .exr,
 // its missing directories are created, and it can be created or
