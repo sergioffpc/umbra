@@ -776,8 +776,8 @@ Umbra follows git flow:
 | `develop` | Integration of the next release | `main` | |
 | `feature/<name>` | New work | `develop` | `develop` (squash) |
 | `bugfix/<name>` | Fixes for unreleased code | `develop` | `develop` (squash) |
-| `release/X.Y.Z` | Release preparation | `develop` | `main` and `develop` (`--no-ff`) |
-| `hotfix/X.Y.Z` | Urgent fixes for a release | `main` | `main` and `develop` (`--no-ff`) |
+| `release/X.Y.Z` | Release preparation | `develop` | `main` and `develop` (merge commit) |
+| `hotfix/X.Y.Z` | Urgent fixes for a release | `main` | `main` and `develop` (merge commit) |
 
 - Disposable branches hold research and prototyping work: `research/<name>`
   and `prototype/<name>`. They may be committed to and pushed, but they never
@@ -789,15 +789,21 @@ Umbra follows git flow:
   The pre-push hook rejects other names, and CI also rejects `research/` and
   `prototype/` as pull request branches; only Dependabot's own
   `dependabot/...` branches are exempt in CI.
-- Features and bugfixes are **squash-merged** into `develop`. Squash is the
-  only merge method the repository allows on GitHub: merge commits and
-  rebase merging are disabled.
+- Every change reaches `main` and `develop` through a pull request, merged
+  on GitHub once its required checks pass. The repository's rulesets apply
+  to administrators too: nobody pushes to `main` or `develop` directly, and
+  a push to a pull request's branch dismisses the reviews it had.
+- Features and bugfixes are **squash-merged** into `develop`. The ruleset of
+  `main` allows only merge commits, and that of `develop` both squash and
+  merge commits, since a release or hotfix is merged into it too. GitHub
+  cannot limit a method to a branch, so choose **Squash and merge** for every
+  feature and bugfix pull request. Rebase merging is disabled.
 - The squash commit takes the pull request title as its header, so the title
   must be a valid Conventional Commit; CI checks it. The commit body joins
   the messages of the branch's commits.
-- Releases and hotfixes are merged with `--no-ff` and tagged `vX.Y.Z` on
-  `main`. GitHub cannot create those merge commits, so they are made
-  locally and pushed; see
+- Releases and hotfixes are merged into `main` and into `develop` with
+  **Create a merge commit**, the `--no-ff` merges of git flow, which GitHub
+  signs, and tagged `vX.Y.Z` on `main`; see
   [Versioning and releases](#versioning-and-releases).
 - git-flow-next is available in the devcontainer as an optional helper.
 
@@ -830,11 +836,12 @@ request.
   hook but rejected by CI; squash them locally (`git rebase --autosquash`)
   before opening or updating a pull request.
 - Pull request history is linear: rebase instead of merging. Only release and
-  hotfix pull requests into `main` may contain merge commits (the git flow
-  back-merges), and neither the commit-msg hook (on a release or hotfix
-  branch) nor CI checks those as Conventional Commits. CI checks only the
-  commits of such a pull request that are not on `develop`; the others
-  passed the checks in their own pull requests.
+  hotfix pull requests may contain merge commits (the merge commit of `main`
+  that the branch carries into `develop`), and neither the commit-msg hook
+  (on a release or hotfix branch) nor CI checks those as Conventional
+  Commits. CI checks only the commits of a release or hotfix pull request
+  into `main` that are not on `develop`; the others passed the checks in
+  their own pull requests.
 
 Examples:
 
@@ -928,8 +935,8 @@ A pull request keeps the documents in step with the code it changes:
 
 Every pull request must pass the required CI jobs: conventions, image,
 format, lint, build-debug, build-release, sanitize-address, sanitize-thread,
-modules, third-party and, on release and hotfix branches, release and
-release-image.
+modules, third-party and, on release and hotfix pull requests into `main`,
+release and release-image.
 
 ## Releases
 
@@ -983,27 +990,36 @@ To cut a release:
    writes what the GitHub Release can carry without publishing, the SBOM
    and the release notes, with `python3 -m forge release-assets`, and keeps
    them as the run's `release-assets` artifact.
-6. Once CI passes, merge locally with `--no-ff`, not with the pull request's
-   merge button (the repository allows only squash merges), create the
-   signed annotated tag `vX.Y.Z` on `main` (`git tag -s`, or
-   `git flow release finish` with signing enabled), merge `main` back into
-   `develop`, and push both branches and the tag. GitHub marks the pull
-   request as merged when `main` receives its commits. The tag starts the
-   release workflow, `.github/workflows/release.yml`:
-   `python3 -m forge release-tag` checks that the tag is `vX.Y.Z`, annotated
-   and signed, on a commit of `main` whose CMake project version is `X.Y.Z`;
-   the workflow then builds the release image on the pinned deps image,
-   checks it with `python3 -m forge release-image`, writes its SPDX SBOM
-   with `python3 -m forge sbom`, pushes it to `ghcr.io/<owner>/umbra` with
-   the tags `X.Y.Z`, `X.Y`, `X` and `latest`, signs it with cosign, keyless,
-   under the workflow's identity, and attests its SLSA build provenance and
-   its SBOM. Last, `python3 -m forge github-release`, in the only job that
-   may write the repository's contents, creates the GitHub Release of the
-   tag: its notes are the version's section of the changelog, and its assets
-   the Sigstore bundles of the build provenance and of the signature, and the
-   SBOM, gathered by `python3 -m forge release-assets`. The README's
-   [Verify the image](README.md#verify-the-image) section shows how to
-   verify them.
+6. Once CI passes, merge the pull request with **Create a merge commit**.
+   Then create the signed annotated tag `vX.Y.Z` on that merge commit of
+   `main` (`git tag -s`) and push the tag.
+7. Fast-forward the branch to `main` (`git merge --ff-only origin/main`),
+   so that it holds the merge commit of `main`, and push it again: GitHub
+   deleted it when it merged the pull request. Open a pull request from it
+   into `develop` and merge it with **Create a merge commit** too.
+   `develop` then holds the tip of `main`, so the next release branch is up
+   to date with `main`, as its ruleset requires. The `release` and
+   `release-image` jobs run only on the pull request into `main`. If
+   `develop` moved meanwhile, bring the branch up to date by merging
+   `develop` into it locally (a signed merge commit), never by rebasing it,
+   since `main` already holds its commits, and never with GitHub's
+   **Update branch**, whose commits are not signed by you.
+
+The tag starts the release workflow, `.github/workflows/release.yml`:
+`python3 -m forge release-tag` checks that the tag is `vX.Y.Z`, annotated
+and signed, on a commit of `main` whose CMake project version is `X.Y.Z`;
+the workflow then builds the release image on the pinned deps image, checks
+it with `python3 -m forge release-image`, writes its SPDX SBOM with
+`python3 -m forge sbom`, pushes it to `ghcr.io/<owner>/umbra` with the tags
+`X.Y.Z`, `X.Y`, `X` and `latest`, signs it with cosign, keyless, under the
+workflow's identity, and attests its SLSA build provenance and its SBOM.
+Last, `python3 -m forge github-release`, in the only job that may write the
+repository's contents, creates the GitHub Release of the tag: its notes are
+the version's section of the changelog, and its assets the Sigstore bundles
+of the build provenance and of the signature, and the SBOM, gathered by
+`python3 -m forge release-assets`. The README's
+[Verify the image](README.md#verify-the-image) section shows how to verify
+them.
 
 Hotfixes follow the same steps from `main` with `hotfix/X.Y.Z`.
 

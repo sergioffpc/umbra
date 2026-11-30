@@ -94,13 +94,14 @@ jobs:
       - name: File descriptions
         run: python3 -m forge descriptions
 
-  # On release and hotfix pull requests: the version in the branch name must
-  # equal the CMake project version and git-cliff's bumped version, and
-  # CHANGELOG.md must have a dated section for it; every release tag must be
-  # signed. git-cliff comes from the pinned deps image.
+  # On release and hotfix pull requests into main: the version in the branch
+  # name must equal the CMake project version and git-cliff's bumped version,
+  # and CHANGELOG.md must have a dated section for it; every release tag must
+  # be signed. The same branch's pull request into develop is merged after
+  # the tag, which these checks would refuse as released already. git-cliff comes from the pinned deps image.
   release:
     if: >-
-      (github.event_name == 'pull_request'
+      ((github.event_name == 'pull_request' && github.base_ref == 'main')
        || github.event_name == 'workflow_dispatch')
       && (startsWith(github.head_ref || github.ref_name, 'release/')
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
@@ -238,7 +239,7 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset release
 
-  # On release and hotfix pull requests: builds the release image
+  # On release and hotfix pull requests into main: builds the release image
   # (docker/release.Dockerfile) on the pinned deps image, without publishing
   # it, and checks its contract and that it starts, without network: every
   # run loads the libraries umbra links, and devices and render also
@@ -249,7 +250,7 @@ jobs:
   # notes, are written and kept as an artifact of the run.
   release-image:
     if: >-
-      (github.event_name == 'pull_request'
+      ((github.event_name == 'pull_request' && github.base_ref == 'main')
        || github.event_name == 'workflow_dispatch')
       && (startsWith(github.head_ref || github.ref_name, 'release/')
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
