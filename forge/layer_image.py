@@ -25,12 +25,20 @@ its patches/ directory. Nothing only another layer uses may be an input, or
 that layer's changes would rebuild this one. To add a layer, add an entry to
 LAYERS with its paths and its parent layer.
 
-The step outputs are ``tag``, ``image`` (the reference without the tag),
-``ref`` (``image:tag``) and ``submodules``, the space-separated paths of the
-submodules among the layer's inputs, to check out before building it. Needs
-git and GITHUB_REPOSITORY_OWNER.
+Each layer is built natively for every architecture in ARCHES
+(docs/adr/0029-linux-arm64-is-a-native-target.md), and each build is pushed
+as a platform image, ``ref-<arch>``. ``ref`` itself is the manifest list that
+joins them (``python3 -m forge manifest-list``), from which docker and podman
+pull the image of the machine's architecture. The inputs are the same for
+every architecture, so the architectures share the tag.
 
-Usage: python3 -m forge layer-image {toolchain,deps}
+The step outputs are ``tag``, ``image`` (the reference without the tag),
+``ref`` (``image:tag``), ``submodules``, the space-separated paths of the
+submodules among the layer's inputs, to check out before building it, and,
+with ``--arch``, ``platform_ref``, the platform image of that architecture.
+Needs git and GITHUB_REPOSITORY_OWNER.
+
+Usage: python3 -m forge layer-image {toolchain,deps} [--arch {amd64,arm64}]
 """
 
 import argparse
@@ -48,6 +56,9 @@ OPTIONAL_INPUTS = "third_party/patches/"
 # The git mode of a submodule.
 GITLINK_MODE = "160000"
 TAG_LENGTH = 16
+# The architectures every layer is built for, as Docker names them: the
+# TARGETARCH of a build and the architecture of a platform linux/<arch>.
+ARCHES = ("amd64", "arm64")
 
 
 def dependency(name: str) -> tuple[str, ...]:
@@ -156,6 +167,16 @@ def tag_of(layer: str) -> str:
     return digest.hexdigest()[:TAG_LENGTH]
 
 
+def platform_ref(ref: str, arch: str) -> str:
+    """Returns the platform image of an architecture in a layer image ``ref``.
+
+    Args:
+        ref: The layer image, ``image:tag``, the manifest list.
+        arch: One of ARCHES.
+    """
+    return f"{ref}-{arch}"
+
+
 def submodules_of(layer: str) -> list[str]:
     """Returns the paths of the submodules among the inputs of a layer."""
     listing = git.run("ls-tree", "HEAD", "--", *LAYERS[layer].inputs)
@@ -171,7 +192,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Computes the reference of a layer image and writes the step outputs.
 
     Args:
-        argv: The arguments without the program name: the layer.
+        argv: The arguments without the program name: the layer and, if
+            any, ``--arch``.
 
     Returns:
         The process exit status: 0.
@@ -182,12 +204,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("layer", choices=LAYERS, help="the image layer")
-    layer = parser.parse_args(argv).layer
-    tag = tag_of(layer)
-    image = image_of(layer)
+    parser.add_argument(
+        "--arch", choices=ARCHES, help="also write that platform image"
+    )
+    args = parser.parse_args(argv)
+    tag = tag_of(args.layer)
+    image = image_of(args.layer)
+    ref = f"{image}:{tag}"
     github.set_output("tag", tag)
     github.set_output("image", image)
-    github.set_output("ref", f"{image}:{tag}")
-    github.set_output("submodules", " ".join(submodules_of(layer)))
-    print(f"{layer} image: {image}:{tag}")
+    github.set_output("ref", ref)
+    github.set_output("submodules", " ".join(submodules_of(args.layer)))
+    print(f"{args.layer} image: {ref}")
+    if args.arch is not None:
+        platform = platform_ref(ref, args.arch)
+        github.set_output("platform_ref", platform)
+        print(f"{args.arch} platform image: {platform}")
     return 0

@@ -14,8 +14,10 @@ are written in English.
 
 ## Your first contribution
 
-These steps work on any Linux x86-64 host; a GPU and a display are optional.
-Each step links to the reference section that explains it in full.
+These steps work on any Linux x86-64 host, and on a Mac with Apple M2 or
+later through Podman's Linux machine (see [Apple silicon](#apple-silicon));
+a GPU and a display are optional. Each step links to the reference section
+that explains it in full.
 
 1. **Install the tools.** Install rootless Podman, and VS Code with the Dev
    Containers extension. In your VS Code user settings, set
@@ -150,7 +152,10 @@ it up.
 The devcontainer pulls a prebuilt image pinned by content hash in
 `.devcontainer/`, so every machine and every CI run uses the same LLVM 23.1.6
 toolchain (clang, libc++, compiler-rt, libunwind, lld, lldb) and the same
-third-party libraries; you never compile the toolchain locally.
+third-party libraries; you never compile the toolchain locally. The pinned
+tag is a manifest list of two images, `linux/amd64` and `linux/arm64`, each
+built natively by the deps workflow, and Podman pulls the one of your
+machine's architecture.
 
 Nothing depends on a GCC runtime: CI fails when any binary of the toolchain,
 of the dependencies or of an umbra build tree needs libstdc++, libgcc_s or
@@ -158,10 +163,11 @@ GCC's libatomic (`python3 -m forge no-gcc-runtime`). The prebuilt tools of
 the image, such as tev in `/opt/tev`, are outside that rule: umbra does not
 use them (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
-The image also carries the NVIDIA development stack under `/opt/cuda`: CUDA
-13.5 (nvcc, cudart, CCCL) and the OptiX 9.1 headers. nvcc compiles device code
-only, with clang as its host compiler; the GPU backend is a module,
-`libumbra-gpu.so`, that umbra loads at run time.
+The amd64 image also carries the NVIDIA development stack under `/opt/cuda`:
+CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1 headers. The arm64 image has
+none, since arm64 has no GPU devices. nvcc compiles device code only, with
+clang as its host compiler; the GPU backend is a module, `libumbra-gpu.so`,
+that umbra loads at run time.
 CI fails when any binary other than such a module needs the CUDA driver,
 `libcuda.so.1` (`python3 -m forge no-libcuda`). Those NVIDIA tools are not
 redistributable, so the image is a **private** package: log in to the GitHub
@@ -246,6 +252,51 @@ the host is set up:
 
 4. Rebuild the devcontainer and check: `nvidia-smi -L` lists the GPU,
    and `build/debug/bin/umbra devices` lists the GPU as `gpu0`.
+
+### Apple silicon
+
+On a Mac with Apple M2 or later, the devcontainer runs the `linux/arm64`
+image natively, in the Linux virtual machine of Podman, without Rosetta or
+emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)).
+Apple M1 lacks features of that baseline, and umbra stops on it with a fatal
+error that names them. The devices are CPUs only: Podman's virtual machine has
+no NVIDIA GPU, and Metal does not reach a Linux container.
+
+1. Install Podman, and create and start its machine. It runs the containers,
+   so give it most of the Mac's cores and memory:
+
+   ```sh
+   podman machine init --cpus <cores> --memory <MiB>
+   podman machine start
+   ```
+
+2. Log in to the GitHub Container Registry, set
+   `"dev.containers.dockerPath": "podman"` in VS Code, and open the
+   devcontainer as in [Your first contribution](#your-first-contribution).
+   Podman pulls the arm64 image of the pinned manifest list.
+
+You never need to build the images: the deps workflow publishes both
+architectures. To build them anyway, for example to try a change to a
+Dockerfile or a dependency before the workflow runs, build them in the
+machine from the repository's root on the Mac, which needs Python 3 and
+git-lfs there. Each is built for the machine's architecture, arm64; the
+toolchain builds LLVM and the deps image every dependency, so each takes
+hours on a laptop:
+
+```sh
+python3 -m forge checkout-submodules --layer toolchain
+python3 -m forge checkout-submodules --layer deps
+podman build -f docker/toolchain.Dockerfile --target toolchain \
+    -t localhost/umbra-toolchain:local .
+podman build -f docker/deps.Dockerfile --target deps \
+    --build-arg TOOLCHAIN_IMAGE=localhost/umbra-toolchain:local \
+    -t localhost/umbra-deps:local .
+```
+
+To open the devcontainer on that image, point the `"image"` line of
+`.devcontainer/devcontainer.json` at `localhost/umbra-deps:local` and run
+"Dev Containers: Rebuild Container". Never commit that line: CI fails
+while the pin is not the image of the current inputs.
 
 ### Viewing images
 
@@ -785,7 +836,9 @@ the parsers, is added. `fuzz/fuzz.h` explains what a target checks.
     repository setting "Allow GitHub Actions to create and approve pull
     requests".
 - Dependency images are rebuilt by the deps workflow only when third-party,
-  Docker or dependency build inputs change.
+  Docker or dependency build inputs change. Each is built twice, natively, on
+  an amd64 and on an arm64 runner, each with its own build cache, and
+  published as the manifest list of the two platform images.
 - When the `umbra-deps` tag changes, the deps workflow commits the new pin in
   `.devcontainer/devcontainer.json` to the branch (GitHub signs that commit);
   pull it before pushing again. The CI `conventions` job fails while the pin
