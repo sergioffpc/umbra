@@ -942,7 +942,10 @@ To cut a release:
    without publishing it, and `python3 -m forge release-image` checks that it
    runs as UID 65532, which owns `/work`, with no shell and no package
    manager, and runs `umbra version --build-options`,
-   `umbra devices` and `umbra render` in it, without a GPU.
+   `umbra devices` and `umbra render` in it, without a GPU. The job then
+   writes what the GitHub Release can carry without publishing, the SBOM
+   and the release notes, with `python3 -m forge release-assets`, and keeps
+   them as the run's `release-assets` artifact.
 6. Once CI passes, merge locally with `--no-ff`, not with the pull request's
    merge button (the repository allows only squash merges), create the
    signed annotated tag `vX.Y.Z` on `main` (`git tag -s`, or
@@ -957,7 +960,11 @@ To cut a release:
    with `python3 -m forge sbom`, pushes it to `ghcr.io/<owner>/umbra` with
    the tags `X.Y.Z`, `X.Y`, `X` and `latest`, signs it with cosign, keyless,
    under the workflow's identity, and attests its SLSA build provenance and
-   its SBOM. The README's
+   its SBOM. Last, `python3 -m forge github-release`, in the only job that
+   may write the repository's contents, creates the GitHub Release of the
+   tag: its notes are the version's section of the changelog, and its assets
+   the Sigstore bundles of the build provenance and of the signature, and the
+   SBOM, gathered by `python3 -m forge release-assets`. The README's
    [Verify the image](README.md#verify-the-image) section shows how to
    verify them.
 

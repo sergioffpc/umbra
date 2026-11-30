@@ -20,8 +20,12 @@ and submodules workflows: ``layer_image`` (the reference of a layer image),
 ``published`` (whether an image is published), ``checkout_submodules``,
 ``buildkit_cache`` (BuildKit cache mounts), ``verify_toolchain`` (the
 toolchain image), ``pin_devcontainer`` (the pin commit) and
-``bump_submodules`` (the submodule bump pull requests). ``github`` writes the
-annotations and step outputs of GitHub Actions, reads the event and runs gh.
+``bump_submodules`` (the submodule bump pull requests). Those of the release
+workflow: ``release_tag`` (the release tag), ``release_image`` (the release
+image's contract), ``sbom`` (its SBOM), ``release_assets`` (the GitHub
+Release's assets and notes) and ``github_release`` (the GitHub Release).
+``github`` writes the annotations and step outputs of GitHub Actions, reads
+the event and runs gh.
 
 Only the Python 3 standard library is used, so that the commands that need
 no toolchain also run directly on a CI runner.
