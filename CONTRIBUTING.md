@@ -495,8 +495,8 @@ clang-tidy families and the function limits below), this document wins.
 
 - Third-party dependencies must use a license on the allow-list:
   Apache-2.0 (including `Apache-2.0 WITH LLVM-exception`), BSD-2-Clause,
-  BSD-3-Clause, MIT, Zlib or BSL-1.0. CI checks the license expressions of
-  the versions manifest.
+  BSD-3-Clause, MIT, Zlib, BSL-1.0 or Unlicense. CI checks the license
+  expressions of the versions manifest.
 - A tool of the deps image, a program that umbra neither links nor loads
   nor runs, such as tev, may instead be taken prebuilt from its release,
   pinned by version and SHA-256, into `/opt/<tool>`. It may then have a
