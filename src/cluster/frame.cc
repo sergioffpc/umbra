@@ -6,14 +6,20 @@
 //
 // 1. Space() hands out the rest of the header until its 12 bytes are in.
 // 2. Advance, as the header completes, decodes the length and the kind and
-//    checks them against the kind's MaxPayload before it sizes the payload,
-//    so a bad header allocates nothing.
-// 3. Space() then hands out the rest of the payload, until it is whole; a
-//    message with no payload is complete with its header.
+//    checks them against the kind's MaxPayload, so a bad header goes no
+//    further; it allocates nothing either way.
+// 3. Space() then hands out the rest of the payload's buffer, until the
+//    payload is whole; a message with no payload is complete with its
+//    header. When the bytes have filled the buffer, it grows it to the
+//    largest of 64 KiB, twice its size and its capacity, but never beyond
+//    the length: the bytes a peer claims are allocated only as they come,
+//    a doubling at a time, and a buffer as large as an earlier message's is
+//    reused whole.
 // 4. Next forgets the message and keeps the payload's capacity.
 
 #include "umbra/cluster/frame.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -34,6 +40,10 @@ using core::ErrorCode;
 // The offset of the kind in a header, after the 8 bytes of the length.
 constexpr std::size_t kKindOffset = 8;
 
+// The size the payload's buffer grows to first: a message of no more bytes
+// is read in one piece.
+constexpr std::uint64_t kFirstPayloadBytes = std::uint64_t{64} << 10U;
+
 }  // namespace
 
 FrameHeader EncodeFrameHeader(MessageKind kind, std::uint64_t length) {
@@ -47,6 +57,14 @@ FrameHeader EncodeFrameHeader(MessageKind kind, std::uint64_t length) {
 std::span<std::byte> FrameReader::Space() {
   if (header_filled_ < kFrameHeaderBytes) {
     return std::span(header_).subspan(header_filled_);
+  }
+  if (payload_filled_ == payload_.size() && payload_.size() < length_) {
+    const std::uint64_t grown = std::max({
+        kFirstPayloadBytes,
+        std::uint64_t{2} * payload_.size(),
+        std::uint64_t{payload_.capacity()},
+    });
+    payload_.resize(static_cast<std::size_t>(std::min(grown, length_)));
   }
   return std::span(payload_).subspan(payload_filled_);
 }
@@ -75,7 +93,7 @@ std::expected<void, Error> FrameReader::Advance(std::size_t count) {
                 std::format("a {} message of {} bytes, beyond its {}",
                             MessageKindName(kind_), length, *limit)));
     }
-    payload_.resize(static_cast<std::size_t>(length));
+    length_ = length;
     return {};
   }
   payload_filled_ += count;
@@ -85,13 +103,13 @@ std::expected<void, Error> FrameReader::Advance(std::size_t count) {
 void FrameReader::Next() {
   header_filled_ = 0;
   kind_ = MessageKind::kNone;
+  length_ = 0;
   payload_.clear();
   payload_filled_ = 0;
 }
 
 bool FrameReader::IsComplete() const {
-  return header_filled_ == kFrameHeaderBytes &&
-         payload_filled_ == payload_.size();
+  return header_filled_ == kFrameHeaderBytes && payload_filled_ == length_;
 }
 
 bool FrameReader::HasBegun() const { return header_filled_ > 0; }

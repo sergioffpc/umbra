@@ -25,7 +25,10 @@
 // it says where the next bytes go, the rest of the header or of the
 // payload, checks the header as soon as it is whole, and holds the payload
 // in a buffer it reuses from one message to the next, so a connection
-// allocates only when a message is larger than any before it.
+// allocates only when a message is larger than any before it. It
+// allocates as the payload arrives, a buffer of at most 64 KiB or twice
+// what has arrived, so that a peer whose header claims a payload of a
+// terabyte, and sends none of it, costs no more than its bytes do.
 //
 // Sources: W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293,
 // IETF, 2022, https://www.rfc-editor.org/rfc/rfc9293, section 2.2.
@@ -62,9 +65,11 @@ using FrameHeader = std::array<std::byte, kFrameHeaderBytes>;
 // arrive. One thread at a time uses it: the connection's receiver.
 class FrameReader {
  public:
-  // Where the next bytes of the stream go: the part of the header or of the
-  // payload still missing. Empty once the message is complete. The span
-  // lives until the next Advance or Next.
+  // Where the next bytes of the stream go: the part of the header still
+  // missing, or of the payload, as much of it as the buffer holds; the
+  // buffer grows when the payload's bytes have filled it. Empty once the
+  // message is complete. The span lives until the next Space, Advance or
+  // Next.
   [[nodiscard]] std::span<std::byte> Space() UMBRA_LIFETIMEBOUND;
   // Takes the first `count` bytes of Space(), which the caller has filled.
   // When they complete the header, it checks it: a kind that is not one, or
@@ -93,8 +98,12 @@ class FrameReader {
   std::size_t header_filled_ = 0;
   // The kind the header names, once it is whole.
   MessageKind kind_ = MessageKind::kNone;
-  // The payload, sized to the header's length once it is whole; its
-  // capacity stays from one message to the next.
+  // The length of the payload the header gives, once it is whole, at most
+  // the kind's MaxPayload.
+  std::uint64_t length_ = 0;
+  // The payload as it arrives, sized ahead of it as Space grows it, and to
+  // length_ once it is whole; its capacity stays from one message to the
+  // next.
   std::vector<std::byte> payload_;
   // How many bytes of payload_ have arrived.
   std::size_t payload_filled_ = 0;
