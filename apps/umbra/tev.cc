@@ -26,13 +26,11 @@
 #include <algorithm>
 #include <bit>
 #include <cerrno>
-#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <expected>
 #include <format>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -41,6 +39,7 @@
 #include <utility>
 
 #include "channels.h"
+#include "cli/parser.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
@@ -55,22 +54,6 @@ using core::ErrorCode;
 
 // tev reads the integers and floats of a packet little-endian.
 static_assert(std::endian::native == std::endian::little);
-
-// The port of `text`, from 1 to 65535.
-std::expected<std::uint16_t, Error> ParsePort(std::string_view text) {
-  std::uint32_t port = 0;
-  const char* const first = std::to_address(text.begin());
-  const char* const last = std::to_address(text.end());
-  const auto [end, error] = std::from_chars(first, last, port);
-  if (error != std::errc() || end != last || port == 0 || port > 65535) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("invalid port '{}' for --display: a number from 1 to "
-                          "65535",
-                          text)));
-  }
-  return static_cast<std::uint16_t>(port);
-}
 
 // The host and port of the text after "tev:", unparsed.
 struct HostPort {
@@ -260,7 +243,7 @@ std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
     address.host = parts->host;
   }
   if (parts->port.has_value()) {
-    const auto port = ParsePort(*parts->port);
+    const auto port = cli::ParsePort(*parts->port, "--display");
     if (!port.has_value()) {
       return std::unexpected(port.error());
     }

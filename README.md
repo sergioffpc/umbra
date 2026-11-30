@@ -362,6 +362,16 @@ umbra render scene.usda --cluster=studio --interface=eth1
 umbra worker --cluster=studio --interface=eth1
 ```
 
+The coordinator listens for its workers on a TCP port the system chooses,
+and announces it. `--port=<port>`, on `umbra render` with `--cluster`,
+names that port instead, from 1 to 65535, for a firewall to open; a port
+already in use fails the render. Workers find the port by mDNS, so
+`umbra worker` takes no `--port`.
+
+```sh
+umbra render scene.usda --cluster=studio --port=7300
+```
+
 Multicast does not cross Docker's bridge network, so umbra in a container
 takes part in a cluster only on the host's network, with `--network host`:
 

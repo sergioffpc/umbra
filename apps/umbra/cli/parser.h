@@ -165,6 +165,12 @@ struct ParsedCommandLine {
 [[nodiscard]] std::string FormatCommandHelp(const CommandSpec& program,
                                             const CommandSpec& command);
 
+// The TCP port of `text`, the value of `option` (as "--port"): a decimal
+// number from 1 to 65535, port 0 being the system's choice and no port to
+// name. Fails with kInvalidArgument, naming `option`, on any other text.
+[[nodiscard]] std::expected<std::uint16_t, core::Error> ParsePort(
+    std::string_view text, std::string_view option);
+
 }  // namespace umbra::cli
 
 UMBRA_ASSUME_NONNULL_END

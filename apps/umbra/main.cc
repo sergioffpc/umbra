@@ -30,9 +30,10 @@
 // devices (include/umbra/remote/worker.h), then searches for the next,
 // until SIGINT or SIGTERM stops it: in a run, it first leaves it cleanly,
 // returning the passes it did not render, and a second signal ends it at
-// once. --interface=<name>,
-// in both, limits the announcement, the search and the listening socket to
-// one network interface. `umbra version [--build-options]` (or `umbra
+// once. --interface=<name>, in both, limits the announcement, the search
+// and the listening socket to one network interface; --port=<port>, in
+// `render`, names the port the coordinator listens on, which the system
+// chooses otherwise. `umbra version [--build-options]` (or `umbra
 // --version`) shows the version, and `umbra help [<command>]` (or -h,
 // before or after a command) the help.
 // Without a command, umbra shows its help and fails; -q silences it.
@@ -201,10 +202,16 @@ constexpr OptionSpec kInterfaceOption = umbra::cli::ValueOption(
     '\0', "interface", "name", {},
     "the network interface of the cluster (default: all)");
 
+// --port, taken by `render` alone: workers find the port by mDNS.
+constexpr OptionSpec kPortOption = umbra::cli::ValueOption(
+    '\0', "port", "port", {},
+    "the TCP port to listen on for the workers of --cluster, from 1 to "
+    "65535 (default: one the system chooses)");
+
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
 // PrepareRunDirectory, ParseClusterOptions).
-constexpr std::array<OptionSpec, 11> kRenderOptions = {
+constexpr std::array<OptionSpec, 12> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
                             "the devices to render on, or none for the "
                             "workers of --cluster alone (default: all)"),
@@ -230,6 +237,7 @@ constexpr std::array<OptionSpec, 11> kRenderOptions = {
                            "in the run directory"),
     kClusterOption,
     kInterfaceOption,
+    kPortOption,
     kHelpOption,
 };
 
@@ -431,10 +439,14 @@ struct ClusterOptions {
   // The network interface of --interface, or none for every interface with
   // multicast. Viewing argv.
   std::optional<std::string_view> interface;
+  // The TCP port of --port, from 1 to 65535, that the coordinator listens
+  // on, or none for one the system chooses.
+  std::optional<std::uint16_t> port;
 };
 
-// The --cluster and --interface of `command`. Fails when the name is no
-// cluster's, or --interface comes without --cluster.
+// The --cluster, --interface and --port of `command`. Fails when the name is
+// no cluster's, --interface or --port comes without --cluster, or the port
+// is out of range.
 std::expected<ClusterOptions, Error> ParseClusterOptions(
     const ParsedCommand& command) {
   ClusterOptions options;
@@ -456,6 +468,20 @@ std::expected<ClusterOptions, Error> ParseClusterOptions(
           std::format("{}: --interface needs --cluster", command.name())));
     }
     options.interface = command.Value("interface");
+  }
+  if (command.Count("port") > 0) {
+    if (!options.cluster.has_value()) {
+      return std::unexpected(
+          Error(ErrorCode::kInvalidArgument,
+                std::format("{}: --port needs --cluster", command.name())));
+    }
+    auto port = umbra::cli::ParsePort(command.Value("port"), "--port");
+    if (!port.has_value()) {
+      return std::unexpected(
+          Error(ErrorCode::kInvalidArgument,
+                std::format("{}: {}", command.name(), port.error().message())));
+    }
+    options.port = *port;
   }
   return options;
 }
@@ -777,9 +803,9 @@ struct Coordination {
 
 // Listens for the workers of `options`' cluster, if it names one, and
 // claims its name, on its interface, if it names one: the listening socket
-// on that interface's address. Returns nullopt for a render without a
-// cluster. Fails when no socket opens, or another machine announces the
-// cluster.
+// on that interface's address, and on the port of --port, if it names one.
+// Returns nullopt for a render without a cluster. Fails when no socket
+// opens, the port is in use, or another machine announces the cluster.
 std::expected<std::optional<Coordination>, Error> Coordinate(
     const ClusterOptions& options) {
   if (!options.cluster.has_value()) {
@@ -789,12 +815,13 @@ std::expected<std::optional<Coordination>, Error> Coordinate(
   if (!sockets.has_value()) {
     return std::unexpected(sockets.error());
   }
-  // On the interface's address, or on every address (0.0.0.0); the system
-  // chooses the port.
+  // On the interface's address, or on every address (0.0.0.0), and on the
+  // port of --port, or one the system chooses (0).
   umbra::cluster::Endpoint where;
   if (options.interface.has_value()) {
     where.address = sockets->front().address().octets;
   }
+  where.port = options.port.value_or(0);
   auto listener = umbra::cluster::TcpListener::Open(where);
   if (!listener.has_value()) {
     return std::unexpected(listener.error());

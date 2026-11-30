@@ -566,8 +566,9 @@ coordinator withdraws or expires.
   port 5353, to the group 224.0.0.251, on every interface with IPv4
   multicast but loopback, or the one `--interface` names; its sockets set
   `SO_REUSEPORT`, so umbra shares the port with an `avahi-daemon` on the
-  same machine. The coordinator listens on a TCP port the system chooses,
-  on every address or on the address of `--interface`, and announces it.
+  same machine. The coordinator listens on the TCP port `--port`
+  names, or on one the system chooses, on every address or on the address
+  of `--interface`, and announces it.
   Each worker opens two connections to it there, control and data, and
   renders on its own machine's devices, which it creates for each run and
   destroys at its end; the coordinator alone reads the scene and writes
