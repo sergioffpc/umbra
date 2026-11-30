@@ -26,7 +26,9 @@
 // searches the network for the coordinator of its cluster
 // (include/umbra/discovery/finder.h), joins it and renders its run on its
 // devices (include/umbra/remote/worker.h), then searches for the next,
-// until SIGINT or SIGTERM stops it. --interface=<name>,
+// until SIGINT or SIGTERM stops it: in a run, it first leaves it cleanly,
+// returning the passes it did not render, and a second signal ends it at
+// once. --interface=<name>,
 // in both, limits the announcement, the search and the listening socket to
 // one network interface. `umbra version [--build-options]` (or `umbra
 // --version`) shows the version, and `umbra help [<command>]` (or -h,
@@ -792,18 +794,19 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   return RenderOn(request, *chosen, report.has_value() ? &*report : nullptr);
 }
 
-// Set by SIGINT and SIGTERM, which stop a worker; read by its search. A
-// signal handler reaches nothing but a global.
+// Set by SIGINT and SIGTERM, which stop a worker; read by its search and
+// by its service of a run, which then leaves the run cleanly. A signal
+// handler reaches nothing but a global.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 volatile std::sig_atomic_t stop_requested = 0;
 
 // The handler of SIGINT and SIGTERM: asks the worker to stop.
 extern "C" void RequestStop(int /*signal*/) { stop_requested = 1; }
 
-// Has SIGINT and SIGTERM stop the worker, once each: a second one ends it
-// at once, as the default action does. Without SA_RESTART, a signal
-// interrupts the search's wait, which then sees the request. Fails with
-// kUnavailable when the system refuses a handler.
+// Has SIGINT and SIGTERM stop the worker, once each: a second one, while
+// it leaves a run, ends it at once, as the default action does. Without
+// SA_RESTART, a signal interrupts the search's wait, which then sees the
+// request. Fails with kUnavailable when the system refuses a handler.
 std::expected<void, Error> HandleStopSignals() {
   struct sigaction action{};
   action.sa_handler = RequestStop;
@@ -875,7 +878,9 @@ std::expected<void, Error> ServeCoordinator(
         UMBRA_LOG_WARNING(kCluster, "Lost {} before its run ended",
                           umbra::discovery::Describe(coordinator));
         break;
-      case umbra::remote::ServiceEnd::kStopped:
+      case umbra::remote::ServiceEnd::kLeft:
+        UMBRA_LOG_INFO(kCluster, "Left the run of {}",
+                       umbra::discovery::Describe(coordinator));
         break;
     }
   }

@@ -14,6 +14,12 @@
 //    last request over the time since then. It sends the request after the
 //    lock is released, so that the send never holds up another device,
 //    then, with no batch to return, takes the lock again and waits.
+// 3. Holding nothing while its request awaits its block, it sends the
+//    request once more (Repeat), with the passes taken so far, before it
+//    waits: the coordinator holds a request it cannot answer until no pass
+//    can come back, and learns from this one that the feed holds none.
+// 4. Leave, like Stop, has every Take give nothing, but keeps the blocks,
+//    which Held lists, the first one cut where its devices stopped.
 
 #include "umbra/remote/blocks.h"
 
@@ -24,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "umbra/device/film.h"
 
@@ -55,6 +62,21 @@ void BlockFeed::Give(device::PassBatch block) {
     }
   }
   arrived_.notify_all();
+}
+
+void BlockFeed::Leave() {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (state_ != State::kStopped) {
+      state_ = State::kLeaving;
+    }
+  }
+  arrived_.notify_all();
+}
+
+std::vector<device::PassBatch> BlockFeed::Held() const {
+  const std::scoped_lock lock(mutex_);
+  return {blocks_.begin(), blocks_.end()};
 }
 
 void BlockFeed::Stop() {
@@ -90,7 +112,7 @@ device::PassBatch BlockFeed::Take(std::uint32_t size) {
 }
 
 BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
-  if (state_ == State::kStopped) {
+  if (state_ == State::kStopped || state_ == State::kLeaving) {
     return {.then = Then::kReturn, .batch = {}, .ask = std::nullopt};
   }
   if (!blocks_.empty()) {
@@ -100,11 +122,22 @@ BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
   if (state_ == State::kLast) {
     return {.then = Then::kReturn, .batch = {}, .ask = std::nullopt};
   }
-  const std::optional<Ask> ask = Due();
+  std::optional<Ask> ask = Due();
+  if (!ask.has_value()) {
+    ask = Repeat();
+  }
   if (ask.has_value()) {
     return {.then = Then::kAskAgain, .batch = {}, .ask = ask};
   }
   return {.then = Then::kWait, .batch = {}, .ask = std::nullopt};
+}
+
+std::optional<BlockFeed::Ask> BlockFeed::Repeat() {
+  if (state_ != State::kOpen || asking_ != Asking::kAwaiting || held_ > 0) {
+    return std::nullopt;
+  }
+  asking_ = Asking::kRepeated;
+  return Ask{.wanted = wanted_, .taken = taken_};
 }
 
 std::uint64_t BlockFeed::taken() const {
@@ -118,8 +151,7 @@ std::uint32_t BlockFeed::wanted() const {
 }
 
 std::optional<BlockFeed::Ask> BlockFeed::Due() {
-  if (state_ != State::kOpen || asking_ == Asking::kAwaiting ||
-      held_ >= wanted_) {
+  if (state_ != State::kOpen || asking_ != Asking::kNo || held_ >= wanted_) {
     return std::nullopt;
   }
   const auto now = std::chrono::steady_clock::now();

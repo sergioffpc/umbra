@@ -29,6 +29,7 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kBlockRequest:
     case MessageKind::kBlock:
     case MessageKind::kFailure:
+    case MessageKind::kLeave:
       return kSmallPayloadBytes;
     case MessageKind::kChangeSet:
     case MessageKind::kFilm:
@@ -65,6 +66,8 @@ std::string_view MessageKindName(MessageKind kind) {
       return "failure";
     case MessageKind::kEnd:
       return "end";
+    case MessageKind::kLeave:
+      return "leave";
   }
   return "unknown";
 }

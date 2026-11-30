@@ -30,7 +30,23 @@
 // seconds: once a worker has measured r, it asks for b = r·T passes, T =
 // kBlockTime, enough to hide any round trip of a render farm's network,
 // and the machines finish a product within about T of each other, since a
-// worker holds at most about two blocks when the counter runs out.
+// worker holds at most two blocks when the counter runs out: it has one
+// request out at a time, sent while it holds less than a block, so it holds
+// that and the block on its way; or, holding nothing, it asks once more
+// (see below), and holds the two blocks that answer its requests.
+//
+// A worker may leave in the middle of a product. Its devices take no more
+// batches and finish those they hold, so the passes it rendered are the
+// first passes of its blocks, in the order they arrived, and the rest of
+// its blocks go back to the coordinator's counter as returned ranges
+// (include/umbra/device/device.h), which the next block takes before new
+// passes. Until the coordinator knows a worker holds nothing, some of its
+// passes may still come back, so the coordinator does not end the product
+// on a request it cannot answer: it keeps the request until a range is
+// returned, or until no pass is held anywhere, and only then answers it
+// with an empty block. A feed that holds nothing while its request waits
+// therefore asks again, saying how many passes its devices have taken: all
+// it was given, which tells the coordinator it holds none.
 
 #ifndef UMBRA_REMOTE_BLOCKS_H_
 #define UMBRA_REMOTE_BLOCKS_H_
@@ -42,6 +58,7 @@
 #include <functional>
 #include <mutex>
 #include <optional>
+#include <vector>
 
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
@@ -72,7 +89,9 @@ using BlockRequester =
 // each block from the rate its devices take passes at, measured from one
 // request to the next, from its second request on: between its first two,
 // every device takes its first batch at once, which is no rate. Its
-// requests until then ask for `first_wanted`. Thread-safe.
+// requests until then ask for `first_wanted`. When it holds nothing while
+// a request awaits its block, it asks once more, with the passes taken
+// (see above). Thread-safe.
 class BlockFeed final : public device::PassFeed {
  public:
   // A feed that asks through `request` for blocks of `first_wanted` passes,
@@ -89,6 +108,18 @@ class BlockFeed final : public device::PassFeed {
   // Ends the feed at once, dropping what it holds: every Take, those
   // waiting included, gives nothing more, as when the coordinator is gone.
   void Stop() UMBRA_EXCLUDES(mutex_);
+
+  // Ends the feed for a worker that leaves: every Take, those waiting
+  // included, gives nothing more, and it asks for no block, but keeps the
+  // blocks it holds, for Held to return. A block that arrives after is
+  // dropped: the coordinator returns it itself.
+  void Leave() UMBRA_EXCLUDES(mutex_);
+
+  // The passes it holds and has not handed out, as ranges in the order
+  // their blocks arrived: once it has left, and its devices are done, what
+  // the worker returns.
+  [[nodiscard]] std::vector<device::PassBatch> Held() const
+      UMBRA_EXCLUDES(mutex_);
 
   // See device::PassFeed: from the first block it holds; when it holds
   // none, waits for one, or for the feed to end.
@@ -111,6 +142,9 @@ class BlockFeed final : public device::PassFeed {
     // The coordinator has no pass left for it: it hands out what it holds,
     // then nothing.
     kLast,
+    // The worker leaves: it hands out nothing more, and keeps what it
+    // holds.
+    kLeaving,
     // It hands out nothing more.
     kStopped,
   };
@@ -150,6 +184,10 @@ class BlockFeed final : public device::PassFeed {
   // outstanding, and holds fewer passes than the block it last asked for.
   // Records it as outstanding, with the rate measured since the last.
   [[nodiscard]] std::optional<Ask> Due() UMBRA_REQUIRES(mutex_);
+  // The request to send again, if any: when it holds nothing and its
+  // request has not been answered, once per request, so that the
+  // coordinator learns that it holds nothing.
+  [[nodiscard]] std::optional<Ask> Repeat() UMBRA_REQUIRES(mutex_);
   // Takes a batch of `size` passes from its first block, which it holds.
   [[nodiscard]] device::PassBatch TakeFromFront(std::uint32_t size)
       UMBRA_REQUIRES(mutex_);
@@ -172,6 +210,8 @@ class BlockFeed final : public device::PassFeed {
     kNo,
     // A request was sent, and its block has not arrived.
     kAwaiting,
+    // As kAwaiting, and the feed, holding nothing, has asked again.
+    kRepeated,
   };
 
   // See Asking.

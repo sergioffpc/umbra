@@ -8,7 +8,14 @@
 // passes; see include/umbra/device/device.h.
 //
 // 1. The counter holds the product's samples per pixel, at least one, and
-//    hands out batches with PassCounter::Take, inline in the header.
+//    hands out batches with PassCounter::Take, inline in the header. A
+//    block for a worker is cut, under a lock, from the last returned range
+//    when there is one, else taken as a batch, and its passes are added to
+//    those held; counting passes as rendered, or returning them, takes them
+//    off, and taking off more than are held is a fault that ends the
+//    process, since a pass would then render twice or never. A device that
+//    finds the counter exhausted takes the lock and cuts its batch from a
+//    returned range, waiting while there is none and passes are held.
 // 2. MergeFilms folds the films into the render buffers one after another,
 //    in the devices' order, with the running mean of
 //    include/umbra/device/film.h: a film of m passes taken into buffers
@@ -22,9 +29,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <format>
+#include <mutex>
 #include <ranges>
 #include <span>
+#include <string_view>
 
+#include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
@@ -46,6 +58,86 @@ PassCounter::PassCounter(std::uint32_t samples_per_pixel,
 
 PassCounter::PassCounter(std::uint32_t samples_per_pixel, PassFeed& feed)
     : count_(std::max(samples_per_pixel, 1U)), feed_(&feed) {}
+
+PassBatch PassCounter::TakeBlock(std::uint32_t size) {
+  const std::scoped_lock lock(returns_mutex_);
+  const PassBatch block =
+      returned_.empty() ? Take(std::max(size, 1U)) : CutReturned(size);
+  held_ += block.size();
+  return block;
+}
+
+void PassCounter::Return(PassBatch range) {
+  if (range.IsEmpty()) {
+    return;
+  }
+  {
+    const std::scoped_lock lock(returns_mutex_);
+    Release(range.size(), "returned");
+    returned_.push_back(range);
+  }
+  returns_changed_.notify_all();
+}
+
+void PassCounter::Count(std::uint64_t passes) {
+  if (progress_ != nullptr) {
+    progress_->Add(passes);
+  }
+  {
+    const std::scoped_lock lock(returns_mutex_);
+    Release(passes, "counted");
+  }
+  returns_changed_.notify_all();
+}
+
+bool PassCounter::IsSpent() const {
+  const std::scoped_lock lock(returns_mutex_);
+  return returned_.empty() && held_ == 0 &&
+         next_.load(std::memory_order_relaxed) >= count_;
+}
+
+void PassCounter::ForgetHeld() {
+  {
+    const std::scoped_lock lock(returns_mutex_);
+    held_ = 0;
+  }
+  returns_changed_.notify_all();
+}
+
+PassBatch PassCounter::TakeReturned(std::uint32_t size) {
+  // Locked and unlocked by hand, around the wait, so that the analysis of
+  // the lock follows it; the condition variable waits on the mutex itself.
+  returns_mutex_.lock();
+  while (returned_.empty() && held_ > 0) {
+    returns_changed_.wait(returns_mutex_);
+  }
+  const PassBatch batch = returned_.empty()
+                              ? PassBatch{.first = count_, .end = count_}
+                              : CutReturned(size);
+  returns_mutex_.unlock();
+  return batch;
+}
+
+void PassCounter::Release(std::uint64_t passes, std::string_view what) {
+  if (passes > held_) {
+    core::Log(core::LogLevel::kFatal, core::LogComponent::kDevice,
+              std::format("the pass counter: {} passes {}, but only {} held",
+                          passes, what, held_));
+    std::abort();
+  }
+  held_ -= passes;
+}
+
+PassBatch PassCounter::CutReturned(std::uint32_t size) {
+  PassBatch& range = returned_.back();
+  const std::uint32_t passes = std::min(std::max(size, 1U), range.size());
+  const PassBatch batch{.first = range.first, .end = range.first + passes};
+  range.first += passes;
+  if (range.IsEmpty()) {
+    returned_.pop_back();
+  }
+  return batch;
+}
 
 std::uint32_t PassCounter::taken() const {
   return static_cast<std::uint32_t>(

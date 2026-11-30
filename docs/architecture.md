@@ -84,7 +84,7 @@ shows the direction of the camera rays (see the README's Status).
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
 | OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`). |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
-| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each worker's two TCP connections to the coordinator: its join and the change sets, blocks of sample passes and frame parameters it renders from, one merged film per render product back, and heartbeats both ways ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)). |
+| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each worker's two TCP connections to the coordinator: its join and the change sets, blocks of sample passes and frame parameters it renders from, one merged film per render product back, its leave with the passes it returns, and heartbeats both ways ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)). |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
@@ -169,7 +169,7 @@ module depends on `device`, never the reverse.
 | `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. | `apps/umbra/main.cc` |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, hands them blocks of the product's passes and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -379,13 +379,20 @@ sample. On one device the image is the same bit for bit from run to run.
        from the counter; Workers     ◄─request── from the worker's blocks; it asks
        answers each block request    ──block───► for the next before they run out
        from the same counter
-     counter exhausted: an empty block ────────► its devices finish; it merges
+     counter spent: an empty block ────────────► its devices finish; it merges
                                      ◄──film──── their films, sends one (data)
      Workers merges the workers' films in session order, the render pass merges
        them after its own devices', denoises and writes
  the run ends ─────────────────────── end ─────► destroys its devices, freeing
                                                  their render data; searches again
  both ends: a heartbeat every second on the control connection
+
+ SIGINT or SIGTERM on the worker, at any time:
+                                                 asks for no block; its devices
+                                                 finish the batch each holds
+   Workers merges it as any film     ◄──film──── the passes it rendered (data)
+   returns the rest of its blocks    ◄──leave─── the rest of its blocks
+     to the product's counter        ─── end ──► closes, exits
 ```
 
 `Workers` (`include/umbra/remote/workers.h`) is one device of the
@@ -407,6 +414,27 @@ the image is the same as on one machine up to float32 rounding, and, as on
 one machine with several devices, which passes each worker renders, and so
 the rounding, varies from run to run.
 
+A worker leaves a run cleanly on SIGINT or SIGTERM
+([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): its feed
+hands out no more batches, so its devices finish those they hold and the
+passes it rendered are the first passes of its blocks; it sends their
+merged film, then its leave, with the passes taken and the rest of its
+blocks, and closes once the coordinator answers, however long that takes.
+`Workers` answers once it has read the film, so that the close, which
+resets the connection when bytes sent to the worker are unread, drops
+nothing it still needs. `Workers` records the blocks it hands each worker
+in the order it sends them, and returns to the product's counter the
+passes of that record after those the worker took, blocks on their way
+included, as returned ranges (`include/umbra/device/device.h`). A block
+takes a returned range before new passes; a device of the coordinator
+takes one once the counter has no new pass, and waits there while workers
+hold blocks. A request the counter has no pass for is kept until a range
+is returned or no block is held, and a feed that holds nothing while its
+request waits asks again with the passes it took, so the coordinator knows
+when no pass can come back and the product ends: every pass reaches the
+merge exactly once. A second signal ends the worker at once, as the
+signal's default action, as a failure.
+
 A change set crosses the data connection once per worker and commit, its
 arrays sent from the host copies without a copy, and is read into storage
 of the worker's own, which its devices commit from as the coordinator's do
@@ -415,9 +443,9 @@ sends first, has arrived, each read on a thread of the worker's own. The
 workers that render a run are those joined, and still connected, at its
 first commit, which waits for the joins on their way; a coordinator with
 `--devices=none` waits there for one, saying so. One that joins later
-stays idle for the run. A worker that
-fails a commit or a render, or whose connections close, fails the render
-with an error naming it. When the coordinator's render returns, `Workers`
+stays idle for the run, and one that left renders nothing more of it. A
+worker that fails a commit or a render, or whose connections close without
+leaving, fails the render with an error naming it. When the coordinator's render returns, `Workers`
 tells every worker the run is over and closes the connections; the worker
 destroys its devices, which frees their render data, and searches for the
 next coordinator.

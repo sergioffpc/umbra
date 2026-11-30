@@ -37,6 +37,23 @@
 // and both ends send a heartbeat every second, from a thread of their own,
 // on the control connection.
 //
+// A worker may leave the run at any time (include/umbra/remote/worker.h):
+//
+//                                ◄── film (data) ── the passes it rendered
+//                                ◄── leave ── the passes it returns
+//   returns the rest of its      ── end ───►  closes
+//   blocks to the counter
+//
+// The coordinator records the blocks it hands each worker of the product,
+// in the order it sends them, which is the order the worker takes them in,
+// so the passes the worker took are the first of them. On its leave it
+// returns to the product's counter the rest of its blocks, from its own
+// record rather than the worker's list, since a block may have been on its
+// way when the worker left. A request the counter has no pass for waits
+// until a range is returned or no pass is held anywhere
+// (include/umbra/remote/blocks.h); then an empty block ends the product
+// for the worker. A worker that left renders nothing more of the run.
+//
 // The coordinator renders as it would alone, its own devices taking
 // batches from the product's counter, and Workers, a device of its render,
 // taking blocks from the same counter for its workers, so every pass goes
@@ -54,7 +71,8 @@
 // run, since it has missed the change sets before it. A coordinator with no
 // device of its own waits, at its first commit, for a worker to join.
 // A worker that fails a commit or a render, or whose connections close
-// during the run, fails the render with an error that names it.
+// during the run without leaving it, fails the render with an error that
+// names it.
 
 #ifndef UMBRA_REMOTE_WORKERS_H_
 #define UMBRA_REMOTE_WORKERS_H_
@@ -93,10 +111,12 @@ namespace umbra::remote {
 inline constexpr std::chrono::seconds kHeartbeatInterval{1};
 
 namespace internal {
-// The answer of a worker to a commit, and its request for a block, laid out
-// in src/remote/messages.h.
+// The answer of a worker to a commit, its request for a block, its leave,
+// and the coordinator's block, laid out in src/remote/messages.h.
 struct CommittedMessage;
 struct BlockRequest;
+struct LeaveMessage;
+struct BlockMessage;
 }  // namespace internal
 
 // Whether a coordinator renders on devices of its own besides its workers.
@@ -148,9 +168,11 @@ class Workers final : public device::Device {
 
   // Has every worker that renders take blocks of `passes` until none is
   // left, then merges their films in the order of their session ids into
-  // `film`, once, after the last. A product no worker rendered a pass of
-  // leaves `film` with none. `batches` stays empty: the batches are the
-  // workers'. Fails with the first error, as Commit.
+  // `film`, once, after the last. A worker that leaves returns the passes
+  // it did not render to `passes`, for the others and the coordinator's
+  // devices to take. A product no worker rendered a pass of leaves `film`
+  // with none. `batches` stays empty: the batches are the workers'. Fails
+  // with the first error, as Commit.
   [[nodiscard]] std::expected<void, core::Error> Render(
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override;
@@ -162,6 +184,9 @@ class Workers final : public device::Device {
   struct MemberState;
   // The product being rendered, while Render runs, defined there too.
   struct Product;
+  // The film a worker that leaves sent before its leave, defined there
+  // too.
+  struct DueFilm;
 
   // Whether the run's first commit has gone out.
   enum class Run : std::uint8_t {
@@ -194,15 +219,32 @@ class Workers final : public device::Device {
   void Handle(Member& member, const cluster::Received& received)
       UMBRA_EXCLUDES(mutex_);
   // Answers `member`'s request for a block, `payload`, from the product's
-  // counter.
+  // counter, or keeps it until the counter has a pass for it or is spent;
+  // answers the requests kept that can now be.
   void AnswerRequest(Member& member, std::span<const std::byte> payload)
       UMBRA_EXCLUDES(mutex_);
+  // Takes `member`'s leave, `payload`: returns the rest of its blocks to the
+  // product's counter, answers the requests kept that can now be, reads the
+  // film it sent before the leave, unless Render has, then answers the
+  // leave.
+  void Leave(Member& member, std::span<const std::byte> payload)
+      UMBRA_EXCLUDES(mutex_);
+  // The film `member` sent before `leave`, still to read: one of the
+  // product rendering, which it took passes of; none otherwise.
+  [[nodiscard]] std::optional<DueFilm> FilmDue(
+      const Member& member, const internal::LeaveMessage& leave)
+      UMBRA_REQUIRES(mutex_);
+  // Records `leave` of `member`, and gives the passes it returned.
+  [[nodiscard]] std::uint64_t RecordLeave(Member& member,
+                                          const internal::LeaveMessage& leave)
+      UMBRA_REQUIRES(mutex_);
   // Records that `member` failed, as `failure` says, and wakes the waits.
   void Fail(const Member& member, std::string failure) UMBRA_EXCLUDES(mutex_);
   // `member`'s state.
   [[nodiscard]] MemberState& StateOf(const Member& member)
       UMBRA_REQUIRES(mutex_);
-  // The members still connected, counted.
+  // The members that may still render, counted: connected, and neither
+  // left nor failed.
   [[nodiscard]] std::size_t OpenMembers() const UMBRA_REQUIRES(mutex_);
   // The workers that render this run, in the order of session ids; at the
   // first commit, every member still connected becomes one of them. Waits
@@ -212,10 +254,11 @@ class Workers final : public device::Device {
   // first failure, in their order.
   [[nodiscard]] std::expected<void, core::Error> AwaitCommits(
       std::span<Member* const> members) UMBRA_EXCLUDES(mutex_);
-  // Sends product `number`, of `frame`, to each of `members`.
-  [[nodiscard]] static std::expected<void, core::Error> SendProduct(
+  // Sends product `number`, of `frame`, to each of `members`; one that has
+  // left is skipped.
+  [[nodiscard]] std::expected<void, core::Error> SendProduct(
       std::span<Member* const> members, std::uint32_t number,
-      const device::FrameParameters& frame);
+      const device::FrameParameters& frame) UMBRA_EXCLUDES(mutex_);
   // Waits for the film of product `number` of each of `members`, in their
   // order, as ReceiveFilm.
   [[nodiscard]] std::expected<void, core::Error> ReceiveFilms(
@@ -223,10 +266,25 @@ class Workers final : public device::Device {
       const device::FilmLayout& layout, device::PassCounter& passes)
       UMBRA_EXCLUDES(mutex_);
   // Waits for `member`'s film of product `number`, laid out as `layout`,
-  // keeps it in the member, and counts its passes into `passes`' progress.
+  // unless the reader of its leave has read it, and counts its passes into
+  // `passes`' progress. Fails when the film holds more passes than were
+  // handed to the member.
   [[nodiscard]] std::expected<void, core::Error> ReceiveFilm(
       Member& member, std::uint32_t number, const device::FilmLayout& layout,
       device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
+  // Has `member`'s film of product `number`, laid out as `layout`, in the
+  // member: reads it, as ReadFilm, under its film_mutex, unless it is
+  // there already.
+  [[nodiscard]] std::expected<void, core::Error> EnsureFilm(
+      Member& member, std::uint32_t number, const device::FilmLayout& layout)
+      UMBRA_EXCLUDES(mutex_);
+  // Reads `member`'s film of product `number`, laid out as `layout`, from
+  // its data connection, into the member, under its film_mutex, which the
+  // caller holds: none when its connection closes after it left, a
+  // failure when it closes otherwise.
+  [[nodiscard]] std::expected<void, core::Error> ReadFilm(
+      Member& member, std::uint32_t number, const device::FilmLayout& layout)
+      UMBRA_EXCLUDES(mutex_);
   // What `member` said failed, as an error naming it, if it did.
   [[nodiscard]] std::optional<core::Error> FailureOf(const Member& member)
       UMBRA_EXCLUDES(mutex_);
@@ -252,19 +310,76 @@ class Workers final : public device::Device {
       UMBRA_EXCLUDES(mutex_);
   // The block that answers `member`'s `request`, from the product's
   // counter, after counting the passes it has taken into the progress;
-  // empty when it renders no product of that number.
-  [[nodiscard]] device::PassBatch HandBlock(
+  // empty when it renders no product of that number, or the counter is
+  // spent. None when the request is to wait, kept in the member's state.
+  [[nodiscard]] std::optional<device::PassBatch> HandBlock(
       const Member& member, const internal::BlockRequest& request)
       UMBRA_REQUIRES(mutex_);
+  // A block of `wanted` passes for `state`'s worker, recorded in its state:
+  // empty once the counter is spent, none while it has no pass at hand
+  // but may get one back.
+  [[nodiscard]] std::optional<device::PassBatch> TakeFor(MemberState& state,
+                                                         std::uint32_t wanted)
+      UMBRA_REQUIRES(mutex_);
+  // Counts the passes of the product `state`'s worker says it has taken,
+  // `taken` in all, into the counter, each once; records a failure of the
+  // worker when it says it took more than it was handed.
+  void CountTaken(MemberState& state, std::uint64_t taken)
+      UMBRA_REQUIRES(mutex_);
+  // Answers every request kept that the product's counter can now answer.
+  void AnswerKept() UMBRA_REQUIRES(mutex_);
+  // Sends every member the blocks recorded in its outbox (Flush).
+  void FlushBlocks() UMBRA_EXCLUDES(mutex_);
+  // The members whose outbox holds blocks.
+  [[nodiscard]] std::vector<Member*> WithBlocksToSend() UMBRA_EXCLUDES(mutex_);
+  // Sends `member` the blocks recorded in its outbox, in order, under its
+  // send_mutex and outside mutex_.
+  void Flush(Member& member) UMBRA_EXCLUDES(mutex_);
+  // Sends `member` `block`.
+  static void SendBlock(const Member& member,
+                        const internal::BlockMessage& block);
+  // Waits until `member` has left the run or its connections have closed:
+  // its leave, on the control connection, arrives before they close.
+  void AwaitLeftOrClosed(const Member& member) UMBRA_EXCLUDES(mutex_);
+  // Whether `member` has left the run.
+  [[nodiscard]] bool HasLeft(const Member& member) UMBRA_EXCLUDES(mutex_);
+  // Whether `member`, whose connection failed or closed, has left the run:
+  // waits first until its control connection has said so or closed.
+  [[nodiscard]] bool HasLeftAfterWaiting(const Member& member)
+      UMBRA_EXCLUDES(mutex_);
+  // Returns to the product's counter the passes of the blocks recorded in
+  // `state` after the first `taken`, and gives how many.
+  [[nodiscard]] std::uint64_t ReturnBlocks(MemberState& state,
+                                           std::uint64_t taken)
+      UMBRA_REQUIRES(mutex_);
+  // The end of `member`'s film of a product, whose data connection closed
+  // before one came: of no pass when the member left, a failure otherwise.
+  [[nodiscard]] std::expected<void, core::Error> EndWithoutFilm(Member& member)
+      UMBRA_EXCLUDES(mutex_);
+  // Forgets the product, numbered `number`, of `passes`: a late request
+  // gets an empty block, and the coordinator's devices stop waiting for a
+  // block to come back. Warns, when the product `rendered` without error,
+  // that passes workers returned as they left are left unrendered, with
+  // no device of the coordinator's to take them.
+  void EndProduct(std::uint32_t number, device::PassCounter& passes,
+                  const std::expected<void, core::Error>& rendered)
+      UMBRA_EXCLUDES(mutex_);
+  // Once every film of the product is in, waits until no worker of
+  // `members` that still renders it can return a pass: the counter is
+  // spent, or each has left, closed or failed, so that a leave on its way
+  // has returned its passes before the product ends.
+  void AwaitSettled(std::span<Member* const> members,
+                    device::PassCounter& passes) UMBRA_EXCLUDES(mutex_);
   // Starts the run at its first commit: waits for the joins on their way,
   // and for a worker without devices of its own, then has every member
   // still connected render it.
   void StartRun() UMBRA_REQUIRES(mutex_);
   // Sends the change set of `parts` to each of `members` at once, and
-  // gives each one's result, in their order.
-  [[nodiscard]] static std::vector<std::expected<void, core::Error>>
-  SendChangeSet(std::span<Member* const> members,
-                std::span<const std::span<const std::byte>> parts);
+  // gives each one's result, in their order; one that left as it was sent
+  // counts as sent.
+  [[nodiscard]] std::vector<std::expected<void, core::Error>> SendChangeSet(
+      std::span<Member* const> members,
+      std::span<const std::span<const std::byte>> parts) UMBRA_EXCLUDES(mutex_);
   // Merges the films of `members`, laid out as `layout`, in the order of
   // their session ids, into `film`; leaves it with no pass when they
   // rendered none.

@@ -110,10 +110,19 @@ On SIGINT or SIGTERM a worker leaves cleanly:
    worker has rendered of its current block are a prefix of it.
 2. It merges its devices' films and sends one film and one count, as at the
    end of a product, and the coordinator merges them.
-3. Over its control connection, it returns the rest of its block and the
-   block it holds next, if any, then says it leaves, and closes.
+3. Over its control connection, it says it leaves, with the passes it
+   took and the rest of its blocks, which the coordinator returns to the
+   counter. It then reads its control connection, dropping what comes,
+   until the coordinator answers with the end of the run, or the
+   connection closes, however long that takes, and only then closes its
+   connections. The coordinator answers once it has read the film of
+   step 2: a connection closed with bytes unread on the worker's end,
+   such as a change set on its way, is reset, and a reset drops what the
+   coordinator has not read yet, so the answer comes only once nothing the
+   coordinator needs is left to drop.
 
-A second interrupt while it leaves ends the worker at once, as a failure.
+A second interrupt while it leaves, the wait for the answer included,
+ends the worker at once, as a failure.
 
 The counter of ADR 0021 on the coordinator gains a list of returned ranges
 of passes. A worker that asks for a block takes a returned range first,

@@ -12,17 +12,22 @@ Public headers (`include/umbra/remote/`):
 - `workers.h`: the run of a distributed render, and `Workers`, the
   coordinator's workers as the last device of its render. It accepts the
   workers that connect, sends each change set to those that render the run,
-  hands them blocks of the product's passes, and merges their films. Those
+  hands them blocks of the product's passes, returns to the product's
+  counter the passes a worker that leaves did not render, and merges their
+  films. Those
   present at the run's first commit render it; without devices of its own,
   the coordinator waits there for one. Both ends send a heartbeat every
   second.
 - `worker.h`: `Serve`, a worker's service of one coordinator: its devices
   commit each change set and render each product from the blocks it asks
-  for, and it sends one merged film per product.
+  for, and it sends one merged film per product. Asked to stop, it leaves
+  the run cleanly: its devices finish their batches, it sends the film of
+  what they rendered, then the rest of its blocks.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
   product's counter, and `BlockFeed`, how a worker hands their passes to
   its devices and asks for the next block, sized for about half a second
-  of work, before they run out.
+  of work, before they run out, and how it stops handing them out when the
+  worker leaves.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
 

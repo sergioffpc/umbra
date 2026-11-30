@@ -64,6 +64,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -258,6 +259,22 @@ class PassFeed {
 // starts and gives it to every device. On a worker, a counter is fed by a
 // PassFeed instead, and its devices take their batches from the blocks of
 // the coordinator's counter.
+//
+// On a coordinator, the counter also hands out blocks for its workers
+// (include/umbra/remote/blocks.h), and keeps a list of returned ranges:
+// passes of blocks that a worker that left did not render. A block is
+// held from the moment it is taken until the coordinator has counted its
+// passes as rendered or returned, since until then any of them may come
+// back. A block takes a returned range before new passes; a device of the
+// coordinator takes new passes first, then returned ranges once the
+// counter is exhausted, and waits there while a block is held, so that a
+// range returned after its last batch is still rendered. So every pass is
+// rendered once: taken once from the counter, and once more only after
+// being returned unrendered.
+//
+// Its fields fall in three groups, each starting a cache line, against
+// false sharing (see next_): the padding that leaves is deliberate.
+// NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding): see above.
 class PassCounter {
  public:
   // The counter of `samples_per_pixel` passes, at least 1, whose devices
@@ -295,14 +312,36 @@ class PassCounter {
     };
   }
 
-  // Counts `passes` that a worker rendered into the progress, if any: the
-  // coordinator counts a worker's passes as the worker reports them, since
-  // its devices take no batch from this counter.
-  void Count(std::uint64_t passes) {
-    if (progress_ != nullptr) {
-      progress_->Add(passes);
-    }
-  }
+  // Takes a block of `size` passes, at least 1, for a worker: the first
+  // passes of a returned range when there is one, else new passes, as Take
+  // cuts them. The block is held until Count and Return account for all
+  // of its passes. Empty when no pass is at hand, which leaves the counter
+  // spent only when IsSpent says so: a block held may still come back.
+  // Callable from any thread, outside the hot path: it takes a lock.
+  [[nodiscard]] PassBatch TakeBlock(std::uint32_t size)
+      UMBRA_EXCLUDES(returns_mutex_);
+
+  // Gives back `range`, passes of a held block that its worker did not
+  // render and returned, for the next block or device to take. They are
+  // held no more; returning more passes than are held ends the process, as
+  // Count. It allocates, outside the hot path.
+  void Return(PassBatch range) UMBRA_EXCLUDES(returns_mutex_);
+
+  // Counts `passes` that a worker rendered into the progress, if any, and
+  // as held no more: the coordinator counts a worker's passes as the
+  // worker reports them, since its devices take no batch from this
+  // counter. Counting more passes than are held is a fault of the caller's
+  // accounting, which ends the process with a fatal message.
+  void Count(std::uint64_t passes) UMBRA_EXCLUDES(returns_mutex_);
+
+  // Whether no pass is left to hand out, now or later: every pass taken,
+  // none returned, and no block held. It may stop being so only through
+  // TakeBlock and Return, which a spent counter gives nothing to.
+  [[nodiscard]] bool IsSpent() const UMBRA_EXCLUDES(returns_mutex_);
+
+  // Holds no block any more: no pass held will come back, as when the
+  // workers' render has stopped, so no device waits for one.
+  void ForgetHeld() UMBRA_EXCLUDES(returns_mutex_);
 
   // Allocates `log`'s records, then takes batches of `size` passes until
   // none is left, from its feed when it has one, and has `render` render
@@ -339,18 +378,39 @@ class PassCounter {
 
  private:
   // The next batch of `size` passes, from the feed when there is one, else
-  // from the counter itself.
+  // from the counter itself, then from its returned ranges.
   [[nodiscard]] PassBatch Next(std::uint32_t size) {
-    return feed_ != nullptr ? feed_->Take(size) : Take(size);
+    if (feed_ != nullptr) {
+      return feed_->Take(size);
+    }
+    const PassBatch batch = Take(size);
+    return batch.IsEmpty() ? TakeReturned(size) : batch;
   }
 
+  // A batch of `size` passes from the returned ranges, once every pass of
+  // the counter is taken: waits while none is returned and a block is
+  // held, and is empty once none is held.
+  [[nodiscard]] PassBatch TakeReturned(std::uint32_t size)
+      UMBRA_EXCLUDES(returns_mutex_);
+  // Takes `passes` off those held, ending the process with a fatal message
+  // naming `what` when fewer are held: the accounting has gone wrong, and
+  // a pass would be rendered twice or never.
+  void Release(std::uint64_t passes, std::string_view what)
+      UMBRA_REQUIRES(returns_mutex_);
+  // Cuts the first `size` passes, at least 1, from the last returned range,
+  // which there is.
+  [[nodiscard]] PassBatch CutReturned(std::uint32_t size)
+      UMBRA_REQUIRES(returns_mutex_);
+
   // The next pass to take, on a cache line of its own: every device's
-  // thread writes it, and sharing its line with the fields below, which
-  // are only read, would make each of those reads miss the cache after
-  // every Take (false sharing).
+  // thread writes it, and sharing its line with count_, progress_ and
+  // feed_, which the devices read with every batch, would make each of
+  // those reads miss the cache after every Take (false sharing).
   alignas(std::hardware_destructive_interference_size)
       std::atomic<std::uint64_t> next_{0};
-  // The passes of the product.
+  // The passes of the product; with progress_ and feed_, only read once
+  // the counter is made, so their cache line stays in every device's
+  // cache.
   alignas(std::hardware_destructive_interference_size) std::uint32_t count_;
   // What ForEachBatch counts each batch into; null when nothing shows
   // progress. Not owned: it outlives the counter.
@@ -358,6 +418,19 @@ class PassCounter {
   // Where ForEachBatch takes its batches from on a worker; null on the
   // coordinator, whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  // Guards the returned ranges and the passes held. It and the fields
+  // after it change with every block and leave, so they start a cache line
+  // of their own, away from the fields the devices read with every batch.
+  alignas(std::hardware_destructive_interference_size) mutable std::mutex
+      returns_mutex_;
+  // Woken when a range is returned or passes stop being held; waits on
+  // returns_mutex_ itself.
+  std::condition_variable_any returns_changed_;
+  // The ranges returned and not yet taken again, in no order.
+  std::vector<PassBatch> returned_ UMBRA_GUARDED_BY(returns_mutex_);
+  // The passes of the blocks taken that are neither counted nor returned:
+  // those that may still come back.
+  std::uint64_t held_ UMBRA_GUARDED_BY(returns_mutex_) = 0;
 };
 
 // A film as the host reads it, from a HostFilm: the running mean of every

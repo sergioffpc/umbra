@@ -283,8 +283,32 @@ Waiting for a worker to join: the coordinator renders on no device of its own
 worker 1 (render-02) joined from 192.168.1.8:52000, with cpu0, gpu0
 ```
 
-If a worker fails, or its connection drops, during a render, the render
-fails with an error that names it.
+Ctrl-C or SIGTERM stops a worker that is rendering by leaving the
+render cleanly: its devices finish the batch of samples each holds, it
+sends the coordinator what it rendered and hands back the samples it did
+not, which the coordinator's other devices and workers render instead, so
+the image loses nothing. Then it exits:
+
+```text
+Leaving the run: the devices finish the batches they hold; interrupt again to end at once
+Left the run of render-01 (192.168.1.7:41234)
+```
+
+The coordinator says so too:
+
+```text
+worker 1 (render-02) left the run, returning 1,180 passes
+```
+
+A second Ctrl-C or SIGTERM, while it leaves, ends the worker at once, as
+a failure. A worker that left renders nothing more of that render. If a
+coordinator renders on none of its own devices and its last worker
+leaves in the middle of an image, the samples handed back are not
+rendered, and the coordinator warns that the image has fewer samples than
+it asks for.
+
+If a worker fails, or its connection drops without leaving, during a
+render, the render fails with an error that names it.
 
 A worker ignores a coordinator of another version of umbra's protocol, with
 a warning, once per coordinator.
