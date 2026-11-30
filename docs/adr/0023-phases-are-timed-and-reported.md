@@ -1,5 +1,9 @@
 # Phases are timed and reported, in the log and in a report
 
+This decision is revised by
+docs/adr/0030-a-run-writes-into-its-own-directory.md, under which `--stats`
+takes no file and writes `stats.jsonl` in the run's directory.
+
 This decision settles how umbra measures the phases of a render and reports
 them: on stderr, at the levels of
 docs/adr/0002-cli-diagnostics-on-stderr.md, and in a JSON Lines report

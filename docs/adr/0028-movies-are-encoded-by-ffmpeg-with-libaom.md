@@ -1,5 +1,11 @@
 # Movies are encoded by FFmpeg with libaom, as HDR10 AV1 in MP4
 
+This decision is revised by
+docs/adr/0030-a-run-writes-into-its-own-directory.md, under which
+`umbra encode` reads the stage's render settings to find each product's
+frames in the run's directory, and writes `<product>.mp4` there, with no
+pattern and no `-o`.
+
 umbra renders a run of frames into one OpenEXR file per frame and render
 product. Those frames hold scene-linear ACEScg
 (docs/adr/0007-spectral-rendering-from-acescg.md): they are right for

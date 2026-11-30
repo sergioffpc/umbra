@@ -4,7 +4,9 @@ This decision supersedes docs/adr/0006-scenes-enter-through-hydra.md. It
 also revises docs/adr/0004-render-devices.md on where the geometry lives.
 It is revised by docs/adr/0013-devices-render-from-their-own-memory.md:
 every device keeps its own copy of what the prims convert, and the prims
-keep theirs only until the commit.
+keep theirs only until the commit. It is revised by
+docs/adr/0030-a-run-writes-into-its-own-directory.md: a product's relative
+name resolves against the run's directory.
 
 umbra renders USD stages as a Hydra renderer. A stage reaches umbra through
 Hydra 2.0. A `UsdImagingStageSceneIndex`, followed by the `usdImaging` and
