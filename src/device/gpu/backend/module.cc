@@ -12,7 +12,7 @@
 //    marks those older than sm_120, then loads OptiX once and marks the
 //    rest unusable if it cannot.
 // 3. The other entries create, commit to, prepare and render with a
-//    device, and destroy it.
+//    device, hand back its last commit's figures, and destroy it.
 
 #include <driver_types.h>
 #include <optix.h>
@@ -33,6 +33,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
@@ -230,6 +231,11 @@ ModuleStatus CopyFilm(ModuleDevice* gpu, std::span<float> film) {
   return StatusOf(gpu->CopyFilm(film));
 }
 
+// See ModuleDevice::last_commit.
+void LastCommit(const ModuleDevice* gpu, device::CommitFigures* figures) {
+  *figures = gpu->last_commit();
+}
+
 // The module's table, which umbra_gpu_module hands the loader: its ABI
 // version, which the loader checks before any call, and its entries.
 constexpr ModuleApi kApi{
@@ -242,6 +248,7 @@ constexpr ModuleApi kApi{
     .prepare_render = PrepareRender,
     .render_passes = RenderPasses,
     .copy_film = CopyFilm,
+    .commit_figures = LastCommit,
 };
 
 }  // namespace

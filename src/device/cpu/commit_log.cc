@@ -8,7 +8,7 @@
 //
 // 1. Before the ids apply, each prototype removed that the device holds is
 //    logged as dropped, by path.
-// 2. After the commit, unless debug logging is off, each prototype added or
+// 2. After the commit, unless trace logging is off, each prototype added or
 //    updated is logged with what happened to its BVH, its triangles and its
 //    time steps, and each light with a shape with the shape's name.
 // 3. The top level is logged with its count of prototype and light
@@ -73,7 +73,7 @@ void LogPrototype(std::string_view name, const Held& held,
   }
   const std::size_t samples = record->copy.view.points.size();
   const std::size_t triangles = record->copy.view.triangles.size();
-  UMBRA_LOG_DEBUG(kDevice,
+  UMBRA_LOG_TRACE(kDevice,
                   "{}: prototype {}: BVH {} ({} triangle{}, {} time step{})",
                   name, record->copy.view.path, DescribeEvent(*record),
                   core::FormatCount(triangles), triangles == 1 ? "" : "s",
@@ -85,7 +85,7 @@ void LogPrototype(std::string_view name, const Held& held,
 void LogLight(std::string_view name, const Held& held, device::LightId prim) {
   const LightRecord* const record = held.lights.Find(prim);
   if (record != nullptr && record->shape.has_value()) {
-    UMBRA_LOG_DEBUG(
+    UMBRA_LOG_TRACE(
         kDevice, "{}: light {}: BVH built ({})", name, record->copy.view.path,
         device::kLightShapeNames.at(record->copy.view.shape.index()));
   }
@@ -96,7 +96,7 @@ void LogTopLevel(std::string_view name, const Held& held) {
   const auto lights = static_cast<std::size_t>(
       std::ranges::count(held.placements, HitKind::kLight, &Placement::kind));
   const std::size_t prototypes = held.placements.size() - lights;
-  UMBRA_LOG_DEBUG(kDevice,
+  UMBRA_LOG_TRACE(kDevice,
                   "{}: top level rebuilt: {} prototype instances, {} light "
                   "instances",
                   name, core::FormatCount(prototypes),
@@ -110,7 +110,7 @@ void LogDropped(std::string_view name, const Held& held,
   for (const device::PrototypeId prim : removed) {
     if (const PrototypeRecord* const record = held.prototypes.Find(prim);
         record != nullptr) {
-      UMBRA_LOG_DEBUG(kDevice, "{}: prototype {}: BVH dropped", name,
+      UMBRA_LOG_TRACE(kDevice, "{}: prototype {}: BVH dropped", name,
                       record->copy.view.path);
     }
   }
@@ -119,7 +119,7 @@ void LogDropped(std::string_view name, const Held& held,
 void LogCommit(std::string_view name, const Held& held,
                const device::ChangeSet& changes) {
   if (!core::IsLogEnabled(core::LogComponent::kDevice,
-                          core::LogLevel::kDebug)) {
+                          core::LogLevel::kTrace)) {
     return;
   }
   for (const device::Prototype& prototype : changes.prototypes.added) {

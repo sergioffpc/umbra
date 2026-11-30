@@ -32,6 +32,7 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | OpenColorIO | `third_party/OpenColorIO` | `v2.6.0` | `10a43ec1df03d072ca9a9e2fb3f26e454b0900d8` | `BSD-3-Clause` |
 | {fmt} | `third_party/fmt` | `12.2.1` | `208219daff58f2a7438f6931cc2ddc358acf33ef` | `MIT` |
 | robin-map | `third_party/robin-map` | `v1.4.1` | `bd14e6830a1474fed9d2d03f5c3b0683d818d540` | `MIT` |
+| nlohmann/json | `third_party/json` | `v3.12.0` | `55f93686c01528224f448c19128836e7df245f72` | `MIT` |
 | libtiff | `third_party/libtiff` | `v4.7.2` | `d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d` | `libtiff` |
 | pugixml | `third_party/pugixml` | `v1.16` | `c8033ce9d039e7f9d134877c363397b3cfe20816` | `MIT` |
 | Ptex | `third_party/ptex` | `v2.5.4` | `42787491dbea182e339074d305b782b14f1ca2be` | `LicenseRef-Ptex` |

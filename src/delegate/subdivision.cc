@@ -484,6 +484,11 @@ class Refiner {
   std::size_t CutFurther();
   // The refinement of the last Tessellate, moved out.
   [[nodiscard]] Refinement Take() { return std::move(out_); }
+  // The segments of each cage edge, by Far's edge index.
+  [[nodiscard]] std::span<const std::uint32_t> edge_rates() const
+      UMBRA_LIFETIMEBOUND {
+    return edge_rates_;
+  }
 
  private:
   // The pixels a segment along an edge of `surface`'s face may span, so that
@@ -921,6 +926,35 @@ std::size_t Refiner::CutFurther() {
   return cut;
 }
 
+// The statistics of a refinement of `cage` that cut its edges into
+// `edge_rates` segments in `rounds` tessellations.
+RefineStatistics StatisticsOf(const Cage& cage,
+                              std::span<const std::uint32_t> edge_rates,
+                              std::uint32_t rounds) {
+  std::vector<bool> holes(cage.face_vertex_counts.size(), false);
+  for (const std::uint32_t hole : cage.holes) {
+    if (hole < holes.size()) {
+      holes.at(hole) = true;
+    }
+  }
+  std::uint64_t cage_triangles = 0;
+  for (const auto& [count, hole] :
+       std::views::zip(cage.face_vertex_counts, holes)) {
+    cage_triangles += hole || count < 3 ? 0U : count - 2U;
+  }
+  const auto [least, most] = edge_rates.empty()
+                                 ? std::pair<std::uint32_t, std::uint32_t>(1, 1)
+                                 : std::pair(std::ranges::min(edge_rates),
+                                             std::ranges::max(edge_rates));
+  return {
+      .faces = static_cast<std::uint32_t>(cage.face_vertex_counts.size()),
+      .cage_triangles = cage_triangles,
+      .min_edge_rate = least,
+      .max_edge_rate = most,
+      .rounds = rounds,
+  };
+}
+
 }  // namespace
 
 std::expected<Refinement, std::string> Refine(const Surface& surface) {
@@ -933,11 +967,14 @@ std::expected<Refinement, std::string> Refine(const Surface& surface) {
   refiner.Tessellate();
   // Stop once a round cuts no edge finer: every face is within the rate, or
   // its edges are at kMaxEdgeRate already.
-  for (int rounds = 1; rounds < kMaxRounds && refiner.CutFurther() > 0;
-       ++rounds) {
+  int rounds = 1;
+  for (; rounds < kMaxRounds && refiner.CutFurther() > 0; ++rounds) {
     refiner.Tessellate();
   }
-  return refiner.Take();
+  Refinement refinement = refiner.Take();
+  refinement.statistics = StatisticsOf(surface.cage, refiner.edge_rates(),
+                                       static_cast<std::uint32_t>(rounds));
+  return refinement;
 }
 
 }  // namespace umbra::delegate::internal::subdivision

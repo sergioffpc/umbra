@@ -39,8 +39,10 @@ umbra_add_module(
   commit_textures.cc
   commit_warnings.cc
   denoiser.cc
+  device_lines.cc
   device_threads.cc
   dicing.cc
+  frame_summary.cc
   host_copy.cc
   hydra.cc
   ies_profile.cc
@@ -59,6 +61,8 @@ umbra_add_module(
   scene_index.cc
   session.cc
   subdivision.cc
+  sync_counter.cc
+  sync_lines.cc
   unsupported_prim.cc
   views.cc
   ${umbra_pxr_ies_sources}

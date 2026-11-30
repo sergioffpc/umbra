@@ -1730,6 +1730,8 @@ DiagnosticDevice::~DiagnosticDevice() = default;
 
 std::string_view DiagnosticDevice::name() const { return "diagnostic"; }
 
+bool DiagnosticDevice::IsCounted() const { return false; }
+
 std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
   // Step 1: log what it received, removals by the paths held before.
   ++commits_;
@@ -1763,7 +1765,7 @@ std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
 
 std::expected<void, Error> DiagnosticDevice::Render(
     const FrameParameters& /*frame*/, PassCounter& /*passes*/,
-    HostFilm& /*film*/) {
+    HostFilm& /*film*/, BatchLog& /*batches*/) {
   return {};
 }
 

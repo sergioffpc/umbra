@@ -128,7 +128,7 @@ own, and other operating systems or GPU vendors.
        ▼                            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
-│       ocio, osl, opensubdiv, openvdb                                 │
+│       ocio, osl, opensubdiv, openvdb, json                           │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ core  errors, log and progress, CPU topology, NUMA memory policy,    │
@@ -142,7 +142,7 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. | `apps/umbra/main.cc` |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
@@ -209,29 +209,66 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
 
 ```text
 umbra render scene.usda                                     apps/umbra
-  open the stage                                            ext::usd
+  open the stage                          [load]            ext::usd
   for each frame:
-    sync the prims that changed into host copies            delegate
-      (subdivision surfaces are diced here)
-    commit the change set to every device                   delegate
+    sync the prims that changed into host [sync]            delegate
+      copies (subdivision surfaces are diced here)
+    commit the change set to every device [commit]          delegate
       each device updates its render data in its own memory device::cpu, device::gpu
     for each render product:
-      the devices take sample passes from one counter and   device::cpu, device::gpu
-        render them into their films
+      the devices take sample passes from [render]          device::cpu, device::gpu
+        one counter and render them into their films
       the display thread merges copies of the films and     delegate
         shows the whole image (tev)                         apps/umbra
-      the films are merged into the render buffers          delegate
-      the denoised color is denoised from the whole image   delegate
-      the product is written as an OpenEXR file             apps/umbra
+      the films are merged into the       [merge, no line]  delegate
+        render buffers
+      the denoised color is denoised from [denoise]         delegate
+        the whole image
+      the product is written as an        [write]           apps/umbra
+        OpenEXR file
+    the frame's summary line                                delegate
+    the frame's line of the --stats report                  apps/umbra
+  the render's summary line, for more than one frame        delegate
 ```
 
 The first frame builds the chain of Hydra scene indices from the stage to
 the render index; every later frame only moves that chain to its time, so
-only what varies over time syncs again. A frame's progress shows on stderr
-as phases: loading the stage, syncing the scene, then each product's render
-and denoise. Each of them is timed where it runs, from its start to its end,
-by the `ProgressPhase` of core that writes its line
-([0023](adr/0023-phases-are-timed-and-reported.md)).
+only what varies over time syncs again.
+
+Each bracketed step is a phase, timed once where it runs, from its start to
+its end, by the `ProgressPhase` of core that writes its line on stderr
+([0023](adr/0023-phases-are-timed-and-reported.md)); the merge's writes
+none. The sync's phase ends in the committer, as the commit's begins, so
+each has its own time. As a phase ends, its time and sizes go into the
+frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
+session owns: the session fills the load, the sync and the commit, the
+render pass each product's render, merge and denoise, and `apps/umbra` each
+product's write, all after the devices have returned, never from their
+render. The sync's figures come from its prims: each prim's sync is timed
+by two reads of the clock and summed per type of prim across Hydra's
+threads, as work, by the counter the prims share
+(`src/delegate/sync_counter.h`), which also sums the dicings, with the CPU
+time the process used while they ran; as the commit starts, the session
+counts the triangles and the bytes the host copies hold, by kind. Each
+device's passes come from its host film, and its time from two reads of the
+clock around its render on the thread that drives it; when
+the device component is traced, in a debug build, each device also records
+every batch it renders into a `BatchLog` of its own, sized before the
+render starts and allocated by the device as its batch loop starts, in its
+own memory, which the render pass lists once the devices have returned. The
+diagnostic device, which only a debug log adds, is left out of every
+figure and of the commit's count of devices, so the figures do not change
+with the log level. The
+GPU's batch loop runs in the loader, on the host, so no record crosses the
+module's boundary. Once the products are written, the session reads the
+host's peak RSS and logs the frame's summary from those figures, and after
+the last frame, for more than one, the render's: its whole time, the
+load's, and each other phase's mean per frame. With `--stats`, `apps/umbra`
+then writes the frame's line of the JSON Lines report
+(`apps/umbra/stats_report.h`) from the same figures, the load's and the
+run's identity included, serialized by `ext::json` and written to the file
+in one `write(2)`; the file is opened, and truncated, before the stage
+loads.
 
 ### A commit
 
@@ -246,14 +283,28 @@ by the `ProgressPhase` of core that writes its line
                                    keep, refit or rebuild each
                                      acceleration structure
                                    rebuild the top level
+                                   count its figures
  wait for every device     ◄──────  done
  update the ledger
  release the host copies
+ read each device's figures
 ```
 
 Every device commits on a host thread of its own, at the same time. The
 change set is read only during the commit: after it, a device holds
 everything it renders from, and reads nothing else while it renders.
+
+As it commits, each device counts its own figures
+(`include/umbra/device/commit_figures.h`): the bytes its allocations hold
+after the commit, those it copied, its structures kept, refitted and
+rebuilt, its top level's instances, and the time of each part. A CPU device
+counts what Embree allocates for it through Embree's memory monitor, which
+charges each allocation to the device whose arena makes it; a GPU device
+counts the CUDA memory umbra allocates on its GPU, and hands its figures
+back across the module's ABI as plain data. Once every device has
+returned, the session reads them into the frame statistics: the commit's
+info line ends with the bytes held, summed over the devices, and each
+device's figures go to the debug log, one line per device.
 
 ### Sample passes from one counter
 

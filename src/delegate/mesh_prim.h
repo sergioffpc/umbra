@@ -26,8 +26,10 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <string>
 #include <vector>
@@ -195,8 +197,15 @@ class MeshPrim final : public pxr::HdMesh {
  private:
   // Logs its sync at trace level: with its size when converted whole.
   void LogSync() const;
-  // Logs its refinement at debug level: its triangles and the longest edge.
-  void LogRefined() const;
+  // Logs `diced`, which took `time`, at trace level: the faces of its cage,
+  // the range of its edge rates, its rounds, its triangles and the longest
+  // edge.
+  void LogDiced(const ConvertedMesh& diced,
+                std::chrono::steady_clock::duration time) const;
+  // Refines `source` for the dicing view on its instances, placed first,
+  // timing the dicing into the counter and logging it.
+  [[nodiscard]] std::expected<ConvertedMesh, std::string> Dice(
+      const SourceMesh& source) const;
   // Converts all of it.
   void Convert(pxr::HdSceneDelegate& delegate);
   // Converts what `bits` mark dirty, once placed.
@@ -276,8 +285,6 @@ class MeshPrim final : public pxr::HdMesh {
   std::size_t point_count_ = 0;
   // See instance_count().
   std::size_t instance_count_ = 0;
-  // The longest edge of its triangles in pixels, when refined.
-  double longest_edge_ = 0.0;
   // See changes().
   device::ChangeFlags changes_ = device::ChangeFlags::kNone;
   // See subdivision_scheme().

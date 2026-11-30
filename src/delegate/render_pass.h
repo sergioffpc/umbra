@@ -42,6 +42,7 @@
 #include "denoiser.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
@@ -143,11 +144,13 @@ struct DenoiseBuffers {
 // SetProduct gave it, on every device at once, into the render buffers bound
 // to the pass state's AOVs, those of AOVs no device renders left at 0, as a
 // phase of the render, "Rendering <file>", whose sample passes the devices
-// count, "37/256 spp".
+// count, "37/256 spp", and whose line ends with the pixels; the merge of the
+// devices' films that follows is timed with no line.
 // When a "denoisedColor" AOV is bound, it then denoises the buffer of the
 // "color" AOV into it, with those of "albedo" and "normal", on the whole
 // image in host memory, as a phase of its own, "Denoising <file>", which
-// counts its pixels. A display, if SetProduct gives one, shows the whole
+// counts its pixels. Each phase keeps its figures in the product's
+// statistics as it ends. A display, if SetProduct gives one, shows the whole
 // product as its passes render, from a host thread of its own that merges
 // the devices' films every few hundred milliseconds, then once merged, and
 // once more when it has been denoised.
@@ -160,12 +163,13 @@ class RenderPass final : public pxr::HdRenderPass {
              std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND);
 
   // The product the next Execute renders, with the frame parameters of the
-  // frame, which give the shutter, the denoiser of its denoisedColor vars,
-  // if it has any, and the display that shows it, if any; all outlive that
-  // Execute.
+  // frame, which give the shutter, the statistics its phases fill, the
+  // denoiser of its denoisedColor vars, if it has any, and the display that
+  // shows it, if any; all outlive that Execute.
   void SetProduct(
       const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const device::FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
@@ -197,10 +201,11 @@ class RenderPass final : public pxr::HdRenderPass {
 
   // The devices that render, each on a host thread of its own.
   std::span<device::Device* const> devices_;
-  // What SetProduct gave: null until it is called; product_ and frame_ must
-  // not be null at Execute.
+  // What SetProduct gave: null until it is called; product_, frame_ and
+  // statistics_ must not be null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   const device::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
+  ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
   Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
   Display* UMBRA_NULLABLE display_ = nullptr;
   // What the last Execute gave, until TakeResult takes it.

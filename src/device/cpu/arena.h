@@ -10,7 +10,10 @@
 // the others', and Linux places a page on the node of the thread that first
 // touches it; see include/umbra/core/cpu_topology.h. Running a device's
 // work only on its node's cores, with their memory policy bound to the
-// node, keeps its render data and film in local memory.
+// node, keeps its render data and film in local memory. The observer also
+// points each thread's Embree allocations at the device's account, so that
+// the device counts the bytes Embree holds for it (see
+// src/device/cpu/embree_memory.h).
 
 #ifndef UMBRA_DEVICE_CPU_ARENA_H_
 #define UMBRA_DEVICE_CPU_ARENA_H_
@@ -21,6 +24,7 @@
 #include <atomic>
 #include <string_view>
 
+#include "embree_memory.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -30,12 +34,16 @@ namespace umbra::device::cpu::internal {
 // Configures every thread that enters a CPU device's arena, its workers and
 // the external thread alike: its floating-point state, and its memory
 // policy, bound to the device's NUMA node, so that every page first touched
-// in the arena lies on the node. A thread leaving the arena gets its own
-// policy back. A thread is in one device's arena at a time.
+// in the arena lies on the node, and the account its Embree allocations are
+// charged to, the device's. A thread leaving the arena gets its own policy
+// back, and charges Embree's allocations to no account. A thread is in one
+// device's arena at a time.
 class ArenaObserver final : public tbb::task_scheduler_observer {
  public:
-  // Observes `arena`, of the device `name` of NUMA node `node`.
-  ArenaObserver(tbb::task_arena& arena, int node, std::string_view name);
+  // Observes `arena`, of the device `name` of NUMA node `node`, whose
+  // Embree allocations go to `embree`.
+  ArenaObserver(tbb::task_arena& arena, int node, std::string_view name,
+                EmbreeMemory& embree);
   ArenaObserver(const ArenaObserver&) = delete;
   ArenaObserver& operator=(const ArenaObserver&) = delete;
   ArenaObserver(ArenaObserver&&) = delete;
@@ -43,13 +51,15 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   ~ArenaObserver() override;
 
   // Configures the entering thread: FTZ and DAZ (see
-  // include/umbra/core/floating_point.h), and its memory bound to the node,
-  // saving the policy it had. Warns once, as the device, when the policy
+  // include/umbra/core/floating_point.h), its memory bound to the node,
+  // saving the policy it had, and its Embree allocations charged to the
+  // device. Warns once, as the device, when the policy
   // cannot be bound; the pages then lie where the kernel places them.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_entry(bool is_worker) override;
 
-  // Gives the leaving thread back the memory policy it had on entry.
+  // Gives the leaving thread back the memory policy it had on entry, and
+  // charges its Embree allocations to no account.
   // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
   void on_scheduler_exit(bool is_worker) override;
 
@@ -59,6 +69,9 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
   // The device's name, for the warning; owned by the device, which outlives
   // the observer.
   std::string_view name_;
+  // The device's account of Embree's memory; owned by the device, which
+  // outlives the observer.
+  EmbreeMemory* embree_;
   // Whether the warning that memory could not be bound was logged: once per
   // device, not once per thread.
   std::atomic<bool> warned_{false};
@@ -68,10 +81,10 @@ class ArenaObserver final : public tbb::task_scheduler_observer {
 // it, and over every core otherwise, as on a machine without NUMA.
 class Arena {
  public:
-  // The arena of NUMA node `node`, of the device `name`, which outlives it,
-  // initialized. Logs, as the device component at debug level, its threads
-  // and its node.
-  Arena(int node, std::string_view name);
+  // The arena of NUMA node `node`, of the device `name`, initialized, whose
+  // threads charge their Embree allocations to `embree`; both outlive it.
+  // Logs, as the device component at debug level, its threads and its node.
+  Arena(int node, std::string_view name, EmbreeMemory& embree);
   Arena(const Arena&) = delete;
   Arena& operator=(const Arena&) = delete;
   Arena(Arena&&) = delete;

@@ -10,6 +10,7 @@ umbra_add_module(
   commit_log.cc
   copies.cc
   cpu_device.cc
+  embree_memory.cc
   render.cc
   trace.cc
   DEPENDS

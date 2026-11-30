@@ -17,9 +17,12 @@
 //    update clears and copies again only the groups its flags name. Points
 //    are copied with the topology too, since a new topology comes with its
 //    points.
+// 4. Each storage counts the bytes of the arrays it keeps, so a copy can
+//    say what it copied, and the device what it holds.
 
 #include "copies.h"
 
+#include <cstdint>
 #include <span>
 #include <string_view>
 #include <tuple>
@@ -223,9 +226,16 @@ std::string_view Storage::Keep(std::string_view text) {
 
 void Storage::Clear() {
   std::apply([](auto&... pools) { (pools.clear(), ...); }, pools_);
+  bytes_ = 0;
 }
 
-void CopyPrototype(const device::Prototype& prototype, PrototypeCopy& copy) {
+std::uint64_t BytesOf(const PrototypeCopy& copy) {
+  return copy.path.bytes() + copy.placement.bytes() + copy.points.bytes() +
+         copy.topology.bytes() + copy.primvars.bytes() + copy.materials.bytes();
+}
+
+std::uint64_t CopyPrototype(const device::Prototype& prototype,
+                            PrototypeCopy& copy) {
   copy.path.Clear();
   copy.view.id = prototype.id;
   copy.view.path = copy.path.Keep(prototype.path);
@@ -235,30 +245,40 @@ void CopyPrototype(const device::Prototype& prototype, PrototypeCopy& copy) {
   CopyMaterials(prototype, copy);
   CopyPlacement(prototype, copy);
   copy.view.emission = prototype.emission;
+  return BytesOf(copy);
 }
 
-void UpdatePrototype(const device::UpdatedPrototype& updated,
-                     PrototypeCopy& copy) {
+std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
+                              PrototypeCopy& copy) {
   const device::Prototype& prototype = updated.prototype;
+  // Each group copied starts from a cleared storage, so its bytes after
+  // the copy are those copied.
+  std::uint64_t copied = 0;
   if (HasAny(updated.changes, ChangeFlags::kTopology)) {
     CopyTopology(prototype, copy);
+    copied += copy.topology.bytes();
   }
   // A new topology indexes new points: both are copied.
   if (HasAny(updated.changes, ChangeFlags::kTopology | ChangeFlags::kPoints)) {
     CopyPointsOf(prototype, copy);
+    copied += copy.points.bytes();
   }
   if (HasAny(updated.changes, ChangeFlags::kPrimvars)) {
     CopyPrimvarsOf(prototype, copy);
+    copied += copy.primvars.bytes();
   }
   if (HasAny(updated.changes, ChangeFlags::kMaterials)) {
     CopyMaterials(prototype, copy);
+    copied += copy.materials.bytes();
   }
   if (HasAny(updated.changes, ChangeFlags::kPlacement)) {
     CopyPlacement(prototype, copy);
+    copied += copy.placement.bytes();
   }
   if (HasAny(updated.changes, ChangeFlags::kEmission)) {
     copy.view.emission = prototype.emission;
   }
+  return copied;
 }
 
 device::Light CopyOf(const device::Light& light, Storage& storage) {

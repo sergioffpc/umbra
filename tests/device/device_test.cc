@@ -40,8 +40,9 @@ using Batches = std::vector<std::pair<std::uint32_t, std::uint32_t>>;
 // The batches of `size` a loop over `passes` takes.
 Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   Batches batches;
+  BatchLog unrecorded;
   const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(size, [&](PassBatch batch) {
+      passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
         batches.emplace_back(batch.first, batch.end);
         return std::expected<void, std::string>();
       });
@@ -127,9 +128,10 @@ TEST(PassCounterTest, GivesEachPassToOneDevice) {
 TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   PassCounter passes(3);
   Batches batches;
+  BatchLog unrecorded;
 
   const std::expected<void, std::string> rendered =
-      passes.ForEachBatch(1, [&](PassBatch batch) {
+      passes.ForEachBatch(1, unrecorded, [&](PassBatch batch) {
         batches.emplace_back(batch.first, batch.end);
         return batch.first == 1 ? std::expected<void, std::string>(
                                       std::unexpected("pass 1 failed"))

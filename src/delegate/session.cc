@@ -5,8 +5,9 @@
 // sync-then-commit model each frame follows is in src/delegate/hydra.h.
 //
 // 1. OpenSession opens the stage through the OpenUSD bridge, as the phase
-//    "Loading stage", finds the RenderSettings prim, and chooses the
-//    denoise device; Hydra is not built yet.
+//    "Loading stage", sums its layers' bytes on disk, finds the
+//    RenderSettings prim, and chooses the denoise device; Hydra is not
+//    built yet.
 // 2. The first RenderFrame builds the chain of scene indices from the
 //    stage to the render index: usdImaging's at the frame's time, the
 //    scene globals naming the settings and the frame, hdsi's render
@@ -18,12 +19,19 @@
 // 3. Each frame queues one collection of every rprim and runs
 //    HdEngine::Execute once: the prims sync, the delegate commits, and the
 //    task renders the products. The sync's progress phase counts the
-//    prims' syncs and ends when the commit is done, before the products
-//    render.
+//    prims' syncs and ends as the commit starts, in the committer, which
+//    then runs the commit as a phase of its own; each keeps its time in
+//    the frame's statistics (include/umbra/delegate/frame_statistics.h),
+//    and the render task its products'. As the sync ends, the session reads
+//    the prims' work and dicings from the counter, and counts the
+//    triangles and bytes of the host copies the commit is about to take.
 // 4. The commit's result, then the task's, decide the frame: either
 //    failing fails it; otherwise the session keeps the settings and frame
 //    parameters committed. Every exception from OpenUSD is caught here and
 //    becomes an error, as no exception leaves the render delegate.
+// 5. Once the caller has written the products, EndFrame reads the peak RSS
+//    and logs the frame's summary, and EndRender the render's, for more
+//    than one frame (src/delegate/frame_summary.h).
 
 #include "umbra/delegate/session.h"
 
@@ -54,10 +62,13 @@
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -67,21 +78,28 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
 
 #include "commit.h"
 #include "denoiser.h"
+#include "device_lines.h"
+#include "frame_summary.h"
+#include "host_copy.h"
 #include "hydra.h"
 #include "ies_tilt.h"
 #include "ledger.h"
+#include "light.h"
+#include "material.h"
 #include "render_task.h"
 #include "sync_counter.h"
+#include "sync_lines.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
-#include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/usd/stage.h"
@@ -114,6 +132,19 @@ struct Session::State {
   internal::Ledger ledger;
   // The frames synced.
   std::size_t frames = 0;
+  // The frames EndFrame ended, which the render's summary counts.
+  std::size_t ended = 0;
+  // Ends the sync's phase of the frame syncing, as its commit starts, with
+  // the prims it synced; empty outside a frame's sync.
+  std::function<void(const internal::SyncedPrims&)> end_sync;
+  // See Session::load_statistics and Session::statistics.
+  LoadStatistics load;
+  FrameStatistics statistics;
+  // The phases of the frames ended, summed for the render's summary.
+  internal::PhaseSums sums;
+  // When loading the stage started, and the frame rendering last.
+  std::chrono::steady_clock::time_point render_start;
+  std::chrono::steady_clock::time_point frame_start;
   // umbra's render delegate; null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
@@ -166,10 +197,28 @@ std::size_t CountPrims(const pxr::UsdStageRefPtr& stage) {
   return static_cast<std::size_t>(std::distance(prims.begin(), prims.end()));
 }
 
+// Gives `load` the bytes of `layers` on disk, and how many have no file: an
+// anonymous layer, one in memory, or one whose real path is not a regular
+// file, as a layer inside a package is.
+void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
+                     LoadStatistics& load) {
+  for (const pxr::SdfLayerHandle& layer : layers) {
+    const std::string path =
+        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
+    std::error_code error;
+    if (path.empty() || !std::filesystem::is_regular_file(path, error)) {
+      ++load.fileless_layers;
+      continue;
+    }
+    const std::uintmax_t bytes = std::filesystem::file_size(path, error);
+    load.layer_bytes += error ? 0U : bytes;
+  }
+}
+
 // Opens the stage of the file at `path`, as the render's first phase,
-// "Loading stage".
-std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path) {
-  const auto start = std::chrono::steady_clock::now();
+// "Loading stage", whose figures it keeps in `load`.
+std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
+                                                    LoadStatistics& load) {
   // The number of layers is known once the stage is open: OpenUSD composes
   // it in one call.
   core::ProgressPhase phase("Loading stage", "layers");
@@ -181,15 +230,18 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path) {
   phase.SetTotal(layers.size());
   phase.Add(layers.size());
   const std::size_t prims = CountPrims(*stage);
-  phase.Finish();
+  load = {
+      .time = phase.Finish({{.value = prims, .noun = "prims"}}),
+      .layers = layers.size(),
+      .prims = prims,
+      .layer_bytes = 0,
+      .fileless_layers = 0,
+  };
+  CountLayerBytes(layers, load);
+  UMBRA_LOG_DEBUG(kUsd, "{}", internal::LayersLine(load));
   for (const pxr::SdfLayerHandle& layer : layers) {
     UMBRA_LOG_TRACE(kUsd, "layer {}", layer->GetIdentifier());
   }
-  const std::chrono::duration<double> elapsed =
-      std::chrono::steady_clock::now() - start;
-  UMBRA_LOG_DEBUG(kUsd, "stage opened in {} ({} layers, {} prims)",
-                  core::FormatDuration(elapsed),
-                  core::FormatCount(layers.size()), core::FormatCount(prims));
   return stage;
 }
 
@@ -261,6 +313,73 @@ void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   state.stage_index->SetStage(state.stage);
 }
 
+// The name of `time` in a phase of the frame at it: "scene" for the first
+// frame, as in "Syncing scene", "frame 12" for a later one.
+std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
+  return synced == 0 ? std::string("scene") : TimeName(time);
+}
+
+// The last commit of each counted device of `devices` (see
+// device::Device::IsCounted), in their order: read once every device's
+// commit has returned, each having counted its own.
+std::vector<DeviceCommitStatistics> CountedCommitsOf(
+    std::span<device::Device* const> devices) {
+  std::vector<DeviceCommitStatistics> commits;
+  commits.reserve(devices.size());
+  for (const device::Device* const device : devices) {
+    if (device->IsCounted()) {
+      commits.push_back({
+          .name = std::string(device->name()),
+          .figures = device->last_commit(),
+      });
+    }
+  }
+  return commits;
+}
+
+// Commits `prims` to the devices, as the frame's phase "Committing scene" or
+// "Committing frame <frame>", once the sync's phase has ended; keeps its
+// time and each counted device's figures in the frame's statistics (see
+// device::Device::IsCounted). Its line counts those devices and ends with
+// the bytes they hold, summed; each one's figures then go to the debug log,
+// one line per device.
+std::expected<internal::Committed, Error> CommitPhase(
+    Session::State& state, internal::SyncedPrims& prims) {
+  if (state.end_sync) {
+    state.end_sync(prims);
+  }
+  const auto devices = static_cast<std::uint64_t>(
+      std::ranges::count_if(state.devices, &device::Device::IsCounted));
+  // The phase ends, failed, before the error is reported.
+  core::ProgressPhase phase(
+      std::format("Committing {}",
+                  FrameName(state.frames, TimeOf(state.inputs.frame))),
+      "devices", devices);
+  auto committed =
+      internal::Commit(state.inputs, prims, state.ledger, state.devices);
+  if (!committed.has_value()) {
+    return committed;
+  }
+  phase.Add(devices);
+  std::vector<DeviceCommitStatistics> by_device =
+      CountedCommitsOf(state.devices);
+  std::uint64_t held_bytes = 0;
+  for (const DeviceCommitStatistics& commit : by_device) {
+    held_bytes += commit.figures.held_bytes;
+  }
+  state.statistics.commit = {
+      .time = phase.Finish(
+          {{.value = held_bytes, .noun = {}, .unit = core::SizeUnit::kBytes}}),
+      .devices = devices,
+      .by_device = std::move(by_device),
+  };
+  for (const DeviceCommitStatistics& commit :
+       state.statistics.commit.by_device) {
+    UMBRA_LOG_DEBUG(kDevice, "{}", internal::DeviceCommitLine(commit));
+  }
+  return committed;
+}
+
 // Builds the render index on umbra's delegate, populated from the chain at
 // `time`, whose prims count their syncs into `phase`.
 std::expected<void, Error> BuildRenderIndex(Session::State& state,
@@ -277,8 +396,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
                   : internal::UpAxis::kY,
       },
       [&state](internal::SyncedPrims& prims) {
-        return internal::Commit(state.inputs, prims, state.ledger,
-                                state.devices);
+        return CommitPhase(state, prims);
       },
       state.devices);
   state.index.reset(pxr::HdRenderIndex::New(state.delegate.get(), {}));
@@ -291,7 +409,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   phase.SetTotal(state.delegate->PrimCount());
   state.task = std::make_shared<internal::RenderTask>(
       *state.delegate, state.inputs.settings, state.denoise_device,
-      state.display);
+      state.statistics, state.display);
   state.tasks = {state.task};
   return {};
 }
@@ -336,11 +454,11 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   return std::move((*committed)->description);
 }
 
-// Syncs the stage at `frame` through Hydra, commits what changed to the
-// devices, in `phase`, calls `on_committed`, and renders the products.
-std::expected<std::string, Error> Sync(
-    Session::State& state, std::optional<double> frame,
-    core::ProgressPhase& phase, const std::function<void()>& on_committed) {
+// Syncs the stage at `frame` through Hydra, in `phase`, commits what changed
+// to the devices, and renders the products.
+std::expected<std::string, Error> Sync(Session::State& state,
+                                       std::optional<double> frame,
+                                       core::ProgressPhase& phase) {
   const pxr::UsdTimeCode time = TimeOf(frame);
   state.inputs.frame = frame;
   if (state.index == nullptr) {
@@ -350,17 +468,70 @@ std::expected<std::string, Error> Sync(
   } else {
     SetTime(state, time);
   }
-  state.task->SetOnCommitted(on_committed);
-  auto executed = Execute(state);
-  state.task->SetOnCommitted({});
-  return executed;
+  return Execute(state);
 }
 
-// The name of the phase of the frame at `time`: "Syncing scene" for the
-// first, "Syncing frame 12" for a later one.
-std::string PhaseName(std::size_t synced, pxr::UsdTimeCode time) {
-  return synced == 0 ? std::string("Syncing scene")
-                     : std::format("Syncing {}", TimeName(time));
+// Gives `sync` the triangles of the meshes' host copies and the bytes of
+// every host copy of `prims`, by kind, as the commit starts.
+void CountHostCopies(const internal::SyncedPrims& prims, SyncStatistics& sync) {
+  HostCopyStatistics bytes{};
+  std::uint64_t triangles = 0;
+  for (internal::MeshPrim* const mesh : prims.meshes | std::views::values) {
+    triangles += mesh->mesh().triangles.size();
+    internal::host::AddBytes(mesh->mesh(), bytes);
+    internal::host::AddBytes(mesh->instances(), bytes);
+  }
+  for (const internal::LightPrim* const light :
+       prims.lights | std::views::values) {
+    internal::host::AddBytes(light->light(), bytes);
+  }
+  for (const internal::CameraPrim* const camera :
+       prims.cameras | std::views::values) {
+    internal::host::AddBytes(camera->camera(), bytes);
+  }
+  for (const internal::MaterialPrim* const material :
+       prims.materials | std::views::values) {
+    if (const internal::host::MaterialNetwork* network = material->network();
+        network != nullptr) {
+      internal::host::AddBytes(*network, bytes);
+    }
+  }
+  sync.triangles = triangles;
+  sync.host_copies = bytes;
+  sync.host_copy_bytes = bytes.points + bytes.indices + bytes.primvars +
+                         bytes.instances + bytes.materials + bytes.lights +
+                         bytes.cameras;
+}
+
+// Logs the debug lines of `sync` (src/delegate/sync_lines.h): its prims by
+// type, their work, its dicing when any mesh was diced, and its host copies.
+void LogSync(const SyncStatistics& sync) {
+  UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncCountsLine(sync));
+  UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncWorkLine(sync));
+  if (sync.dicing.meshes > 0) {
+    UMBRA_LOG_DEBUG(kUsd, "{}", internal::DicingLine(sync.dicing));
+  }
+  UMBRA_LOG_DEBUG(kUsd, "{}", internal::HostCopiesLine(sync));
+}
+
+// Ends the sync's `phase`, its counting ended, as the commit of `prims`
+// starts: keeps its figures in the frame's statistics, with the triangles
+// and bytes on its line, and logs them.
+void EndSync(Session::State& state, const internal::SyncedPrims& prims,
+             core::ProgressPhase& phase) {
+  SyncStatistics& sync = state.statistics.sync;
+  state.counter.Read(sync);
+  CountHostCopies(prims, sync);
+  sync.time = phase.Finish({
+      {.value = sync.triangles, .noun = "triangles"},
+      {
+          .value = sync.host_copy_bytes,
+          .noun = "",
+          .unit = core::SizeUnit::kBytes,
+      },
+  });
+  sync.prims = phase.Work();
+  LogSync(sync);
 }
 
 // Ends the counting of syncs into a phase when it goes out of scope.
@@ -419,24 +590,33 @@ std::vector<RenderedProduct> Session::Rendered() const {
   return rendered;
 }
 
+FrameStatistics& Session::statistics() { return state_->statistics; }
+
+const FrameStatistics& Session::statistics() const {
+  return state_->statistics;
+}
+
+const LoadStatistics& Session::load_statistics() const { return state_->load; }
+
 std::expected<void, Error> Session::RenderFrame(std::optional<double> frame) {
   State& state = *state_;
   const pxr::UsdTimeCode time = TimeOf(frame);
-  const auto start = std::chrono::steady_clock::now();
-  std::chrono::duration<double> synced_in{};
+  state.frame_start = std::chrono::steady_clock::now();
+  state.statistics = FrameStatistics();
+  state.statistics.frame = frame;
   std::expected<std::string, Error> committed;
   {
-    // The phase ends, failed, before the error is reported; it ends once
-    // the devices have committed, before the products render.
-    core::ProgressPhase phase(PhaseName(state.frames, time), "prims");
+    // The phase ends, failed, before the error is reported; it ends as the
+    // commit starts.
+    core::ProgressPhase phase(
+        std::format("Syncing {}", FrameName(state.frames, time)), "prims");
     std::optional<CountingInto> counting(std::in_place, state.counter, phase);
-    const std::function<void()> on_committed = [&] {
+    state.end_sync = [&](const internal::SyncedPrims& prims) {
       counting.reset();
-      phase.Finish();
-      synced_in = std::chrono::steady_clock::now() - start;
+      EndSync(state, prims, phase);
     };
     try {
-      committed = Sync(state, frame, phase, on_committed);
+      committed = Sync(state, frame, phase);
     } catch (const std::exception& error) {
       committed = std::unexpected(
           Error(ErrorCode::kInternal, std::format("Hydra: {}", error.what())));
@@ -444,22 +624,46 @@ std::expected<void, Error> Session::RenderFrame(std::optional<double> frame) {
       committed = std::unexpected(
           Error(ErrorCode::kInternal, "Hydra: an unknown exception"));
     }
+    state.end_sync = {};
   }
   if (!committed.has_value()) {
     return std::unexpected(std::move(committed.error()));
   }
-  UMBRA_LOG_DEBUG(kUsd, "{} synced in {} ({})",
-                  state.frames == 0 ? std::string("scene") : TimeName(time),
-                  core::FormatDuration(synced_in), *committed);
+  UMBRA_LOG_DEBUG(kUsd, "{} committed: {}", FrameName(state.frames, time),
+                  *committed);
   ++state.frames;
   return {};
+}
+
+void Session::EndFrame() {
+  State& state = *state_;
+  FrameStatistics& statistics = state.statistics;
+  statistics.peak_rss_bytes = internal::PeakRssBytes();
+  statistics.time = std::chrono::steady_clock::now() - state.frame_start;
+  UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
+  internal::Accumulate(state.sums, internal::SumsOf(statistics));
+  ++state.ended;
+}
+
+void Session::EndRender() const {
+  const State& state = *state_;
+  if (state.ended < 2) {
+    return;
+  }
+  const PhaseTime total = std::chrono::steady_clock::now() - state.render_start;
+  UMBRA_LOG_INFO(
+      kUsd, "{}",
+      internal::RenderSummary(state.ended, total, state.load, state.sums,
+                              state.statistics.peak_rss_bytes));
 }
 
 std::expected<std::unique_ptr<Session>, Error> OpenSession(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices, std::span<const Gpu> gpus,
     Display* UMBRA_NULLABLE display) {
-  auto stage = LoadStage(path);
+  const auto start = std::chrono::steady_clock::now();
+  LoadStatistics load;
+  auto stage = LoadStage(path, load);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
@@ -472,6 +676,8 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   state->devices = devices;
   state->denoise_device = internal::DenoiseDeviceOf(gpus);
   state->display = display;
+  state->load = load;
+  state->render_start = start;
   state->inputs = {
       .settings = *settings,
       .scene_path = std::string(path),

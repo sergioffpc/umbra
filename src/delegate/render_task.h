@@ -28,7 +28,6 @@
 
 #include <cstddef>
 #include <expected>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -40,6 +39,7 @@
 #include "render_pass.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 
@@ -56,8 +56,9 @@ using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 
 // The task of umbra's that runs in HdEngine::Execute. It syncs the rprims of
 // the purposes the settings include, over the shutter it chooses. Once the
-// delegate has committed, it calls the callback it is given, then renders
-// each product of the settings committed through a render pass of its own,
+// delegate has committed, it renders each product of the settings committed
+// through a render pass of its own, which keeps the product's figures in
+// the frame's statistics,
 // into render buffers it creates, sized to the product's data window: one
 // per var, whose AOV is AovName of its source, and, for a product with a
 // denoisedColor var, one per input of the denoise it has no var of. A
@@ -70,14 +71,13 @@ using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 class RenderTask final : public pxr::HdTask {
  public:
   // Syncs the prims of the render index whose render delegate is
-  // `delegate`, denoises on `denoise_device`, and shows the products on
-  // `display`, if any, which outlives it.
+  // `delegate`, denoises on `denoise_device`, keeps the products' figures in
+  // `statistics`, and shows the products on `display`, if any; both outlive
+  // it.
   RenderTask(RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
              pxr::SdfPath settings, DenoiseDevice denoise_device,
+             FrameStatistics& statistics UMBRA_LIFETIMEBOUND,
              Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND);
-
-  // What Execute calls once the delegate has committed, before it renders.
-  void SetOnCommitted(std::function<void()> on_committed);
 
   // Runs after the sprims sync and before the rprims: reads the render tags
   // of the settings, then has the delegate choose the shutter and the
@@ -136,8 +136,8 @@ class RenderTask final : public pxr::HdTask {
   pxr::TfTokenVector render_tags_;
   // The render index, from Prepare; null before.
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
-  // See SetOnCommitted; may be empty.
-  std::function<void()> on_committed_;
+  // The frame's figures, whose products Render sets; outlives it.
+  FrameStatistics* statistics_;
   // What shows the products, if anything; outlives it.
   Display* UMBRA_NULLABLE display_;
   // One render pass per product index, created as more products appear and

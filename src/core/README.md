@@ -24,7 +24,8 @@ Public headers (`include/umbra/core/`):
   call's error this way, so that a call that succeeds formats nothing.
 - `progress.h`: the progress of each phase of umbra's work on stderr, in
   place on a terminal and at every 10% otherwise, counted from any thread
-  without allocating or locking.
+  without allocating or locking, and the one measurement of each phase's
+  time, which its "done." line shows with the phase's sizes.
 - `number_format.h`: the durations, rates, sizes and counts umbra shows on
   stderr, whatever the locale.
 - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs (model,

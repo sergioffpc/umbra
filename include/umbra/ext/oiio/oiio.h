@@ -85,11 +85,24 @@ struct ExrImage {
   std::optional<double> frame;
 };
 
-// Writes `image`, ZIP compressed, with its layers in order: into a file
-// named after it with .tmp appended, in its directory, created with its
-// missing parents, which then replaces it. Fails with kUnavailable when it
-// cannot, the file left as it was.
-[[nodiscard]] std::expected<void, core::Error> WriteExr(const ExrImage& image);
+// How WriteExr compresses a file's pixels, as OpenImageIO names it: ZIP,
+// lossless, deflating 16 scanlines at a time.
+inline constexpr std::string_view kExrCompression = "zip";
+
+// What WriteExr wrote.
+struct ExrWritten {
+  // The file's size on disk, in bytes, once it has replaced the old one.
+  std::uint64_t bytes = 0;
+  // Its channels, of every layer.
+  std::uint64_t channels = 0;
+};
+
+// Writes `image`, compressed as kExrCompression says, with its layers in
+// order: into a file named after it with .tmp appended, in its directory,
+// created with its missing parents, which then replaces it. Fails with
+// kUnavailable when it cannot, the file left as it was.
+[[nodiscard]] std::expected<ExrWritten, core::Error> WriteExr(
+    const ExrImage& image);
 
 }  // namespace umbra::ext::oiio
 

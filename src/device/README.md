@@ -35,13 +35,23 @@ Public headers (`include/umbra/device/`):
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
   `PassCounter::ForEachBatch` is the loop every device takes its batches
-  with, which counts each batch in the product's progress phase. A device
+  with, which counts each batch in the product's progress phase and, when
+  the device's `BatchLog` records, keeps its first pass, passes and time
+  there, for the trace the render pass writes after the render. A device
   hands its film and its count of passes to a `HostFilm`, after its last
   batch or, for a display, after every batch, and `MergeFilms` merges the
   devices' films into the render buffers, the mean of their means weighted
   by their passes, in the devices' order
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
+  `Device::last_commit` hands back the figures a device counted of its last
+  commit.
+- `commit_figures.h`: `CommitFigures`, what a device counts of its own
+  commit: the bytes its allocations hold after it, those it copied, its
+  bottom-level structures kept, refitted and rebuilt, its top level's
+  instances, and the time of each part
+  (docs/adr/0023-phases-are-timed-and-reported.md). Plain data, which
+  crosses the GPU module's ABI as it is.
 - `id_table.h`: header-only, for the GPU module too. `IdTable`, the prims
   of one kind a device holds by id, each at an address that stays put
   until its id is removed, and `ApplyIds`, how every device applies the

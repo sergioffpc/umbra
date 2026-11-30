@@ -36,6 +36,12 @@ namespace umbra::devices {
 [[nodiscard]] std::string FormatRenderDevices(
     const Hardware& hardware, std::span<const RenderDevice> chosen);
 
+// The hardware behind `device`: its CPU node's model ("AMD Ryzen
+// Threadripper PRO 3975WX") or its GPU's name ("NVIDIA GeForce RTX 5070
+// Ti"); empty when `hardware` does not hold it.
+[[nodiscard]] std::string DeviceModel(const Hardware& hardware,
+                                      const RenderDevice& device);
+
 }  // namespace umbra::devices
 
 UMBRA_ASSUME_NONNULL_END

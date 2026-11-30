@@ -280,7 +280,8 @@ Buffers Render(device::Device& device) {
   };
   device::PassCounter passes(frame.samples_per_pixel);
   std::array<device::HostFilm, 1> films;
-  const auto rendered = device.Render(frame, passes, films.front());
+  device::BatchLog unrecorded;
+  const auto rendered = device.Render(frame, passes, films.front(), unrecorded);
   EXPECT_TRUE(rendered.has_value()) << rendered.error().message();
   EXPECT_EQ(passes.taken(), passes.count());
   const auto layout = device::PlanFilm(frame);

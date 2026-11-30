@@ -37,6 +37,8 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 
 #include "umbra/core/error.h"
@@ -175,11 +177,15 @@ DenoiseDevice DenoiseDeviceOf(std::span<const Gpu> gpus) {
 
 // The OIDN objects of a Denoiser, which outlive every denoise.
 struct Denoiser::State {
-  // Takes `created`, the committed device the filters will be created on.
-  explicit State(ext::oidn::Device created) : device(std::move(created)) {}
+  // Takes `created`, the committed device the filters will be created on,
+  // which runs where `name` says.
+  State(ext::oidn::Device created, std::string name)
+      : device(std::move(created)), device_name(std::move(name)) {}
 
   // The OIDN device every filter and buffer belongs to.
   ext::oidn::Device device;
+  // Where it runs, as Denoiser::device() gives it.
+  std::string device_name;
   // The prefilter of the albedo, which denoises it in place.
   Filter albedo_filter;
   // The prefilter of the normal, which denoises it in place.
@@ -378,13 +384,17 @@ Denoiser::Denoiser(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Denoiser::~Denoiser() = default;
 
+std::string_view Denoiser::device() const { return state_->device_name; }
+
 std::expected<std::unique_ptr<Denoiser>, Error> Denoiser::Create(
     const DenoiseDevice& device) {
   auto created = NewDevice(device);
   if (!created.has_value()) {
     return std::unexpected(std::move(created.error()));
   }
-  auto state = std::make_unique<State>(*std::move(created));
+  auto state = std::make_unique<State>(
+      *std::move(created),
+      device.cuda_ordinal.has_value() ? device.name : std::string("cpu"));
   if (auto filters = state->CreateFilters(); !filters.has_value()) {
     return std::unexpected(std::move(filters.error()));
   }

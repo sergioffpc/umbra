@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <filesystem>
@@ -117,7 +118,7 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   spec.full_height = image.resolution.at(1);
   spec.channelnames = std::move(channels.names);
   spec.channelformats = std::move(channels.formats);
-  spec.attribute("compression", "zip");
+  spec.attribute("compression", kExrCompression);
   spec.attribute("worldtocamera", OIIO::TypeMatrix44,
                  image.world_to_camera.data());
   spec.attribute("worldtoNDC", OIIO::TypeMatrix44, image.world_to_ndc.data());
@@ -169,9 +170,36 @@ std::expected<void, Error> WriteTo(const ExrImage& image,
   return {};
 }
 
+// The channels of every layer of `image`.
+std::uint64_t ChannelCountOf(const ExrImage& image) {
+  std::uint64_t channels = 0;
+  for (const ExrLayer& layer : image.layers) {
+    channels += layer.channels.size();
+  }
+  return channels;
+}
+
+// Replaces `file` with `temporary`, where `image` is written, and gives
+// what it wrote. Fails with kUnavailable and the system's reason.
+std::expected<ExrWritten, Error> Replace(const ExrImage& image,
+                                         const std::filesystem::path& temporary,
+                                         const std::filesystem::path& file) {
+  std::error_code error;
+  // Its size read before the rename, while no other process can have
+  // replaced it: the bytes the rename puts in place.
+  const std::uintmax_t bytes = std::filesystem::file_size(temporary, error);
+  if (!error) {
+    std::filesystem::rename(temporary, file, error);
+  }
+  if (error) {
+    return std::unexpected(CannotWrite(image.file, error.message()));
+  }
+  return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(image)};
+}
+
 }  // namespace
 
-std::expected<void, Error> WriteExr(const ExrImage& image) {
+std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {
   for (const ExrLayer& layer : image.layers) {
     const std::size_t expected =
         static_cast<std::size_t>(image.data_size.at(0)) *
@@ -198,15 +226,12 @@ std::expected<void, Error> WriteExr(const ExrImage& image) {
   } catch (const std::exception& exception) {
     written = std::unexpected(CannotWrite(image.file, exception.what()));
   }
-  if (written.has_value()) {
-    std::filesystem::rename(temporary, file, error);
-    if (!error) {
-      return {};
-    }
-    written = std::unexpected(CannotWrite(image.file, error.message()));
+  std::expected<ExrWritten, Error> replaced =
+      written.and_then([&] { return Replace(image, temporary, file); });
+  if (!replaced.has_value()) {
+    std::filesystem::remove(temporary, error);
   }
-  std::filesystem::remove(temporary, error);
-  return written;
+  return replaced;
 }
 
 std::expected<void, Error> Initialize() {

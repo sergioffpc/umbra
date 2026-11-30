@@ -81,6 +81,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
@@ -153,6 +154,10 @@ class Denoiser {
   // hardware is not supported, kInternal otherwise.
   [[nodiscard]] std::expected<void, core::Error> Denoise(
       const DenoiseImages& images, core::ProgressPhase& progress);
+
+  // Where it denoises: umbra's name of its GPU ("gpu0"), or "cpu" when it
+  // runs on every core of the host.
+  [[nodiscard]] std::string_view device() const UMBRA_LIFETIMEBOUND;
 
   // Its state: the OIDN device, filters and buffers, defined in
   // denoiser.cc so that no OIDN type reaches this header.

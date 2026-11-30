@@ -27,6 +27,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 
@@ -125,6 +126,29 @@ class Session {
   // when it authors only one, and none when it authors neither.
   [[nodiscard]] std::optional<TimeCodes> time_codes() const;
 
+  // The figures of the frame rendered last: its sync, its commit and each
+  // product's render, merge and denoise, kept as each phase ends. The
+  // caller that writes the products keeps each product's write in it, then
+  // calls EndFrame. Reset by each RenderFrame.
+  [[nodiscard]] FrameStatistics& statistics() UMBRA_LIFETIMEBOUND;
+  [[nodiscard]] const FrameStatistics& statistics() const UMBRA_LIFETIMEBOUND;
+
+  // The figures of loading the stage, once per session.
+  [[nodiscard]] const LoadStatistics& load_statistics() const
+      UMBRA_LIFETIMEBOUND;
+
+  // Ends the frame rendered last, once its products are written: reads the
+  // host's peak RSS and the frame's whole time into its statistics, from
+  // the start of RenderFrame, and logs its summary at info, the time of each
+  // phase with a line summed over its products and the peak RSS.
+  void EndFrame();
+
+  // Ends the render, after its last EndFrame: for more than one frame
+  // ended, logs its summary at info: its whole time, from the start of
+  // loading the stage, the load's time, each other phase's mean per frame,
+  // and the peak RSS. Logs nothing for a single frame.
+  void EndRender() const;
+
   // The products of the frame rendered last, with their pixels, valid until
   // the next RenderFrame.
   [[nodiscard]] std::vector<RenderedProduct> Rendered() const
@@ -134,21 +158,21 @@ class Session {
   // and commits it to the devices, then renders each of its products on
   // every device, through Hydra.
   //
-  // Hydra syncs the stage into the host copies of the delegate's prims, then
-  // the delegate commits them to every device and frees them, as a phase of
-  // the render: "Syncing scene"
-  // for the first frame, which adds every prim, and "Syncing frame <frame>"
-  // for each later one, which gives the devices only the prims that
-  // changed since the last, with what changed in each, and the prims
-  // removed. The stage, its textures and what does not change are loaded
-  // once. A frame commits the render settings, which stay on the host,
-  // their camera and their products, whose files are checked writable,
-  // their missing directories created. Settings without products
-  // write <scene-stem>.<frame>.exr, in the current directory, with the color.
-  // The lpe and primvar render vars are read with their expression or
-  // primvar's name, unchecked; the intrinsic ones and the raw ones umbra
-  // does not know are left out, with one warning. The cameras committed are
-  // those the settings and their products see through.
+  // Hydra syncs the stage into the host copies of the delegate's prims, as
+  // a phase of the render: "Syncing scene" for the first frame, which adds
+  // every prim, and "Syncing frame <frame>" for each later one. Then the
+  // delegate commits them to every device and frees them, as a phase of its
+  // own, "Committing scene" or "Committing frame <frame>", which counts the
+  // devices: a later frame gives the devices only the prims that changed
+  // since the last, with what changed in each, and the prims removed. The
+  // stage, its textures and what does not change are loaded once. A frame
+  // commits the render settings, which stay on the host, their camera and their
+  // products, whose files are checked writable, their missing directories
+  // created. Settings without products write <scene-stem>.<frame>.exr, in the
+  // current directory, with the color. The lpe and primvar render vars are read
+  // with their expression or primvar's name, unchecked; the intrinsic ones and
+  // the raw ones umbra does not know are left out, with one warning. The
+  // cameras committed are those the settings and their products see through.
   // The visible meshes, implicit surfaces among them, become prototypes, held
   // once, with their instances: one for a mesh not instanced, and one for
   // each instance of native instancing and PointInstancers, nested
@@ -205,9 +229,10 @@ class Session {
   // of the render, "Rendering <file>", which counts the sample passes
   // rendered over its samples per pixel, each pass one sample of every
   // pixel of its data window, the pixels whose centers lie in its
-  // dataWindowNDC: every device renders passes on a host thread of its own
-  // into a film of its own, and the films are merged into render buffers of
-  // float32, one per var, those of the lpe and primvar vars left at 0. Its
+  // dataWindowNDC, and whose line ends with the pixels: every device renders
+  // passes on a host thread of its own into a film of its own, and the films
+  // are merged, timed with no line, into render buffers of float32, one per
+  // var, those of the lpe and primvar vars left at 0. Its
   // samples per pixel are umbra:samplesPerPixel, an int from the product,
   // else from the settings, else 64. A product with a denoisedColor var, a raw
   // var whose sourceName is "denoisedColor", renders its color, albedo and
@@ -248,7 +273,8 @@ class Session {
 };
 
 // Opens a session on the USD file at `path`, as the render's first phase,
-// "Loading stage": opens its stage, with every payload loaded and no
+// "Loading stage", which counts the layers and whose line ends with the
+// prims: opens its stage, with every payload loaded and no
 // session layer; warnings while composing (a missing sublayer) go to the
 // log. Its frames are committed to `devices`, which must outlive the
 // session, its products' denoisedColor vars denoised on the GPU of `gpus`,

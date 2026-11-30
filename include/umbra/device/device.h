@@ -63,6 +63,7 @@
 #define UMBRA_DEVICE_DEVICE_H_
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -79,6 +80,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
@@ -155,6 +157,76 @@ struct FrameParameters {
   FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
 };
 
+// One batch of passes a device rendered, as it recorded it: what a trace
+// of the render lists once the render has returned.
+struct BatchRecord {
+  // The number of its first pass.
+  std::uint32_t first = 0;
+  // Its passes.
+  std::uint32_t passes = 0;
+  // Its time on the device's thread: from taking it to the end of its
+  // render, its film's copy for a display included.
+  std::chrono::steady_clock::duration time{};
+};
+
+// The batches one device renders of a product, recorded into records
+// allocated before its first batch, in the device's own memory: a device
+// renders at most one batch per pass, since a batch holds at least one, so
+// a log as large as the product's samples per pixel never fills. The host
+// sizes the log; the device allocates its records, as PassCounter::
+// ForEachBatch starts, on the thread that drives it, which on a CPU device
+// runs in its arena, so the records lie on its NUMA node
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Recording a
+// batch is two reads of the clock and a store into those records, which the
+// host reads once the device has returned
+// (docs/adr/0023-phases-are-timed-and-reported.md); a log of no capacity
+// records nothing and reads no clock, for a render nobody traces.
+class BatchLog {
+ public:
+  // A log that records nothing.
+  BatchLog() = default;
+  // A log of room for `capacity` batches, which Allocate allocates.
+  explicit BatchLog(std::size_t capacity) : capacity_(capacity) {}
+
+  // Whether it records the batches: whether it has room for any.
+  [[nodiscard]] bool IsRecording() const [[clang::nonblocking]] {
+    return capacity_ > 0;
+  }
+
+  // Allocates and first touches its records on the calling thread, once,
+  // before the device's first batch: what the thread first touches lies in
+  // the memory the thread is bound to. Does nothing once they are
+  // allocated, or for a log that records nothing.
+  void Allocate() {
+    if (records_.size() < capacity_) {
+      records_.resize(capacity_);
+    }
+  }
+
+  // Keeps `record` after those already kept; drops it once full, or before
+  // Allocate.
+  void Record(const BatchRecord& record) [[clang::nonblocking]] {
+    if (count_ < records_.size()) {
+      std::span(records_).subspan(count_, 1).front() = record;
+      ++count_;
+    }
+  }
+
+  // The batches recorded, in the order the device rendered them.
+  [[nodiscard]] std::span<const BatchRecord> records() const
+      UMBRA_LIFETIMEBOUND {
+    return std::span(records_).first(count_);
+  }
+
+ private:
+  // The batches it has room for: the product's samples per pixel, or 0.
+  std::size_t capacity_ = 0;
+  // Every record it has room for, empty until Allocate.
+  std::vector<BatchRecord> records_;
+  // How many of `records_` are kept.
+  std::size_t count_ = 0;
+};
+
 // The passes of a render product, and the counter devices take them from
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
 // passes numbered from 0 to the product's samples per pixel, which devices
@@ -194,18 +266,30 @@ class PassCounter {
     };
   }
 
-  // Takes batches of `size` passes until none is left, and has `render`
-  // render each, a PassBatch, into a std::expected<void, E>, then counts it
-  // into the progress: it stops at the first batch `render` fails to
-  // render, and returns its failure. It is the loop every device renders a
-  // product with, on the thread that drives it; `size` is that kind of
-  // device's batch size.
+  // Allocates `log`'s records, then takes batches of `size` passes until
+  // none is left, and has `render` render each, a PassBatch, into a
+  // std::expected<void, E>, then records it into `log`, when it records,
+  // and counts it into the progress: it stops at the first batch `render`
+  // fails to render, and returns its failure. It is the loop every device
+  // renders a product with, on the thread that drives it, in the device's
+  // own memory; `size` is that kind of device's batch size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
-      std::uint32_t size, const Render& render) {
+      std::uint32_t size, BatchLog& log, const Render& render) {
+    log.Allocate();
+    const bool recording = log.IsRecording();
     for (PassBatch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
+      const auto start = recording ? std::chrono::steady_clock::now()
+                                   : std::chrono::steady_clock::time_point();
       if (auto rendered = render(batch); !rendered.has_value()) {
         return rendered;
+      }
+      if (recording) {
+        log.Record({
+            .first = batch.first,
+            .passes = batch.size(),
+            .time = std::chrono::steady_clock::now() - start,
+        });
       }
       if (progress_ != nullptr) {
         progress_->Add(batch.size());
@@ -332,6 +416,20 @@ class Device {
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;
 
+  // What its last commit did, as it counted it while it committed (see
+  // include/umbra/device/commit_figures.h): read once Commit has returned,
+  // never while it renders. Zeros by default, for a device that counts
+  // nothing.
+  [[nodiscard]] virtual CommitFigures last_commit() const;
+
+  // Whether a frame's figures count it: true for every device that
+  // renders. A device that renders nothing and is added only at some log
+  // levels, as the diagnostic device is, is not counted, so that the
+  // figures, a property of umbra's work alone, do not change with the log
+  // level (docs/adr/0023-phases-are-timed-and-reported.md). It never
+  // changes, and is cheap.
+  [[nodiscard]] virtual bool IsCounted() const;
+
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders
   // each into its own film, as a running mean over the passes it renders,
@@ -339,10 +437,12 @@ class Device {
   // its last batch or, as `frame` asks for a display, after every batch
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   // Other devices take the other passes at the same time. A device that
-  // takes no pass leaves `film` with none. Fails with the cause when it
-  // cannot: the render then stops.
+  // takes no pass leaves `film` with none. Each batch it renders goes into
+  // `batches`, when it records, as PassCounter::ForEachBatch records it.
+  // Fails with the cause when it cannot: the render then stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Render(
-      const FrameParameters& frame, PassCounter& passes, HostFilm& film) = 0;
+      const FrameParameters& frame, PassCounter& passes, HostFilm& film,
+      BatchLog& batches) = 0;
 };
 
 }  // namespace umbra::device

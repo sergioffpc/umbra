@@ -288,6 +288,21 @@ struct Surface {
   Dicing dicing;
 };
 
+// What a refinement took: its cage's size and how finely it was cut.
+struct RefineStatistics {
+  // The faces of the cage, holes included.
+  std::uint32_t faces = 0;
+  // The cage's triangles, each face but its holes fanned into n − 2.
+  std::uint64_t cage_triangles = 0;
+  // The least and the most segments any edge of the cage was cut into,
+  // 1 to kMaxEdgeRate.
+  std::uint32_t min_edge_rate = 1;
+  std::uint32_t max_edge_rate = 1;
+  // The tessellations it took, 1 to the most Refine allows: the first, and
+  // one for each round that cut edges finer.
+  std::uint32_t rounds = 0;
+};
+
 // A surface refined into triangles on its limit surface, wound
 // counterclockwise.
 //
@@ -315,7 +330,8 @@ struct Refinement {
   std::vector<std::vector<float>> face_varying;
   // The longest edge of a triangle, in pixels, measured as the dicing rate
   // is: on the closest instance, at the frame.
-  double longest_edge = 0.0;
+  double longest_edge = 0.0;  // How it was refined.
+  RefineStatistics statistics;
 };
 
 // Refines `surface` into triangles: each face of its cage tessellated, but

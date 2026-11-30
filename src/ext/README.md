@@ -51,6 +51,13 @@ on the CPU, their threads left to oneTBB, turns the errors a device
 reports into a `core::Error`, and converts umbra's image formats and
 qualities into OIDN's. The render delegate denoises with them.
 
+The nlohmann/json bridge, `umbra::ext::json`, writes JSON (`json.h`): it
+converts umbra's JSON value, a tree of plain types whose objects keep their
+members in order, into nlohmann's, and serializes it to one line of compact
+JSON, with bytes that are not UTF-8 replaced by U+FFFD, never thrown on. It
+writes and never parses. nlohmann/json is header-only, so the bridge is
+compiled into umbra and links no library.
+
 Rules:
 
 - Bridges and the render delegate (`src/delegate/`) are the only targets

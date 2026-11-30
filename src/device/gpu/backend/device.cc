@@ -9,7 +9,11 @@
 // 2. Commit: apply the prototypes (removals, updates that refit or rebuild
 //    their GAS, additions that build it), then the lights and cameras,
 //    each uploaded whole; rebuild the IAS from every instance record;
-//    upload the lights' shapes by id; wait for the stream.
+//    upload the lights' shapes by id; wait for the stream. Count its
+//    figures: the bytes held and uploaded, from the CUDA bridge's counts
+//    for the GPU before and after; the GASes built and refitted, which
+//    BuildAccel tallies; the IAS's instances and time; and the GASes kept,
+//    those held that were neither built nor refitted.
 // 3. PrepareRender: make the product's camera model from the held camera,
 //    and have the renderer lay out the film and write the launch's
 //    parameters.
@@ -25,6 +29,7 @@
 #include <optix_types.h>
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -44,6 +49,7 @@
 #include "umbra/core/log.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/id_table.h"
@@ -184,6 +190,17 @@ Result<std::uint32_t> CopyEachRecords(const Table& table, DeviceBuffer& input,
   return copied.transform([&] { return first; });
 }
 
+// The GASes of `table` that the device holds: one per prim with triangles
+// or a shape.
+template <typename Table>
+std::uint64_t CountGases(const Table& table) {
+  std::uint64_t gases = 0;
+  table.ForEach([&](auto /*id*/, const auto& held) {
+    gases += held.gas.handle == 0 ? 0 : 1;
+  });
+  return gases;
+}
+
 // The `total` records of the IAS, gathered into one array of OptixInstance
 // in the GPU's memory, as an instance build input takes them: those of
 // every prototype's instances, then those of every light's.
@@ -259,8 +276,13 @@ ModuleDevice::~ModuleDevice() {
   }
 }
 
-backend::Gpu ModuleDevice::gpu() const {
-  return {.context = context_.get(), .stream = stream_.get(), .name = name_};
+backend::Gpu ModuleDevice::gpu() {
+  return {
+      .context = context_.get(),
+      .stream = stream_.get(),
+      .name = name_,
+      .tally = &tally_,
+  };
 }
 
 Result<void> ModuleDevice::MakeCurrent() const {
@@ -268,6 +290,26 @@ Result<void> ModuleDevice::MakeCurrent() const {
 }
 
 Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
+  using Clock = std::chrono::steady_clock;
+  const Clock::time_point start = Clock::now();
+  const ext::cuda::BufferCounts before = ext::cuda::CountsOf(ordinal_);
+  last_commit_ = {};
+  tally_ = {};
+  Result<void> committed = UploadAndBuild(changes);
+  const ext::cuda::BufferCounts after = ext::cuda::CountsOf(ordinal_);
+  last_commit_.held_bytes = after.held_bytes;
+  last_commit_.copied_bytes = after.uploaded_bytes - before.uploaded_bytes;
+  last_commit_.structures_refit = tally_.refits;
+  last_commit_.structures_rebuilt = tally_.builds;
+  last_commit_.structures_time = tally_.time;
+  const std::uint64_t built = tally_.refits + tally_.builds;
+  const std::uint64_t gases = CountGases(prototypes_) + CountGases(lights_);
+  last_commit_.structures_kept = gases > built ? gases - built : 0;
+  last_commit_.SetTotalTime(Clock::now() - start);
+  return committed;
+}
+
+Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
   if (auto current = MakeCurrent(); !current.has_value()) {
     return current;
   }
@@ -286,7 +328,12 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
         return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
                           kCamera, upload_camera);
       })
-      .and_then([&] { return BuildIas(); })
+      .and_then([&] {
+        const auto start = std::chrono::steady_clock::now();
+        Result<void> built = BuildIas();
+        last_commit_.top_level_time = std::chrono::steady_clock::now() - start;
+        return built;
+      })
       .and_then([&] { return UploadLightShapes(changes.ids.lights); })
       .and_then([&] {
         return ext::cuda::Synchronize(stream_.get(), "the commit failed");
@@ -367,9 +414,10 @@ Result<void> ModuleDevice::ApplyPrototypes(
 Result<void> ModuleDevice::BuildIas() {
   const IasCounts counts = CountIas(prototypes_, lights_);
   const std::uint32_t total = counts.instances + counts.lights;
+  last_commit_.top_level_instances = total;
   if (total == 0) {
     ias_ = {};
-    Log(core::LogLevel::kDebug, "{}: the IAS is empty", name_);
+    Log(core::LogLevel::kTrace, "{}: the IAS is empty", name_);
     return {};
   }
   // The build reads the records from the GPU's memory; `input` must live
@@ -387,13 +435,17 @@ Result<void> ModuleDevice::BuildIas() {
           .instanceArray = instances,
       },
   };
-  return backend::BuildAccel(gpu(), StaticBuild(), inputs, ias_).transform([&] {
-    Log(core::LogLevel::kDebug,
-        "{}: rebuilt the IAS: {} prototype instances ({} moving), {} light "
-        "instances ({} moving)",
-        name_, counts.instances, counts.moving, counts.lights,
-        counts.moving_lights);
-  });
+  // Not tallied with the GASes: the figures time the top level apart.
+  backend::Gpu untallied = gpu();
+  untallied.tally = nullptr;
+  return backend::BuildAccel(untallied, StaticBuild(), inputs, ias_)
+      .transform([&] {
+        Log(core::LogLevel::kTrace,
+            "{}: rebuilt the IAS: {} prototype instances ({} moving), {} light "
+            "instances ({} moving)",
+            name_, counts.instances, counts.moving, counts.lights,
+            counts.moving_lights);
+      });
 }
 
 }  // namespace umbra::device::gpu

@@ -21,11 +21,18 @@ Public headers (`include/umbra/delegate/`):
   its noise clearing as the sample passes go.
 - `render_settings.h`: the render settings, render products and render vars
   the render uses, as the delegate reads them from the stage.
+- `frame_statistics.h`: the figures of a render: each phase's time and
+  sizes, per frame and per render product, and the host's peak RSS, which
+  the session keeps as each phase ends.
 
 Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `frame_summary.h`: the info lines that sum up a frame and a render of
+  several frames, and the host's peak RSS.
+- `device_lines.h`: the debug lines that break a phase down by device: each
+  device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
@@ -75,4 +82,6 @@ Sources (`src/delegate/`):
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
   through OpenSubdiv, diced to the dicing rate for the view of the active
   camera (`docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md`).
-- `sync_counter.h`: the phase the prims count their syncs into.
+- `sync_counter.h`: the phase the prims count their syncs into, and the
+  work of each type of prim and of the dicings, summed across threads.
+- `sync_lines.h`: the debug lines of loading the stage and of the sync.

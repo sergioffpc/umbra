@@ -10,9 +10,10 @@
 // How it works:
 //
 // 1. Commit applies the change set on the arena (src/device/cpu/commit.h):
-//    ids, copies, BVHs and the top level. On failure it drops the top level,
-//    whose instances may point to BVHs or copies the failed commit
-//    replaced.
+//    ids, copies, BVHs and the top level, and counts its figures, then adds
+//    to them the bytes it holds: its copies, its film and what Embree holds
+//    for it. On failure it drops the top level, on the arena too, whose
+//    instances may point to BVHs or copies the failed commit replaced.
 // 2. Render makes the product's camera model from the camera it holds, plans
 //    the film's layout, then, on the arena, readies the film and the
 //    sampler's cache and renders the batches of passes it takes, each over
@@ -23,6 +24,7 @@
 
 #include <embree4/rtcore_device.h>
 
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <memory>
@@ -37,6 +39,7 @@
 #include "bvh.h"
 #include "commit.h"
 #include "copies.h"
+#include "embree_memory.h"
 #include "held.h"
 #include "render.h"
 #include "trace.h"
@@ -44,6 +47,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/id_table.h"
@@ -56,15 +60,30 @@ using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 using ::umbra::device::cpu::internal::Status;
 
+namespace {
+
+// The bytes `film` holds.
+std::uint64_t FilmBytes(const internal::Film& film) {
+  return film.sampler_cache.capacity() +
+         (film.planes.capacity() * sizeof(float));
+}
+
+}  // namespace
+
 // Everything a CPU device holds. Members are made in order: the arena
-// takes the name, which outlives it.
+// takes the name and the account of Embree's memory, which outlive it.
 struct CpuDevice::State {
   explicit State(int node)
       : name(device::DeviceName(device::DeviceKind::kCpu, node)),
-        arena(node, name) {}
+        arena(node, name, embree_memory) {
+    internal::MonitorEmbreeMemory(embree);
+  }
 
   // "cpu<node>".
   std::string name;
+  // The bytes Embree holds for the device, which the threads of its arena
+  // charge to it.
+  internal::EmbreeMemory embree_memory;
   // Its oneTBB arena, bound to the node, which runs every commit and render.
   internal::Arena arena;
   // The process's Embree device, as it was when the device was made; null
@@ -74,6 +93,8 @@ struct CpuDevice::State {
   internal::Held held;
   // Its film and sampler's cache, kept across renders.
   internal::Film film;
+  // What its last commit did.
+  device::CommitFigures last_commit;
 };
 
 CpuDevice::CpuDevice(int node) : state_(std::make_unique<State>(node)) {}
@@ -93,20 +114,29 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
   RTCDevice device = embree;
   Status status;
   state.arena.Execute([&state, &changes, device, &status] {
-    status = internal::Commit(state.held, changes, device, state.name);
+    status = internal::Commit(state.held, changes, device, state.name,
+                              state.last_commit);
+    if (!status.has_value()) {
+      // The BVHs may point to copies the failed commit replaced: nothing
+      // traces them until a commit succeeds. Released on the arena, so
+      // that Embree's account counts the free.
+      state.held.top = ext::embree::Scene();
+      state.held.placements.clear();
+    }
   });
-  if (!status.has_value()) {
-    // The BVHs may point to copies the failed commit replaced: nothing
-    // traces them until a commit succeeds.
-    state.held.top = ext::embree::Scene();
-    state.held.placements.clear();
-  }
+  state.last_commit.held_bytes = internal::HeldBytes(state.held) +
+                                 FilmBytes(state.film) +
+                                 state.embree_memory.bytes();
   return status;
+}
+
+device::CommitFigures CpuDevice::last_commit() const {
+  return state_->last_commit;
 }
 
 std::expected<void, Error> CpuDevice::Render(
     const device::FrameParameters& frame, device::PassCounter& passes,
-    device::HostFilm& film) {
+    device::HostFilm& film, device::BatchLog& batches) {
   State& state = *state_;
   const std::optional<device::CameraModel> camera = device::FrameCameraModel(
       state.held.cameras, frame,
@@ -134,7 +164,7 @@ std::expected<void, Error> CpuDevice::Render(
         .sampler_cache = state.film.sampler_cache.data(),
     };
     status = internal::RenderBatches(
-        inputs, frame, passes, film,
+        inputs, frame, {.counter = &passes, .log = &batches}, film,
         {.layout = &*layout, .film = state.film.planes});
   });
   return status;

@@ -62,16 +62,20 @@ class DiagnosticDevice final : public Device {
   // hardware of its own.
   [[nodiscard]] std::string_view name() const override;
 
+  // False: it checks the commits and renders nothing, and only a debug
+  // log has it, so a frame's figures leave it out.
+  [[nodiscard]] bool IsCounted() const override;
+
   // Fails with kInternal, naming the first inconsistency, and then holds
   // what it held before.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const ChangeSet& changes) override;
 
   // Renders nothing, and takes no pass: returns at once, leaving `film`
-  // with none.
+  // with none and `batches` empty.
   [[nodiscard]] std::expected<void, core::Error> Render(
-      const FrameParameters& frame, PassCounter& passes,
-      HostFilm& film) override;
+      const FrameParameters& frame, PassCounter& passes, HostFilm& film,
+      BatchLog& batches) override;
 
   // What it keeps of the prims it holds: a table per kind, by id, of their
   // paths, sizes, references and digests, never their values. Public, and

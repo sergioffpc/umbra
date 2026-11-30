@@ -1112,6 +1112,7 @@ ConvertedMesh Assemble(const SourceMesh& source, Polygons shape,
       .mesh = {},
       .normals = NormalsSource::kComputed,
       .longest_edge = refinement.longest_edge,
+      .refine = refinement.statistics,
   };
   host::Mesh& mesh = converted.mesh;
   mesh.path = source.path;

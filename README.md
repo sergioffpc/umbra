@@ -208,6 +208,23 @@ stdout but results, such as the listing of `umbra devices`. Errors, warnings
 and the progress of the render are always shown; `-q` (`--quiet`) shows
 errors only.
 
+Each phase of a render ends with its time and how much work it was, and
+each frame with a summary of its phases and the peak memory umbra held:
+
+```text
+Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
+Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
+Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
+Rendering cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+Denoising cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Writing cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
+Frame 1: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
+```
+
+A render of more than one frame ends with one more line: its whole time,
+from loading the stage to writing the last file, the time of loading the
+stage, and each other phase's mean per frame.
+
 `UMBRA_LOG` adds the details of umbra's work, for diagnosing a problem. It
 is a comma-separated list of entries, each a level for every component or
 `<component>=<level>` for one, and optionally `:<destination>`:
@@ -227,8 +244,164 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
   file the messages are appended to. A destination that cannot be opened
   stops umbra before any work starts.
 
+At `debug`, the `usd` component breaks loading the stage and the sync
+down: the bytes of the stage's layers on disk; the prims that synced by
+type, the meshes with how many were diced; each type's work, summed across
+the threads that sync prims in parallel, so it can exceed the sync's own
+time; the dicing's work beside its wall time and the CPU time umbra used
+meanwhile, which shows how many cores refined the meshes, and its
+triangles before and after; and the bytes the host copies hold, by kind.
+At `trace`, each diced mesh has a line of its own.
+
+```text
+debug: usd: layers: 1 layer, 6.3 KiB on disk (0 with no file)
+debug: usd: sync: 7 meshes (7 diced), 3 materials, 1 light, 1 camera, 1 render settings
+debug: usd: sync work: meshes 1.36 s, materials 1 ms, lights 1 ms, cameras 0 ms, render settings 0 ms
+debug: usd: dicing: 7 meshes, 1.36 s of work in 264 ms, 1.38 s of CPU, 30 → 4,653,167 triangles
+debug: usd: host copies: 186.6 MiB: points 35.6 MiB, indices 124.3 MiB, primvars 26.7 MiB, instances 1.0 KiB, materials 1.4 KiB, lights 512 B, cameras 136 B
+```
+
+The `device` component breaks the commit and each product down per device
+at `debug`. The commit has one line per device: the bytes it holds after the commit, the
+bytes it copied into its memory, its acceleration structures kept, refitted
+and rebuilt, and its top level, each with its time. Each product's render
+gives each device's sample passes, its share of them and its time, then the
+merge of the devices' films, and the write the file's vars, channels and
+compression:
+
+```text
+debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
+debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
+debug: device: render cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
+debug: device: merge cornell_box.exr: 2 films, 22.0 MiB, 38 ms
+debug: oiio: write cornell_box.exr: 5 vars, 15 channels, zip compression
+```
+
+At `trace`, each device's line is followed by each batch of passes it
+rendered: its first pass, its passes and its time, and each commit's line
+by what it built, refitted or rebuilt of each prim.
+
 When reporting a problem, run with `UMBRA_LOG=debug` and attach what it
 prints.
+
+### Reporting a render's figures
+
+`--stats=<file>` also writes the figures of each frame to a file, for a
+script to read, as [JSON Lines](https://jsonlines.org/): one JSON object per
+line, one line per frame.
+
+```sh
+umbra render scene.usda --frames=1..24 --stats=scene.jsonl
+jq '.products[].render.seconds' scene.jsonl       # each frame's render time
+```
+
+The file is truncated when the render starts; a file that cannot be opened
+stops umbra before the stage loads. Each line is written as its frame ends,
+so the lines of the frames done survive a render that is interrupted, and
+the file can be read while the render goes on. The option changes nothing on
+stderr, and writes nothing to stdout. A render of several frames has no line
+of totals: its frames' lines add up to it.
+
+Each line stands alone: it says which run it measured, and carries the
+stage's load, which happens once per render. One line, wrapped here for
+reading:
+
+```json
+{"schema": 1,
+ "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "tests/scenes/cornell_box.usda",
+         "settings": "/Render/settings",
+         "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
+                     {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
+ "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
+          "fileless_layers": 0},
+ "frame": 1, "seconds": 2.61, "peak_rss_bytes": 920674304,
+ "sync": {"seconds": 0.014, "prims": 13, "triangles": 30, "host_copy_bytes": 4691,
+          "host_copies": {"points_bytes": 576, "indices_bytes": 540, "primvars_bytes": 432,
+                          "instances_bytes": 1024, "materials_bytes": 1471,
+                          "lights_bytes": 512, "cameras_bytes": 136},
+          "prim_types": {"meshes": {"prims": 7, "work_seconds": 0.005},
+                         "materials": {"prims": 3, "work_seconds": 0.001}, ...},
+          "dicing": {"meshes": 0, "work_seconds": 0, "seconds": 0, "cpu_seconds": 0,
+                     "cage_triangles": 0, "triangles": 0}},
+ "commit": {"seconds": 0.004,
+            "devices": [{"name": "cpu0", "seconds": 0.0007, "held_bytes": 39322,
+                         "copied_bytes": 4608, "copy_seconds": 0.0002,
+                         "structures_kept": 0, "structures_refit": 0,
+                         "structures_rebuilt": 8, "structures_seconds": 0.0004,
+                         "top_level_instances": 8, "top_level_seconds": 0.0001},
+                        {"name": "gpu0", "seconds": 0.0029, "held_bytes": 24883,
+                         "copied_bytes": 2560, "copy_seconds": 0.0008,
+                         "structures_kept": 0, "structures_refit": 0,
+                         "structures_rebuilt": 8, "structures_seconds": 0.0013,
+                         "top_level_instances": 8, "top_level_seconds": 0.0008}]},
+ "products": [{"file": "cornell_box.exr", "pixels": 262144,
+               "render": {"seconds": 1.68, "samples_per_pixel": 256,
+                          "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
+                                      {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
+               "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
+               "denoise": {"seconds": 0.174, "device": "gpu0"},
+               "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
+                         "compression": "zip"}}]}
+```
+
+Sizes and counts are integers, and times are seconds as numbers. A field's
+name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | The version of these fields: 1. |
+| `run.umbra` | umbra's version. |
+| `run.commit` | The commit umbra was built from, ending in `-dirty` when its tree had changes; null when unknown. |
+| `run.scene` | The scene, as given on the command line. |
+| `run.settings` | The path of the RenderSettings prim rendered with. |
+| `run.devices` | The devices rendered on, in order: each one's `name` (`cpu0`, `gpu0`) and `model`, the CPU's model or the GPU's name (null when unknown). |
+| `load.seconds` | The time of loading the stage. |
+| `load.layers` | The layers composed into the stage. |
+| `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
+| `load.layer_bytes` | The on-disk sizes of the stage's layers backed by a file, summed. |
+| `load.fileless_layers` | The layers backed by no file (anonymous, in memory), which count 0 in `layer_bytes`. |
+| `frame` | The frame's time code; null for the default time of a stage without one. |
+| `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
+| `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
+| `sync.seconds` | The time of syncing the stage's prims into umbra. |
+| `sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
+| `sync.triangles` | The triangles of the meshes synced, a subdivided mesh's after dicing. |
+| `sync.host_copy_bytes` | The bytes umbra's copies of the synced prims hold, before they go to the devices: the sum of `sync.host_copies`. |
+| `sync.host_copies` | Those bytes by kind: `points_bytes`, the meshes' points; `indices_bytes`, their triangles and other indices; `primvars_bytes`, the values of their primvars and normals, and of their instances' primvars; `instances_bytes`, the transforms of the meshes' and lights' instances; `materials_bytes`, `lights_bytes` and `cameras_bytes`. |
+| `sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
+| `sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
+| `commit.seconds` | The time of committing what changed to every device. |
+| `commit.devices` | Each device's commit, in the devices' order: its `name` and the `seconds` its commit took, then the parts of that time below. Its length is the count of devices committed to. |
+| `commit.devices[].held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
+| `commit.devices[].copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
+| `commit.devices[].copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
+| `commit.devices[].structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |
+| `commit.devices[].structures_refit` | Those it refitted to points that moved. |
+| `commit.devices[].structures_rebuilt` | Those it built anew, for the first time or again. |
+| `commit.devices[].structures_seconds` | The time of the refits and builds. |
+| `commit.devices[].top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
+| `commit.devices[].top_level_seconds` | The time of that rebuild. |
+| `products` | The frame's render products, in the render settings' order. |
+| `products[].file` | The product's file. |
+| `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
+| `products[].render.seconds` | The time of rendering the product on every device. |
+| `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
+| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up to `samples_per_pixel`, and the `seconds` it spent rendering. |
+| `products[].merge.seconds` | The time of merging the devices' images into the product's. |
+| `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
+| `products[].merge.bytes` | The bytes those images hold. |
+| `products[].denoise.seconds` | The time of denoising the product; `denoise` is absent for a product that does not denoise. |
+| `products[].denoise.device` | Where the product was denoised: a GPU's name (`gpu0`), or `cpu`. |
+| `products[].write.seconds` | The time of writing the product's file: each product writes one. |
+| `products[].write.bytes` | The size of the file written, on disk. |
+| `products[].write.vars` | The product's render vars, each a layer of the file. |
+| `products[].write.channels` | The channels of every layer of the file. |
+| `products[].write.compression` | How the file's pixels are compressed: `zip`. |
+
+Adding a field keeps `schema` at its version; renaming or removing one, or
+changing what it holds, bumps it. A script that ignores the fields it does
+not know reads every line of the same `schema`.
 
 ### Exit status
 

@@ -9,6 +9,10 @@
 //    asynchronous copy on the stream.
 // 3. A release in a destructor cannot fail the caller: it logs a warning,
 //    and logs instead the formatting's exception if formatting throws.
+// 4. An allocation records the current GPU's ordinal in the buffer, and
+//    adds its bytes to that GPU's held bytes, which its free takes off; a
+//    write from the host adds its bytes to the GPU's uploaded bytes. The
+//    counts are relaxed atomics, which order nothing else.
 
 #include "umbra/ext/cuda/owners.h"
 
@@ -16,8 +20,11 @@
 #include <cuda_runtime_api.h>
 #include <driver_types.h>
 
+#include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <expected>
 #include <format>
@@ -28,6 +35,7 @@
 #include "umbra/core/lazy_format.h"
 #include "umbra/core/log.h"
 #include "umbra/core/log_hook.h"
+#include "umbra/core/safety.h"
 #include "umbra/ext/cuda/conversions.h"
 #include "umbra/ext/cuda/errors.h"
 
@@ -46,9 +54,46 @@ Result<void> CheckFits(std::size_t bytes, std::size_t offset,
   return {};
 }
 
+// The counts of one GPU's buffers, as atomics, so that devices on other
+// GPUs, on threads of their own, count at once.
+struct AtomicCounts {
+  // See BufferCounts::held_bytes.
+  std::atomic<std::uint64_t> held_bytes{0};
+  // See BufferCounts::uploaded_bytes.
+  std::atomic<std::uint64_t> uploaded_bytes{0};
+};
+
+// The counts of the GPU of CUDA ordinal `ordinal`, or none for an ordinal
+// not counted.
+AtomicCounts* UMBRA_NULLABLE CountsAt(int ordinal) {
+  static std::array<AtomicCounts, kMaxCountedGpus> counts;
+  if (ordinal < 0 || ordinal >= kMaxCountedGpus) {
+    return nullptr;
+  }
+  // In range, checked above; the hardened span aborts otherwise.
+  return &std::span(counts)
+              .subspan(static_cast<std::size_t>(ordinal), 1)
+              .front();
+}
+
 }  // namespace
 
+BufferCounts CountsOf(int ordinal) {
+  const AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
+  if (counts == nullptr) {
+    return {};
+  }
+  return {
+      .held_bytes = counts->held_bytes.load(std::memory_order_relaxed),
+      .uploaded_bytes = counts->uploaded_bytes.load(std::memory_order_relaxed),
+  };
+}
+
 void DeviceBuffer::Free(Memory memory) {
+  if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(memory.ordinal);
+      counts != nullptr) {
+    counts->held_bytes.fetch_sub(memory.size, std::memory_order_relaxed);
+  }
   if (cudaFree(PointerOf(memory.address)) != cudaSuccess) {
     try {
       Logging().Log(core::LogLevel::kWarning,
@@ -64,14 +109,26 @@ Result<DeviceBuffer> DeviceBuffer::Allocate(std::size_t bytes) {
   if (bytes == 0) {
     return DeviceBuffer();
   }
+  int ordinal = 0;
   void* pointer = nullptr;
   if (auto allocated =
-          Check(cudaMalloc(&pointer, bytes), "cannot allocate {} bytes", bytes);
+          Check(cudaGetDevice(&ordinal), "cannot read the current device")
+              .and_then([&] {
+                return Check(cudaMalloc(&pointer, bytes),
+                             "cannot allocate {} bytes", bytes);
+              });
       !allocated.has_value()) {
     return std::unexpected(allocated.error());
   }
-  return DeviceBuffer(
-      Memory{.address = std::bit_cast<CUdeviceptr>(pointer), .size = bytes});
+  if (AtomicCounts* UMBRA_NULLABLE const counts = CountsAt(ordinal);
+      counts != nullptr) {
+    counts->held_bytes.fetch_add(bytes, std::memory_order_relaxed);
+  }
+  return DeviceBuffer(Memory{
+      .address = std::bit_cast<CUdeviceptr>(pointer),
+      .size = bytes,
+      .ordinal = ordinal,
+  });
 }
 
 Result<DeviceBuffer> DeviceBuffer::Upload(std::span<const std::byte> bytes,
@@ -94,6 +151,11 @@ Result<void> DeviceBuffer::Write(std::span<const std::byte> bytes,
   }
   if (auto fits = CheckFits(bytes.size(), offset, size()); !fits.has_value()) {
     return fits;
+  }
+  if (AtomicCounts* UMBRA_NULLABLE const counts =
+          CountsAt(memory_.get().ordinal);
+      counts != nullptr) {
+    counts->uploaded_bytes.fetch_add(bytes.size(), std::memory_order_relaxed);
   }
   return Check(cudaMemcpyAsync(PointerOf(address() + offset), bytes.data(),
                                bytes.size(), cudaMemcpyHostToDevice, stream),
