@@ -65,6 +65,18 @@ void ReturnedPasses::Return(device::PassBatch range) {
   changed_.notify_all();
 }
 
+std::uint64_t ReturnedPasses::Recall(device::PassBatch range) {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (range.IsEmpty() || IsSpentLocked()) {
+      return 0;
+    }
+    returned_.push_back(range);
+  }
+  changed_.notify_all();
+  return range.size();
+}
+
 void ReturnedPasses::Count(std::uint64_t passes) {
   passes_->Count(passes);
   {
@@ -76,6 +88,10 @@ void ReturnedPasses::Count(std::uint64_t passes) {
 
 bool ReturnedPasses::IsSpent() const {
   const std::scoped_lock lock(mutex_);
+  return IsSpentLocked();
+}
+
+bool ReturnedPasses::IsSpentLocked() const {
   return passes_->IsStopped() || (returned_.empty() && held_ == 0 &&
                                   passes_->taken() == passes_->count());
 }

@@ -20,12 +20,17 @@ Public headers (`include/umbra/remote/`):
   first commit render it; without devices of its own, the coordinator
   waits there for one. One that joins later catches up from a snapshot of
   the stage, then renders the product rendering, unless its passes are
-  spent, or the next. Both ends send a heartbeat every second.
+  spent, or the next. A worker silent for 5 s, or whose connection closes
+  before it leaves, is lost: every pass of its blocks not in a film taken
+  in goes back, and the render goes on without it.
+- `liveness.h`: the heartbeats and the silence after which either end
+  holds the other failed, the clock that times them, and `SilenceWatch`.
 - `worker.h`: `Serve`, a worker's service of one coordinator: its devices
   commit each change set and render each product from the blocks it asks
   for, and it sends one merged film per product. Asked to stop, it leaves
   the run cleanly: its devices finish their batches, it sends the film of
-  what they rendered, then the rest of its blocks.
+  what they rendered, then the rest of its blocks. A coordinator silent
+  for 5 s, or whose connections close, is lost, and the service ends.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
   product's counter, and `BlockFeed`, how a worker hands their passes to
   its devices and asks for the next block, sized for about half a second
@@ -36,7 +41,8 @@ Public headers (`include/umbra/remote/`):
   workers hold, beside the product's counter, under a lock of its own. Its
   workers' blocks take a returned range before new passes, and the
   coordinator's devices take from it once the counter has no new pass,
-  waiting while a block is held, so every pass is merged exactly once.
+  waiting while a block is held, so every pass is merged exactly once. The
+  passes a lost worker had counted come back to it recalled.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
 

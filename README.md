@@ -435,6 +435,26 @@ A worker renders on every device of its machine, or on those
 umbra worker --cluster=studio --devices=gpu0,gpu1
 ```
 
+A worker that hears nothing from its coordinator for 5 s, or loses its
+connection, gives up on the run and searches again:
+
+```text
+warning: The coordinator sent nothing for 5.00 s
+warning: Lost render-01 (192.168.1.7:41234) before its run ended
+```
+
+The coordinator likewise gives up on a worker that sends it nothing for
+5 s, or whose connection closes, and the render goes on without it: the
+samples it was rendering go to the other machines, so the image still gets
+every sample, and none twice. A worker that comes back joins again as a
+new one. Should it fail after the other machines have finished the image,
+its last samples have nobody left to render them, and the image has fewer
+samples than it asks for, with a warning.
+
+```text
+warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of the product go to the others
+```
+
 The coordinator says when each worker joins, with its devices. A worker
 may join at any time: one that joins while the coordinator renders first
 receives the whole scene as the coordinator holds it, then takes its share

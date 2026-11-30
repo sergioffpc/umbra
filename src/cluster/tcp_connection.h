@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Connection over a TCP socket, and the socket options of each role: the
-// control connection's TCP_NODELAY and the data connection's buffers, which
-// include/umbra/cluster/tcp_transport.h explains.
+// A Connection over a TCP socket, and the socket options of each role:
+// keepalive on both, the control connection's TCP_NODELAY and the data
+// connection's buffers, which include/umbra/cluster/tcp_transport.h
+// explains.
 
 #ifndef UMBRA_CLUSTER_TCP_CONNECTION_H_
 #define UMBRA_CLUSTER_TCP_CONNECTION_H_
@@ -46,10 +47,10 @@ namespace umbra::cluster {
 [[nodiscard]] std::expected<void, core::Error> ConnectWithin(
     int socket, const Endpoint& endpoint, std::chrono::milliseconds timeout);
 
-// Sets the options of a `role` connection on `socket`: TCP_NODELAY on the
-// control connection, the buffers on the data connection, as far as the
-// kernel's limits let it. Before a connect, or once an accepted
-// connection's hello names its role.
+// Sets the options of a `role` connection on `socket`: TCP keepalive on
+// both, TCP_NODELAY on the control connection, the buffers on the data
+// connection, as far as the kernel's limits let it. Before a connect, or once
+// an accepted connection's hello names its role.
 [[nodiscard]] std::expected<void, core::Error> SetRoleOptions(
     int socket, ConnectionRole role);
 

@@ -37,6 +37,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/remote/liveness.h"
 #include "umbra/remote/workers.h"
 #include "wire.h"
 
@@ -112,18 +113,24 @@ void SendHeartbeat(cluster::Connection& control) {
 
 void SendHeartbeats(
     const std::stop_token& stop,
-    const std::function<std::vector<cluster::Connection*>()>& controls) {
+    const std::function<std::vector<cluster::Connection*>()>& controls,
+    const Clock& clock) {
   core::ConfigureThreadFloatingPoint();
-  // An interruptible sleep: it wakes when the interval passes, or at once
-  // when `stop` is requested.
+  // An interruptible sleep: it wakes when kPoll passes, or at once when
+  // `stop` is requested. The beats follow `clock`, a test's own included.
   std::mutex sleeping;
   std::condition_variable_any wake;
   std::unique_lock lock(sleeping);
-  while (!wake.wait_for(lock, stop, kHeartbeatInterval, [] { return false; }) &&
+  auto next = clock() + kHeartbeatInterval;
+  while (!wake.wait_for(lock, stop, kPoll, [] { return false; }) &&
          !stop.stop_requested()) {
+    if (clock() < next) {
+      continue;
+    }
     for (cluster::Connection* control : controls()) {
       SendHeartbeat(*control);
     }
+    next = clock() + kHeartbeatInterval;
   }
 }
 

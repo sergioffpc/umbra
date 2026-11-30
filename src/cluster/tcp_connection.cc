@@ -76,6 +76,38 @@ constexpr int kOn = 1;
 // A poll that waits as long as it takes.
 constexpr int kForever = -1;
 
+// TCP keepalive, the backstop under the heartbeats
+// (include/umbra/cluster/tcp_transport.h): the seconds a connection is
+// idle before its first probe, the seconds between probes, and the probes
+// unanswered before the connection fails.
+constexpr int kKeepIdleSeconds = 10;
+constexpr int kKeepIntervalSeconds = 5;
+constexpr int kKeepProbes = 3;
+
+// Sets option `name` of `level` on `socket` to `value`.
+std::expected<void, Error> SetOption(int socket, int level, int name,
+                                     int value) {
+  if (setsockopt(socket, level, name, &value, sizeof(value)) != 0) {
+    return std::unexpected(SocketError("setsockopt", errno));
+  }
+  return {};
+}
+
+// Turns TCP keepalive on for `socket`, with its timings.
+std::expected<void, Error> KeepAlive(int socket) {
+  return SetOption(socket, SOL_SOCKET, SO_KEEPALIVE, kOn)
+      .and_then([socket] {
+        return SetOption(socket, IPPROTO_TCP, TCP_KEEPIDLE, kKeepIdleSeconds);
+      })
+      .and_then([socket] {
+        return SetOption(socket, IPPROTO_TCP, TCP_KEEPINTVL,
+                         kKeepIntervalSeconds);
+      })
+      .and_then([socket] {
+        return SetOption(socket, IPPROTO_TCP, TCP_KEEPCNT, kKeepProbes);
+      });
+}
+
 // `endpoint` as the socket calls take it.
 sockaddr_in ToSockaddr(const Endpoint& endpoint) {
   sockaddr_in address{};
@@ -286,13 +318,13 @@ std::expected<void, Error> ConnectWithin(int socket, const Endpoint& endpoint,
 }
 
 std::expected<void, Error> SetRoleOptions(int socket, ConnectionRole role) {
+  if (auto kept = KeepAlive(socket); !kept.has_value()) {
+    return kept;
+  }
   if (role == ConnectionRole::kData) {
     return SizeDataBuffers(socket);
   }
-  if (setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &kOn, sizeof(kOn)) != 0) {
-    return std::unexpected(SocketError("setsockopt", errno));
-  }
-  return {};
+  return SetOption(socket, IPPROTO_TCP, TCP_NODELAY, kOn);
 }
 
 std::expected<Endpoint, Error> PeerOf(int socket) {

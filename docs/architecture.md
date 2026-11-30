@@ -470,7 +470,9 @@ sample. On one device the image is the same bit for bit from run to run.
                                                  unless its counter is spent, or the next
  the run ends ─────────────────────── end ─────► destroys its devices, freeing
                                                  their render data; searches again
- both ends: a heartbeat every second on the control connection
+ both ends: a heartbeat every second on the control connection; either
+ holds the other failed after 5 s of silence, or a connection that closes
+ before the run ends
 
  SIGINT or SIGTERM on the worker, at any time:
                                                  asks for no block; its devices
@@ -568,9 +570,28 @@ catches up, leaves, fails or closes, and when one of the coordinator's
 devices, the counter exhausted, has taken from `ReturnedPasses` or found
 nothing there. It stops waiting sooner only once no worker can take part in
 the product any more: none renders it, and none catches up. A worker that
-renders and fails a commit or a render, or whose connections close without
-leaving, fails the render with an error naming it; one that fails while it
-catches up renders nothing of the run, with a warning.
+renders and reports a failed commit or render fails the render with an
+error naming it; one that fails while it catches up renders nothing of the
+run, with a warning.
+
+Each end knows the other is there by its heartbeats
+(`include/umbra/remote/liveness.h`), with TCP keepalive as a backstop
+under both connections. `Workers` holds a worker failed, lost, when its
+reader has heard nothing from it for 5 s, or when either of its
+connections fails or closes before it leaves, a send to it included: the
+lost worker renders nothing more of the run, and `Workers` closes its
+connections, so that nothing more of it is read, its film included. Of
+its blocks of the product rendering, the passes of a film already taken in
+stay merged, and every other pass goes back: the passes still held as a
+leave's do, and those it had counted as taken, which no film will bring,
+recalled into the returned ranges. A recall that comes once the passes
+are spent, every other device done, is too late for anyone to take, and
+the product has fewer samples, with a warning. The render goes on without
+the worker, which, should it come back, joins as a new one. A worker that
+hears nothing from its coordinator for 5 s, or whose connections close
+before the run ends, drops its product, destroys its devices and searches
+again. Both silences are timed by a clock the caller gives, the steady
+clock but in the tests, which step their own.
 
 When the coordinator's render returns, `Workers` tells every worker the
 run is over and closes the connections; the worker destroys its devices,

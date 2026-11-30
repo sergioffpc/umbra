@@ -29,6 +29,13 @@
 // the coordinator may size the buffers of a connection it has accepted once its
 // hello says it is the data connection.
 //
+// Both connections turn TCP keepalive on, as a backstop under the
+// heartbeats of a distributed render (include/umbra/remote/liveness.h): a
+// connection idle for 10 s is probed every 5 s, and fails after 3 probes
+// unanswered, so a peer that vanished ends it within about 25 s, even
+// while nobody reads it (tcp(7)). The heartbeats notice a silent peer
+// sooner; keepalive notices a dead one whose connection nothing reads.
+//
 // Neither end checks who it talks to beyond the handshake's magic and
 // version: a cluster runs on a network its machines trust.
 //

@@ -10,17 +10,19 @@
 // 2. Poll the listening socket until the deadline; accept a connection.
 // 3. Read its hello. A refused one is warned about and closed, and the
 //    wait goes on.
-// 4. A control connection gets TCP_NODELAY, the next session id in its
-//    welcome, and waits for its data connection.
-// 5. A data connection gets its buffers and its welcome, and pairs with the
-//    control connection of its session, from the same address: that worker's
-//    Link is returned.
+// 4. A control connection gets keepalive and TCP_NODELAY, the next session
+//    id in its welcome, and waits for its data connection.
+// 5. A data connection gets keepalive, its buffers and its welcome, and
+//    pairs with the control connection of its session, from the same
+//    address: that worker's Link is returned.
 //
 // The worker's Connect:
-// 1. Open the control connection, TCP_NODELAY set before the connect; send
-//    the hello and wait for the welcome, which gives the session id.
-// 2. Open the data connection, its buffers sized before the connect; send
-//    its hello, with the session id, and wait for its welcome.
+// 1. Open the control connection, keepalive and TCP_NODELAY set before the
+//    connect; send the hello and wait for the welcome, which gives the
+//    session id.
+// 2. Open the data connection, keepalive set and its buffers sized before
+//    the connect; send its hello, with the session id, and wait for its
+//    welcome.
 
 #include "umbra/cluster/tcp_transport.h"
 
