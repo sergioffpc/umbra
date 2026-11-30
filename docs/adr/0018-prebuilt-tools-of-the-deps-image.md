@@ -1,5 +1,9 @@
 # Prebuilt tools of the deps image
 
+Revised by docs/adr/0029-linux-arm64-is-a-native-target.md: each tool is
+taken for the image's architecture, amd64 or arm64, pinned per
+architecture.
+
 The deps image is the development environment. Its best HDR viewer for
 comparing renders, tev, follows none of the image's rules for what it
 builds. It is GPL-3.0-only from version 2, off the submodules' permissive
