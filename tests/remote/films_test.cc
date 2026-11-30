@@ -117,12 +117,16 @@ class RoundingFilms : public ::testing::Test {
   static constexpr std::uint64_t kPixels = 4096;
 
   RoundingFilms() {
-    // A fixed linear congruential sequence: the same values every run.
+    // A fixed linear congruential sequence: the same values every run. The
+    // step is taken in 64 bits and reduced modulo 2^32 explicitly, so it
+    // never wraps an unsigned integer.
     std::uint32_t state = 12345;
     for (std::vector<float>& means : means_) {
       means.resize(kPixels);
       for (float& mean : means) {
-        state = (state * 1664525U) + 1013904223U;
+        const std::uint64_t step =
+            (std::uint64_t{state} * 1664525U) + 1013904223U;
+        state = static_cast<std::uint32_t>(step & 0xFFFFFFFFU);
         mean = static_cast<float>(state >> 8U) / 65536.0F;
       }
     }
