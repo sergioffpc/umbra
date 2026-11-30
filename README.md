@@ -357,7 +357,9 @@ If a worker fails, or its connection drops without leaving, during a
 render, the render fails with an error that names it.
 
 A worker ignores a coordinator of another version of umbra's protocol, with
-a warning, once per coordinator.
+a warning, once per coordinator. Before umbra 1.0.0, run the same release
+on every machine of a cluster: the protocol may change in any release. From
+1.0.0 on, releases of one major version work together.
 
 `--interface=<name>`, on either, limits the announcement, the search and
 the socket the coordinator listens on to one network interface, for a

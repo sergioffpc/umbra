@@ -28,10 +28,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::cluster {
 
 // The version of the protocol this umbra speaks: its frames, its kinds of
-// message and their payloads. It changes whenever any of them changes, and
-// a coordinator and a worker of different versions refuse each other when
-// their connections open (include/umbra/cluster/transport.h).
-inline constexpr std::uint32_t kProtocolVersion = 2;
+// message and their payloads. A coordinator and a worker of different
+// versions refuse each other when their connections open
+// (include/umbra/cluster/transport.h). It is umbra's major version, and 1
+// before 1.0.0: before 1.0.0 the protocol changes without a new version,
+// and from 1.0.0 on a change to the protocol needs a new major release,
+// whose number it takes (see Compatibility policy in CONTRIBUTING.md).
+inline constexpr std::uint32_t kProtocolVersion = 1;
 
 // The bytes of a greeting's payload: four little-endian 32-bit fields, the
 // magic, the protocol version, the connection's role and the session id
