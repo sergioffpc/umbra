@@ -14,16 +14,19 @@
 //    counter; within a batch, oneTBB renders the data window's rows in
 //    parallel on the arena's threads.
 // 3. For each pixel of a row, the placeholder pixel generates the camera
-//    rays of the batch's samples, traces each to its first hit, looks up
-//    the base color of what it meets and averages them, and the average is
-//    taken into each var's plane of the film as a running mean over the passes
-//    the device has rendered.
+//    rays of the batch's samples and traces each to its first hit: it
+//    looks up the base color of what it meets, takes what a light whose
+//    shape it meets emits back along it, and lights a prototype's triangle
+//    with the direct light of every light, through shadow rays the device
+//    traces; their average is taken into each var's plane of the film as a
+//    running mean over the passes the device has rendered.
 // 4. The film and the device's count of passes are copied into the host's
 //    film after every batch when a display asks for it, and otherwise once,
 //    after the last batch.
 
 #include "render.h"
 
+#include <Imath/ImathVec.h>
 #include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
@@ -41,6 +44,7 @@
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/sampler.h"
@@ -48,10 +52,29 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
+// What the light `hit` met, of the lights `lights`, emits back along `ray`
+// from the point it met.
+Imath::V3f EmittedAlong(const device::SceneLights& lights, const Hit& hit,
+                        const device::CameraRay& ray) [[clang::nonblocking]] {
+  if (hit.id >= lights.lights.size()) {
+    return Imath::V3f(0.0F);
+  }
+  const device::LightEmission& emission =
+      lights.lights.subspan(hit.id, 1).front();
+  if (hit.instance >= emission.instance_count) {
+    return Imath::V3f(0.0F);
+  }
+  return device::EmittedRadiance(
+      emission,
+      device::InstanceFrame(lights, emission.first_instance + hit.instance,
+                            ray.time),
+      ray.origin + (hit.distance * ray.direction), -ray.direction);
+}
+
 // The first hit of `ray` in what `device` traces: its distance in meters,
 // since a camera ray's direction is of unit length, its normal in world
-// space and the base color of what it meets; FirstHit's no-hit value on a
-// miss.
+// space, the base color of what it meets and, for a light, what it emits
+// back along the ray; FirstHit's no-hit value on a miss.
 device::FirstHit TraceFirstHit(const CpuDevice& device,
                                const device::CameraRay& ray)
     [[clang::nonblocking]] {
@@ -65,10 +88,16 @@ device::FirstHit TraceFirstHit(const CpuDevice& device,
   if (!hit.has_value()) {
     return {};
   }
+  const bool on_light = hit->kind == HitKind::kLight;
+  const device::HitSurface surface =
+      on_light ? device::HitSurface::kLight : device::HitSurface::kTriangle;
   return {
       .distance = hit->distance,
       .normal = hit->normal,
       .base_color = device.BaseColorOf(*hit),
+      .surface = surface,
+      .emitted = on_light ? EmittedAlong(device.Lights(), *hit, ray)
+                          : Imath::V3f(0.0F),
   };
 }
 
@@ -78,6 +107,8 @@ struct BatchJob {
   const CpuDevice* device;
   // The camera, the sampler's cache and the batch's passes.
   device::PixelSampling sampling;
+  // The lights that light the first hits.
+  device::SceneLights lights;
   // The passes the film holds before the batch, and the batch's.
   device::PassCounts counts;
   // The product's data window, which the film covers.
@@ -94,11 +125,16 @@ void RenderRow(const BatchJob& job, std::int32_t row) [[clang::nonblocking]] {
   const auto trace =
       [&job](const device::CameraRay& ray)
           [[clang::nonblocking]] { return TraceFirstHit(*job.device, ray); };
+  const auto occluded =
+      [&job](const device::ShadowRay& ray)
+          [[clang::nonblocking]] { return job.device->IsOccluded(ray); };
   for (std::int32_t column = job.window.x_min; column < job.window.x_end;
        ++column) {
     device::AccumulatePixel(
-        device::PlaceholderPixel(job.sampling, column, row, trace), job.counts,
-        device::PixelIndex(job.window, column, row), *job.layout, job.film);
+        device::PlaceholderPixel(job.sampling, job.lights,
+                                 Imath::V2i(column, row), trace, occluded),
+        job.counts, device::PixelIndex(job.window, column, row), *job.layout,
+        job.film);
   }
 }
 
@@ -161,6 +197,7 @@ std::expected<void, core::Error> RenderBatches(
                     .sampler_cache = inputs.sampler_cache,
                     .passes = batch,
                 },
+            .lights = inputs.device->Lights(),
             .counts = {.before = rendered, .batch = batch.size()},
             .window = frame.image.window,
             .layout = target.layout,

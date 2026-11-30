@@ -9,9 +9,9 @@
 // (see include/umbra/device/light_shapes.h for the shapes and their
 // intersection, and pipeline.h for custom primitives). A light's emission
 // is its luminance L = intensity · 2ᴱ, in nits, E its exposure in stops, times
-// its color (see src/delegate/light.h for the units of light). A GPU holds it;
-// the placeholder integrator does not shade with it, and shows only its
-// color where a ray meets its shape.
+// its color (see src/delegate/light.h for the units of light). A GPU holds
+// it, and what the integrator reads of it, in the tables of the lights
+// (include/umbra/device/light_tables.h).
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
 #define UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
@@ -32,6 +32,7 @@
 #include "support.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 
@@ -96,8 +97,12 @@ struct GpuLight {
   // Its shape, when rays meet it, which its GAS bounds; none for a distant
   // light, a dome or a portal.
   std::optional<device::LightShape> shape;
-  // Its color, linear RGB in ACEScg, which a ray that meets its shape sees.
+  // Its color, linear RGB in ACEScg: the albedo of its shape.
   Imath::V3f color{0.0F};
+  // What it emits, and the motion samples of its instances, which the
+  // device lays out into the tables of the lights at each commit
+  // (include/umbra/device/light_tables.h).
+  device::HeldEmission emission;
   // The GAS of its shape's box; none when it has no shape.
   AccelStructure gas;
   // The records of its instances in the IAS, pointing to `gas`.

@@ -22,6 +22,9 @@
 // 6. The geometric normal Embree gives, in the instance's object space, is
 //    carried to world space by the cofactors of the instance's transform at
 //    the ray's time, normalized, and turned to face the ray.
+//
+// IsOccluded traces a shadow ray with rtcOccluded1, which stops at the first
+// hit it finds, and reports only whether there was one.
 
 #include "trace.h"
 
@@ -39,6 +42,7 @@
 #include "bvh.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
 
@@ -165,6 +169,28 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
+}
+
+bool IsOccluded(RTCScene UMBRA_NULLABLE top, const device::ShadowRay& ray)
+    [[clang::nonblocking]] {
+  if (top == nullptr) {
+    return false;
+  }
+  RTCRay shadow{};
+  shadow.org_x = ray.origin.x;
+  shadow.org_y = ray.origin.y;
+  shadow.org_z = ray.origin.z;
+  shadow.dir_x = ray.direction.x;
+  shadow.dir_y = ray.direction.y;
+  shadow.dir_z = ray.direction.z;
+  shadow.tnear = 0.0F;
+  shadow.tfar = ray.t_max;
+  shadow.time = ray.time;
+  shadow.mask = ~0U;
+  // Default occluded arguments: any hit, with no filter function. Embree
+  // sets tfar to -∞ when the ray meets something.
+  rtcOccluded1(top, &shadow, nullptr);
+  return shadow.tfar < 0.0F;
 }
 
 }  // namespace umbra::device::cpu::internal

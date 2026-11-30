@@ -34,6 +34,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/id_table.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/optix/owners.h"
@@ -127,6 +128,8 @@ class ModuleDevice {
   // the counts of `ids`: each light's color, each prototype's materials and
   // each material's base color.
   [[nodiscard]] backend::Result<void> UploadColors(const device::IdCounts& ids);
+  // Uploads the tables of the lights, as UploadColors laid them out.
+  [[nodiscard]] backend::Result<void> UploadLightTables();
   // Makes the device's GPU current on the calling thread, which each call
   // does first: the CUDA runtime's current GPU is per thread.
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
@@ -160,6 +163,12 @@ class ModuleDevice {
   std::uint32_t prototype_count_ = 0;
   ext::cuda::DeviceBuffer base_colors_;
   std::uint32_t base_color_count_ = 0;
+  // The tables of the lights, laid out at each commit, and their copies in
+  // the GPU's memory, which the integrator reads.
+  device::LightTables light_tables_;
+  ext::cuda::DeviceBuffer light_emissions_;
+  ext::cuda::DeviceBuffer light_instances_;
+  ext::cuda::DeviceBuffer light_keys_;
   // The pipeline, sampler's cache and film it renders with.
   backend::Renderer renderer_;
   // The GAS builds and refits of the commit running.

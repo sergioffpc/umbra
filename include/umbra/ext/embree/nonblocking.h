@@ -34,6 +34,13 @@ extern "C" void rtcGetGeometryTransformFromScene(RTCScene, unsigned int, float,
                                                  enum RTCFormat, void*)
     [[clang::nonblocking]];
 
+// Tests whether one ray meets anything in a committed scene, stopping at the
+// first hit: it reads the BVHs and calls the geometries' callbacks, umbra's
+// own nonblocking ones, on the calling thread.
+extern "C" void rtcOccluded1(RTCScene, struct RTCRay*,
+                             struct RTCOccludedArguments* UMBRA_NULLABLE)
+    [[clang::nonblocking]];
+
 // NOLINTEND(readability-redundant-declaration)
 
 UMBRA_ASSUME_NONNULL_END

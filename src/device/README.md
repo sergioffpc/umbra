@@ -115,12 +115,21 @@ Public headers (`include/umbra/device/`):
   of the device's samples: `UpdateMean` takes the mean of a batch of
   passes into it, weighted by the batch's samples, and `AccumulatePixel`
   does so for a pixel in each plane. `PlaceholderPixel`, a template over
-  the device's trace of a camera ray, is the placeholder integrator's
-  pixel over a `PassBatch`: the mean over the batch's samples, pass s
-  drawing sample s, of the base color of the first hit, black where a ray
-  meets nothing, as the color, with alpha 1, and as the albedo, the depth
-  of the first hit, +∞ where a ray meets nothing, and its geometric
-  normal.
+  the device's trace of a camera ray and test of a shadow ray, is the
+  placeholder integrator's pixel over a `PassBatch`: the mean over the
+  batch's samples, pass s drawing sample s, of the radiance along the
+  camera ray, with alpha 1 (the direct light the first hit reflects, what a
+  light it meets emits, or the background where it meets nothing), the base
+  color of the first hit as the albedo, the depth of the first hit, +∞
+  where a ray meets nothing, and its geometric normal.
+- `direct_light.h`: the direct light a first hit reflects, single-source:
+  `DirectLight` samples every instance of every light once, by its area,
+  its cone or the hemisphere, with a shadow ray towards it, for a
+  Lambertian surface; `EmittedRadiance` and `BackgroundRadiance`, what a
+  camera ray that meets a light, or nothing, sees.
+- `light_tables.h`: the tables of the lights a device renders from, laid
+  out at each commit: what each light emits, by light id, and the motion
+  samples of its instances.
 - `base_color.h`: `BaseColorOf`, the base color of a material network, its
   surface's color input times its weight, which the devices resolve for
   each material at each commit and the placeholder integrator gives each

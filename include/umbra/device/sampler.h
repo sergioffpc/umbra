@@ -150,6 +150,11 @@ enum class SampleDomain : std::uint8_t {
   kLens,
   // One dimension: the time within the shutter.
   kTime,
+  // Two dimensions per instance of a light, each in a domain of its own
+  // within it, keyed by the instance's index: the point or direction of
+  // the light that a first hit is lit from
+  // (include/umbra/device/direct_light.h).
+  kLight,
 };
 
 // The samples of a camera ray from `sampler`, that of one sample of a

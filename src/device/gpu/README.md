@@ -96,10 +96,13 @@ A device renders with the placeholder integrator's OptiX pipeline
 placeholder pixel and film of `umbra/device/film.h`, with the camera model,
 pixel filter and sampler, one thread per pixel of the data window, which
 draws the batch's samples of its pixel and takes their mean into the film's
-running mean; a closest-hit program for triangles, which finds the base
-color of the triangle's material by the prototype's id and the triangle's
-index; and an intersection and a closest-hit program for the lights'
-shapes, which read each light's shape and color by its id. It traces graphs of any kind, with motion
+running mean, and traces shadow rays towards the lights, from the tables
+of the lights it uploads at each commit; a closest-hit program for
+triangles, which finds the base color of the triangle's material by the
+prototype's id and the triangle's index; an intersection and a
+closest-hit program for the lights' shapes, which read each light's
+shape, color and emission by its id; and a miss program, which tells a
+shadow ray that meets nothing from one that is blocked. It traces graphs of any kind, with motion
 blur, up to three levels deep. It writes the color, depth, normal and
 albedo the CPU devices write. The module makes each product's camera
 model on the host, from the device's copy of the camera, with the camera

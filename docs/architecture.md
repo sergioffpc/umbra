@@ -26,8 +26,8 @@ describe on every CPU NUMA node and NVIDIA GPU of the machine at once, and
 writes each product as an OpenEXR file, its color optionally denoised. It
 can show the frames in tev as they render. Its integrator is a placeholder
 today: the pipeline from the stage to the files is complete, but `color`
-shows the unlit base color of what each camera ray meets first (see the
-README's Status).
+holds only the direct light the first surface each camera ray meets
+reflects (see the README's Status).
 
 ### Quality goals
 
@@ -238,8 +238,13 @@ Both devices follow the same shape. The CPU device builds Embree BVHs and
 renders a few passes per batch over every pixel on its arena's threads; the
 GPU device builds OptiX GAS and IAS, and renders a batch of passes per
 launch over the whole data window. Both run the same
-single-source code for camera rays, the pixel filter, the sampler and the
-film, compiled by clang for the CPU and by nvcc for the GPU.
+single-source code for camera rays, the pixel filter, the sampler, the
+film and the direct light that lights each first hit, compiled by clang for
+the CPU and by nvcc for the GPU. At each commit, each device lays out the
+tables of its lights (what each emits, by light id, and the motion samples
+of its instances) and the base color of each material; the integrator
+reads both, and traces a shadow ray towards each instance of each light
+through the device's own trace.
 
 ## 6. Runtime view
 

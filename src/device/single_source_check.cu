@@ -50,11 +50,13 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
   const auto trace = [&](const CameraRay&) {
     return FirstHit{.distance = hit.distance, .normal = hit.normal};
   };
+  const auto occluded = [](const ShadowRay&) { return false; };
   const PixelWindow window{.x_min = 0, .y_min = 0, .x_end = 32, .y_end = 1};
-  AccumulatePixel(PlaceholderPixel(sampling, column, 0, trace),
-                  {.before = 1, .batch = sampling.passes.size()},
-                  PixelIndex(window, column, 0), *layout,
-                  {out, PixelIndex(window, window.x_end - 1, 0) + 1});
+  AccumulatePixel(
+      PlaceholderPixel(sampling, {}, Imath::V2i(column, 0), trace, occluded),
+      {.before = 1, .batch = sampling.passes.size()},
+      PixelIndex(window, column, 0), *layout,
+      {out, PixelIndex(window, window.x_end - 1, 0) + 1});
 }
 
 }  // namespace umbra::device

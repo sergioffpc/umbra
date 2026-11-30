@@ -35,6 +35,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
@@ -198,6 +199,7 @@ Result<GpuLight> UploadLight(const device::Light& light, const Gpu& gpu) {
   held.id = light.id;
   held.path = light.path;
   held.shape = device::ShapeOf(light.shape);
+  held.emission = device::HeldEmissionOf(light);
   held.color = Imath::V3f(light.color.rgb.at(0), light.color.rgb.at(1),
                           light.color.rgb.at(2));
   return Replace(held.record, std::span<const LightRecord>(records), gpu.stream)

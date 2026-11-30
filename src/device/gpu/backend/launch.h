@@ -69,6 +69,15 @@ struct LaunchParams {
   // (include/umbra/device/base_color.h).
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;
+  // The tables of the lights (include/umbra/device/light_tables.h): a
+  // device::LightEmission per light id, a device::LightInstance per
+  // instance and an Imath::M44f per motion sample, with their counts.
+  CUdeviceptr light_emissions = 0;
+  std::uint32_t light_emission_count = 0;
+  CUdeviceptr light_instances = 0;
+  std::uint32_t light_instance_count = 0;
+  CUdeviceptr light_keys = 0;
+  std::uint32_t light_key_count = 0;
   // The film: `layout.floats` floats, each plane laid out as its render
   // buffer.
   CUdeviceptr film = 0;

@@ -83,6 +83,7 @@
 #include "bvh.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/direct_light.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -98,6 +99,14 @@ namespace umbra::device::cpu::internal {
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
+
+// Whether `ray` meets anything in `top` within its range, at its time:
+// Embree stops at the first hit it finds, nearest or not. Nothing blocks it
+// when there is no top level. Never allocates or locks; threads may call it
+// at once on the same top level.
+[[nodiscard]] bool IsOccluded(RTCScene UMBRA_NULLABLE top,
+                              const device::ShadowRay& ray)
+    [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal
 

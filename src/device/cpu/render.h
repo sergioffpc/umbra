@@ -7,7 +7,9 @@
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 //
 // The integrator is a placeholder: each sample of a pixel is one camera
-// ray, traced to its first hit, and each batch's mean is taken into the
+// ray, traced to its first hit and lit there by one shadow ray per
+// instance of each light (include/umbra/device/direct_light.h), and each
+// batch's mean is taken into the
 // pixel's running mean, as include/umbra/device/film.h gives it. See
 // include/umbra/device/device.h for sample passes and the counter devices
 // share, include/umbra/device/camera_rays.h for the camera rays,

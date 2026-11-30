@@ -29,6 +29,7 @@
 
 #include "commit.h"
 
+#include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 #include <oneapi/tbb/parallel_for.h>
@@ -59,8 +60,10 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device::cpu::internal {
@@ -414,8 +417,9 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
   });
 }
 
-// Resolves the base color of every material network held, and takes the
-// color of every light held, each by its id, for the renders to look up.
+// Resolves the base color of every material network held, takes the color
+// of every light held, each by its id, and lays out the tables of what the
+// lights emit, for the renders to look up.
 void ResolveColors(Held& held) {
   held.base_colors.assign(held.materials.size(),
                           Imath::V3f(device::kFallbackBaseColor));
@@ -429,6 +433,12 @@ void ResolveColors(Held& held) {
     const std::array<float, 3>& rgb = light.copy.view.color.rgb;
     held.light_colors.at(std::to_underlying(key)) =
         Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
+  });
+  device::ResetTables(held.light_tables,
+                      static_cast<std::uint32_t>(held.lights.size()));
+  held.lights.ForEach([&](device::LightId key, const LightRecord& light) {
+    device::AddToTables(key, device::HeldEmissionOf(light.copy.view),
+                        held.light_tables);
   });
 }
 
@@ -592,7 +602,11 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.textures, storage_bytes) +
          (held.placements.capacity() * sizeof(Placement)) +
          ((held.base_colors.capacity() + held.light_colors.capacity()) *
-          sizeof(Imath::V3f));
+          sizeof(Imath::V3f)) +
+         (held.light_tables.lights.capacity() * sizeof(device::LightEmission)) +
+         (held.light_tables.instances.capacity() *
+          sizeof(device::LightInstance)) +
+         (held.light_tables.keys.capacity() * sizeof(Imath::M44f));
 }
 
 }  // namespace umbra::device::cpu::internal

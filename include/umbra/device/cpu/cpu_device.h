@@ -30,6 +30,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -103,13 +104,17 @@ struct Hit {
 // in each batch it takes, spread over every pixel across the threads of its
 // arena, each sample of a pixel a primary ray, cast against its BVHs, and
 // its pixels the running mean of their samples, as the single-source
-// placeholder pixel and film of umbra/device/film.h give them:
-// the base color of what the ray meets first (BaseColorOf), black where it
-// meets nothing, with an alpha of 1, and the same base color as the albedo;
+// placeholder pixel and film of umbra/device/film.h give them: the
+// radiance along the ray, with an alpha of 1, the direct light the first
+// hit reflects, through shadow rays the device traces (IsOccluded), or what
+// a light it meets emits; the base color of what it meets (BaseColorOf) as
+// the albedo;
 // the depth of the first hit, in meters, +∞ where there is none; and its
 // geometric normal in world space, facing the ray, 0 where there is none.
 // At each commit it resolves the base color of every material network it
-// holds (include/umbra/device/base_color.h), so a render looks it up by id. Its
+// holds (include/umbra/device/base_color.h), so a render looks it up by id,
+// and lays out the tables of what its lights emit
+// (include/umbra/device/light_tables.h). Its
 // film, in its node's memory, holds at most kMaxFilmPlanes vars and grows to
 // the largest product it renders, and its sampler's cache is initialized at its
 // first render.
@@ -171,6 +176,16 @@ class CpuDevice final : public device::Device {
   // while a commit runs.
   [[nodiscard]] Imath::V3f BaseColorOf(const Hit& hit) const
       [[clang::nonblocking]];
+
+  // Whether `ray` meets any prototype or shaped light committed within its
+  // range, at its time. Threads may call it at once, but not while a commit
+  // runs.
+  [[nodiscard]] bool IsOccluded(const device::ShadowRay& ray) const
+      [[clang::nonblocking]];
+
+  // The lights of the last commit, as the integrator reads them; views
+  // that last until the next commit.
+  [[nodiscard]] device::SceneLights Lights() const [[clang::nonblocking]];
 
   // Its arena, its copies of the prims and its BVHs, defined in its source
   // so that this header names no Embree or oneTBB type.

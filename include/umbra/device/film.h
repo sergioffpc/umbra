@@ -40,13 +40,16 @@
 // device rendered.
 //
 // The integrator is a placeholder: it traces each camera ray to its first
-// hit and takes, rather than radiance (the flux a ray carries per unit
-// projected area and solid angle, in W/(m²·sr); see src/delegate/light.h), the
-// base color of what the ray meets, unlit: the base color of the material of
-// the triangle it meets (include/umbra/device/base_color.h), or the color of
-// the light whose shape it meets, and black where it meets nothing. It also
-// takes that base color as the albedo, the distance to the first hit and the
-// hit's geometric normal.
+// hit and takes the radiance (the flux a ray carries per unit projected area
+// and solid angle, in W/(m²·sr); see src/delegate/light.h) that reaches the
+// camera along it after at most one bounce. A triangle reflects the direct
+// light of every light, diffusely, by the base color of its material
+// (include/umbra/device/direct_light.h, include/umbra/device/base_color.h);
+// a light's shape shows what it emits towards the camera; and a ray that
+// meets nothing sees the domes and distant lights it points at. It also
+// takes the base color of what the ray meets as the albedo (a light's own
+// color for its shape, black where it meets nothing), the distance to the
+// first hit and the hit's geometric normal.
 
 #ifndef UMBRA_DEVICE_FILM_H_
 #define UMBRA_DEVICE_FILM_H_
@@ -62,6 +65,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
@@ -177,10 +181,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
 // The values of a pixel the placeholder integrator renders over a batch,
 // each the mean of the batch's samples.
 struct PixelValue {
-  // The mean of the base colors of the samples' first hits, 0 for a sample
-  // whose ray meets nothing, linear RGB in ACEScg, then an alpha of 1.
+  // The mean radiance of the samples, linear RGB in ACEScg, then an alpha of
+  // 1.
   std::array<float, 4> color{};
-  // The same mean, as the albedo the denoiser reads: RGB alone.
+  // The mean of the base colors of the samples' first hits, 0 for a sample
+  // whose ray meets nothing: the albedo the denoiser reads, RGB.
   std::array<float, 3> albedo{};
   // The mean distance to the first hit, in meters along the ray; kNoHit,
   // infinite, when any sample's ray meets nothing.
@@ -241,6 +246,14 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
   }
 }
 
+// What a camera ray meets first.
+enum class HitSurface : std::uint8_t {
+  // A prototype's triangle, which the lights light.
+  kTriangle,
+  // A light's shape, which emits but is not lit.
+  kLight,
+};
+
 // The first hit of a camera ray, as a device's trace finds it.
 struct FirstHit {
   // Along the ray, in meters; kNoHit when it meets nothing.
@@ -251,6 +264,11 @@ struct FirstHit {
   // The base color of what it meets, linear RGB in ACEScg: its material's,
   // or a light's own color; 0 when it meets nothing.
   Imath::V3f base_color{0.0F};
+  // What it meets; read only when it meets something.
+  HitSurface surface = HitSurface::kTriangle;
+  // What that light emits back along the ray, linear RGB in ACEScg
+  // (EmittedRadiance); 0 for anything else.
+  Imath::V3f emitted{0.0F};
 };
 
 // What the pixels of a batch are sampled with. It points into the device's
@@ -265,18 +283,49 @@ struct PixelSampling {
   PassBatch passes;
 };
 
-// The placeholder integrator's value of the pixel at `column` and `row` over
-// the passes of `sampling`, whose camera rays `trace`, callable as
-// FirstHit(const CameraRay&), finds the first hits of: the mean of the
-// batch's samples, summed in registers. Pass s draws from the sampler of
-// (column, row, frame 0, index s), so a pixel gets the same samples on
-// every device, whichever renders the pass. An empty batch gives zeros,
+// The radiance that reaches the camera along `ray`, whose first hit is
+// `hit`, drawn with `sampler`, that of its sample: what a light it meets
+// emits back along it, the direct light of `lights` a triangle it meets
+// reflects, through shadow rays `occluded` tests, or the background where
+// it meets nothing.
+template <typename Occluded>
+UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::V3f SampleRadiance(
+    const SceneLights& lights, const CameraRay& ray, const FirstHit& hit,
+    const Sampler& sampler, const Occluded& occluded) UMBRA_NONBLOCKING {
+  if (hit.distance == kNoHit) {
+    return BackgroundRadiance(lights, ray.direction, ray.time);
+  }
+  if (hit.surface == HitSurface::kLight) {
+    return hit.emitted;
+  }
+  // The camera ray's direction is of unit length: the distance is in meters
+  // along it.
+  const ShadingPoint point{
+      .position = ray.origin + (hit.distance * ray.direction),
+      .normal = hit.normal,
+      .albedo = hit.base_color,
+      .time = ray.time,
+  };
+  return DirectLight(lights, point, sampler, occluded);
+}
+
+// The placeholder integrator's value of the pixel at `pixel`, its column
+// and row, over the passes of `sampling`, lit by `lights`, whose camera rays
+// `trace`, callable as FirstHit(const CameraRay&), finds the first hits of, and
+// whose shadow rays `occluded`, callable as bool(const ShadowRay&), tests: the
+// mean of the batch's samples, summed in registers. Pass s draws from the
+// sampler of (column, row, frame 0, index s), so a pixel gets the same samples
+// on every device, whichever renders the pass. An empty batch gives zeros,
 // which UpdateMean then ignores.
-template <typename Trace>
+template <typename Trace, typename Occluded>
 UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
-    const PixelSampling& sampling, std::int32_t column, std::int32_t row,
-    const Trace& trace) UMBRA_NONBLOCKING {
+    const PixelSampling& sampling, const SceneLights& lights,
+    const Imath::V2i& pixel, const Trace& trace,
+    const Occluded& occluded) UMBRA_NONBLOCKING {
+  const std::int32_t column = pixel.x;
+  const std::int32_t row = pixel.y;
   Imath::V3f color(0.0F);
+  Imath::V3f albedo(0.0F);
   Imath::V3f normal(0.0F);
   float depth = 0.0F;
   for (std::uint32_t index = sampling.passes.first; index < sampling.passes.end;
@@ -288,8 +337,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
     const CameraRay ray =
         GenerateRay(*sampling.camera, column, row, DrawCameraSamples(sampler));
     const FirstHit hit = trace(ray);
+    color += SampleRadiance(lights, ray, hit, sampler, occluded);
     if (hit.distance != kNoHit) {
-      color += hit.base_color;
+      albedo += hit.base_color;
       depth += hit.distance;
       normal += hit.normal;
     } else {
@@ -303,7 +353,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
   const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
   return {
       .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
-      .albedo = {scale * color.x, scale * color.y, scale * color.z},
+      .albedo = {scale * albedo.x, scale * albedo.y, scale * albedo.z},
       .depth = scale * depth,
       .normal = {scale * normal.x, scale * normal.y, scale * normal.z},
   };

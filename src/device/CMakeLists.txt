@@ -17,6 +17,7 @@ umbra_add_module(
   diagnostic_device.cc
   film.cc
   image.cc
+  light_tables.cc
   DEPENDS
   core
   LINK

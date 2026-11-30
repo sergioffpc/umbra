@@ -48,15 +48,26 @@
 // found at distance t in an object's or a light's space is the hit at the
 // same t in the world, provided the direction is not renormalized in
 // between (see include/umbra/device/light_shapes.h).
+//
+// Motion. A prim that moves within the shutter has several transforms, its
+// motion samples, equally spaced over it from when it opens, at time 0, to
+// when it closes, at 1. Its transform at a time τ between is interpolated
+// linearly, entry by entry, between the two samples that bracket τ, as
+// Embree and OptiX interpolate the instances they trace, so that what the
+// integrator places at τ is where the rays meet it.
 
 #ifndef UMBRA_DEVICE_TRANSFORMS_H_
 #define UMBRA_DEVICE_TRANSFORMS_H_
 
+#include <Imath/ImathFun.h>
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <iterator>
 #include <span>
 #include <type_traits>
 
@@ -82,6 +93,29 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::Vec3<T> TransformPoint(
   Imath::Vec3<T> image(T{0});
   transform.multDirMatrix(point, image);
   return image + transform.translation();
+}
+
+// The transform at `time`, from 0 when the shutter opens to 1 when it
+// closes, of a prim whose motion samples are `samples`, at least one: the
+// samples interpolated linearly, entry by entry, between the two that
+// bracket it.
+UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::M44f TransformAt(
+    std::span<const Imath::M44f> samples, float time) UMBRA_NONBLOCKING {
+  const auto count = static_cast<std::uint32_t>(samples.size());
+  if (count <= 1) {
+    return samples.front();
+  }
+  // τ (K − 1): where the time falls among the samples, which are 1 apart.
+  const float position = time * static_cast<float>(count - 1);
+  // The first sample of the last pair: at τ = 1 the interpolation runs
+  // from it with λ = 1, rather than past the end.
+  const std::uint32_t last = count - 2;
+  const auto floor = static_cast<std::uint32_t>(std::fmax(position, 0.0F));
+  const std::uint32_t index = floor < last ? floor : last;
+  // Device code has no at(); the index stays below `count`.
+  const auto before = std::next(samples.begin(), index);
+  return Imath::lerp(*before, *std::next(before),
+                     position - static_cast<float>(index));
 }
 
 namespace transforms_internal {

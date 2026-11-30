@@ -119,6 +119,7 @@
 #include <cstdint>
 #include <iterator>
 #include <numbers>
+#include <span>
 
 #include "umbra/core/safety.h"
 #include "umbra/device/image.h"
@@ -254,24 +255,12 @@ UMBRA_HOST_DEVICE inline Imath::V2f ConcentricDisk(const Imath::V2f& uniform)
 }
 
 // The camera-to-world transform of `model` at `time`, from 0 when the
-// shutter opens to 1 when it closes: its motion samples interpolated
-// linearly, entry by entry, between the two that bracket it.
+// shutter opens to 1 when it closes (TransformAt).
 UMBRA_HOST_DEVICE inline Imath::M44f CameraToWorld(
     const CameraModel& model, float time) UMBRA_NONBLOCKING {
-  if (model.samples <= 1) {
-    return model.camera_to_world.front();
-  }
-  // τ (K − 1): where the time falls among the samples, which are 1 apart.
-  const float position = time * static_cast<float>(model.samples - 1);
-  // The first sample of the last pair: at τ = 1 the interpolation runs
-  // from it with λ = 1, rather than past the end.
-  const std::uint32_t last = model.samples - 2;
-  const auto floor = static_cast<std::uint32_t>(std::fmax(position, 0.0F));
-  const std::uint32_t index = floor < last ? floor : last;
-  // Device code has no at(); the index stays below `samples`.
-  const auto* const before = std::next(model.camera_to_world.begin(), index);
-  return Imath::lerp(*before, *std::next(before),
-                     position - static_cast<float>(index));
+  return TransformAt(
+      std::span<const Imath::M44f>(model.camera_to_world).first(model.samples),
+      time);
 }
 
 // The point of the screen window, in camera space, that the sample of

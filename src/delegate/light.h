@@ -87,9 +87,11 @@
 // normalize and the color temperature as UsdLux authors them, in the host
 // copy and on to the render data (see include/umbra/device/render_data.h),
 // since the size factor depends on each instance's world-space transform.
-// Nothing in umbra evaluates them into radiance: the integrator is a
-// placeholder, so neither the size factor nor Planck's law is computed,
-// and no blackbody approximation or table is used.
+// The placeholder integrator evaluates intensity, exposure, color,
+// normalize and the cone into radiance, in RGB
+// (include/umbra/device/direct_light.h); it does not apply the color
+// temperature, so Planck's law is not computed, and no blackbody
+// approximation or table is used.
 //
 // Sources:
 // - Pixar, the UsdLux schema, third_party/OpenUSD/pxr/usd/usdLux/

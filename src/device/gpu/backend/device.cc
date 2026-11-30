@@ -12,8 +12,9 @@
 //    (include/umbra/device/base_color.h); rebuild the IAS from every
 //    instance record; upload the lights' shapes by id, and what the
 //    closest-hit programs color a hit with: each light's color, each
-//    prototype's materials and each material's base color, by id; wait for
-//    the stream. Count its
+//    prototype's materials and each material's base color, by id, and the
+//    tables of what the lights emit, which the integrator lights hits
+//    with; wait for the stream. Count its
 //    figures: the bytes held and uploaded, from the CUDA bridge's counts
 //    for the GPU before and after; the GASes built and refitted, which
 //    BuildAccel tallies; the IAS's instances and time; and the GASes kept,
@@ -29,6 +30,7 @@
 
 #include "device.h"
 
+#include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 #include <driver_types.h>
 #include <optix_types.h>
@@ -58,9 +60,11 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/film.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 #include "umbra/ext/cuda/runtime.h"
@@ -333,6 +337,10 @@ ModuleDevice::~ModuleDevice() {
   light_colors_ = {};
   prototype_materials_ = {};
   base_colors_ = {};
+  light_tables_ = {};
+  light_emissions_ = {};
+  light_instances_ = {};
+  light_keys_ = {};
   renderer_ = backend::Renderer();
   if (auto destroyed =
           context_.Destroy("cannot destroy its context").and_then([&] {
@@ -436,6 +444,25 @@ Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
       });
 }
 
+Result<void> ModuleDevice::UploadLightTables() {
+  cudaStream_t stream = stream_.get();
+  return ext::cuda::Replace(
+             light_emissions_,
+             std::span<const device::LightEmission>(light_tables_.lights),
+             stream)
+      .and_then([&] {
+        return ext::cuda::Replace(
+            light_instances_,
+            std::span<const device::LightInstance>(light_tables_.instances),
+            stream);
+      })
+      .and_then([&] {
+        return ext::cuda::Replace(
+            light_keys_, std::span<const Imath::M44f>(light_tables_.keys),
+            stream);
+      });
+}
+
 Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
   const std::vector<Imath::V3f> light_colors = LightColorsOf(lights_, ids);
   const std::vector<backend::PrototypeMaterials> prototypes =
@@ -443,9 +470,14 @@ Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
   const std::vector<Imath::V3f> base_colors = BaseColorsOf(materials_, ids);
   prototype_count_ = ids.prototypes;
   base_color_count_ = ids.materials;
+  device::ResetTables(light_tables_, ids.lights);
+  lights_.ForEach([&](device::LightId key, const backend::GpuLight& held) {
+    device::AddToTables(key, held.emission, light_tables_);
+  });
   return ext::cuda::Replace(light_colors_,
                             std::span<const Imath::V3f>(light_colors),
                             stream_.get())
+      .and_then([&] { return UploadLightTables(); })
       .and_then([&] {
         return ext::cuda::Replace(
             prototype_materials_,
@@ -481,6 +513,15 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
         .prototype_count = prototype_count_,
         .base_colors = base_colors_.address(),
         .base_color_count = base_color_count_,
+        .light_emissions = light_emissions_.address(),
+        .light_emission_count =
+            static_cast<std::uint32_t>(light_tables_.lights.size()),
+        .light_instances = light_instances_.address(),
+        .light_instance_count =
+            static_cast<std::uint32_t>(light_tables_.instances.size()),
+        .light_keys = light_keys_.address(),
+        .light_key_count =
+            static_cast<std::uint32_t>(light_tables_.keys.size()),
     };
     return renderer_.Prepare(frame, scene, context_.get(), stream_.get());
   });

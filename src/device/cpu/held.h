@@ -27,6 +27,7 @@
 #include "umbra/device/accel_update.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/light_shapes.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
 
@@ -79,9 +80,13 @@ struct Held {
   // commit (include/umbra/device/base_color.h); the fallback material's for
   // an id no material holds.
   std::vector<Imath::V3f> base_colors;
-  // The color of each light, by light id, which a ray that meets its shape
-  // sees; black for an id no light holds.
+  // The color of each light, by light id, the albedo of its shape; black
+  // for an id no light holds.
   std::vector<Imath::V3f> light_colors;
+  // What each light emits, by light id, and the motion samples of their
+  // instances, laid out at every commit, which the renders light the first
+  // hits with (include/umbra/device/light_tables.h).
+  device::LightTables light_tables;
   // Every texture, by file and color space; the placeholder integrator
   // reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;

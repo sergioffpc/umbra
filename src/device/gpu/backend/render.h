@@ -54,6 +54,13 @@ struct Scene {
   std::uint32_t prototype_count = 0;
   CUdeviceptr base_colors = 0;
   std::uint32_t base_color_count = 0;
+  // The tables of the lights, as LaunchParams holds them.
+  CUdeviceptr light_emissions = 0;
+  std::uint32_t light_emission_count = 0;
+  CUdeviceptr light_instances = 0;
+  std::uint32_t light_instance_count = 0;
+  CUdeviceptr light_keys = 0;
+  std::uint32_t light_key_count = 0;
 };
 
 // What a GPU renders with. It keeps its pipeline, its sampler's cache and its

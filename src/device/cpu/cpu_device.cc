@@ -51,8 +51,10 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/film.h"
 #include "umbra/device/id_table.h"
+#include "umbra/device/light_tables.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/owners.h"
 
@@ -176,6 +178,20 @@ std::optional<Hit> CpuDevice::Intersect(const Ray& ray) const
     [[clang::nonblocking]] {
   return internal::Intersect(state_->held.top.get(), state_->held.placements,
                              ray);
+}
+
+bool CpuDevice::IsOccluded(const device::ShadowRay& ray) const
+    [[clang::nonblocking]] {
+  return internal::IsOccluded(state_->held.top.get(), ray);
+}
+
+device::SceneLights CpuDevice::Lights() const [[clang::nonblocking]] {
+  const device::LightTables& tables = state_->held.light_tables;
+  return {
+      .lights = tables.lights,
+      .instances = tables.instances,
+      .keys = tables.keys,
+  };
 }
 
 Imath::V3f CpuDevice::BaseColorOf(const Hit& hit) const [[clang::nonblocking]] {

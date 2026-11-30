@@ -3,7 +3,7 @@
 //
 // Tests of the film (see include/umbra/device/film.h): its layout, the
 // indexing of its pixels, the running mean its pixels hold, and the
-// placeholder integrator's pixel, the base colors of its samples' hits.
+// placeholder integrator's pixel, the mean of its samples.
 //
 // The layout is right when every plane starts where the one before ends
 // and takes w·h·c floats, and when a pixel's index counts row by row from
@@ -30,6 +30,7 @@
 
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/device.h"
+#include "umbra/device/direct_light.h"
 #include "umbra/device/image.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/sampler.h"
@@ -199,6 +200,9 @@ CameraModel TestCamera() {
   };
 }
 
+// A shadow ray test under which nothing is in the way.
+const auto kNothingBlocks = [](const ShadowRay&) { return false; };
+
 // A sampler cache, initialized.
 std::vector<std::byte> SamplerCache() {
   std::vector<std::byte> cache(kSamplerCacheSize);
@@ -206,9 +210,10 @@ std::vector<std::byte> SamplerCache() {
   return cache;
 }
 
-// Every sample weighs 1: with hits alternating at 1 and 3 m, on red and
-// blue, the depth is 2, the normals average to (0.5, 0.5, 0) and the color
-// and the albedo to (0.5, 0, 0.5); every ray looks towards -Z.
+// Every sample weighs 1: with hits alternating at 1 and 3 m, on lights that
+// emit red and blue, whose colors are those too, the depth is 2, the
+// normals average to (0.5, 0.5, 0) and the color and the albedo to
+// (0.5, 0, 0.5); every ray looks towards -Z.
 TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -230,9 +235,13 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
             first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 1.0F, 0.0F),
         .base_color =
             first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 0.0F, 1.0F),
+        .surface = HitSurface::kLight,
+        .emitted =
+            first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 0.0F, 1.0F),
     };
   };
-  const PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
+  const PixelValue value =
+      PlaceholderPixel(sampling, {}, Imath::V2i(1, 2), trace, kNothingBlocks);
   EXPECT_EQ(traced, 4);
   EXPECT_LT(towards, 0.0F);
   EXPECT_FLOAT_EQ(value.depth, 2.0F);
@@ -243,8 +252,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   EXPECT_EQ(value.albedo, (std::array{0.5F, 0.0F, 0.5F}));
 }
 
-// A ray that meets nothing adds black: one hit on white among four samples
-// is a quarter gray.
+// A ray that meets nothing, with no light around it, adds black: one hit on
+// a white light among four samples is a quarter gray.
 TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -258,10 +267,13 @@ TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
     ++traced;
     return traced == 1 ? FirstHit{.distance = 1.0F,
                                   .normal = Imath::V3f(0.0F),
-                                  .base_color = Imath::V3f(1.0F),}
+                                  .base_color = Imath::V3f(1.0F),
+                                  .surface = HitSurface::kLight,
+                                  .emitted = Imath::V3f(1.0F),}
                        : FirstHit{};
   };
-  const PixelValue value = PlaceholderPixel(sampling, 0, 0, trace);
+  const PixelValue value =
+      PlaceholderPixel(sampling, {}, Imath::V2i(0, 0), trace, kNothingBlocks);
   EXPECT_EQ(value.color, (std::array{0.25F, 0.25F, 0.25F, 1.0F}));
   EXPECT_EQ(value.albedo, (std::array{0.25F, 0.25F, 0.25F}));
 }
@@ -286,12 +298,15 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
                              .base_color = Imath::V3f(0.0F),
                          };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHit);
+  EXPECT_EQ(
+      PlaceholderPixel(sampling, {}, Imath::V2i(0, 0), trace, kNothingBlocks)
+          .depth,
+      kNoHit);
 }
 
 // The RGB color of the pixel's samples over `passes`, with every ray
-// hitting a surface whose base color is 0.5·ω + 0.5 of the ray's direction
-// ω, so that each sample's color tells which ray it traced.
+// hitting a light that emits 0.5·ω + 0.5 of the ray's direction ω, so that
+// each sample's color tells which ray it traced.
 std::array<float, 3> ColorOver(const PassBatch& passes) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -304,10 +319,13 @@ std::array<float, 3> ColorOver(const PassBatch& passes) {
     return FirstHit{
         .distance = 1.0F,
         .normal = Imath::V3f(0.0F),
-        .base_color = (0.5F * ray.direction) + Imath::V3f(0.5F),
+        .base_color = Imath::V3f(0.0F),
+        .surface = HitSurface::kLight,
+        .emitted = (0.5F * ray.direction) + Imath::V3f(0.5F),
     };
   };
-  const PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);
+  const PixelValue value =
+      PlaceholderPixel(sampling, {}, Imath::V2i(2, 1), trace, kNothingBlocks);
   return {value.color.at(0), value.color.at(1), value.color.at(2)};
 }
 
@@ -328,6 +346,29 @@ TEST(PlaceholderPixelTest, DrawsTheSamplesOfItsPasses) {
             ColorOver({.first = 1, .end = 2}));
 }
 
+// A surface no light lights is black, whatever its base color, which is its
+// albedo still.
+TEST(PlaceholderPixelTest, IsBlackOnASurfaceNoLightLights) {
+  const CameraModel camera = TestCamera();
+  const std::vector<std::byte> cache = SamplerCache();
+  const PixelSampling sampling{
+      .camera = &camera,
+      .sampler_cache = cache.data(),
+      .passes = {.first = 0, .end = 2},
+  };
+  const auto trace = [](const CameraRay&) {
+    return FirstHit{
+        .distance = 1.0F,
+        .normal = Imath::V3f(0.0F, 0.0F, 1.0F),
+        .base_color = Imath::V3f(0.5F),
+    };
+  };
+  const PixelValue value =
+      PlaceholderPixel(sampling, {}, Imath::V2i(0, 0), trace, kNothingBlocks);
+  EXPECT_EQ(value.color, (std::array{0.0F, 0.0F, 0.0F, 1.0F}));
+  EXPECT_EQ(value.albedo, (std::array{0.5F, 0.5F, 0.5F}));
+}
+
 // An empty batch traces nothing and gives zeros, which UpdateMean ignores.
 TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
   const CameraModel camera = TestCamera();
@@ -346,7 +387,10 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
         .base_color = Imath::V3f(0.0F),
     };
   };
-  EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 0.0F);
+  EXPECT_EQ(
+      PlaceholderPixel(sampling, {}, Imath::V2i(3, 3), trace, kNothingBlocks)
+          .depth,
+      0.0F);
   EXPECT_EQ(traced, 0);
 }
 
