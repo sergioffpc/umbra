@@ -8,8 +8,7 @@
 //   1. Read every file's header, and check it against the first file's:
 //      frame and rate present, the same rate, display window and pixel
 //      aspect ratio, and an even width and height.
-//   2. Choose the layer from the first file, and check that every file has
-//      it.
+//   2. Check that every file has the layer.
 //   3. Sort the files by frame; the spacing is the least gap between two
 //      frames. Every frame must lie a whole number of spacings after the
 //      first; the whole numbers no file has are the missing frames.
@@ -284,32 +283,16 @@ bool HasLayer(const ExrHeader& header, std::string_view layer) {
   return std::ranges::find(header.layers, layer) != header.layers.end();
 }
 
-// The layer the movie of `frames` shows: `layer`, or, when it is empty,
-// kDenoisedColorLayer or kColorLayer, whichever the first frame has; every
-// frame must have it.
-std::expected<std::string, Error> LayerOf(std::span<const Frame> frames,
-                                          std::string_view layer) {
-  const Frame& first = frames.front();
-  std::string chosen(layer);
-  if (chosen.empty()) {
-    if (HasLayer(first.header, kDenoisedColorLayer)) {
-      chosen = kDenoisedColorLayer;
-    } else if (HasLayer(first.header, kColorLayer)) {
-      chosen = kColorLayer;
-    } else {
-      return std::unexpected(Refused(
-          first.file, std::format("has neither a {} nor a {} layer; choose "
-                                  "one with --layer",
-                                  kDenoisedColorLayer, kColorLayer)));
-    }
-  }
+// Checks that every frame of `frames` has the layer `layer`.
+std::expected<void, Error> CheckLayer(std::span<const Frame> frames,
+                                      std::string_view layer) {
   for (const Frame& frame : frames) {
-    if (!HasLayer(frame.header, chosen)) {
+    if (!HasLayer(frame.header, layer)) {
       return std::unexpected(
-          Refused(frame.file, std::format("has no layer '{}'", chosen)));
+          Refused(frame.file, std::format("has no layer '{}'", layer)));
     }
   }
-  return chosen;
+  return {};
 }
 
 // The usage error that lists the frames missing from `steps`, the sorted
@@ -637,12 +620,11 @@ std::expected<Sequence, Error> ReadSequence(std::span<const std::string> files,
   if (!frames.has_value()) {
     return std::unexpected(frames.error());
   }
-  auto chosen = LayerOf(*frames, layer);
-  if (!chosen.has_value()) {
-    return std::unexpected(chosen.error());
+  if (auto checked = CheckLayer(*frames, layer); !checked.has_value()) {
+    return std::unexpected(checked.error());
   }
   std::ranges::sort(*frames, {}, &Frame::frame);
-  return SequenceOf(std::move(*frames), std::move(*chosen));
+  return SequenceOf(std::move(*frames), std::string(layer));
 }
 
 std::expected<Encoded, Error> Encode(const Sequence& sequence,

@@ -70,13 +70,6 @@ inline constexpr std::int32_t kQuality = 20;
 // slowest, for a file a few percent larger at the same quality.
 inline constexpr std::int32_t kSpeed = 6;
 
-// The layer a movie shows by default when the frames have it: the denoised
-// color, else kColorLayer.
-inline constexpr std::string_view kDenoisedColorLayer = "denoisedColor";
-
-// The layer a movie shows when the frames have no kDenoisedColorLayer.
-inline constexpr std::string_view kColorLayer = "color";
-
 // A sequence of frames, checked, ready to encode.
 struct Sequence {
   // The files, in the order of their frames.
@@ -98,7 +91,7 @@ struct Sequence {
 // `frame` and `framesPerSecond`, that they share the rate, the display
 // window and the pixel aspect ratio, that the window's width and height are
 // even, that their frames are distinct and evenly spaced, and that each has
-// `layer`, or, when `layer` is empty, kDenoisedColorLayer or kColorLayer.
+// the layer `layer`.
 // Fails with kInvalidArgument, naming the file and what is wrong, or listing
 // the frames missing between the first and the last, and with kUnavailable
 // when a file cannot be read.

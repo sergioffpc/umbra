@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -35,6 +36,7 @@
 #include "run_directory.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 
 namespace umbra {
@@ -259,7 +261,25 @@ struct Product {
   std::string name;
   // Its productName, its tokens unexpanded.
   std::string pattern;
+  // The layer its movie shows by default; see PlannedMovie::layer.
+  std::string layer;
 };
+
+// The layer the movie of a product of `vars` shows by default: its first
+// denoisedColor var, else its first color var, else none.
+std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
+  for (const auto source : {
+           delegate::RenderVarSource::kDenoisedColor,
+           delegate::RenderVarSource::kColor,
+       }) {
+    const auto found = std::ranges::find(vars, std::optional(source),
+                                         &delegate::PlannedVar::source);
+    if (found != vars.end()) {
+      return found->name;
+    }
+  }
+  return {};
+}
 
 // The products of `plan` with a frame token, for a run of `scene`: the
 // implicit product of settings without products, `<scene>.<frame>.exr`, has
@@ -273,6 +293,7 @@ std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
         .name = "the implicit product",
         .pattern = std::format("{}.$FF.exr",
                                std::filesystem::path(scene).stem().string()),
+        .layer = "color",
     });
   }
   for (const delegate::PlannedProduct& product : plan.products) {
@@ -284,7 +305,11 @@ std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
                         product.path, product.name);
       continue;
     }
-    products.push_back({.name = product.path, .pattern = product.name});
+    products.push_back({
+        .name = product.path,
+        .pattern = product.name,
+        .layer = DefaultLayer(product.vars),
+    });
   }
   return products;
 }
@@ -312,6 +337,7 @@ std::expected<PlannedMovie, Error> PlanMovie(const Product& product,
       .product = product.name,
       .file = frames.directory / MovieName(frames.pattern, product.name),
       .frames = std::move(*found),
+      .layer = product.layer,
   };
 }
 

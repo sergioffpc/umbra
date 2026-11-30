@@ -66,6 +66,7 @@
 #include <pxr/usd/usdRender/product.h>
 #include <pxr/usd/usdRender/settings.h>
 #include <pxr/usd/usdRender/tokens.h>
+#include <pxr/usd/usdRender/var.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
@@ -90,6 +91,7 @@
 #include <vector>
 
 #include "commit.h"
+#include "commit_products.h"
 #include "denoiser.h"
 #include "device_lines.h"
 #include "frame_summary.h"
@@ -582,9 +584,34 @@ std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
   return TimeCodes{.start = start, .end = end};
 }
 
+// The orderedVars of `product`, each with its source as the render reads
+// it: a var without a sourceName is the quantity it is named after. Each
+// var's prim is loaded first, without its descendants, in case a payload
+// holds it.
+std::vector<PlannedVar> PlannedVars(pxr::UsdStage& stage,
+                                    const pxr::UsdRenderProduct& product) {
+  pxr::SdfPathVector targets;
+  product.GetOrderedVarsRel().GetForwardedTargets(&targets);
+  std::vector<PlannedVar> vars;
+  vars.reserve(targets.size());
+  for (const pxr::SdfPath& target : targets) {
+    stage.Load(target, pxr::UsdLoadWithoutDescendants);
+    const pxr::UsdRenderVar var(stage.GetPrimAtPath(target));
+    std::string source_name;
+    var.GetSourceNameAttr().Get(&source_name);
+    pxr::TfToken source_type;
+    var.GetSourceTypeAttr().Get(&source_type);
+    std::string name = target.GetName();
+    const auto source = internal::SourceOf(
+        source_type, source_name.empty() ? name : source_name);
+    vars.push_back({.name = std::move(name), .source = source});
+  }
+  return vars;
+}
+
 // Each product `settings` renders, in its order, with its productName as
-// authored, its frame tokens unexpanded. Each product's prim is loaded
-// first, without its descendants, in case a payload holds it.
+// authored, its frame tokens unexpanded, and its vars. Each product's prim
+// is loaded first, without its descendants, in case a payload holds it.
 std::vector<PlannedProduct> PlannedProducts(
     pxr::UsdStage& stage, const pxr::UsdRenderSettings& settings) {
   pxr::SdfPathVector targets;
@@ -593,11 +620,14 @@ std::vector<PlannedProduct> PlannedProducts(
   products.reserve(targets.size());
   for (const pxr::SdfPath& target : targets) {
     stage.Load(target, pxr::UsdLoadWithoutDescendants);
+    const pxr::UsdRenderProduct product(stage.GetPrimAtPath(target));
     pxr::TfToken name;
-    pxr::UsdRenderProduct(stage.GetPrimAtPath(target))
-        .GetProductNameAttr()
-        .Get(&name);
-    products.push_back({.path = target.GetString(), .name = name.GetString()});
+    product.GetProductNameAttr().Get(&name);
+    products.push_back({
+        .path = target.GetString(),
+        .name = name.GetString(),
+        .vars = PlannedVars(stage, product),
+    });
   }
   return products;
 }

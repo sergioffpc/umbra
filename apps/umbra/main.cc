@@ -266,8 +266,9 @@ constexpr std::array<OptionSpec, 5> kEncodeOptions = {
     umbra::cli::FlagOption('\0', "overwrite",
                            "encode a movie again when it exists"),
     umbra::cli::ValueOption('\0', "layer", "name", {},
-                            "the layer the movies show (default: "
-                            "denoisedColor, or color without it)"),
+                            "the layer the movies show (default: the "
+                            "denoisedColor var, or the color var without "
+                            "one)"),
     kHelpOption,
 };
 
@@ -1059,12 +1060,22 @@ void LogEncoded(const std::filesystem::path& file,
 }
 
 // The sequences of `movies`, each checked by movie::ReadSequence with
-// `layer`. Fails naming the product whose frames are refused.
+// `layer`, or, when it is empty, the movie's own default layer. Fails
+// naming the product whose frames are refused, or that has no default
+// layer.
 std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
     std::span<const umbra::PlannedMovie> movies, std::string_view layer) {
   std::vector<umbra::movie::Sequence> sequences;
   for (const umbra::PlannedMovie& movie : movies) {
-    auto sequence = umbra::movie::ReadSequence(movie.frames, layer);
+    const std::string_view shown = layer.empty() ? movie.layer : layer;
+    if (shown.empty()) {
+      return std::unexpected(Error(
+          ErrorCode::kInvalidArgument,
+          std::format("encode: {} has neither a denoisedColor nor a color "
+                      "var; choose its layer with --layer",
+                      movie.product)));
+    }
+    auto sequence = umbra::movie::ReadSequence(movie.frames, shown);
     if (!sequence.has_value()) {
       return std::unexpected(Error(sequence.error().code(),
                                    std::format("encode: {}: {}", movie.product,

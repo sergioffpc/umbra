@@ -17,6 +17,11 @@
 // product's name stops being fixed. Settings without products render an
 // implicit product, `<scene>.<frame>.exr`, whose movie is `<scene>.mp4`.
 //
+// A movie shows one layer of its frames: by default the product's first
+// var whose source is the denoised color (sourceName denoisedColor), else
+// its first var of the color, whatever their prims are named. The implicit
+// product's one var is color.
+//
 // A run directory with a checkpoint holds a run that has not completed: it
 // is suspended, failed or still rendering, and its frames are no movie yet.
 
@@ -55,6 +60,9 @@ struct PlannedMovie {
   std::filesystem::path file;
   // The product's frames found, in the order of their names.
   std::vector<std::string> frames;
+  // The layer its movie shows unless --layer names another: its first
+  // denoisedColor var, else its first color var; empty when it has neither.
+  std::string layer;
 };
 
 // The movies of the run of `scene` whose plan is `plan`, in its run

@@ -17,10 +17,13 @@
 #ifndef UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
 #define UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
 
+#include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderSettings.h>
 #include <pxr/pxr.h>
 
 #include <expected>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "commit.h"
@@ -35,6 +38,13 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
+
+// The quantity of a var of `source_type` whose source is `source_name`, or
+// none when umbra has no such var: an lpe or primvar var, unchecked, or a
+// raw var umbra knows. An intrinsic var, which UsdRender leaves
+// unimplemented, has none.
+[[nodiscard]] std::optional<RenderVarSource> SourceOf(
+    const pxr::TfToken& source_type, std::string_view source_name);
 
 // Converts the products of the render settings, as the render writes them,
 // and tallies their vars that umbra does not render.

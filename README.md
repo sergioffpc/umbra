@@ -269,8 +269,9 @@ frames: frames rendered with `--step=2` from a stage of 24 time codes per
 second play at 12 frames per second, so the movie lasts as long as the
 animation. There is no option for the rate. Each picture is the frames'
 display window, black where the data window does not reach, with their pixel
-aspect ratio. It shows the layer `denoisedColor` when the frames have one,
-`color` otherwise, or the one `--layer=<name>` names.
+aspect ratio. It shows the layer of the product's denoised color var, whose
+`sourceName` is `denoisedColor`, whatever its prim is named; without one, its
+color var; or the layer `--layer=<name>` names.
 
 The colors go through OpenColorIO's display `Rec.2100-PQ - Display` and its
 view `ACES 2.0 - HDR 1000 nits (P3 D65)`, from the config `$OCIO` names or

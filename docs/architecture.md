@@ -514,7 +514,8 @@ umbra encode scene.usda                                     apps/umbra
   the run directory <root>/<scene>/<settings>: missing,     apps/umbra
     or holding a checkpoint: usage error
   for each product with a frame token: its frames, the      apps/umbra
-    files its productName gives for some frame, and its
+    files its productName gives for some frame, its layer
+    (its denoisedColor var, else its color var), and its
     movie <product>.mp4 beside them, refused if it exists
   for each movie: read every frame's header; one rate,      movie, ext::oiio
     window and aspect ratio, even size, evenly spaced,

@@ -62,6 +62,15 @@ struct TimeCodes {
   double end = 0.0;
 };
 
+// A render var as authored, before the render converts it.
+struct PlannedVar {
+  // The RenderVar prim's name, its layer's name in the product's file.
+  std::string name;
+  // What it holds, from its sourceType and sourceName; none for a var
+  // umbra leaves out.
+  std::optional<RenderVarSource> source;
+};
+
 // A render product as authored, before the render converts it.
 struct PlannedProduct {
   // The RenderProduct prim's path ("/Render/beauty").
@@ -69,6 +78,8 @@ struct PlannedProduct {
   // Its productName, its frame tokens unexpanded (see ExpandFrame in
   // src/delegate/outputs.h); empty when unauthored.
   std::string name;
+  // Its orderedVars, in their order.
+  std::vector<PlannedVar> vars;
 };
 
 // What a stage renders, as read before it is loaded: where its files go
