@@ -10,6 +10,10 @@
 #   ON    always, failing when they are missing;
 #   OFF   never: umbra then builds with permissive dependencies only.
 #
+# On arm64 the module is never built, and ON fails: CUDA is not built for
+# arm64, whose devices are CPUs only
+# (docs/adr/0029-linux-arm64-is-a-native-target.md).
+#
 # UMBRA_GPU_ENABLED tells the rest of the build whether it is on.
 #
 # Device code (CUDA kernels, OptiX programs) is the one exception to the
@@ -44,7 +48,12 @@ if(NOT UMBRA_GPU MATCHES "^(AUTO|ON|OFF)$")
 endif()
 
 set(UMBRA_GPU_ENABLED OFF)
-if(NOT UMBRA_GPU STREQUAL "OFF")
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  if(UMBRA_GPU STREQUAL "ON")
+    message(FATAL_ERROR "UMBRA_GPU is ON, but arm64 has no GPU module")
+  endif()
+  message(STATUS "GPU module: off (arm64 has no GPU devices)")
+elseif(NOT UMBRA_GPU STREQUAL "OFF")
   find_program(UMBRA_NVCC NAMES nvcc
                HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin)
   find_path(UMBRA_OPTIX_INCLUDE_DIR NAMES optix.h

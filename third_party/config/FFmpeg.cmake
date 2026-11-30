@@ -18,20 +18,22 @@
 # no library configure would detect on the system by itself.
 #
 # Like every library of the layer, it is a Release build without debug
-# symbols for x86-64-v3 (FFmpeg picks its SIMD at run time), with RUNPATH
-# $ORIGIN, so that libavformat finds libavcodec and libavcodec finds libaom
-# next to it. Its assembly is nasm's, an Ubuntu package of the build stage of
-# docker/deps.Dockerfile. pkgconf finds libaom, through the aom.pc that
-# libaom installs in the layer's prefix and nowhere else.
+# symbols for umbra's target CPU, x86-64-v3 on amd64 and apple-m2 on arm64
+# (FFmpeg picks its SIMD at run time), with RUNPATH $ORIGIN, so that
+# libavformat finds libavcodec and libavcodec finds libaom next to it. Its
+# x86 assembly is nasm's, an Ubuntu package of the build stage of
+# docker/deps.Dockerfile; its arm64 assembly is the compiler's. pkgconf
+# finds libaom, through the aom.pc that libaom installs in the layer's
+# prefix and nowhere else.
 #
 # Run as:
 #   cmake -DSOURCE_DIR=<FFmpeg> -DPREFIX=<prefix> [-DSTAGING_DIR=<dir>] \
 #         -DC_COMPILER=<cc> -DAR=<ar> -DRANLIB=<ranlib> -DNM=<nm> \
-#         -DARCH=<march> -P FFmpeg.cmake
+#         -DARCH_FLAG=<-march=... or -mcpu=...> -P FFmpeg.cmake
 
 cmake_minimum_required(VERSION 4.2)
 
-foreach(variable IN ITEMS SOURCE_DIR PREFIX C_COMPILER AR RANLIB NM ARCH)
+foreach(variable IN ITEMS SOURCE_DIR PREFIX C_COMPILER AR RANLIB NM ARCH_FLAG)
   if(NOT ${variable})
     message(FATAL_ERROR "FFmpeg.cmake: ${variable} is not set")
   endif()
@@ -54,7 +56,7 @@ set(arguments
   "--ar=${AR}"
   "--ranlib=${RANLIB}"
   "--nm=${NM}"
-  "--extra-cflags=-march=${ARCH}"
+  "--extra-cflags=${ARCH_FLAG}"
   # $ORIGIN, escaped for configure, which unescapes the flag once, for make,
   # which expands the link rule twice, and for the shell that runs it.
   [=[--extra-ldsoflags=-Wl,--enable-new-dtags -Wl,-rpath,\\\$\$\$\$ORIGIN]=]

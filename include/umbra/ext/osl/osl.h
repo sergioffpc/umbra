@@ -30,7 +30,8 @@ namespace umbra::ext::osl {
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The widest batch OSL can shade on this CPU: 16 (AVX-512) or 8 (AVX2) lanes,
-// with fused multiply-add, or 0 when it can only shade one point at a time.
+// with fused multiply-add, or 0 when it can only shade one point at a time,
+// as always on arm64, where OSL has no batched shading.
 // Measured once, by configuring a shading system, and remembered.
 [[nodiscard]] int BatchWidth();
 

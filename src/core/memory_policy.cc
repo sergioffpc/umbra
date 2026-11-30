@@ -37,7 +37,8 @@
 namespace umbra::core {
 namespace {
 
-// The kernel's node masks are of unsigned longs, 64 bits on x86-64.
+// The kernel's node masks are of unsigned longs, 64 bits on x86-64 and
+// aarch64.
 constexpr std::size_t kWordBits = sizeof(std::uint64_t) * CHAR_BIT;
 // The bits of a node mask: the highest node it can name, plus one.
 constexpr std::size_t kMaskBits =

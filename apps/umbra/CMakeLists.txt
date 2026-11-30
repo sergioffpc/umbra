@@ -14,10 +14,12 @@ umbra_add_executable(umbra
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv
                              ext::embree ext::usd ext::osl ext::json
                              ext::ffmpeg)
-# The CPU check runs before anything else, on any x86-64 CPU (cpu_check.cc):
-# the last -march wins over the one of every build.
+# The CPU check runs before anything else, on any CPU of the target
+# (cpu_check.cc): the last ${UMBRA_ARCH_FLAG} wins over the one of every
+# build.
 set_source_files_properties(cpu_check.cc PROPERTIES
-                            COMPILE_OPTIONS -march=x86-64
+                            COMPILE_OPTIONS
+                              "${UMBRA_ARCH_FLAG}=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(umbra PROPERTIES

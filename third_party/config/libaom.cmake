@@ -8,9 +8,10 @@
 # decoder, applications, examples, tools, tests or docs. The common settings
 # of the layer come from layers/deps.cmake.
 #
-# Its SIMD kernels are assembled with nasm, an Ubuntu package of the build
-# stage of docker/deps.Dockerfile, and picked at run time for the CPU. libaom
-# is C, and throws nothing.
+# Its SIMD kernels are picked at run time for the CPU: on amd64 they are
+# assembled with nasm, an Ubuntu package of the build stage of
+# docker/deps.Dockerfile, which libaom ignores on arm64, whose NEON kernels
+# are C. libaom is C, and throws nothing.
 
 set(CONFIG_AV1_ENCODER 1 CACHE STRING "")
 set(CONFIG_AV1_DECODER 0 CACHE STRING "")

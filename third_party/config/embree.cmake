@@ -17,8 +17,10 @@ set(EMBREE_INSTALL_DEPENDENCIES OFF CACHE BOOL "")
 
 # Embree's compiler settings would otherwise replace CMAKE_CXX_FLAGS, so the
 # layer's flags (the target CPU among them) would never reach Embree's code.
-# Embree adds its own ISA flags after them: those of the lowest ISA (AVX2) to
-# every file, and -march=skx to the AVX-512 kernels, which overrides -march.
+# On amd64, Embree adds its own ISA flags after them: those of the lowest ISA
+# (AVX2) to every file, and -march=skx to the AVX-512 kernels, which
+# overrides -march. On arm64 it adds only the defines of the x86 ISA its
+# kernels emulate, and the layer's -mcpu applies.
 set(EMBREE_IGNORE_CMAKE_CXX_FLAGS OFF CACHE BOOL "")
 
 # The standard Linux install layout: lib/libembree4.so.<version>,
@@ -33,17 +35,28 @@ set(EMBREE_ZIP_MODE OFF CACHE BOOL "")
 set(EMBREE_TASKING_SYSTEM TBB CACHE STRING "")
 set(EMBREE_TBB_COMPONENT tbb CACHE STRING "")
 
-# x86-64-v3 is the baseline, so AVX2 is the lowest ISA and the one every
-# shared code path is compiled for. An AVX-512 kernel set is selected at run
-# time on CPUs that have it. SSE and AVX kernels would never run; APX has no
-# hardware yet.
+# On amd64, x86-64-v3 is the baseline, so AVX2 is the lowest ISA and the one
+# every shared code path is compiled for. An AVX-512 kernel set is selected
+# at run time on CPUs that have it. SSE and AVX kernels would never run; APX
+# has no hardware yet.
+#
+# On arm64, Embree's NEON path: its x86 kernels, compiled to NEON through
+# sse2neon and avx2neon, which it vendors. 2xNEON, its only set of kernels
+# here, is the AVX2 one, whose 8-wide vectors are pairs of 128-bit NEON
+# registers; Embree selects it on every arm64 CPU. The 4-wide NEON set, the
+# SSE one, would never run.
 set(EMBREE_MAX_ISA NONE CACHE STRING "")
-set(EMBREE_ISA_SSE2 OFF CACHE BOOL "")
-set(EMBREE_ISA_SSE42 OFF CACHE BOOL "")
-set(EMBREE_ISA_AVX OFF CACHE BOOL "")
-set(EMBREE_ISA_AVX2 ON CACHE BOOL "")
-set(EMBREE_ISA_AVX512 ON CACHE BOOL "")
-set(EMBREE_ISA_APX OFF CACHE BOOL "")
+if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
+  set(EMBREE_ISA_NEON OFF CACHE BOOL "")
+  set(EMBREE_ISA_NEON2X ON CACHE BOOL "")
+else()
+  set(EMBREE_ISA_SSE2 OFF CACHE BOOL "")
+  set(EMBREE_ISA_SSE42 OFF CACHE BOOL "")
+  set(EMBREE_ISA_AVX OFF CACHE BOOL "")
+  set(EMBREE_ISA_AVX2 ON CACHE BOOL "")
+  set(EMBREE_ISA_AVX512 ON CACHE BOOL "")
+  set(EMBREE_ISA_APX OFF CACHE BOOL "")
+endif()
 
 # Ray features of a path tracer: masks and filter functions (alpha cutout,
 # shadow transparency), both faces of every primitive, and invalid rays

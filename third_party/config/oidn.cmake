@@ -3,8 +3,9 @@
 #
 # Initial cache for Open Image Denoise (cmake -C): the shared core library and
 # its two devices, which the core loads as modules at run time: the CPU device,
-# whose kernels ISPC compiles and which runs on the layer's oneTBB, and the
-# CUDA device, whose convolutions are CUTLASS's. Only the RT filter's weights,
+# whose kernels ISPC compiles (for aarch64 on arm64) and which runs on the
+# layer's oneTBB, and, on amd64 only, the CUDA device, whose convolutions are
+# CUTLASS's. Only the RT filter's weights,
 # for path-traced images, without the RTLightmap filter, the apps, SYCL or
 # HIP. The common settings of the layer come from layers/deps.cmake.
 #
@@ -25,6 +26,11 @@ set(OIDN_DEVICE_HIP OFF CACHE BOOL "")
 # The CUDA device calls the driver API only, through the driver's libcuda.so.1
 # from the host: it links no CUDA runtime, so the process keeps the one the
 # GPU module links statically. patches/oidn builds it for sm_120 and hands
-# its own build the layer's compilers and flags.
-set(OIDN_DEVICE_CUDA ON CACHE BOOL "")
-set(OIDN_DEVICE_CUDA_API Driver CACHE STRING "")
+# its own build the layer's compilers and flags. arm64 has no GPU: the CPU
+# device is the only one there.
+if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
+  set(OIDN_DEVICE_CUDA OFF CACHE BOOL "")
+else()
+  set(OIDN_DEVICE_CUDA ON CACHE BOOL "")
+  set(OIDN_DEVICE_CUDA_API Driver CACHE STRING "")
+endif()

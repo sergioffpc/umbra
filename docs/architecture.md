@@ -42,8 +42,9 @@ shows the direction of the camera rays (see the README's Status).
 
 | Constraint | Why |
 | --- | --- |
-| Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The one platform built, tested and released. |
-| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional | The GPU device runs on CUDA and OptiX 9.1. |
+| Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The platform built, tested and released. |
+| Linux on arm64, at the features of the Apple M2 (`-mcpu=apple-m2`, Armv8.6-A), CPU devices only | umbra and its dependency layers build natively there, for Podman on Apple silicon ([0029](adr/0029-linux-arm64-is-a-native-target.md)). |
+| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional, on x86-64 | The GPU device runs on CUDA and OptiX 9.1, which are not built for arm64. |
 | Scenes enter only through Hydra | umbra has no scene format of its own ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime; nvcc compiles device code only, with clang as its host compiler. |
 | C++23, without exceptions or RTTI outside the bridges and the render delegate | Errors are values (`std::expected`); the libraries that need exceptions are wrapped ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
@@ -172,7 +173,7 @@ module depends on `device`, never the reverse.
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
-| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
+| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
 | `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another protocol version; over TCP, or in memory with no network. A coordinator listens for its workers through its `TcpListener`, and announces its port; `remote` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
@@ -556,11 +557,22 @@ coordinator withdraws or expires.
   come with their corresponding source, which their LGPL asks for. Its
   Ubuntu libraries are cut with Chisel slices. It is signed with cosign and carries its SLSA
   provenance and SPDX SBOM ([0005](adr/0005-releases-are-a-chiseled-image.md)).
+  It is built for x86-64.
 - **The GitHub Release** of each `vX.Y.Z` tag carries no binary: its notes
   are the version's section of `CHANGELOG.md`, and its assets the Sigstore
   bundles of the image's build provenance (`umbra-X.Y.Z.intoto.jsonl`) and
   of its cosign signature (`umbra-X.Y.Z.sigstore.json`), and its SBOM
   (`umbra-X.Y.Z.spdx.json`).
+- **Targets**: umbra and its toolchain and dependency layers build natively
+  for two targets, each with one baseline, chosen by the processor of the
+  build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
+  x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m2`, the ISA and tuning
+  of the Apple M2's cores. Before any library initializes, umbra checks
+  that the CPU has every feature of its target's baseline, from CPUID on
+  x86-64 and from the kernel's HWCAP bits on arm64, and stops with a fatal
+  line that names what is missing instead of an illegal instruction. On
+  arm64 the devices are CPUs only: no GPU module is built, `umbra devices`
+  lists no GPU, and `--devices=gpu0` is a usage error.
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
   oneTBB arena's threads to its node, so its copies and BVHs live in the
   node's memory; Docker's default seccomp profile allows it only with
