@@ -8,7 +8,9 @@ render, which docs/adr/0004-render-devices.md left open, and what devices
 share after the commit, which
 docs/adr/0013-devices-render-from-their-own-memory.md restricts to the
 commit and the merge of their films: besides those, they share one counter
-while a render product renders.
+while a render product renders. It is revised by
+docs/adr/0027-devices-run-one-frame-ahead.md, under which a device that
+runs out of passes of a frame starts the next one.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until
