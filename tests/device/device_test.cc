@@ -5,11 +5,15 @@
 // of their films (see include/umbra/device/device.h). The counter balances
 // devices only if every pass is taken exactly once, in batches, whatever the
 // batch size, and a product renders exactly its samples per pixel only if
-// the last batch is cut there; the render stops at the first failure. The
-// merge is right when each value is the mean of the films' means weighted by
-// their passes, which is the mean of every sample, when a device that
-// rendered nothing is left out, and when the films are taken in a fixed
-// order, so the same counts give the same bits.
+// the last batch is cut there; the render stops at the first failure. On a
+// coordinator, blocks taken for workers may come back as returned ranges:
+// the counter hands them out again before new passes, and its own devices
+// wait at the end of a product until no block can come back, so a pass
+// handed back is neither lost nor rendered twice. The merge is right when each
+// value is the mean of the films' means weighted by their passes, which is the
+// mean of every sample, when a device that rendered nothing is left out, and
+// when the films are taken in a fixed order, so the same counts give the same
+// bits.
 
 #include "umbra/device/device.h"
 
@@ -20,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <mutex>
 #include <span>
 #include <string>
 #include <thread>
@@ -141,6 +146,120 @@ TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   ASSERT_FALSE(rendered.has_value());
   EXPECT_EQ(rendered.error(), "pass 1 failed");
   EXPECT_EQ(batches, (Batches{{0, 1}, {1, 2}}));
+}
+
+// A block taken for a worker and partly returned: the next block is the
+// returned range, before any new pass, cut at the size asked for.
+TEST(PassCounterTest, HandsOutAReturnedRangeBeforeNewPasses) {
+  PassCounter passes(10);
+  const PassBatch block = passes.TakeBlock(4);
+  ASSERT_EQ(block.first, 0U);
+  ASSERT_EQ(block.end, 4U);
+  passes.Count(1);
+  passes.Return({.first = 1, .end = 4});
+
+  const PassBatch first = passes.TakeBlock(2);
+  const PassBatch second = passes.TakeBlock(5);
+  const PassBatch third = passes.TakeBlock(5);
+
+  EXPECT_EQ(std::pair(first.first, first.end), std::pair(1U, 3U));
+  EXPECT_EQ(std::pair(second.first, second.end), std::pair(3U, 4U));
+  EXPECT_EQ(std::pair(third.first, third.end), std::pair(4U, 9U));
+}
+
+// The counter is spent only when every pass is taken, none is returned and
+// no block is held: a block held may still come back.
+TEST(PassCounterTest, IsSpentOnlyOnceNoBlockCanComeBack) {
+  PassCounter passes(4);
+  static_cast<void>(passes.TakeBlock(4));
+  EXPECT_FALSE(passes.IsSpent());
+
+  passes.Count(2);
+  passes.Return({.first = 2, .end = 4});
+  EXPECT_FALSE(passes.IsSpent());
+
+  static_cast<void>(passes.TakeBlock(4));
+  passes.Count(2);
+  EXPECT_TRUE(passes.IsSpent());
+}
+
+// A device of the coordinator that finds every pass taken waits while a
+// worker holds a block, and renders what the worker returns of it.
+TEST(PassCounterTest, ADeviceRendersWhatAWorkerReturnsAfterTheLastPass) {
+  PassCounter passes(8);
+  static_cast<void>(passes.TakeBlock(8));
+  Batches local;
+
+  {
+    const std::jthread device([&] { local = TakeAll(passes, 2); });
+    passes.Count(3);
+    passes.Return({.first = 3, .end = 8});
+  }
+
+  EXPECT_EQ(local, (Batches{{3, 5}, {5, 7}, {7, 8}}));
+  EXPECT_TRUE(passes.IsSpent());
+}
+
+// Workers that take blocks, one of which leaves after rendering part of
+// its blocks and returns the rest, while two devices of the coordinator take
+// batches: every pass is rendered exactly once, by somebody.
+TEST(PassCounterTest, LosesNoReturnedPassAndRendersNoneTwice) {
+  constexpr std::uint32_t kSamples = 997;
+  PassCounter passes(kSamples);
+  std::vector<int> rendered(kSamples);
+  std::mutex mutex;
+  const auto render = [&](PassBatch batch) {
+    const std::scoped_lock lock(mutex);
+    for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+      ++rendered.at(pass);
+    }
+  };
+  // Whether a worker of the test stays to the end or leaves.
+  enum class Stay : std::uint8_t {
+    // It renders whole blocks until the counter is spent.
+    kToTheEnd,
+    // It renders 3 passes of its fourth block, then returns the rest of it
+    // with the block it holds next.
+    kUntilItLeaves,
+  };
+  const auto worker = [&](Stay stay) {
+    for (int blocks = 0; !passes.IsSpent(); ++blocks) {
+      const PassBatch block = passes.TakeBlock(11);
+      if (block.IsEmpty()) {
+        std::this_thread::yield();
+        continue;
+      }
+      if (stay == Stay::kUntilItLeaves && blocks == 3) {
+        const PassBatch next = passes.TakeBlock(11);
+        const std::uint32_t done = std::min(block.size(), 3U);
+        render({.first = block.first, .end = block.first + done});
+        passes.Count(done);
+        passes.Return({.first = block.first + done, .end = block.end});
+        passes.Return(next);
+        return;
+      }
+      render(block);
+      passes.Count(block.size());
+    }
+  };
+  const auto device = [&](std::uint32_t size) {
+    BatchLog unrecorded;
+    const std::expected<void, std::string> done =
+        passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
+          render(batch);
+          return std::expected<void, std::string>();
+        });
+    EXPECT_TRUE(done.has_value());
+  };
+
+  {
+    const std::jthread leaving([&] { worker(Stay::kUntilItLeaves); });
+    const std::jthread staying([&] { worker(Stay::kToTheEnd); });
+    const std::jthread first([&] { device(2); });
+    const std::jthread second([&] { device(5); });
+  }
+
+  EXPECT_EQ(rendered, std::vector<int>(kSamples, 1));
 }
 
 // The layout of one 2-channel plane over a window of 2 × 1 pixels: 4 floats.

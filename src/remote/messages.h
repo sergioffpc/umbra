@@ -18,6 +18,7 @@
 //   kFilm          data        worker       product, passes, floats, means
 //   kFailure       control     worker       message
 //   kEnd           control     coordinator  nothing
+//   kLeave         control     worker       product, taken, ranges returned
 //
 // A product is numbered by the coordinator, from 0, in the order of its run,
 // so that a message about one product is never taken for another's.
@@ -94,6 +95,20 @@ struct BlockMessage {
   std::uint32_t product = 0;
   // The passes; empty when the product has none left to hand out.
   device::PassBatch block{.first = 0, .end = 0};
+};
+
+// kLeave: a worker leaves the run.
+struct LeaveMessage {
+  // The product it rendered last; its film of that product has gone out
+  // before the leave.
+  std::uint32_t product = 0;
+  // The passes of that product its devices took, every one of them
+  // rendered: the first `taken` passes of its blocks, in the order they
+  // arrived.
+  std::uint64_t taken = 0;
+  // The rest of the blocks it holds, which it did not render, in the order
+  // they arrived.
+  std::vector<device::PassBatch> returned;
 };
 
 // The fields of kFilm before its means.
@@ -183,6 +198,13 @@ void WriteFilm(const FilmHeader& header,
 // are not as many floats as the header says.
 [[nodiscard]] std::expected<FilmMessage, core::Error> ReadFilm(
     std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
+
+// See above: kLeave.
+void WriteLeave(const LeaveMessage& leave UMBRA_LIFETIME_CAPTURE_BY(out),
+                WireWriter& out);
+// See above: kLeave.
+[[nodiscard]] std::expected<LeaveMessage, core::Error> ReadLeave(
+    std::span<const std::byte> payload);
 
 // See above: kFailure, what failed, for the coordinator's error.
 void WriteFailure(std::string_view message, WireWriter& out);

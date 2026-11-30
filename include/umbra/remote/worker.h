@@ -19,6 +19,21 @@
 // worker neither denoises nor writes anything: the coordinator does, once,
 // on the merge of every film.
 //
+// A worker that is asked to stop leaves the run cleanly
+// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
+//
+// 1. It asks for no more blocks, and its devices take no more batches.
+//    Each finishes the batch it holds, so the passes it rendered of the
+//    product are the first passes of its blocks.
+// 2. It merges its devices' films and sends one film and one count, as at
+//    the end of a product, and the coordinator merges them.
+// 3. Over its control connection, it says it leaves, returning the rest of
+//    the blocks it holds, waits for the coordinator's answer, and closes.
+//
+// The coordinator hands the passes returned out again
+// (include/umbra/remote/blocks.h), so none is lost and none renders
+// twice.
+//
 // A worker lives on from one coordinator to the next: when a run ends, the
 // caller destroys the devices, which frees their render data, and looks
 // for the next coordinator.
@@ -46,14 +61,16 @@ enum class ServiceEnd : std::uint8_t {
   // The connections closed or failed before the run ended: the
   // coordinator is gone.
   kCoordinatorLost,
-  // The worker was asked to stop.
-  kStopped,
+  // The worker was asked to stop, and left the run cleanly.
+  kLeft,
 };
 
 // Serves the coordinator at the other end of `link` with `devices`, which
 // render the run, from `host`, the machine's name for the coordinator's
 // messages, until the coordinator ends its run, its connections close, or
-// `should_stop` returns true, which it asks at least every 250 ms. A
+// `should_stop` returns true, which it asks at least every 250 ms, and on
+// which it leaves the run cleanly, as above: that waits for the batches
+// its devices hold, and up to 2 s for the coordinator's answer. A
 // heartbeat goes to the coordinator every second, from a thread of its own.
 // A commit or a render that fails is reported to the coordinator, whose
 // render stops with it. When it returns, the devices render nothing more,

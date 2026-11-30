@@ -11,8 +11,8 @@
 //    connection.
 // 2. The calling thread reads the control connection: a product starts a
 //    thread that renders it; a block goes to the feed of the product
-//    rendering; the end of the run, a closed connection or a request to
-//    stop ends the service.
+//    rendering; the end of the run or a closed connection ends the
+//    service, and a request to stop has it leave first (step 5).
 // 3. A product's thread installs a BlockFeed, which asks for blocks over
 //    the control connection, and a PassCounter fed by it, has every device
 //    render from it on a host thread of its own, then merges the devices'
@@ -26,7 +26,20 @@
 //    block the reader would have to deliver. A product's thread that comes
 //    to install its feed once the service has ended, or a later product
 //    has arrived, renders nothing.
-// 5. At the end, both connections are closed, and every thread is joined.
+// 5. To leave, the reader of the control connection marks the service as
+//    leaving, under the lock, so that no product's thread installs a feed
+//    after, and has the feed in use leave: its devices take nothing more.
+//    It joins the product's thread, which sends the film of the passes
+//    taken, as its feed is still in use. It then sends the leave, with the
+//    product of the feed installed last, kept after it is released since
+//    the coordinator may still render that product, its passes taken and
+//    the rest of its blocks, and reads the control connection, dropping
+//    what comes, until the coordinator's answer or the connection's close,
+//    however long: the coordinator answers once it has read the film, so
+//    that the close, which resets the connection when bytes sent to the
+//    worker are unread, drops nothing it still needs. A second signal ends
+//    the wait, and the worker, at once.
+// 6. At the end, both connections are closed, and every thread is joined.
 
 #include "umbra/remote/worker.h"
 
@@ -114,8 +127,15 @@ class Service {
   // Sends the join: the host and the devices' names.
   [[nodiscard]] std::expected<void, Error> Join();
   // Reads the control connection until the run ends, the connection
-  // closes or `should_stop` returns true.
+  // closes or `should_stop` returns true, when it leaves the run.
   [[nodiscard]] ServiceEnd Listen(const std::function<bool()>& should_stop);
+  // Leaves the run: its devices finish their batches, the film of the
+  // passes they rendered goes out, then the leave, with the passes
+  // returned; waits for the coordinator's answer.
+  void Leave() UMBRA_EXCLUDES(mutex_);
+  // Reads the control connection, dropping what arrives, until the
+  // coordinator answers the leave or the connection closes.
+  void AwaitLeaveAnswer() const;
   // Reads the data connection, committing each change set, until it
   // closes.
   void ReceiveChangeSets();
@@ -165,6 +185,9 @@ class Service {
   enum class Serving : std::uint8_t {
     // It renders each product that arrives.
     kOn,
+    // It leaves: no feed is installed any more, and the one in use renders
+    // no more batches.
+    kLeaving,
     // It has ended: no feed is installed any more.
     kEnded,
   };
@@ -173,6 +196,18 @@ class Service {
   std::mutex mutex_;
   // The feed of the product rendering; null between products.
   std::shared_ptr<BlockFeed> feed_ UMBRA_GUARDED_BY(mutex_);
+  // A feed and the number of its product.
+  struct NumberedFeed {
+    // The feed; null before the first.
+    std::shared_ptr<BlockFeed> feed;
+    // The number of its product.
+    std::uint32_t product = 0;
+  };
+
+  // The feed installed last, kept once released: what a leave reports,
+  // since the coordinator may still be rendering its product after this
+  // worker's part of it is done.
+  NumberedFeed last_feed_ UMBRA_GUARDED_BY(mutex_);
   // The number of the product that arrived last: the only one whose feed
   // may be installed, and whose blocks go to it.
   std::uint32_t product_ UMBRA_GUARDED_BY(mutex_) = 0;
@@ -233,7 +268,11 @@ std::expected<void, Error> Service::Join() {
 }
 
 ServiceEnd Service::Listen(const std::function<bool()>& should_stop) {
-  while (!should_stop()) {
+  while (true) {
+    if (should_stop()) {
+      Leave();
+      return ServiceEnd::kLeft;
+    }
     const auto received = link_.control->Receive(kPoll);
     if (!received.has_value() ||
         received->status == cluster::ReceiveStatus::kClosed) {
@@ -261,7 +300,57 @@ ServiceEnd Service::Listen(const std::function<bool()>& should_stop) {
         break;
     }
   }
-  return ServiceEnd::kStopped;
+}
+
+void Service::Leave() {
+  // The feed of the last product it rendered, in use or done: its passes
+  // taken are those of its film. Without one, it rendered nothing of the
+  // product that arrived last.
+  std::shared_ptr<BlockFeed> feed;
+  std::uint32_t product = 0;
+  {
+    const std::scoped_lock lock(mutex_);
+    serving_ = Serving::kLeaving;
+    feed = last_feed_.feed;
+    product = feed != nullptr ? last_feed_.product : product_;
+    if (feed_ != nullptr) {
+      feed_->Leave();
+    }
+  }
+  UMBRA_LOG_INFO(kCluster,
+                 "Leaving the run: the devices finish the batches they "
+                 "hold; interrupt again to end at once");
+  // The product's thread sends the film of the passes taken, its feed
+  // still being the one in use.
+  if (rendering_.joinable()) {
+    rendering_.join();
+  }
+  internal::LeaveMessage leave{.product = product, .taken = 0, .returned = {}};
+  if (feed != nullptr) {
+    leave.taken = feed->taken();
+    leave.returned = feed->Held();
+  }
+  internal::WireWriter out;
+  internal::WriteLeave(leave, out);
+  if (auto sent =
+          internal::SendWritten(*link_.control, MessageKind::kLeave, out);
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
+    return;
+  }
+  AwaitLeaveAnswer();
+}
+
+void Service::AwaitLeaveAnswer() const {
+  while (true) {
+    const auto received = link_.control->Receive(kPoll);
+    if (!received.has_value() ||
+        received->status == cluster::ReceiveStatus::kClosed ||
+        (received->status == cluster::ReceiveStatus::kMessage &&
+         received->kind == MessageKind::kEnd)) {
+      return;
+    }
+  }
 }
 
 void Service::ReceiveChangeSets() {
@@ -391,10 +480,11 @@ std::shared_ptr<BlockFeed> Service::Install(std::uint32_t number) {
         }
       });
   const std::scoped_lock lock(mutex_);
-  if (serving_ == Serving::kEnded || product_ != number) {
+  if (serving_ != Serving::kOn || product_ != number) {
     return nullptr;
   }
   feed_ = feed;
+  last_feed_ = {.feed = feed, .product = number};
   return feed;
 }
 

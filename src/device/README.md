@@ -37,7 +37,9 @@ Public headers (`include/umbra/device/`):
   `PassCounter::ForEachBatch` is the loop every device takes its batches
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
-  there, for the trace the render pass writes after the render. A device
+  there, for the trace the render pass writes after the render; a
+  `PassWatcher`, on a coordinator `Workers`, is told when a device may have
+  spent the counter, so that it waits for that with no polling. A device
   hands its film and its count of passes to a `HostFilm`, after its last
   batch or, for a display, after every batch, and `MergeFilms` merges the
   devices' films into the render buffers, the mean of their means weighted
@@ -46,7 +48,11 @@ Public headers (`include/umbra/device/`):
   A `PassFeed` can stand between the counter and the devices: a counter
   made over one hands out the feed's passes instead of its own, which is
   how a worker of a distributed render feeds its devices the blocks of
-  passes it receives (`include/umbra/remote/blocks.h`). `MergeFilm` merges
+  passes it receives (`include/umbra/remote/blocks.h`). On a coordinator,
+  the counter also hands out those blocks, `TakeBlock`, and keeps the
+  ranges of passes a worker that left returns, `Return`, which a block
+  takes before new passes and a device once the counter has no new pass,
+  waiting while a block is held. `MergeFilm` merges
   one film into render buffers already holding a merge of others, the step
   `MergeFilms` repeats, and which the coordinator of a distributed render
   folds its workers' films with.

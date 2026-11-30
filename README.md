@@ -263,16 +263,17 @@ A worker renders on every device of its machine, or on those
 umbra worker --cluster=studio --devices=gpu0,gpu1
 ```
 
-The coordinator says when each worker joins, with its devices. The workers
-that render a scene are those that joined before its first frame was
-handed to the devices; one that joins later waits, idle, for the next
-render. The coordinator renders on its own devices too, splitting every
-image's samples with its workers, merges what they rendered, then
-denoises and writes each image itself; the images are those one machine
-renders, up to the rounding of the last bits of a float, which varies from
-run to run as the samples split differently. With `--devices=none` the
-coordinator renders on none of its own devices, and waits for a worker
-before its first frame:
+The coordinator says when each worker joins, with its devices. A worker
+may join at any time: one that joins while the coordinator renders first
+receives the whole scene as the coordinator holds it, then takes its share
+of the image rendering, or of the next one when that image has no samples
+left to hand out. The coordinator renders on its own devices too,
+splitting every image's samples with its workers, merges what they
+rendered, then denoises and writes each image itself; the images are
+those one machine renders, up to the rounding of the last bits of a float,
+which varies from run to run as the samples split differently. With
+`--devices=none` the coordinator renders on none of its own devices, and
+waits for a worker before its first frame:
 
 ```sh
 umbra render scene.usda --cluster=studio --devices=none
@@ -283,8 +284,32 @@ Waiting for a worker to join: the coordinator renders on no device of its own
 worker 1 (render-02) joined from 192.168.1.8:52000, with cpu0, gpu0
 ```
 
-If a worker fails, or its connection drops, during a render, the render
-fails with an error that names it.
+Ctrl-C or SIGTERM stops a worker that is rendering by leaving the
+render cleanly: its devices finish the batch of samples each holds, it
+sends the coordinator what it rendered and hands back the samples it did
+not, which the coordinator's other devices and workers render instead, so
+the image loses nothing. Then it exits:
+
+```text
+Leaving the run: the devices finish the batches they hold; interrupt again to end at once
+Left the run of render-01 (192.168.1.7:41234)
+```
+
+The coordinator says so too:
+
+```text
+worker 1 (render-02) left the run, returning 1,180 passes
+```
+
+A second Ctrl-C or SIGTERM, while it leaves, ends the worker at once, as
+a failure. A worker that left renders nothing more of that render. If a
+coordinator renders on none of its own devices and its last worker
+leaves in the middle of an image, the samples handed back are not
+rendered, and the coordinator warns that the image has fewer samples than
+it asks for.
+
+If a worker fails, or its connection drops without leaving, during a
+render, the render fails with an error that names it.
 
 A worker ignores a coordinator of another version of umbra's protocol, with
 a warning, once per coordinator.

@@ -258,6 +258,22 @@ std::expected<FilmMessage, Error> ReadFilm(std::span<const std::byte> payload) {
   return film;
 }
 
+void WriteLeave(const LeaveMessage& leave, WireWriter& out) {
+  out.Put(leave.product);
+  out.Put(leave.taken);
+  out.PutArray(std::span<const device::PassBatch>(leave.returned));
+}
+
+std::expected<LeaveMessage, Error> ReadLeave(
+    std::span<const std::byte> payload) {
+  WireReader reader(payload);
+  LeaveMessage leave;
+  leave.product = reader.Get<std::uint32_t>();
+  leave.taken = reader.Get<std::uint64_t>();
+  leave.returned = reader.GetArray<device::PassBatch>();
+  return Checked(reader, cluster::MessageKind::kLeave, std::move(leave));
+}
+
 void WriteFailure(std::string_view message, WireWriter& out) {
   out.PutString(message);
 }

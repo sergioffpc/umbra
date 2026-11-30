@@ -31,7 +31,7 @@ namespace umbra::cluster {
 // message and their payloads. It changes whenever any of them changes, and
 // a coordinator and a worker of different versions refuse each other when
 // their connections open (include/umbra/cluster/transport.h).
-inline constexpr std::uint32_t kProtocolVersion = 1;
+inline constexpr std::uint32_t kProtocolVersion = 2;
 
 // The bytes of a greeting's payload: four little-endian 32-bit fields, the
 // magic, the protocol version, the connection's role and the session id
@@ -94,8 +94,12 @@ enum class MessageKind : std::uint32_t {
   // coordinator's render stops with it.
   kFailure = 11,
   // The coordinator's run is over, on the control connection, before it
-  // closes both connections.
+  // closes both connections; it also answers a worker's leave, which the
+  // worker waits for before it closes its own.
   kEnd = 12,
+  // A worker leaves the run, on its control connection, once it has sent
+  // the film of the passes it rendered: the passes it returns.
+  kLeave = 13,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

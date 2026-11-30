@@ -120,6 +120,40 @@ struct UpdatedPrototype {
   ChangeFlags changes = ChangeFlags::kNone;
 };
 
+// `held`, a whole prototype, with the members `update` gives in place of
+// its own: those its flags name, as UpdatedPrototype lists them. The one
+// place that maps the flags to the members, for whoever keeps a whole
+// copy of a prototype that is updated in part.
+[[nodiscard]] inline Prototype Updated(Prototype held,
+                                       const UpdatedPrototype& update) {
+  const Prototype& given = update.prototype;
+  const ChangeFlags changes = update.changes;
+  if (HasAny(changes, ChangeFlags::kPlacement)) {
+    held.instances = given.instances;
+  }
+  if (HasAny(changes, ChangeFlags::kPoints | ChangeFlags::kTopology)) {
+    held.points = given.points;
+  }
+  if (HasAny(changes, ChangeFlags::kTopology)) {
+    held.triangles = given.triangles;
+    held.source_faces = given.source_faces;
+    held.face_vertex_counts = given.face_vertex_counts;
+    held.sidedness = given.sidedness;
+  }
+  if (HasAny(changes, ChangeFlags::kPrimvars)) {
+    held.normals = given.normals;
+    held.primvars = given.primvars;
+  }
+  if (HasAny(changes, ChangeFlags::kMaterials)) {
+    held.materials = given.materials;
+    held.triangle_materials = given.triangle_materials;
+  }
+  if (HasAny(changes, ChangeFlags::kEmission)) {
+    held.emission = given.emission;
+  }
+  return held;
+}
+
 // The prims of one kind added, updated and removed. A light, a material or
 // a camera is updated whole. A texture is never updated: it is added when a
 // material or a light first reads its file, and removed when none does.
