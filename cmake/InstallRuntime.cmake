@@ -16,9 +16,10 @@
 #
 # It installs OpenUSD's plugins, Open Image Denoise's devices, the libraries
 # that umbra, the GPU module, the plugins and the devices need and the system
-# does not provide, and the license texts of umbra and of every component
-# installed. A library that the table of components below does not cover, or
-# a component without license texts, stops the install.
+# does not provide, the license texts of umbra and of every component
+# installed, and the corresponding source of the components whose license
+# asks for it. A library that the table of components below does not cover,
+# or a component without license texts, stops the install.
 
 foreach(variable IN ITEMS EXECUTABLE GPU_MODULE USD_LIB_DIR OIDN_LIB_DIR
                           LICENSE_DIRS SOURCE_DIR)
@@ -133,6 +134,8 @@ component("^libpystring" pystring)
 component("^libyaml-cpp" yaml-cpp)
 component("^libtiff" libtiff)
 component("^libusd_" OpenUSD)
+component("^libav(codec|format|util)\\." FFmpeg)
+component("^libaom\\." libaom)
 
 # nlohmann/json and mjansson/mdns are components without a library:
 # header-only, they are compiled into umbra itself.
@@ -157,8 +160,9 @@ foreach(library IN LISTS libraries)
 endforeach()
 list(REMOVE_DUPLICATES components)
 
-# The license texts, and the lists of the third-party code each component
-# contains, which some keep next to them.
+# The license texts, the lists of the third-party code each component
+# contains, which some keep next to them, and the patent licenses that come
+# with some (libaom's, of the Alliance for Open Media).
 set(licenses_dir "${CMAKE_INSTALL_PREFIX}/share/licenses")
 file(INSTALL "${SOURCE_DIR}/LICENSE" "${SOURCE_DIR}/NOTICE"
      DESTINATION "${licenses_dir}/umbra")
@@ -168,7 +172,7 @@ foreach(component IN LISTS components)
     set(base "${directory}/${component}")
     file(GLOB texts LIST_DIRECTORIES false "${base}/LICENSE*"
          "${base}/NOTICE*" "${base}/COPYING*" "${base}/THIRD-PARTY*"
-         "${base}/third-party-programs*")
+         "${base}/third-party-programs*" "${base}/PATENTS*")
     if(texts)
       break()
     endif()
@@ -178,4 +182,37 @@ foreach(component IN LISTS components)
             "no license text of ${component} in any of ${LICENSE_DIRS}")
   endif()
   file(INSTALL ${texts} DESTINATION "${licenses_dir}/${component}")
+endforeach()
+
+# The corresponding source of FFmpeg, whose LGPL asks that it come with the
+# libraries (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md): one
+# archive, share/source/FFmpeg.tar.gz, of the source the libraries were built
+# from, as the dependency prefix keeps it in src/FFmpeg/, patched, and of the
+# script that configured it, src/config/FFmpeg.cmake, which holds every
+# option of the build. Gzip, which every system reads.
+set(source_dir "${CMAKE_INSTALL_PREFIX}/share/source")
+foreach(component IN ITEMS FFmpeg)
+  if(NOT component IN_LIST components)
+    continue()
+  endif()
+  set(sources)
+  foreach(directory IN LISTS LICENSE_DIRS)
+    if(IS_DIRECTORY "${directory}/${component}"
+       AND EXISTS "${directory}/config/${component}.cmake")
+      set(sources "${directory}")
+      break()
+    endif()
+  endforeach()
+  if(NOT sources)
+    message(FATAL_ERROR
+            "no source of ${component} with its config/${component}.cmake "
+            "in any of ${LICENSE_DIRS}")
+  endif()
+  set(archive "${source_dir}/${component}.tar.gz")
+  message(STATUS "Installing: ${archive}")
+  file(MAKE_DIRECTORY "${source_dir}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${archive}"
+                          "${component}" "config/${component}.cmake"
+                  WORKING_DIRECTORY "${sources}"
+                  COMMAND_ERROR_IS_FATAL ANY)
 endforeach()

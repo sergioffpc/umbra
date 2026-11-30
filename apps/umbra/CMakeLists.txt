@@ -11,7 +11,8 @@ umbra_add_executable(umbra
                      DEPENDS core cluster delegate device device::cpu device::gpu
                              discovery remote ext::mdns ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv
-                             ext::embree ext::usd ext::osl ext::json)
+                             ext::embree ext::usd ext::osl ext::json
+                             ext::ffmpeg)
 # The CPU check runs before anything else, on any x86-64 CPU (cpu_check.cc):
 # the last -march wins over the one of every build.
 set_source_files_properties(cpu_check.cc PROPERTIES

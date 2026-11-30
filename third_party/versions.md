@@ -42,6 +42,14 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | OSL | `third_party/OpenShadingLanguage` | `v1.15.8.0` | `b64c29cc2540c398265942edc44650aea3a8c103` | `BSD-3-Clause` |
 | OpenUSD | `third_party/OpenUSD` | `v26.11.1` | `96c1989167d2aaab5bd34627f32a321a6b79866b` | `LicenseRef-TOST-1.0` |
 | Open Image Denoise | `third_party/oidn` | `v2.5.1` | `6602ee2ca38a1a2a02135beed8f6e68eed630180` | `Apache-2.0` |
+| libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
+| FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
+
+libaom carries, besides its license, the Alliance for Open Media Patent
+License 1.0 (`PATENTS`), which the install ships with it. FFmpeg is the one
+copyleft submodule, allowed for its path only
+(`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`): it is built
+LGPL, as shared libraries, and the install ships its corresponding source.
 
 Open Image Denoise has nested submodules of its own, pinned by its commit:
 `weights`, the trained weights of its filters, whose files are in Git LFS
@@ -82,6 +90,9 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | FreeType | OpenImageIO (text rendering) | `libfreetype-dev`, `libfreetype6` | `FTL OR GPL-2.0-or-later` |
 | flex | OSL (the lexers of oslc and the .oso reader), build only | `flex` | `BSD-3-Clause` |
 | GNU Bison | OSL (their parsers), build only | `bison` | `GPL-3.0-or-later WITH Bison-exception-2.2` |
+| GNU Make | FFmpeg (its build), build only | `make` | `GPL-3.0-or-later` |
+| NASM | libaom and FFmpeg (their SIMD assembly), build only | `nasm` | `BSD-2-Clause` |
+| pkgconf | FFmpeg (finding libaom), build only | `pkgconf` | `ISC` |
 | X11 client libraries | tev (X11 window, clipboard), image only | `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libxext6`, `libxrender1` | `MIT` |
 | xkbcommon | tev (keyboard), image only | `libxkbcommon0` | `MIT` |
 | Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |

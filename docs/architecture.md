@@ -47,7 +47,7 @@ shows the direction of the camera rays (see the README's Status).
 | Scenes enter only through Hydra | umbra has no scene format of its own ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime; nvcc compiles device code only, with clang as its host compiler. |
 | C++23, without exceptions or RTTI outside the bridges and the render delegate | Errors are values (`std::expected`); the libraries that need exceptions are wrapped ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
-| Third-party code from pinned release tags, under permissive licenses | Dependencies are submodules built from source; the NVIDIA stack is a pinned prebuilt download. |
+| Third-party code from pinned release tags, under permissive licenses, but FFmpeg's LGPL | Dependencies are submodules built from source; the NVIDIA stack is a pinned prebuilt download. FFmpeg is the one copyleft exception: LGPL-2.1-or-later, built without its GPL and nonfree parts and linked as shared libraries, which a user may replace, with its source in the release ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
 | A release is one container image | It ships umbra with the libraries it was tested with ([0005](adr/0005-releases-are-a-chiseled-image.md)). |
 
 ## 3. Context and scope
@@ -147,7 +147,7 @@ own, and other operating systems or GPU vendors.
        ▼                            ▼
 ┌──────────────────────────────────────────────────────────────────────┐
 │ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
-│       ocio, osl, opensubdiv, openvdb, json, mdns                     │
+│       ocio, osl, opensubdiv, openvdb, json, mdns, ffmpeg             │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ cluster  the transport between a coordinator and its workers: two    │
@@ -462,6 +462,7 @@ coordinator withdraws or expires.
  │  │ /opt/umbra/lib/        libumbra-gpu.so, OpenUSD and plugins,   │  │
  │  │                        libc++, oneTBB, Embree, OIDN, ...       │  │
  │  │ /opt/umbra/share/licenses/                                     │  │
+ │  │ /opt/umbra/share/source/FFmpeg.tar.gz                          │  │
  │  └───────────────┬──────────────────────────────┬─────────────────┘  │
  │                  │ -v "$PWD:/work"              │ --gpus all         │
  │                  ▼                              ▼                    │
@@ -474,8 +475,9 @@ coordinator withdraws or expires.
 ```
 
 - **The release image** holds umbra, the libraries it loads and their
-  license texts, with no shell and no package manager. Its Ubuntu libraries
-  are cut with Chisel slices. It is signed with cosign and carries its SLSA
+  license texts, with no shell and no package manager. FFmpeg's libraries
+  come with their corresponding source, which their LGPL asks for. Its
+  Ubuntu libraries are cut with Chisel slices. It is signed with cosign and carries its SLSA
   provenance and SPDX SBOM ([0005](adr/0005-releases-are-a-chiseled-image.md)).
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
   oneTBB arena's threads to its node, so its copies and BVHs live in the

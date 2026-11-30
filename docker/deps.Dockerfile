@@ -10,7 +10,8 @@
 #                               the tsan preset
 #   src/                        the dependency build and, in src/<dependency>/,
 #                               the (patched) sources, kept for navigation and
-#                               for the license texts umbra's install ships
+#                               for the license texts umbra's install ships,
+#                               and FFmpeg's source, which it ships too
 #   share/clangd/deps.idx       clangd index of src/, with absolute paths
 #                               under /opt/umbra/src (for an External index)
 #
@@ -34,7 +35,10 @@ ARG TOOLCHAIN_IMAGE
 # databases and the clangd index point at the sources that stay in the image.
 # The dependencies of the dependencies are Ubuntu packages, not submodules:
 # their -dev packages are installed here, their runtime packages in the final
-# stage (see third_party/versions.md).
+# stage (see third_party/versions.md). So are the tools of the builds that are
+# not CMake's: make runs FFmpeg's, nasm assembles the SIMD kernels of libaom
+# and FFmpeg, and pkgconf finds libaom for FFmpeg's configure. They stay in
+# this stage only.
 #
 # Every compiler runs through ccache, whose cache is the BuildKit cache mount
 # below: the deps workflow loads it before the build and saves it after, so a
@@ -48,7 +52,7 @@ RUN apt-get update \
     libhwloc-dev libdeflate-dev libzstd-dev ccache \
     libexpat1-dev zlib1g-dev libminizip-ng-dev \
     libjpeg-turbo8-dev libpng-dev libwebp-dev libgif-dev libopenjp2-7-dev \
-    libfreetype-dev flex bison \
+    libfreetype-dev flex bison make nasm pkgconf \
   && rm -rf /var/lib/apt/lists/*
 ENV CCACHE_DIR=/var/cache/ccache \
     CCACHE_MAXSIZE=5G \

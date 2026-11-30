@@ -69,6 +69,17 @@ multicast, or on one interface named, on port 5353 shared with
 mjansson/mdns is a header of C, so the bridge is compiled into umbra and
 links no library.
 
+The FFmpeg bridge, `umbra::ext::ffmpeg`, routes FFmpeg's messages, and
+libaom's through it, into the log and logs its version, license and
+configuration (`ffmpeg.h`), and writes a movie (`movie.h`): it opens an
+MP4 file with one AV1 stream, given a size, a sample aspect ratio, a frame
+rate, the color description and the HDR10 static metadata, encodes the
+10-bit Y′CbCr 4:2:0 pictures appended to it with libaom at constant
+quality, and finishes it, into a temporary file renamed over the movie's.
+FFmpeg is linked as its shared LGPL libraries, libavcodec, libavformat and
+libavutil, and libaom through libavcodec
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+
 Rules:
 
 - Bridges and the render delegate (`src/delegate/`) are the only targets

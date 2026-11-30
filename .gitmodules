@@ -98,3 +98,11 @@
 	path = third_party/mdns
 	url = https://github.com/mjansson/mdns.git
 	shallow = true
+[submodule "third_party/libaom"]
+	path = third_party/libaom
+	url = https://aomedia.googlesource.com/aom
+	shallow = true
+[submodule "third_party/FFmpeg"]
+	path = third_party/FFmpeg
+	url = https://github.com/FFmpeg/FFmpeg.git
+	shallow = true

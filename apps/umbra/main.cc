@@ -125,6 +125,7 @@
 #include "umbra/discovery/cluster.h"
 #include "umbra/discovery/finder.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/ext/ffmpeg/ffmpeg.h"
 #include "umbra/ext/mdns/socket.h"
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/oidn/oidn.h"
@@ -364,7 +365,8 @@ std::expected<void, Error> InitializeLibraries() {
       .and_then(umbra::ext::opensubdiv::Initialize)
       .and_then(umbra::ext::embree::Initialize)
       .and_then(umbra::ext::usd::Initialize)
-      .and_then(umbra::ext::osl::Initialize);
+      .and_then(umbra::ext::osl::Initialize)
+      .and_then(umbra::ext::ffmpeg::Initialize);
 }
 
 // Reports a usage error and returns its exit code.

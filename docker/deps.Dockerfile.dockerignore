@@ -79,4 +79,10 @@
 !third_party/config/oidn.cmake
 !third_party/patches/oidn/
 !third_party/oidn/
+!third_party/config/libaom.cmake
+!third_party/patches/libaom/
+!third_party/libaom/
+!third_party/config/FFmpeg.cmake
+!third_party/patches/FFmpeg/
+!third_party/FFmpeg/
 **/.git
