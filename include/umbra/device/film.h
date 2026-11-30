@@ -42,8 +42,11 @@
 // The integrator is a placeholder: it traces each camera ray to its first
 // hit and takes, rather than radiance (the flux a ray carries per unit
 // projected area and solid angle, in W/(m²·sr); see src/delegate/light.h), the
-// color 0.5·ω + 0.5 of the ray's unit direction ω, each channel in [0, 1], the
-// distance to the first hit and the hit's geometric normal.
+// base color of what the ray meets, unlit: the base color of the material of
+// the triangle it meets (include/umbra/device/base_color.h), or the color of
+// the light whose shape it meets, and black where it meets nothing. It also
+// takes that base color as the albedo, the distance to the first hit and the
+// hit's geometric normal.
 
 #ifndef UMBRA_DEVICE_FILM_H_
 #define UMBRA_DEVICE_FILM_H_
@@ -174,9 +177,11 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline float UpdateMean(
 // The values of a pixel the placeholder integrator renders over a batch,
 // each the mean of the batch's samples.
 struct PixelValue {
-  // The mean of 0.5·ω + 0.5 over the samples' unit world directions ω, RGB
-  // each in [0, 1], then an alpha of 1.
+  // The mean of the base colors of the samples' first hits, 0 for a sample
+  // whose ray meets nothing, linear RGB in ACEScg, then an alpha of 1.
   std::array<float, 4> color{};
+  // The same mean, as the albedo the denoiser reads: RGB alone.
+  std::array<float, 3> albedo{};
   // The mean distance to the first hit, in meters along the ray; kNoHit,
   // infinite, when any sample's ray meets nothing.
   float depth = 0.0F;
@@ -186,8 +191,7 @@ struct PixelValue {
   std::array<float, 3> normal{};
 };
 
-// The channels a pixel's value gives a var of `source`, viewing `value`:
-// none for those the placeholder integrator leaves at 0.
+// The channels a pixel's value gives a var of `source`, viewing `value`.
 UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
     const PixelValue& value, VarSource source) UMBRA_NONBLOCKING {
   switch (source) {
@@ -198,7 +202,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
     case VarSource::kNormal:
       return value.normal;
     case VarSource::kAlbedo:
-      break;
+      return value.albedo;
   }
   return {};
 }
@@ -244,6 +248,9 @@ struct FirstHit {
   // The geometric normal, in world space, of unit length, facing the ray:
   // its dot product with the ray's direction is not positive.
   Imath::V3f normal{0.0F};
+  // The base color of what it meets, linear RGB in ACEScg: its material's,
+  // or a light's own color; 0 when it meets nothing.
+  Imath::V3f base_color{0.0F};
 };
 
 // What the pixels of a batch are sampled with. It points into the device's
@@ -280,9 +287,9 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
                           sampling.sampler_cache);
     const CameraRay ray =
         GenerateRay(*sampling.camera, column, row, DrawCameraSamples(sampler));
-    color += (0.5F * ray.direction) + Imath::V3f(0.5F);
     const FirstHit hit = trace(ray);
     if (hit.distance != kNoHit) {
+      color += hit.base_color;
       depth += hit.distance;
       normal += hit.normal;
     } else {
@@ -296,6 +303,7 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
   const float scale = samples > 0 ? 1.0F / static_cast<float>(samples) : 0.0F;
   return {
       .color = {scale * color.x, scale * color.y, scale * color.z, 1.0F},
+      .albedo = {scale * color.x, scale * color.y, scale * color.z},
       .depth = scale * depth,
       .normal = {scale * normal.x, scale * normal.y, scale * normal.z},
   };

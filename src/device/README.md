@@ -121,9 +121,14 @@ Public headers (`include/umbra/device/`):
   does so for a pixel in each plane. `PlaceholderPixel`, a template over
   the device's trace of a camera ray, is the placeholder integrator's
   pixel over a `PassBatch`: the mean over the batch's samples, pass s
-  drawing sample s, of the color 0.5·direction + 0.5 with alpha 1, the
-  depth of the first hit, +∞ where a ray meets nothing, and its geometric
+  drawing sample s, of the base color of the first hit, black where a ray
+  meets nothing, as the color, with alpha 1, and as the albedo, the depth
+  of the first hit, +∞ where a ray meets nothing, and its geometric
   normal.
+- `base_color.h`: `BaseColorOf`, the base color of a material network, its
+  surface's color input times its weight, which the devices resolve for
+  each material at each commit and the placeholder integrator gives each
+  hit; the fallback material's 18% gray when it has no single value.
 - `single_source.h`: `UMBRA_HOST_DEVICE`, which marks the functions written
   once for the CPU and the GPU: clang compiles them for the CPU devices, and
   nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares those of the hot

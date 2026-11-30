@@ -35,9 +35,13 @@ works, applying my own ideas, without spending years developing it.
 
 Umbra is pre-1.0 and under active development. It reads a scene, commits it
 to its CPU and GPU devices and writes the render products, denoised color
-included, but its integrator is a placeholder: the `depth` and `normal`
-render vars hold the scene's depth and normals, while `color` shows the
-direction of the camera rays and `albedo` is 0. **Until 1.0.0, any release
+included, but its integrator is a placeholder that shades no light: the
+`depth` and `normal` render vars hold the scene's depth and normals, and
+`color` and `albedo` the base color of what each camera ray meets first,
+unlit: its material's (the diffuse color of a UsdPreviewSurface, the base
+color of a standard or OpenPBR surface), or a light's color. A material
+whose base color is textured or read from a primvar, such as
+`displayColor`, shows 18% gray. **Until 1.0.0, any release
 may break compatibility**: breaking changes bump the minor version.
 
 ## Install

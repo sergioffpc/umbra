@@ -10,11 +10,20 @@
 // a report fails, and symbolizes its reports (file:line) with the toolchain's
 // llvm-symbolizer. UMBRA_LLVM_SYMBOLIZER and UMBRA_TSAN_SUPPRESSIONS are
 // absolute paths defined by cmake/UmbraSanitizers.cmake.
+//
+// oneTBB opens tbbbind, the library that lists the NUMA nodes a CPU device's
+// arena binds to, with RTLD_DEEPBIND, which AddressSanitizer refuses: the
+// library would bind to its own copies of the functions the sanitizer
+// intercepts. TBB_ENABLE_SANITIZERS=1 makes oneTBB open it without, so it is
+// set before main, before any arena asks for the nodes, unless the
+// environment sets it already.
 
 #include <sanitizer/asan_interface.h>
 #include <sanitizer/rtsan_interface.h>
 #include <sanitizer/tsan_interface.h>
 #include <sanitizer/ubsan_interface.h>
+
+#include <cstdlib>
 
 #define UMBRA_SANITIZER_COMMON_OPTIONS           \
   "halt_on_error=1:abort_on_error=1:symbolize=1" \
@@ -52,3 +61,13 @@ extern "C" const char* __rtsan_default_options();
 extern "C" const char* __rtsan_default_options() {
   return UMBRA_SANITIZER_COMMON_OPTIONS;
 }
+
+namespace {
+
+// Sets TBB_ENABLE_SANITIZERS=1 at startup, on the only thread.
+[[gnu::constructor]] void EnableTbbUnderSanitizers() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): runs before main, on one thread.
+  setenv("TBB_ENABLE_SANITIZERS", "1", 0);
+}
+
+}  // namespace

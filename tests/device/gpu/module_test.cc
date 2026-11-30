@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Checks that a GPU device, loaded through the GPU module, traces the same
-// first hits as the CPU device: the depth and the geometric normal of every
-// pixel agree, but for a few pixels on edges.
+// first hits as the CPU device: the depth, the geometric normal and the
+// base color, as color and albedo, of every pixel agree, but for a few
+// pixels on edges.
 //
 // The two devices trace with independent ray tracers, Embree on the CPU
 // (src/device/cpu/trace.h) and OptiX on the GPU
@@ -16,6 +17,9 @@
 // transforms, interpolated motion at each ray's time and turned normals to
 // world space right, since they share none of that code; an error in either
 // would show as a region of pixels that differ, not as scattered edge pixels.
+// The base colors cover a material per prototype, a material per triangle,
+// a prototype with none, and the lights' own colors, each looked up through
+// tables of their own on each device.
 
 #include "umbra/device/gpu/module.h"
 
@@ -114,9 +118,67 @@ constexpr std::array<Float3, 8> Raised(float height) {
 // The deforming cube's points at the shutter's close, 0.3 meters up.
 constexpr std::array<Float3, 8> kRaisedPoints = Raised(0.3F);
 
+// The materials of the scene: a red UsdPreviewSurface and a standard
+// surface of blue base color, at half its weight.
+const std::array kRedParameters = {
+    device::Parameter{
+        .name = "diffuseColor",
+        .value = device::Color{.rgb = {0.63F, 0.065F, 0.05F}},
+    },
+};
+const std::array kBlueParameters = {
+    device::Parameter{
+        .name = "base_color",
+        .value = device::Color{.rgb = {0.1F, 0.2F, 0.9F}},
+    },
+    device::Parameter{.name = "base", .value = 0.5F},
+};
+const std::array kRedNodes = {
+    device::MaterialNode{
+        .name = "surface",
+        .kind = device::ShaderKind::kMaterialX,
+        .shader = "ND_UsdPreviewSurface_surfaceshader",
+        .parameters = kRedParameters,
+        .connections = {},
+    },
+};
+const std::array kBlueNodes = {
+    device::MaterialNode{
+        .name = "surface",
+        .kind = device::ShaderKind::kMaterialX,
+        .shader = "ND_standard_surface_surfaceshader",
+        .parameters = kBlueParameters,
+        .connections = {},
+    },
+};
+const std::array kMaterials = {
+    device::MaterialNetwork{
+        .id = device::MaterialId{0},
+        .path = "/Looks/Red",
+        .nodes = kRedNodes,
+        .surface = {.node = 0, .name = "out"},
+    },
+    device::MaterialNetwork{
+        .id = device::MaterialId{1},
+        .path = "/Looks/Blue",
+        .nodes = kBlueNodes,
+        .surface = {.node = 0, .name = "out"},
+    },
+};
+// The ground is red; the cube's faces alternate red and blue, by the
+// material of each of its triangles; the deforming cube has none.
+constexpr std::array kGroundMaterials = {device::MaterialId{0}};
+constexpr std::array kCubeMaterials = {
+    device::MaterialId{0},
+    device::MaterialId{1},
+};
+constexpr std::array<std::uint32_t, 12> kCubeTriangleMaterials = {
+    0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1,
+};
+
 // The scene both devices render: a ground; a cube placed three times, one
 // of which moves within the shutter; a cube whose points deform within it;
-// a sphere light and a tilted rect light.
+// a sphere light and a tilted rect light, each of its own color.
 class Scene {
  public:
   // The transforms and motion samples the change set's views point into.
@@ -161,6 +223,9 @@ class Scene {
         Prototype(2, "/deforming", deforming_keys_, kCubeTriangles,
                   deforming_instances_),
     };
+    prototypes_.at(0).materials = kGroundMaterials;
+    prototypes_.at(1).materials = kCubeMaterials;
+    prototypes_.at(1).triangle_materials = kCubeTriangleMaterials;
     lights_ = {
         Light(0, "/sphere", device::Light::Sphere{.radius = 0.4},
               sphere_instances_),
@@ -168,6 +233,8 @@ class Scene {
               device::Light::Rect{.width = 2.0, .height = 1.0, .texture = {}},
               rect_instances_),
     };
+    lights_.at(0).color = {.rgb = {1.0F, 0.9F, 0.7F}};
+    lights_.at(1).color = {.rgb = {0.6F, 0.8F, 1.0F}};
     device::Camera camera;
     camera.path = "/camera";
     camera.camera_to_world = camera_at_;
@@ -176,9 +243,10 @@ class Scene {
     camera.clipping_range = {0.1, 1000.0};
     cameras_ = {camera};
     device::ChangeSet changes;
-    changes.ids = {.prototypes = 3, .lights = 2, .cameras = 1};
+    changes.ids = {.prototypes = 3, .lights = 2, .materials = 2, .cameras = 1};
     changes.prototypes.added = prototypes_;
     changes.lights.added = lights_;
+    changes.materials.added = kMaterials;
     changes.cameras.added = cameras_;
     return changes;
   }
@@ -237,12 +305,14 @@ constexpr std::array<std::int32_t, 2> kResolution = {200, 130};
 constexpr std::size_t kPixels =
     static_cast<std::size_t>(kResolution.at(0)) * kResolution.at(1);
 
-// The depth and normal render buffers of a render: the two vars that come
-// from the first hit alone, depth in meters (+∞ on a miss) and the normal
-// in world space.
+// The render buffers of a render, every var of which comes from the first
+// hit alone: depth in meters (+∞ on a miss), the normal in world space, and
+// the base color, as RGB color and as albedo.
 struct Buffers {
   std::vector<float> depth = std::vector<float>(kPixels);
   std::vector<float> normal = std::vector<float>(3 * kPixels);
+  std::vector<float> color = std::vector<float>(3 * kPixels);
+  std::vector<float> albedo = std::vector<float>(3 * kPixels);
 };
 
 // Renders the scene committed to `device` into new buffers, with the
@@ -260,6 +330,16 @@ Buffers Render(device::Device& device) {
       device::FilmVar{
           .source = device::VarSource::kNormal,
           .pixels = buffers.normal,
+          .channels = 3,
+      },
+      device::FilmVar{
+          .source = device::VarSource::kColor,
+          .pixels = buffers.color,
+          .channels = 3,
+      },
+      device::FilmVar{
+          .source = device::VarSource::kAlbedo,
+          .pixels = buffers.albedo,
           .channels = 3,
       },
   };
@@ -337,9 +417,10 @@ constexpr std::size_t kMostMismatches = kPixels / 200;
 // different intersection tests and transform paths.
 constexpr float kTolerance = 1e-3F;
 
-// The GPU's depth and normals match the CPU's within kTolerance, but for at
-// most kMostMismatches edge pixels, on an image most of whose rays hit.
-TEST(GpuRenderTest, RendersTheDepthAndNormalsOfTheCpuDevice) {
+// The GPU's depth, normals, colors and albedos match the CPU's within
+// kTolerance, but for at most kMostMismatches edge pixels, on an image most
+// of whose rays hit.
+TEST(GpuRenderTest, RendersTheFirstHitsOfTheCpuDevice) {
   auto module = Module::Load(UMBRA_GPU_MODULE_PATH);
   ASSERT_TRUE(module.has_value()) << module.error().message();
   const std::unique_ptr<device::Device> gpu = UsableGpu(*module);
@@ -363,6 +444,13 @@ TEST(GpuRenderTest, RendersTheDepthAndNormalsOfTheCpuDevice) {
             kMostMismatches);
   EXPECT_LE(CountMismatches(expected.normal, actual.normal, 3, kTolerance),
             kMostMismatches);
+  EXPECT_LE(CountMismatches(expected.color, actual.color, 3, kTolerance),
+            kMostMismatches);
+  EXPECT_LE(CountMismatches(expected.albedo, actual.albedo, 3, kTolerance),
+            kMostMismatches);
+  // The colors are those of the materials and lights, not all one: the
+  // ground's red covers part of the image.
+  EXPECT_NE(std::ranges::min(expected.color), std::ranges::max(expected.color));
   // Most rays hit something: the comparison is not of two empty images.
   EXPECT_GT(std::ranges::count_if(
                 expected.depth, [](float depth) { return !std::isinf(depth); }),

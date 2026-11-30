@@ -8,8 +8,12 @@
 //    and make the device's stream and OptiX context.
 // 2. Commit: apply the prototypes (removals, updates that refit or rebuild
 //    their GAS, additions that build it), then the lights and cameras,
-//    each uploaded whole; rebuild the IAS from every instance record;
-//    upload the lights' shapes by id; wait for the stream. Count its
+//    each uploaded whole, and the materials, each held as its base color
+//    (include/umbra/device/base_color.h); rebuild the IAS from every
+//    instance record; upload the lights' shapes by id, and what the
+//    closest-hit programs color a hit with: each light's color, each
+//    prototype's materials and each material's base color, by id; wait for
+//    the stream. Count its
 //    figures: the bytes held and uploaded, from the CUDA bridge's counts
 //    for the GPU before and after; the GASes built and refitted, which
 //    BuildAccel tallies; the IAS's instances and time; and the GASes kept,
@@ -25,6 +29,7 @@
 
 #include "device.h"
 
+#include <Imath/ImathVec.h>
 #include <driver_types.h>
 #include <optix_types.h>
 
@@ -42,11 +47,13 @@
 
 #include "accel.h"
 #include "held.h"
+#include "launch.h"
 #include "light.h"
 #include "prototype.h"
 #include "render.h"
 #include "support.h"
 #include "umbra/core/log.h"
+#include "umbra/device/base_color.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
@@ -93,6 +100,61 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
     }
   }
   return {};
+}
+
+// What UploadColors uploads, each indexed by id, so that an id nothing
+// holds keeps a fallback. The color of each light, black for none.
+std::vector<Imath::V3f> LightColorsOf(
+    const device::IdTable<backend::GpuLight, device::LightId>& lights,
+    const device::IdCounts& ids) {
+  std::vector<Imath::V3f> colors(ids.lights, Imath::V3f(0.0F));
+  lights.ForEach([&](device::LightId key, const backend::GpuLight& held) {
+    const auto light = std::to_underlying(key);
+    if (light < colors.size()) {
+      colors.at(light) = held.color;
+    }
+  });
+  return colors;
+}
+
+// Where the materials of each prototype lie; none for an id no prototype
+// holds, which then shows the fallback material's gray.
+std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
+    const device::IdTable<backend::GpuPrototype, device::PrototypeId>&
+        prototypes,
+    const device::IdCounts& ids) {
+  std::vector<backend::PrototypeMaterials> held_materials(ids.prototypes);
+  prototypes.ForEach(
+      [&](device::PrototypeId key, const backend::GpuPrototype& held) {
+        const auto prototype = std::to_underlying(key);
+        if (prototype < held_materials.size()) {
+          held_materials.at(prototype) = {
+              .materials = held.materials.address(),
+              .material_count = static_cast<std::uint32_t>(
+                  held.materials.size() / sizeof(device::MaterialId)),
+              .triangle_materials = held.triangle_materials.address(),
+              .triangle_count = static_cast<std::uint32_t>(
+                  held.triangle_materials.size() / sizeof(std::uint32_t)),
+          };
+        }
+      });
+  return held_materials;
+}
+
+// The base color of each material, the fallback material's for none.
+std::vector<Imath::V3f> BaseColorsOf(
+    const device::IdTable<std::array<float, 3>, device::MaterialId>& materials,
+    const device::IdCounts& ids) {
+  std::vector<Imath::V3f> colors(ids.materials,
+                                 Imath::V3f(device::kFallbackBaseColor));
+  materials.ForEach([&](device::MaterialId key,
+                        const std::array<float, 3>& color) {
+    const auto material = std::to_underlying(key);
+    if (material < colors.size()) {
+      colors.at(material) = Imath::V3f(color.at(0), color.at(1), color.at(2));
+    }
+  });
+  return colors;
 }
 
 // Replaces `held` with what `upload` makes of `view`; leaves it as it was
@@ -147,6 +209,7 @@ using Prototypes = device::IdTable<backend::GpuPrototype, device::PrototypeId>;
 constexpr std::string_view kPrototype = "prototype";
 constexpr std::string_view kLight = "light";
 constexpr std::string_view kCamera = "camera";
+constexpr std::string_view kMaterial = "material";
 
 // The records the prims of `table` add to the IAS, and how many of them
 // move: a prim without a GAS adds none.
@@ -264,8 +327,12 @@ ModuleDevice::~ModuleDevice() {
   prototypes_.Clear();
   lights_.Clear();
   cameras_.Clear();
+  materials_.Clear();
   ias_ = {};
   light_shapes_ = {};
+  light_colors_ = {};
+  prototype_materials_ = {};
+  base_colors_ = {};
   renderer_ = backend::Renderer();
   if (auto destroyed =
           context_.Destroy("cannot destroy its context").and_then([&] {
@@ -319,6 +386,10 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
   const auto upload_camera = [&](const device::Camera& camera) {
     return backend::UploadCamera(camera, stream_.get());
   };
+  const auto resolve_material = [](const device::MaterialNetwork& material) {
+    const Imath::V3f color = device::BaseColorOf(material);
+    return Result<std::array<float, 3>>(std::array{color.x, color.y, color.z});
+  };
   return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
       .and_then([&] {
         return ApplyWhole(changes.lights, changes.ids.lights, lights_, kLight,
@@ -329,12 +400,17 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
                           kCamera, upload_camera);
       })
       .and_then([&] {
+        return ApplyWhole(changes.materials, changes.ids.materials, materials_,
+                          kMaterial, resolve_material);
+      })
+      .and_then([&] {
         const auto start = std::chrono::steady_clock::now();
         Result<void> built = BuildIas();
         last_commit_.top_level_time = std::chrono::steady_clock::now() - start;
         return built;
       })
       .and_then([&] { return UploadLightShapes(changes.ids.lights); })
+      .and_then([&] { return UploadColors(changes.ids); })
       .and_then([&] {
         return ext::cuda::Synchronize(stream_.get(), "the commit failed");
       });
@@ -360,6 +436,33 @@ Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
       });
 }
 
+Result<void> ModuleDevice::UploadColors(const device::IdCounts& ids) {
+  const std::vector<Imath::V3f> light_colors = LightColorsOf(lights_, ids);
+  const std::vector<backend::PrototypeMaterials> prototypes =
+      PrototypeMaterialsOf(prototypes_, ids);
+  const std::vector<Imath::V3f> base_colors = BaseColorsOf(materials_, ids);
+  prototype_count_ = ids.prototypes;
+  base_color_count_ = ids.materials;
+  return ext::cuda::Replace(light_colors_,
+                            std::span<const Imath::V3f>(light_colors),
+                            stream_.get())
+      .and_then([&] {
+        return ext::cuda::Replace(
+            prototype_materials_,
+            std::span<const backend::PrototypeMaterials>(prototypes),
+            stream_.get());
+      })
+      .and_then([&] {
+        return ext::cuda::Replace(base_colors_,
+                                  std::span<const Imath::V3f>(base_colors),
+                                  stream_.get());
+      })
+      .and_then([&] {
+        return ext::cuda::Synchronize(stream_.get(),
+                                      "cannot upload the colors");
+      });
+}
+
 Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
   return MakeCurrent().and_then([&] -> Result<void> {
     const std::optional<device::CameraModel> camera = device::FrameCameraModel(
@@ -373,6 +476,11 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
         .camera = *camera,
         .top = ias_.handle,
         .light_shapes = light_shapes_.address(),
+        .light_colors = light_colors_.address(),
+        .prototype_materials = prototype_materials_.address(),
+        .prototype_count = prototype_count_,
+        .base_colors = base_colors_.address(),
+        .base_color_count = base_color_count_,
     };
     return renderer_.Prepare(frame, scene, context_.get(), stream_.get());
   });

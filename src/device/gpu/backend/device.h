@@ -13,6 +13,9 @@
 #ifndef UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
 #define UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
 
+#include <Imath/ImathVec.h>
+
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -65,7 +68,8 @@ class ModuleDevice {
   // prototype as its change flags ask, builds the GAS of each light with a
   // shape it uploads, rebuilds the IAS at every commit, and waits for all of
   // it, so that `changes`, a view of the render delegate's host copies, may
-  // end when it returns. Of materials and textures, it holds the ids that
+  // end when it returns. Of each material it holds the base color
+  // (include/umbra/device/base_color.h), and of textures the ids that
   // prototypes and lights refer to. Fails at the first id that does not
   // apply or the first upload or build that fails. Counts the commit's
   // figures as it goes (include/umbra/device/commit_figures.h): the bytes
@@ -119,6 +123,10 @@ class ModuleDevice {
   // Uploads the shape of each light, by light id, for `lights` ids, which
   // the intersection program reads by instance id.
   [[nodiscard]] backend::Result<void> UploadLightShapes(std::uint32_t lights);
+  // Uploads what the closest-hit programs read to color a hit, by id, for
+  // the counts of `ids`: each light's color, each prototype's materials and
+  // each material's base color.
+  [[nodiscard]] backend::Result<void> UploadColors(const device::IdCounts& ids);
   // Makes the device's GPU current on the calling thread, which each call
   // does first: the CUDA runtime's current GPU is per thread.
   [[nodiscard]] backend::Result<void> MakeCurrent() const;
@@ -136,11 +144,22 @@ class ModuleDevice {
   device::IdTable<backend::GpuPrototype, device::PrototypeId> prototypes_;
   device::IdTable<backend::GpuLight, device::LightId> lights_;
   device::IdTable<backend::GpuCamera, device::CameraId> cameras_;
+  // The base color of each material, by id, resolved as it is committed:
+  // linear RGB in ACEScg.
+  device::IdTable<std::array<float, 3>, device::MaterialId> materials_;
   // The root of the traversable graph, rebuilt at every commit; its handle
   // is 0 when there is nothing to trace.
   backend::AccelStructure ias_;
   // The shape of each light, by light id: zeros for a light without one.
   ext::cuda::DeviceBuffer light_shapes_;
+  // What UploadColors uploads: an Imath::V3f per light id, a
+  // backend::PrototypeMaterials per prototype id and an Imath::V3f per
+  // material id, with the counts of the last two.
+  ext::cuda::DeviceBuffer light_colors_;
+  ext::cuda::DeviceBuffer prototype_materials_;
+  std::uint32_t prototype_count_ = 0;
+  ext::cuda::DeviceBuffer base_colors_;
+  std::uint32_t base_color_count_ = 0;
   // The pipeline, sampler's cache and film it renders with.
   backend::Renderer renderer_;
   // The GAS builds and refits of the commit running.

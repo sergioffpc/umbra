@@ -47,6 +47,13 @@ struct Scene {
   // The shape of each light, by light id, in the GPU's memory: a
   // device::LightShape each.
   CUdeviceptr light_shapes = 0;
+  // The colors of the lights, the materials of the prototypes and the base
+  // colors of the materials, as LaunchParams holds them.
+  CUdeviceptr light_colors = 0;
+  CUdeviceptr prototype_materials = 0;
+  std::uint32_t prototype_count = 0;
+  CUdeviceptr base_colors = 0;
+  std::uint32_t base_color_count = 0;
 };
 
 // What a GPU renders with. It keeps its pipeline, its sampler's cache and its
