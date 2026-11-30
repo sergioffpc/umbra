@@ -94,3 +94,7 @@
 	path = third_party/json
 	url = https://github.com/nlohmann/json.git
 	shallow = true
+[submodule "third_party/mdns"]
+	path = third_party/mdns
+	url = https://github.com/mjansson/mdns.git
+	shallow = true
