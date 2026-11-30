@@ -8,7 +8,8 @@
 // `umbra devices` lists the devices it can render on, with their hardware
 // (see device_listing.h); `umbra render [--devices=cpu0,gpu0]
 // [--settings=<prim>] [--frames=<start>..<end>] [--step=<step>]
-// [--root=<dir>] [--overwrite] [--stats] <scene>` chooses among them
+// [--root=<dir>] [--overwrite] [--stats] [--no-checkpoint]
+// [--checkpoint-interval=<duration>] <scene>` chooses among them
 // (devices.h), shows them on stderr, and renders each frame of the scene
 // (frames.h) through Hydra, into its run directory (run_directory.h):
 // it commits what changed since the last to the devices, which build their
@@ -17,7 +18,16 @@
 // Denoise, on the chosen GPU of the lowest CUDA ordinal or else on the CPU,
 // and writes the products as OpenEXR files (product_file.h); with --stats,
 // it writes each frame's figures to a JSON Lines report (stats_report.h)
-// in the run directory.
+// in the run directory. While it renders, it writes a checkpoint of the
+// frame in progress in the run directory every 10 minutes, or every
+// --checkpoint-interval, unless --no-checkpoint (checkpoint.h), and deletes
+// it once every frame is written. SIGTERM and SIGTSTP suspend the render:
+// its devices finish their batches, the checkpoint is written, and umbra
+// exits with 75. SIGINT cancels it: its devices finish their batches,
+// nothing of the frame in progress is written, the checkpoint is deleted,
+// and umbra exits with 130. A second signal ends umbra at once, with 1,
+// leaving the last periodic checkpoint (include/umbra/delegate/
+// checkpoint.h).
 // With --cluster=<name>, it is also the coordinator of that cluster: it
 // listens for workers (include/umbra/cluster/tcp_transport.h), claims and
 // announces the cluster's name by mDNS while it renders, refusing to start
@@ -47,7 +57,8 @@
 // errors, warnings and info are shown, -q shows errors only, and the
 // UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
 // The progress of each phase of a render goes there too, and -q hides it.
-// umbra exits with 0 on success, 1 on failure and 2 on a usage error.
+// umbra exits with 0 on success, 1 on failure and 2 on a usage error; a
+// render also with 75 when suspended and 130 when cancelled.
 //
 // The render itself belongs to the render delegate, which syncs the stage
 // into host copies and commits them to every device (see
@@ -89,21 +100,27 @@
 //    frame renders has succeeded, empty the run directory for --overwrite,
 //    or create it, and open the report of --stats in it, if asked for, so
 //    that a run that cannot start leaves the previous one's files as they
-//    were. Then render and write each
-//    frame's products in turn, stopping at the first failure. Each frame
-//    ends with its summary line and its line of the report, and a render of
-//    several frames with the render's summary line
-//    (docs/adr/0023-phases-are-timed-and-reported.md). The cluster's
-//    announcement is withdrawn as the render returns, whether it
-//    succeeded or not.
+//    were. From then on, SIGINT, SIGTERM and SIGTSTP ask the run to stop,
+//    and the checkpoints' thread, unless --no-checkpoint, digests the
+//    stage's layers and writes a checkpoint every interval. Then render and
+//    write each frame's products in turn, stopping at the first failure or
+//    once the run is asked to stop. Each frame ends with its summary line
+//    and its line of the report, and a render of several frames with the
+//    render's summary line
+//    (docs/adr/0023-phases-are-timed-and-reported.md). A run that completes
+//    deletes its checkpoint; one that suspends writes it once more, its
+//    devices stopped; one cancelled deletes it. The cluster's announcement
+//    is withdrawn as the render returns, whether it succeeded or not.
 
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
 #include <signal.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
@@ -123,6 +140,7 @@
 #include <utility>
 #include <vector>
 
+#include "checkpoint.h"
 #include "cli/parser.h"
 #include "device_listing.h"
 #include "devices.h"
@@ -144,6 +162,7 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/version.h"
+#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
@@ -181,6 +200,11 @@ using ::umbra::core::LogLevel;
 constexpr int kExitSuccess = 0;
 constexpr int kExitFailure = 1;
 constexpr int kExitUsage = 2;
+// A render's: suspended, with a checkpoint to try again from later
+// (EX_TEMPFAIL of sysexits.h), and cancelled by SIGINT (128 + SIGINT, as a
+// shell reports a process SIGINT ended).
+constexpr int kExitSuspended = 75;
+constexpr int kExitCancelled = 130;
 
 // -h, --help: taken by umbra and by every command.
 constexpr OptionSpec kHelpOption =
@@ -223,8 +247,8 @@ constexpr OptionSpec kPortOption = umbra::cli::ValueOption(
 
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
-// PrepareRunDirectory, ParseClusterOptions).
-constexpr std::array<OptionSpec, 12> kRenderOptions = {
+// PrepareRunDirectory, ParseRunOptions, ParseClusterOptions).
+constexpr std::array<OptionSpec, 14> kRenderOptions = {
     umbra::cli::ValueOption('\0', "devices", "list", {},
                             "the devices to render on, or none for the "
                             "workers of --cluster alone (default: all)"),
@@ -248,6 +272,11 @@ constexpr std::array<OptionSpec, 12> kRenderOptions = {
     umbra::cli::FlagOption('\0', "stats",
                            "also write each frame's figures to stats.jsonl "
                            "in the run directory"),
+    umbra::cli::FlagOption('\0', "no-checkpoint",
+                           "write no checkpoint of the frame in progress"),
+    umbra::cli::ValueOption('\0', "checkpoint-interval", "duration", {},
+                            "how often to write the checkpoint: 90s, 10m, "
+                            "2h (default: 10m)"),
     kClusterOption,
     kInterfaceOption,
     kPortOption,
@@ -553,6 +582,10 @@ struct RenderRequest {
   umbra::Overwrite overwrite = umbra::Overwrite::kNo;
   // Whether --stats asks for the report.
   Report report = Report::kNone;
+  // How often it writes its checkpoint, of --checkpoint-interval; none for
+  // --no-checkpoint.
+  std::optional<std::chrono::seconds> checkpoint_interval =
+      umbra::kDefaultCheckpointInterval;
   // The cluster it coordinates, if any.
   ClusterOptions cluster;
 };
@@ -609,6 +642,37 @@ std::expected<void, Error> ParseFrameOptions(const ParsedCommand& render,
       .transform([](const umbra::Frames&) {});
 }
 
+// Checks `request`'s run directory root, and reads `render`'s
+// --no-checkpoint and --checkpoint-interval into it. Fails when the root is
+// empty, or the interval is malformed or given with --no-checkpoint.
+std::expected<void, Error> ParseRunOptions(const ParsedCommand& render,
+                                           RenderRequest& request) {
+  if (request.root.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
+  }
+  const bool interval = render.Count("checkpoint-interval") > 0;
+  if (render.Count("no-checkpoint") > 0) {
+    if (interval) {
+      return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                   "render: --checkpoint-interval needs a "
+                                   "checkpoint, which --no-checkpoint "
+                                   "turns off"));
+    }
+    request.checkpoint_interval = std::nullopt;
+    return {};
+  }
+  if (!interval) {
+    return {};
+  }
+  const auto parsed = umbra::ParseInterval(render.Value("checkpoint-interval"));
+  if (!parsed.has_value()) {
+    return std::unexpected(parsed.error());
+  }
+  request.checkpoint_interval = *parsed;
+  return {};
+}
+
 // The scene and options of `umbra render`: exactly one scene.
 std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
   const auto scene = SceneOf(render);
@@ -639,13 +703,13 @@ std::expected<RenderRequest, Error> ParseRender(const ParsedCommand& render) {
       .overwrite = render.Count("overwrite") > 0 ? umbra::Overwrite::kYes
                                                  : umbra::Overwrite::kNo,
       .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
+      .checkpoint_interval = umbra::kDefaultCheckpointInterval,
       .cluster = *cluster,
   };
-  if (request.root.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
-  }
-  if (auto parsed = ParseFrameOptions(render, request); !parsed.has_value()) {
+  const auto parsed = ParseRunOptions(render, request).and_then([&] {
+    return ParseFrameOptions(render, request);
+  });
+  if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
   return request;
@@ -701,11 +765,16 @@ std::expected<void, Error> WritePhase(
 }
 
 // Renders `frame` in `session`, writes its products, each by WritePhase,
-// ends the frame and writes its line to `report`, if any.
-std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
-                                          std::optional<double> frame,
-                                          RunReport* UMBRA_NULLABLE report) {
-  if (auto rendered = session.RenderFrame(frame); !rendered.has_value()) {
+// keeps the figures of the checkpoints written meanwhile, if any, ends the
+// frame and writes its line to `report`, if any. Writes nothing when the
+// run was asked to stop before the frame rendered whole.
+std::expected<umbra::delegate::FrameEnd, Error> RenderAndWrite(
+    umbra::delegate::Session& session, std::optional<double> frame,
+    umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
+    RunReport* UMBRA_NULLABLE report) {
+  const auto rendered = session.RenderFrame(frame);
+  if (!rendered.has_value() ||
+      *rendered == umbra::delegate::FrameEnd::kStopped) {
     return rendered;
   }
   for (const auto& [product, statistics] :
@@ -713,14 +782,19 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
     if (auto written = WritePhase(
             product, frame, session.time_codes_per_second(), statistics.write);
         !written.has_value()) {
-      return written;
+      return std::unexpected(written.error());
     }
+  }
+  if (checkpoints != nullptr) {
+    session.statistics().checkpoints = checkpoints->TakeStatistics();
   }
   session.EndFrame();
   if (report == nullptr) {
-    return {};
+    return rendered;
   }
-  return report->report.Write(report->run, session);
+  return report->report.Write(report->run, session).transform([&] {
+    return *rendered;
+  });
 }
 
 // What a run does, as its plan decides before it starts: how it loads the
@@ -730,6 +804,8 @@ struct RunPlan {
   umbra::delegate::LoadOptions options;
   // The frames it renders.
   umbra::Frames frames;
+  // The path of its render settings prim.
+  std::string settings_path;
   // What its report says of it, with --stats; none without.
   std::optional<umbra::RunIdentity> report;
 };
@@ -763,13 +839,176 @@ std::expected<std::optional<RunReport>, int> StartRun(
   return RunReport{.report = std::move(*file), .run = *plan.report};
 }
 
+// What asks the render to stop: the signals of the process, once its run
+// has started. A signal handler reaches nothing but a global.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
+umbra::delegate::RunControl run_control;
+
+// The handler of SIGINT, SIGTERM and SIGTSTP in a render: the first asks
+// the run to cancel, for SIGINT, or to suspend; a second, while the run
+// stops, ends umbra at once, as a failure, leaving the last periodic
+// checkpoint. Only async-signal-safe calls: an atomic, and _exit.
+extern "C" void RequestRunStop(int signal) {
+  if (run_control.requested() != umbra::delegate::RunStop::kNone) {
+    _exit(kExitFailure);
+  }
+  run_control.Request(signal == SIGINT ? umbra::delegate::RunStop::kCancel
+                                       : umbra::delegate::RunStop::kSuspend);
+}
+
+// Has SIGINT cancel the render, and SIGTERM and SIGTSTP suspend it, as
+// RequestRunStop does. SA_RESTART resumes the system calls a signal
+// interrupts, which the render's threads make and do not all retry. Fails
+// with kUnavailable when the system refuses a handler.
+std::expected<void, Error> HandleRunSignals() {
+  struct sigaction action{};
+  action.sa_handler = RequestRunStop;
+  sigemptyset(&action.sa_mask);
+  action.sa_flags = SA_RESTART;
+  for (const int signal : {SIGINT, SIGTERM, SIGTSTP}) {
+    if (sigaction(signal, &action, nullptr) != 0) {
+      return std::unexpected(
+          Error(ErrorCode::kUnavailable,
+                std::format("cannot handle SIGINT, SIGTERM and SIGTSTP: {}",
+                            std::system_category().message(errno))));
+    }
+  }
+  return {};
+}
+
+// What a checkpoint says of a render of `request`, whose plan is `plan`, in
+// `session`: umbra's version and commit, the scene, the settings and a
+// digest of each of the stage's layers. Fails when a layer cannot be read.
+std::expected<umbra::CheckpointIdentity, Error> CheckpointIdentityOf(
+    const RenderRequest& request, const RunPlan& plan,
+    const umbra::delegate::Session& session) {
+  auto layers = umbra::DigestLayers(session.Layers());
+  if (!layers.has_value()) {
+    return std::unexpected(layers.error());
+  }
+  return umbra::CheckpointIdentity{
+      .umbra = std::string(umbra::core::Version()),
+      .commit = ShortCommit(umbra::core::GetBuildInfo().commit),
+      .scene = std::string(request.scene),
+      .settings = plan.settings_path,
+      .layers = *std::move(layers),
+  };
+}
+
+// Suspends a render, its devices stopped: writes its checkpoint once more
+// to `path` with `checkpoints`, unless --no-checkpoint gave none. Gives
+// umbra's exit status.
+int Suspend(umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
+            const std::string& path) {
+  if (checkpoints == nullptr) {
+    UMBRA_LOG_INFO(kCore,
+                   "Suspended, with no checkpoint (--no-checkpoint): the "
+                   "frame in progress is lost");
+    return kExitSuspended;
+  }
+  const auto written = checkpoints->WriteNow();
+  if (!written.has_value()) {
+    return Failure(written.error());
+  }
+  if (*written) {
+    UMBRA_LOG_INFO(kCore, "Suspended: the checkpoint is {}", path);
+  }
+  return kExitSuspended;
+}
+
+// Ends a render whose last frame ended as `last` says, with `checkpoints`
+// written to `path`, if any: a run that completed deletes its checkpoint;
+// one suspended writes it once more, as Suspend does; one cancelled deletes
+// it. Gives umbra's exit status.
+int EndRun(const umbra::delegate::Session& session,
+           umbra::delegate::FrameEnd last,
+           umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
+           const std::string& path) {
+  if (checkpoints != nullptr) {
+    checkpoints->Stop();
+  }
+  const umbra::delegate::RunStop requested =
+      last == umbra::delegate::FrameEnd::kStopped
+          ? run_control.requested()
+          : umbra::delegate::RunStop::kNone;
+  if (requested == umbra::delegate::RunStop::kSuspend) {
+    return Suspend(checkpoints, path);
+  }
+  if (auto removed = umbra::RemoveCheckpoint(path); !removed.has_value()) {
+    return Failure(removed.error());
+  }
+  if (requested == umbra::delegate::RunStop::kCancel) {
+    UMBRA_LOG_INFO(kCore,
+                   "Cancelled: the frame in progress is not written, and the "
+                   "frames written before it stay");
+    return kExitCancelled;
+  }
+  session.EndRender();
+  return kExitSuccess;
+}
+
+// The checkpoints of a render of `request`, whose plan is `plan`, in
+// `session`, written to `path`: none with --no-checkpoint. Fails as
+// CheckpointIdentityOf does.
+std::expected<std::unique_ptr<umbra::Checkpoints>, Error> StartCheckpoints(
+    const RenderRequest& request, const RunPlan& plan,
+    umbra::delegate::Session& session, const std::string& path) {
+  if (!request.checkpoint_interval.has_value()) {
+    return nullptr;
+  }
+  auto identity = CheckpointIdentityOf(request, plan, session);
+  if (!identity.has_value()) {
+    return std::unexpected(identity.error());
+  }
+  return std::make_unique<umbra::Checkpoints>(
+      session, path, *std::move(identity), *request.checkpoint_interval);
+}
+
+// Renders and writes `frames` in `session`, as RenderAndWrite does, keeping
+// `checkpoints`, if any, on the frame in progress, until one fails, or the
+// run is asked to stop. Gives how the last frame ended.
+std::expected<umbra::delegate::FrameEnd, Error> RenderEach(
+    umbra::delegate::Session& session, const umbra::Frames& frames,
+    umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
+    RunReport* UMBRA_NULLABLE report) {
+  auto last = umbra::delegate::FrameEnd::kRendered;
+  for (std::uint64_t index = 0;
+       index < frames.count() && last == umbra::delegate::FrameEnd::kRendered;
+       ++index) {
+    if (checkpoints != nullptr) {
+      checkpoints->SetFrame(frames.At(index));
+    }
+    const auto rendered =
+        RenderAndWrite(session, frames.At(index), checkpoints, report);
+    if (!rendered.has_value()) {
+      return rendered;
+    }
+    last = *rendered;
+  }
+  return last;
+}
+
+// Warns, for frames at time codes, when the stage's rate in `session` has
+// no fraction, so that the frames' files carry none.
+void WarnOfRate(const umbra::delegate::Session& session,
+                const umbra::Frames& frames) {
+  const double rate = session.time_codes_per_second();
+  if (frames.At(0).has_value() && !umbra::FrameRateOf(rate).has_value()) {
+    UMBRA_LOG_WARNING(kCore,
+                      "The stage's timeCodesPerSecond, {}, is no frame rate; "
+                      "the files will carry no framesPerSecond",
+                      rate);
+  }
+}
+
 // Renders the frames of `plan` of `request`'s scene on `devices`, denoising
 // on the GPU of `gpus` it chooses, starts the run once the session is open,
 // writes its products, and writes each frame's line to its report, if any.
 // After the run directory is emptied, the run can still fail before a file
-// is written: when the report cannot be opened, and in the first frame's
-// sync, commit (a product's file not writable, invalid settings), render
-// or denoise.
+// is written: when the report cannot be opened, the signals cannot be
+// handled or a layer cannot be digested, and in the first frame's sync,
+// commit (a product's file not writable, invalid settings), render or
+// denoise. A run that fails keeps its last checkpoint.
 int RenderFrames(const RenderRequest& request, const RunPlan& plan,
                  std::span<umbra::device::Device* const> devices,
                  std::span<const umbra::delegate::Gpu> gpus) {
@@ -784,29 +1023,30 @@ int RenderFrames(const RenderRequest& request, const RunPlan& plan,
   if (!session.has_value()) {
     return Failure(session.error());
   }
+  (*session)->SetRunControl(run_control);
   auto report = StartRun(plan, request.overwrite);
   if (!report.has_value()) {
     return report.error();
   }
-  RunReport* UMBRA_NULLABLE const lines =
-      report->has_value() ? &**report : nullptr;
-  const umbra::Frames& frames = plan.frames;
-  // A frame's files carry the stage's rate only when it has a fraction.
-  const double rate = (*session)->time_codes_per_second();
-  if (frames.At(0).has_value() && !umbra::FrameRateOf(rate).has_value()) {
-    UMBRA_LOG_WARNING(kCore,
-                      "The stage's timeCodesPerSecond, {}, is no frame rate; "
-                      "the files will carry no framesPerSecond",
-                      rate);
+  if (auto handled = HandleRunSignals(); !handled.has_value()) {
+    return Failure(handled.error());
   }
-  for (std::uint64_t index = 0; index < frames.count(); ++index) {
-    if (auto rendered = RenderAndWrite(**session, frames.At(index), lines);
-        !rendered.has_value()) {
-      return Failure(rendered.error());
-    }
+  const std::string checkpoint =
+      (std::filesystem::path(plan.options.directory) / umbra::kCheckpointFile)
+          .string();
+  // Stopped, as declared after the session, before it is destroyed.
+  const auto checkpoints =
+      StartCheckpoints(request, plan, **session, checkpoint);
+  if (!checkpoints.has_value()) {
+    return Failure(checkpoints.error());
   }
-  (*session)->EndRender();
-  return kExitSuccess;
+  WarnOfRate(**session, plan.frames);
+  const auto last = RenderEach(**session, plan.frames, checkpoints->get(),
+                               report->has_value() ? &**report : nullptr);
+  if (!last.has_value()) {
+    return Failure(last.error());
+  }
+  return EndRun(**session, *last, checkpoints->get(), checkpoint);
 }
 
 // What the report says of a render of `request` on `chosen`, among
@@ -947,6 +1187,7 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request,
   RunPlan plan{
       .options = request.options,
       .frames = *frames,
+      .settings_path = read->settings_path,
       .report = std::move(report),
   };
   plan.options.directory = directory.string();

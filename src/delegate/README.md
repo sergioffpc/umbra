@@ -24,6 +24,9 @@ Public headers (`include/umbra/delegate/`):
 - `frame_statistics.h`: the figures of a render: each phase's time and
   sizes, per frame and per render product, and the host's peak RSS, which
   the session keeps as each phase ends.
+- `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
+  cancel, `RunControl`, how its frames end, and what a checkpoint holds of
+  its frame in progress.
 
 Sources (`src/delegate/`):
 
@@ -67,7 +70,10 @@ Sources (`src/delegate/`):
 - `commit_description.h`: the debug description of a commit.
 - `plural.h`: the words of a count in the messages logged.
 - `render_pass.h`: the render pass and the render buffers; it runs the
-  denoise of a product's color once the devices have rendered it.
+  denoise of a product's color once the devices have rendered it, and
+  stops the devices once the run is asked to stop.
+- `frame_progress.h`: the frame in progress, product by product, from
+  which a checkpoint is taken while the devices render.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and
   whether the denoise reads it; and the image a render product renders.

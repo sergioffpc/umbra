@@ -91,9 +91,8 @@ struct BatchSource {
 
 // Renders the batches of passes it takes from `passes`' counter, recording
 // each into its log, on the arena it runs in, into `target`, and writes the
-// film into `host` after every batch or once after the last, as `frame`
-// asks. Returns when the counter has no pass left; fails as
-// PassCounter::ForEachBatch does.
+// film into `host` as a device::FilmHandOff of `frame` decides. Returns when
+// the counter has no pass left; fails as PassCounter::ForEachBatch does.
 [[nodiscard]] std::expected<void, core::Error> RenderBatches(
     const RenderInputs& inputs, const device::FrameParameters& frame,
     const BatchSource& passes, device::HostFilm& host,

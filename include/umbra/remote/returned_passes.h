@@ -73,8 +73,8 @@ class ReturnedPasses final : public device::PassFeed {
   // passes of a returned range when there is one, else new passes from the
   // counter, as PassCounter::Take cuts them. The block is held until Count
   // and Return account for all of its passes. Empty when no pass is at
-  // hand, which leaves the passes spent only when IsSpent says so: a block
-  // held may still come back.
+  // hand, or once the counter is stopped, which leaves the passes spent
+  // only when IsSpent says so: a block held may still come back.
   [[nodiscard]] device::PassBatch TakeBlock(std::uint32_t size)
       UMBRA_EXCLUDES(mutex_);
 
@@ -89,9 +89,10 @@ class ReturnedPasses final : public device::PassFeed {
   // caller's accounting, which ends the process with a fatal message.
   void Count(std::uint64_t passes) UMBRA_EXCLUDES(mutex_);
 
-  // Whether no pass is left to hand out, now or later: every pass of the
-  // counter taken, none returned, and no block held. It may stop being so
-  // only through TakeBlock and Return, which spent passes give nothing to.
+  // Whether no pass is left to hand out, now or later: the counter
+  // stopped, or every pass of it taken, none returned, and no block held. It
+  // may stop being so only through TakeBlock and Return, which spent passes
+  // give nothing to.
   [[nodiscard]] bool IsSpent() const UMBRA_EXCLUDES(mutex_);
 
   // Holds no block any more: no pass held will come back, as when the
@@ -104,6 +105,11 @@ class ReturnedPasses final : public device::PassFeed {
   // `woken` once it has the batch, or none.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override
       UMBRA_EXCLUDES(mutex_);
+
+  // The counter has been stopped (device::PassCounter::Stop): wakes the
+  // devices waiting in Take, which then give nothing, and the coordinator's
+  // wait, which then finds the passes spent.
+  void OnCounterStopped() override UMBRA_EXCLUDES(mutex_);
 
  private:
   // Takes `passes` off those held, ending the process with a fatal message

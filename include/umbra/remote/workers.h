@@ -91,6 +91,16 @@
 // not wait for a worker that is still catching up, nor does its failure
 // stop the render: it renders nothing of the run, with a warning.
 //
+// A run that suspends or is cancelled
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) stops the counter
+// of the product rendering (device::PassCounter::Stop), which then counts as
+// spent: every worker's next request gets an empty block, so each finishes
+// the blocks it holds, at most about two of kBlockTime
+// (include/umbra/remote/blocks.h), and sends its film and its count as at
+// the end of a product. The coordinator merges them, with the ranges of the
+// passes they hold, into its own film, which a checkpoint keeps; then the
+// run ends, and each worker goes back to looking for a coordinator.
+//
 // A worker that renders, and fails a commit or a render, or whose
 // connections close during the run without leaving it, fails the render
 // with an error that names it.
@@ -452,7 +462,8 @@ class Workers final : public device::Device {
   [[nodiscard]] bool HasLeftAfterWaiting(const Member& member)
       UMBRA_EXCLUDES(mutex_);
   // Returns to the product's counter the passes of the blocks recorded in
-  // `state` after the first `taken`, and gives how many.
+  // `state` after the first `taken`, and gives how many; the record keeps
+  // the first `taken`, those the member's film holds.
   [[nodiscard]] std::uint64_t ReturnBlocks(MemberState& state,
                                            std::uint64_t taken)
       UMBRA_REQUIRES(mutex_);
@@ -478,12 +489,16 @@ class Workers final : public device::Device {
   [[nodiscard]] std::vector<std::expected<void, core::Error>> SendChangeSet(
       std::span<Member* const> members,
       std::span<const std::span<const std::byte>> parts) UMBRA_EXCLUDES(mutex_);
+  // The passes the films of `members` hold: of each, the first passes of
+  // the blocks recorded for it, as many as its film holds.
+  [[nodiscard]] device::PassRanges RangesOf(std::span<Member* const> members)
+      UMBRA_EXCLUDES(mutex_);
   // Merges the films of `members`, laid out as `layout`, in the order of
-  // their session ids, into `film`; leaves it with no pass when they
-  // rendered none.
+  // their session ids, into `film`, as holding the passes of `ranges`;
+  // leaves it with no pass when they rendered none.
   [[nodiscard]] static std::expected<void, core::Error> MergeFilms(
-      std::span<Member* const> members, const device::FilmLayout& layout,
-      device::HostFilm& film);
+      std::span<Member* const> members, const device::PassRanges& ranges,
+      const device::FilmLayout& layout, device::HostFilm& film);
 
   // Where workers connect; never null.
   cluster::Listener* listener_;

@@ -5,10 +5,10 @@
 # lib/ as it does when installed.
 
 umbra_add_executable(umbra
-                     SOURCES main.cc channels.cc cli/parser.cc cpu_check.cc
-                             device_listing.cc devices.cc frames.cc
-                             movies.cc product_file.cc run_directory.cc stats_report.cc
-                             tev.cc
+                     SOURCES main.cc channels.cc checkpoint.cc cli/parser.cc
+                             cpu_check.cc device_listing.cc devices.cc
+                             frames.cc movies.cc product_file.cc
+                             run_directory.cc stats_report.cc tev.cc
                      DEPENDS core cluster delegate device device::cpu device::gpu
                              discovery movie remote ext::mdns ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv

@@ -21,12 +21,14 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
@@ -88,6 +90,8 @@ struct RenderPlan {
   // The name of the RenderSettings prim the render uses, the last element
   // of its path: "final" for /Render/final.
   std::string settings;
+  // Its path: "/Render/final".
+  std::string settings_path;
   // The products of the settings, in their order. Empty for settings
   // without products, whose implicit product's file always holds the frame.
   std::vector<PlannedProduct> products;
@@ -141,6 +145,17 @@ class Display {
   virtual void Update(const device::PixelWindow& region) = 0;
   // The product has rendered, or failed.
   virtual void End() = 0;
+};
+
+// A layer of the stage, as a digest of its contents reads it.
+struct LayerSource {
+  // Its identifier: its path, or an anonymous layer's tag.
+  std::string identifier;
+  // The file that holds it; empty when no regular file does, as for an
+  // anonymous layer or one inside a package.
+  std::string file;
+  // Its text, when no file holds it; empty otherwise.
+  std::string text;
 };
 
 // What a render keeps alive while it renders: the stage, its render index
@@ -298,8 +313,36 @@ class Session {
   // and with Open Image Denoise's error, naming the product's file, when a
   // denoise fails.
   // The session renders no further frame then.
-  [[nodiscard]] std::expected<void, core::Error> RenderFrame(
+  //
+  // With a run control (SetRunControl), a run asked to stop renders nothing
+  // more: RenderFrame gives kStopped at once when it was asked before the
+  // frame, and otherwise once the product rendering has stopped, its
+  // devices having finished their batches, without denoising it nor
+  // rendering the products after it. Its products must not be written: the
+  // frame's progress (Checkpoint) holds what it rendered.
+  [[nodiscard]] std::expected<FrameEnd, core::Error> RenderFrame(
       std::optional<double> frame);
+
+  // The checkpoint of frame `frame`, the frame in progress of the run
+  // (include/umbra/delegate/checkpoint.h): once its render has
+  // started, its products rendered with the passes their render buffers
+  // hold, the product rendering with those its devices' films hold, which
+  // it asks the devices to copy and waits for, until `stop`, and the others
+  // with none; before, every product of the frame before, with none. The
+  // products' files are known only once the frame has started. It holds
+  // the size and modification time of the textures the devices hold. None
+  // before the first frame has started. Callable from any thread while the
+  // session renders, but not while it is destroyed.
+  [[nodiscard]] std::optional<CheckpointFrame> Checkpoint(
+      std::optional<double> frame, const std::stop_token& stop);
+
+  // Has `control`, which outlives the session, ask its run to stop
+  // (include/umbra/delegate/checkpoint.h), from the next frame on.
+  void SetRunControl(const RunControl& control UMBRA_LIFETIME_CAPTURE_BY_THIS);
+
+  // The layers of the stage, as the checkpoint's identity of the run
+  // digests them.
+  [[nodiscard]] std::vector<LayerSource> Layers() const;
 
   // Its state, with OpenUSD's types: the delegate's own, defined in
   // src/delegate/session.cc so that no OpenUSD type reaches this header.

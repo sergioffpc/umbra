@@ -13,18 +13,24 @@
 // values are ACEScg (see include/umbra/ext/ocio/ocio.h). Its display window is
 // the whole image, from (0, 0) to the resolution; its data window, the region
 // holding pixels, may be smaller, offset, or larger (see
-// include/umbra/device/image.h).
+// include/umbra/device/image.h). A multipart OpenEXR file holds several such
+// images, its parts, each with a header of its own: a run's checkpoint is
+// one (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The bridge
+// also digests contents with OpenImageIO's SHA-1, as the checkpoint's
+// identity of a run does with its layers.
 
 #ifndef UMBRA_EXT_OIIO_OIIO_H_
 #define UMBRA_EXT_OIIO_OIIO_H_
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "umbra/core/error.h"
@@ -152,6 +158,51 @@ struct ExrHeader {
 // one of them, and kUnavailable when the file cannot be read.
 [[nodiscard]] std::expected<std::vector<float>, core::Error> ReadExrRgb(
     std::string_view file, std::string_view layer);
+
+// An attribute of a part's header: a string, an integer or a double.
+struct ExrAttribute {
+  // Its name ("umbra:passes").
+  std::string_view name;
+  // Its value.
+  std::variant<std::string_view, std::int32_t, double> value;
+};
+
+// One part of a multipart OpenEXR file, as WriteMultipartExr writes it:
+// float32 channels over its data window.
+struct ExrPart {
+  // Its name, unique in the file: the "name" of its header.
+  std::string_view name;
+  // Its display window and its data window, as ExrImage's.
+  std::array<std::int32_t, 2> resolution{};
+  std::array<std::int32_t, 2> data_origin{};
+  std::array<std::int32_t, 2> data_size{};
+  // Its layers, in the order their channels are written; their formats
+  // are ignored, as every channel is float32.
+  std::span<const ExrLayer> layers;
+  // The other attributes of its header.
+  std::span<const ExrAttribute> attributes;
+};
+
+// Writes `parts`, at least one, as the parts of one OpenEXR file at
+// `file`, in their order, compressed as kExrCompression says: into a file
+// named after it with .tmp appended, in its directory, created with its
+// missing parents, which is flushed to the disk, then renamed over `file`,
+// so that a crash leaves either the old file or the new one whole. The
+// file is OpenEXR whatever its name. Fails with kUnavailable when it
+// cannot, the file left as it was.
+[[nodiscard]] std::expected<ExrWritten, core::Error> WriteMultipartExr(
+    std::string_view file, std::span<const ExrPart> parts);
+
+// The SHA-1 digest of `bytes`, as 40 hex digits. SHA-1 is broken against
+// a forger, not against chance: two contents that differ by accident do
+// not share a digest.
+[[nodiscard]] std::string Sha1(std::span<const std::byte> bytes);
+
+// The SHA-1 digest of the contents of the file at `path`, as Sha1 gives
+// it, read a megabyte at a time. Fails with kUnavailable when it cannot be
+// read.
+[[nodiscard]] std::expected<std::string, core::Error> Sha1OfFile(
+    std::string_view path);
 
 }  // namespace umbra::ext::oiio
 

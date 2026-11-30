@@ -37,7 +37,8 @@
 //                  "merge": {"seconds": 0.038},
 //                  "denoise": {"seconds": 0.845},
 //                  "write": {"seconds": 0.096, ...,
-//                            "blocked_seconds": null, ...}}]}
+//                            "blocked_seconds": null, ...}}],
+//    "checkpoints": {"seconds": 0.71, "written": 1, "bytes": 33182510}}
 //
 // A product's pixels are its render's, which its denoise, when it has one,
 // denoises all of. The commit's count of devices, and a product's count of
@@ -317,6 +318,15 @@ Value ProductOf(const delegate::ProductStatistics& product) {
   return members;
 }
 
+// The checkpoints written while the frame rendered.
+Value CheckpointsOf(const delegate::CheckpointStatistics& checkpoints) {
+  return Object{
+      {.name = "seconds", .value = Seconds(checkpoints.time)},
+      {.name = "written", .value = checkpoints.written},
+      {.name = "bytes", .value = checkpoints.bytes},
+  };
+}
+
 // The whole line of `frame`, in the order the README lists its fields.
 Value LineOf(const RunIdentity& run, const std::string& settings_path,
              const delegate::LoadStatistics& load,
@@ -331,6 +341,7 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
       {.name = "sync", .value = SyncOf(frame.sync)},
       {.name = "commit", .value = CommitOf(frame.commit)},
       {.name = "products", .value = ArrayOf(frame.products, ProductOf)},
+      {.name = "checkpoints", .value = CheckpointsOf(frame.checkpoints)},
   };
 }
 

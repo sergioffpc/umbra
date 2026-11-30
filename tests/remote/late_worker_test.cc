@@ -185,6 +185,7 @@ class CameraDevice final : public device::Device {
     }
     std::vector<float> means(static_cast<std::size_t>(layout->floats));
     std::uint64_t rendered = 0;
+    device::PassRanges ranges;
     auto done = passes.ForEachBatch(
         1, batches, [&](device::PassBatch batch) -> std::expected<void, Error> {
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
@@ -194,6 +195,7 @@ class CameraDevice final : public device::Device {
                   {.before = rendered, .batch = 1});
             }
             ++rendered;
+            ranges.Add({.first = pass, .end = pass + 1});
             journal_->Record(name_, pass);
             if (rendered == 1 && waits_for_.has_value()) {
               static_cast<void>(
@@ -206,7 +208,7 @@ class CameraDevice final : public device::Device {
     if (!done.has_value()) {
       return done;
     }
-    return film.Write(layout->floats, rendered, [&](std::span<float> into) {
+    return film.Write(layout->floats, ranges, [&](std::span<float> into) {
       std::ranges::copy(means, into.begin());
       return std::expected<void, Error>();
     });

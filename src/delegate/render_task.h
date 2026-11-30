@@ -67,17 +67,27 @@ using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 // the last frame's pixels until the devices render over them; they are
 // created again, set to 0, when it does. The denoiser of the denoisedColor
 // vars is created for the first product that has one, and serves every
-// later product and frame.
+// later product and frame. With a progress, it tells it the frame's
+// products as they start, each with the vars its devices render, so that a
+// checkpoint can read them; with a run control, it renders no further
+// product once the run is asked to stop.
 class RenderTask final : public pxr::HdTask {
  public:
   // Syncs the prims of the render index whose render delegate is
   // `delegate`, denoises on `denoise_device`, keeps the products' figures in
-  // `statistics`, and shows the products on `display`, if any; both outlive
+  // `statistics` and shows the products on `display`, if any; all outlive
   // it.
   RenderTask(RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
              pxr::SdfPath settings, DenoiseDevice denoise_device,
              FrameStatistics& statistics UMBRA_LIFETIMEBOUND,
              Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND);
+
+  // Tells `progress`, if any, how far each frame is, and stops once
+  // `control`, if any, asks; both outlive it. Neither is, until this is
+  // called.
+  void SetTracking(
+      FrameProgress* UMBRA_NULLABLE progress UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      const RunControl* UMBRA_NULLABLE control UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // Runs after the sprims sync and before the rprims: reads the render tags
   // of the settings, then has the delegate choose the shutter and the
@@ -93,10 +103,16 @@ class RenderTask final : public pxr::HdTask {
   // The render tags Sync read: Hydra syncs only the rprims tagged so.
   [[nodiscard]] const pxr::TfTokenVector& GetRenderTags() const override;
 
-  // What the last Execute rendered: fails with the error of the product that
-  // failed, which stops the render. None when the commit failed, or before
+  // What the last Execute rendered: every product, or those before the run
+  // was asked to stop; fails with the error of the product that failed,
+  // which stops the render. None when the commit failed, or before
   // Execute.
-  [[nodiscard]] std::optional<std::expected<void, core::Error>> TakeResult();
+  [[nodiscard]] std::optional<std::expected<FrameEnd, core::Error>>
+  TakeResult();
+
+  // Sets the frame the next Execute renders, none for the default time,
+  // as the progress names it.
+  void SetFrame(std::optional<double> frame) { frame_ = frame; }
 
   // The render buffers of each product rendered last, in the settings'
   // order.
@@ -106,9 +122,14 @@ class RenderTask final : public pxr::HdTask {
   }
 
  private:
-  // Renders each product of `committed`.
-  [[nodiscard]] std::expected<void, core::Error> Render(
+  // Renders each product of `committed`, until the run is asked to stop.
+  [[nodiscard]] std::expected<FrameEnd, core::Error> Render(
       const Committed& committed);
+  // Tells the progress, if any, that the frame of `committed` starts, with
+  // its products.
+  void BeginFrame(const Committed& committed);
+  // Whether the run is asked to stop.
+  [[nodiscard]] bool IsStopRequested() const;
   // Binds the render buffers of `product`, the `index`th, to its render pass
   // state: those it has, while their layout fits it, or new ones.
   [[nodiscard]] std::expected<void, core::Error> Bind(
@@ -140,6 +161,12 @@ class RenderTask final : public pxr::HdTask {
   FrameStatistics* statistics_;
   // What shows the products, if anything; outlives it.
   Display* UMBRA_NULLABLE display_;
+  // What a checkpoint reads the frame's progress from, if anything, and
+  // what asks the run to stop, if anything; both outlive it.
+  FrameProgress* UMBRA_NULLABLE progress_ = nullptr;
+  const RunControl* UMBRA_NULLABLE control_ = nullptr;
+  // See SetFrame.
+  std::optional<double> frame_;
   // One render pass per product index, created as more products appear and
   // kept across frames.
   std::vector<std::shared_ptr<RenderPass>> passes_;
@@ -150,7 +177,7 @@ class RenderTask final : public pxr::HdTask {
   std::vector<BufferLayout> layouts_;
   std::vector<std::shared_ptr<pxr::HdRenderPassState>> states_;
   // What the last Execute gave, until TakeResult takes it.
-  std::optional<std::expected<void, core::Error>> result_;
+  std::optional<std::expected<FrameEnd, core::Error>> result_;
 };
 
 }  // namespace umbra::delegate::internal

@@ -33,6 +33,7 @@
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <optional>
@@ -40,8 +41,10 @@
 #include <vector>
 
 #include "denoiser.h"
+#include "frame_progress.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
@@ -131,6 +134,26 @@ struct DenoiseBuffers {
   std::vector<RenderBuffer*> outputs;
 };
 
+// How the render of a product is followed from outside the render pass: a
+// checkpoint reads its progress, and the run may ask it to stop
+// (include/umbra/delegate/checkpoint.h).
+struct ProductTracking {
+  // What a checkpoint reads the product's progress from; null when nothing
+  // does. It outlives the render.
+  FrameProgress* UMBRA_NULLABLE progress = nullptr;
+  // The product's index among the frame's, in `progress`.
+  std::size_t index = 0;
+  // What asks the run to stop; null when nothing does. It outlives the
+  // render.
+  const RunControl* UMBRA_NULLABLE control = nullptr;
+};
+
+// The source a device renders for the render var whose AOV is `name`; none
+// for denoisedColor, lpe, primvar and a name umbra does not know, whose
+// buffers no device fills.
+[[nodiscard]] std::optional<device::VarSource> RenderedSourceOf(
+    const pxr::TfToken& name);
+
 // The float32 format of `channels` channels, 1 to 4; HdFormatInvalid for
 // any other count.
 [[nodiscard]] pxr::HdFormat FloatFormat(std::uint32_t channels);
@@ -154,6 +177,13 @@ struct DenoiseBuffers {
 // product as its passes render, from a host thread of its own that merges
 // the devices' films every few hundred milliseconds, then once merged, and
 // once more when it has been denoised.
+// When SetProduct's tracking gives a progress, the pass tells it as the
+// product starts and ends, with the passes its buffers hold, so that a
+// checkpoint can read it, and asks the devices for copies of their films
+// when a checkpoint does. When it gives a run control, a host thread of its
+// own watches it while the devices render, and stops the product's counter
+// once the run is asked to stop: the devices finish their batches, the
+// films are merged, and the product is not denoised.
 class RenderPass final : public pxr::HdRenderPass {
  public:
   // Renders on `devices`, which outlive it. `collection` is Hydra's and
@@ -172,6 +202,9 @@ class RenderPass final : public pxr::HdRenderPass {
       ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  // How the next Execute's product is followed; nothing follows it until
+  // this is called.
+  void SetTracking(ProductTracking tracking);
 
   // What the last Execute gave: fails with the first device's error, in
   // order, naming it, with kUnavailable when no device took the passes, or
@@ -191,10 +224,23 @@ class RenderPass final : public pxr::HdRenderPass {
  private:
   // Renders the product on every device, merges their films into the
   // render buffers of `vars`, and shows `shown`, every var's buffer, on the
-  // display.
+  // display; tells the progress, if any, as it starts and ends.
   [[nodiscard]] std::expected<void, core::Error> Render(
       std::span<const device::FilmVar> vars,
       std::span<const RenderedVar> shown);
+  // Renders the product, as Render does, with `frame`, whose films are laid
+  // out as `layout` and copied when `copies` asks.
+  [[nodiscard]] std::expected<void, core::Error> RenderOnce(
+      const device::FrameParameters& frame, const device::FilmLayout& layout,
+      device::CopyRequest& copies, std::span<const device::FilmVar> vars,
+      std::span<const RenderedVar> shown);
+  // Tells the progress, if any, that the product starts rendering from
+  // `rendering`.
+  void BeginTracking(const RenderingProduct& rendering) const;
+  // Tells the progress, if any, that the product has ended: its render
+  // buffers, those of `vars`, hold the passes of `merged`, or it failed.
+  void EndTracking(const std::expected<device::PassRanges, core::Error>& merged,
+                   std::span<const device::FilmVar> vars) const;
   // Denoises the product's color into `buffers`' outputs, if any.
   [[nodiscard]] std::expected<void, core::Error> Denoise(
       const DenoiseBuffers& buffers);
@@ -208,6 +254,11 @@ class RenderPass final : public pxr::HdRenderPass {
   ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
   Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
   Display* UMBRA_NULLABLE display_ = nullptr;
+  ProductTracking tracking_;
+  // How the last Execute's product ended: whole, or with its counter
+  // stopped, so that it holds fewer passes than it asks for.
+  enum class ProductEnd : std::uint8_t { kWhole, kStopped };
+  ProductEnd end_ = ProductEnd::kWhole;
   // What the last Execute gave, until TakeResult takes it.
   std::optional<std::expected<void, core::Error>> result_;
 };

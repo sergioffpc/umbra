@@ -13,12 +13,14 @@ Public headers (`include/umbra/remote/`):
   coordinator's workers as the last device of its render. It accepts the
   workers that connect, sends each change set to those that render the run,
   hands them blocks of the product's passes, takes back as returned ranges
-  the passes a worker that leaves did not render, and merges their films.
-  Those present at the run's first commit render it; without devices of its
-  own, the coordinator waits there for one. One that joins later catches up
-  from a snapshot of the stage, then renders the product rendering, unless
-  its passes are spent, or the next. Both ends send a heartbeat every
-  second.
+  the passes a worker that leaves did not render, and merges their films,
+  with the ranges of the blocks they rendered. A counter stopped, as the
+  run suspends or is cancelled, hands out no more blocks: each worker
+  finishes those it holds and sends its film. Those present at the run's
+  first commit render it; without devices of its own, the coordinator
+  waits there for one. One that joins later catches up from a snapshot of
+  the stage, then renders the product rendering, unless its passes are
+  spent, or the next. Both ends send a heartbeat every second.
 - `worker.h`: `Serve`, a worker's service of one coordinator: its devices
   commit each change set and render each product from the blocks it asks
   for, and it sends one merged film per product. Asked to stop, it leaves

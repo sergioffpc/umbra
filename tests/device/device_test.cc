@@ -9,7 +9,9 @@
 // merge is right when each value is the mean of the films' means weighted
 // by their passes, which is the mean of every sample, when a device that
 // rendered nothing is left out, and when the films are taken in a fixed
-// order, so the same counts give the same bits.
+// order, so the same counts give the same bits. A checkpoint merges copies
+// of the films taken while the devices render: the ranges of passes it
+// records are right when they are exactly the passes its means average.
 
 #include "umbra/device/device.h"
 
@@ -164,8 +166,10 @@ FilmVar ColorOf(std::span<float> buffer) {
 // Writes `means`, the mean of `passes` passes, into `film`.
 void WriteFilm(HostFilm& film, const std::vector<float>& means,
                std::uint64_t passes) {
-  const auto written =
-      film.Write(means.size(), passes, [&](std::span<float> into) {
+  const auto written = film.Write(
+      means.size(),
+      PassRanges{{.first = 0, .end = static_cast<std::uint32_t>(passes)}},
+      [&](std::span<float> into) {
         std::ranges::copy(means, into.begin());
         return std::expected<void, core::Error>();
       });
@@ -247,15 +251,138 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   HostFilm film;
   WriteFilm(film, {1.0F, 2.0F}, 4);
 
-  const auto written = film.Write(2, 8, [](std::span<float>) {
-    return std::expected<void, core::Error>(std::unexpected(
-        core::Error(core::ErrorCode::kUnavailable, "copy failed")));
-  });
+  const auto written =
+      film.Write(2, PassRanges{{.first = 0, .end = 8}}, [](std::span<float>) {
+        return std::expected<void, core::Error>(std::unexpected(
+            core::Error(core::ErrorCode::kUnavailable, "copy failed")));
+      });
 
   EXPECT_FALSE(written.has_value());
   std::uint64_t passes = 1;
   film.Read([&](const FilmView& view) { passes = view.passes; });
   EXPECT_EQ(passes, 0U);
+}
+
+// Touching ranges merge into one, whatever the order they come in, and
+// their passes are counted once each.
+TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
+  PassRanges ranges;
+  ranges.Add({.first = 8, .end = 12});
+  ranges.Add({.first = 0, .end = 4});
+  ranges.Add({.first = 4, .end = 6});
+  ranges.Add({.first = 20, .end = 22});
+
+  EXPECT_EQ(ranges.passes(), 12U);
+  EXPECT_EQ(ranges, (PassRanges{{.first = 0, .end = 6},
+                                {.first = 8, .end = 12},
+                                {.first = 20, .end = 22}}));
+  ranges.Add({.first = 6, .end = 8});
+  EXPECT_EQ(ranges,
+            (PassRanges{{.first = 0, .end = 12}, {.first = 20, .end = 22}}));
+}
+
+// A stopped counter hands out no more passes: a device's loop ends after
+// the batch it renders, and no pass is handed out after, whatever is left.
+TEST(PassCounterTest, HandsOutNothingOnceStopped) {
+  PassCounter passes(64);
+  BatchLog unrecorded;
+  std::uint32_t taken = 0;
+  const std::expected<void, std::string> rendered =
+      passes.ForEachBatch(4, unrecorded, [&](PassBatch batch) {
+        taken += batch.size();
+        if (taken == 8) {
+          passes.Stop();
+        }
+        return std::expected<void, std::string>();
+      });
+
+  EXPECT_TRUE(rendered.has_value());
+  EXPECT_EQ(taken, 8U);
+  EXPECT_TRUE(passes.IsStopped());
+  EXPECT_TRUE(passes.Take(1).IsEmpty());
+}
+
+// The sample of `pass` at `value`, one of a film's floats: distinct for
+// every pass, so a mean tells which passes it averages.
+float SampleOf(std::uint32_t pass, std::size_t value) {
+  return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
+}
+
+// A checkpoint taken while two devices render: the host raises copy
+// requests as the devices take batches, and merges whatever copies their
+// films hold. The ranges the merge gives are exactly the passes its means
+// average, every copy of every film: as many passes, and the mean of
+// SampleOf over them.
+TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
+  constexpr std::uint32_t kPasses = 4096;
+  PassCounter passes(kPasses);
+  CopyRequest copies;
+  FrameParameters frame;
+  frame.copies = &copies;
+  std::array<HostFilm, 2> films;
+  const FilmLayout layout = TwoPixels();
+  const std::size_t floats = layout.floats;
+  const auto device = [&](HostFilm& host, std::uint32_t size) {
+    FilmHandOff hand_off(frame, host);
+    std::vector<float> film(floats, 0.0F);
+    BatchLog unrecorded;
+    const auto copy = [&](std::span<float> into) {
+      std::ranges::copy(film, into.begin());
+      return std::expected<void, core::Error>();
+    };
+    const std::expected<void, core::Error> rendered = passes.ForEachBatch(
+        size, unrecorded,
+        [&](PassBatch batch) -> std::expected<void, core::Error> {
+          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+            const PassCounts counts{
+                .before = hand_off.passes() + (pass - batch.first),
+                .batch = 1,
+            };
+            for (std::size_t value = 0; value < floats; ++value) {
+              film.at(value) =
+                  UpdateMean(film.at(value), SampleOf(pass, value), counts);
+            }
+          }
+          return hand_off.AfterBatch(batch, floats, copy);
+        });
+    EXPECT_TRUE(rendered.has_value());
+    EXPECT_TRUE(hand_off.AtTheEnd(floats, copy).has_value());
+  };
+  // Checks the merge of what the films hold now.
+  const auto check = [&] {
+    std::vector<float> buffer(floats, 0.0F);
+    const std::array vars = {ColorOf(buffer)};
+    PassRanges ranges;
+    const std::uint64_t merged = MergeFilms(films, layout, vars, &ranges);
+    ASSERT_EQ(ranges.passes(), merged);
+    if (merged == 0) {
+      return;
+    }
+    for (std::size_t value = 0; value < floats; ++value) {
+      double sum = 0.0;
+      for (const PassBatch& range : ranges.ranges()) {
+        for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+          sum += static_cast<double>(SampleOf(pass, value));
+        }
+      }
+      EXPECT_NEAR(buffer.at(value), sum / static_cast<double>(merged), 1e-3);
+    }
+  };
+
+  {
+    const std::jthread first([&] { device(films.at(0), 3); });
+    const std::jthread second([&] { device(films.at(1), 5); });
+    while (passes.taken() < passes.count()) {
+      static_cast<void>(copies.Raise());
+      check();
+      std::this_thread::yield();
+    }
+  }
+
+  check();
+  PassRanges all;
+  static_cast<void>(MergeFilms(films, layout, {}, &all));
+  EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
 }
 
 }  // namespace

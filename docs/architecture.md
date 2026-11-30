@@ -175,7 +175,7 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, refuses a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and writes the checkpoint of the frame in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, refuses a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. | `apps/umbra/main.cc` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
@@ -255,7 +255,9 @@ umbra render scene.usda                                     apps/umbra
   open the stage                          [load]            ext::usd
   create the run directory, or empty it for --overwrite,    apps/umbra
     and open the --stats report in it
-  for each frame:
+  handle the stop signals; digest the stage's layers and    apps/umbra
+    start the checkpoints' thread
+  for each frame, until the run is asked to stop:
     sync the prims that changed into host [sync]            delegate
       copies (subdivision surfaces are diced here)
     commit the change set to every device [commit]          delegate
@@ -273,6 +275,8 @@ umbra render scene.usda                                     apps/umbra
         OpenEXR file in the run directory
     the frame's summary line                                delegate
     the frame's line of the --stats report                  apps/umbra
+  completed or cancelled: delete the checkpoint;            apps/umbra
+    suspended: write it            [checkpoint]
   the render's summary line, for more than one frame        delegate
   with --cluster: withdraw the announcement                 discovery
 ```
@@ -319,6 +323,64 @@ run's identity included, serialized by `ext::json` and written to
 `stats.jsonl` in the run directory in one `write(2)`; the file is opened
 once the stage has loaded, as the run directory is prepared, before the
 first frame.
+
+### Suspending, cancelling and checkpoints
+
+```text
+ signal handler ── SIGTERM, SIGTSTP: suspend ─┐   RunControl, one atomic:
+                └─ SIGINT: cancel ────────────┴─► the first request wins
+                                                       │
+ session: before each frame and each product ◄─────────┤
+ render pass: a thread polls it every 20 ms ◄──────────┘
+                └─► stops the pass counter: no new batch
+ devices ── finish the batch each renders, hand off their films ─► return
+
+ checkpoints' thread, every interval:
+   raise the copy request ─► each device copies its film and the ranges
+   of passes it holds after its next batch ─► merge the copies, with their
+   ranges ─► write `checkpoint.tmp`, flush, rename over `checkpoint`
+```
+
+A run is running until it completes, is suspended or is cancelled
+([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), or fails. The
+signal handlers, installed once the run directory exists, only store the
+request in a `RunControl` (`include/umbra/delegate/checkpoint.h`), an
+atomic the session reads; a second signal calls `_exit`. The session
+checks it before each frame and each product; while a product renders, a
+thread of the render pass polls it and stops the product's pass counter,
+which hands out nothing more, so each device returns after the batch it
+renders and hands off its film as at the end of a product. A product
+stopped is neither denoised nor written, and the frame ends stopped: the
+app writes nothing of it. Suspended, the app writes the checkpoint once
+more, from the films the devices handed off, and exits with 75; cancelled,
+it deletes the checkpoint and exits with 130.
+
+A checkpoint is the frame in progress, kept by the session's
+`FrameProgress` (`src/delegate/frame_progress.h`): the products rendered,
+from their render buffers; the one rendering, from its devices' films; and
+those not started, empty. Every film carries the ranges of passes its means
+average (`PassRanges`, `include/umbra/device/device.h`), written with them
+under the film's lock, so a merge of copies taken while the devices render
+knows exactly which passes it holds. A device copies its film when a
+`CopyRequest` has been raised since its last copy, between two batches, the
+check one atomic read, so the devices never wait for the checkpoint and the
+hot path allocates nothing for it
+([0003](adr/0003-no-allocations-on-the-hot-path.md)). The checkpoints'
+thread (`apps/umbra/checkpoint.h`) raises the request, waits until every
+device has copied or returned, merges, and writes the parts through
+`ext::oiio`, with the run's identity in every header: umbra's version and
+commit, the scene and settings, the SHA-1 of every layer, and the size and
+modification time of every texture. Each write is a phase with no line,
+whose time and bytes go into the frame statistics, and is warned about
+past 5% of its interval.
+
+On a cluster, the coordinator's devices include `Workers`: stopping the
+counter stops its feed, so each worker finishes the blocks it holds and
+sends its film, as when a product ends, and `Workers` merges it with the
+ranges of the blocks the worker rendered. The checkpoint merges what the
+workers sent; their blocks in flight are not in it. As the render returns,
+`Workers` tells them the run is over, and they look for the next
+coordinator.
 
 ### A commit
 

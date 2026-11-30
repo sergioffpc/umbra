@@ -62,12 +62,14 @@
 #ifndef UMBRA_DEVICE_DEVICE_H_
 #define UMBRA_DEVICE_DEVICE_H_
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <initializer_list>
 #include <mutex>
 #include <new>
 #include <span>
@@ -130,6 +132,76 @@ enum class FilmMirroring : std::uint8_t {
   kEveryBatch,
 };
 
+// The passes a film holds: a set of pass numbers, kept as sorted, disjoint
+// ranges [first, end). A device takes its passes in batches, and between
+// two of its batches other devices take others, so the passes of one film
+// are rarely one range: a device's film of a product rendered by three
+// devices may hold passes 0 to 3, 12 to 15 and 24 to 27. A checkpoint
+// keeps these ranges with each film (docs/adr/0026-a-run-is-suspended-to-a-
+// checkpoint.md), since a resumed render must render exactly the passes no
+// film holds: two films that held the same pass would weigh its samples
+// twice, and a pass none held would be missing from the mean.
+class PassRanges {
+ public:
+  // No pass.
+  PassRanges() = default;
+  // The passes of `ranges`, in any order, overlapping or not.
+  PassRanges(std::initializer_list<PassBatch> ranges);
+
+  // Adds the passes of `batch`; ranges that touch merge into one. It
+  // allocates only when the batch touches no range it holds, between two
+  // batches, outside the hot path
+  // (docs/adr/0003-no-allocations-on-the-hot-path.md).
+  void Add(PassBatch batch);
+  // Adds every pass of `other`.
+  void Add(const PassRanges& other);
+  // Makes room for `ranges` ranges, so that adding batches allocates
+  // nothing until it holds more.
+  void Reserve(std::size_t ranges);
+
+  // Its ranges, sorted by their first pass, none touching another.
+  [[nodiscard]] std::span<const PassBatch> ranges() const UMBRA_LIFETIMEBOUND {
+    return ranges_;
+  }
+  // The passes it holds, the sum of its ranges' sizes.
+  [[nodiscard]] std::uint64_t passes() const { return passes_; }
+
+  // Whether both hold the same passes.
+  friend bool operator==(const PassRanges& left, const PassRanges& right);
+
+ private:
+  // See ranges().
+  std::vector<PassBatch> ranges_;
+  // See passes().
+  std::uint64_t passes_ = 0;
+};
+
+// How the host asks the devices for copies of their films while they render
+// a product, as a periodic checkpoint does
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it raises the
+// request, and each device copies its film to the host after the batch it
+// is rendering, stamping the copy with the request it answers. The
+// devices never wait for the host, and the host never stops them: a
+// request costs each device one copy of its film, between two batches.
+class CopyRequest {
+ public:
+  // Asks for a copy of every film, and gives the request's number, which
+  // the copies that answer it carry: 1 for the first.
+  std::uint64_t Raise() {
+    return generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+  }
+
+  // The number of the last request raised: 0 before the first. A device
+  // reads it once per batch.
+  [[nodiscard]] std::uint64_t generation() const [[clang::nonblocking]] {
+    return generation_.load(std::memory_order_acquire);
+  }
+
+ private:
+  // See generation().
+  std::atomic<std::uint64_t> generation_{0};
+};
+
 // What a device renders a render product with, besides its render data:
 // everything that may change from one product to the next while the
 // render data stays committed. It is valid during Device::Render only.
@@ -155,6 +227,9 @@ struct FrameParameters {
   std::span<const FilmVar> vars;
   // When it copies its film to the host.
   FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
+  // What asks it for a copy of its film between two batches, besides
+  // `mirroring`; null when nothing does. It outlives the render.
+  const CopyRequest* UMBRA_NULLABLE copies = nullptr;
 };
 
 // One batch of passes a device rendered, as it recorded it: what a trace
@@ -250,6 +325,11 @@ class PassFeed {
   // block to arrive, between two batches, outside the hot path. Callable
   // from any thread: no two calls return the same pass.
   [[nodiscard]] virtual PassBatch Take(std::uint32_t size) = 0;
+
+  // The counter this feed follows (PassCounter::ContinueWith) has been
+  // stopped: a Take that waits must stop waiting, and give nothing. Callable
+  // from any thread. A feed that never waits ignores it.
+  virtual void OnCounterStopped() {}
 };
 
 // The passes of a render product, and the counter devices take them from
@@ -289,6 +369,11 @@ class PassCounter {
   // Takes the next `size` passes, fewer at the end, none once every pass
   // is taken. Callable from any thread: no two calls return the same pass.
   [[nodiscard]] PassBatch Take(std::uint32_t size) [[clang::nonblocking]] {
+    // A stopped counter hands out nothing: the devices finish the batch
+    // they hold, and take no other.
+    if (stopped_.load(std::memory_order_relaxed)) {
+      return {.first = count_, .end = count_};
+    }
     // Relaxed: the counter only hands out pass numbers, and publishes no
     // data another thread reads. Once it passes count(), later calls keep
     // adding to it and get nothing; 64 bits keep it from wrapping around.
@@ -311,6 +396,18 @@ class PassCounter {
     if (progress_ != nullptr) {
       progress_->Add(passes);
     }
+  }
+
+  // Hands out no pass any more, as a run that suspends or is cancelled
+  // asks (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): every
+  // device finishes the batch it renders and takes no other, and what
+  // follows the counter, if anything, is told, so that a device waiting
+  // there stops waiting. Callable from any thread, once or more.
+  void Stop();
+
+  // Whether Stop was called.
+  [[nodiscard]] bool IsStopped() const [[clang::nonblocking]] {
+    return stopped_.load(std::memory_order_relaxed);
   }
 
   // Has ForEachBatch take its batches, once every pass of the counter is
@@ -393,6 +490,9 @@ class PassCounter {
   // Where ForEachBatch takes its batches from on a worker; null on the
   // coordinator, whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  // See Stop. Written once, when the run stops, so its line stays in every
+  // device's cache until then.
+  std::atomic<bool> stopped_{false};
 };
 
 // A film as the host reads it, from a HostFilm: the running mean of every
@@ -404,6 +504,9 @@ struct FilmView {
   // The passes they average; 0 when the device rendered none, and its
   // means are then meaningless.
   std::uint64_t passes = 0;
+  // Which passes they are: `passes` passes in all. Null for a film read
+  // from elsewhere than a HostFilm, whose passes are not known one by one.
+  const PassRanges* UMBRA_NULLABLE ranges = nullptr;
 };
 
 // A device's film in host memory, which the device writes from its own
@@ -413,30 +516,42 @@ struct FilmView {
 // half a copy. One serves one device for one render product.
 class HostFilm {
  public:
-  // Replaces what it holds with a film of `floats` floats averaging
-  // `passes` passes, which `copy`, callable as
+  // Replaces what it holds with a film of `floats` floats averaging the
+  // passes of `ranges`, which `copy`, callable as
   // std::expected<void, core::Error>(std::span<float>), writes into the
-  // span of `floats` floats it is given, under the lock. When `copy` fails
-  // it holds no pass, and the failure is returned. It allocates when it
+  // span of `floats` floats it is given, under the lock, as the answer to
+  // copy request `request` (CopyRequest), 0 for none. When `copy` fails it
+  // holds no pass, and the failure is returned. It allocates when it
   // grows, on the device's thread.
   template <typename Copier>
-  [[nodiscard]] std::expected<void, core::Error> Write(std::uint64_t floats,
-                                                       std::uint64_t passes,
-                                                       const Copier& copy)
-      UMBRA_EXCLUDES(mutex_) {
+  [[nodiscard]] std::expected<void, core::Error> Write(
+      std::uint64_t floats, const PassRanges& ranges, const Copier& copy,
+      std::uint64_t request = 0) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     means_.resize(static_cast<std::size_t>(floats));
     std::expected<void, core::Error> copied = copy(std::span<float>(means_));
-    passes_ = copied.has_value() ? passes : 0;
+    ranges_ = copied.has_value() ? ranges : PassRanges();
+    request_ = std::max(request_, request);
     return copied;
   }
 
   // Has `read`, callable as void(const FilmView&), read what it holds,
-  // under the lock: the view is valid during the call only.
+  // under the lock: the view, its ranges included, is valid during the
+  // call only.
   template <typename Reader>
   void Read(const Reader& read) const UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    read(FilmView{.means = means_, .passes = passes_});
+    read(FilmView{
+        .means = means_,
+        .passes = ranges_.passes(),
+        .ranges = &ranges_,
+    });
+  }
+
+  // The last copy request a copy answered; 0 before one did.
+  [[nodiscard]] std::uint64_t request() const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return request_;
   }
 
  private:
@@ -445,7 +560,88 @@ class HostFilm {
   // The film's means, as large as its layout's floats.
   std::vector<float> means_ UMBRA_GUARDED_BY(mutex_);
   // The passes they average.
-  std::uint64_t passes_ UMBRA_GUARDED_BY(mutex_) = 0;
+  PassRanges ranges_ UMBRA_GUARDED_BY(mutex_);
+  // See request().
+  std::uint64_t request_ UMBRA_GUARDED_BY(mutex_) = 0;
+};
+
+// What a device's loop over its batches hands the host: it keeps the
+// passes the device's film holds, batch after batch, and copies the film
+// into the HostFilm after a batch whenever the frame mirrors every batch
+// or a copy request (CopyRequest) is new, and after the last batch when
+// no copy holds it yet. Every device that renders on this machine drives
+// it the same way:
+//
+//   FilmHandOff hand_off(frame, host);
+//   passes.ForEachBatch(size, log, [&](PassBatch batch) {
+//     render batch into the film, a running mean over hand_off.passes();
+//     return hand_off.AfterBatch(batch, floats, copy);
+//   });
+//   hand_off.AtTheEnd(floats, copy);
+//
+// where `copy`, callable as std::expected<void, core::Error>(std::span<
+// float>), copies the device's film into the span it is given. Each copy
+// carries the ranges of the passes it holds, so a copy taken at any moment
+// says exactly which passes its means average.
+class FilmHandOff {
+ public:
+  // Hands `host`, which outlives it, the film of a product rendered with
+  // `frame`, which outlives it too. It makes room for a range per pass, as
+  // many as the device can take, before the first batch, so that no batch
+  // allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+  FilmHandOff(const FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
+              HostFilm& host UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : frame_(&frame), host_(&host) {
+    held_.Reserve(frame.samples_per_pixel);
+  }
+
+  // The passes the device's film holds: n of its running means.
+  [[nodiscard]] std::uint64_t passes() const { return held_.passes(); }
+
+  // `batch` has been rendered into the device's film, of `floats` floats:
+  // counts its passes, and copies the film with `copy` when the frame
+  // mirrors every batch or a new copy request has been raised.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> AfterBatch(
+      PassBatch batch, std::uint64_t floats, const Copier& copy) {
+    held_.Add(batch);
+    const std::uint64_t request =
+        frame_->copies != nullptr ? frame_->copies->generation() : 0;
+    last_ =
+        frame_->mirroring == FilmMirroring::kEveryBatch || request != served_
+            ? LastBatch::kCopied
+            : LastBatch::kKept;
+    if (last_ == LastBatch::kKept) {
+      return {};
+    }
+    served_ = request;
+    return host_->Write(floats, held_, copy, request);
+  }
+
+  // The device has rendered its last batch: copies the film with `copy`,
+  // unless the copy after the last batch holds it already, or the device
+  // took no pass, which leaves the HostFilm with none.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> AtTheEnd(std::uint64_t floats,
+                                                          const Copier& copy) {
+    if (last_ == LastBatch::kCopied || held_.passes() == 0) {
+      return {};
+    }
+    last_ = LastBatch::kCopied;
+    return host_->Write(floats, held_, copy, served_);
+  }
+
+ private:
+  // What the device renders, and the host's film.
+  const FrameParameters* frame_;
+  HostFilm* host_;
+  // The passes the device's film holds.
+  PassRanges held_;
+  // The last copy request answered.
+  std::uint64_t served_ = 0;
+  // Whether the film after the last batch was copied to the host.
+  enum class LastBatch : std::uint8_t { kKept, kCopied };
+  LastBatch last_ = LastBatch::kKept;
 };
 
 // Takes `film`, laid out as `layout`, into the render buffers of `vars`,
@@ -465,11 +661,14 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
 // their passes, which is the mean of every sample they hold. A film of no
 // pass is left out, and the first film taken in is copied as it is, so one
 // device gives its own film bit for bit. Returns the passes merged; when
-// none, the render buffers are left as they were. Host code, outside the
-// hot path.
+// none, the render buffers are left as they were. When `ranges` is not
+// null, the passes of every film taken in are added to it, each read under
+// the film's lock with its means, so they are exactly the passes merged.
+// Host code, outside the hot path.
 std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,
-                         std::span<const FilmVar> vars);
+                         std::span<const FilmVar> vars,
+                         PassRanges* UMBRA_NULLABLE ranges = nullptr);
 
 // What a device runs on, which its name starts with.
 enum class DeviceKind : std::uint8_t {

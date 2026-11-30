@@ -180,6 +180,7 @@ class FakeDevice final : public device::Device {
       device::HostFilm& film, device::BatchLog& batches) override {
     std::vector<double> sums(kPixels, 0.0);
     std::uint64_t rendered = 0;
+    device::PassRanges ranges;
     int count = 0;
     auto result = passes.ForEachBatch(
         kBatchSize, batches,
@@ -193,6 +194,7 @@ class FakeDevice final : public device::Device {
             }
           }
           rendered += batch.size();
+          ranges.Add(batch);
           tally_->Add(batch);
           std::this_thread::sleep_for(kBatchTime);
           if (on_batch_) {
@@ -208,7 +210,7 @@ class FakeDevice final : public device::Device {
       return std::unexpected(
           Error(core::ErrorCode::kOutOfRange, "the product has no film"));
     }
-    return film.Write(layout->floats, rendered, [&](std::span<float> means) {
+    return film.Write(layout->floats, ranges, [&](std::span<float> means) {
       // One channel per pixel: the film's floats are the pixels' means.
       std::ranges::transform(sums, means.begin(), [rendered](double sum) {
         return static_cast<float>(sum / static_cast<double>(rendered));

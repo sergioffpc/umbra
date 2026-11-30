@@ -193,6 +193,19 @@ Error Naming(std::string_view who, const Error& error) {
   return {error.code(), std::format("{}: {}", who, error.message())};
 }
 
+// Adds to `ranges` the first `passes` passes of `blocks`, in their order.
+void AddFirstPasses(std::span<const device::PassBatch> blocks,
+                    std::uint64_t passes, device::PassRanges& ranges) {
+  for (const device::PassBatch& block : blocks) {
+    if (passes == 0) {
+      return;
+    }
+    const auto taken = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(passes, block.size()));
+    ranges.Add({.first = block.first, .end = block.first + taken});
+    passes -= taken;
+  }
+}
 }  // namespace
 
 struct Workers::Member {
@@ -939,7 +952,7 @@ std::uint64_t Workers::RecordLeave(Member& member,
 std::uint64_t Workers::ReturnBlocks(MemberState& state, std::uint64_t taken) {
   std::uint64_t skip = taken;
   std::uint64_t returned = 0;
-  for (const device::PassBatch& block : state.blocks) {
+  for (device::PassBatch& block : state.blocks) {
     if (skip >= block.size()) {
       skip -= block.size();
       continue;
@@ -951,8 +964,13 @@ std::uint64_t Workers::ReturnBlocks(MemberState& state, std::uint64_t taken) {
     skip = 0;
     returns_->Return(rest);
     returned += rest.size();
+    // What is left of the block is what it rendered of it.
+    block.end = rest.first;
   }
-  state.blocks.clear();
+  // The blocks it rendered stay recorded, those it rendered part of cut:
+  // the passes its film holds.
+  std::erase_if(state.blocks,
+                [](const device::PassBatch& block) { return block.IsEmpty(); });
   return returned;
 }
 
@@ -1380,10 +1398,22 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
-  return MergeFilms(*rendered, *layout, film);
+  return MergeFilms(*rendered, RangesOf(*rendered), *layout, film);
+}
+
+device::PassRanges Workers::RangesOf(std::span<Member* const> members) {
+  const std::scoped_lock lock(mutex_);
+  device::PassRanges ranges;
+  for (const Member* member : members) {
+    // Its devices take the passes of its blocks in the order the blocks
+    // arrived, so its film holds the first passes of its blocks recorded.
+    AddFirstPasses(StateOf(*member).blocks, member->film.passes, ranges);
+  }
+  return ranges;
 }
 
 std::expected<void, Error> Workers::MergeFilms(std::span<Member* const> members,
+                                               const device::PassRanges& ranges,
                                                const device::FilmLayout& layout,
                                                device::HostFilm& film) {
   std::vector<SessionFilm> films;
@@ -1401,7 +1431,7 @@ std::expected<void, Error> Workers::MergeFilms(std::span<Member* const> members,
   if (total == 0) {
     return {};
   }
-  return film.Write(layout.floats, total, [&](std::span<float> into) {
+  return film.Write(layout.floats, ranges, [&](std::span<float> into) {
     MergeInSessionOrder(films, layout, into);
     return std::expected<void, Error>();
   });
