@@ -123,9 +123,9 @@ std::vector<Ipv4Address> AddressesOf(const Message& message,
                                      std::string_view host) {
   std::vector<Ipv4Address> addresses;
   for (const Record& record : message.records) {
-    if (const auto* a = std::get_if<AData>(&record.data);
-        a != nullptr && record.name == host) {
-      addresses.push_back(a->address);
+    if (const auto* address = std::get_if<AData>(&record.data);
+        address != nullptr && record.name == host) {
+      addresses.push_back(address->address);
     }
   }
   return addresses;

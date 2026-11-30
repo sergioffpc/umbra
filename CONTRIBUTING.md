@@ -678,8 +678,11 @@ The three parsers of bytes from the network, which any machine on the link
 can reach, have libFuzzer targets in `tests/fuzz/`: the mDNS records
 decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
 connection (`cluster_connection_fuzzer`) and the change set wire format
-(`remote_change_set_fuzzer`). They are the one exception to the rule above,
-granted for these parsers only: no other fuzz target, and no unit test of
+(`remote_change_set_fuzzer`). They are the one exception to the rules
+above, granted for these parsers only: they are added unrequested, and they
+call each parser through its decoding entry point even where that is a
+private header of its module (`src/cluster/handshake.h`,
+`src/remote/change_set_wire.h`). No other fuzz target, and no unit test of
 the parsers, is added. `tests/fuzz/fuzz.h` explains what a target checks.
 
 - They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan

@@ -21,7 +21,8 @@ on:
       - .clusterfuzzlite/**
       - .github/workflows/fuzz.yml
       - CMakeLists.txt
-      - cmake/UmbraCompiler.cmake
+      - .gitmodules
+      - cmake/**
       - include/umbra/cluster/**
       - include/umbra/core/**
       - include/umbra/device/change_set.h

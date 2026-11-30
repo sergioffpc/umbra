@@ -5,8 +5,7 @@
 // receives is the stream, cut into pieces, and what it sends it keeps. The
 // fuzz target of the cluster's connections reads the input of each run
 // through it, as the bytes a peer sent; the seeds record through it the
-// bytes the encoders send. It is a transport of its own, as TCP and the
-// queues of include/umbra/cluster/in_memory_transport.h are: it moves the
+// bytes the encoders send. It is a transport of its own: it moves the
 // bytes, and Connection frames them (include/umbra/cluster/connection.h).
 //
 // TCP may cut a stream anywhere (RFC 9293, section 2.2), so the pieces vary

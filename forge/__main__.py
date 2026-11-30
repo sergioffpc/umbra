@@ -183,6 +183,7 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
     )
     fuzz.add_argument(
         "--seconds",
+        dest="fuzz_seconds",
         type=int,
         default=commands.FUZZ_SECONDS,
         metavar="N",
@@ -343,7 +344,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         provenance=getattr(args, "provenance", None),
         signature=getattr(args, "signature", None),
         fuzz_targets=fuzz_targets(getattr(args, "fuzz_target", None)),
-        seconds=getattr(args, "seconds", commands.FUZZ_SECONDS),
+        fuzz_seconds=getattr(args, "fuzz_seconds", commands.FUZZ_SECONDS),
     )
     return commands.execute(args.command.steps(options))
 

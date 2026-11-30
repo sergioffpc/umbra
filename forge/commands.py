@@ -158,7 +158,7 @@ class Options:
         base: The base branch of the pull requests, for bump-submodules.
         pr_label: The label of the pull requests, for bump-submodules.
         fuzz_targets: The targets that fuzz runs.
-        seconds: How long fuzz runs each target, in seconds.
+        fuzz_seconds: How long fuzz runs each target, in seconds.
     """
 
     preset: Preset = Preset.DEBUG
@@ -192,7 +192,7 @@ class Options:
     provenance: str | None = None
     signature: str | None = None
     fuzz_targets: tuple[str, ...] = FUZZ_TARGETS
-    seconds: int = FUZZ_SECONDS
+    fuzz_seconds: int = FUZZ_SECONDS
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -483,7 +483,7 @@ def fuzz(options: Options) -> list[Step]:
             Program(
                 [
                     f"build/fuzz/tests/fuzz/{target}",
-                    f"-max_total_time={options.seconds}",
+                    f"-max_total_time={options.fuzz_seconds}",
                     "-create_missing_dirs=1",
                     f"-artifact_prefix=build/fuzz/{target}-",
                     f"build/fuzz/corpus/{target}",

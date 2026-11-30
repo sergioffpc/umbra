@@ -33,7 +33,8 @@
 find_package(Imath 3.2 CONFIG REQUIRED)
 find_package(mdns 1 CONFIG REQUIRED)
 
-# mdns.h, found as src/ext/mdns/CMakeLists.txt finds it.
+# mdns.h, next to the package under the prefix's include/: the package's
+# target names no include directory.
 cmake_path(GET mdns_DIR PARENT_PATH umbra_mdns_share)
 cmake_path(GET umbra_mdns_share PARENT_PATH umbra_mdns_share)
 cmake_path(GET umbra_mdns_share PARENT_PATH umbra_mdns_prefix)
@@ -47,8 +48,8 @@ if(UMBRA_SANITIZER STREQUAL "address")
   set(umbra_fuzz_compile_flags
     ${UMBRA_SANITIZE_FLAGS} ${UMBRA_SANITIZE_COMPILE_FLAGS}
     -fsanitize=fuzzer-no-link
-    # As ClusterFuzzLite builds: fast enough to run many inputs a second,
-    # with every frame kept for the reports.
+    # The optimization of ClusterFuzzLite's builds: fast enough to run many
+    # inputs a second, with every frame kept for the reports.
     -O1)
   set(umbra_fuzz_link_flags ${UMBRA_SANITIZE_FLAGS})
 elseif(NOT UMBRA_SANITIZER STREQUAL "")

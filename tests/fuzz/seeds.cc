@@ -61,6 +61,8 @@ void WriteSeed(const std::filesystem::path& dir, std::string_view name,
   std::ofstream file(dir / name, std::ios::binary | std::ios::trunc);
   // SAFETY: an ofstream writes chars; the view covers the same bytes.
   UMBRA_UNSAFE_BUFFER_BEGIN
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an ofstream
+  // takes the bytes as chars, which may alias any object.
   file.write(reinterpret_cast<const char*>(bytes.data()),
              static_cast<std::streamsize>(bytes.size()));
   UMBRA_UNSAFE_BUFFER_END
@@ -100,7 +102,8 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
             Encoded(ext::mdns::EncodeAnnouncement(bare)));
 }
 
-// Writes the greeting `greeting` of `kind` into `connection`.
+// Sends `greeting` as a message of `kind`, kHello or kWelcome, framed as
+// the handshake frames it, on `connection`, which records it.
 void Greet(ReplayConnection& connection, MessageKind kind,
            const Greeting& greeting) {
   Require(cluster::SendGreeting(connection, kind, greeting).has_value(),
@@ -131,26 +134,37 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   for (const Stream& stream : {
            Stream{"hello-control",
                   MessageKind::kHello,
-                  {kVersion, ConnectionRole::kControl, 0}},
+                  {.version = kVersion,
+                   .role = ConnectionRole::kControl,
+                   .session = 0}},
            Stream{"hello-data",
                   MessageKind::kHello,
-                  {kVersion, ConnectionRole::kData, 1}},
+                  {.version = kVersion,
+                   .role = ConnectionRole::kData,
+                   .session = 1}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
-                  {kVersion, ConnectionRole::kControl, 1}},
+                  {.version = kVersion,
+                   .role = ConnectionRole::kControl,
+                   .session = 1}},
            Stream{"welcome-data",
                   MessageKind::kWelcome,
-                  {kVersion, ConnectionRole::kData, 1}},
+                  {.version = kVersion,
+                   .role = ConnectionRole::kData,
+                   .session = 1}},
            Stream{"refusal",
                   MessageKind::kWelcome,
-                  {kVersion + 1, ConnectionRole::kControl, 0}},
+                  {.version = kVersion + 1,
+                   .role = ConnectionRole::kControl,
+                   .session = 0}},
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
     WriteStream(dir, stream.name, connection);
   }
   ReplayConnection run;
-  Greet(run, MessageKind::kHello, {kVersion, ConnectionRole::kControl, 0});
+  Greet(run, MessageKind::kHello,
+        {.version = kVersion, .role = ConnectionRole::kControl, .session = 0});
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);
@@ -185,15 +199,15 @@ struct MeshData {
   std::array<std::span<const device::Float3>, 1> points{corners};
   // The triangle, by its corners' indices.
   std::array<device::Triangle, 1> triangles{{{0, 1, 2}}};
-  // The face each triangle came from, and that face's corner count.
+  // The source face of each triangle: the one face, 0.
   std::array<std::uint32_t, 1> faces{0};
-  // See faces.
+  // The corner count of each source face: a triangle's 3.
   std::array<std::uint32_t, 1> counts{3};
   // A normal per vertex, +z.
   std::array<float, 9> normals{0, 0, 1, 0, 0, 1, 0, 0, 1};
-  // An integer per face, indexed per corner.
+  // The values of an integer primvar: one value, shared by every corner.
   std::array<std::int32_t, 1> integers{7};
-  // See integers.
+  // The index into integers of each of the triangle's corners.
   std::array<std::uint32_t, 3> indices{0, 0, 0};
   // The primvars beyond the normals.
   std::array<device::Primvar, 1> primvars{{{
@@ -209,9 +223,9 @@ struct MeshData {
   // The one instance.
   std::array<device::Instance, 1> instances{
       {{.object_to_world = placement, .primvars = {}}}};
-  // The mesh's material, and the triangle's.
+  // The materials the mesh binds, by id.
   std::array<device::MaterialId, 1> materials{device::MaterialId{1}};
-  // See materials.
+  // The index into materials of each triangle's material.
   std::array<std::uint32_t, 1> triangle_materials{0};
 };
 
@@ -249,7 +263,9 @@ struct LightData {
   std::array<float, 2> tilt{1.0F, 0.5F};
 };
 
-// A light of each shape, from `data`.
+// A light of each shape, from `data`, each placed by `instances`; the
+// sphere also carries a colour temperature, an IES profile and tilt
+// factors.
 std::vector<device::Light> Lights(const LightData& data,
                                   std::span<const device::Instance> instances) {
   using device::Light;
@@ -266,10 +282,10 @@ std::vector<device::Light> Lights(const LightData& data,
       Light::Portal{.width = 1.0, .height = 1.0},
   };
   std::vector<Light> lights;
-  std::uint32_t id = 1;
+  std::uint32_t next_id = 1;
   for (const Light::Shape& shape : shapes) {
     lights.push_back({
-        .id = device::LightId{id++},
+        .id = device::LightId{next_id++},
         .path = "/World/Light",
         .shape = shape,
         .intensity = 1.0F,
@@ -296,11 +312,11 @@ std::vector<device::Light> Lights(const LightData& data,
 
 // The arrays a material's views point into: a parameter of each type.
 struct MaterialData {
-  // The values of the array parameters.
+  // The value of the array-of-ints parameter.
   std::array<std::int32_t, 2> ints{1, 2};
-  // See ints.
+  // The value of the array-of-floats parameter.
   std::array<float, 2> floats{0.5F, 0.25F};
-  // See ints.
+  // The value of the array-of-strings parameter.
   std::array<std::string_view, 2> strings{"a", "b"};
   // A parameter of each alternative of ParameterValue.
   std::array<device::Parameter, 15> parameters{{
