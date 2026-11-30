@@ -5,9 +5,9 @@ under which the image is a manifest list of `linux/amd64` and `linux/arm64`.
 
 A release of umbra is one container image, `ghcr.io/sergioffpc/umbra`, and
 nothing else to run: its tag's GitHub Release carries the notes and the
-files that describe and sign that image, no binary. umbra loads about fifty shared libraries: its own toolchain's
-(libc++, libunwind, LLVM), the C++ dependencies built from `third_party/`,
-and C libraries from Ubuntu. An image ships them together, in versions that
+files that describe and sign that image, no binary. umbra loads about fifty
+shared libraries: its own toolchain's (libc++, libunwind, LLVM), the C++
+dependencies built from `third_party/`, and C libraries from Ubuntu. An image ships them together, in versions that
 were tested together, where an archive would have to match the glibc and
 the libraries of each system it lands on.
 

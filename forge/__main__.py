@@ -18,6 +18,7 @@ import sys
 
 from forge import commands
 from forge import layer_image
+from forge import release_assets
 
 
 def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
@@ -117,19 +118,13 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         help="the directory of the release's assets and notes",
     )
     asset_files = argparse.ArgumentParser(add_help=False)
-    asset_files.add_argument(
-        "--sbom", required=True, metavar="FILE", help="the SBOM of the image"
-    )
-    asset_files.add_argument(
-        "--provenance",
-        metavar="FILE",
-        help="the bundle of the image's build provenance attestation",
-    )
-    asset_files.add_argument(
-        "--signature",
-        metavar="FILE",
-        help="the Sigstore bundle of the image's cosign signature",
-    )
+    for asset in release_assets.ASSETS:
+        asset_files.add_argument(
+            f"--{asset.option}",
+            required=asset is release_assets.SBOM,
+            metavar="FILE",
+            help=f"the {asset.label}",
+        )
     layer = argparse.ArgumentParser(add_help=False)
     layer.add_argument(
         "layer", choices=layer_image.LAYERS, help="the image layer"

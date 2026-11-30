@@ -22,6 +22,7 @@ import sys
 
 from checks import git
 from forge import github
+from forge import release_assets as release_assets_module
 
 BUILD_DIR = git.REPO_ROOT / "build"
 # The exit status of a program that cannot start.
@@ -621,25 +622,12 @@ def verify_image(options: Options) -> list[Step]:
 
 def release_assets(options: Options) -> list[Step]:
     """Returns the step that writes the GitHub Release's assets and notes."""
-    files = {
-        "--sbom": options.sbom,
-        "--provenance": options.provenance,
-        "--signature": options.signature,
-    }
-    return [
-        Call(
-            "forge.release_assets",
-            [
-                options.assets_dir,
-                *(
-                    argument
-                    for flag, value in files.items()
-                    if value is not None
-                    for argument in (flag, value)
-                ),
-            ],
-        )
-    ]
+    files = []
+    for asset in release_assets_module.ASSETS:
+        source = getattr(options, asset.option)
+        if source:
+            files += [f"--{asset.option}", source]
+    return [Call("forge.release_assets", [options.assets_dir, *files])]
 
 
 def github_release(options: Options) -> list[Step]:

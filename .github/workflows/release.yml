@@ -147,19 +147,9 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
-      # X.Y.Z, X.Y, X and latest, each pointing to the manifest above.
-      - name: Tag the image
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: python3 -m forge tag-image "${IMAGE}@${DIGEST}" "${TAGS}"
-
-      # Each tag verified by tag, as the README verifies it: a tag that names
-      # anything but the signed manifest fails the release.
-      - name: Verify the tags
-        run: python3 -m forge verify-image "${TAGS}"
-
       # Each named umbra-X.Y.Z with its kind's suffix, and the notes from
-      # the version's section of CHANGELOG.md.
+      # the version's section of CHANGELOG.md; before the tags, so that an
+      # asset or notes that fail leave the image untagged.
       - name: Release assets
         env:
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
@@ -175,6 +165,17 @@ jobs:
           path: release-assets/
           if-no-files-found: error
           retention-days: 5
+
+      # X.Y.Z, X.Y, X and latest, each pointing to the manifest above.
+      - name: Tag the image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: python3 -m forge tag-image "${IMAGE}@${DIGEST}" "${TAGS}"
+
+      # Each tag verified by tag, as the README verifies it: a tag that names
+      # anything but the signed manifest fails the release.
+      - name: Verify the tags
+        run: python3 -m forge verify-image "${TAGS}"
 
   # The GitHub Release of the tag, from the assets and notes of publish: the
   # only job that may write the repository's contents. Runs directly on the

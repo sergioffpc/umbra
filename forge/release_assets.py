@@ -241,7 +241,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     notes = release_notes(version)
     errors = []
     for asset, source in sources.items():
-        text = pathlib.Path(source).read_text(encoding="utf-8")
+        try:
+            text = pathlib.Path(source).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            errors.append(f"{source} cannot be read: {error}")
+            continue
         errors.extend(f"{source} {error}" for error in asset.errors(text))
     for message in errors:
         github.error(message)
