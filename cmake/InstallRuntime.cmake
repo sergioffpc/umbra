@@ -134,9 +134,9 @@ component("^libyaml-cpp" yaml-cpp)
 component("^libtiff" libtiff)
 component("^libusd_" OpenUSD)
 
-# nlohmann/json is a component without a library: header-only, it is
-# compiled into umbra itself.
-set(components OpenUSD json)
+# nlohmann/json and mjansson/mdns are components without a library:
+# header-only, they are compiled into umbra itself.
+set(components OpenUSD json mdns)
 foreach(library IN LISTS libraries)
   cmake_path(GET library FILENAME name)
   set(found)

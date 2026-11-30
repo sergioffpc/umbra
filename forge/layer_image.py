@@ -110,6 +110,7 @@ LAYERS = {
                     "fmt",
                     "robin-map",
                     "json",
+                    "mdns",
                     "libtiff",
                     "pugixml",
                     "ptex",
