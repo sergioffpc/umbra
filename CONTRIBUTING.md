@@ -497,6 +497,9 @@ clang-tidy families and the function limits below), this document wins.
   Apache-2.0 (including `Apache-2.0 WITH LLVM-exception`), BSD-2-Clause,
   BSD-3-Clause, MIT, Zlib, BSL-1.0 or Unlicense. CI checks the license
   expressions of the versions manifest.
+- `LGPL-2.1-or-later` is allowed for FFmpeg (`third_party/FFmpeg`) only,
+  and the check refuses it for any other submodule
+  (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
 - A tool of the deps image, a program that umbra neither links nor loads
   nor runs, such as tev, may instead be taken prebuilt from its release,
   pinned by version and SHA-256, into `/opt/<tool>`. It may then have a
