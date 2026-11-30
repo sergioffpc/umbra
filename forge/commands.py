@@ -1068,7 +1068,11 @@ COMMANDS = (
         "Tell whether an image is published in its registry (CI).",
         published,
         (Option.PUBLISHED_REF,),
-        details=("The answer is written to the step output exists."),
+        details=(
+            "The answer is written to the step output exists and, when the "
+            "image is published, the hex SHA-256 digest of its manifest to "
+            "sha256."
+        ),
     ),
     Command(
         "checkout-submodules",

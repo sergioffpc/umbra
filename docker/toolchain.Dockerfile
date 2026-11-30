@@ -19,7 +19,10 @@
 # The LLVM build tree lives in the cache mount "umbra-toolchain-build" so that
 # an interrupted build resumes; the deps workflow persists it between runs.
 
-ARG UBUNTU=ubuntu:26.04
+# Ubuntu, pinned by the digest of its multi-platform image index: every stage
+# starts from this one. Dependabot moves the digest when Docker Hub republishes
+# the tag, and the release stays a deliberate change of the tag.
+FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 
 # Release binaries of git-cliff, git-flow-next, actionlint and shellcheck,
 # verified by SHA256. All four are statically linked and need no GCC runtime
@@ -27,7 +30,7 @@ ARG UBUNTU=ubuntu:26.04
 # workflows' scripts when it is on PATH. With them, the client of ctcache
 # (Python, standard library only in its local mode) from its source release,
 # also verified by SHA256, through which checks.lint runs clang-tidy.
-FROM ${UBUNTU} AS build
+FROM base AS build
 ARG DEBIAN_FRONTEND=noninteractive
 ARG GIT_CLIFF_VERSION=2.14.2
 ARG GIT_CLIFF_SHA256=fa21e2fc70046fcfd0e43e5e4613873ab799aff3d9dc8559c00d31b270e417d0
@@ -90,7 +93,7 @@ ${CTCACHE_VERSION}.tar.gz" \
     /out/ctcache/LICENSE
 
 # Stage 1 compiler (apt.llvm.org clang) and the dependency build run. Discarded.
-FROM ${UBUNTU} AS llvm
+FROM base AS llvm
 ARG DEBIAN_FRONTEND=noninteractive
 ARG STAGE1_LLVM_MAJOR=23
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
@@ -127,7 +130,7 @@ RUN --mount=type=bind,source=third_party,target=/src/third_party,rw \
 # ISPC, which compiles the kernels of Open Image Denoise's CPU device: the
 # official release archive, verified by SHA256, statically linked, in
 # /opt/ispc.
-FROM ${UBUNTU} AS ispc
+FROM base AS ispc
 ARG DEBIAN_FRONTEND=noninteractive
 ARG ISPC_VERSION=1.32.0
 ARG ISPC_SHA256=faf266bda2b702d68976ffd26bbd36c1ddba43424cc3c44f25b092cd1aa1f64a
@@ -144,7 +147,7 @@ RUN readonly ARCHIVE="ispc-v${ISPC_VERSION}-linux.tar.gz"; \
   rm "/tmp/${ARCHIVE}"
 
 # Python lint and format tools, pinned with hashes in docker/python-tools.txt.
-FROM ${UBUNTU} AS python
+FROM base AS python
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update \
@@ -183,7 +186,7 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 # Since CUDA 13.4 the toolkit carries no driver: the driver (libcuda.so.1) and
 # the OptiX runtime come from the host. nvcc compiles device code only, with
 # clang as host compiler (see cmake/UmbraCuda.cmake).
-FROM ${UBUNTU} AS nvidia
+FROM base AS nvidia
 ARG CUDA_VERSION=13.5.0
 ARG CUDA_NVCC_VERSION=13.5.37
 ARG CUDA_NVCC_SHA256=ac41262734f3c62cd75a502081cfae093b03b846d7f9274d8b1eb41f83209b96
@@ -253,7 +256,7 @@ RUN ln -s lib /opt/cuda/lib64 \
   && printf '%s\n' "CUDA ${CUDA_VERSION}, OptiX ${OPTIX_VERSION}" \
     >/opt/cuda/version.txt
 
-FROM ${UBUNTU} AS toolchain
+FROM base AS toolchain
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # Build tools and the C-ABI libraries the toolchain links (zlib, zstd, libedit,

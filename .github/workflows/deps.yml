@@ -5,7 +5,8 @@
 # manual dispatch (e.g. on a Dependabot branch, whose token is read-only).
 # Each layer is tagged with a hash of its inputs (python3 -m forge layer-image,
 # forge/layer_image.py) and skipped when that tag is already published. The
-# deps image is built on the toolchain image, and the devcontainer pins it:
+# deps image is built on the toolchain image, pinned by its digest, and the
+# devcontainer pins the deps image by its tag:
 # when the pinned tag differs, this workflow commits the new pin to the branch.
 # Either way it then dispatches CI on the branch, whose image jobs fail until
 # the pinned image is published. Its logic is in forge commands, run on the
@@ -58,6 +59,7 @@ jobs:
       CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
     outputs:
       ref: ${{ steps.image.outputs.ref }}
+      sha256: ${{ steps.published.outputs.sha256 || steps.pushed.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,8 +203,20 @@ jobs:
           package-type: container
           min-versions-to-keep: 5
 
+      # The deps image is built on the toolchain image by the digest of its
+      # manifest: that of the image found published, or of the one pushed.
+      - name: Resolve the pushed image's digest
+        id: pushed
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: python3 -m forge published "${REF}"
+
+  # Skipped when the toolchain image has no digest: a read-only token built
+  # it without publishing it, so there is no image to build on.
   deps:
     needs: toolchain
+    if: needs.toolchain.outputs.sha256 != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     permissions:
@@ -272,7 +286,9 @@ jobs:
           context: .
           file: docker/deps.Dockerfile
           target: deps
-          build-args: TOOLCHAIN_IMAGE=${{ needs.toolchain.outputs.ref }}
+          build-args: |
+            TOOLCHAIN_IMAGE=${{ needs.toolchain.outputs.ref }}
+            TOOLCHAIN_SHA256=${{ needs.toolchain.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false

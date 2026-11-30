@@ -25,16 +25,22 @@
 # Build from the repository root on the deps image the devcontainer pins
 # (no submodules needed: the deps image carries the dependencies):
 #   docker buildx build -f docker/release.Dockerfile \
-#     --build-arg DEPS_IMAGE=ghcr.io/<owner>/umbra-deps:<tag> .
+#     --build-arg DEPS_IMAGE=ghcr.io/<owner>/umbra-deps:<tag> \
+#     --build-arg DEPS_SHA256=<digest> .
+#
+# The deps image is pinned by the SHA-256 digest of its manifest as well as
+# named by its tag: the digest, which python3 -m forge image resolves from the
+# registry, is what the build pulls.
 
 ARG DEPS_IMAGE
+ARG DEPS_SHA256
 
 # umbra's release preset, installed into /out, the tree of /opt/umbra: the
 # binaries find their libraries through RUNPATH=$ORIGIN/../lib, so the tree
 # works from any prefix. Only umbra and the GPU module are built: the
 # install takes nothing else. The build tree lives in the source mount and is
 # discarded with it.
-FROM ${DEPS_IMAGE} AS build
+FROM ${DEPS_IMAGE}@sha256:${DEPS_SHA256} AS build
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 WORKDIR /src
 RUN --mount=type=bind,target=/src,rw \
@@ -49,7 +55,7 @@ RUN --mount=type=bind,target=/src,rw \
 # chisel.yaml must name the deps image's release, so the libraries are those
 # the tree was built against. Both downloads are verified by SHA-256 (the
 # release of Chisel publishes a SHA-384 only).
-FROM ${DEPS_IMAGE} AS chisel
+FROM ${DEPS_IMAGE}@sha256:${DEPS_SHA256} AS chisel
 ARG CHISEL_VERSION=1.5.1
 ARG CHISEL_SHA256=caa1f84ef144c3311d95ee464c1b72dd237e99055a8c58b791a5591abd42d9a1
 ARG CHISEL_RELEASES_COMMIT=660fe6b93063ce85286fb51f759cc55ddf24d9a1

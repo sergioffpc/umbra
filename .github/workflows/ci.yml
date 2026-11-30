@@ -159,6 +159,7 @@ jobs:
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.
+  # Its digest pins it in the release image's build.
   image:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -168,6 +169,7 @@ jobs:
       packages: read
     outputs:
       ref: ${{ steps.pin.outputs.ref }}
+      sha256: ${{ steps.pin.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -284,7 +286,9 @@ jobs:
           context: .
           file: docker/release.Dockerfile
           target: release
-          build-args: DEPS_IMAGE=${{ needs.image.outputs.ref }}
+          build-args: |
+            DEPS_IMAGE=${{ needs.image.outputs.ref }}
+            DEPS_SHA256=${{ needs.image.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
