@@ -239,7 +239,7 @@ UMBRA_LOG=debug:3 umbra render scene.usda 3>debug.log  # to file descriptor 3
 - **Levels**: `debug`, and `trace`, which only debug builds have; the
   release image is a release build.
 - **Components**: `core`, `device`, `gpu`, `usd`, `osl`, `oiio`, `ocio`,
-  `oidn`, `vdb`, `osd` and `embree`.
+  `oidn`, `vdb`, `osd`, `embree` and `cluster`.
 - **Destinations**: a file descriptor from 2 to 9, or the absolute path of a
   file the messages are appended to. A destination that cannot be opened
   stops umbra before any work starts.

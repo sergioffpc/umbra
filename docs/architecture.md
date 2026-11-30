@@ -131,6 +131,10 @@ own, and other operating systems or GPU vendors.
 │       ocio, osl, opensubdiv, openvdb, json, mdns                     │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
+│ cluster  the transport between a coordinator and its workers: two    │
+│          connections each, framed messages, handshake; TCP or memory │
+└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
 │ core  errors, log and progress, CPU topology, NUMA memory policy,    │
 │       floating-point configuration, safety macros   (used by all)    │
 └──────────────────────────────────────────────────────────────────────┘
@@ -148,6 +152,7 @@ module depends on `device`, never the reverse.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
+| `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another protocol version; over TCP, or in memory with no network. umbra does not link it. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate

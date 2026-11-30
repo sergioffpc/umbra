@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// A transport in memory, in one process, with no network: a coordinator's
+// Listener and its workers' Dialer in one object, whose connections carry the
+// same frames as TCP's (include/umbra/cluster/frame.h) and open with the same
+// handshake (include/umbra/cluster/transport.h), through queues of bytes.
+//
+// It is deterministic. Nothing in it waits or reads a clock: a Receive
+// takes what the peer has sent, or times out at once, whatever its timeout,
+// so a test that steps both ends from one thread, against a clock of its
+// own, runs the same every time. Connect runs both ends' handshake in the
+// one call, and Accept then gives the coordinator's end of the Link.
+//
+// A test makes the failures of a network by hand. Closing either end of a
+// connection is a connection that closed: the other end receives what was
+// sent before it, then finds it closed, and its Sends fail. A peer that
+// sends nothing is silence, as of a machine that vanished with its
+// connections open.
+//
+// A close is gentler than TCP's. The end that closes drops what it had not
+// read, and its peer still receives all that it had sent; over TCP, an end
+// that closes with bytes unread sends a reset, which may drop bytes still on
+// their way to the peer. Nor does a Send ever wait for room: a peer that
+// stops reading stalls a TCP sender, and nothing in memory.
+
+#ifndef UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
+#define UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
+
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <memory>
+#include <mutex>
+#include <optional>
+
+#include "umbra/cluster/connection.h"
+#include "umbra/cluster/message.h"
+#include "umbra/cluster/transport.h"
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::cluster {
+
+// The two ends of one connection in memory, with no handshake.
+struct ConnectionPair {
+  // The end that opened it, a worker's.
+  std::unique_ptr<Connection> worker;
+  // The end that accepted it, the coordinator's.
+  std::unique_ptr<Connection> coordinator;
+};
+
+// Two connected ends in memory: what one sends, the other receives, in
+// order. Each end may be used and destroyed apart from the other, from any
+// thread.
+[[nodiscard]] ConnectionPair MakeConnectionPair();
+
+// One coordinator and the workers that connect to it, in memory. Its
+// methods may be called from any thread.
+class InMemoryNetwork final : public Listener, public Dialer {
+ public:
+  // A network whose coordinator speaks protocol `coordinator_version`,
+  // kProtocolVersion but in a test of the refusal of another.
+  explicit InMemoryNetwork(std::uint32_t coordinator_version = kProtocolVersion)
+      : coordinator_version_(coordinator_version) {}
+
+  // A worker of kProtocolVersion connects; see ConnectSpeaking.
+  [[nodiscard]] std::expected<Link, core::Error> Connect(
+      const Endpoint& coordinator) override;
+  // A worker of protocol `version` connects to the network's coordinator,
+  // whatever `coordinator` says, which becomes its Link's peer: both its
+  // connections open, control first, and the coordinator's end of its Link
+  // waits for Accept. The coordinator's end has the peer 127.0.0.1, with
+  // the count of workers that tried to connect, this one included, as the
+  // port. Fails as Dialer::Connect, when the versions differ, naming both,
+  // and the coordinator warns as Listener::Accept does.
+  [[nodiscard]] std::expected<Link, core::Error> ConnectSpeaking(
+      const Endpoint& coordinator, std::uint32_t version);
+
+  // See Listener: the next worker that connected, in the order they did;
+  // none at once, whatever `timeout`, when no other has.
+  [[nodiscard]] std::expected<std::optional<Link>, core::Error> Accept(
+      std::chrono::milliseconds timeout) override;
+
+ private:
+  // Guards the session ids and the Links waiting for Accept.
+  std::mutex mutex_;
+  // See the constructor.
+  std::uint32_t coordinator_version_;
+  // The session id the next worker gets, from 1 up; 0 is no session.
+  std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
+  // How many workers tried to connect: the port of the next one's peer.
+  std::uint16_t workers_ UMBRA_GUARDED_BY(mutex_) = 0;
+  // The coordinator's ends of the Links Accept has yet to give, in the
+  // order the workers connected.
+  std::deque<Link> accepted_ UMBRA_GUARDED_BY(mutex_);
+};
+
+}  // namespace umbra::cluster
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
