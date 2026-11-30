@@ -181,7 +181,7 @@ ExternalProject_Add(FFmpeg
                     "-DAR=${CMAKE_AR}"
                     "-DRANLIB=${CMAKE_RANLIB}"
                     "-DNM=${CMAKE_NM}"
-                    "-DARCH=${umbra_deps_arch}"
+                    "-DARCH_FLAG=${umbra_deps_arch_flag}"
                     -P "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake"
   BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_ffmpeg_jobs}
   INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_ffmpeg_install_env}
