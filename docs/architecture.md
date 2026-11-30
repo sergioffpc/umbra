@@ -556,6 +556,11 @@ coordinator withdraws or expires.
   come with their corresponding source, which their LGPL asks for. Its
   Ubuntu libraries are cut with Chisel slices. It is signed with cosign and carries its SLSA
   provenance and SPDX SBOM ([0005](adr/0005-releases-are-a-chiseled-image.md)).
+- **The GitHub Release** of each `vX.Y.Z` tag carries no binary: its notes
+  are the version's section of `CHANGELOG.md`, and its assets the Sigstore
+  bundles of the image's build provenance (`umbra-X.Y.Z.intoto.jsonl`) and
+  of its cosign signature (`umbra-X.Y.Z.sigstore.json`), and its SBOM
+  (`umbra-X.Y.Z.spdx.json`).
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
   oneTBB arena's threads to its node, so its copies and BVHs live in the
   node's memory; Docker's default seccomp profile allows it only with

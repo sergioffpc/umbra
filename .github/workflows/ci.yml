@@ -244,7 +244,9 @@ jobs:
   # run loads the libraries umbra links, and devices and render also
   # initialize each dependency, which loads OpenUSD's plugins, and load the
   # GPU module, which without a GPU reports CUDA's error. The runner has no
-  # GPU, so the GPU path is not checked.
+  # GPU, so the GPU path is not checked. Then the assets of the GitHub
+  # Release that it can make without publishing, its SBOM and the release
+  # notes, are written and kept as an artifact of the run.
   release-image:
     if: >-
       (github.event_name == 'pull_request'
@@ -295,6 +297,22 @@ jobs:
       # umbra, and umbra starting in it.
       - name: Contract and start
         run: python3 -m forge release-image "$IMAGE"
+
+      - name: SBOM
+        run: python3 -m forge sbom "$IMAGE" --output sbom.spdx.json
+
+      - name: Release assets
+        run: >-
+          python3 -m forge release-assets release-assets
+          --sbom sbom.spdx.json
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
 
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.

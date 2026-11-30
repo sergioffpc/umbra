@@ -2,8 +2,8 @@
 # Copyright The Umbra Authors
 name: release
 
-# A signed vX.Y.Z tag on main publishes the release image
-# (docs/adr/0005-releases-are-a-chiseled-image.md).
+# A signed vX.Y.Z tag on main publishes the release image and the GitHub
+# Release of the tag (docs/adr/0005-releases-are-a-chiseled-image.md).
 on:
   push:
     tags: ['v*.*.*']
@@ -46,7 +46,9 @@ jobs:
   # keyless, under the identity of this workflow, and attested (its SLSA
   # build provenance and its SBOM); only then do its tags name it. The
   # signature and the attestations are stored in the registry next to the
-  # image; the attestations also in the repository's attestations.
+  # image; the attestations also in the repository's attestations. The
+  # bundles of the signature and of the build provenance, with the SBOM and
+  # the release notes, are the GitHub Release's, passed on as an artifact.
   publish:
     needs: tag
     runs-on: ubuntu-26.04
@@ -121,11 +123,14 @@ jobs:
       - name: Sign
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: python3 -m forge sign "${IMAGE}@${DIGEST}"
+        run: >-
+          python3 -m forge sign "${IMAGE}@${DIGEST}"
+          --bundle signature.sigstore.json
 
       # The repository is owned by a user, not an organization, so GitHub
       # keeps no artifact storage record of the image.
       - name: Attest the build provenance
+        id: provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
@@ -152,3 +157,46 @@ jobs:
       # anything but the signed manifest fails the release.
       - name: Verify the tags
         run: python3 -m forge verify-image "${TAGS}"
+
+      # Each named umbra-X.Y.Z with its kind's suffix, and the notes from
+      # the version's section of CHANGELOG.md.
+      - name: Release assets
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: >-
+          python3 -m forge release-assets release-assets
+          --sbom sbom.spdx.json --provenance "${PROVENANCE}"
+          --signature signature.sigstore.json
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+  # The GitHub Release of the tag, from the assets and notes of publish: the
+  # only job that may write the repository's contents. Runs directly on the
+  # runner: it needs only Python 3 and gh.
+  github-release:
+    needs: publish
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets/
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge github-release release-assets

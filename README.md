@@ -122,6 +122,12 @@ The SBOM lists the Ubuntu packages of the image with their versions, Umbra,
 and the third-party components built into it with their versions and
 licenses.
 
+The [GitHub Release](https://github.com/sergioffpc/umbra/releases) of each
+version carries its release notes and, for the image, the Sigstore bundle of
+its build provenance (`umbra-X.Y.Z.intoto.jsonl`), the Sigstore bundle of its
+signature (`umbra-X.Y.Z.sigstore.json`) and its SBOM
+(`umbra-X.Y.Z.spdx.json`).
+
 ## Usage
 
 `umbra help` lists the commands, and `umbra help <command>` every option of

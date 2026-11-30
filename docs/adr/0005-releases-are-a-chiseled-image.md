@@ -4,7 +4,8 @@ This decision is revised by docs/adr/0029-linux-arm64-is-a-native-target.md,
 under which the image is a manifest list of `linux/amd64` and `linux/arm64`.
 
 A release of umbra is one container image, `ghcr.io/sergioffpc/umbra`, and
-nothing else. umbra loads about fifty shared libraries: its own toolchain's
+nothing else to run: its tag's GitHub Release carries the notes and the
+files that describe and sign that image, no binary. umbra loads about fifty shared libraries: its own toolchain's
 (libc++, libunwind, LLVM), the C++ dependencies built from `third_party/`,
 and C libraries from Ubuntu. An image ships them together, in versions that
 were tested together, where an archive would have to match the glibc and
@@ -58,6 +59,20 @@ the identity of the workflow, and carries a SLSA build provenance
 attestation and an SPDX SBOM, which lists the Ubuntu packages, the
 submodules and their licenses.
 
+The same workflow then creates the GitHub Release of the tag, titled
+`umbra X.Y.Z`, whose notes are the version's section of `CHANGELOG.md` and
+whose assets are, for the image's digest:
+
+- `umbra-X.Y.Z.intoto.jsonl`, the Sigstore bundle of its SLSA build
+  provenance attestation;
+- `umbra-X.Y.Z.sigstore.json`, the Sigstore bundle of its cosign signature;
+- `umbra-X.Y.Z.spdx.json`, its SPDX SBOM.
+
+Only the job that creates the Release may write the repository's contents.
+Release and hotfix pull requests write the SBOM and the notes without
+publishing them; the provenance and the signature are made only by the tag,
+since each is an entry of Sigstore's public transparency log.
+
 ## Consequences
 
 - CMake gains `install()` rules that lay out `bin/`, `lib/`, `plugin/` and
@@ -67,5 +82,6 @@ submodules and their licenses.
   `cmake/InstallRuntime.cmake`, which finds its license texts. A library
   that umbra loads with `dlopen` and OpenUSD does not name must be added to
   the install rules.
-- Users without containers have no release to install; an archive of the
-  same tree can be added if someone needs it.
+- Users without containers have no release to install, since the GitHub
+  Release carries no binary; an archive of the same tree can be added if
+  someone needs it.

@@ -86,6 +86,9 @@ class Option(enum.Enum):
     PIN_BRANCH = enum.auto()
     BASE = enum.auto()
     PR_LABEL = enum.auto()
+    BUNDLE = enum.auto()
+    ASSETS_DIR = enum.auto()
+    ASSET_FILES = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -108,11 +111,20 @@ class Options:
             the GitHub Actions run; the branch to pin, for pin-devcontainer.
         image: The release image, in docker or in its registry, for
             release-image and sbom.
-        tag: The release tag, for release-tag; None for that of the
-            GitHub Actions run.
+        tag: The release tag, for release-tag and github-release; None for
+            that of the GitHub Actions run.
         output: The file that sbom writes.
         pushed: The pushed image by digest, IMAGE@DIGEST, for sign and
             tag-image.
+        bundle: The file that sign writes the Sigstore bundle of the
+            signature to, if any.
+        assets_dir: The directory of the GitHub Release's assets and notes,
+            that release-assets writes and github-release reads.
+        sbom: The SBOM of the image, for release-assets.
+        provenance: The bundle of the image's build provenance attestation,
+            for release-assets; None in a dry run.
+        signature: The bundle of the image's signature, for release-assets;
+            None in a dry run.
         tags: The image's references, comma-separated: those to create, for
             tag-image; those to verify, for verify-image.
         layer: The image layer, for layer-image and checkout-submodules.
@@ -159,6 +171,11 @@ class Options:
     pin_tag: str = ""
     base: str = ""
     pr_label: str = ""
+    bundle: str | None = None
+    assets_dir: str = ""
+    sbom: str = ""
+    provenance: str | None = None
+    signature: str | None = None
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -549,9 +566,11 @@ def sign(options: Options) -> list[Step]:
     """Returns the step that signs a pushed image with cosign, keyless.
 
     cosign signs under the identity of the OIDC token of the GitHub Actions
-    job, and records the signature in Sigstore's transparency log.
+    job, records the signature in Sigstore's transparency log and stores its
+    Sigstore bundle next to the image; with --bundle, also in a file.
     """
-    return [Program(["cosign", "sign", "--yes", options.pushed])]
+    bundle = [] if options.bundle is None else ["--bundle", options.bundle]
+    return [Program(["cosign", "sign", "--yes", *bundle, options.pushed])]
 
 
 def tag_image(options: Options) -> list[Step]:
@@ -598,6 +617,35 @@ def verify_image(options: Options) -> list[Step]:
     ]
     tags = [tag for tag in options.tags.split(",") if tag]
     return [Program(["cosign", "verify", *flags, tag]) for tag in tags]
+
+
+def release_assets(options: Options) -> list[Step]:
+    """Returns the step that writes the GitHub Release's assets and notes."""
+    files = {
+        "--sbom": options.sbom,
+        "--provenance": options.provenance,
+        "--signature": options.signature,
+    }
+    return [
+        Call(
+            "forge.release_assets",
+            [
+                options.assets_dir,
+                *(
+                    argument
+                    for flag, value in files.items()
+                    if value is not None
+                    for argument in (flag, value)
+                ),
+            ],
+        )
+    ]
+
+
+def github_release(options: Options) -> list[Step]:
+    """Returns the step that creates the GitHub Release of a release tag."""
+    tag = [] if options.tag is None else ["--tag", options.tag]
+    return [Call("forge.github_release", [options.assets_dir, *tag])]
 
 
 def layer_image(options: Options) -> list[Step]:
@@ -920,7 +968,7 @@ COMMANDS = (
         "Sign a pushed image with cosign, keyless, under the identity of the"
         " GitHub Actions job (CI).",
         sign,
-        (Option.PUSHED,),
+        (Option.PUSHED, Option.BUNDLE),
     ),
     Command(
         "tag-image",
@@ -935,6 +983,31 @@ COMMANDS = (
         " under the identity of the GitHub Actions workflow run (CI).",
         verify_image,
         (Option.TAGS,),
+    ),
+    Command(
+        "release-assets",
+        "Write the assets of a release's GitHub Release, named after the"
+        " CMake project version, and its notes from CHANGELOG.md.",
+        release_assets,
+        (Option.ASSETS_DIR, Option.ASSET_FILES),
+        details=(
+            "The assets are the image's build provenance (*.intoto.jsonl),"
+            " its signature bundle (*.sigstore.json) and its SBOM"
+            " (*.spdx.json), each checked to be of its kind; without"
+            " --provenance and --signature, as in the dry run of a release"
+            " pull request, only the SBOM."
+        ),
+    ),
+    Command(
+        "github-release",
+        "Create the GitHub Release of a release tag from the assets and"
+        " notes that release-assets wrote (CI).",
+        github_release,
+        (Option.ASSETS_DIR, Option.TAG),
+        details=(
+            "Every asset must be there and the tag must have no release yet;"
+            " gh authenticates with GH_TOKEN."
+        ),
     ),
     Command(
         "layer-image",

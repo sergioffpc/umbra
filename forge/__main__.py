@@ -104,6 +104,32 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         help="the image's references, comma-separated, e.g."
         " ghcr.io/o/umbra:1.2.3,ghcr.io/o/umbra:latest",
     )
+    bundle = argparse.ArgumentParser(add_help=False)
+    bundle.add_argument(
+        "--bundle",
+        metavar="FILE",
+        help="also write the Sigstore bundle of the signature to FILE",
+    )
+    assets_dir = argparse.ArgumentParser(add_help=False)
+    assets_dir.add_argument(
+        "assets_dir",
+        metavar="DIR",
+        help="the directory of the release's assets and notes",
+    )
+    asset_files = argparse.ArgumentParser(add_help=False)
+    asset_files.add_argument(
+        "--sbom", required=True, metavar="FILE", help="the SBOM of the image"
+    )
+    asset_files.add_argument(
+        "--provenance",
+        metavar="FILE",
+        help="the bundle of the image's build provenance attestation",
+    )
+    asset_files.add_argument(
+        "--signature",
+        metavar="FILE",
+        help="the Sigstore bundle of the image's cosign signature",
+    )
     layer = argparse.ArgumentParser(add_help=False)
     layer.add_argument(
         "layer", choices=layer_image.LAYERS, help="the image layer"
@@ -173,6 +199,9 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         commands.Option.PIN_BRANCH: pin_branch,
         commands.Option.BASE: base,
         commands.Option.PR_LABEL: pr_label,
+        commands.Option.BUNDLE: bundle,
+        commands.Option.ASSETS_DIR: assets_dir,
+        commands.Option.ASSET_FILES: asset_files,
     }
 
 
@@ -290,6 +319,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         pin_tag=getattr(args, "pin_tag", ""),
         base=getattr(args, "base", ""),
         pr_label=getattr(args, "pr_label", ""),
+        bundle=getattr(args, "bundle", None),
+        assets_dir=getattr(args, "assets_dir", ""),
+        sbom=getattr(args, "sbom", ""),
+        provenance=getattr(args, "provenance", None),
+        signature=getattr(args, "signature", None),
     )
     return commands.execute(args.command.steps(options))
 
