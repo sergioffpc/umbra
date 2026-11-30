@@ -116,7 +116,7 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, run directory, products, checkpoints, report, tev, movies) |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |

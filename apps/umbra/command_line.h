@@ -12,8 +12,8 @@
 // Commands and options are declared in tables, from which the help text is
 // generated too.
 
-#ifndef UMBRA_APPS_UMBRA_CLI_PARSER_H_
-#define UMBRA_APPS_UMBRA_CLI_PARSER_H_
+#ifndef UMBRA_APPS_UMBRA_COMMAND_LINE_H_
+#define UMBRA_APPS_UMBRA_COMMAND_LINE_H_
 
 #include <cstdint>
 #include <expected>
@@ -175,4 +175,4 @@ struct ParsedCommandLine {
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_CLI_PARSER_H_
+#endif  // UMBRA_APPS_UMBRA_COMMAND_LINE_H_

@@ -39,7 +39,7 @@
 #include <utility>
 
 #include "channels.h"
-#include "cli/parser.h"
+#include "command_line.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
