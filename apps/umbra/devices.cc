@@ -8,8 +8,9 @@
 //    leaves the GPUs as the error, not a failure.
 // 2. RenderDevices names a device for every CPU node, then for every GPU
 //    the module calls usable, in CUDA ordinal order.
-// 3. ResolveDevices splits --devices at commas and looks each name up,
-//    keeping the order given and rejecting empty, unknown or repeated names.
+// 3. ResolveDevices takes "none" for no device, or splits --devices at
+//    commas and looks each name up, keeping the order given and rejecting
+//    empty, unknown or repeated names.
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU, loading the GPU module on the first GPU only, and appends
 //    the diagnostic device when the device component logs at debug level.
@@ -149,6 +150,9 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
     std::string_view spec, std::span<const RenderDevice> devices) {
   if (spec.empty()) {
     return std::vector<RenderDevice>(devices.begin(), devices.end());
+  }
+  if (spec == "none") {
+    return std::vector<RenderDevice>();
   }
   std::vector<RenderDevice> chosen;
   // `start <= size` lets a trailing comma yield one last, empty, name,

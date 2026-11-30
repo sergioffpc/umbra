@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The payloads of the messages a coordinator and its workers exchange once
+// their connections are open (include/umbra/cluster/message.h names the
+// kinds; include/umbra/remote/workers.h tells the run they make up), with
+// the fields of src/remote/wire.h. The change set's own layout is in
+// src/remote/change_set_wire.h.
+//
+//   kind           connection  from         payload
+//   kJoin          control     worker       host, device names
+//   kHeartbeat     control     both         nothing
+//   kChangeSet     data        coordinator  the change set
+//   kCommitted     control     worker       work time, bytes held
+//   kProduct       control     coordinator  product, frame parameters
+//   kBlockRequest  control     worker       product, passes wanted, taken
+//   kBlock         control     coordinator  product, first pass, end
+//   kFilm          data        worker       product, passes, floats, means
+//   kFailure       control     worker       message
+//   kEnd           control     coordinator  nothing
+//
+// A product is numbered by the coordinator, from 0, in the order of its run,
+// so that a message about one product is never taken for another's.
+
+#ifndef UMBRA_REMOTE_MESSAGES_H_
+#define UMBRA_REMOTE_MESSAGES_H_
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <span>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "umbra/cluster/connection.h"
+#include "umbra/cluster/message.h"
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/device.h"
+#include "umbra/device/film.h"
+#include "wire.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::remote::internal {
+
+// kJoin: who a worker is.
+struct JoinMessage {
+  // Its machine's host name, for people.
+  std::string host;
+  // The names of its devices ("cpu0", "gpu0"), in the order it merges their
+  // films.
+  std::vector<std::string> devices;
+};
+
+// kCommitted: what a worker's commit took.
+struct CommittedMessage {
+  // From the change set's arrival, whole, to the end of its devices'
+  // commits: the worker's work, apart from the network's.
+  std::chrono::nanoseconds work{0};
+  // The bytes its devices hold after the commit, summed.
+  std::uint64_t held_bytes = 0;
+};
+
+// kProduct, as a worker reads it: a render product's frame parameters.
+struct ProductMessage {
+  // The product's number in the run.
+  std::uint32_t product = 0;
+  // Its frame parameters, but its vars, which `vars` holds, and its
+  // mirroring, which is kAtTheEnd: a worker copies its films once.
+  device::FrameParameters frame;
+  // Its vars, the source and channels of each, in order; their pixels are
+  // empty, for the worker to point at buffers of its own.
+  std::vector<device::FilmVar> vars;
+};
+
+// kBlockRequest: a worker asks for a block of passes.
+struct BlockRequest {
+  // The product it renders.
+  std::uint32_t product = 0;
+  // The passes it asks for, at least 1.
+  std::uint32_t wanted = 1;
+  // The passes of the product its devices have taken so far: its progress.
+  std::uint64_t taken = 0;
+};
+
+// kBlock: the coordinator's answer to a request.
+struct BlockMessage {
+  // The product it is a block of.
+  std::uint32_t product = 0;
+  // The passes; empty when the product has none left to hand out.
+  device::PassBatch block{.first = 0, .end = 0};
+};
+
+// The fields of kFilm before its means.
+struct FilmHeader {
+  // The product it is the film of.
+  std::uint32_t product = 0;
+  // The passes its means average; 0 when the worker rendered none.
+  std::uint64_t passes = 0;
+  // The floats of its means that follow: the film layout's, or 0 when it
+  // rendered no pass.
+  std::uint64_t floats = 0;
+};
+
+// kFilm, as the coordinator reads it.
+struct FilmMessage {
+  // Its fields.
+  FilmHeader header;
+  // Its means, as FilmLayout lays them out: header.floats of them, in the
+  // payload, valid until the connection's next Receive.
+  std::span<const std::byte> means;
+};
+
+// Sends the message of `kind` whose payload `payload` wrote.
+[[nodiscard]] std::expected<void, core::Error> SendWritten(
+    cluster::Connection& connection, cluster::MessageKind kind,
+    WireWriter& payload);
+
+// Sends a message of `kind` with no payload.
+[[nodiscard]] std::expected<void, core::Error> SendEmpty(
+    cluster::Connection& connection, cluster::MessageKind kind);
+
+// How long a thread of either end waits for a message, or for a worker to
+// connect, before it looks again at whether to stop: short against a
+// person waiting for the end of a run, long against the cost of a wake-up.
+inline constexpr std::chrono::milliseconds kPoll{250};
+
+// The body of either end's heartbeat thread: sends a heartbeat on each
+// connection `controls` gives, every kHeartbeatInterval, until `stop`,
+// which interrupts the wait between two at once. A heartbeat not sent is
+// logged at debug level only: the connection's reader finds it closed.
+void SendHeartbeats(
+    const std::stop_token& stop,
+    const std::function<std::vector<cluster::Connection*>()>& controls);
+
+// Each Write* writes the payload of its kind into `out`; each Read* reads
+// it from `payload`, and fails with kOutOfRange when the payload is cut
+// short, holds more than the message, or holds a value no field takes.
+
+// See above: kJoin.
+void WriteJoin(const JoinMessage& join, WireWriter& out);
+// See above: kJoin.
+[[nodiscard]] std::expected<JoinMessage, core::Error> ReadJoin(
+    std::span<const std::byte> payload);
+
+// See above: kCommitted.
+void WriteCommitted(const CommittedMessage& committed, WireWriter& out);
+// See above: kCommitted.
+[[nodiscard]] std::expected<CommittedMessage, core::Error> ReadCommitted(
+    std::span<const std::byte> payload);
+
+// See above: kProduct, of the product numbered `product`, rendered with
+// `frame`, whose vars' pixels are left out.
+void WriteProduct(std::uint32_t product, const device::FrameParameters& frame,
+                  WireWriter& out);
+// See above: kProduct.
+[[nodiscard]] std::expected<ProductMessage, core::Error> ReadProduct(
+    std::span<const std::byte> payload);
+
+// See above: kBlockRequest.
+void WriteBlockRequest(const BlockRequest& request, WireWriter& out);
+// See above: kBlockRequest.
+[[nodiscard]] std::expected<BlockRequest, core::Error> ReadBlockRequest(
+    std::span<const std::byte> payload);
+
+// See above: kBlock.
+void WriteBlock(const BlockMessage& block, WireWriter& out);
+// See above: kBlock.
+[[nodiscard]] std::expected<BlockMessage, core::Error> ReadBlock(
+    std::span<const std::byte> payload);
+
+// See above: kFilm, its header, then `means`, viewed in place, as many
+// floats as the header says.
+void WriteFilm(const FilmHeader& header,
+               std::span<const float> means UMBRA_LIFETIME_CAPTURE_BY(out),
+               WireWriter& out);
+// See above: kFilm, whose means view `payload`; fails too when the means
+// are not as many floats as the header says.
+[[nodiscard]] std::expected<FilmMessage, core::Error> ReadFilm(
+    std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
+
+// See above: kFailure, what failed, for the coordinator's error.
+void WriteFailure(std::string_view message, WireWriter& out);
+// See above: kFailure.
+[[nodiscard]] std::expected<std::string, core::Error> ReadFailure(
+    std::span<const std::byte> payload);
+
+}  // namespace umbra::remote::internal
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_REMOTE_MESSAGES_H_

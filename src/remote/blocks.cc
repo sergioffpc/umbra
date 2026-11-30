@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a worker's feed hands the passes of its blocks to its devices; blocks
+// are explained in include/umbra/remote/blocks.h.
+//
+// 1. BlockFeed::Take, under its lock, cuts a batch from the front of its
+//    first block, dropping the block once it is empty (Next). Holding
+//    nothing, it waits for Give or Stop, unless the feed has ended.
+// 2. After it cuts a batch, and before it waits, it decides whether to ask
+//    for the next block (Due): it asks when it is open, awaits no answer,
+//    and holds fewer passes than the block it last asked for. From its
+//    third request on, it sizes the block from the passes taken since the
+//    last request over the time since then. It sends the request after the
+//    lock is released, so that the send never holds up another device,
+//    then, with no batch to return, takes the lock again and waits.
+
+#include "umbra/remote/blocks.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <limits>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+#include "umbra/device/film.h"
+
+namespace umbra::remote {
+
+BlockFeed::BlockFeed(std::uint32_t first_wanted, BlockRequester request)
+    : request_(std::move(request)), wanted_(std::max(first_wanted, 1U)) {}
+
+void BlockFeed::Start() {
+  std::optional<Ask> ask;
+  {
+    const std::scoped_lock lock(mutex_);
+    ask = Due();
+  }
+  if (ask.has_value()) {
+    request_(ask->wanted, ask->taken);
+  }
+}
+
+void BlockFeed::Give(device::PassBatch block) {
+  {
+    const std::scoped_lock lock(mutex_);
+    asking_ = Asking::kNo;
+    if (state_ == State::kOpen && block.IsEmpty()) {
+      state_ = State::kLast;
+    } else if (state_ == State::kOpen) {
+      blocks_.push_back(block);
+      held_ += block.size();
+    }
+  }
+  arrived_.notify_all();
+}
+
+void BlockFeed::Stop() {
+  {
+    const std::scoped_lock lock(mutex_);
+    state_ = State::kStopped;
+    blocks_.clear();
+    held_ = 0;
+  }
+  arrived_.notify_all();
+}
+
+device::PassBatch BlockFeed::Take(std::uint32_t size) {
+  // Locked and unlocked by hand, around the wait and the request, so that
+  // the analysis of the lock follows it; the condition variable waits on
+  // the mutex itself.
+  mutex_.lock();
+  while (true) {
+    const Step step = Next(size);
+    if (step.then == Then::kWait) {
+      arrived_.wait(mutex_);
+      continue;
+    }
+    mutex_.unlock();
+    if (step.ask.has_value()) {
+      request_(step.ask->wanted, step.ask->taken);
+    }
+    if (step.then == Then::kReturn) {
+      return step.batch;
+    }
+    mutex_.lock();
+  }
+}
+
+BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
+  if (state_ == State::kStopped) {
+    return {.then = Then::kReturn, .batch = {}, .ask = std::nullopt};
+  }
+  if (!blocks_.empty()) {
+    const device::PassBatch batch = TakeFromFront(size);
+    return {.then = Then::kReturn, .batch = batch, .ask = Due()};
+  }
+  if (state_ == State::kLast) {
+    return {.then = Then::kReturn, .batch = {}, .ask = std::nullopt};
+  }
+  const std::optional<Ask> ask = Due();
+  if (ask.has_value()) {
+    return {.then = Then::kAskAgain, .batch = {}, .ask = ask};
+  }
+  return {.then = Then::kWait, .batch = {}, .ask = std::nullopt};
+}
+
+std::uint64_t BlockFeed::taken() const {
+  const std::scoped_lock lock(mutex_);
+  return taken_;
+}
+
+std::uint32_t BlockFeed::wanted() const {
+  const std::scoped_lock lock(mutex_);
+  return wanted_;
+}
+
+std::optional<BlockFeed::Ask> BlockFeed::Due() {
+  if (state_ != State::kOpen || asking_ == Asking::kAwaiting ||
+      held_ >= wanted_) {
+    return std::nullopt;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  // The first interval holds every device's first batch, taken at once:
+  // the rate is measured from the second request on.
+  constexpr std::uint32_t kUnmeasuredRequests = 2;
+  if (requests_ >= kUnmeasuredRequests) {
+    const std::chrono::duration<double> since = now - last_request_;
+    const auto passes = static_cast<double>(taken_ - taken_at_last_request_);
+    if (since.count() > 0.0 && passes > 0.0) {
+      const double block = passes / since.count() *
+                           std::chrono::duration<double>(kBlockTime).count();
+      wanted_ = static_cast<std::uint32_t>(std::clamp(
+          block, 1.0,
+          static_cast<double>(std::numeric_limits<std::uint32_t>::max())));
+    }
+  }
+  ++requests_;
+  last_request_ = now;
+  taken_at_last_request_ = taken_;
+  asking_ = Asking::kAwaiting;
+  return Ask{.wanted = wanted_, .taken = taken_};
+}
+
+device::PassBatch BlockFeed::TakeFromFront(std::uint32_t size) {
+  device::PassBatch& front = blocks_.front();
+  const std::uint32_t passes = std::min(std::max(size, 1U), front.size());
+  const device::PassBatch batch{
+      .first = front.first,
+      .end = front.first + passes,
+  };
+  front.first += passes;
+  if (front.IsEmpty()) {
+    blocks_.pop_front();
+  }
+  held_ -= passes;
+  taken_ += passes;
+  return batch;
+}
+
+}  // namespace umbra::remote

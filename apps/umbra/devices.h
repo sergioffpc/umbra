@@ -83,8 +83,9 @@ struct RenderDevice {
 [[nodiscard]] std::vector<RenderDevice> RenderDevices(const Hardware& hardware);
 
 // The devices a --devices value names ("cpu0,gpu0"), in its order, among
-// `devices`; every device when `spec` is empty. Fails with kInvalidArgument on
-// an empty, unknown or repeated name.
+// `devices`; every device when `spec` is empty, and none for "none", which
+// only a coordinator takes, to render on its workers alone. Fails with
+// kInvalidArgument on an empty, unknown or repeated name.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>
 ResolveDevices(std::string_view spec, std::span<const RenderDevice> devices);
 

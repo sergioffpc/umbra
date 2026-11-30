@@ -17,7 +17,9 @@ network or a clock, and a driver that runs it over the sockets.
 Public headers (`include/umbra/discovery/`):
 
 - `cluster.h`: the cluster's name and its check, the TXT keys, the
-  coordinator as a worker finds it, and the clock of every deadline.
+  coordinator as a worker finds it, the clock of every deadline, and the
+  machine's host label, which a coordinator announces and a worker joins
+  with.
 - `responder.h`: the coordinator's state machine: probing, the tie-break of
   simultaneous probes, announcing, answering queries and conflicts.
 - `announcer.h`: its driver: probes on the caller's thread, then announces

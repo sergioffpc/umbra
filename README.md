@@ -204,7 +204,7 @@ once and keeps rendering without showing the frames.
 ### Clusters
 
 A cluster is one coordinator, the machine that renders the scene, and its
-workers, other machines that find it on the network. Both name the cluster
+workers, other machines that find it on the network and render it with it. Both name the cluster
 with `--cluster=<name>`, which neither has by default, so a machine never
 joins a cluster nobody chose for it. Several clusters can share a network.
 
@@ -227,15 +227,49 @@ Stop that coordinator, or choose another name. Names are 1 to 63 bytes,
 without a dot, and compare without regard to case: `Studio` is `studio`.
 When the render ends, the coordinator withdraws its announcement.
 
-A worker searches the network for the coordinator of its cluster, says when
-it finds one and when it is gone, and searches on for the next until it is
-stopped with Ctrl-C or SIGTERM:
+A worker searches the network for the coordinator of its cluster, joins
+it, and renders the coordinator's scene on its own devices until the
+coordinator's render ends; then it frees what it held of the scene and
+searches for the next coordinator, until it is stopped with Ctrl-C or
+SIGTERM:
 
 ```text
 Looking for the coordinator of cluster 'studio'
 Found the coordinator of cluster 'studio': render-01 (192.168.1.7:41234)
+Joined render-01 (192.168.1.7:41234) as worker 1
+The run of render-01 (192.168.1.7:41234) ended
 The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```
+
+A worker renders on every device of its machine, or on those
+`--devices` names, as `umbra render` does:
+
+```sh
+umbra worker --cluster=studio --devices=gpu0,gpu1
+```
+
+The coordinator says when each worker joins, with its devices. The workers
+that render a scene are those that joined before its first frame was
+handed to the devices; one that joins later waits, idle, for the next
+render. The coordinator renders on its own devices too, splitting every
+image's samples with its workers, merges what they rendered, then
+denoises and writes each image itself; the images are those one machine
+renders, up to the rounding of the last bits of a float, which varies from
+run to run as the samples split differently. With `--devices=none` the
+coordinator renders on none of its own devices, and waits for a worker
+before its first frame:
+
+```sh
+umbra render scene.usda --cluster=studio --devices=none
+```
+
+```text
+Waiting for a worker to join: the coordinator renders on no device of its own
+worker 1 (render-02) joined from 192.168.1.8:52000, with cpu0, gpu0
+```
+
+If a worker fails, or its connection drops, during a render, the render
+fails with an error that names it.
 
 A worker ignores a coordinator of another version of umbra's protocol, with
 a warning, once per coordinator.

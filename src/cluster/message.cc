@@ -20,6 +20,19 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kHello:
     case MessageKind::kWelcome:
       return kGreetingBytes;
+    case MessageKind::kHeartbeat:
+    case MessageKind::kEnd:
+      return 0;
+    case MessageKind::kJoin:
+    case MessageKind::kCommitted:
+    case MessageKind::kProduct:
+    case MessageKind::kBlockRequest:
+    case MessageKind::kBlock:
+    case MessageKind::kFailure:
+      return kSmallPayloadBytes;
+    case MessageKind::kChangeSet:
+    case MessageKind::kFilm:
+      return kTransferPayloadBytes;
   }
   return std::nullopt;
 }
@@ -32,6 +45,26 @@ std::string_view MessageKindName(MessageKind kind) {
       return "hello";
     case MessageKind::kWelcome:
       return "welcome";
+    case MessageKind::kJoin:
+      return "join";
+    case MessageKind::kHeartbeat:
+      return "heartbeat";
+    case MessageKind::kChangeSet:
+      return "change set";
+    case MessageKind::kCommitted:
+      return "committed";
+    case MessageKind::kProduct:
+      return "product";
+    case MessageKind::kBlockRequest:
+      return "block request";
+    case MessageKind::kBlock:
+      return "block";
+    case MessageKind::kFilm:
+      return "film";
+    case MessageKind::kFailure:
+      return "failure";
+    case MessageKind::kEnd:
+      return "end";
   }
   return "unknown";
 }

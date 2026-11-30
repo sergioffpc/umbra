@@ -1,0 +1,35 @@
+# remote
+
+A distributed render's two ends
+(`docs/adr/0022-remote-devices-are-reached-over-tcp.md`,
+`docs/adr/0024-workers-find-their-coordinator-by-mdns.md`): the coordinator's
+workers, which its render drives as one device, and the worker's service of
+its coordinator. It runs over the connections of `cluster`, and depends on
+`core`, `cluster` and `device`.
+
+Public headers (`include/umbra/remote/`):
+
+- `workers.h`: the run of a distributed render, and `Workers`, the
+  coordinator's workers as the last device of its render. It accepts the
+  workers that connect, sends each change set to those that render the run,
+  hands them blocks of the product's passes, and merges their films. Those
+  present at the run's first commit render it; without devices of its own,
+  the coordinator waits there for one. Both ends send a heartbeat every
+  second.
+- `worker.h`: `Serve`, a worker's service of one coordinator: its devices
+  commit each change set and render each product from the blocks it asks
+  for, and it sends one merged film per product.
+- `blocks.h`: the blocks of passes, which the coordinator cuts from the
+  product's counter, and `BlockFeed`, how a worker hands their passes to
+  its devices and asks for the next block, sized for about half a second
+  of work, before they run out.
+- `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
+  films in the order of their session ids, whatever order they arrived in.
+
+Private headers (`src/remote/`): `messages.h`, the payload of every message
+of a run and which connection carries it, the poll interval of both ends'
+threads, and the heartbeat loop both ends run; `change_set_wire.h`, a
+change set written to and read from the network, read into a view over
+storage of its own; `wire.h`, the little-endian writer and reader the
+payloads are built with, which views large arrays in place instead of
+copying them.

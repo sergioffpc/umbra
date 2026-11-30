@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The worker's side of a distributed render: a process of umbra, `umbra
+// worker`, that renders on its machine's devices for the coordinator of
+// its cluster (docs/adr/0022-remote-devices-are-reached-over-tcp.md,
+// docs/adr/0024-workers-find-their-coordinator-by-mdns.md). The run it
+// takes part in is told in include/umbra/remote/workers.h.
+//
+// Once its two connections are open, a worker says who it is, then serves
+// the coordinator's messages until the run ends. Each change set it
+// receives, its devices commit, each on a host thread of its own, as the
+// coordinator's devices commit theirs, so every device of the cluster
+// holds the same render data by the same ids. Each render product it
+// receives, its devices render, taking their batches from the blocks of
+// passes the worker asks the coordinator for (include/umbra/remote/blocks.h);
+// once the product has no pass left, it merges its devices' films in their
+// order, as the coordinator would, and sends one film and one count. A
+// worker neither denoises nor writes anything: the coordinator does, once,
+// on the merge of every film.
+//
+// A worker lives on from one coordinator to the next: when a run ends, the
+// caller destroys the devices, which frees their render data, and looks
+// for the next coordinator.
+
+#ifndef UMBRA_REMOTE_WORKER_H_
+#define UMBRA_REMOTE_WORKER_H_
+
+#include <cstdint>
+#include <functional>
+#include <span>
+#include <string_view>
+
+#include "umbra/cluster/transport.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/device.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::remote {
+
+// How a worker's service of a coordinator ended.
+enum class ServiceEnd : std::uint8_t {
+  // The coordinator ended its run.
+  kRunEnded,
+  // The connections closed or failed before the run ended: the
+  // coordinator is gone.
+  kCoordinatorLost,
+  // The worker was asked to stop.
+  kStopped,
+};
+
+// Serves the coordinator at the other end of `link` with `devices`, which
+// render the run, from `host`, the machine's name for the coordinator's
+// messages, until the coordinator ends its run, its connections close, or
+// `should_stop` returns true, which it asks at least every 250 ms. A
+// heartbeat goes to the coordinator every second, from a thread of its own.
+// A commit or a render that fails is reported to the coordinator, whose
+// render stops with it. When it returns, the devices render nothing more,
+// and `link`'s connections are closed.
+[[nodiscard]] ServiceEnd Serve(cluster::Link& link,
+                               std::span<device::Device* const> devices,
+                               std::string_view host,
+                               const std::function<bool()>& should_stop);
+
+}  // namespace umbra::remote
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_REMOTE_WORKER_H_

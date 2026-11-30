@@ -10,7 +10,7 @@
 // device, without cutting short the others, whose commits must finish
 // before the render stops.
 
-#include "device_threads.h"
+#include "umbra/device/device_threads.h"
 
 #include <gtest/gtest.h>
 
@@ -28,7 +28,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::device {
 namespace {
 
 using ::umbra::core::Error;
@@ -123,4 +123,4 @@ TEST(OnEachDeviceTest, FailsWithTheFirstErrorInTheirOrderNamingItsDevice) {
 }
 
 }  // namespace
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::device

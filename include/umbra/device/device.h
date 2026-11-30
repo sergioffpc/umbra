@@ -227,19 +227,48 @@ class BatchLog {
   std::size_t count_ = 0;
 };
 
+// Where a worker's devices take their passes from: the blocks of passes its
+// coordinator hands it, from the coordinator's own counter, over the
+// network (docs/adr/0022-remote-devices-are-reached-over-tcp.md). A block
+// is a range of consecutive passes, and blocks follow one another in no
+// order, so a feed hands its devices batches from the block it holds, and
+// waits for the next when none is at hand.
+class PassFeed {
+ public:
+  PassFeed() = default;
+  PassFeed(const PassFeed&) = delete;
+  PassFeed& operator=(const PassFeed&) = delete;
+  PassFeed(PassFeed&&) = delete;
+  PassFeed& operator=(PassFeed&&) = delete;
+  virtual ~PassFeed() = default;
+
+  // The next `size` consecutive passes, fewer at the end of a block, none
+  // once the product has no pass left for this feed. It may wait for a
+  // block to arrive, between two batches, outside the hot path. Callable
+  // from any thread: no two calls return the same pass.
+  [[nodiscard]] virtual PassBatch Take(std::uint32_t size) = 0;
+};
+
 // The passes of a render product, and the counter devices take them from
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
 // passes numbered from 0 to the product's samples per pixel, which devices
 // take in batches, one atomic add per batch, until none is left, counting
 // each batch into the product's progress once it is rendered. One counter
 // serves one render product: the render pass makes it as the product
-// starts and gives it to every device.
+// starts and gives it to every device. On a worker, a counter is fed by a
+// PassFeed instead, and its devices take their batches from the blocks of
+// the coordinator's counter.
 class PassCounter {
  public:
   // The counter of `samples_per_pixel` passes, at least 1, whose devices
   // count the passes they render into `progress`, if any.
   explicit PassCounter(std::uint32_t samples_per_pixel,
                        core::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
+  // The counter of a worker's devices, whose batches ForEachBatch takes
+  // from `feed`, which outlives it, rather than from its own count of
+  // `samples_per_pixel` passes, which then stays untaken.
+  PassCounter(std::uint32_t samples_per_pixel,
+              PassFeed& feed UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // The number of passes: the product's samples per pixel.
   [[nodiscard]] std::uint32_t count() const { return count_; }
@@ -266,19 +295,29 @@ class PassCounter {
     };
   }
 
+  // Counts `passes` that a worker rendered into the progress, if any: the
+  // coordinator counts a worker's passes as the worker reports them, since
+  // its devices take no batch from this counter.
+  void Count(std::uint64_t passes) {
+    if (progress_ != nullptr) {
+      progress_->Add(passes);
+    }
+  }
+
   // Allocates `log`'s records, then takes batches of `size` passes until
-  // none is left, and has `render` render each, a PassBatch, into a
-  // std::expected<void, E>, then records it into `log`, when it records,
-  // and counts it into the progress: it stops at the first batch `render`
-  // fails to render, and returns its failure. It is the loop every device
-  // renders a product with, on the thread that drives it, in the device's
-  // own memory; `size` is that kind of device's batch size.
+  // none is left, from its feed when it has one, and has `render` render
+  // each, a PassBatch, into a std::expected<void, E>, then records it into
+  // `log`, when it records, and counts it into the progress: it stops at
+  // the first batch `render` fails to render, and returns its failure. It is
+  // the loop every device renders a product with, on the thread that drives
+  // it, in the device's own memory; `size` is that kind of device's batch
+  // size.
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
       std::uint32_t size, BatchLog& log, const Render& render) {
     log.Allocate();
     const bool recording = log.IsRecording();
-    for (PassBatch batch = Take(size); !batch.IsEmpty(); batch = Take(size)) {
+    for (PassBatch batch = Next(size); !batch.IsEmpty(); batch = Next(size)) {
       const auto start = recording ? std::chrono::steady_clock::now()
                                    : std::chrono::steady_clock::time_point();
       if (auto rendered = render(batch); !rendered.has_value()) {
@@ -299,6 +338,12 @@ class PassCounter {
   }
 
  private:
+  // The next batch of `size` passes, from the feed when there is one, else
+  // from the counter itself.
+  [[nodiscard]] PassBatch Next(std::uint32_t size) {
+    return feed_ != nullptr ? feed_->Take(size) : Take(size);
+  }
+
   // The next pass to take, on a cache line of its own: every device's
   // thread writes it, and sharing its line with the fields below, which
   // are only read, would make each of those reads miss the cache after
@@ -309,7 +354,10 @@ class PassCounter {
   alignas(std::hardware_destructive_interference_size) std::uint32_t count_;
   // What ForEachBatch counts each batch into; null when nothing shows
   // progress. Not owned: it outlives the counter.
-  core::ProgressPhase* UMBRA_NULLABLE progress_;
+  core::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
+  // Where ForEachBatch takes its batches from on a worker; null on the
+  // coordinator, whose devices take them from next_. Not owned.
+  PassFeed* UMBRA_NULLABLE feed_ = nullptr;
 };
 
 // A film as the host reads it, from a HostFilm: the running mean of every
@@ -364,6 +412,17 @@ class HostFilm {
   // The passes they average.
   std::uint64_t passes_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
+
+// Takes `film`, laid out as `layout`, into the render buffers of `vars`,
+// which hold the mean of `merged` passes, as a batch of its passes taken
+// into a running mean (see include/umbra/device/film.h), and returns the
+// passes it took in: none for a film of no pass, which is left out, and
+// with `merged` 0 the film is copied as it is. A plane the film or the
+// buffer is too small for is left as it was. Host code, outside the hot
+// path.
+std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
+                        const FilmLayout& layout,
+                        std::span<const FilmVar> vars);
 
 // Merges `films`, the devices' films of a product laid out as `layout`, in
 // their order, into the render buffers of `vars`, in the order of the

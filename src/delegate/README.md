@@ -56,8 +56,6 @@ Sources (`src/delegate/`):
   what the scene delegate API does not give.
 - `commit.h`, `views.h`: the commit of the host copies to the devices, as
   the change set.
-- `device_threads.h`: one host thread per device, its floating point
-  configured, on which each device commits and renders.
 - `ledger.h`: what the devices hold after a commit, which the next one
   starts from: a held table per kind of prim, by key, with dense ids.
 - `commit_cameras.h`, `commit_textures.h`, `commit_materials.h`,

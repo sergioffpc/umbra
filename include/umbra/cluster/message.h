@@ -39,8 +39,21 @@ inline constexpr std::uint32_t kProtocolVersion = 1;
 // the next, so that two versions can always tell each other theirs.
 inline constexpr std::uint64_t kGreetingBytes = 16;
 
+// The largest payload of a small message, those of the control connection
+// but the greetings: a worker's devices, a render product's frame
+// parameters, a block of passes, an error. 1 MiB, far above any of them.
+inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
+
+// The largest payload of a transfer on the data connection, a change set or
+// a film: 1 TiB, beyond the memory of any machine a render runs on, so that
+// only a peer that is not umbra, or is broken, reaches it.
+inline constexpr std::uint64_t kTransferPayloadBytes = std::uint64_t{1} << 40U;
+
 // What a message is, the second field of its frame, as a little-endian
-// 32-bit number, the width of the enum.
+// 32-bit number, the width of the enum. The payloads of the kinds after the
+// greetings are laid out in src/remote/messages.h, and the run of a
+// distributed render that exchanges them is in
+// include/umbra/remote/workers.h.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class MessageKind : std::uint32_t {
   // No message: what a Received holds without one. A frame of it is
@@ -54,6 +67,35 @@ enum class MessageKind : std::uint32_t {
   // differ, the session id is 0 and the coordinator closes the connection
   // after it.
   kWelcome = 2,
+  // A worker's first message once its connections are open, on its
+  // control connection: its machine and the devices it renders on.
+  kJoin = 3,
+  // A sign of life, with no payload, sent every second on the control
+  // connection by both ends.
+  kHeartbeat = 4,
+  // A commit's change set, from the coordinator, on the data connection.
+  kChangeSet = 5,
+  // A worker's answer to a change set, on its control connection: its
+  // devices have committed it.
+  kCommitted = 6,
+  // A render product to render, its frame parameters, from the coordinator
+  // on the control connection.
+  kProduct = 7,
+  // A worker's request for a block of passes of the product, on its
+  // control connection.
+  kBlockRequest = 8,
+  // A block of passes, the answer to a request; an empty block says the
+  // product has no pass left to hand out.
+  kBlock = 9,
+  // A worker's film of a product, the merge of its devices' films with its
+  // count of passes, on its data connection.
+  kFilm = 10,
+  // A worker's failure to commit or render, on its control connection: the
+  // coordinator's render stops with it.
+  kFailure = 11,
+  // The coordinator's run is over, on the control connection, before it
+  // closes both connections.
+  kEnd = 12,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

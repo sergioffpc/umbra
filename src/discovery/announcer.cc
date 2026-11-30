@@ -19,10 +19,6 @@
 
 #include "umbra/discovery/announcer.h"
 
-#include <unistd.h>
-
-#include <array>
-#include <cerrno>
 #include <cstddef>
 #include <expected>
 #include <format>
@@ -33,13 +29,11 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
 
 #include "exchange.h"
-#include "names.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
@@ -54,37 +48,8 @@ namespace {
 
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
-using ::umbra::discovery::internal::kMaxLabel;
 using ::umbra::ext::mdns::Instance;
 using ::umbra::ext::mdns::Socket;
-
-// Room for the longest host name POSIX allows, 255 bytes, and its NUL;
-// Linux allows 64.
-constexpr std::size_t kHostNameBytes = 256;
-
-// The machine's host name up to its first dot, "render-01" of
-// "render-01.example.com". Fails with kUnavailable when the system cannot
-// say it, and kInvalidArgument when it is no label of 1 to 63 bytes.
-std::expected<std::string, Error> HostLabel() {
-  // One byte more than gethostname may fill, so that the name always ends
-  // in a NUL, even when the system cut it.
-  std::array<char, kHostNameBytes + 1> name{};
-  if (gethostname(name.data(), name.size() - 1) != 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot read the host name: {}",
-                          std::system_category().message(errno))));
-  }
-  std::string label = internal::FirstLabel(std::string_view(name.data()));
-  if (label.empty() || label.size() > kMaxLabel) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("the host name '{}' does not start with a DNS label of "
-                    "1 to {} bytes",
-                    std::string_view(name.data()), kMaxLabel)));
-  }
-  return label;
-}
 
 // The instance a coordinator on `host` claims for `service`, with no
 // address: each socket gives its own.

@@ -97,6 +97,13 @@ struct Coordinator {
   }
 };
 
+// The machine's host name up to its first dot, "render-01" of
+// "render-01.example.com": the host a coordinator's SRV record names, and
+// the name a worker gives its coordinator. Fails with kUnavailable when the
+// system cannot say it, and kInvalidArgument when it is no label of 1 to 63
+// bytes.
+[[nodiscard]] std::expected<std::string, core::Error> HostLabel();
+
 // `coordinator` for messages to people: "render-01 (192.168.1.7:41234)".
 [[nodiscard]] std::string Describe(const Coordinator& coordinator);
 

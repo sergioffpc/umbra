@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+umbra_add_test(umbra_remote_tests SOURCES blocks_test.cc films_test.cc DEPENDS remote device)
