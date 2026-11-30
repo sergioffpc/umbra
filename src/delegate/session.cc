@@ -571,6 +571,10 @@ std::optional<TimeCodes> Session::time_codes() const {
   return TimeCodes{.start = start, .end = end};
 }
 
+double Session::time_codes_per_second() const {
+  return state_->stage->GetTimeCodesPerSecond();
+}
+
 std::vector<RenderedProduct> Session::Rendered() const {
   const State& state = *state_;
   std::vector<RenderedProduct> rendered;

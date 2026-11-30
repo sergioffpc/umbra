@@ -7,7 +7,10 @@
 //    the var's pixels in place: no copy is made.
 // 2. Convert the camera's Imath matrices to the row-major float arrays the
 //    file's worldToCamera and worldToNDC attributes hold.
-// 3. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
+// 3. Give the file the stage's time codes per second as its frame rate,
+//    an exact fraction, whenever it has a frame, so that a sequence of
+//    files tells how fast it plays.
+// 4. Hand the image to OpenImageIO through umbra::ext::oiio::WriteExr,
 //    which writes a .tmp file beside it and then replaces the file, so a
 //    failed write leaves the previous file as it was.
 
@@ -20,6 +23,7 @@
 #include <vector>
 
 #include "channels.h"
+#include "frames.h"
 #include "umbra/core/error.h"
 #include "umbra/core/version.h"
 #include "umbra/delegate/render_settings.h"
@@ -28,9 +32,24 @@
 #include "umbra/ext/oiio/oiio.h"
 
 namespace umbra {
+namespace {
+
+// The stage's `time_codes_per_second` as the file's framesPerSecond, or none
+// when it is no rate (see FrameRateOf).
+std::optional<ext::oiio::ExrRational> RationalOf(double time_codes_per_second) {
+  return FrameRateOf(time_codes_per_second).transform([](FrameRate rate) {
+    return ext::oiio::ExrRational{
+        .numerator = rate.frames,
+        .denominator = rate.seconds,
+    };
+  });
+}
+
+}  // namespace
 
 std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
-    const delegate::RenderedProduct& rendered, std::optional<double> frame) {
+    const delegate::RenderedProduct& rendered, std::optional<double> frame,
+    double time_codes_per_second) {
   using ext::oiio::ChannelFormat;
   const delegate::RenderProduct& product = *rendered.product;
   std::vector<ext::oiio::ExrLayer> layers;
@@ -59,6 +78,8 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
       .pixel_aspect_ratio = product.file_pixel_aspect_ratio,
       .software = software,
       .frame = frame,
+      .frames_per_second =
+          frame.has_value() ? RationalOf(time_codes_per_second) : std::nullopt,
   });
 }
 

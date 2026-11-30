@@ -166,6 +166,21 @@ umbra render scene.usda --frames=1..24 --step=2    # every other time code
 By default, a render covers the stage's start to end time codes. Put `$F4`
 in a product's name to write each frame to its own file.
 
+Each file of a frame holds two OpenEXR attributes that place it in its
+sequence: `frame`, its time code, and `framesPerSecond`, the stage's
+`timeCodesPerSecond` (24 when the stage authors neither it nor
+`framesPerSecond`) as an exact fraction. An integer rate is `24/1`. A rate
+within 0.002 of an NTSC rate, written as a rounded decimal, is that rate's
+exact fraction (23.976 is `24000/1001`, 29.97 is `30000/1001`, and so are
+59.94, 47.952 and 119.88). Any other rate is the closest fraction with a
+denominator of at most 1000, exact for up to three decimals (12.5 is
+`25/2`). A render whose rate has no such fraction (0, negative, below 1/2000 or above a million) warns, and
+its files carry `frame` alone.
+
+```sh
+oiiotool --info -v frame.0001.exr    # shows frame and framesPerSecond
+```
+
 ### Watching a render
 
 Umbra can show its frames in [tev](https://github.com/Tom94/tev) as they

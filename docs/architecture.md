@@ -82,7 +82,7 @@ shows the direction of the camera rays (see the README's Status).
 | User | The command and its options in; on stderr, the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)); the exit status. |
 | USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
-| OpenEXR files | Each render product of each frame, one layer per render var. |
+| OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`). |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
 | Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each worker's two TCP connections to the coordinator: its join and the change sets, blocks of sample passes and frame parameters it renders from, one merged film per render product back, and heartbeats both ways ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)). |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |

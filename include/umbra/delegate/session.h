@@ -126,6 +126,12 @@ class Session {
   // when it authors only one, and none when it authors neither.
   [[nodiscard]] std::optional<TimeCodes> time_codes() const;
 
+  // The stage's timeCodesPerSecond: how many of its time codes make a
+  // second, which maps its frames, and their shutters, to seconds. USD
+  // falls back to the stage's framesPerSecond when it is not authored, and
+  // to 24 when neither is.
+  [[nodiscard]] double time_codes_per_second() const;
+
   // The figures of the frame rendered last: its sync, its commit and each
   // product's render, merge and denoise, kept as each phase ends. The
   // caller that writes the products keeps each product's write in it, then
