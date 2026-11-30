@@ -5,6 +5,8 @@
 # themselves, rather than link the delegate and OpenUSD with it: they see its
 # public headers without linking it.
 
+find_package(OpenSubdiv 3.6 CONFIG REQUIRED)
+
 umbra_add_test(
   umbra_delegate_tests
   SOURCES
@@ -14,13 +16,16 @@ umbra_add_test(
   ies_tilt_test.cc
   motion_samples_test.cc
   render_vars_test.cc
+  subdivision_test.cc
   "${PROJECT_SOURCE_DIR}/src/delegate/buffer_layout.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/device_threads.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/dicing.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/motion_samples.cc"
+  "${PROJECT_SOURCE_DIR}/src/delegate/subdivision.cc"
   DEPENDS
   device)
 target_include_directories(umbra_delegate_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
 umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
+target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU)

@@ -339,8 +339,10 @@ struct Refinement {
 // into the segments EdgeRate gives for its length in pixels along the limit
 // surface, and cut further, for a face where any edge of a triangle is
 // longer than the dicing rate, until none is or kMaxEdgeRate stops it.
-// Fails with the reason when OpenSubdiv cannot refine the cage: a Loop
-// cage with a face of more than three points, or a topology it rejects.
+// Its faces are refined in parallel, and the refinement is the same, bit for
+// bit, on any number of threads. Fails with the reason when OpenSubdiv
+// cannot refine the cage: a Loop cage with a face of more than three
+// points, or a topology it rejects.
 [[nodiscard]] std::expected<Refinement, std::string> Refine(
     const Surface& surface);
 

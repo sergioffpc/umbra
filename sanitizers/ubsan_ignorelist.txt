@@ -29,3 +29,8 @@ src:*/oqmc/*
 src:*/oqmc/*
 [implicit-conversion]
 src:*/oqmc/*
+
+# oneTBB: a task's wait_context releases a reference by adding -1 to its
+# 64-bit unsigned reference count, which wraps modulo 2^64 by design.
+[unsigned-integer-overflow]
+src:*/oneapi/tbb/*

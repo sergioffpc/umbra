@@ -453,7 +453,9 @@ devices render the same image.
 
 oneTBB is the one thread pool: each CPU device renders on an arena bound to
 its node, and OpenImageIO and Open Image Denoise run on oneTBB too
-([0001](adr/0001-onetbb-thread-pool.md)). Every device commits and renders
+([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in
+parallel on oneTBB, and the sync of a subdivision mesh refines its faces in
+parallel within it. Every device commits and renders
 from a host thread of its own, and the display runs on another. Every
 thread sets its floating-point configuration (flush-to-zero,
 denormals-are-zero) first.
