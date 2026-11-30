@@ -61,6 +61,15 @@ struct ExrLayer {
   std::span<const float> pixels;
 };
 
+// A rational number, numerator / denominator, as OpenEXR stores one: a
+// rate such as 24000/1001 frames per second, which no float holds exactly.
+struct ExrRational {
+  // Its sign is the number's; the denominator carries none.
+  std::int32_t numerator = 0;
+  // Above 0.
+  std::uint32_t denominator = 1;
+};
+
 // A single-part scanline OpenEXR file, as WriteExr writes it.
 struct ExrImage {
   // The path of the file to write.
@@ -83,6 +92,9 @@ struct ExrImage {
   std::string_view software;
   // Its frame attribute, none at the default time.
   std::optional<double> frame;
+  // Its framesPerSecond attribute, OpenEXR's standard rate of a sequence of
+  // frames, in frames per second; none to write none.
+  std::optional<ExrRational> frames_per_second;
 };
 
 // How WriteExr compresses a file's pixels, as OpenImageIO names it: ZIP,

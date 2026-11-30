@@ -11,7 +11,8 @@
 //   2. Create the file's missing parent directories.
 //   3. Build its spec: the data and display windows, the channels named
 //      "<layer>.<channel>" with their formats, ZIP compression, and the
-//      camera's matrices, pixel aspect ratio, software and frame.
+//      camera's matrices, pixel aspect ratio, software, frame and frame
+//      rate.
 //   4. Interleave the layers into one array of every channel of a pixel,
 //      pixel after pixel, and write it as floats, which OpenImageIO stores
 //      in each channel's format, into the file's name with .tmp appended.
@@ -25,6 +26,7 @@
 #include <OpenImageIO/typedesc.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -127,6 +129,14 @@ OIIO::ImageSpec SpecOf(const ExrImage& image) {
   if (image.frame.has_value()) {
     const double frame = *image.frame;
     spec.attribute("frame", OIIO::TypeDesc::DOUBLE, &frame);
+  }
+  if (image.frames_per_second.has_value()) {
+    // OpenImageIO's rational: two ints, the denominator's bits unsigned.
+    const std::array<std::uint32_t, 2> rational{
+        static_cast<std::uint32_t>(image.frames_per_second->numerator),
+        image.frames_per_second->denominator,
+    };
+    spec.attribute("framesPerSecond", OIIO::TypeRational, rational.data());
   }
   return spec;
 }

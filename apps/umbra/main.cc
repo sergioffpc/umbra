@@ -565,7 +565,8 @@ std::expected<void, Error> RenderAndWrite(umbra::delegate::Session& session,
     // The phase ends, failed, before the error is reported.
     umbra::core::ProgressPhase phase(
         std::format("Writing {}", product.product->file), "files", 1);
-    const auto written = umbra::WriteProduct(product, frame);
+    const auto written =
+        umbra::WriteProduct(product, frame, session.time_codes_per_second());
     if (!written.has_value()) {
       return std::unexpected(written.error());
     }
@@ -616,6 +617,14 @@ int RenderFrames(const RenderRequest& request,
       umbra::FramesOf(request.frames, (*session)->time_codes(), request.step);
   if (!frames.has_value()) {
     return Failure(frames.error());
+  }
+  // A frame's files carry the stage's rate only when it has a fraction.
+  const double rate = (*session)->time_codes_per_second();
+  if (frames->At(0).has_value() && !umbra::FrameRateOf(rate).has_value()) {
+    UMBRA_LOG_WARNING(kCore,
+                      "The stage's timeCodesPerSecond, {}, is no frame rate; "
+                      "the files will carry no framesPerSecond",
+                      rate);
   }
   for (std::uint64_t index = 0; index < frames->count(); ++index) {
     if (auto rendered = RenderAndWrite(**session, frames->At(index), report);
