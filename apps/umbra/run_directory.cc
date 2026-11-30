@@ -116,8 +116,9 @@ std::expected<void, Error> Create(const std::filesystem::path& directory) {
 Error HoldsFiles(const std::filesystem::path& directory) {
   return {ErrorCode::kInvalidArgument,
           std::format("render: the run directory '{}' holds the files of an "
-                      "earlier run; give --overwrite to delete everything in "
-                      "it and render again",
+                      "earlier run; give --resume to continue it, if it was "
+                      "suspended or failed, or --overwrite to delete "
+                      "everything in it and render again",
                       directory.string())};
 }
 
@@ -157,6 +158,20 @@ std::expected<void, Error> CheckRunDirectory(
   }
   if (*contents == Contents::kFiles && overwrite == Overwrite::kNo) {
     return std::unexpected(HoldsFiles(directory));
+  }
+  return {};
+}
+
+std::expected<void, Error> CheckResumable(
+    const std::filesystem::path& directory) {
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(directory / kCheckpointFile, error)) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("render: --resume: the run directory '{}' holds no "
+                          "checkpoint, so there is no run to resume: it "
+                          "completed, was cancelled, or never ran there",
+                          directory.string())));
   }
   return {};
 }

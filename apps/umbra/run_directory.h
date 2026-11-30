@@ -13,8 +13,9 @@
 // A run directory belongs to umbra: a run starts only in an empty or
 // missing one, and --overwrite deletes everything in it first, only once
 // the run has nothing left to fail but its frames, so that a run that
-// cannot start leaves the previous one's files as they were. umbra keeps
-// no list of the files a run wrote, so any file there, a user's included,
+// cannot start leaves the previous one's files as they were. --resume
+// continues the run whose checkpoint is there instead, keeping its files. umbra
+// keeps no list of the files a run wrote, so any file there, a user's included,
 // means a run was there.
 //
 // A product's productName may hold a frame token ($F, $F4 or $FF), which
@@ -81,6 +82,13 @@ enum class Overwrite : std::uint8_t {
 // with kUnavailable when it cannot be read or is not a directory.
 [[nodiscard]] std::expected<void, core::Error> CheckRunDirectory(
     const std::filesystem::path& directory, Overwrite overwrite);
+
+// Checks, before anything slow, that `directory` holds the checkpoint of a
+// run that --resume can continue. Fails with kInvalidArgument, naming it,
+// when it holds none: its run completed or was cancelled, or none ran
+// there.
+[[nodiscard]] std::expected<void, core::Error> CheckResumable(
+    const std::filesystem::path& directory);
 
 // Makes `directory` ready for a run, once CheckRunDirectory has accepted it
 // and nothing but the run's frames is left to fail: creates it, with its

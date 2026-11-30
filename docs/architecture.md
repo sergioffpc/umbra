@@ -176,7 +176,7 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and writes the checkpoint of the frame in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, refuses a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. `main.cc` parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. | `apps/umbra/main.cc`, `apps/umbra/commands/` |
+| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it or `--resume` continues the run whose checkpoint is there, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and writes the checkpoint of the frame in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, refuses a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. `main.cc` parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. | `apps/umbra/main.cc`, `apps/umbra/commands/` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
@@ -250,15 +250,21 @@ umbra render scene.usda                                     apps/umbra
   read the render settings, the products' names and the     delegate
     time codes from the stage's layers, without payloads
   check the frames' file names and the run directory        apps/umbra
-    <root>/<scene>/<settings>
+    <root>/<scene>/<settings>: with --resume, that it
+    holds a checkpoint
   with --cluster: listen, probe for the cluster's name and  discovery
     announce it (see Finding the coordinator)
   open the stage                          [load]            ext::usd
   create the run directory, or empty it for --overwrite,    apps/umbra
-    and open the --stats report in it
+    and open the --stats report in it, appending with
+    --resume
   handle the stop signals; digest the stage's layers and    apps/umbra
     start the checkpoints' thread
-  for each frame, until the run is asked to stop:
+  with --resume: read the checkpoint, refuse it unless the  apps/umbra
+    run's identity is the same, hand its frame in
+    progress to the session (see Resuming a run)
+  for each frame, from the checkpoint's with --resume,
+    until the run is asked to stop:
     sync the prims that changed into host [sync]            delegate
       copies (subdivision surfaces are diced here)
     commit the change set to every device [commit]          delegate
@@ -382,6 +388,46 @@ ranges of the blocks the worker rendered. The checkpoint merges what the
 workers sent; their blocks in flight are not in it. As the render returns,
 `Workers` tells them the run is over, and they look for the next
 coordinator.
+
+### Resuming a run
+
+```text
+ apps/umbra (resume.h): read `checkpoint` ─► compare its identity with the
+   run's now: version, commit, scene, settings, every layer's SHA-1, every
+   texture's size and mtime ─► first difference: usage error naming it
+   ─► find its frame among the plan's: the frames before it are skipped
+ session (Session::Resume): holds the checkpoint's frame until it syncs it
+ render pass, each product of that frame:
+   checkpoint's film ─► one more HostFilm, its watch done, its ranges held
+   PassCounter(spp, held) ─► hands out only the passes not held
+   devices' films + checkpoint's film ─► MergeFilms: count-weighted mean
+```
+
+`umbra render --resume` continues the run whose checkpoint is in the run
+directory ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md),
+[0030](adr/0030-a-run-writes-into-its-own-directory.md)). `apps/umbra/resume.h`
+reads the checkpoint back through `ext::oiio`'s multipart reader, and
+refuses it, with no override, at the first part of the run's identity that
+differs from the run's now, since the films' samples are of the scene as
+it was. A refusal is a usage error; the run directory is left as it was.
+The plan's frames before the checkpoint's are skipped; `--stats` appends
+to the report.
+
+The session hands the checkpoint's frame to the frame it syncs at the same
+time (`Session::Resume`), and its render pass seeds each product from the
+product's checkpoint: the means go into one more `HostFilm`, after the
+devices', with the ranges of passes they average, and its `DeviceWatch`
+starts done, so the display, the checkpoints and the final merge take it
+as any device's film. The product's `PassCounter` is built from those
+ranges (`include/umbra/device/device.h`): when the passes missing are one
+range up to the samples per pixel, as after a suspend, it starts there and
+takes batches with one `fetch_add`, as any counter; when they have gaps,
+as a crash's periodic checkpoint leaves them, a compare-and-swap loop cuts
+each batch at the end of the gap it falls in, so no batch spans a held
+pass. Every pass thus reaches the merge exactly once, and the count-weighted
+mean is the image of a run that never stopped, up to the rounding of the
+merge. On a cluster, `Workers` takes its blocks from the same counter, so
+a resumed coordinator hands its workers only the missing passes.
 
 ### A commit
 

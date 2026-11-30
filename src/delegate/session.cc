@@ -184,6 +184,9 @@ struct Session::State {
   internal::FrameProgress progress;
   // How the last frame's render ended, once it did.
   FrameEnd frame_end = FrameEnd::kRendered;
+  // The frame in progress of the checkpoint the run resumes from, until
+  // that frame renders; none otherwise. See Session::Resume.
+  std::optional<CheckpointFrame> resumed;
 };
 
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -559,7 +562,16 @@ std::expected<std::string, Error> Sync(Session::State& state,
     SetTime(state, time);
   }
   state.task->SetFrame(frame);
-  return Execute(state);
+  // The frame a resumed run takes up starts from its checkpoint, once.
+  const bool resumes =
+      state.resumed.has_value() && state.resumed->frame == frame;
+  state.task->SetResumed(resumes ? &*state.resumed : nullptr);
+  auto executed = Execute(state);
+  state.task->SetResumed(nullptr);
+  if (resumes) {
+    state.resumed.reset();
+  }
+  return executed;
 }
 
 // Gives `sync` the triangles of the meshes' host copies and the bytes of
@@ -786,6 +798,10 @@ std::expected<FrameEnd, Error> Session::RenderFrame(
 std::optional<CheckpointFrame> Session::Checkpoint(
     std::optional<double> frame, const std::stop_token& stop) {
   return state_->progress.Checkpoint(frame, stop);
+}
+
+void Session::Resume(CheckpointFrame resumed) {
+  state_->resumed = std::move(resumed);
 }
 
 void Session::SetRunControl(const RunControl& control) {

@@ -348,12 +348,30 @@ class PassFeed {
 // from once every pass is taken: the passes its workers return unrendered
 // as they leave, which the coordinator's side keeps beside the counter
 // (include/umbra/remote/returned_passes.h).
+//
+// A product a resumed run takes up from its checkpoint
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) holds some of its
+// passes already, in the checkpoint's film, and its counter hands out only
+// the others, the missing ones, in order. When they are every pass from
+// some pass on, as after a suspend, whose devices finished each batch they
+// took, the counter starts there and takes them with one add per batch,
+// as any counter does. When they have gaps, as after a crash, whose
+// periodic checkpoint missed the batches the devices were rendering, each
+// Take cuts its batch from the missing range at the counter's next pass,
+// with a compare-and-swap instead of an add, so that a batch never spans a
+// pass the checkpoint holds and no pass is skipped.
 class PassCounter {
  public:
   // The counter of `samples_per_pixel` passes, at least 1, whose devices
   // count the passes they render into `progress`, if any.
   explicit PassCounter(std::uint32_t samples_per_pixel,
                        core::ProgressPhase* UMBRA_NULLABLE progress = nullptr);
+  // The counter of a product of `samples_per_pixel` passes, at least 1,
+  // whose passes `held`, its checkpoint's, are rendered already: it hands
+  // out only the others, and counts `held` into `progress`, if any, at
+  // once. It allocates, as the product starts.
+  PassCounter(std::uint32_t samples_per_pixel, const PassRanges& held,
+              core::ProgressPhase* UMBRA_NULLABLE progress);
   // The counter of a worker's devices, whose batches ForEachBatch takes
   // from `feed`, which outlives it, rather than from its own count of
   // `samples_per_pixel` passes, which then stays untaken.
@@ -374,6 +392,9 @@ class PassCounter {
     // they hold, and take no other.
     if (stopped_.load(std::memory_order_relaxed)) {
       return {.first = count_, .end = count_};
+    }
+    if (!missing_.empty()) {
+      return TakeMissing(size);
     }
     // Relaxed: the counter only hands out pass numbers, and publishes no
     // data another thread reads. Once it passes count(), later calls keep
@@ -469,6 +490,13 @@ class PassCounter {
   // which on a local render is once, to end the product.
   [[nodiscard]] PassBatch TakeRest(std::uint32_t size);
 
+  // The next `size` passes of a resumed counter with gaps: from the missing
+  // range at or after next_, fewer at that range's end, none once no
+  // missing pass is left, next_ then set to count_ so that every pass reads
+  // as taken.
+  [[nodiscard]] PassBatch TakeMissing(std::uint32_t size)
+      [[clang::nonblocking]];
+
   // The next pass to take, on a cache line of its own with rest_: every
   // device's thread writes it, and sharing its line with count_, progress_
   // and feed_, which the devices read with every batch, would make each of
@@ -485,6 +513,10 @@ class PassCounter {
   // the counter is made, so their cache line stays in every device's
   // cache.
   alignas(std::hardware_destructive_interference_size) std::uint32_t count_;
+  // The passes a resumed counter hands out, sorted and disjoint, when they
+  // have gaps; empty for every other counter, which takes its passes with
+  // one add. Read-only once the counter is made.
+  std::vector<PassBatch> missing_;
   // What ForEachBatch counts each batch into; null when nothing shows
   // progress. Not owned: it outlives the counter.
   core::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;

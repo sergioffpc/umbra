@@ -34,7 +34,8 @@
 // The file has no `.exr` suffix, so that a glob of the run's images never
 // takes it for a frame; tev and `oiiotool --info` read it by its contents.
 // It is written beside the old one, flushed and renamed over it, so a crash
-// leaves the previous checkpoint whole.
+// leaves the previous checkpoint whole. `umbra render --resume` reads it
+// back (resume.h).
 //
 // While the run renders, a thread of its own writes one every interval, 10
 // minutes by default: it takes the checkpoint of the frame in progress from the
