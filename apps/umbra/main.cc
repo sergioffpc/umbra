@@ -33,7 +33,12 @@
 // once. --interface=<name>, in both, limits the announcement, the search
 // and the listening socket to one network interface; --port=<port>, in
 // `render`, names the port the coordinator listens on, which the system
-// chooses otherwise. `umbra version [--build-options]` (or `umbra
+// chooses otherwise. `umbra encode [--settings=<prim>] [--root=<dir>]
+// [--overwrite] [--layer=<name>] <scene>` reads the scene's render settings,
+// finds the frames of each product of a completed run in its run directory
+// and encodes them into one HDR10 AV1 movie per product, `<product>.mp4`
+// beside them (movies.h, include/umbra/movie/encode.h). `umbra version
+// [--build-options]` (or `umbra
 // --version`) shows the version, and `umbra help [<command>]` (or -h,
 // before or after a command) the help.
 // Without a command, umbra shows its help and fails; -q silences it.
@@ -64,8 +69,12 @@
 //    search for the coordinator of its cluster, connect, create the
 //    devices, serve the run, and destroy them, which frees the run's render
 //    data.
-// 6. For `render`, check its options and scene before anything slow, so a
-//    usage error costs nothing.
+// 6. For `encode`, check its options, initialize the libraries, read the
+//    render settings from the scene's layers and check, before encoding
+//    anything, its run directory, the frames of every product and every
+//    movie's file; then encode each movie in two passes, each ending with
+//    its summary line. For `render`, check its options and scene before
+//    anything slow, so a usage error costs nothing.
 // 7. Initialize the libraries, read the hardware, and either list the
 //    devices or resolve the chosen ones. For a render, read its plan from
 //    the scene's layers, without their payloads: its frames, refused when
@@ -118,6 +127,7 @@
 #include "device_listing.h"
 #include "devices.h"
 #include "frames.h"
+#include "movies.h"
 #include "product_file.h"
 #include "run_directory.h"
 #include "stats_report.h"
@@ -130,6 +140,7 @@
 #include "umbra/core/floating_point.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/log.h"
+#include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/version.h"
@@ -141,6 +152,7 @@
 #include "umbra/discovery/finder.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/ffmpeg/ffmpeg.h"
+#include "umbra/ext/ffmpeg/movie.h"
 #include "umbra/ext/mdns/socket.h"
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/oidn/oidn.h"
@@ -149,6 +161,7 @@
 #include "umbra/ext/openvdb/openvdb.h"
 #include "umbra/ext/osl/osl.h"
 #include "umbra/ext/usd/usd.h"
+#include "umbra/movie/encode.h"
 #include "umbra/remote/worker.h"
 #include "umbra/remote/workers.h"
 
@@ -241,6 +254,24 @@ constexpr std::array<OptionSpec, 12> kRenderOptions = {
     kHelpOption,
 };
 
+// The options of `umbra encode`; --root is checked by ParseEncode, --layer
+// by movie::ReadSequence.
+constexpr std::array<OptionSpec, 5> kEncodeOptions = {
+    umbra::cli::ValueOption('\0', "settings", "prim", {},
+                            "the RenderSettings prim the run rendered with "
+                            "(default: the stage's)"),
+    umbra::cli::ValueOption('\0', "root", "dir", {},
+                            "the directory of the run directories, "
+                            "<dir>/<scene>/<settings> (default: renders)"),
+    umbra::cli::FlagOption('\0', "overwrite",
+                           "encode a movie again when it exists"),
+    umbra::cli::ValueOption('\0', "layer", "name", {},
+                            "the layer the movies show (default: the "
+                            "denoisedColor var, or the color var without "
+                            "one)"),
+    kHelpOption,
+};
+
 // The options of `umbra worker`; --devices is checked by ResolveDevices.
 constexpr std::array<OptionSpec, 4> kWorkerOptions = {
     umbra::cli::ValueOption('\0', "cluster", "name", {},
@@ -259,7 +290,7 @@ constexpr std::array<OptionSpec, 2> kVersionOptions = {
 };
 
 // umbra's commands, in the order its help lists them.
-constexpr std::array<CommandSpec, 5> kCommands = {
+constexpr std::array<CommandSpec, 6> kCommands = {
     CommandSpec{
         .name = "devices",
         .summary = "List the devices umbra can render on",
@@ -270,6 +301,12 @@ constexpr std::array<CommandSpec, 5> kCommands = {
         .name = "render",
         .summary = "Render a scene on the chosen devices",
         .options = kRenderOptions,
+        .arguments = "<scene>",
+    },
+    CommandSpec{
+        .name = "encode",
+        .summary = "Encode the frames of a run into HDR10 AV1 movies",
+        .options = kEncodeOptions,
         .arguments = "<scene>",
     },
     CommandSpec{
@@ -520,17 +557,18 @@ struct RenderRequest {
   ClusterOptions cluster;
 };
 
-// The scene `render` renders: its one argument.
-std::expected<std::string_view, Error> SceneOf(const ParsedCommand& render) {
-  const auto scenes = render.arguments();
+// The scene `command`, `render` or `encode`, works on: its one argument.
+std::expected<std::string_view, Error> SceneOf(const ParsedCommand& command) {
+  const auto scenes = command.arguments();
   if (scenes.size() != 1) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
-        scenes.empty() ? std::string("missing the scene to render; see "
-                                     "'umbra render -h'")
-                       : std::format("umbra render renders one scene, not {}; "
-                                     "see 'umbra render -h'",
-                                     scenes.size())));
+        scenes.empty()
+            ? std::format("missing the scene; see 'umbra {} -h'",
+                          command.name())
+            : std::format("umbra {} takes one scene, not {}; see 'umbra {} "
+                          "-h'",
+                          command.name(), scenes.size(), command.name())));
   }
   return scenes.front();
 }
@@ -946,6 +984,174 @@ int Render(const ParsedCommand& global, const RenderRequest& request) {
   return RenderOn(request, *plan, *chosen);
 }
 
+// What `umbra encode` encodes: the run of its scene, and how.
+struct EncodeRequest {
+  // The path of the USD file the run rendered, as given; viewing argv.
+  std::string_view scene;
+  // The RenderSettings prim of --settings, or the stage's.
+  umbra::delegate::LoadOptions options;
+  // The root of the run directories, of --root, or kDefaultRoot; viewing
+  // argv or static.
+  std::string_view root = umbra::kDefaultRoot;
+  // Whether --overwrite encodes a movie again when it exists.
+  umbra::Overwrite overwrite = umbra::Overwrite::kNo;
+  // The layer of --layer, or empty for the default; viewing argv.
+  std::string_view layer;
+};
+
+// The scene and options of `umbra encode`: exactly one scene.
+std::expected<EncodeRequest, Error> ParseEncode(const ParsedCommand& encode) {
+  const auto scene = SceneOf(encode);
+  if (!scene.has_value()) {
+    return std::unexpected(scene.error());
+  }
+  EncodeRequest request{
+      .scene = *scene,
+      .options =
+          {
+              .settings = std::string(encode.Value("settings")),
+              .directory = {},
+          },
+      .root =
+          encode.Count("root") > 0 ? encode.Value("root") : umbra::kDefaultRoot,
+      .overwrite = encode.Count("overwrite") > 0 ? umbra::Overwrite::kYes
+                                                 : umbra::Overwrite::kNo,
+      .layer = encode.Value("layer"),
+  };
+  if (request.root.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "encode: --root needs a directory"));
+  }
+  if (encode.Count("layer") > 0 && request.layer.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument, "encode: --layer needs a name"));
+  }
+  return request;
+}
+
+// Reports `error` as a usage error when it is kInvalidArgument and as a
+// failure otherwise, and gives its exit code.
+int Refused(const Error& error) {
+  return error.code() == ErrorCode::kInvalidArgument ? UsageError(error)
+                                                     : Failure(error);
+}
+
+// A frame rate as a movie's summary shows it: "24", or "24000/1001".
+std::string RateText(umbra::ext::ffmpeg::Rational rate) {
+  return rate.denominator == 1
+             ? std::format("{}", rate.numerator)
+             : std::format("{}/{}", rate.numerator, rate.denominator);
+}
+
+// The line that ends the encoding of `sequence` into `file`, on stderr.
+void LogEncoded(const std::filesystem::path& file,
+                const umbra::movie::Sequence& sequence,
+                const umbra::movie::Encoded& encoded) {
+  UMBRA_LOG_INFO(
+      kFfmpeg,
+      "Encoded {} in {}: {} frames of {} at {} fps, {}×{}, MaxCLL {} cd/m², "
+      "MaxFALL {} cd/m², {}",
+      file.string(), umbra::core::FormatDuration(encoded.time),
+      umbra::core::FormatCount(encoded.written.pictures), sequence.layer,
+      RateText(sequence.frame_rate), sequence.size.at(0), sequence.size.at(1),
+      encoded.light_level.max_content_light_level,
+      encoded.light_level.max_frame_average_light_level,
+      umbra::core::FormatBytes(encoded.written.bytes));
+}
+
+// The sequences of `movies`, each checked by movie::ReadSequence with
+// `layer`, or, when it is empty, the movie's own default layer. Fails
+// naming the product whose frames are refused, or that has no default
+// layer.
+std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
+    std::span<const umbra::PlannedMovie> movies, std::string_view layer) {
+  std::vector<umbra::movie::Sequence> sequences;
+  for (const umbra::PlannedMovie& movie : movies) {
+    const std::string_view shown = layer.empty() ? movie.layer : layer;
+    if (shown.empty()) {
+      return std::unexpected(Error(
+          ErrorCode::kInvalidArgument,
+          std::format("encode: {} has neither a denoisedColor nor a color "
+                      "var; choose its layer with --layer",
+                      movie.product)));
+    }
+    auto sequence = umbra::movie::ReadSequence(movie.frames, shown);
+    if (!sequence.has_value()) {
+      return std::unexpected(Error(sequence.error().code(),
+                                   std::format("encode: {}: {}", movie.product,
+                                               sequence.error().message())));
+    }
+    sequences.push_back(std::move(*sequence));
+  }
+  return sequences;
+}
+
+// The movies `umbra encode` makes, checked: each product's movie and the
+// sequence of its frames, in the same order.
+struct EncodePlan {
+  // The movies, with their products' frames.
+  std::vector<umbra::PlannedMovie> movies;
+  // The sequence of each movie's frames.
+  std::vector<umbra::movie::Sequence> sequences;
+};
+
+// The plan of `request`: reads the scene's render settings, finds its run
+// directory and each product's frames there, and checks all of them before
+// anything is encoded. Reports its error and gives its exit code when it
+// fails: a usage error for a run or frames it refuses, a failure when the
+// scene or a file cannot be read.
+std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
+  const auto plan =
+      umbra::delegate::ReadRenderPlan(request.scene, request.options);
+  if (!plan.has_value()) {
+    return std::unexpected(Failure(plan.error()));
+  }
+  const std::filesystem::path directory =
+      umbra::RunDirectory(request.root, request.scene, plan->settings);
+  if (auto completed = umbra::CheckCompletedRun(directory, request.root);
+      !completed.has_value()) {
+    return std::unexpected(Refused(completed.error()));
+  }
+  auto movies =
+      umbra::PlanMovies(*plan, request.scene, directory, request.overwrite);
+  if (!movies.has_value()) {
+    return std::unexpected(Refused(movies.error()));
+  }
+  auto sequences = ReadSequences(*movies, request.layer);
+  if (!sequences.has_value()) {
+    return std::unexpected(Refused(sequences.error()));
+  }
+  return EncodePlan{
+      .movies = std::move(*movies),
+      .sequences = std::move(*sequences),
+  };
+}
+
+// `umbra encode`: plans its movies, then encodes each, ending with its
+// summary line.
+int Encode(const ParsedCommand& command) {
+  const auto request = ParseEncode(command);
+  if (!request.has_value()) {
+    return UsageError(request.error());
+  }
+  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
+    return Failure(initialized.error());
+  }
+  const auto plan = PlanEncode(*request);
+  if (!plan.has_value()) {
+    return plan.error();
+  }
+  for (const auto& [movie, sequence] :
+       std::views::zip(plan->movies, plan->sequences)) {
+    const auto encoded = umbra::movie::Encode(sequence, movie.file.string());
+    if (!encoded.has_value()) {
+      return Failure(encoded.error());
+    }
+    LogEncoded(movie.file, sequence, *encoded);
+  }
+  return kExitSuccess;
+}
+
 // Set by SIGINT and SIGTERM, which stop a worker; read by its search and
 // by its service of a run, which then leaves the run cleanly. A signal
 // handler reaches nothing but a global.
@@ -1178,6 +1384,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   }
   if (command.name() == "worker") {
     return Worker(command);
+  }
+  if (command.name() == "encode") {
+    return Encode(command);
   }
   return RunOnHardware(global, command);
 }

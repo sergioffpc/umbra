@@ -61,27 +61,6 @@
 #include "views.h"
 
 namespace umbra::delegate::internal {
-namespace {
-
-using ::umbra::core::Error;
-using ::umbra::core::ErrorCode;
-using Product = pxr::HdRenderSettings::RenderProduct;
-
-// The quantity of a raw var named `name`, or none when umbra has no such
-// var.
-std::optional<RenderVarSource> RawSource(std::string_view name) {
-  for (const RenderVarTraits& var : kRenderVars) {
-    if (var.kind == RenderVarKind::kRaw && var.name == name) {
-      return var.source;
-    }
-  }
-  return std::nullopt;
-}
-
-// The quantity of a var of `source_type` whose source is `source_name`, or
-// none when umbra has no such var: an lpe or primvar var, unchecked, or a
-// raw var umbra knows. An intrinsic var, which UsdRender leaves
-// unimplemented, has none.
 std::optional<RenderVarSource> SourceOf(const pxr::TfToken& source_type,
                                         std::string_view source_name) {
   if (source_type == pxr::UsdRenderTokens->lpe) {
@@ -95,6 +74,12 @@ std::optional<RenderVarSource> SourceOf(const pxr::TfToken& source_type,
   }
   return std::nullopt;
 }
+
+namespace {
+
+using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
+using Product = pxr::HdRenderSettings::RenderProduct;
 
 // The most channels a render buffer holds (see src/delegate/render_pass.h):
 // a primvar var whose dataType has more components has no buffer to be

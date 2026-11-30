@@ -218,6 +218,18 @@ static_assert(IsInSourceOrder());
   return kRenderVars.at(static_cast<std::size_t>(source));
 }
 
+// The quantity of a raw var named `name`, or none when umbra has no such
+// var.
+[[nodiscard]] constexpr std::optional<RenderVarSource> RawSource(
+    std::string_view name) {
+  for (const RenderVarTraits& var : kRenderVars) {
+    if (var.kind == RenderVarKind::kRaw && var.name == name) {
+      return var.source;
+    }
+  }
+  return std::nullopt;
+}
+
 // The image `product` renders, as a device takes it in the frame
 // parameters: its resolution, its data window, its pixel aspect ratio and
 // its conform policy (see include/umbra/device/image.h).

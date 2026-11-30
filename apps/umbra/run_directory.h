@@ -7,7 +7,8 @@
 // `renders/` or the directory of --root, `<scene>` the scene file's name
 // without its extension, and `<settings>` the name of the RenderSettings
 // prim the render uses. A render product's relative productName is resolved
-// against it, and the report of --stats is its `stats.jsonl`.
+// against it, the report of --stats is its `stats.jsonl`, and the movie of
+// each product, of `umbra encode`, its `<product>.mp4` (movies.h).
 //
 // A run directory belongs to umbra: a run starts only in an empty or
 // missing one, and --overwrite deletes everything in it first, only once
@@ -45,6 +46,12 @@ inline constexpr std::string_view kDefaultRoot = "renders";
 
 // The name of the report of --stats in the run directory.
 inline constexpr std::string_view kStatsFile = "stats.jsonl";
+
+// The name of the checkpoint in the run directory
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): an OpenEXR file
+// without the .exr suffix, so that a glob of the run's images never takes it
+// for a frame. Its presence means the run has not completed.
+inline constexpr std::string_view kCheckpointFile = "checkpoint";
 
 // The run directory of a run of the scene at `scene` with the
 // RenderSettings prim named `settings`, under `root`:

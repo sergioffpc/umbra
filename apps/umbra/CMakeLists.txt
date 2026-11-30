@@ -7,10 +7,10 @@
 umbra_add_executable(umbra
                      SOURCES main.cc channels.cc cli/parser.cc cpu_check.cc
                              device_listing.cc devices.cc frames.cc
-                             product_file.cc run_directory.cc stats_report.cc
+                             movies.cc product_file.cc run_directory.cc stats_report.cc
                              tev.cc
                      DEPENDS core cluster delegate device device::cpu device::gpu
-                             discovery remote ext::mdns ext::ocio
+                             discovery movie remote ext::mdns ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv
                              ext::embree ext::usd ext::osl ext::json
                              ext::ffmpeg)

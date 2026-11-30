@@ -67,6 +67,16 @@
 // reference color space colors are held in; how a color becomes a
 // spectrum is decided in docs/adr/0007-spectral-rendering-from-acescg.md.
 //
+// A display shows none of this as it is. Its light is limited, its gamut
+// narrower than ACEScg's, and its signal encoded by a transfer function of
+// its own, while a scene's light spans many more stops than any display.
+// OpenColorIO's config names displays, each with views: a view is the
+// rendering that maps scene-linear light onto a display, compressing its
+// range by a tone scale and its gamut into the display's, so that an image
+// looks on that display as the scene would to an eye adapted to it. umbra's
+// movies are made through such a view
+// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+//
 // Sources:
 // - Academy of Motion Picture Arts and Sciences, "ACEScg – A Working Space
 //   for CG Render and Compositing", S-2014-004, 2014; the AP1 primaries and
@@ -80,6 +90,8 @@
 
 #ifndef UMBRA_EXT_OCIO_OCIO_H_
 #define UMBRA_EXT_OCIO_OCIO_H_
+
+#include <Imath/ImathVec.h>
 
 #include <expected>
 #include <span>
@@ -114,6 +126,17 @@ namespace umbra::ext::ocio {
 // convert one into the other.
 [[nodiscard]] std::expected<void, core::Error> ConvertToAcescg(
     std::string_view color_space, std::span<float> rgb);
+
+// Converts `pixels`, ACEScg colors, in place, into the signal of the display
+// named `display` of the current config, through its view named `view`: the
+// view's look and tone scale map the scene's light to the display's, which
+// encodes it as the display expects (PQ for "Rec.2100-PQ - Display").
+// Thread-safe. Empty `pixels` only check that the config can convert. Fails
+// with kNotFound when the config has no ACEScg, no such display or no such view
+// of it, naming both, and with kInvalidArgument when the config cannot convert.
+[[nodiscard]] std::expected<void, core::Error> ConvertToDisplay(
+    std::string_view display, std::string_view view,
+    std::span<Imath::V3f> pixels);
 
 }  // namespace umbra::ext::ocio
 
