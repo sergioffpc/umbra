@@ -75,7 +75,7 @@ struct RenderVar {
   // From its dataType: kFloat for the float types, kHalf for the half ones
   // and when it authors none.
   ChannelType type = ChannelType::kHalf;
-  // The channels of its layer: 4 for color and denoisedColor (RGBA), 1 for
+  // The channels of its layer: 4 for color and denoised (RGBA), 1 for
   // depth, 3 for normal, albedo and lpe vars, and as many as its dataType
   // has components for a primvar var.
   std::uint32_t channels = 1;

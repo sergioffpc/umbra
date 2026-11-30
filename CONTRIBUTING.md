@@ -52,7 +52,7 @@ Each step links to the reference section that explains it in full.
 
    ```sh
    build/debug/bin/umbra devices
-   build/debug/bin/umbra render tests/scenes/cornell_box.usda
+   build/debug/bin/umbra render examples/cornell_box.usda
    ```
 
    The render writes `cornell_box.exr` in the repository's root, which git
@@ -117,7 +117,8 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/scenes/` holds the reference scenes |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree |
+| `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/` | Google Benchmark benchmarks |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |

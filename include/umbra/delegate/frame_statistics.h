@@ -328,7 +328,7 @@ struct MergeStatistics {
 // (src/delegate/denoiser.h).
 struct DenoiseStatistics {
   // Its time: Open Image Denoise's filter, and the copies into the
-  // other denoisedColor vars.
+  // other denoised vars.
   PhaseTime time{};
   // The pixels denoised: the whole data window.
   std::uint64_t pixels = 0;
@@ -376,7 +376,7 @@ struct ProductStatistics {
   RenderStatistics render;
   // Its devices' films merged into its render buffers.
   MergeStatistics merge;
-  // None for a product with no denoisedColor var, which is not denoised.
+  // None for a product with no denoised var, which is not denoised.
   std::optional<DenoiseStatistics> denoise;
   // Its file, written by the caller of the session once the frame has
   // rendered.

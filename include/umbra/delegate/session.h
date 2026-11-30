@@ -124,7 +124,7 @@ struct RenderedProduct {
 // Begin as a product starts, Update for the whole window every few hundred
 // milliseconds, once its render buffers hold the mean of the passes
 // rendered so far, Update once more when they hold the merged product,
-// again once a denoise has filled its denoisedColor vars, and End once it
+// again once a denoise has filled its denoised vars, and End once it
 // has rendered, failed or not.
 // It never fails a render: a display that cannot show stops on its own.
 class Display {
@@ -291,11 +291,11 @@ class Session {
   // are merged, timed with no line, into render buffers of float32, one per
   // var, those of the lpe and primvar vars left at 0. Its
   // samples per pixel are umbra:samplesPerPixel, an int from the product,
-  // else from the settings, else 64. A product with a denoisedColor var, a raw
-  // var whose sourceName is "denoisedColor", renders its color, albedo and
+  // else from the settings, else 64. A product with a denoised var, a raw
+  // var whose sourceName is "denoised", renders its color, albedo and
   // normal, into render buffers of their own for those it has no var of,
   // which no file holds; once rendered, its color is denoised from them
-  // through Open Image Denoise, on the whole image, into the denoisedColor
+  // through Open Image Denoise, on the whole image, into the denoised
   // var, RGBA with the color's alpha, as a phase of its own,
   // "Denoising <file>", which counts its pixels. The denoiser is created
   // once, for the first product that has such a var, and serves every
@@ -374,7 +374,7 @@ class Session {
 // prims: opens its stage, with every payload loaded and no
 // session layer; warnings while composing (a missing sublayer) go to the
 // log. Its frames are committed to `devices`, which must outlive the
-// session, its products' denoisedColor vars denoised on the GPU of `gpus`,
+// session, its products' denoised vars denoised on the GPU of `gpus`,
 // the GPUs among `devices`, of the lowest CUDA ordinal, else on the CPU,
 // and its products shown on `display`, if any, which must outlive it too.
 // Its products' relative files are written in `options.directory`.

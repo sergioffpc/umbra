@@ -120,7 +120,7 @@ class RenderBuffer final : public pxr::HdRenderBuffer {
 };
 
 // The render buffers a denoise reads, those of the "color", "albedo" and
-// "normal" AOVs, and those it writes, of the "denoisedColor" AOVs.
+// "normal" AOVs, and those it writes, of the "denoised" AOVs.
 // A product may bind several of each; the denoise reads the first of each
 // input and fills every output alike.
 struct DenoiseBuffers {
@@ -129,7 +129,7 @@ struct DenoiseBuffers {
   // The auxiliary features, RGB; null when none is bound.
   const RenderBuffer* UMBRA_NULLABLE albedo = nullptr;
   const RenderBuffer* UMBRA_NULLABLE normal = nullptr;
-  // Every denoisedColor buffer, RGBA; empty when the product denoises
+  // Every denoised buffer, RGBA; empty when the product denoises
   // nothing.
   std::vector<RenderBuffer*> outputs;
 };
@@ -149,7 +149,7 @@ struct ProductTracking {
 };
 
 // The source a device renders for the render var whose AOV is `name`; none
-// for denoisedColor, lpe, primvar and a name umbra does not know, whose
+// for denoised, lpe, primvar and a name umbra does not know, whose
 // buffers no device fills.
 [[nodiscard]] std::optional<device::VarSource> RenderedSourceOf(
     const pxr::TfToken& name);
@@ -159,7 +159,7 @@ struct ProductTracking {
 [[nodiscard]] pxr::HdFormat FloatFormat(std::uint32_t channels);
 
 // The name of the AOV of a var of `source`, which binds its render buffer:
-// "color", "depth", "normal", "albedo"; "denoisedColor" for those the pass
+// "color", "depth", "normal", "albedo"; "denoised" for those the pass
 // denoises, and "lpe" and "primvar" for those that no device renders.
 [[nodiscard]] pxr::TfToken AovName(RenderVarSource source);
 
@@ -169,7 +169,7 @@ struct ProductTracking {
 // phase of the render, "Rendering <file>", whose sample passes the devices
 // count, "37/256 spp", and whose line ends with the pixels; the merge of the
 // devices' films that follows is timed with no line.
-// When a "denoisedColor" AOV is bound, it then denoises the buffer of the
+// When a "denoised" AOV is bound, it then denoises the buffer of the
 // "color" AOV into it, with those of "albedo" and "normal", on the whole
 // image in host memory, as a phase of its own, "Denoising <file>", which
 // counts its pixels. Each phase keeps its figures in the product's
@@ -194,7 +194,7 @@ class RenderPass final : public pxr::HdRenderPass {
 
   // The product the next Execute renders, with the frame parameters of the
   // frame, which give the shutter, the statistics its phases fill, the
-  // denoiser of its denoisedColor vars, if it has any, and the display that
+  // denoiser of its denoised vars, if it has any, and the display that
   // shows it, if any; all outlive that Execute.
   void SetProduct(
       const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,

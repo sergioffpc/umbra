@@ -39,10 +39,10 @@
 //    returned; so does each device's passes and time, which a debug line
 //    gives with its share of the product's passes, and each batch, which a
 //    trace line gives, all written after the render, never from it.
-// 5. If the product has a denoisedColor var, and its counter was not
-//    stopped, the color is denoised from the albedo and the normal into the
-//    first such buffer, which is copied into the others; the display is
-//    updated once more, whole.
+// 5. If the product has a denoised var, and its counter was not stopped,
+//    the color is denoised from the albedo and the normal into the first
+//    such buffer, which is copied into the others; the display is updated
+//    once more, whole.
 //
 // Sources:
 // - Michel L. Balinski and H. Peyton Young, "Fair Representation: Meeting
@@ -502,7 +502,7 @@ std::expected<device::PassRanges, Error> RenderAndMerge(
 }
 
 // The render buffers a denoise reads and writes among `bindings`: the first
-// of each input render var, and every one of denoisedColor.
+// of each input render var, and every one of denoised.
 DenoiseBuffers DenoiseBuffersOf(
     const pxr::HdRenderPassAovBindingVector& bindings) {
   static const pxr::TfToken kColor = AovName(RenderVarSource::kColor);
@@ -827,7 +827,7 @@ std::expected<void, Error> RenderPass::Denoise(const DenoiseBuffers& buffers) {
         Error(denoised.error().code(),
               std::format("{}: {}", product.file, denoised.error().message())));
   }
-  // The other denoisedColor vars copy the first: one image, denoised once.
+  // The other denoised vars copy the first: one image, denoised once.
   for (RenderBuffer* const other : buffers.outputs | std::views::drop(1)) {
     std::ranges::copy(output.pixels(), other->pixels().begin());
   }

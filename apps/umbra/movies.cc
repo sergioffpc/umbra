@@ -266,7 +266,7 @@ struct Product {
 };
 
 // The layer the movie of a product of `vars` shows by default: its first
-// denoisedColor var, else its first color var, else none.
+// denoised var, else its first color var, else none.
 std::string DefaultLayer(std::span<const delegate::PlannedVar> vars) {
   for (const auto source : {
            delegate::RenderVarSource::kDenoisedColor,

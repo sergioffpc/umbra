@@ -5,7 +5,7 @@
 // task keeps them across frames by, as long as it does not change.
 //
 // A product renders one render buffer per render var (see
-// src/delegate/render_vars.h). Its denoisedColor var is computed from the
+// src/delegate/render_vars.h). Its denoised var is computed from the
 // color and from two auxiliary features, the albedo and the normal (see
 // src/delegate/denoiser.h), so a product with one renders those three too,
 // into buffers of their own when it has no var of them: no file holds
@@ -51,7 +51,7 @@ struct BufferLayout {
 };
 
 // The render buffers of `product`: one per var, in its order, then, for a
-// product with a denoisedColor var, one per input of its denoise it has no
+// product with a denoised var, one per input of its denoise it has no
 // var of, in the order of kRenderVars (color, normal, albedo), with the
 // channels of its source.
 [[nodiscard]] BufferLayout LayoutOf(const RenderProduct& product);

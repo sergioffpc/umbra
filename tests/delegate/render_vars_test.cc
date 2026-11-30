@@ -28,7 +28,7 @@ namespace {
 
 TEST(RenderVarOfTest, NamesTheAovOfEachSource) {
   EXPECT_EQ(RenderVarOf(RenderVarSource::kColor).name, "color");
-  EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).name, "denoisedColor");
+  EXPECT_EQ(RenderVarOf(RenderVarSource::kDenoisedColor).name, "denoised");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kDepth).name, "depth");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kNormal).name, "normal");
   EXPECT_EQ(RenderVarOf(RenderVarSource::kAlbedo).name, "albedo");

@@ -151,7 +151,7 @@ with its color, albedo, normal, depth and denoised color into
 `renders/cornell_box/settings/cornell_box.exr`:
 
 ```sh
-umbra render tests/scenes/cornell_box.usda
+umbra render examples/cornell_box.usda
 ```
 
 `--settings=<prim>` renders with another RenderSettings prim than the one
@@ -273,7 +273,7 @@ second play at 12 frames per second, so the movie lasts as long as the
 animation. There is no option for the rate. Each picture is the frames'
 display window, black where the data window does not reach, with their pixel
 aspect ratio. It shows the layer of the product's denoised color var, whose
-`sourceName` is `denoisedColor`, whatever its prim is named; without one, its
+`sourceName` is `denoised`, whatever its prim is named; without one, its
 color var; or the layer `--layer=<name>` names.
 
 The colors go through OpenColorIO's display `Rec.2100-PQ - Display` and its
@@ -301,7 +301,7 @@ more samples come in. Start tev first, then render with `--display=tev`:
 
 ```sh
 tev </dev/null &                                       # listens on 127.0.0.1:14158
-umbra render tests/scenes/cornell_box.usda --display=tev
+umbra render examples/cornell_box.usda --display=tev
 ```
 
 tev reads image paths from its standard input, so a tev started in the
@@ -630,7 +630,7 @@ reading:
 
 ```json
 {"schema": 1,
- "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "tests/scenes/cornell_box.usda",
+ "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "examples/cornell_box.usda",
          "settings": "/Render/settings",
          "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
                      {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
@@ -777,7 +777,7 @@ Umbra renders a stage through its `UsdRender` settings:
   render one, `<scene>.<frame>.exr` (`<scene>.exr` at the default time),
   with its color.
 - **Render vars**: the raw sources `color`, `albedo`, `normal`, `depth` and
-  `denoisedColor`, the source name defaulting to the var's name. Channels are
+  `denoised`, the source name defaulting to the var's name. Channels are
   half, or float when the var's `dataType` is a float type. `lpe` and
   `primvar` vars are written as 0, with a warning, and a `primvar` var has
   as many channels as its `dataType` has components; one whose `dataType`

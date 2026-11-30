@@ -6,7 +6,7 @@
 // debug information, and are for running and profiling optimized code.
 //
 // Each launch asks for umbra's arguments, rendering the Cornell box by
-// default (`render tests/scenes/cornell_box.usda`). lldb-dap
+// default (`render examples/cornell_box.usda`). lldb-dap
 // takes "args" as a list only, so lldb splits the line instead, at spaces
 // outside quotes: `settings set -- target.run-args` (`--` keeps the
 // arguments that start with `-` for umbra). Empty, umbra gets no argument,
@@ -38,7 +38,7 @@
       "id": "args",
       "type": "promptString",
       "description": "umbra's arguments, e.g. render --devices=cpu0",
-      "default": "render tests/scenes/cornell_box.usda"
+      "default": "render examples/cornell_box.usda"
     }
   ]
 }

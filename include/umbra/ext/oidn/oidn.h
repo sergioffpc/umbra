@@ -22,7 +22,7 @@ namespace umbra::ext::oidn {
 // Initializes Open Image Denoise for the process: logs its version at debug.
 // Call it once at startup, after core::ConfigureLogging. It creates no
 // device: the render delegate creates one only for a product that has a
-// denoisedColor var. It cannot fail; the result keeps the bridges'
+// denoised var. It cannot fail; the result keeps the bridges'
 // common signature.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 

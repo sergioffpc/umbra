@@ -18,7 +18,7 @@
 // implicit product, `<scene>.<frame>.exr`, whose movie is `<scene>.mp4`.
 //
 // A movie shows one layer of its frames: by default the product's first
-// var whose source is the denoised color (sourceName denoisedColor), else
+// var whose source is the denoised color (sourceName denoised), else
 // its first var of the color, whatever their prims are named. The implicit
 // product's one var is color.
 //
@@ -61,7 +61,7 @@ struct PlannedMovie {
   // The product's frames found, in the order of their names.
   std::vector<std::string> frames;
   // The layer its movie shows unless --layer names another: its first
-  // denoisedColor var, else its first color var; empty when it has neither.
+  // denoised var, else its first color var; empty when it has neither.
   std::string layer;
 };
 
