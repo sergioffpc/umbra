@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The report of `umbra render --stats=<file.jsonl>`: the frame statistics
+// The report of `umbra render --stats`, `stats.jsonl` in the run directory
+// (run_directory.h): the frame statistics
 // (include/umbra/delegate/frame_statistics.h) as JSON Lines, one JSON object
 // per line and one line per frame, written as the frame ends
 // (docs/adr/0023-phases-are-timed-and-reported.md). This file owns the

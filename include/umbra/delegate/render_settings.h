@@ -89,8 +89,9 @@ using device::MotionBlur;
 
 // An image file the render writes, an EXR whose layers are its vars.
 struct RenderProduct {
-  // The file, relative to the current directory unless absolute, with its
-  // frame expanded ("render/beauty.0012.exr").
+  // The file, its productName resolved against the render's directory
+  // unless absolute, with its frame expanded
+  // ("renders/shot010/final/beauty.0012.exr").
   std::string file;
   // The camera it sees through.
   device::CameraId camera{};

@@ -111,6 +111,14 @@ std::string ImplicitProductFile(std::string_view scene_path,
   return std::format("{}.{:04}{}.exr", stem, WholeFrame(*frame), fraction);
 }
 
+std::string InDirectory(std::string_view directory, std::string_view file) {
+  if (directory.empty()) {
+    return std::string(file);
+  }
+  // Appending an absolute path to a directory gives the absolute path.
+  return (std::filesystem::path(directory) / file).string();
+}
+
 std::expected<void, Error> PrepareOutput(std::string_view file) {
   const std::filesystem::path path(file);
   if (!HasExrExtension(path)) {

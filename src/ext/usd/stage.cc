@@ -8,7 +8,8 @@
 //    not give.
 // 2. An error mark collects what OpenUSD posts while the root layer is
 //    found or opened and the stage composed on it, with every payload
-//    loaded and no session layer; an exception from OpenUSD fails at once.
+//    loaded or none and no session layer; an exception from OpenUSD fails
+//    at once.
 // 3. A stage that did not open fails with the errors the mark collected,
 //    joined; the mark is cleared, so that they are not also logged.
 
@@ -63,7 +64,8 @@ Error CannotOpen(ErrorCode code, std::string_view path,
 
 }  // namespace
 
-std::expected<pxr::UsdStageRefPtr, Error> OpenStage(const std::string& path) {
+std::expected<pxr::UsdStageRefPtr, Error> OpenStage(const std::string& path,
+                                                    Payloads payloads) {
   // OpenUSD gives no reason for a file it cannot read; the system does.
   if (access(path.c_str(), R_OK) != 0) {
     const int reason = errno;
@@ -77,9 +79,10 @@ std::expected<pxr::UsdStageRefPtr, Error> OpenStage(const std::string& path) {
     // The layer stays open while `root` holds it; its handle comes from the
     // layer registry, as the stage takes it.
     if (const auto root = pxr::SdfLayer::FindOrOpen(path)) {
-      stage =
-          pxr::UsdStage::Open(pxr::SdfLayer::Find(path), pxr::SdfLayerHandle(),
-                              pxr::UsdStage::LoadAll);
+      stage = pxr::UsdStage::Open(
+          pxr::SdfLayer::Find(path), pxr::SdfLayerHandle(),
+          payloads == Payloads::kLoaded ? pxr::UsdStage::LoadAll
+                                        : pxr::UsdStage::LoadNone);
     }
   } catch (const std::exception& error) {
     mark.Clear();

@@ -166,7 +166,7 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings to find the run directory it writes into and refuses one that holds files unless `--overwrite` empties it, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. | `apps/umbra/main.cc` |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
@@ -236,9 +236,15 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
 
 ```text
 umbra render scene.usda                                     apps/umbra
+  read the render settings, the products' names and the     delegate
+    time codes from the stage's layers, without payloads
+  check the frames' file names and the run directory        apps/umbra
+    <root>/<scene>/<settings>
   with --cluster: listen, probe for the cluster's name and  discovery
     announce it (see Finding the coordinator)
   open the stage                          [load]            ext::usd
+  create the run directory, or empty it for --overwrite,    apps/umbra
+    and open the --stats report in it
   for each frame:
     sync the prims that changed into host [sync]            delegate
       copies (subdivision surfaces are diced here)
@@ -254,7 +260,7 @@ umbra render scene.usda                                     apps/umbra
       the denoised color is denoised from [denoise]         delegate
         the whole image
       the product is written as an        [write]           apps/umbra
-        OpenEXR file
+        OpenEXR file in the run directory
     the frame's summary line                                delegate
     the frame's line of the --stats report                  apps/umbra
   the render's summary line, for more than one frame        delegate
@@ -299,9 +305,10 @@ the last frame, for more than one, the render's: its whole time, the
 load's, and each other phase's mean per frame. With `--stats`, `apps/umbra`
 then writes the frame's line of the JSON Lines report
 (`apps/umbra/stats_report.h`) from the same figures, the load's and the
-run's identity included, serialized by `ext::json` and written to the file
-in one `write(2)`; the file is opened, and truncated, before the stage
-loads.
+run's identity included, serialized by `ext::json` and written to
+`stats.jsonl` in the run directory in one `write(2)`; the file is opened
+once the stage has loaded, as the run directory is prepared, before the
+first frame.
 
 ### A commit
 

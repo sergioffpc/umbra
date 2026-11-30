@@ -4,8 +4,12 @@
 // How a session opens a stage and renders its frames through Hydra. The
 // sync-then-commit model each frame follows is in src/delegate/hydra.h.
 //
-// 1. OpenSession opens the stage through the OpenUSD bridge, as the phase
-//    "Loading stage", reads the IO it waited on and caused
+// 1. ReadRenderPlan opens the stage without its payloads, finds the
+//    RenderSettings prim, loads its prim and its products' alone, in case
+//    payloads hold them, and reads its products' names through UsdRender
+//    and the stage's time codes; nothing of Hydra is involved.
+//    OpenSession opens the stage again, through the OpenUSD bridge, as the
+//    phase "Loading stage", reads the IO it waited on and caused
 //    (include/umbra/core/io_wait.h), sums its layers' bytes on disk, finds the
 //    RenderSettings prim, and chooses the denoise device; Hydra is not
 //    built yet.
@@ -59,6 +63,8 @@
 #include <pxr/usd/usd/timeCode.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
+#include <pxr/usd/usdRender/product.h>
+#include <pxr/usd/usdRender/settings.h>
 #include <pxr/usd/usdRender/tokens.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
@@ -561,10 +567,8 @@ class CountingInto {
   internal::SyncCounter* counter_;
 };
 
-}  // namespace
-
-std::optional<TimeCodes> Session::time_codes() const {
-  const pxr::UsdStage& stage = *state_->stage;
+// The time codes `stage` spans: see RenderPlan::time_codes.
+std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
   const bool has_start =
       stage.HasAuthoredMetadata(pxr::SdfFieldKeys->StartTimeCode);
   const bool has_end =
@@ -577,6 +581,28 @@ std::optional<TimeCodes> Session::time_codes() const {
   const double end = has_end ? stage.GetEndTimeCode() : start;
   return TimeCodes{.start = start, .end = end};
 }
+
+// Each product `settings` renders, in its order, with its productName as
+// authored, its frame tokens unexpanded. Each product's prim is loaded
+// first, without its descendants, in case a payload holds it.
+std::vector<PlannedProduct> PlannedProducts(
+    pxr::UsdStage& stage, const pxr::UsdRenderSettings& settings) {
+  pxr::SdfPathVector targets;
+  settings.GetProductsRel().GetForwardedTargets(&targets);
+  std::vector<PlannedProduct> products;
+  products.reserve(targets.size());
+  for (const pxr::SdfPath& target : targets) {
+    stage.Load(target, pxr::UsdLoadWithoutDescendants);
+    pxr::TfToken name;
+    pxr::UsdRenderProduct(stage.GetPrimAtPath(target))
+        .GetProductNameAttr()
+        .Get(&name);
+    products.push_back({.path = target.GetString(), .name = name.GetString()});
+  }
+  return products;
+}
+
+}  // namespace
 
 double Session::time_codes_per_second() const {
   return state_->stage->GetTimeCodesPerSecond();
@@ -668,6 +694,33 @@ void Session::EndRender() const {
                               state.statistics.peak_rss_bytes));
 }
 
+std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
+                                                const LoadOptions& options) {
+  const auto stage =
+      ext::usd::OpenStage(std::string(path), ext::usd::Payloads::kUnloaded);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
+  }
+  const auto settings_path = SettingsPath(**stage, options.settings);
+  if (!settings_path.has_value()) {
+    return std::unexpected(settings_path.error());
+  }
+  // A payload may hold the settings: their prim is loaded, alone.
+  (*stage)->Load(*settings_path, pxr::UsdLoadWithoutDescendants);
+  const pxr::UsdRenderSettings settings =
+      pxr::UsdRenderSettings::Get(*stage, *settings_path);
+  if (!settings) {
+    return std::unexpected(
+        Error(ErrorCode::kNotFound, std::format("no RenderSettings prim at {}",
+                                                settings_path->GetString())));
+  }
+  return RenderPlan{
+      .settings = settings_path->GetName(),
+      .products = PlannedProducts(**stage, settings),
+      .time_codes = TimeCodesOf(**stage),
+  };
+}
+
 std::expected<std::unique_ptr<Session>, Error> OpenSession(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices, std::span<const Gpu> gpus,
@@ -692,6 +745,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   state->inputs = {
       .settings = *settings,
       .scene_path = std::string(path),
+      .directory = options.directory,
       .frame = std::nullopt,
   };
   return std::make_unique<Session>(std::move(state));

@@ -9,7 +9,8 @@
 //    after the scene's file, of one half-float color var.
 // 2. Every other product needs orderedVars and a Camera; its camera is
 //    indexed, so that the devices hold it, and its file, the frame number
-//    expanded, is prepared for writing.
+//    expanded and resolved against the render's directory unless
+//    absolute, is prepared for writing.
 // 3. Each var is matched to the quantity umbra renders for it by its
 //    sourceType and sourceName; a var with none is left out, and an lpe or
 //    primvar var is kept but stays 0. A primvar var takes as many channels
@@ -350,7 +351,9 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
   if (!camera.has_value()) {
     return std::unexpected(camera.error());
   }
-  std::string file = ExpandFrame(product.name.GetString(), inputs_->frame);
+  std::string file =
+      InDirectory(inputs_->directory,
+                  ExpandFrame(product.name.GetString(), inputs_->frame));
   if (auto prepared = PrepareOutput(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
@@ -379,7 +382,9 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
 
 std::expected<RenderProduct, Error> ProductConverter::Implicit(
     const RenderSettingsPrim& settings, device::CameraId camera) {
-  std::string file = ImplicitProductFile(inputs_->scene_path, inputs_->frame);
+  std::string file =
+      InDirectory(inputs_->directory,
+                  ImplicitProductFile(inputs_->scene_path, inputs_->frame));
   if (auto prepared = PrepareOutput(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
