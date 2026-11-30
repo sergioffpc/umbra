@@ -78,7 +78,8 @@ enum class LogComponent : std::uint8_t {
   kDevice,
   // Open Image Denoise.
   kOidn,
-  // A coordinator and its workers: their connections and their handshake.
+  // A coordinator and its workers: how they find each other by mDNS, their
+  // connections and their handshake.
   kCluster,
 };
 

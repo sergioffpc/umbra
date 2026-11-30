@@ -64,7 +64,9 @@ shows the direction of the camera rays (see the README's Status).
   IES profiles, .oso shaders)       Hydra          │              │     product and frame
                                                    │              │
   $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
-                                                   └──────┬───────┘     images over TCP
+                                                   │              │     images over TCP
+  other machines of its    ◄──── mDNS ───────────► │              │
+  cluster (--cluster)                              └──────┬───────┘
                                                           │
                                          renders on       │
                           ┌───────────────────────────────┼─────────────┐
@@ -82,6 +84,7 @@ shows the direction of the camera rays (see the README's Status).
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
 | OpenEXR files | Each render product of each frame, one layer per render var. |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
+| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
@@ -103,6 +106,7 @@ own, and other operating systems or GPU vendors.
 | Each third-party library has a thin bridge ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)) | Exceptions, RTTI and the library's types stay in `src/ext/`. |
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
+| Workers find their coordinator by mDNS ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a worker browses for it. umbra speaks mDNS itself, with no daemon. |
 
 ## 5. Building block view
 
@@ -111,8 +115,13 @@ own, and other operating systems or GPU vendors.
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │ apps/umbra   command line, device choice, OpenEXR output, tev display│
-└───────┬───────────────────────────┬──────────────────────────────────┘
-        │ opens a session           │ creates the devices
+└───────┬───────────────────────────┬─────────────────────┬────────────┘
+        │ opens a session           │ creates the devices │ announces or
+        │                           │                     ▼ finds its cluster
+        │                           │         ┌───────────────────────────┐
+        │                           │         │ discovery  the cluster by │
+        │                           │         │ mDNS: responder, browser  │
+        │                           │         └───────────────────────────┘
         ▼                           ▼
 ┌────────────────────┐   ┌─────────────────────────────────────────────┐
 │ delegate           │   │ device            interface, render data    │
@@ -146,13 +155,14 @@ module depends on `device`, never the reverse.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. | `apps/umbra/main.cc` |
+| `apps/umbra` | Parses the command line, chooses the devices, opens a session of the render delegate, writes each render product as an OpenEXR file and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats`. With `--cluster`, it listens for workers and announces the cluster while it renders; `umbra worker` searches for the coordinator of its cluster. | `apps/umbra/main.cc` |
+| `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
-| `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another protocol version; over TCP, or in memory with no network. umbra does not link it. | [src/cluster/README.md](../src/cluster/README.md) |
+| `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another protocol version; over TCP, or in memory with no network. A coordinator listens for its workers through its `TcpListener`, and announces its port; it accepts no connection. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
@@ -214,6 +224,8 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
 
 ```text
 umbra render scene.usda                                     apps/umbra
+  with --cluster: listen, probe for the cluster's name and  discovery
+    announce it (see Finding the coordinator)
   open the stage                          [load]            ext::usd
   for each frame:
     sync the prims that changed into host [sync]            delegate
@@ -234,6 +246,7 @@ umbra render scene.usda                                     apps/umbra
     the frame's summary line                                delegate
     the frame's line of the --stats report                  apps/umbra
   the render's summary line, for more than one frame        delegate
+  with --cluster: withdraw the announcement                 discovery
 ```
 
 The first frame builds the chain of Hydra scene indices from the stage to
@@ -336,6 +349,39 @@ simply takes more. Each film holds the running mean of its device's samples;
 the merge weighs each by its count of passes, which makes the mean of every
 sample. On one device the image is the same bit for bit from run to run.
 
+### Finding the coordinator
+
+```text
+ coordinator: umbra render --cluster=studio          worker: umbra worker --cluster=studio
+ ───────────────────────────────────────────          ────────────────────────────────────
+ open the mDNS sockets, listen on a TCP port          open the mDNS sockets
+ probe for studio._umbra._tcp.local ×3, 250 ms        query _umbra._tcp.local after
+   an answer: fatal, naming its machine                 20-120 ms, then 1, 2, 4 s ... 1 h
+ announce ×2, 1 s apart (SRV port, A, TXT) ─────────► found: SRV host and port, TXT proto,
+ answer queries from a thread of its own                the source address to connect to
+ while the frames render                              another proto: warn once, ignore
+                                                      refresh at 80-95% of the SRV's TTL
+ the run ends: goodbye, TTL 0 ──────────────────────► withdrawn; search for the next
+```
+
+Both halves live in `discovery`, each a state machine that takes the time
+and the messages heard as arguments and says what to send and when, run
+over the sockets of `ext::mdns` by a driver
+([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). The
+coordinator probes on the main thread, before its devices are created, so
+a taken name stops it early; then the announcer's thread announces and
+answers until the render returns, and the goodbye leaves as it is
+destroyed, whether the render succeeded or not. Probing follows RFC 6762:
+two coordinators that probe at once break the tie by comparing their
+records, and the loser, probing again, draws the winner's answer.
+
+The worker's search, the finder, runs on its main thread until SIGINT or
+SIGTERM. It hands back a coordinator once one of its protocol is known and
+its wait has passed: after a failed try it waits 1 s, then 2 s, 4 s and so
+on up to 30 s, while it listens on, and a new coordinator is tried at once.
+A coordinator it joined is not offered again until it leaves it or the
+coordinator withdraws or expires.
+
 ## 7. Deployment view
 
 ```text
@@ -374,6 +420,15 @@ sample. On one device the image is the same bit for bit from run to run.
   the module's embedded PTX when a device first renders. No other binary
   needs the CUDA driver.
 - **tev** runs outside umbra, on the host or wherever `--display` points.
+- **Clusters**: a coordinator and its workers each run umbra on their own
+  machine, on one local network that carries multicast. mDNS runs on UDP
+  port 5353, to the group 224.0.0.251, on every interface with IPv4
+  multicast but loopback, or the one `--interface` names; its sockets set
+  `SO_REUSEPORT`, so umbra shares the port with an `avahi-daemon` on the
+  same machine. The coordinator listens on a TCP port the system chooses,
+  on every address or on the address of `--interface`, and announces it.
+  Multicast does not cross Docker's bridge network, so umbra in a container
+  joins a cluster with `--network host`.
 
 ## 8. Crosscutting concepts
 
@@ -461,7 +516,8 @@ its node, and OpenImageIO and Open Image Denoise run on oneTBB too
 ([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in
 parallel on oneTBB, and the sync of a subdivision mesh refines its faces in
 parallel within it. Every device commits and renders
-from a host thread of its own, and the display runs on another. Every
+from a host thread of its own, and the display runs on another, as does a
+coordinator's announcement of its cluster. Every
 thread sets its floating-point configuration (flush-to-zero,
 denormals-are-zero) first.
 

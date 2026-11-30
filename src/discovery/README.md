@@ -1,0 +1,32 @@
+# discovery
+
+How a coordinator and its workers find each other
+(`docs/adr/0024-workers-find-their-coordinator-by-mdns.md`): the
+coordinator claims its cluster's name by mDNS, announces it and answers the
+queries for it until its run ends; a worker looks for its cluster's
+coordinator, ignores one of another protocol, and backs off while it cannot
+connect to it. It speaks mDNS through the bridge `umbra::ext::mdns` and
+holds the policy the bridge leaves out: when to probe, query, answer and
+withdraw, what a conflict is, and when to try a coordinator again. It
+depends on `core` and `ext::mdns`.
+
+Each half is a state machine that takes the time and the messages heard as
+arguments and says what to send and when, so that it runs without a
+network or a clock, and a driver that runs it over the sockets.
+
+Public headers (`include/umbra/discovery/`):
+
+- `cluster.h`: the cluster's name and its check, the TXT keys, the
+  coordinator as a worker finds it, and the clock of every deadline.
+- `responder.h`: the coordinator's state machine: probing, the tie-break of
+  simultaneous probes, announcing, answering queries and conflicts.
+- `announcer.h`: its driver: probes on the caller's thread, then announces
+  and answers from a thread of its own, and withdraws when destroyed.
+- `browser.h`: the worker's state machine: querying, the coordinator's
+  records and their TTL, the protocol check and the backoff of its tries.
+- `finder.h`: its driver: searches until a coordinator is ready to be
+  connected to, and logs what it learns.
+
+Private headers (`src/discovery/`): `names.h`, the comparison of DNS names
+without regard to case; `exchange.h`, the wait and the receive both drivers
+share.

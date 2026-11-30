@@ -201,6 +201,68 @@ umbra render scene.usda --display=tev:127.0.0.1:9000
 If umbra cannot reach tev, or tev stops answering for a second, umbra warns
 once and keeps rendering without showing the frames.
 
+### Clusters
+
+A cluster is one coordinator, the machine that renders the scene, and its
+workers, other machines that find it on the network. Both name the cluster
+with `--cluster=<name>`, which neither has by default, so a machine never
+joins a cluster nobody chose for it. Several clusters can share a network.
+
+```sh
+umbra render scene.usda --cluster=studio    # the coordinator of 'studio'
+umbra worker --cluster=studio               # a worker of 'studio'
+```
+
+The coordinator announces its cluster on the local network by multicast DNS
+as a DNS-SD service, `studio._umbra._tcp.local`, with the port it listens on
+for its workers. Before it announces the name it asks the network whether
+another machine has it, and if one does it refuses to start, naming that
+machine:
+
+```text
+fatal: the cluster 'studio' has a coordinator already, on render-01 (192.168.1.7); stop it, or give this cluster another name
+```
+
+Stop that coordinator, or choose another name. Names are 1 to 63 bytes,
+without a dot, and compare without regard to case: `Studio` is `studio`.
+When the render ends, the coordinator withdraws its announcement.
+
+A worker searches the network for the coordinator of its cluster, says when
+it finds one and when it is gone, and searches on for the next until it is
+stopped with Ctrl-C or SIGTERM:
+
+```text
+Looking for the coordinator of cluster 'studio'
+Found the coordinator of cluster 'studio': render-01 (192.168.1.7:41234)
+The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
+```
+
+A worker ignores a coordinator of another version of umbra's protocol, with
+a warning, once per coordinator.
+
+`--interface=<name>`, on either, limits the announcement, the search and
+the socket the coordinator listens on to one network interface, for a
+machine on several networks; by default they use every interface with
+IPv4 multicast. Only IPv4 is used.
+
+```sh
+umbra render scene.usda --cluster=studio --interface=eth1
+umbra worker --cluster=studio --interface=eth1
+```
+
+Multicast does not cross Docker's bridge network, so umbra in a container
+takes part in a cluster only on the host's network, with `--network host`:
+
+```sh
+docker run --rm --network host -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
+  worker --cluster=studio
+```
+
+Any program that browses DNS-SD sees the coordinators on the network, such
+as `avahi-browse -r _umbra._tcp`; umbra needs no daemon of its own, and
+shares the mDNS port with `avahi-daemon` when one runs. Nothing in a
+cluster is authenticated: run it on a network its machines trust.
+
 ### Messages and logging
 
 umbra writes its messages to stderr, one line each, and nothing else to
