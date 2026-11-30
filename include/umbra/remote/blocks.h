@@ -38,15 +38,15 @@
 // A worker may leave in the middle of a product. Its devices take no more
 // batches and finish those they hold, so the passes it rendered are the
 // first passes of its blocks, in the order they arrived, and the rest of
-// its blocks go back to the coordinator's counter as returned ranges
-// (include/umbra/device/device.h), which the next block takes before new
-// passes. Until the coordinator knows a worker holds nothing, some of its
-// passes may still come back, so the coordinator does not end the product
-// on a request it cannot answer: it keeps the request until a range is
-// returned, or until no pass is held anywhere, and only then answers it
-// with an empty block. A feed that holds nothing while its request waits
-// therefore asks again, saying how many passes its devices have taken: all
-// it was given, which tells the coordinator it holds none.
+// its blocks go back to the coordinator as returned ranges
+// (include/umbra/remote/returned_passes.h), which the next block takes
+// before new passes. Until the coordinator knows a worker holds nothing,
+// some of its passes may still come back, so the coordinator does not end
+// the product on a request it cannot answer: it keeps the request until a
+// range is returned, or until no pass is held anywhere, and only then
+// answers it with an empty block. A feed that holds nothing while its request
+// waits therefore asks again, saying how many passes its devices have taken:
+// all it was given, which tells the coordinator it holds none.
 
 #ifndef UMBRA_REMOTE_BLOCKS_H_
 #define UMBRA_REMOTE_BLOCKS_H_

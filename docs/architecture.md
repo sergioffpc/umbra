@@ -404,7 +404,7 @@ sample. On one device the image is the same bit for bit from run to run.
                                                  finish the batch each holds
    Workers merges it as any film     ◄──film──── the passes it rendered (data)
    returns the rest of its blocks    ◄──leave─── the rest of its blocks
-     to the product's counter        ─── end ──► closes, exits
+     as returned ranges              ─── end ──► closes, exits
 ```
 
 `Workers` (`include/umbra/remote/workers.h`) is one device of the
@@ -435,13 +435,19 @@ blocks, and closes once the coordinator answers, however long that takes.
 `Workers` answers once it has read the film, so that the close, which
 resets the connection when bytes sent to the worker are unread, drops
 nothing it still needs. `Workers` records the blocks it hands each worker
-in the order it sends them, and returns to the product's counter the
-passes of that record after those the worker took, blocks on their way
-included, as returned ranges (`include/umbra/device/device.h`). A block
-takes a returned range before new passes; a device of the coordinator
-takes one once the counter has no new pass, and waits there while workers
-hold blocks. A request the counter has no pass for is kept until a range
-is returned or no block is held, and a feed that holds nothing while its
+in the order it sends them, and returns the passes of that record after
+those the worker took, blocks on their way included, as returned ranges.
+They live in `ReturnedPasses` (`include/umbra/remote/returned_passes.h`),
+which `Workers` keeps beside the product's counter, with the passes of the
+blocks still held, under a lock of its own. A block takes a returned range
+before new passes. The counter itself stays the lock-free atomic of
+[0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md):
+`Workers` has it continue into `ReturnedPasses` once it is exhausted, so a
+device of the coordinator takes a returned range once the counter has no
+new pass, and waits there while workers hold blocks, while a local render,
+or a worker's devices, end the product on the first empty batch, taking no
+lock. A request no pass is at hand for is kept until a range is returned
+or no block is held, and a feed that holds nothing while its
 request waits asks again with the passes it took, so the coordinator knows
 when no pass can come back and the product ends: every pass reaches the
 merge exactly once. A second signal ends the worker at once, as the
@@ -470,16 +476,17 @@ that joins during a commit gets its snapshot once the commit has gone out,
 and that commit with it. A commit does not wait for a worker catching up.
 Once the worker has answered every change set it was sent, it renders: the
 product rendering, which `Workers` sends it, as long as the product's
-counter is not spent, returned ranges included, and the next product
+passes are not spent, returned ranges included, and the next product
 otherwise.
 
 `Workers::Render` therefore ends a product with one wait, on a condition
-variable, until the counter is spent: nothing left to hand out and no block
-held that can come back. It is woken when a film arrives, a block is handed
-out or counted, a worker catches up, leaves, fails or closes, and when one
-of the coordinator's devices finds no pass left to take, which the counter
-signals. It stops waiting sooner only once no worker can take part in the
-product any more: none renders it, and none catches up. A worker that
+variable, until the passes are spent: nothing left to hand out, by the
+counter or as a returned range, and no block held that can come back. It
+is woken when a film arrives, a block is handed out or counted, a worker
+catches up, leaves, fails or closes, and when one of the coordinator's
+devices, the counter exhausted, has taken from `ReturnedPasses` or found
+nothing there. It stops waiting sooner only once no worker can take part in
+the product any more: none renders it, and none catches up. A worker that
 renders and fails a commit or a render, or whose connections close without
 leaving, fails the render with an error naming it; one that fails while it
 catches up renders nothing of the run, with a warning.

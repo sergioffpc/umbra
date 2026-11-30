@@ -129,8 +129,9 @@ On SIGINT or SIGTERM a worker leaves cleanly:
 A second interrupt while it leaves, the wait for the answer included,
 ends the worker at once, as a failure.
 
-The counter of ADR 0021 on the coordinator gains a list of returned ranges
-of passes. A worker that asks for a block takes a returned range first,
+The coordinator keeps a list of returned ranges of passes beside the
+counter of ADR 0021, which stays a lock-free atomic. A worker that asks
+for a block takes a returned range first,
 and new passes from the counter once the list is empty. No pass is lost,
 and none is rendered twice into the merge.
 
@@ -221,8 +222,8 @@ and that the images match a reference, up to rounding. It needs
   coordinator's host memory, the stage held a second time, and builds from
   it a snapshot of the whole stage for every worker that joins after the
   first commit; a large stage makes a late worker wait before it renders.
-- The counter of ADR 0021 holds returned ranges besides its atomic, and the
-  coordinator tracks which blocks each worker holds of the current product.
+- The coordinator holds returned ranges beside the atomic counter of ADR
+  0021, and tracks which blocks each worker holds of the current product.
 - A worker that fails costs its share of the current product, rendered
   again by the others; a coordinator that fails costs the run.
 - A cluster in containers runs on the host's network.
