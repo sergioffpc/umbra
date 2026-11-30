@@ -26,7 +26,8 @@ describe on every CPU NUMA node and NVIDIA GPU of the machine at once, and
 writes each product as an OpenEXR file, its color optionally denoised. It
 can show the frames in tev as they render. Its integrator is a placeholder
 today: the pipeline from the stage to the files is complete, but `color`
-shows the direction of the camera rays (see the README's Status).
+shows the unlit base color of what each camera ray meets first (see the
+README's Status).
 
 ### Quality goals
 

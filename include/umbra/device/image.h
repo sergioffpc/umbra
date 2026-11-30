@@ -90,15 +90,15 @@ enum class VarSource : std::uint8_t {
   // The radiance reaching the film (the flux a ray carries per unit projected
   // area and solid angle, in W/(m²·sr); see
   // src/delegate/light.h), RGB in ACEScg, with an alpha, the
-  // pixel's coverage. The placeholder integrator writes a stand-in (see
-  // include/umbra/device/film.h).
+  // pixel's coverage. The placeholder integrator writes a stand-in, the
+  // unlit base color of the first hit (see include/umbra/device/film.h).
   kColor,
   // The distance along the camera ray to the first hit, in meters.
   kDepth,
   // The geometric normal of the first hit, in world space, facing the ray.
   kNormal,
   // The diffuse reflectance of the first hit, from 0 to 1 per channel, for
-  // the denoiser; the placeholder integrator leaves it at 0.
+  // the denoiser: its base color (include/umbra/device/base_color.h).
   kAlbedo,
 };
 

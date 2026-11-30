@@ -3,7 +3,7 @@
 //
 // Tests of the film (see include/umbra/device/film.h): its layout, the
 // indexing of its pixels, the running mean its pixels hold, and the
-// placeholder integrator's pixel.
+// placeholder integrator's pixel, the base colors of its samples' hits.
 //
 // The layout is right when every plane starts where the one before ends
 // and takes w·h·c floats, and when a pixel's index counts row by row from
@@ -155,13 +155,13 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       // Depth into two: the second is 0.
       VarOf(VarSource::kDepth, 2),
       VarOf(VarSource::kNormal, 3),
-      // Albedo, which the placeholder integrator leaves at 0.
       VarOf(VarSource::kAlbedo, 3),
   };
   const FilmLayout layout = Planned(FrameOf({.x_end = 2, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, -1.0F);
   const PixelValue value{
       .color = {0.1F, 0.2F, 0.3F, 1.0F},
+      .albedo = {0.4F, 0.5F, 0.6F},
       .depth = 5.0F,
       .normal = {0.0F, 1.0F, 0.0F},
   };
@@ -171,7 +171,7 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
       -1.0F, -1.0F, 5.0F,  0.0F,              // depth
       -1.0F, -1.0F, -1.0F, 0.0F, 1.0F, 0.0F,  // normal
-      -1.0F, -1.0F, -1.0F, 0.0F, 0.0F, 0.0F,  // albedo
+      -1.0F, -1.0F, -1.0F, 0.4F, 0.5F, 0.6F,  // albedo
   };
   EXPECT_EQ(film, expected);
 }
@@ -181,9 +181,9 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
   const std::array vars = {VarOf(VarSource::kDepth, 1)};
   const FilmLayout layout = Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
   std::vector<float> film(layout.floats, 0.0F);
-  AccumulatePixel({.color = {}, .depth = 2.0F, .normal = {}},
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 2.0F, .normal = {}},
                   {.before = 0, .batch = 4}, 0, layout, film);
-  AccumulatePixel({.color = {}, .depth = 4.0F, .normal = {}},
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 4.0F, .normal = {}},
                   {.before = 4, .batch = 4}, 0, layout, film);
   EXPECT_EQ(film, std::vector<float>{3.0F});
 }
@@ -206,8 +206,9 @@ std::vector<std::byte> SamplerCache() {
   return cache;
 }
 
-// Every sample weighs 1: with hits alternating at 1 and 3 m, the depth is
-// 2, and the normals average to (0.5, 0.5, 0); every ray looks towards -Z.
+// Every sample weighs 1: with hits alternating at 1 and 3 m, on red and
+// blue, the depth is 2, the normals average to (0.5, 0.5, 0) and the color
+// and the albedo to (0.5, 0, 0.5); every ray looks towards -Z.
 TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -227,6 +228,8 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
         .distance = first ? 1.0F : 3.0F,
         .normal =
             first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 1.0F, 0.0F),
+        .base_color =
+            first ? Imath::V3f(1.0F, 0.0F, 0.0F) : Imath::V3f(0.0F, 0.0F, 1.0F),
     };
   };
   const PixelValue value = PlaceholderPixel(sampling, 1, 2, trace);
@@ -236,13 +239,31 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   EXPECT_FLOAT_EQ(value.normal.at(0), 0.5F);
   EXPECT_FLOAT_EQ(value.normal.at(1), 0.5F);
   EXPECT_FLOAT_EQ(value.normal.at(2), 0.0F);
-  EXPECT_EQ(value.color.at(3), 1.0F);
-  // 0.5·direction + 0.5, with the direction towards -Z.
-  for (std::size_t channel = 0; channel < 3; ++channel) {
-    EXPECT_GE(value.color.at(channel), 0.0F);
-    EXPECT_LE(value.color.at(channel), 1.0F);
-  }
-  EXPECT_LT(value.color.at(2), 0.5F);
+  EXPECT_EQ(value.color, (std::array{0.5F, 0.0F, 0.5F, 1.0F}));
+  EXPECT_EQ(value.albedo, (std::array{0.5F, 0.0F, 0.5F}));
+}
+
+// A ray that meets nothing adds black: one hit on white among four samples
+// is a quarter gray.
+TEST(PlaceholderPixelTest, IsBlackWhereRaysMeetNothing) {
+  const CameraModel camera = TestCamera();
+  const std::vector<std::byte> cache = SamplerCache();
+  const PixelSampling sampling{
+      .camera = &camera,
+      .sampler_cache = cache.data(),
+      .passes = {.first = 0, .end = 4},
+  };
+  int traced = 0;
+  const auto trace = [&traced](const CameraRay&) {
+    ++traced;
+    return traced == 1 ? FirstHit{.distance = 1.0F,
+                                  .normal = Imath::V3f(0.0F),
+                                  .base_color = Imath::V3f(1.0F),}
+                       : FirstHit{};
+  };
+  const PixelValue value = PlaceholderPixel(sampling, 0, 0, trace);
+  EXPECT_EQ(value.color, (std::array{0.25F, 0.25F, 0.25F, 1.0F}));
+  EXPECT_EQ(value.albedo, (std::array{0.25F, 0.25F, 0.25F}));
 }
 
 // One ray of three meeting nothing makes the depth infinite, however the
@@ -259,13 +280,18 @@ TEST(PlaceholderPixelTest, IsAtNoHitWhenARayMeetsNothing) {
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
     return traced == 2 ? FirstHit{}
-                       : FirstHit{.distance = 1.0F, .normal = Imath::V3f(0.0F)};
+                       : FirstHit{
+                             .distance = 1.0F,
+                             .normal = Imath::V3f(0.0F),
+                             .base_color = Imath::V3f(0.0F),
+                         };
   };
   EXPECT_EQ(PlaceholderPixel(sampling, 0, 0, trace).depth, kNoHit);
 }
 
 // The RGB color of the pixel's samples over `passes`, with every ray
-// hitting.
+// hitting a surface whose base color is 0.5·ω + 0.5 of the ray's direction
+// ω, so that each sample's color tells which ray it traced.
 std::array<float, 3> ColorOver(const PassBatch& passes) {
   const CameraModel camera = TestCamera();
   const std::vector<std::byte> cache = SamplerCache();
@@ -274,8 +300,12 @@ std::array<float, 3> ColorOver(const PassBatch& passes) {
       .sampler_cache = cache.data(),
       .passes = passes,
   };
-  const auto trace = [](const CameraRay&) {
-    return FirstHit{.distance = 1.0F, .normal = Imath::V3f(0.0F)};
+  const auto trace = [](const CameraRay& ray) {
+    return FirstHit{
+        .distance = 1.0F,
+        .normal = Imath::V3f(0.0F),
+        .base_color = (0.5F * ray.direction) + Imath::V3f(0.5F),
+    };
   };
   const PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);
   return {value.color.at(0), value.color.at(1), value.color.at(2)};
@@ -310,7 +340,11 @@ TEST(PlaceholderPixelTest, TracesNothingForAnEmptyBatch) {
   int traced = 0;
   const auto trace = [&traced](const CameraRay&) {
     ++traced;
-    return FirstHit{.distance = 2.0F, .normal = Imath::V3f(0.0F)};
+    return FirstHit{
+        .distance = 2.0F,
+        .normal = Imath::V3f(0.0F),
+        .base_color = Imath::V3f(0.0F),
+    };
   };
   EXPECT_EQ(PlaceholderPixel(sampling, 3, 3, trace).depth, 0.0F);
   EXPECT_EQ(traced, 0);

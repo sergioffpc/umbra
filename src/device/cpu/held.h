@@ -16,6 +16,8 @@
 #ifndef UMBRA_DEVICE_CPU_HELD_H_
 #define UMBRA_DEVICE_CPU_HELD_H_
 
+#include <Imath/ImathVec.h>
+
 #include <optional>
 #include <vector>
 
@@ -71,8 +73,15 @@ struct Held {
   // Every camera, from which a render makes its camera model.
   device::IdTable<Copy<device::Camera>, device::CameraId> cameras;
   // Every material network, as the change set gives it; the placeholder
-  // integrator reads none.
+  // integrator reads their base colors, below.
   device::IdTable<Copy<device::MaterialNetwork>, device::MaterialId> materials;
+  // The base color of each material, by material id, resolved at every
+  // commit (include/umbra/device/base_color.h); the fallback material's for
+  // an id no material holds.
+  std::vector<Imath::V3f> base_colors;
+  // The color of each light, by light id, which a ray that meets its shape
+  // sees; black for an id no light holds.
+  std::vector<Imath::V3f> light_colors;
   // Every texture, by file and color space; the placeholder integrator
   // reads none.
   device::IdTable<Copy<device::Texture>, device::TextureId> textures;

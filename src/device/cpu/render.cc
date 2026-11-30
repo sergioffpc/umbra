@@ -14,9 +14,10 @@
 //    counter; within a batch, oneTBB renders the data window's rows in
 //    parallel on the arena's threads.
 // 3. For each pixel of a row, the placeholder pixel generates the camera
-//    rays of the batch's samples, traces each to its first hit and averages
-//    them, and the average is taken into each var's plane of the film as a
-//    running mean over the passes the device has rendered.
+//    rays of the batch's samples, traces each to its first hit, looks up
+//    the base color of what it meets and averages them, and the average is
+//    taken into each var's plane of the film as a running mean over the
+//    passes the device has rendered.
 // 4. The film and the ranges of the passes it holds are copied into the
 //    host's film as device::FilmHandOff decides: after every batch when a
 //    display asks for it, after the batch that follows a copy request of a
@@ -49,8 +50,9 @@ namespace umbra::device::cpu::internal {
 namespace {
 
 // The first hit of `ray` in what `device` traces: its distance in meters,
-// since a camera ray's direction is of unit length, and its normal in world
-// space; FirstHit's no-hit value on a miss.
+// since a camera ray's direction is of unit length, its normal in world
+// space and the base color of what it meets; FirstHit's no-hit value on a
+// miss.
 device::FirstHit TraceFirstHit(const CpuDevice& device,
                                const device::CameraRay& ray)
     [[clang::nonblocking]] {
@@ -64,7 +66,11 @@ device::FirstHit TraceFirstHit(const CpuDevice& device,
   if (!hit.has_value()) {
     return {};
   }
-  return {.distance = hit->distance, .normal = hit->normal};
+  return {
+      .distance = hit->distance,
+      .normal = hit->normal,
+      .base_color = device.BaseColorOf(*hit),
+  };
 }
 
 // What every row of a batch reads as it renders.

@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -84,6 +85,11 @@ struct Placement {
   std::uint32_t id = 0;
   // Which of its instances, by index into its instances.
   std::uint32_t instance = 0;
+  // A prototype's materials and the index into them of each triangle's,
+  // views of its copy, which stays put until the next commit rebuilds the
+  // top level; empty for a light.
+  std::span<const device::MaterialId> materials;
+  std::span<const std::uint32_t> triangle_materials;
 };
 
 // The top level being built: an instance of a BVH per placement. It is

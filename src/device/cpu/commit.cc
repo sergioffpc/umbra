@@ -19,18 +19,22 @@
 // 5. It builds, refits or rebuilds the BVH of each prototype as planned,
 //    in parallel on the arena, then builds the BVH of each light's shape.
 // 6. It rebuilds the top level from every prototype's and shaped light's
-//    instances.
-// 7. It counts what it copied and built, and logs it at trace.
+//    instances, each placement with the prototype's materials.
+// 7. It resolves the base color of every material network held, and takes
+//    every light's color, by id (include/umbra/device/base_color.h).
+// 8. It counts what it copied and built, and logs it at trace.
 //
 // The copies all come before the builds, so that the commit's figures time
 // the BVHs apart from the copies, which run in parallel too.
 
 #include "commit.h"
 
+#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 #include <oneapi/tbb/parallel_for.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -40,6 +44,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -50,6 +55,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/accel_update.h"
+#include "umbra/device/base_color.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
@@ -381,10 +387,21 @@ Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
 template <typename Record>
 void PlaceInstances(const Record& record, HitKind kind, std::uint32_t prim,
                     TopLevel& top) {
-  std::uint32_t instance = 0;
+  Placement placement{
+      .kind = kind,
+      .id = prim,
+      .instance = 0,
+      .materials = {},
+      .triangle_materials = {},
+  };
+  // A prototype's hits name the material of their triangle.
+  if constexpr (std::is_same_v<Record, PrototypeRecord>) {
+    placement.materials = record.copy.view.materials;
+    placement.triangle_materials = record.copy.view.triangle_materials;
+  }
   for (const device::Instance& placed : record.copy.view.instances) {
-    top.Add(record.bvh, placed,
-            {.kind = kind, .id = prim, .instance = instance++});
+    top.Add(record.bvh, placed, placement);
+    ++placement.instance;
   }
 }
 
@@ -394,6 +411,24 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
               TopLevel& top) {
   table.ForEach([&](Id prim, const Record& record) {
     PlaceInstances(record, kind, std::to_underlying(prim), top);
+  });
+}
+
+// Resolves the base color of every material network held, and takes the
+// color of every light held, each by its id, for the renders to look up.
+void ResolveColors(Held& held) {
+  held.base_colors.assign(held.materials.size(),
+                          Imath::V3f(device::kFallbackBaseColor));
+  held.materials.ForEach([&](device::MaterialId key,
+                             const Copy<device::MaterialNetwork>& material) {
+    held.base_colors.at(std::to_underlying(key)) =
+        device::BaseColorOf(material.view);
+  });
+  held.light_colors.assign(held.lights.size(), Imath::V3f(0.0F));
+  held.lights.ForEach([&](device::LightId key, const LightRecord& light) {
+    const std::array<float, 3>& rgb = light.copy.view.color.rgb;
+    held.light_colors.at(std::to_underlying(key)) =
+        Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
   });
 }
 
@@ -531,6 +566,7 @@ Status Commit(Held& held, const device::ChangeSet& changes, RTCDevice device,
       !done.has_value()) {
     return done;
   }
+  ResolveColors(held);
   const Clock::time_point end = Clock::now();
   figures.top_level_time = end - built;
   figures.SetTotalTime(end - start);
@@ -554,7 +590,9 @@ std::uint64_t HeldBytes(const Held& held) {
          TableBytes(held.cameras, storage_bytes) +
          TableBytes(held.materials, storage_bytes) +
          TableBytes(held.textures, storage_bytes) +
-         (held.placements.capacity() * sizeof(Placement));
+         (held.placements.capacity() * sizeof(Placement)) +
+         ((held.base_colors.capacity() + held.light_colors.capacity()) *
+          sizeof(Imath::V3f));
 }
 
 }  // namespace umbra::device::cpu::internal

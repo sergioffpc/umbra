@@ -3,9 +3,13 @@
 //
 // The placeholder integrator's OptiX programs, compiled by nvcc to PTX and
 // by the driver's OptiX when a device first renders. The integrator is a
-// placeholder: it shades no light, and writes for each pixel a color made
-// from the camera ray's direction and the first hit's depth and normal, as
-// the CPU devices do (include/umbra/device/film.h). The ray generation program
+// placeholder: it shades no light, and writes for each pixel the base color
+// of what its camera rays first meet, and the first hit's depth and normal,
+// as the CPU devices do (include/umbra/device/film.h). A triangle's base
+// color is its material's, which the closest-hit program finds through the
+// prototype's materials and the base colors of the materials, uploaded by
+// id at each commit (include/umbra/device/base_color.h); a light's shape's
+// is the light's color. The ray generation program
 // renders each pixel's samples of a batch of passes with the single-source
 // placeholder pixel and takes their mean into the film's running mean with
 // the single-source film
@@ -21,6 +25,7 @@
 #include <cstdint>
 
 #include "launch.h"
+#include "umbra/device/base_color.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/film.h"
 #include "umbra/device/light_shapes.h"
@@ -46,22 +51,25 @@ __device__ Imath::V3f V3fOf(float3 vector) {
 }
 
 // The first hit of `ray` in the IAS: its distance, kNoHit when it meets
-// nothing, and its normal in world space, facing the ray. The payload
-// starts as a miss, which the miss program leaves alone, and a closest-hit
-// program overwrites it through ReportHit. The ray carries its time, so a
-// moving instance or a deforming GAS is met where it is at that time; it
-// sees every instance (mask 0xFF), skips any-hit programs, and uses SBT
-// offset 0, stride 1 and miss record 0, so the hit record is the
-// instance's SBT offset.
+// nothing, its normal in world space, facing the ray, and its base color.
+// The payload starts as a miss, which the miss program leaves alone, and a
+// closest-hit program overwrites it through ReportHit. The ray carries its
+// time, so a moving instance or a deforming GAS is met where it is at that
+// time; it sees every instance (mask 0xFF), skips any-hit programs, and uses
+// SBT offset 0, stride 1 and miss record 0, so the hit record is the instance's
+// SBT offset.
 __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
   unsigned int distance = __float_as_uint(device::kNoHit);
   unsigned int normal_x = 0;
   unsigned int normal_y = 0;
   unsigned int normal_z = 0;
+  unsigned int red = 0;
+  unsigned int green = 0;
+  unsigned int blue = 0;
   optixTrace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
              ray.t_min, ray.t_max, ray.time, OptixVisibilityMask(0xFF),
              OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, distance, normal_x,
-             normal_y, normal_z);
+             normal_y, normal_z, red, green, blue);
   return {
       .distance = __uint_as_float(distance),
       .normal =
@@ -70,7 +78,50 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
               __uint_as_float(normal_y),
               __uint_as_float(normal_z),
           },
+      .base_color =
+          {
+              __uint_as_float(red),
+              __uint_as_float(green),
+              __uint_as_float(blue),
+          },
   };
+}
+
+// The `index`-th element of the array of T at `address` in the GPU's
+// memory, which the caller has checked lies within it.
+template <typename T>
+__device__ T Load(CUdeviceptr address, std::uint32_t index) {
+  return reinterpret_cast<const T*>(address)[index];
+}
+
+// The base color of the triangle the current hit is on: the base color of
+// its material, found by the instance id, which is the prototype's id, and
+// the primitive index, the triangle's. A prototype or a material out of the
+// tables, or a prototype without materials, shows the fallback material's.
+__device__ Imath::V3f TriangleBaseColor() {
+  const Imath::V3f fallback(device::kFallbackBaseColor);
+  const unsigned int prototype = optixGetInstanceId();
+  if (prototype >= params.prototype_count) {
+    return fallback;
+  }
+  const PrototypeMaterials held =
+      Load<PrototypeMaterials>(params.prototype_materials, prototype);
+  std::uint32_t index = 0;
+  if (held.triangle_count > 0) {
+    const unsigned int triangle = optixGetPrimitiveIndex();
+    if (triangle >= held.triangle_count) {
+      return fallback;
+    }
+    index = Load<std::uint32_t>(held.triangle_materials, triangle);
+  }
+  if (index >= held.material_count) {
+    return fallback;
+  }
+  // A device::MaterialId is its 32-bit number.
+  const std::uint32_t material = Load<std::uint32_t>(held.materials, index);
+  return material < params.base_color_count
+             ? Load<Imath::V3f>(params.base_colors, material)
+             : fallback;
 }
 
 // Reports the hit at the current distance, whose normal in object space is
@@ -81,8 +132,8 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
 // instance's transform at the ray's time
 // (include/umbra/device/transforms.h), and is flipped when it points along
 // the ray, so the geometric normal faces the viewer whichever way the
-// triangle winds.
-__device__ void ReportHit(float3 normal) {
+// triangle winds. `color` is the base color of what it hit.
+__device__ void ReportHit(float3 normal, const Imath::V3f& color) {
   const Imath::V3f world =
       V3fOf(optixTransformNormalFromObjectToWorldSpace(normal)).normalized();
   const Imath::V3f faced =
@@ -91,6 +142,9 @@ __device__ void ReportHit(float3 normal) {
   optixSetPayload_1(__float_as_uint(faced.x));
   optixSetPayload_2(__float_as_uint(faced.y));
   optixSetPayload_3(__float_as_uint(faced.z));
+  optixSetPayload_4(__float_as_uint(color.x));
+  optixSetPayload_5(__float_as_uint(color.y));
+  optixSetPayload_6(__float_as_uint(color.z));
 }
 
 }  // namespace
@@ -134,7 +188,8 @@ extern "C" __global__ void __miss__placeholder() {}
 // The closest-hit program of triangles. The geometric normal of a triangle
 // with vertices p0, p1, p2 is (p1 − p0) × (p2 − p0): it points to the side
 // from which the vertices wind counter-clockwise. OptiX gives the vertices
-// in object space, at the ray's time for a deforming GAS.
+// in object space, at the ray's time for a deforming GAS. Its base color is
+// its material's.
 extern "C" __global__ void __closesthit__triangle() {
   float3 vertices[3];
   optixGetTriangleVertexData(vertices);
@@ -145,7 +200,8 @@ extern "C" __global__ void __closesthit__triangle() {
                           vertices[2].y - vertices[0].y,
                           vertices[2].z - vertices[0].z);
   umbra::device::gpu::backend::ReportHit(
-      umbra::device::gpu::backend::Float3Of(first.cross(second)));
+      umbra::device::gpu::backend::Float3Of(first.cross(second)),
+      umbra::device::gpu::backend::TriangleBaseColor());
 }
 
 // The intersection program of the lights' shapes, which OptiX runs when the
@@ -174,12 +230,15 @@ extern "C" __global__ void __intersection__light_shape() {
 }
 
 // The closest-hit program of the lights' shapes: reports the normal the
-// intersection program handed over.
+// intersection program handed over, and the light's color, by the instance
+// id, which is the light's id.
 extern "C" __global__ void __closesthit__light() {
   umbra::device::gpu::backend::ReportHit(
       make_float3(__uint_as_float(optixGetAttribute_0()),
                   __uint_as_float(optixGetAttribute_1()),
-                  __uint_as_float(optixGetAttribute_2())));
+                  __uint_as_float(optixGetAttribute_2())),
+      umbra::device::gpu::backend::Load<Imath::V3f>(params.light_colors,
+                                                    optixGetInstanceId()));
 }
 
 // NOLINTEND(readability-identifier-naming)

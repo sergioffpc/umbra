@@ -57,9 +57,10 @@ namespace {
 // debug information, so that a debugger can step through them.
 constexpr bool kDeviceDebug = UMBRA_GPU_DEVICE_DEBUG == 1;
 
-// The 32-bit payload registers of a ray: the distance of its hit and the
-// three components of its normal, as TraceRay of placeholder.cu reads them.
-constexpr int kPayloadValues = 4;
+// The 32-bit payload registers of a ray: the distance of its hit, the
+// three components of its normal and the three of its base color, as
+// TraceRay of placeholder.cu reads them.
+constexpr int kPayloadValues = 7;
 // The 32-bit attribute registers of a light shape's hit: the three
 // components of its normal in the light's space, from the intersection
 // program to the closest-hit program.
