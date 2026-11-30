@@ -85,6 +85,7 @@
 #include <vector>
 
 #include "denoiser.h"
+#include "device_lines.h"
 #include "frame_progress.h"
 #include "render_vars.h"
 #include "umbra/core/error.h"
@@ -101,6 +102,7 @@
 #include "umbra/device/device_threads.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
+#include "umbra/device/worker_figures.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -404,6 +406,22 @@ std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
   return devices;
 }
 
+// The remote workers' parts of `render`'s product, in the devices' order;
+// logs each at debug.
+std::vector<device::WorkerFigures> WorkersOf(const DeviceRender& render,
+                                             const RenderProduct& product) {
+  std::vector<device::WorkerFigures> workers;
+  for (const device::Device* const device : render.devices) {
+    std::ranges::move(device->last_render_workers(),
+                      std::back_inserter(workers));
+  }
+  for (const device::WorkerFigures& worker : workers) {
+    UMBRA_LOG_DEBUG(kDevice, "{}",
+                    internal::WorkerRenderLine(product.file, worker));
+  }
+  return workers;
+}
+
 // Counts into `statistics` the films of `films` a merge takes in, and the
 // bytes they hold: a film of no pass, which MergeFilms leaves out, is not
 // counted.
@@ -495,6 +513,7 @@ std::expected<device::PassRanges, Error> RenderAndMerge(
       .samples_per_pixel = render.passes->count(),
       .pixels = pixels,
       .devices = std::move(devices),
+      .workers = WorkersOf(render, *feed.product),
   };
   device::PassRanges ranges;
   statistics.merge = Merge(feed, ranges);

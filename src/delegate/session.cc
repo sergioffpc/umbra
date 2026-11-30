@@ -121,6 +121,7 @@
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
+#include "umbra/device/worker_figures.h"
 #include "umbra/ext/usd/stage.h"
 
 namespace umbra::delegate {
@@ -379,12 +380,55 @@ std::vector<std::string> TextureFilesOf(const internal::Ledger& ledger) {
   return files;
 }
 
+// The remote workers' parts of the last commit of `devices`, in the
+// devices' order.
+std::vector<device::WorkerFigures> CommitWorkersOf(
+    std::span<device::Device* const> devices) {
+  std::vector<device::WorkerFigures> workers;
+  for (const device::Device* const device : devices) {
+    std::ranges::move(device->last_commit_workers(),
+                      std::back_inserter(workers));
+  }
+  return workers;
+}
+
+// Ends the commit's `phase` with the bytes its counted devices hold after
+// it, and, when remote workers took part, the bytes sent to them; gives its
+// time.
+std::chrono::duration<double> FinishCommit(
+    core::ProgressPhase& phase, std::span<const DeviceCommitStatistics> devices,
+    std::span<const device::WorkerFigures> workers) {
+  std::uint64_t held_bytes = 0;
+  for (const DeviceCommitStatistics& commit : devices) {
+    held_bytes += commit.figures.held_bytes;
+  }
+  const core::PhaseSize held{
+      .value = held_bytes,
+      .noun = {},
+      .unit = core::SizeUnit::kBytes,
+  };
+  if (workers.empty()) {
+    return phase.Finish({held});
+  }
+  std::uint64_t sent_bytes = 0;
+  for (const device::WorkerFigures& worker : workers) {
+    sent_bytes += worker.sent_bytes;
+  }
+  const core::PhaseSize sent{
+      .value = sent_bytes,
+      .noun = "sent",
+      .unit = core::SizeUnit::kBytes,
+  };
+  return phase.Finish({held, sent});
+}
+
 // Commits `prims` to the devices, as the frame's phase "Committing scene" or
 // "Committing frame <frame>", once the sync's phase has ended; keeps its
-// time and each counted device's figures in the frame's statistics (see
-// device::Device::IsCounted). Its line counts those devices and ends with
-// the bytes they hold, summed; each one's figures then go to the debug log,
-// one line per device.
+// time, each counted device's figures (see device::Device::IsCounted) and
+// each remote worker's in the frame's statistics. Its line counts those
+// devices and ends with the bytes they hold, summed, then the bytes sent to
+// the workers, if any; each device's and each worker's figures then go to
+// the debug log, one line each.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
@@ -405,19 +449,19 @@ std::expected<internal::Committed, Error> CommitPhase(
   phase.Add(devices);
   std::vector<DeviceCommitStatistics> by_device =
       CountedCommitsOf(state.devices);
-  std::uint64_t held_bytes = 0;
-  for (const DeviceCommitStatistics& commit : by_device) {
-    held_bytes += commit.figures.held_bytes;
-  }
+  std::vector<device::WorkerFigures> workers = CommitWorkersOf(state.devices);
   state.statistics.commit = {
-      .time = phase.Finish(
-          {{.value = held_bytes, .noun = {}, .unit = core::SizeUnit::kBytes}}),
+      .time = FinishCommit(phase, by_device, workers),
       .devices = devices,
       .by_device = std::move(by_device),
+      .workers = std::move(workers),
   };
   for (const DeviceCommitStatistics& commit :
        state.statistics.commit.by_device) {
     UMBRA_LOG_DEBUG(kDevice, "{}", internal::DeviceCommitLine(commit));
+  }
+  for (const device::WorkerFigures& worker : state.statistics.commit.workers) {
+    UMBRA_LOG_DEBUG(kDevice, "{}", internal::WorkerCommitLine(worker));
   }
   state.progress.SetFiles(TextureFilesOf(state.ledger));
   return committed;

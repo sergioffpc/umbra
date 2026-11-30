@@ -15,13 +15,17 @@
 // 3. Commit takes the stage lock, then the members that render; at the
 //    first commit, every member still connected, after waiting for the
 //    joins on their way, and for one when the coordinator has no device of
-//    its own. It applies the change set to the copy of the stage, writes it
+//    its own. It takes the counters of every member's connections, then
+//    applies the change set to the copy of the stage, writes it
 //    once, as parts that view the host copies, counts it owed by the members
 //    that render and those catching up, sends it to them at once, each from
 //    a thread of its own, and releases the stage lock. It then waits until
-//    every member that renders has answered every change set it was sent.
+//    every member that renders has answered every change set it was sent,
+//    and keeps each one's figures: the difference of its counters, and the
+//    work time its answer gives (include/umbra/device/worker_figures.h).
 // 4. Render records the product, its counter, its frame parameters and the
-//    members it goes to, then sends them the product. The readers count the
+//    members it goes to, with the counters of each one's connections as it
+//    joins the product, then sends them the product. The readers count the
 //    passes a member says it has taken into the product's progress, and
 //    answer each request for a block, under the lock, with a block taken
 //    from the counter, returned ranges first, which they record in the
@@ -41,7 +45,9 @@
 //    it has taken from the returned passes, or found none; every change of
 //    a member's state wakes it too. Then it forgets the product, so a late
 //    request gets an empty block, and merges the films in the order of
-//    session ids into its own. However it ends, it has the returned passes
+//    session ids into its own, keeping each member's figures: the passes
+//    and the render time its film gives, and the difference of its
+//    counters. However it ends, it has the returned passes
 //    hold no block any more, so that no device of the coordinator waits for
 //    one.
 // 6. A leave makes the member one that left. Of the blocks recorded for
@@ -94,6 +100,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/worker_figures.h"
 #include "umbra/remote/films.h"
 #include "wire.h"
 
@@ -193,6 +200,37 @@ Error Naming(std::string_view who, const Error& error) {
   return {error.code(), std::format("{}: {}", who, error.message())};
 }
 
+// What a member's two connections have carried, as a phase starts or ends.
+struct LinkCounters {
+  // Bytes sent to it and received from it.
+  std::uint64_t sent_bytes = 0;
+  std::uint64_t received_bytes = 0;
+  // Time spent sending and receiving them.
+  std::chrono::nanoseconds network{0};
+};
+
+// The counters of `control` and `data` together.
+LinkCounters CountersOf(const cluster::Connection& control,
+                        const cluster::Connection& data) {
+  LinkCounters counters;
+  for (const cluster::Connection* connection : {&control, &data}) {
+    const cluster::ConnectionFigures figures = connection->figures();
+    counters.sent_bytes += figures.sent_bytes;
+    counters.received_bytes += figures.received_bytes;
+    counters.network += figures.send_time + figures.receive_time;
+  }
+  return counters;
+}
+
+// Sets the network figures of `figures` to what crossed between `start`
+// and `end`.
+void SetNetwork(const LinkCounters& start, const LinkCounters& end,
+                device::WorkerFigures& figures) {
+  figures.sent_bytes = end.sent_bytes - start.sent_bytes;
+  figures.received_bytes = end.received_bytes - start.received_bytes;
+  figures.network = end.network - start.network;
+}
+
 // Adds to `ranges` the first `passes` passes of `blocks`, in their order.
 void AddFirstPasses(std::span<const device::PassBatch> blocks,
                     std::uint64_t passes, device::PassRanges& ranges) {
@@ -235,6 +273,8 @@ struct Workers::Member {
     std::vector<float> means;
     // The passes they average.
     std::uint64_t passes = 0;
+    // The worker's render of the product, on its machine.
+    std::chrono::nanoseconds work{0};
     // The product whose film this is; none before the first.
     std::optional<std::uint32_t> product;
   };
@@ -249,6 +289,16 @@ struct Workers::Member {
   // Reads its control connection; declared last, so that it is joined
   // before the rest is destroyed.
   std::jthread reader;
+
+  // What its connections have carried so far.
+  [[nodiscard]] LinkCounters Counters() const {
+    return CountersOf(*control, *data);
+  }
+
+  // Its figures, but those of the phase: its name and its devices.
+  [[nodiscard]] device::WorkerFigures Figures() const {
+    return {.name = host, .devices = devices};
+  }
 
   // "worker 2 (render02)", for messages.
   [[nodiscard]] std::string Describe() const {
@@ -295,6 +345,10 @@ struct Workers::MemberState {
 
   // See ChangeSets.
   ChangeSets change_sets;
+  // What its connections had carried as the last commit sent it its change
+  // set, and as it joined the product rendering.
+  LinkCounters commit_start;
+  LinkCounters product_start;
   // Its answer to the change set it answered last.
   std::optional<std::expected<internal::CommittedMessage, Error>> committed;
   // What it said failed, if it did.
@@ -329,8 +383,10 @@ struct Workers::MemberState {
            link == Link::kOpen && role != Role::kLeft;
   }
 
-  // Starts it on a product: nothing counted, handed, kept or to send yet.
-  void BeginProduct() {
+  // Starts it on a product, its connections having carried `counters`:
+  // nothing counted, handed, kept or to send yet.
+  void BeginProduct(const LinkCounters& counters) {
+    product_start = counters;
     counted = 0;
     blocks.clear();
     kept.reset();
@@ -703,7 +759,7 @@ Workers::CaughtUp Workers::CatchUp(Member& member, internal::WireWriter& out) {
     return CaughtUp::kNextProduct;
   }
   product_->members.emplace(member.session, &member);
-  state.BeginProduct();
+  state.BeginProduct(member.Counters());
   // Written under the lock: the frame parameters are valid while the
   // product is.
   internal::WriteProduct(product_->number, *product_->frame, out);
@@ -1031,6 +1087,7 @@ void Workers::StartRun() {
 }
 
 std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
+  last_commit_workers_.clear();
   Receivers receivers;
   std::vector<std::expected<void, Error>> sent;
   {
@@ -1082,7 +1139,9 @@ Workers::Receivers Workers::OweChangeSet() {
   receivers.all = receivers.renderers;
   std::ranges::copy(catching_up, std::back_inserter(receivers.all));
   for (const Member* member : receivers.all) {
-    ++StateOf(*member).change_sets.sent;
+    MemberState& state = StateOf(*member);
+    ++state.change_sets.sent;
+    state.commit_start = member->Counters();
   }
   return receivers;
 }
@@ -1141,10 +1200,10 @@ std::expected<void, Error> Workers::AwaitCommits(
       return std::unexpected(
           Naming(member->Describe(), state.committed->error()));
     }
-    UMBRA_LOG_DEBUG(kDevice, "commit {}: {} held, worker {}",
-                    member->Describe(),
-                    core::FormatBytes((*state.committed)->held_bytes),
-                    core::FormatDuration((*state.committed)->work));
+    device::WorkerFigures figures = member->Figures();
+    SetNetwork(state.commit_start, member->Counters(), figures);
+    figures.work = (*state.committed)->work;
+    last_commit_workers_.push_back(std::move(figures));
   }
   return {};
 }
@@ -1311,6 +1370,7 @@ std::expected<void, Error> Workers::ReadFilm(Member& member,
         (*film)->means,
         std::as_writable_bytes(std::span(member.film.means)).begin());
     member.film.passes = (*film)->header.passes;
+    member.film.work = (*film)->header.work;
     member.film.product = number;
     return {};
   }
@@ -1321,6 +1381,7 @@ std::expected<void, Error> Workers::EndWithoutFilm(Member& member) {
   // of this product in its data connection rendered none of it.
   if (HasLeftAfterWaiting(member)) {
     member.film.passes = 0;
+    member.film.work = std::chrono::nanoseconds(0);
     return {};
   }
   return std::unexpected(
@@ -1374,7 +1435,7 @@ std::vector<Workers::Member*> Workers::StartProduct(
   });
   for (Member* member : members) {
     product_->members.emplace(member->session, member);
-    StateOf(*member).BeginProduct();
+    StateOf(*member).BeginProduct(member->Counters());
   }
   return members;
 }
@@ -1387,6 +1448,7 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
   if (!layout.has_value()) {
     return {};
   }
+  last_render_workers_.clear();
   const std::uint32_t number = next_product_++;
   const std::vector<Member*> members =
       StartProduct(number, frame, *layout, passes);
@@ -1398,7 +1460,19 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
+  RecordRendered(*rendered);
   return MergeFilms(*rendered, RangesOf(*rendered), *layout, film);
+}
+
+void Workers::RecordRendered(std::span<Member* const> members) {
+  const std::scoped_lock lock(mutex_);
+  for (const Member* member : members) {
+    device::WorkerFigures figures = member->Figures();
+    SetNetwork(StateOf(*member).product_start, member->Counters(), figures);
+    figures.passes = member->film.passes;
+    figures.work = member->film.work;
+    last_render_workers_.push_back(std::move(figures));
+  }
 }
 
 device::PassRanges Workers::RangesOf(std::span<Member* const> members) {
@@ -1425,8 +1499,6 @@ std::expected<void, Error> Workers::MergeFilms(std::span<Member* const> members,
         .film = {.means = member->film.means, .passes = member->film.passes},
     });
     total += member->film.passes;
-    UMBRA_LOG_DEBUG(kDevice, "render {}: {} passes", member->Describe(),
-                    core::FormatCount(member->film.passes));
   }
   if (total == 0) {
     return {};

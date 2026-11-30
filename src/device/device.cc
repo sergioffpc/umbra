@@ -38,12 +38,14 @@
 #include <iterator>
 #include <ranges>
 #include <span>
+#include <vector>
 
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/film.h"
 #include "umbra/device/render_data.h"
+#include "umbra/device/worker_figures.h"
 
 namespace umbra::device {
 
@@ -190,6 +192,10 @@ std::uint64_t MergeFilms(std::span<const HostFilm> films,
 Device::~Device() = default;
 
 CommitFigures Device::last_commit() const { return {}; }
+
+std::vector<WorkerFigures> Device::last_commit_workers() const { return {}; }
+
+std::vector<WorkerFigures> Device::last_render_workers() const { return {}; }
 
 bool Device::IsCounted() const { return true; }
 

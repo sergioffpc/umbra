@@ -84,7 +84,8 @@ enum class SizeUnit : std::uint8_t {
 struct PhaseSize {
   // The count, or the bytes.
   std::uint64_t value = 0;
-  // What a count counts, as written after it ("prims"); unused for bytes.
+  // What a count counts, or what the bytes are, as written after the value
+  // ("prims", "sent"); bytes may have none.
   std::string_view noun;
   // How the value is written.
   SizeUnit unit = SizeUnit::kCount;

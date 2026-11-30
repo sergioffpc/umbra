@@ -16,14 +16,28 @@
 // of their refits and builds, and its top level's instances and the time
 // of its build. include/umbra/device/commit_figures.h says what each
 // figure counts.
+//
+// A remote worker has one line for the commit and one for each product's
+// render:
+//
+//   commit render02: sent 3.4 GiB in 1.70 s; worker 1.40 s
+//   render beauty.exr render02: 512 passes, worker 1 min 10 s; sent
+//     12.0 KiB, received 47.5 MiB in 420 ms
+//
+// (one line each): the bytes that crossed its connections and their time,
+// and its own work, on its machine; the render's also gives the passes its
+// film averages. include/umbra/device/worker_figures.h says what each
+// figure counts.
 
 #ifndef UMBRA_DELEGATE_DEVICE_LINES_H_
 #define UMBRA_DELEGATE_DEVICE_LINES_H_
 
 #include <string>
+#include <string_view>
 
 #include "umbra/core/safety.h"
 #include "umbra/delegate/frame_statistics.h"
+#include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -32,6 +46,14 @@ namespace umbra::delegate::internal {
 // The debug line of `commit`, one device's commit.
 [[nodiscard]] std::string DeviceCommitLine(
     const DeviceCommitStatistics& commit);
+
+// The debug line of `worker`'s part of the commit.
+[[nodiscard]] std::string WorkerCommitLine(const device::WorkerFigures& worker);
+
+// The debug line of `worker`'s part of the render of the product written
+// to `file`.
+[[nodiscard]] std::string WorkerRenderLine(std::string_view file,
+                                           const device::WorkerFigures& worker);
 
 }  // namespace umbra::delegate::internal
 
