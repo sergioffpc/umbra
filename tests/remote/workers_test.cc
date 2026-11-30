@@ -11,6 +11,11 @@
 // once: none lost with the worker, none rendered twice, so the merged
 // image is the mean of every sample, up to the rounding of the merge,
 // and its count of passes is the product's samples per pixel.
+//
+// The leave must fall in the middle of the product on every run, whatever
+// the scheduling: the other devices take no batch of the first product
+// until the leaving worker has asked to leave, so passes are always left
+// when it goes.
 
 #include "umbra/remote/workers.h"
 
@@ -20,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -107,17 +113,55 @@ class PassTally {
   std::vector<int> counts_;
 };
 
+// A gate that devices wait at until it opens, once, for good.
+class Gate {
+ public:
+  // Opens it, and lets every waiting device through.
+  void Open() {
+    {
+      const std::scoped_lock lock(mutex_);
+      state_ = State::kOpen;
+    }
+    opened_.notify_all();
+  }
+
+  // Waits until it is open.
+  void Wait() {
+    std::unique_lock lock(mutex_);
+    opened_.wait(lock, [this] { return state_ == State::kOpen; });
+  }
+
+ private:
+  // Whether devices wait at it or pass.
+  enum class State : std::uint8_t {
+    // They wait.
+    kClosed,
+    // They pass, for good.
+    kOpen,
+  };
+
+  // Guards state_.
+  std::mutex mutex_;
+  // Signalled when state_ becomes kOpen.
+  std::condition_variable opened_;
+  // See State.
+  State state_ = State::kClosed;
+};
+
 // A device that renders SampleOf for every pixel of every pass it takes,
 // as the running mean a film holds, records its passes into a tally, and
 // calls `on_batch` after each batch with the batches rendered so far.
 class FakeDevice final : public device::Device {
  public:
-  // A device called `name`, counting into `tally`.
+  // A device called `name`, counting into `tally`, that renders each batch
+  // only once `gate`, if any, is open.
   FakeDevice(std::string name, PassTally& tally UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::function<void(int)> on_batch = {})
+             std::function<void(int)> on_batch = {},
+             Gate* UMBRA_NULLABLE gate UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr)
       : name_(std::move(name)),
         tally_(&tally),
-        on_batch_(std::move(on_batch)) {}
+        on_batch_(std::move(on_batch)),
+        gate_(gate) {}
 
   [[nodiscard]] std::string_view name() const UMBRA_LIFETIMEBOUND override {
     return name_;
@@ -140,6 +184,9 @@ class FakeDevice final : public device::Device {
     auto result = passes.ForEachBatch(
         kBatchSize, batches,
         [&](device::PassBatch batch) -> std::expected<void, Error> {
+          if (gate_ != nullptr) {
+            gate_->Wait();
+          }
           for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
             for (std::int32_t pixel = 0; pixel < kPixels; ++pixel) {
               sums.at(static_cast<std::size_t>(pixel)) += SampleOf(pass, pixel);
@@ -180,25 +227,44 @@ class FakeDevice final : public device::Device {
   PassTally* tally_;
   // Called after each batch with the batches rendered so far, if set.
   std::function<void(int)> on_batch_;
+  // Opens before it renders a batch, if set; outlives it.
+  Gate* UMBRA_NULLABLE gate_;
   // See commits().
   std::atomic<int> commits_{0};
+};
+
+// How a worker of the test takes part in the first product.
+struct Part {
+  // The batches of a product its device renders before it asks the worker
+  // to leave, if it leaves.
+  std::optional<int> leave_after;
+  // The gate its device waits at before each batch, if any; one that
+  // leaves opens it instead, as it asks to leave.
+  Gate* UMBRA_NULLABLE gate = nullptr;
 };
 
 // One worker of the test, serving the coordinator of `network` on one
 // fake device, from a thread of its own, until it leaves or the run ends.
 class TestWorker {
  public:
-  // A worker called `host`, counting its passes into `tally`, whose device
-  // asks it to leave after `leave_after` batches of a product, if any.
+  // A worker called `host`, counting its passes into `tally`, taking `part`
+  // in the first product.
   TestWorker(cluster::InMemoryNetwork& network, std::string host,
-             PassTally& tally, std::optional<int> leave_after = std::nullopt)
+             PassTally& tally, Part part = {})
       : host_(std::move(host)),
-        device_(host_ + "-cpu0", tally, [this, leave_after](int batches) {
-          if (leave_after.has_value() && batches == *leave_after) {
-            left_mid_product_.store(true);
-            Leave();
-          }
-        }) {
+        device_(
+            host_ + "-cpu0", tally,
+            [this, part](int batches) {
+              if (part.leave_after.has_value() &&
+                  batches == *part.leave_after) {
+                left_mid_product_.store(true);
+                Leave();
+                if (part.gate != nullptr) {
+                  part.gate->Open();
+                }
+              }
+            },
+            part.leave_after.has_value() ? nullptr : part.gate) {
     auto link = network.Connect({});
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
@@ -343,12 +409,16 @@ void ExpectEveryPassOnce(const Product& product, const PassTally& tally,
 TEST(WorkersTest, AWorkerThatLeavesMidProductLeavesEveryPassOnceInTheMerge) {
   cluster::InMemoryNetwork network;
   PassTally tally;
-  FakeDevice local("cpu0", tally);
+  // The other devices wait until the leaving worker asks to leave, so that
+  // it leaves in the middle of the first product.
+  Gate left;
+  FakeDevice local("cpu0", tally, {}, &left);
   auto workers = Workers::Start(network, OwnDevices::kSome);
-  TestWorker staying(network, "staying", tally);
-  // The leaving worker's device asks it to leave after a few batches, in
-  // the middle of the first product.
-  TestWorker leaving(network, "leaving", tally, kBatchesBeforeLeaving);
+  TestWorker staying(network, "staying", tally,
+                     {.leave_after = std::nullopt, .gate = &left});
+  // The leaving worker's device asks it to leave after a few batches.
+  TestWorker leaving(network, "leaving", tally,
+                     {.leave_after = kBatchesBeforeLeaving, .gate = &left});
   const std::array<TestWorker*, 2> joined = {&staying, &leaving};
   ASSERT_TRUE(CommitOnceJoined(*workers, joined));
   const std::array<device::Device*, 2> devices = {&local, workers.get()};
@@ -356,9 +426,7 @@ TEST(WorkersTest, AWorkerThatLeavesMidProductLeavesEveryPassOnceInTheMerge) {
   Product first;
   const std::uint64_t first_merged = RenderOn(devices, first);
   ExpectEveryPassOnce(first, tally, first_merged);
-  // Had it rendered too few batches to leave in the product, it leaves now.
   EXPECT_TRUE(leaving.HasLeftMidProduct());
-  leaving.Leave();
   EXPECT_EQ(leaving.Join(), ServiceEnd::kLeft);
 
   // The next product renders without the worker that left.
@@ -377,8 +445,13 @@ TEST(WorkersTest, AStayingWorkerRendersWhatALeavingOneReturns) {
   cluster::InMemoryNetwork network;
   PassTally tally;
   auto workers = Workers::Start(network, OwnDevices::kNone);
-  TestWorker staying(network, "staying", tally);
-  TestWorker leaving(network, "leaving", tally, kBatchesBeforeLeaving);
+  // The staying worker waits until the leaving one asks to leave, so that
+  // it leaves in the middle of the product.
+  Gate left;
+  TestWorker staying(network, "staying", tally,
+                     {.leave_after = std::nullopt, .gate = &left});
+  TestWorker leaving(network, "leaving", tally,
+                     {.leave_after = kBatchesBeforeLeaving, .gate = &left});
   const std::array<TestWorker*, 2> joined = {&staying, &leaving};
   ASSERT_TRUE(CommitOnceJoined(*workers, joined));
   const std::array<device::Device*, 1> devices = {workers.get()};
@@ -387,7 +460,6 @@ TEST(WorkersTest, AStayingWorkerRendersWhatALeavingOneReturns) {
   const std::uint64_t merged = RenderOn(devices, product);
   ExpectEveryPassOnce(product, tally, merged);
   EXPECT_TRUE(leaving.HasLeftMidProduct());
-  leaving.Leave();
   EXPECT_EQ(leaving.Join(), ServiceEnd::kLeft);
 
   workers.reset();
