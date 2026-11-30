@@ -27,9 +27,15 @@
 # Build from the repository root with the layer's submodules checked out, on
 # top of the toolchain image whose tag the deps layer hash includes:
 #   docker buildx build -f docker/deps.Dockerfile \
-#     --build-arg TOOLCHAIN_IMAGE=ghcr.io/<owner>/umbra-toolchain:<tag> .
+#     --build-arg TOOLCHAIN_IMAGE=ghcr.io/<owner>/umbra-toolchain:<tag> \
+#     --build-arg TOOLCHAIN_SHA256=<digest> .
+#
+# The toolchain image is pinned by the SHA-256 digest of its manifest as well
+# as named by its tag: the digest, which the deps workflow resolves from the
+# registry, is what the build pulls.
 
 ARG TOOLCHAIN_IMAGE
+ARG TOOLCHAIN_SHA256
 
 # The dependency build runs from its copy under the prefix, so the compile
 # databases and the clangd index point at the sources that stay in the image.
@@ -45,7 +51,7 @@ ARG TOOLCHAIN_IMAGE
 # build recompiles only the files whose source, flags or compiler changed.
 # The paths of the build are fixed, and ccache hashes the compiler's content,
 # so a hit is a file compiled the same way. ccache stays in this stage only.
-FROM ${TOOLCHAIN_IMAGE} AS build
+FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS build
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
@@ -69,7 +75,7 @@ RUN --mount=type=cache,id=umbra-deps-ccache,target=/var/cache/ccache,sharing=loc
 # tev's Linux release is an AppImage, unpacked here without FUSE. Its
 # executable finds the libraries the AppImage bundles in ../lib; the window
 # libraries come from Ubuntu, in the final stage.
-FROM ${TOOLCHAIN_IMAGE} AS tev
+FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS tev
 ARG DEBIAN_FRONTEND=noninteractive
 ARG TEV_VERSION=2.14.0
 ARG TEV_SHA256=a7d4147c2984b93c135ac2559422cb1f80310cf971b07056320e8fbbd63fdf82
@@ -87,7 +93,7 @@ RUN curl -fsSLo /tmp/tev.appimage \
   cp -a /tmp/squashfs-root/usr/. /opt/tev/; \
   rm -rf /tmp/tev.appimage /tmp/squashfs-root
 
-FROM ${TOOLCHAIN_IMAGE} AS deps
+FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS deps
 ARG DEBIAN_FRONTEND=noninteractive
 # hwloc: oneTBB's libtbbbind, for NUMA-aware task arenas. libdeflate and
 # zstd: OpenEXR's ZIP and ZSTD compression, libdeflate also Ptex's. expat,

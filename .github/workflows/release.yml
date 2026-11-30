@@ -90,7 +90,9 @@ jobs:
           context: .
           file: docker/release.Dockerfile
           target: release
-          build-args: DEPS_IMAGE=${{ steps.deps.outputs.ref }}
+          build-args: |
+            DEPS_IMAGE=${{ steps.deps.outputs.ref }}
+            DEPS_SHA256=${{ steps.deps.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           provenance: false

@@ -733,9 +733,25 @@ the parsers, is added. `fuzz/fuzz.h` explains what a target checks.
   "Proprietary build-time downloads" in `third_party/versions.md`. Nothing of
   it is compiled into umbra except the CUDA runtime, linked statically into
   `libumbra-gpu.so` as its license allows.
+- Container images are pinned by digest. The Ubuntu image is named once, in
+  the `base` stage of `docker/toolchain.Dockerfile`, as
+  `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform image
+  index; the other stages, and the helper image of `python3 -m forge
+  buildkit-cache`, start from it. The deps and release Dockerfiles take the
+  image they build on as two build arguments, its content-hash tag and the
+  digest of its manifest (`TOOLCHAIN_IMAGE` and `TOOLCHAIN_SHA256`,
+  `DEPS_IMAGE` and `DEPS_SHA256`), and pull it by the digest. The workflows
+  resolve the digest from the registry: `python3 -m forge published` for the
+  toolchain image, `python3 -m forge image` for the deps image the
+  devcontainer pins by its tag.
 - Updates arrive as weekly pull requests titled `build(deps): bump ...` and
   labelled `dependencies`, one per dependency:
   - GitHub Actions are updated by Dependabot.
+  - The digest of the Ubuntu image is updated by Dependabot when Docker Hub
+    republishes its tag. A new digest changes the toolchain image's inputs:
+    run the deps workflow on the branch (see below). Moving to another Ubuntu
+    release is a change of the tag by hand, which Dependabot does not
+    propose.
   - Submodules are updated by the `submodules` workflow, which moves a
     submodule to its newest upstream release tag (tags shaped like the pinned
     one, so pre-releases are skipped) and updates its manifest row in the same
