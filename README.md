@@ -593,7 +593,11 @@ bytes it copied into its memory, its acceleration structures kept, refitted
 and rebuilt, and its top level, each with its time. Each product's render
 gives each device's sample passes, its share of them and its time, then the
 merge of the devices' films, and the write the file's vars, channels and
-compression, and the same IO figures as the load's:
+compression, and the same IO figures as the load's. On a cluster's
+coordinator, each worker has a line for the commit and one for each
+product's render: the bytes sent to it and received from it, the time they
+took on the network, and apart from it the worker's own work on its
+machine, which a faster link would not shorten:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
@@ -602,6 +606,15 @@ debug: device: render renders/cornell_box/settings/cornell_box.exr cpu0: 144 pas
 debug: device: render renders/cornell_box/settings/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
 debug: device: merge renders/cornell_box/settings/cornell_box.exr: 2 films, 22.0 MiB, 38 ms
 debug: oiio: write renders/cornell_box/settings/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
+```
+
+On a coordinator rendering with `--devices=none` and one worker, render02,
+the commit's line ends with the bytes sent to the workers:
+
+```text
+Committing scene: 100% (0/0 devices), 8 ms, 0 B, 4.8 KiB sent, done.
+debug: device: commit render02: sent 4.8 KiB in 0 ms; worker 6 ms
+debug: device: render renders/cornell_box/settings/cornell_box.exr render02: 256 passes, worker 4.71 s; sent 423 B, received 11.0 MiB in 89 ms
 ```
 
 At `trace`, each device's line is followed by each batch of passes it
@@ -685,6 +698,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `run.scene` | The scene, as given on the command line. |
 | `run.settings` | The path of the RenderSettings prim rendered with. |
 | `run.devices` | The devices rendered on, in order: each one's `name` (`cpu0`, `gpu0`) and `model`, the CPU's model or the GPU's name (null when unknown). |
+| `run.workers` | The remote workers of the frame's commit and renders, each once: each one's `name`, its host's (two workers of one host are one entry), and its `devices`, each with its `name` and a `model` of null. Absent without a cluster. |
 | `load.seconds` | The time of loading the stage. |
 | `load.layers` | The layers composed into the stage. |
 | `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
@@ -715,12 +729,14 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `commit.devices[].structures_seconds` | The time of the refits and builds. |
 | `commit.devices[].top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
 | `commit.devices[].top_level_seconds` | The time of that rebuild. |
+| `commit.workers` | Each remote worker's part of the commit, in the order they joined: its `name`; the `sent_bytes` and `received_bytes` that crossed its connections and the `network_seconds` they took, sending and receiving, not waiting; and the `work_seconds` of its devices' commits, on its machine. Absent without a cluster. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
-| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up to `samples_per_pixel`, and the `seconds` it spent rendering. |
+| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, and the `seconds` it spent rendering. |
+| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine. Absent without a cluster. |
 | `products[].merge.seconds` | The time of merging the devices' images into the product's. |
 | `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
 | `products[].merge.bytes` | The bytes those images hold. |

@@ -204,9 +204,12 @@ std::chrono::duration<double> ProgressPhase::Finish(
   std::string line =
       std::format("{}, {}", Status(all, all), FormatDuration(elapsed_));
   for (const PhaseSize& size : sizes) {
-    line += size.unit == SizeUnit::kBytes
-                ? std::format(", {}", FormatBytes(size.value))
-                : std::format(", {} {}", FormatCount(size.value), size.noun);
+    line += std::format(", {}", size.unit == SizeUnit::kBytes
+                                    ? FormatBytes(size.value)
+                                    : FormatCount(size.value));
+    if (!size.noun.empty()) {
+      line += std::format(" {}", size.noun);
+    }
   }
   End(line + ", done.");
   return elapsed_;

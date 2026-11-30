@@ -167,9 +167,10 @@ class Service {
   // more, and its film is not sent.
   void Supersede() UMBRA_REQUIRES(mutex_);
   // Merges the devices' `films` of product `number`, laid out as `layout`,
-  // and sends the result.
+  // and sends the result, with `work`, the time its devices rendered it.
   void SendFilm(std::uint32_t number, const device::FilmLayout& layout,
-                std::span<const device::HostFilm> films) const;
+                std::span<const device::HostFilm> films,
+                std::chrono::nanoseconds work) const;
   // Gives the block of `payload` to the feed of its product.
   void GiveBlock(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
   // Tells the coordinator `message` failed, and logs it.
@@ -449,6 +450,7 @@ void Service::RenderProduct(const internal::ProductMessage& message) {
   }
   const auto start = std::chrono::steady_clock::now();
   const auto films = RenderOn(frame, *feed);
+  const auto work = std::chrono::steady_clock::now() - start;
   wanted_.store(feed->wanted());
   if (Release(*feed) == FilmFate::kDropped) {
     return;
@@ -457,11 +459,10 @@ void Service::RenderProduct(const internal::ProductMessage& message) {
     Fail(films.error().message());
     return;
   }
-  UMBRA_LOG_DEBUG(
-      kDevice, "render product {}: {} passes in {}", message.product,
-      core::FormatCount(feed->taken()),
-      core::FormatDuration(std::chrono::steady_clock::now() - start));
-  SendFilm(message.product, *layout, *films);
+  UMBRA_LOG_DEBUG(kDevice, "render product {}: {} passes in {}",
+                  message.product, core::FormatCount(feed->taken()),
+                  core::FormatDuration(work));
+  SendFilm(message.product, *layout, *films, work);
 }
 
 std::shared_ptr<BlockFeed> Service::Install(std::uint32_t number) {
@@ -524,13 +525,15 @@ void Service::Supersede() {
 }
 
 void Service::SendFilm(std::uint32_t number, const device::FilmLayout& layout,
-                       std::span<const device::HostFilm> films) const {
+                       std::span<const device::HostFilm> films,
+                       std::chrono::nanoseconds work) const {
   std::vector<float> merged(static_cast<std::size_t>(layout.floats));
   const std::uint64_t passes =
       device::MergeFilms(films, layout, VarsOver(layout, merged));
   const internal::FilmHeader header{
       .product = number,
       .passes = passes,
+      .work = work,
       .floats = passes > 0 ? layout.floats : 0,
   };
   internal::WireWriter out;

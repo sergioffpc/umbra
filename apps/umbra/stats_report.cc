@@ -10,7 +10,9 @@
 //   {"schema": 1,
 //    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
 //            "settings": "/Render/Settings",
-//            "devices": [{"name": "cpu0", "model": "AMD Ryzen ..."}]},
+//            "devices": [{"name": "cpu0", "model": "AMD Ryzen ..."}],
+//            "workers": [{"name": "render02",
+//                         "devices": [{"name": "cpu0", "model": null}]}]},
 //    "load": {"seconds": 0.412, "layers": 3, "prims": 1204,
 //             "layer_bytes": 1288490, "fileless_layers": 1,
 //             "blocked_seconds": 0.002, "major_faults": 12,
@@ -31,9 +33,15 @@
 //                            "structures_rebuilt": 1,
 //                            "structures_seconds": 0.21,
 //                            "top_level_instances": 1204,
-//                            "top_level_seconds": 0.004}]},
+//                            "top_level_seconds": 0.004}],
+//               "workers": [{"name": "render02", "sent_bytes": 3650722201,
+//                            "received_bytes": 96, "network_seconds": 1.7,
+//                            "work_seconds": 1.4}]},
 //    "products": [{"file": "beauty.exr", "pixels": 2073600,
-//                  "render": {"seconds": 72.0, "samples_per_pixel": 512},
+//                  "render": {"seconds": 72.0, "samples_per_pixel": 512,
+//                             "devices": [...],
+//                             "workers": [{"name": "render02",
+//                                          "passes": 416, ...}]},
 //                  "merge": {"seconds": 0.038},
 //                  "denoise": {"seconds": 0.845},
 //                  "write": {"seconds": 0.096, ...,
@@ -47,12 +55,20 @@
 // `devices` and the write's fields to other figures. A blocked time is null
 // when the PSI of umbra's cgroup could not be read
 // (include/umbra/core/io_wait.h).
+//
+// The run's workers are those of the frame's commit and renders, each
+// once, in the order they first appear: a worker may join or leave between
+// frames, so they are the frame's, and their devices' models are null,
+// since a worker's join names its devices only; two workers of one host
+// are one entry. A render without workers writes no `workers` member at
+// all, so that its line is the same as before workers existed.
 
 #include "stats_report.h"
 
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstddef>
@@ -71,6 +87,7 @@
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/commit_figures.h"
+#include "umbra/device/worker_figures.h"
 #include "umbra/ext/json/json.h"
 
 namespace umbra {
@@ -132,15 +149,60 @@ Value ReportDeviceOf(const ReportDevice& device) {
   };
 }
 
-// The run's identity, with the render settings prim of `settings_path`.
-Value RunOf(const RunIdentity& run, const std::string& settings_path) {
+// A worker of the run: its name, and its devices, their models unknown.
+Value RunWorkerOf(const device::WorkerFigures& worker) {
+  Array devices;
+  devices.reserve(worker.devices.size());
+  for (const std::string& name : worker.devices) {
+    devices.push_back(ReportDeviceOf({.name = name, .model = {}}));
+  }
   return Object{
+      {.name = "name", .value = worker.name},
+      {.name = "devices", .value = std::move(devices)},
+  };
+}
+
+// The workers of `frame`'s commit and renders, each once, in the order
+// they first appear.
+std::vector<device::WorkerFigures> WorkersOf(
+    const delegate::FrameStatistics& frame) {
+  std::vector<device::WorkerFigures> workers;
+  const auto add = [&workers](const device::WorkerFigures& worker) {
+    if (!std::ranges::contains(workers, worker.name,
+                               &device::WorkerFigures::name)) {
+      workers.push_back(worker);
+    }
+  };
+  std::ranges::for_each(frame.commit.workers, add);
+  for (const delegate::ProductStatistics& product : frame.products) {
+    std::ranges::for_each(product.render.workers, add);
+  }
+  return workers;
+}
+
+// Appends to `members` the member `workers`, the array of `value_of` of
+// each of `items`, unless `items` is empty.
+template <typename Item, typename ValueOf>
+void AddWorkers(Object& members, const std::vector<Item>& items,
+                const ValueOf& value_of) {
+  if (!items.empty()) {
+    members.push_back({.name = "workers", .value = ArrayOf(items, value_of)});
+  }
+}
+
+// The run's identity, with the render settings prim of `settings_path`
+// and the workers of `frame`.
+Value RunOf(const RunIdentity& run, const std::string& settings_path,
+            const delegate::FrameStatistics& frame) {
+  Object members{
       {.name = "umbra", .value = run.umbra},
       {.name = "commit", .value = TextOrNull(run.commit)},
       {.name = "scene", .value = run.scene},
       {.name = "settings", .value = settings_path},
       {.name = "devices", .value = ArrayOf(run.devices, ReportDeviceOf)},
   };
+  AddWorkers(members, WorkersOf(frame), RunWorkerOf);
+  return members;
 }
 
 // The load of the stage: its time, its layers and the prims a render
@@ -240,12 +302,27 @@ Value DeviceCommitOf(const delegate::DeviceCommitStatistics& device) {
   };
 }
 
-// The commit: its time, and each device's, in the devices' order.
-Value CommitOf(const delegate::CommitStatistics& commit) {
+// A worker's part of the commit: its name, the bytes that crossed its
+// connections and their time, and its own work.
+Value WorkerCommitOf(const device::WorkerFigures& worker) {
   return Object{
+      {.name = "name", .value = worker.name},
+      {.name = "sent_bytes", .value = worker.sent_bytes},
+      {.name = "received_bytes", .value = worker.received_bytes},
+      {.name = "network_seconds", .value = Seconds(worker.network)},
+      {.name = "work_seconds", .value = Seconds(worker.work)},
+  };
+}
+
+// The commit: its time, and each device's, in the devices' order, then
+// each worker's.
+Value CommitOf(const delegate::CommitStatistics& commit) {
+  Object members{
       {.name = "seconds", .value = Seconds(commit.time)},
       {.name = "devices", .value = ArrayOf(commit.by_device, DeviceCommitOf)},
   };
+  AddWorkers(members, commit.workers, WorkerCommitOf);
+  return members;
 }
 
 // One device's part of a product's render: its name, its passes and its
@@ -258,14 +335,30 @@ Value DeviceRenderOf(const delegate::DeviceRenderStatistics& device) {
   };
 }
 
-// A product's render: its time, its samples per pixel, and each device's
-// part, in the devices' order.
-Value RenderOf(const delegate::RenderStatistics& render) {
+// A worker's part of a product's render: its name, the passes its film
+// averages, the bytes that crossed its connections and their time, and its
+// own work.
+Value WorkerRenderOf(const device::WorkerFigures& worker) {
   return Object{
+      {.name = "name", .value = worker.name},
+      {.name = "passes", .value = worker.passes},
+      {.name = "sent_bytes", .value = worker.sent_bytes},
+      {.name = "received_bytes", .value = worker.received_bytes},
+      {.name = "network_seconds", .value = Seconds(worker.network)},
+      {.name = "work_seconds", .value = Seconds(worker.work)},
+  };
+}
+
+// A product's render: its time, its samples per pixel, and each device's
+// part, in the devices' order, then each worker's.
+Value RenderOf(const delegate::RenderStatistics& render) {
+  Object members{
       {.name = "seconds", .value = Seconds(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
       {.name = "devices", .value = ArrayOf(render.devices, DeviceRenderOf)},
   };
+  AddWorkers(members, render.workers, WorkerRenderOf);
+  return members;
 }
 
 // A product's merge of its films: its time, the films merged and the bytes
@@ -333,7 +426,7 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
              const delegate::FrameStatistics& frame) {
   return Object{
       {.name = "schema", .value = kSchema},
-      {.name = "run", .value = RunOf(run, settings_path)},
+      {.name = "run", .value = RunOf(run, settings_path, frame)},
       {.name = "load", .value = LoadOf(load)},
       {.name = "frame", .value = FrameOf(frame.frame)},
       {.name = "seconds", .value = Seconds(frame.time)},

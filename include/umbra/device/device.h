@@ -86,6 +86,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -714,6 +715,14 @@ class Device {
   // never while it renders. Zeros by default, for a device that counts
   // nothing.
   [[nodiscard]] virtual CommitFigures last_commit() const;
+
+  // What each remote worker it drives did in its last commit, and in its
+  // last render, in the order of their session ids (see
+  // include/umbra/device/worker_figures.h): read once Commit, or Render,
+  // has returned, never while it runs. Empty by default, for a device of
+  // this machine.
+  [[nodiscard]] virtual std::vector<WorkerFigures> last_commit_workers() const;
+  [[nodiscard]] virtual std::vector<WorkerFigures> last_render_workers() const;
 
   // Whether a frame's figures count it: true for every device that
   // renders. A device that renders nothing and is added only at some log

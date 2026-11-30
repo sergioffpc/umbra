@@ -27,9 +27,13 @@
 //     CommitStatistics   devices
 //       DeviceCommitStatistics  bytes held and copied,    once per device
 //                               structures, top level
+//       device::WorkerFigures   network bytes and time,   once per remote
+//                               work time                 worker
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
 //         DeviceRenderStatistics  passes              once per device
+//         device::WorkerFigures   passes, network bytes   once per remote
+//                                 and time, work time     worker
 //       MergeStatistics    films, bytes
 //       DenoiseStatistics  pixels, device             if it denoises
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
@@ -59,6 +63,7 @@
 #include "umbra/core/io_wait.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
+#include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -280,6 +285,9 @@ struct CommitStatistics {
   std::uint64_t devices = 0;
   // Each device's commit, in the order of the devices.
   std::vector<DeviceCommitStatistics> by_device;
+  // Each remote worker's part of it, in the order of their session ids;
+  // none in a render without workers.
+  std::vector<device::WorkerFigures> workers;
 };
 
 // One device's part of a product's render: the passes it took from the
@@ -309,6 +317,9 @@ struct RenderStatistics {
   std::uint64_t pixels = 0;
   // One per device of the render, in their order.
   std::vector<DeviceRenderStatistics> devices;
+  // One per remote worker whose film was merged, in the order of their
+  // session ids; none in a render without workers.
+  std::vector<device::WorkerFigures> workers;
 };
 
 // The merge of a product's films, one per device, into its render buffers,

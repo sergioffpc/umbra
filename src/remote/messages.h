@@ -15,7 +15,8 @@
 //   kProduct       control     coordinator  product, frame parameters
 //   kBlockRequest  control     worker       product, passes wanted, taken
 //   kBlock         control     coordinator  product, first pass, end
-//   kFilm          data        worker       product, passes, floats, means
+//   kFilm          data        worker       product, passes, work, floats,
+//                                           means
 //   kFailure       control     worker       message
 //   kEnd           control     coordinator  nothing
 //   kLeave         control     worker       product, taken, ranges returned
@@ -117,6 +118,9 @@ struct FilmHeader {
   std::uint32_t product = 0;
   // The passes its means average; 0 when the worker rendered none.
   std::uint64_t passes = 0;
+  // The worker's render of the product, on its machine: from its start to
+  // its devices' films, before their merge and the send.
+  std::chrono::nanoseconds work{0};
   // The floats of its means that follow: the film layout's, or 0 when it
   // rendered no pass.
   std::uint64_t floats = 0;

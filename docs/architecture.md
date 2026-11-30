@@ -529,7 +529,15 @@ signal's default action, as a failure.
 A change set crosses the data connection once per worker and commit, its
 arrays sent from the host copies without a copy, and is read into storage
 of the worker's own, which its devices commit from as the coordinator's do
-from the host copies. A worker belongs to the run once its join, which it
+from the host copies. Each commit and each product, `Workers` keeps every
+worker's figures for the frame statistics
+(`include/umbra/device/worker_figures.h`): the bytes and time its two
+connections carried, the difference of their counters from the phase's
+start to its end, apart from the worker's own work, which it measures on
+its machine and sends with its answer, the committed message or its film.
+The session reads them from every device once the phase has returned, as
+it reads a device's commit figures, so that a render without workers has
+none. A worker belongs to the run once its join, which it
 sends first, has arrived, each read on a thread of the worker's own. The
 workers that render a run are those joined, and still connected, at its
 first commit, which waits for the joins on their way; a coordinator with
