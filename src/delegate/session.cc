@@ -190,10 +190,10 @@ pxr::UsdTimeCode TimeOf(std::optional<double> frame) {
 }
 
 // The name of `time` in the log and the phases: "frame 12", "frame 12.5"
-// or "default time".
+// or "frame default".
 std::string TimeName(pxr::UsdTimeCode time) {
   if (time.IsDefault()) {
-    return "default time";
+    return "frame default";
   }
   return std::format("frame {}", time.GetValue());
 }
