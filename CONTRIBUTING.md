@@ -658,13 +658,14 @@ double focus_distance = 0.0;
 - Tests use GoogleTest through CTest and exercise the **public interface** of
   a module only, never generated headers or internal plumbing.
 - A pull request that adds major new functionality adds tests of it to the
-  automated suite, in the same pull request. A smaller change adds tests when
-  the maintainers ask for them. There is no one-test-per-source rule and no
-  coverage gate. The coverage preset
-  (`python3 -m forge coverage`: clang source-based coverage, merged with
-  llvm-profdata) writes llvm-cov reports of umbra's sources, tests excluded, to
-  `build/coverage/report/` (`summary.txt` and `html/index.html`) for local
-  use only; CI does not run it.
+  automated suite, in the same pull request, whatever the module: rendering,
+  the network, the command line or files. A smaller change adds tests when
+  the maintainers ask for them. Third-party dependencies are never tested.
+- There is no one-test-per-source rule and no coverage gate. The coverage
+  preset (`python3 -m forge coverage`: clang source-based coverage, merged
+  with llvm-profdata) writes llvm-cov reports of umbra's sources, tests
+  excluded, to `build/coverage/report/` (`summary.txt` and
+  `html/index.html`) for local use only; CI does not run it.
 - A tested source file gets one test file under `tests/<module>/`, mirroring
   the module tree.
 - Test bodies follow the same lint rules, except the function-size limit and
