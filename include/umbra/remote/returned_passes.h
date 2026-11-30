@@ -61,8 +61,9 @@ class ReturnedPasses final : public device::PassFeed {
  public:
   // The returned passes of `passes`' product, none at first, whose devices
   // wake `woken`, under `woken_mutex`, once they have taken a batch here or
-  // found none; all three outlive it. The waits on `woken` thus see the
-  // passes spent with no polling.
+  // found none. `woken_mutex` and `woken` outlive it; `passes` outlives
+  // every call made to it, which ends with the product. The waits on
+  // `woken` thus see the passes spent with no polling.
   ReturnedPasses(device::PassCounter& passes UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::mutex& woken_mutex UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::condition_variable_any& woken

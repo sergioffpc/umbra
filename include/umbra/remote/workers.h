@@ -524,9 +524,10 @@ class Workers final : public device::Device {
   std::unique_ptr<Product> product_ UMBRA_GUARDED_BY(mutex_);
   // The returned passes of the last product Render started, kept until the
   // next starts: the coordinator's devices may still take from them after
-  // Render has returned, until the render pass's own render returns. Null
-  // before the first product. Its members take a lock of their own, after
-  // mutex_ when both are held.
+  // Render has returned, until the render pass's own render returns. Called
+  // only while product_ is not null, since its counter ends with the
+  // product. Null before the first product. Its members take a lock of
+  // their own, after mutex_ when both are held.
   std::unique_ptr<ReturnedPasses> returns_ UMBRA_GUARDED_BY(mutex_);
   // The number of the next product, from 0; Render's alone.
   std::uint32_t next_product_ = 0;

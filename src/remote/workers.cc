@@ -756,17 +756,17 @@ std::optional<device::PassBatch> Workers::HandBlock(
 
 std::optional<device::PassBatch> Workers::TakeFor(MemberState& state,
                                                   std::uint32_t wanted) {
-  ReturnedPasses& passes = *returns_;
+  ReturnedPasses& returned = *returns_;
   // A block is a batch of the counter, of the size the worker asks for,
   // or the first passes of a returned range (include/umbra/remote/blocks.h).
-  const device::PassBatch block = passes.TakeBlock(std::max(wanted, 1U));
+  const device::PassBatch block = returned.TakeBlock(std::max(wanted, 1U));
   if (!block.IsEmpty()) {
     state.blocks.push_back(block);
     return block;
   }
   // Spent, the passes stay so: only a block held can come back, and
   // none is.
-  if (passes.IsSpent()) {
+  if (returned.IsSpent()) {
     return block;
   }
   return std::nullopt;

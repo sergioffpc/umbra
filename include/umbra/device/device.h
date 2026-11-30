@@ -227,11 +227,11 @@ class BatchLog {
   std::size_t count_ = 0;
 };
 
-// Where a counter's devices take passes from besides the counter's own
-// atomic: on a worker, the blocks of passes its coordinator hands it, from
-// the coordinator's own counter, over the network
+// Where a counter's devices take passes from other than the counter's own
+// atomic: on a worker, instead of it, the blocks of passes its coordinator
+// hands it, from the coordinator's own counter, over the network
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md); on a coordinator,
-// once its own passes are all taken, those its workers returned
+// after it, once its own passes are all taken, those its workers returned
 // (include/umbra/remote/returned_passes.h). A block is a range of
 // consecutive passes, and blocks follow one another in no order, so a feed
 // hands its devices batches from the block it holds, and waits for the next
@@ -367,7 +367,8 @@ class PassCounter {
 
   // A batch of `size` passes from what follows the counter, once every pass
   // of it is taken; none when nothing follows it. Out of the hot path: a
-  // device calls it once its last batch of the counter is rendered.
+  // device calls it for each batch it takes once the counter is exhausted,
+  // which on a local render is once, to end the product.
   [[nodiscard]] PassBatch TakeRest(std::uint32_t size);
 
   // The next pass to take, on a cache line of its own with rest_: every
@@ -378,8 +379,9 @@ class PassCounter {
       std::atomic<std::uint64_t> next_{0};
   // What follows the counter, which the devices take from once next_
   // reaches count_; null until ContinueWith, and for good on a local
-  // render. Written once and read once per device and product, so it sits
-  // on next_'s line, which the devices write anyway. Not owned.
+  // render. Written once, and read only for the batches taken once the
+  // counter is exhausted, so it sits on next_'s line, which the devices
+  // write anyway. Not owned.
   std::atomic<PassFeed * UMBRA_NULLABLE> rest_{nullptr};
   // The passes of the product; with progress_ and feed_, only read once
   // the counter is made, so their cache line stays in every device's
