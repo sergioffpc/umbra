@@ -155,7 +155,9 @@ line):
                      {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}],
          "workers": [{"name": "render02",
                       "devices": [{"name": "gpu0", "model": "NVIDIA GeForce RTX 5090"}]}]},
- "load": {"seconds": 0.412, "layers": 3, "prims": 1204},
+ "load": {"seconds": 0.412, "layers": 3, "prims": 1204,
+          "blocked_seconds": 0.301, "major_faults": 10496,
+          "read_bytes": 42991616, "written_bytes": 0},
  "frame": 1001, "seconds": 78.6, "peak_rss_bytes": 10522669875,
  "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000},
  "commit": {"seconds": 3.12,
@@ -179,7 +181,9 @@ line):
                                        "work_seconds": 70.4}]},
                "merge": {"seconds": 0.038, "films": 3},
                "denoise": {"seconds": 0.845},
-               "write": {"seconds": 0.096, "bytes": 33135820}}]}
+               "write": {"seconds": 0.096, "bytes": 33135820,
+                         "blocked_seconds": 0.001, "major_faults": 0,
+                         "read_bytes": 0, "written_bytes": 33136640}}]}
 ```
 
 ## Memory
@@ -211,11 +215,76 @@ The numbers of the log follow these rules, owned by core next to
 
 Rates keep ADR 0002's rule. The report holds the raw values, unformatted.
 
+## Load and write measure the time blocked in IO
+
+A slow load may be OpenUSD parsing and composing, or the disk delivering
+the layers; a slow write may be OpenImageIO compressing, or the disk taking
+the file. The remedies differ (a simpler scene, or a faster or less
+throttled disk), so loading the stage and each product's write also report
+how much of their time was spent blocked in IO, and how much IO umbra caused
+meanwhile. No other phase does: the sync, the commit, the render, the merge
+and the denoise read no file.
+
+Neither phase does its own IO, so umbra cannot time it where it happens.
+OpenUSD memory-maps a `.usdc` layer, and its reads are page faults inside
+the parser; OpenImageIO writes the OpenEXR file through its own calls. So
+the figures come from the kernel, read once as the phase starts and once as
+it ends, where the phase is timed and never on a device's thread, and each
+is the growth of a counter between the two reads:
+
+- `blocked_seconds`: the growth of the `total`, in µs, of the `some` line in
+  the `io.pressure` file of umbra's cgroup v2, the pressure stall
+  information (PSI) of the cgroup that `/proc/self/cgroup` names, under
+  `/sys/fs/cgroup`. It is the wall time during which at least one task of
+  the cgroup was stalled waiting for IO: a page fault waiting on the disk
+  counts, a thread idle on a condition variable or waiting on a lock does
+  not. Without cgroup v2, with PSI disabled, or with the file unreadable, it
+  is absent: `null` in the report and `unknown` in the log. It is never
+  estimated from the other figures.
+- `major_faults`, `read_bytes` and `written_bytes`: the growth of
+  `getrusage(RUSAGE_SELF)`'s `ru_majflt`, and of its `ru_inblock` and
+  `ru_oublock` times 512, over all of umbra's threads. They are umbra's own
+  whatever the cgroup holds, and say whether umbra read from the disk at
+  all: a load from a warm page cache reads nothing and faults little.
+
+The four figures go on the debug lines of the load and of each write, and
+in the report under `load` and under each product's `write`. The info lines
+keep their two or three sizes.
+
+Options considered:
+
+- **Per-thread off-CPU time, from each thread's `schedstat`.** It counts
+  every wait, so the threads of a pool that sit idle, and those that wait
+  on a lock, would count as blocked as much as those that wait on the disk.
+- **The kernel's delay accounting** (`taskstats`, `/proc/<pid>/task/*/stat`
+  field 42), which gives each thread's time blocked on block IO exactly. It
+  is off by default since Linux 5.14, and turning it on (`delayacct` at
+  boot, or `kernel.task_delayacct`) needs root.
+- **Wrapping the IO itself**, through an Ar asset of OpenUSD's and an
+  IOProxy of OpenImageIO's, timing each read and write. A memory-mapped
+  `.usdc` is read by page faults, not by the asset's reads, so the load's
+  IO would be missed where it matters most.
+
+Consequences:
+
+- Outside a container, umbra's cgroup is the user's session (a
+  `user.slice` scope), so the IO of other processes of the session, stalled
+  in the same span, counts in `blocked_seconds` too. In a container the
+  cgroup is the container's, and the figure is umbra's own. The README says
+  so, beside the figures.
+- Without PSI the blocked time is missing, not zero: a script must tell
+  `null` from `0`. The other three figures are always present.
+- `written_bytes` counts a file's pages as they are dirtied in the page
+  cache, before the kernel writes them back, so a write can show its whole
+  file written and almost no time blocked: the disk was waited on later, or
+  never by umbra.
+
 ## The cost
 
-A phase costs two reads of the clock, at its start and its end. The counts
-of each batch, such as its passes, are summed by the device in its own
-memory and read after the render. Nothing is added to the hot path
+A phase costs two reads of the clock, at its start and its end; the load
+and each write also read their cgroup's `io.pressure` and `getrusage`
+twice. The counts of each batch, such as its passes, are summed by the
+device in its own memory and read after the render. Nothing is added to the hot path
 (docs/adr/0003-no-allocations-on-the-hot-path.md), and no device reads
 another's memory to count (ADR 0013).
 

@@ -5,7 +5,8 @@
 // What each line says: see src/delegate/sync_lines.h.
 //
 // 1. Counts go through core::FormatCount, bytes through FormatBytes and
-//    times through FormatDuration, the formats ADR 0023 fixes.
+//    times through FormatDuration, the formats ADR 0023 fixes; the load's
+//    IO through core::FormatIoFigures, which uses the same.
 // 2. The counts line names the types of prim in the order of
 //    kPrimTypeNames, those that may be left out at zero only when any
 //    synced.
@@ -23,6 +24,7 @@
 #include <string_view>
 
 #include "plural.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/core/number_format.h"
 #include "umbra/delegate/frame_statistics.h"
 
@@ -51,6 +53,10 @@ std::string LayersLine(const LoadStatistics& load) {
                      Counted(load.layers, "layer", "layers"),
                      core::FormatBytes(load.layer_bytes),
                      core::FormatCount(load.fileless_layers));
+}
+
+std::string LoadIoLine(const LoadStatistics& load) {
+  return std::format("load: {}", core::FormatIoFigures(load.io));
 }
 
 std::string SyncCountsLine(const SyncStatistics& sync) {

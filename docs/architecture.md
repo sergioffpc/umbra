@@ -154,8 +154,9 @@ own, and other operating systems or GPU vendors.
 │          connections each, framed messages, handshake; TCP or memory │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ core  errors, log and progress, CPU topology, NUMA memory policy,    │
-│       floating-point configuration, safety macros   (used by all)    │
+│ core  errors, log and progress, IO figures of a phase, CPU topology, │
+│       NUMA memory policy, floating-point configuration, safety       │
+│       macros                                        (used by all)    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -273,8 +274,11 @@ frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
 session owns: the session fills the load, the sync and the commit, the
 render pass each product's render, merge and denoise, and `apps/umbra` each
 product's write, all after the devices have returned, never from their
-render. The sync's figures come from its prims: each prim's sync is timed
-by two reads of the clock and summed per type of prim across Hydra's
+render. The load and each write also keep the time they were blocked on
+IO and the IO umbra caused, from an `IoMeter` of core
+(`include/umbra/core/io_wait.h`) read as the phase starts and as it ends,
+on the thread that times it; no library's IO is wrapped. The sync's figures
+come from its prims: each prim's sync is timed by two reads of the clock and summed per type of prim across Hydra's
 threads, as work, by the counter the prims share
 (`src/delegate/sync_counter.h`), which also sums the dicings, with the CPU
 time the process used while they ran; as the commit starts, the session

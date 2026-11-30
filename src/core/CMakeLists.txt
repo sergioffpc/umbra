@@ -6,6 +6,7 @@ umbra_add_module(core
     cpu_topology.cc
     error.cc
     floating_point.cc
+    io_wait.cc
     log.cc
     memory_policy.cc
     number_format.cc

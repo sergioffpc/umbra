@@ -17,7 +17,8 @@
 // frame's summary line, the render's, and any report all read these
 // figures, so they cannot disagree.
 //
-//   LoadStatistics       layers, prims, layer bytes   once per render
+//   LoadStatistics       layers, prims, layer bytes,  once per render
+//                        IO
 //   FrameStatistics      the frame's total, peak RSS  once per frame
 //     SyncStatistics     prims, triangles, host-copy bytes
 //       PrimSyncStatistics   syncs, work              per PrimType
@@ -31,7 +32,11 @@
 //         DeviceRenderStatistics  passes              once per device
 //       MergeStatistics    films, bytes
 //       DenoiseStatistics  pixels, device             if it denoises
-//       WriteStatistics    files, bytes, vars, channels, compression
+//       WriteStatistics    files, bytes, vars, channels, compression, IO
+//
+// The load and the writes read and write files, so they also keep their IO:
+// the time they spent blocked on it, and the IO umbra caused meanwhile
+// (include/umbra/core/io_wait.h).
 
 #ifndef UMBRA_DELEGATE_FRAME_STATISTICS_H_
 #define UMBRA_DELEGATE_FRAME_STATISTICS_H_
@@ -45,6 +50,7 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/core/io_wait.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
 
@@ -69,6 +75,9 @@ struct LoadStatistics {
   // The layers backed by no file (anonymous, in memory), which count 0 in
   // layer_bytes.
   std::uint64_t fileless_layers = 0;
+  // Over the same time: blocked on the disk, or parsing. OpenUSD
+  // memory-maps a .usdc layer, so its reads are the major faults here.
+  core::IoFigures io;
 };
 
 // The types of prim whose syncs are timed apart, each an index into
@@ -336,6 +345,9 @@ struct WriteStatistics {
   std::uint64_t channels = 0;
   // How the file's pixels are compressed, as OpenImageIO names it ("zip").
   std::string compression;
+  // Over the same time: blocked on the disk, or encoding. written_bytes
+  // counts the file as OpenImageIO hands it to the page cache.
+  core::IoFigures io;
 };
 
 // The phases of one render product of a frame.

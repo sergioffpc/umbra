@@ -8,6 +8,7 @@
 // phase's info line is its progress line; these break it down:
 //
 //   layers: 3 layers, 1.2 MiB on disk (1 with no file)
+//   load: blocked on IO 312 ms; 1,204 major faults, 41.0 MiB read, 0 B written
 //   sync: 1,180 meshes (31 diced), 40 materials, 12 lights, 1 camera
 //   sync work: meshes 77.1 s, materials 2.40 s, lights 12 ms, cameras 1 ms
 //   dicing: 31 meshes, 35.90 s of work in 35.90 s, 36.20 s of CPU,
@@ -36,6 +37,11 @@ namespace umbra::delegate::internal {
 
 // The bytes of the stage's layers on disk, and how many have no file.
 [[nodiscard]] std::string LayersLine(const LoadStatistics& load);
+
+// The IO loading the stage waited on and caused: its blocked time, which is
+// unknown without the PSI of umbra's cgroup, and umbra's own major faults
+// and bytes read and written (include/umbra/core/io_wait.h).
+[[nodiscard]] std::string LoadIoLine(const LoadStatistics& load);
 
 // The prims of each type that synced, in the order of kPrimTypeNames, the
 // meshes with how many were diced: meshes, materials, lights and cameras

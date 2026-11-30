@@ -5,7 +5,8 @@
 // sync-then-commit model each frame follows is in src/delegate/hydra.h.
 //
 // 1. OpenSession opens the stage through the OpenUSD bridge, as the phase
-//    "Loading stage", sums its layers' bytes on disk, finds the
+//    "Loading stage", reads the IO it waited on and caused
+//    (include/umbra/core/io_wait.h), sums its layers' bytes on disk, finds the
 //    RenderSettings prim, and chooses the denoise device; Hydra is not
 //    built yet.
 // 2. The first RenderFrame builds the chain of scene indices from the
@@ -96,6 +97,7 @@
 #include "sync_counter.h"
 #include "sync_lines.h"
 #include "umbra/core/error.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
@@ -219,6 +221,9 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
 // "Loading stage", whose figures it keeps in `load`.
 std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
                                                     LoadStatistics& load) {
+  // The IO is read over the phase's span: the meter starts before it, and
+  // is read as it finishes.
+  const core::IoMeter meter;
   // The number of layers is known once the stage is open: OpenUSD composes
   // it in one call.
   core::ProgressPhase phase("Loading stage", "layers");
@@ -236,9 +241,11 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
       .prims = prims,
       .layer_bytes = 0,
       .fileless_layers = 0,
+      .io = meter.Read(),
   };
   CountLayerBytes(layers, load);
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::LayersLine(load));
+  UMBRA_LOG_DEBUG(kUsd, "{}", internal::LoadIoLine(load));
   for (const pxr::SdfLayerHandle& layer : layers) {
     UMBRA_LOG_TRACE(kUsd, "layer {}", layer->GetIdentifier());
   }
