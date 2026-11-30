@@ -296,7 +296,7 @@ constexpr std::array<OptionSpec, 5> kEncodeOptions = {
                            "encode a movie again when it exists"),
     umbra::cli::ValueOption('\0', "layer", "name", {},
                             "the layer the movies show (default: the "
-                            "denoisedColor var, or the color var without "
+                            "denoised var, or the color var without "
                             "one)"),
     kHelpOption,
 };
@@ -1310,11 +1310,11 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
   for (const umbra::PlannedMovie& movie : movies) {
     const std::string_view shown = layer.empty() ? movie.layer : layer;
     if (shown.empty()) {
-      return std::unexpected(Error(
-          ErrorCode::kInvalidArgument,
-          std::format("encode: {} has neither a denoisedColor nor a color "
-                      "var; choose its layer with --layer",
-                      movie.product)));
+      return std::unexpected(
+          Error(ErrorCode::kInvalidArgument,
+                std::format("encode: {} has neither a denoised nor a color "
+                            "var; choose its layer with --layer",
+                            movie.product)));
     }
     auto sequence = umbra::movie::ReadSequence(movie.frames, shown);
     if (!sequence.has_value()) {

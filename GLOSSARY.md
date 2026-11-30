@@ -195,7 +195,7 @@ One quantity per pixel a render product holds, such as the color (`color`)
 _Avoid:_ AOV
 
 **Denoised color**:
-The render var `denoisedColor`: a render product's color, denoised through
+The render var `denoised`: a render product's color, denoised through
 Open Image Denoise from its color, albedo and normal, on the whole image
 once the devices have rendered it, with the color's alpha
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).

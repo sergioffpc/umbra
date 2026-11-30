@@ -61,11 +61,11 @@ using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 // the frame's statistics,
 // into render buffers it creates, sized to the product's data window: one
 // per var, whose AOV is AovName of its source, and, for a product with a
-// denoisedColor var, one per input of the denoise it has no var of. A
+// denoised var, one per input of the denoise it has no var of. A
 // product's buffers, and the render pass state that binds them, are kept
 // across frames while its buffer layout (LayoutOf) does not change, holding
 // the last frame's pixels until the devices render over them; they are
-// created again, set to 0, when it does. The denoiser of the denoisedColor
+// created again, set to 0, when it does. The denoiser of the denoised
 // vars is created for the first product that has one, and serves every
 // later product and frame. With a progress, it tells it the frame's
 // products as they start, each with the vars its devices render, so that a
@@ -139,7 +139,7 @@ class RenderTask final : public pxr::HdTask {
   [[nodiscard]] std::expected<void, core::Error> RenderOne(
       const Committed& committed, std::size_t index);
   // The denoiser of `product`, created if it is not yet: null when it has
-  // no denoisedColor var.
+  // no denoised var.
   [[nodiscard]] std::expected<Denoiser * UMBRA_NULLABLE, core::Error>
   DenoiserOf(const RenderProduct& product);
 
@@ -150,7 +150,7 @@ class RenderTask final : public pxr::HdTask {
   pxr::SdfPath settings_;
   // Where the denoiser runs, once created.
   DenoiseDevice denoise_device_;
-  // Null until a product with a denoisedColor var renders; then kept for
+  // Null until a product with a denoised var renders; then kept for
   // the whole session.
   std::unique_ptr<Denoiser> denoiser_;
   // See GetRenderTags.

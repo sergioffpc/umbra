@@ -6,7 +6,7 @@
 // It names exactly the buffers the render needs: one per render var, in
 // the product's order so that buffer i is the file's layer i, plus the
 // denoise's inputs (color, normal, albedo) the product has no var of, so
-// that a denoisedColor var always has its color and auxiliary features.
+// that a denoised var always has its color and auxiliary features.
 // And it is equal across two frames exactly when the same buffers can
 // serve both: what does not change the buffers (the file, the samples, a
 // var's name) leaves it equal, and what does (the data window's size, a

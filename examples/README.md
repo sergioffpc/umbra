@@ -1,7 +1,6 @@
-# scenes
+# examples
 
-The reference scenes of umbra's tests: USD scenes that tests render, and
-that anyone can render with `umbra render`. Each renders through the
+Example USD scenes to render with `umbra render`. Each renders through the
 RenderSettings prim its stage names and writes its products into the
 directory it is rendered from.
 
@@ -16,7 +15,7 @@ directory it is rendered from.
 To render it on every device, from a directory of your own:
 
 ```sh
-umbra render <repository>/tests/scenes/cornell_box.usda
+umbra render <repository>/examples/cornell_box.usda
 ```
 
 `--devices=cpu0` or `--devices=gpu0` picks the devices, and

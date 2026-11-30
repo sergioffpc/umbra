@@ -59,7 +59,7 @@
 //   coverage, in [0, 1]. The integrator is a
 //   placeholder, whose color is not radiance (see
 //   include/umbra/device/film.h).
-// - denoisedColor: the color, denoised from the color, the albedo and the
+// - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
 //   src/delegate/denoiser.h). No device renders it.
 // - depth: the distance along the camera ray to the first hit, in meters.
@@ -72,7 +72,7 @@
 //   device renders them: their render buffers stay at 0.
 //
 // The albedo and the normal are the denoise's auxiliary features, and are
-// rendered for a product with a denoisedColor var whether or not it has
+// rendered for a product with a denoised var whether or not it has
 // vars of them (see src/delegate/buffer_layout.h).
 //
 // AOVs. Hydra names what a render pass writes per pixel an AOV, an
@@ -108,12 +108,12 @@ enum class RenderVarKind : std::uint8_t {
   kNamed,
 };
 
-// Whether the denoise of a denoisedColor var reads the vars of a source.
+// Whether the denoise of a denoised var reads the vars of a source.
 enum class DenoiseRole : std::uint8_t {
   // The denoise does not read it.
   kNone,
   // The denoise reads it: the color it denoises, or one of its auxiliary
-  // features, the albedo and the normal. A product with a denoisedColor var
+  // features, the albedo and the normal. A product with a denoised var
   // renders it whether or not it has a var of it.
   kInput,
 };
@@ -132,7 +132,7 @@ struct RenderVarTraits {
   // Its channels: 0 for a primvar var, which has as many as its dataType
   // has components.
   std::uint32_t channels = 0;
-  // Whether the denoise of a denoisedColor var reads it.
+  // Whether the denoise of a denoised var reads it.
   DenoiseRole denoise = DenoiseRole::kNone;
 };
 
@@ -151,7 +151,7 @@ inline constexpr std::array<RenderVarTraits, 7> kRenderVars = {
         },
         {
             .source = RenderVarSource::kDenoisedColor,
-            .name = "denoisedColor",
+            .name = "denoised",
             .kind = RenderVarKind::kRaw,
             .rendered = std::nullopt,
             .channels = 4,

@@ -184,7 +184,7 @@ def Scope "Render"
         }
         def RenderVar "denoised"
         {
-            uniform string sourceName = "denoisedColor"
+            uniform string sourceName = "denoised"
         }
     }
 }
