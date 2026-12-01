@@ -17,7 +17,8 @@ add_dependencies(umbra_app_cluster_tests umbra)
 
 set(app_dir "${PROJECT_SOURCE_DIR}/apps/umbra")
 umbra_add_test(umbra_app_tests
-               SOURCES checkpoint_test.cc "${app_dir}/checkpoint.cc"
+               SOURCES checkpoint_test.cc resume_test.cc
+                       "${app_dir}/checkpoint.cc"
                        "${app_dir}/resume.cc"
                DEPENDS core device ext::oiio)
 target_include_directories(umbra_app_tests PRIVATE "${app_dir}")
