@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The files a render writes for its render products, read back: umbra
-// render runs as a process on a stage of two products, and the test opens
-// what it wrote in the run directory
+// The files a run writes for its render products, read back: umbra render
+// runs as a process on a stage of two products, and the test opens what it
+// wrote in the run directory
 // (docs/adr/0030-a-run-writes-into-its-own-directory.md).
 //
 // A render product is an OpenEXR file of its own: its display window is the
@@ -22,8 +22,9 @@
 // OpenEXR keeps a file's channels sorted by name
 // (include/umbra/ext/oiio/oiio.h), so the file holds its vars' layers sorted by
 // name, not in the product's order: crop's normal, albedo and color are read
-// back as albedo, color and normal. Each layer's channels keep their own order,
-// R, G, B and A, and each its own format, half or float.
+// back as albedo, color and normal. OpenImageIO reads a layer's color
+// channels back as R, G, B and A, which the file stores sorted too, as A, B, G
+// and R; each channel keeps its own format, half or float.
 //
 // The expected windows are worked out by hand from the dataWindowNDC, with
 // NDC's y up and the file's rows down: crop's x from 0.25 to 0.75 of 40
@@ -203,7 +204,7 @@ std::vector<Channel> ChannelsOf(const std::filesystem::path& file) {
   return channels;
 }
 
-// A run of the stage over frames 7 and 8 into a root of its own.
+// A run of the stage into a root of its own, removed with the test.
 class RenderProductsTest : public ::testing::Test {
  protected:
   void SetUp() override {

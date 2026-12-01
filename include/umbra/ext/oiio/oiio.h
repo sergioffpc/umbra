@@ -17,11 +17,11 @@
 // name, whatever order they are written in, so a file does not record the
 // order of its layers: OpenImageIO reads them back layer by layer, the
 // layers sorted by name, and a layer's R, G, B and A in that order. A
-// multipart OpenEXR file holds several such
-// images, its parts, each with a header of its own: a run's checkpoint is
-// one (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The bridge
-// also digests contents with OpenImageIO's SHA-1, as the checkpoint's
-// identity of a run does with its layers.
+// multipart OpenEXR file holds several such images, its parts, each with a
+// header of its own: a run's checkpoint is one
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The bridge also
+// digests contents with OpenImageIO's SHA-1, as the checkpoint's identity of
+// a run does with its layers.
 
 #ifndef UMBRA_EXT_OIIO_OIIO_H_
 #define UMBRA_EXT_OIIO_OIIO_H_

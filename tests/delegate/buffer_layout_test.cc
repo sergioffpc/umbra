@@ -4,7 +4,7 @@
 // Tests of a product's buffer layout, the key the render task keeps a
 // product's render buffers by across frames. Two properties make it right.
 // It names exactly the buffers the render needs: one per render var, in
-// the product's order so that buffer i is the file's layer i, plus the
+// the product's order so that buffer i holds its var i, plus the
 // denoise's inputs (color, normal, albedo) the product has no var of, so
 // that a denoised var always has its color and auxiliary features.
 // And it is equal across two frames exactly when the same buffers can

@@ -32,7 +32,8 @@
 // for color (R, G, B and the alpha A), three for the albedo (R, G, B) and
 // for the normal (X, Y, Z), one for depth (Z). A product with those four
 // vars holds eleven channels per pixel, which its file keeps sorted by
-// name, albedo.R to normal.Z, whatever the order of its vars.
+// name, albedo.R to normal.Z, whatever the order of its vars (see
+// include/umbra/ext/oiio/oiio.h).
 //
 // The channels beyond the color are what lets a product serve more than
 // display. The denoiser removes the color's noise better given the albedo
