@@ -50,6 +50,7 @@ inline constexpr cli::CommandSpec kEncodeCommand = {
     .summary = "Encode the frames of a run into HDR10 AV1 movies",
     .options = kEncodeOptions,
     .arguments = "<scene>",
+    .argument_choices = {},
 };
 
 // Runs `encode`, the command `umbra encode`: plans its movies, then encodes

@@ -198,6 +198,28 @@ provenance (`umbra-X.Y.Z.intoto.jsonl`) and the signature
 `umbra help` lists the commands, and `umbra help <command>` every option of
 one. The sections below show the options each task needs.
 
+### Completing commands in bash
+
+bash completes umbra's commands, their options and the values of an option
+or argument from a fixed set, scenes (`.usd`, `.usda`, `.usdc` and `.usdz`
+files) for a scene and directories for a directory, once it has sourced the
+script `umbra completion bash` prints. To enable it in the current shell:
+
+```sh
+source <(umbra completion bash)
+```
+
+Add that line to `~/.bashrc` to enable it in every shell, or install the
+script where bash-completion finds it:
+
+```sh
+umbra completion bash > ~/.local/share/bash-completion/completions/umbra
+```
+
+The release image carries the script as
+`/usr/share/bash-completion/completions/umbra`, for an image built on it
+that has a shell, and the devcontainer enables it for the umbra it builds.
+
 ### Rendering a scene
 
 ```sh

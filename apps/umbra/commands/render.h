@@ -154,6 +154,7 @@ inline constexpr cli::CommandSpec kRenderCommand = {
     .summary = "Render a scene on the chosen devices",
     .options = kRenderOptions,
     .arguments = "<scene>",
+    .argument_choices = {},
 };
 
 // Runs `render`, the command `umbra render`, with `global`, umbra's global

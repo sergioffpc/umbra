@@ -9,8 +9,8 @@
 //
 //   umbra [<global options>] [<command> [<options>] [<arguments>]]
 //
-// Commands and options are declared in tables, from which the help text is
-// generated too.
+// Commands and options are declared in tables, from which the help text and
+// the shell completion (bash_completion.h) are generated too.
 
 #ifndef UMBRA_APPS_UMBRA_COMMAND_LINE_H_
 #define UMBRA_APPS_UMBRA_COMMAND_LINE_H_
@@ -95,6 +95,9 @@ struct CommandSpec {
   // The placeholder of its arguments in the help ("<scene>"), or empty when
   // it takes none.
   std::string_view arguments;
+  // The values each of its arguments accepts ("bash" for <shell>), or empty
+  // for any.
+  std::span<const std::string_view> argument_choices;
 };
 
 // The options and arguments given to one command. Views into the arguments
@@ -145,7 +148,8 @@ struct ParsedCommandLine {
 // Parses `args`, the arguments after the program name, against the program's
 // global options and its commands. Fails with kInvalidArgument, naming the
 // argument at fault, on an unknown option or command, a missing or rejected
-// value, a value given to a flag, or an argument where none is expected.
+// value, a value given to a flag, or an argument where none is expected or
+// that is not among the command's argument choices.
 [[nodiscard]] std::expected<ParsedCommandLine, core::Error> Parse(
     const CommandSpec& program, std::span<const CommandSpec> commands,
     std::span<const char* const> args UMBRA_LIFETIMEBOUND);
@@ -161,7 +165,8 @@ struct ParsedCommandLine {
                                      std::span<const CommandSpec> commands);
 
 // The help of one command, as `<program> <command> -h` shows it: the usage
-// line, then its options, but for -h itself.
+// line, then the choices of its arguments, if any, and its options, but for
+// -h itself.
 [[nodiscard]] std::string FormatCommandHelp(const CommandSpec& program,
                                             const CommandSpec& command);
 

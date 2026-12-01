@@ -18,6 +18,9 @@
 #                                 component under /opt/umbra
 #   /opt/umbra/share/source/      FFmpeg.tar.gz, the corresponding source of
 #                                 FFmpeg's LGPL libraries
+#   /usr/share/bash-completion/completions/umbra
+#                                 umbra's bash completion, for an image
+#                                 built on this one that has a shell
 #   /usr/lib/<triplet>/           the Ubuntu libraries, with their copyright
 #                                 files in /usr/share/doc/<package>/
 #   /var/lib/chisel/              Chisel's manifest of the slices and files
@@ -45,7 +48,9 @@ ARG DEPS_SHA256
 # works from any prefix. Only umbra and, on amd64, the GPU module are built:
 # the install takes nothing else. arm64 has no GPU module: CUDA is not built
 # for it, so its image carries no CUDA runtime. The build tree lives in the
-# source mount and is discarded with it.
+# source mount and is discarded with it. The installed umbra then prints its
+# bash completion into /completions, since the image has no shell to run
+# it.
 FROM ${DEPS_IMAGE}@sha256:${DEPS_SHA256} AS build
 ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
@@ -58,7 +63,9 @@ RUN --mount=type=bind,target=/src,rw \
   esac; \
   cmake --preset release; \
   cmake --build --preset release --target "${targets[@]}"; \
-  cmake --install build/release --prefix /out
+  cmake --install build/release --prefix /out; \
+  install -d /completions; \
+  /out/bin/umbra completion bash >/completions/umbra
 
 # The Ubuntu libraries of the tree and their copyright files, cut by Chisel
 # into /rootfs. The release of the slices, canonical/chisel-releases at a
@@ -137,6 +144,7 @@ RUN --mount=type=bind,source=docker/chisel/slices,target=/tmp/chisel/slices \
 FROM scratch AS release
 COPY --from=chisel /rootfs/ /
 COPY --from=build /out/ /opt/umbra/
+COPY --from=build /completions/umbra /usr/share/bash-completion/completions/
 USER 65532:65532
 WORKDIR /work
 ENTRYPOINT ["/opt/umbra/bin/umbra"]

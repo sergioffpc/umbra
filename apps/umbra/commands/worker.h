@@ -47,6 +47,7 @@ inline constexpr cli::CommandSpec kWorkerCommand = {
     .summary = "Render for the coordinator of a cluster",
     .options = kWorkerOptions,
     .arguments = {},
+    .argument_choices = {},
 };
 
 // Runs `worker`, the command `umbra worker`, until SIGINT or SIGTERM, or a

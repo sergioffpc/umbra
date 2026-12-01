@@ -32,6 +32,7 @@ inline constexpr cli::CommandSpec kVersionCommand = {
     .summary = "Display version information",
     .options = kVersionOptions,
     .arguments = {},
+    .argument_choices = {},
 };
 
 // Shows the version, and with `version`'s --build-options how umbra was

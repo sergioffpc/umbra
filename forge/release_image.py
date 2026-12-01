@@ -4,10 +4,10 @@
 
 The release image (docker/release.Dockerfile) runs umbra as user and group
 65532, from /work, with ``--help`` as its default command. Its file system
-holds umbra's tree under /opt/umbra and the Ubuntu libraries it needs, with
-no shell, no package manager and no other program. The amd64 image carries
-the GPU module; the arm64 image has none, since CUDA is not built for arm64
-(docs/adr/0029-linux-arm64-is-a-native-target.md).
+holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
+libraries it needs, with no shell, no package manager and no other program.
+The amd64 image carries the GPU module; the arm64 image has none, since CUDA
+is not built for arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md).
 
 The contract is read from the image configuration and from the file system of
 a container created from it. umbra then runs with no network: with no
@@ -44,6 +44,7 @@ REQUIRED = (
     "opt/umbra/bin/umbra",
     "opt/umbra/share/licenses/umbra/LICENSE",
     "opt/umbra/share/source/FFmpeg.tar.gz",
+    "usr/share/bash-completion/completions/umbra",
     "etc/passwd",
     "etc/group",
 )

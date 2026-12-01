@@ -5,9 +5,11 @@
 # lib/ as it does when installed.
 
 umbra_add_executable(umbra
-                     SOURCES main.cc channels.cc checkpoint.cc checkpoint_thread.cc
+                     SOURCES main.cc bash_completion.cc channels.cc checkpoint.cc
+                             checkpoint_thread.cc
                              command_line.cc
-                             commands/command.cc commands/encode.cc
+                             commands/command.cc commands/completion.cc
+                             commands/encode.cc
                              commands/help.cc commands/list_devices.cc
                              commands/render.cc commands/version.cc
                              commands/worker.cc
