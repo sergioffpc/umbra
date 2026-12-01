@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of the merge of the devices' films (MergeFilms, see
-// include/umbra/device/device.h). At the end of every product the render
+// Benchmarks of two things include/umbra/device/device.h gives every
+// device of a render: the merge of their films (MergeFilms), and the
+// counter they take their passes from (PassCounter).
+//
+// The merge: at the end of every product the render
 // pass folds the film of each device that rendered it into the render
 // buffers, a running mean weighted by the passes of each film; with a
 // display it does the same for every update it shows. The merge stands
@@ -26,6 +29,34 @@
 // 64 at 4K and 8K, with and without ranges (bench::FullSuite). A case
 // whose films do not fit in half the available memory is skipped with a
 // message.
+//
+// The tail of a product
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
+// devices of a render take batches of passes from one counter until none
+// is left, a faster device coming back for more, so they end close
+// together, but not at once. Once the counter is exhausted, the devices
+// that hold the last batches still render them, and every other one
+// waits: the product's tail. The more devices share a product and the
+// fewer passes it has, the larger the share of its time the tail takes; a
+// device that finds no pass at all, as in a cluster of more devices than
+// the product has passes, waits throughout. Starting the next frame on the
+// devices that wait
+// (docs/adr/0027-a-device-that-runs-out-of-passes-starts-the-next-frame.md)
+// is what fills that time.
+//
+// BM_PassTail has D simulated devices, a thread each, of speeds spread
+// evenly from 1 to 4 times the slowest's, take batches of 4 passes, a CPU
+// device's, through PassCounter::ForEachBatch, each batch "rendered" by
+// sleeping for its passes' time, 1 ms a pass on the slowest device. Each
+// device records its batches in a BatchLog, as a render does, and the case
+// reports the occupancy: the time the devices spent on batches over the
+// time they could have, D times the product's wall time, from the first
+// device's start to the last one's end; 1 is a product without a tail. A
+// ratio of times that a slower or busier machine stretches alike, with
+// threads that sleep rather than need a core each, it stays stable on a CI
+// runner, where the time per product does not. The quick suite has 2, 4
+// and 16 devices on products of 16 and 256 passes; the full suite adds 64
+// devices and products of 1024 passes.
 
 #include <benchmark/benchmark.h>
 
@@ -33,7 +64,10 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <latch>
 #include <span>
+#include <thread>
+#include <tuple>
 #include <vector>
 
 #include "fixtures/films.h"
@@ -123,6 +157,102 @@ void Cases(benchmark::Benchmark* benchmark) {
 }
 
 BENCHMARK(BM_MergeFilms)->Apply(Cases);
+
+// BM_PassTail's batches: a CPU device's passes per batch.
+constexpr std::uint32_t kTailBatchSize = 4;
+// The time a pass takes on the slowest simulated device.
+constexpr std::chrono::microseconds kSlowestPass{1000};
+// How many times faster than the slowest the fastest device renders.
+constexpr double kFastestSpeed = 4.0;
+
+// The time a pass takes on simulated device `device` of `devices`, whose
+// speeds are spread evenly from 1 to kFastestSpeed.
+std::chrono::nanoseconds PassTimeOf(std::uint32_t device,
+                                    std::uint32_t devices) {
+  const double spread =
+      devices > 1 ? static_cast<double>(device) / (devices - 1) : 0.0;
+  const double speed = 1.0 + ((kFastestSpeed - 1.0) * spread);
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+      std::chrono::duration<double, std::nano>(kSlowestPass) / speed);
+}
+
+// What one simulated device did with a product: when it started and
+// ended, and the batches it rendered.
+struct SimulatedRun {
+  // Before its first batch taken, and after it found no pass left.
+  std::chrono::steady_clock::time_point start;
+  std::chrono::steady_clock::time_point end;
+  // Its batches, each with its time from taking it to its end.
+  BatchLog log;
+};
+
+// Arguments: devices, and the product's passes.
+void BM_PassTail(benchmark::State& state) {
+  const auto devices = static_cast<std::uint32_t>(state.range(0));
+  const auto passes = static_cast<std::uint32_t>(state.range(1));
+  double occupancy = 0.0;
+  for (auto _ : state) {
+    PassCounter counter(passes);
+    std::vector<SimulatedRun> runs(devices);
+    for (SimulatedRun& run : runs) {
+      run.log = BatchLog(passes);
+    }
+    // Every device starts once all of them are made, as a render starts
+    // them together; the threads join as the block ends.
+    std::latch ready(devices);
+    {
+      std::vector<std::jthread> threads;
+      threads.reserve(devices);
+      for (std::uint32_t device = 0; device < devices; ++device) {
+        threads.emplace_back([&, device] {
+          const std::chrono::nanoseconds pass = PassTimeOf(device, devices);
+          SimulatedRun& run = runs[device];
+          ready.arrive_and_wait();
+          run.start = std::chrono::steady_clock::now();
+          // A sleep never fails.
+          std::ignore = counter.ForEachBatch(
+              kTailBatchSize, run.log, [&](PassBatch batch) {
+                std::this_thread::sleep_for(pass * batch.size());
+                return std::expected<void, core::Error>();
+              });
+          run.end = std::chrono::steady_clock::now();
+        });
+      }
+    }
+
+    auto first = runs.front().start;
+    auto last = runs.front().end;
+    std::chrono::duration<double> busy{0};
+    for (const SimulatedRun& run : runs) {
+      first = std::min(first, run.start);
+      last = std::max(last, run.end);
+      for (const BatchRecord& record : run.log.records()) {
+        busy += record.time;
+      }
+    }
+    const std::chrono::duration<double> wall = last - first;
+    state.SetIterationTime(wall.count());
+    occupancy += busy / (wall * devices);
+  }
+  state.counters["occupancy"] =
+      occupancy / static_cast<double>(state.iterations());
+}
+
+// The cases of the suite run: every count of devices with every count of
+// passes of the suite.
+void PassTailCases(benchmark::Benchmark* benchmark) {
+  benchmark->ArgNames({"devices", "passes"})
+      ->ArgsProduct({{2, 4, 16}, {16, 256}});
+  if (bench::FullSuite()) {
+    benchmark->ArgsProduct({{2, 4, 16, 64}, {1024}})
+        ->ArgsProduct({{64}, {16, 256}});
+  }
+  benchmark->Unit(benchmark::kMillisecond)
+      ->UseManualTime()
+      ->Apply(bench::Micro);
+}
+
+BENCHMARK(BM_PassTail)->Apply(PassTailCases);
 
 }  // namespace
 }  // namespace umbra::device
