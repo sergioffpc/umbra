@@ -32,7 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <optional>
+#include <limits>
 #include <span>
 #include <string>
 #include <thread>
@@ -484,17 +484,25 @@ double EveryPassMean(std::size_t value) {
   return sum / kResumedPasses;
 }
 
+// When the devices of a run stop its counter, as a run that suspends does:
+// after `batches` batches rendered by all of them together, so that the
+// stop does not hang on which device's thread starts first.
+struct StopAfter {
+  // The batches after which the counter stops; never, by default.
+  int batches = std::numeric_limits<int>::max();
+  // The batches the devices have rendered so far.
+  std::atomic<int> rendered{0};
+};
+
 // Renders, as a device, batches of `size` from `passes` into `film`, as the
 // running mean of SampleOf with the ranges of its passes, counting each
-// pass into `tally`; after `batches` batches, if any, stops the counter,
-// as a run that suspends does.
+// pass into `tally`, and stops the counter as `stop` says.
 void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
-                   std::uint32_t size, std::optional<int> batches) {
+                   std::uint32_t size, StopAfter& stop) {
   const FilmLayout layout = TwoPixels();
   std::vector<double> sums(layout.floats, 0.0);
   PassRanges ranges;
   BatchLog unrecorded;
-  int rendered = 0;
   const std::expected<void, std::string> result =
       passes.ForEachBatch(size, unrecorded, [&](PassBatch batch) {
         for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
@@ -504,7 +512,7 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
           }
         }
         ranges.Add(batch);
-        if (batches.has_value() && ++rendered == *batches) {
+        if (stop.rendered.fetch_add(1) + 1 == stop.batches) {
           passes.Stop();
         }
         return std::expected<void, std::string>();
@@ -546,11 +554,12 @@ std::vector<float> Resume(const std::vector<float>& means,
   PassCounter passes(kResumedPasses, held, nullptr);
   std::array<HostFilm, 3> films;
   WriteHeld(films.at(2), means, held);
+  StopAfter never;
   {
     const std::jthread first(
-        [&] { RenderResumed(passes, films.at(0), tally, 3, std::nullopt); });
+        [&] { RenderResumed(passes, films.at(0), tally, 3, never); });
     const std::jthread second(
-        [&] { RenderResumed(passes, films.at(1), tally, 5, std::nullopt); });
+        [&] { RenderResumed(passes, films.at(1), tally, 5, never); });
   }
   std::vector<float> buffer(TwoPixels().floats, 0.0F);
   const std::array vars = {ColorOf(buffer)};
@@ -587,12 +596,12 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
   PassCounter first(kResumedPasses);
   std::array<HostFilm, 2> suspended;
   Tally before{};
+  StopAfter suspend{.batches = 40};
   {
     const std::jthread one(
-        [&] { RenderResumed(first, suspended.at(0), before, 3, 40); });
-    const std::jthread other([&] {
-      RenderResumed(first, suspended.at(1), before, 5, std::nullopt);
-    });
+        [&] { RenderResumed(first, suspended.at(0), before, 3, suspend); });
+    const std::jthread other(
+        [&] { RenderResumed(first, suspended.at(1), before, 5, suspend); });
   }
   std::vector<float> checkpoint(TwoPixels().floats, 0.0F);
   const std::array vars = {ColorOf(checkpoint)};
