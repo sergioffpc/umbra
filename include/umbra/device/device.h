@@ -734,6 +734,21 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
                         const FilmLayout& layout,
                         std::span<const FilmVar> vars);
 
+// The means of `first` and `second`, two films of one product, as one film
+// of both their passes, as a device that rendered the product twice holds
+// it: each value the mean of theirs weighted by their passes, as MergeFilm
+// takes a film into a render buffer. A film of no pass weighs nothing, and
+// its means may be empty. Host code, outside the hot path.
+[[nodiscard]] std::vector<float> CombineFilms(const FilmView& first,
+                                              const FilmView& second);
+
+// Takes `again`, a device's film of more passes of the product of `film`,
+// into `film`, as one film of both their passes (CombineFilms); a film
+// `again` of no pass leaves it as it was. Fails as HostFilm::Write. Host
+// code, outside the hot path.
+[[nodiscard]] std::expected<void, core::Error> AddFilm(HostFilm& film,
+                                                       const HostFilm& again);
+
 // Merges `films`, the devices' films of a product laid out as `layout`, in
 // their order, into the render buffers of `vars`, in the order of the
 // layout's planes: each value the mean of the films' means weighted by
@@ -764,10 +779,74 @@ enum class DeviceKind : std::uint8_t {
   return std::format("{}{}", kind == DeviceKind::kCpu ? "cpu" : "gpu", index);
 }
 
+class Device;
+
+// What a render needs, besides a Device, of the device that drives the
+// workers of a distributed render (include/umbra/remote/workers.h), which
+// renders several products at once, each on a host thread of its own (see
+// src/delegate/frame_render.h).
+class RemoteWorkers {
+ public:
+  RemoteWorkers() = default;
+  RemoteWorkers(const RemoteWorkers&) = delete;
+  RemoteWorkers& operator=(const RemoteWorkers&) = delete;
+  RemoteWorkers(RemoteWorkers&&) = delete;
+  RemoteWorkers& operator=(RemoteWorkers&&) = delete;
+  virtual ~RemoteWorkers() = default;
+
+  // Called on the thread that drives the device, in the order of the
+  // render, before its Render of the product whose counter is `passes`, of
+  // frame `frame`, numbered from 0 in the order of the commits: waits until
+  // the device has room for that product, as when a worker has no pass left
+  // of the products it renders, or until every product it renders is
+  // stopped. The device may have committed the next frame already.
+  virtual void AwaitRoomFor(const PassCounter& passes, std::uint32_t frame) = 0;
+
+  // What each worker did in the device's render of the product whose
+  // counter is `passes`, in the order of their session ids, taken once that
+  // Render has returned, so that the Renders running at once keep their
+  // figures apart.
+  [[nodiscard]] virtual std::vector<WorkerFigures> TakeRenderWorkers(
+      const PassCounter& passes) = 0;
+
+  // Whether passes of the product whose counter is `passes` came back from
+  // a worker that left or failed, every pass of the counter taken, for a
+  // device of this machine to render: a device that has left the product
+  // must come back to it for them, since the workers render none of them
+  // (docs/adr/0027-devices-run-one-frame-ahead.md). Callable from any
+  // thread; it takes a lock, outside the hot path.
+  [[nodiscard]] virtual bool HasReturnedPasses(const PassCounter& passes) = 0;
+
+  // Rebuilds the render data of `device`, a device of this machine that
+  // has committed frame `held`, numbered as AwaitRoomFor numbers it, to the
+  // earlier frame of the product whose counter is `passes`, which no device
+  // holds any more, so that it renders the passes returned to it: commits
+  // the snapshot of that frame, with the removal of every prim the device
+  // holds, on the calling thread, the device's. That frame stays the one a
+  // snapshot holds until MoveForward. Fails when the device's commit fails,
+  // or when that frame is no longer the oldest the device of remote
+  // workers holds a snapshot of.
+  [[nodiscard]] virtual std::expected<void, core::Error> RebuildTo(
+      const PassCounter& passes, Device& device, std::uint32_t held) = 0;
+
+  // Moves `device`, rebuilt by RebuildTo, forward again to frame `held`:
+  // commits the change sets after the frame it was rebuilt to, up to
+  // `held`, in order, on the calling thread, the device's. Fails when the
+  // device's commit fails.
+  [[nodiscard]] virtual std::expected<void, core::Error> MoveForward(
+      Device& device, std::uint32_t held) = 0;
+};
+
 // A device: what a render runs on, which renders from its own memory only.
 // The render calls Commit, then Render for each render product of the
-// frame, in order, never two at once on one device; every device renders on
-// a host thread of its own at the same time, not always the same product.
+// frame, in order, then the same for the next frame, never two at once on
+// one device, but on the device of remote workers (RemoteWorkers), whose
+// Renders of the products of up to two frames may run at once, each
+// started, in order, once RemoteWorkers::AwaitRoomFor has returned for it,
+// and whose Commit of the next frame may come before the products of the
+// frame before have room; every device commits and renders on host threads
+// of its own at the same time, not always the same product nor the same
+// frame.
 class Device {
  public:
   Device() = default;
@@ -794,13 +873,16 @@ class Device {
   // nothing.
   [[nodiscard]] virtual CommitFigures last_commit() const;
 
-  // What each remote worker it drives did in its last commit, and in its
-  // last render, in the order of their session ids (see
-  // include/umbra/device/worker_figures.h): read once Commit, or Render,
-  // has returned, never while it runs. Empty by default, for a device of
-  // this machine.
+  // What each remote worker it drives did in its last commit, in the order
+  // of their session ids (see
+  // include/umbra/device/worker_figures.h): read once Commit has returned,
+  // never while it runs. Empty by default, for a device of this machine.
   [[nodiscard]] virtual std::vector<WorkerFigures> last_commit_workers() const;
-  [[nodiscard]] virtual std::vector<WorkerFigures> last_render_workers() const;
+
+  // The remote workers it drives, when it stands for those of a distributed
+  // render, which has it render several products at once; null by default,
+  // for a device of this machine. It never changes, and is cheap.
+  [[nodiscard]] virtual RemoteWorkers* UMBRA_NULLABLE remote_workers();
 
   // Whether a frame's figures count it: true for every device that
   // renders. A device that renders nothing and is added only at some log

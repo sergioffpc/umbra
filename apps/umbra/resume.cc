@@ -8,9 +8,10 @@
 //    product's index, file, resolution, samples per pixel and ranges of
 //    passes, the var's name, and its channels' means over the product's
 //    data window, which the part's pixels hold in the order the checkpoint
-//    keeps them, every channel of a pixel together. Group the vars by
-//    product, in the order of their parts.
-// 2. Read the run's identity and the frame from the first part's header,
+//    keeps them, every channel of a pixel together. Group the vars by frame
+//    in progress, then by product, in the order of their parts; each part
+//    gives its frame's time code.
+// 2. Read the run's identity and the textures from the first part's header,
 //    which every part shares: the version, commit, scene and settings as
 //    they are, the layers one per line, "<sha1>  <identifier>", and the
 //    textures one per line, "<bytes> <modified ns> <path>".
@@ -254,8 +255,8 @@ std::expected<StoredCheckpoint, std::string> RunOf(
       .settings = *std::move(settings),
       .layers = *std::move(layers),
   };
-  stored.frame.frame = AttributeOf<double>(part, "umbra:frame");
-  stored.frame.files = *std::move(files);
+  stored.frames.resize(1);
+  stored.frames.front().files = *std::move(files);
   return stored;
 }
 
@@ -350,8 +351,23 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
     return std::unexpected(NotACheckpoint(path, stored.error()));
   }
   for (ext::oiio::ExrReadPart& part : *parts) {
-    if (auto added = AddPart(std::move(part), stored->frame);
-        !added.has_value()) {
+    // The frame in progress the part belongs to: the oldest, 0, unless it
+    // says.
+    const auto position =
+        AttributeOf<std::int32_t>(part, "umbra:frameInProgress").value_or(0);
+    if (position < 0 || position >= kMostFramesInProgress) {
+      return std::unexpected(NotACheckpoint(
+          path,
+          std::format("its part '{}' is of no frame in progress", part.name)));
+    }
+    const auto index = static_cast<std::size_t>(position);
+    if (stored->frames.size() <= index) {
+      stored->frames.resize(index + 1);
+      stored->frames.at(index).files = stored->frames.front().files;
+    }
+    delegate::CheckpointFrame& frame = stored->frames.at(index);
+    frame.frame = AttributeOf<double>(part, "umbra:frame");
+    if (auto added = AddPart(std::move(part), frame); !added.has_value()) {
       return std::unexpected(NotACheckpoint(path, added.error()));
     }
   }
@@ -376,7 +392,7 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
         Changed("the render settings", run.settings, now.settings));
   }
   return CheckLayers(run, now).and_then(
-      [&stored] { return CheckFiles(stored.frame.files); });
+      [&stored] { return CheckFiles(stored.frames.front().files); });
 }
 
 }  // namespace umbra

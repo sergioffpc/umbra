@@ -87,22 +87,23 @@ struct Rendering {
 
 TEST(FrameProgressTest, ACheckpointHoldsEveryProductRendering) {
   FrameProgress progress;
-  progress.BeginFrame(1.0, {OnePixel(8), OnePixel(8)});
+  const std::uint64_t frame1 =
+      progress.BeginFrame(1.0, {OnePixel(8), OnePixel(8)});
   Rendering first;
   Rendering second;
-  progress.BeginProduct(0, first.View());
-  progress.BeginProduct(1, second.View());
+  progress.BeginProduct(frame1, 0, first.View());
+  progress.BeginProduct(frame1, 1, second.View());
   // The first device moved on to product 1; the second still renders
   // product 0, and has not begun product 1.
   first.Returned(0, {{.first = 0, .end = 4}}, 1.5F);
   first.Returned(1, {{.first = 4, .end = 6}}, 4.5F);
   second.Returned(0, {{.first = 0, .end = 2}}, 0.5F);
 
-  const std::optional<CheckpointFrame> checkpoint =
+  const std::vector<CheckpointFrame> checkpoint =
       progress.Checkpoint(1.0, std::stop_token());
 
-  ASSERT_TRUE(checkpoint.has_value());
-  const CheckpointFrame frame = checkpoint.value_or(CheckpointFrame{});
+  ASSERT_EQ(checkpoint.size(), 1U);
+  const CheckpointFrame& frame = checkpoint.front();
   ASSERT_EQ(frame.products.size(), 2U);
   const CheckpointProduct& product0 = frame.products.at(0);
   EXPECT_EQ(product0.ranges, (device::PassRanges{{.first = 0, .end = 6}}));
@@ -115,45 +116,106 @@ TEST(FrameProgressTest, ACheckpointHoldsEveryProductRendering) {
 
 TEST(FrameProgressTest, ACheckpointWaitsForNoDeviceThatHasNotBegun) {
   FrameProgress progress;
-  progress.BeginFrame(1.0, {OnePixel(8)});
+  const std::uint64_t frame1 = progress.BeginFrame(1.0, {OnePixel(8)});
   Rendering rendering;
-  progress.BeginProduct(0, rendering.View());
+  progress.BeginProduct(frame1, 0, rendering.View());
   // The first device has returned. The second, awaited, has neither begun
   // nor copied anything for the request the checkpoint raises: were a
   // checkpoint to wait for it, it would wait until the device reached the
   // product, which here is never, and the test would time out.
   rendering.Returned(0, {{.first = 0, .end = 3}}, 1.0F);
 
-  const std::optional<CheckpointFrame> checkpoint =
+  const std::vector<CheckpointFrame> checkpoint =
       progress.Checkpoint(1.0, std::stop_token());
 
-  ASSERT_TRUE(checkpoint.has_value());
-  EXPECT_EQ(checkpoint.value_or(CheckpointFrame{}).products.at(0).ranges,
+  ASSERT_EQ(checkpoint.size(), 1U);
+  EXPECT_EQ(checkpoint.front().products.at(0).ranges,
             (device::PassRanges{{.first = 0, .end = 3}}));
 }
 
 TEST(FrameProgressTest, AnEndedProductHoldsItsBuffersAndLeavesTheOthers) {
   FrameProgress progress;
-  progress.BeginFrame(1.0, {OnePixel(4), OnePixel(4)});
+  const std::uint64_t frame1 =
+      progress.BeginFrame(1.0, {OnePixel(4), OnePixel(4)});
   Rendering first;
   Rendering second;
-  progress.BeginProduct(0, first.View());
-  progress.BeginProduct(1, second.View());
+  progress.BeginProduct(frame1, 0, first.View());
+  progress.BeginProduct(frame1, 1, second.View());
   second.Returned(0, {{.first = 0, .end = 1}}, 0.0F);
   const std::array<float, 1> buffer{1.5F};
-  progress.EndProduct(0, device::PassRanges{{.first = 0, .end = 4}},
+  progress.EndProduct(frame1, 0, device::PassRanges{{.first = 0, .end = 4}},
                       {std::span<const float>(buffer)});
 
-  const std::optional<CheckpointFrame> checkpoint =
+  const std::vector<CheckpointFrame> checkpoint =
       progress.Checkpoint(1.0, std::stop_token());
 
-  ASSERT_TRUE(checkpoint.has_value());
-  const CheckpointFrame frame = checkpoint.value_or(CheckpointFrame{});
+  ASSERT_EQ(checkpoint.size(), 1U);
+  const CheckpointFrame& frame = checkpoint.front();
   EXPECT_EQ(frame.products.at(0).ranges,
             (device::PassRanges{{.first = 0, .end = 4}}));
   EXPECT_FLOAT_EQ(frame.products.at(0).vars.at(0).means.at(0), 1.5F);
   EXPECT_EQ(frame.products.at(1).ranges,
             (device::PassRanges{{.first = 0, .end = 1}}));
+}
+
+// One device has moved on to frame 2 while the other finishes frame 1: the
+// checkpoint holds both frames, the oldest first.
+TEST(FrameProgressTest, ACheckpointHoldsBothFramesInProgress) {
+  FrameProgress progress;
+  const std::uint64_t frame1 = progress.BeginFrame(1.0, {OnePixel(8)});
+  const std::uint64_t frame2 = progress.BeginFrame(2.0, {OnePixel(8)});
+  Rendering older;
+  Rendering newer;
+  progress.BeginProduct(frame1, 0, older.View());
+  progress.BeginProduct(frame2, 0, newer.View());
+  older.Returned(0, {{.first = 0, .end = 8}}, 3.5F);
+  newer.Returned(1, {{.first = 0, .end = 2}}, 0.5F);
+
+  const std::vector<CheckpointFrame> checkpoint =
+      progress.Checkpoint(1.0, std::stop_token());
+
+  ASSERT_EQ(checkpoint.size(), 2U);
+  EXPECT_EQ(checkpoint.at(0).frame, 1.0);
+  EXPECT_EQ(checkpoint.at(0).products.at(0).ranges,
+            (device::PassRanges{{.first = 0, .end = 8}}));
+  EXPECT_EQ(checkpoint.at(1).frame, 2.0);
+  EXPECT_EQ(checkpoint.at(1).products.at(0).ranges,
+            (device::PassRanges{{.first = 0, .end = 2}}));
+  EXPECT_FLOAT_EQ(checkpoint.at(1).products.at(0).vars.at(0).means.at(0), 0.5F);
+}
+
+// Once frame 1 is written, the checkpoint holds frame 2 alone; once frame 2
+// is too, the frame named, which has not started, with no pass.
+TEST(FrameProgressTest, AWrittenFrameLeavesTheCheckpoint) {
+  FrameProgress progress;
+  const std::uint64_t frame1 = progress.BeginFrame(1.0, {OnePixel(4)});
+  const std::uint64_t frame2 = progress.BeginFrame(2.0, {OnePixel(4)});
+  const std::array<float, 1> buffer{1.5F};
+  progress.EndProduct(frame1, 0, device::PassRanges{{.first = 0, .end = 4}},
+                      {std::span<const float>(buffer)});
+  progress.EndProduct(frame2, 0, device::PassRanges{{.first = 0, .end = 4}},
+                      {std::span<const float>(buffer)});
+
+  progress.EndFrame();
+  const std::vector<CheckpointFrame> second =
+      progress.Checkpoint(2.0, std::stop_token());
+  progress.EndFrame();
+  const std::vector<CheckpointFrame> after =
+      progress.Checkpoint(3.0, std::stop_token());
+
+  ASSERT_EQ(second.size(), 1U);
+  EXPECT_EQ(second.front().frame, 2.0);
+  EXPECT_EQ(second.front().products.at(0).ranges.passes(), 4U);
+  ASSERT_EQ(after.size(), 1U);
+  EXPECT_EQ(after.front().frame, 3.0);
+  EXPECT_EQ(after.front().products.at(0).ranges.passes(), 0U);
+  EXPECT_TRUE(after.front().products.at(0).file.empty());
+}
+
+TEST(FrameProgressTest, NoCheckpointBeforeAnyFrame) {
+  FrameProgress progress;
+
+  EXPECT_TRUE(progress.Checkpoint(1.0, std::stop_token()).empty());
 }
 
 }  // namespace

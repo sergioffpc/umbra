@@ -14,8 +14,8 @@
 //    keep their own threads.
 // 2. A scratch directory of its own, under GoogleTest's temporary
 //    directory, gets the stage's text as scene.usda.
-// 3. OpenSession opens it on cpu0, its products' relative files resolved
-//    against the scratch directory.
+// 3. OpenSession opens it on cpu0, or on the devices given, its products'
+//    relative files resolved against the scratch directory.
 
 #include "stage_render.h"
 
@@ -105,8 +105,17 @@ StageRender::~StageRender() {
   std::filesystem::remove_all(directory_, error);
 }
 
+std::expected<void, Error> StageRender::Initialize() {
+  return InitializeLibraries();
+}
+
 std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
     std::string_view usda) {
+  return Open(usda, {});
+}
+
+std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
+    std::string_view usda, std::span<device::Device* const> devices) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
@@ -125,6 +134,9 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
     }
   }
   auto render = std::make_unique<StageRender>(*directory, std::move(scene));
+  if (!devices.empty()) {
+    render->devices_.assign(devices.begin(), devices.end());
+  }
   auto session =
       OpenSession(render->scene_.string(),
                   LoadOptions{.settings = {}, .directory = directory->string()},
@@ -138,7 +150,10 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 
 std::expected<FrameEnd, Error> StageRender::RenderFrame(
     std::optional<double> frame) {
-  return session().RenderFrame(frame);
+  if (auto started = session().StartFrame(frame); !started.has_value()) {
+    return std::unexpected(started.error());
+  }
+  return session().FinishFrame();
 }
 
 std::span<const float> StageRender::Pixels(std::string_view var,

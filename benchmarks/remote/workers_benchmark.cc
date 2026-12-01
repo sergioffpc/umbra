@@ -432,7 +432,7 @@ void BM_FilmReturn(benchmark::State& state, Medium medium) {
         workers.Render(frame, passes, film, batches).has_value();
     state.PauseTiming();
     const std::vector<device::WorkerFigures> figures =
-        workers.last_render_workers();
+        workers.TakeRenderWorkers(passes);
     bytes += figures.empty() ? 0 : figures.front().received_bytes;
     state.ResumeTiming();
     if (!rendered) {

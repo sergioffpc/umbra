@@ -281,7 +281,9 @@ struct DeviceCommitStatistics {
 // The commit of a frame: the change set copied into every device's memory,
 // and their acceleration structures updated (src/delegate/commit.h).
 struct CommitStatistics {
-  // Its time: from the change set's build to the slowest device's end.
+  // Its time: the change set's build, then the slowest device's commit;
+  // the devices commit as each leaves the frame before, so not the span to
+  // the last device's end.
   PhaseTime time{};
   // The devices committed to.
   std::uint64_t devices = 0;

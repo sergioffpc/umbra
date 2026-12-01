@@ -110,11 +110,11 @@ which its devices then take in batches from a counter of its own
 (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
 
 **Snapshot**:
-The change set of the whole stage as of the last commit, every prim added,
-that a worker joining a run in progress commits first; the change sets of
-later commits follow it. The coordinator writes it from its own copy of the
-stage, kept by the device that stands for its workers
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+The change set of the whole stage as of the oldest frame in progress, every
+prim added, that a worker joining a run in progress commits first; the
+change sets of later frames and commits follow it. The coordinator writes
+it from its own copy of the stage, kept by the device that stands for its
+workers (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **Returned range**:
 Sample passes of a block the coordinator handed out and must hand out
@@ -122,8 +122,11 @@ again: the passes a worker that leaves did not render, the rest of the
 block it was rendering and every block after it. They join a list the
 coordinator keeps beside the product's counter. A worker that asks for a
 block takes a returned range before new passes, and a device of the
-coordinator takes one once the counter has no new pass
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+coordinator takes one once the counter has no new pass, coming back to the
+product for it when it has already left it, its render data rebuilt to the
+product's frame when no device holds that frame any more
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
+docs/adr/0027-devices-run-one-frame-ahead.md).
 
 ## What umbra renders
 
@@ -230,6 +233,14 @@ checkpoint, its report and its movies, at `<root>/<scene>/<settings>/`. It
 belongs to umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ output directory, render folder
 
+**Frame in progress**:
+A frame of a run that a device has committed and that is not finished,
+its products not all merged and written: the oldest such frame, and the
+next, which the devices that found no pass left in the oldest have moved
+to, so a run has two at most
+(docs/adr/0027-devices-run-one-frame-ahead.md).
+_Avoid:_ frame in flight
+
 **Checkpoint**:
 The one file that holds a run's frames in progress, their films and the
 passes they hold, with the run's identity, from which a suspended or
@@ -239,13 +250,13 @@ _Avoid:_ snapshot (a worker's snapshot is a change set)
 
 **Suspend**:
 Stopping a running run so that it can be resumed: its devices finish the
-batch each renders, and its frame in progress is written to its checkpoint
+batch each renders, and its frames in progress are written to its checkpoint
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
 Stopping a running run for good: its devices finish the batch each renders,
-nothing of its frame in progress is written, and its checkpoint is deleted
+nothing of its frames in progress is written, and its checkpoint is deleted
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ abort, kill
 

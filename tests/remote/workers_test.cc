@@ -633,6 +633,10 @@ void ExpectEveryPassOnce(const Product& product, const PassTally& tally,
   }
 }
 
+// How long a worker of the test is given to commit the first change set,
+// which it commits at once, as it has no product yet.
+constexpr std::chrono::seconds kCommitWait{5};
+
 // Waits until every worker's join has reached the coordinator, which the
 // test sees as their devices committing the first change set; the commit
 // waits for the joins on their way, but a link not yet accepted is not
@@ -643,13 +647,28 @@ void ExpectEveryPassOnce(const Product& product, const PassTally& tally,
   if (!workers.Commit(device::ChangeSet{}).has_value()) {
     return ::testing::AssertionFailure() << "the first commit failed";
   }
+  const auto deadline = std::chrono::steady_clock::now() + kCommitWait;
   for (const TestWorker* worker : joined) {
+    while (worker->device().commits() == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     if (worker->device().commits() != 1) {
       return ::testing::AssertionFailure()
              << "a worker joined too late to render";
     }
   }
   return ::testing::AssertionSuccess();
+}
+
+// Waits up to kCommitWait until `commits` gives 1, and says whether it
+// does.
+bool HasCommittedOnce(const std::function<int()>& commits) {
+  const auto deadline = std::chrono::steady_clock::now() + kCommitWait;
+  while (commits() == 0 && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return commits() == 1;
 }
 
 TEST(WorkersTest, AWorkerThatLeavesMidProductLeavesEveryPassOnceInTheMerge) {
@@ -728,7 +747,8 @@ TEST(WorkersTest, AWorkerSilentForFiveSecondsHasItsPassesRenderedByTheOthers) {
   FailingWorker failing(network, held);
   const std::array<TestWorker*, 1> joined = {&alive};
   ASSERT_TRUE(CommitOnceJoined(*workers, joined));
-  ASSERT_EQ(failing.device().commits(), 1);
+  ASSERT_TRUE(
+      HasCommittedOnce([&failing] { return failing.device().commits(); }));
   const std::array<device::Device*, 1> devices = {workers.get()};
 
   Product product;
@@ -758,7 +778,8 @@ TEST(WorkersTest, AClosedConnectionFailsAWorkerAtOnce) {
   FailingWorker failing(network, held);
   const std::array<TestWorker*, 1> joined = {&alive};
   ASSERT_TRUE(CommitOnceJoined(*workers, joined));
-  ASSERT_EQ(failing.device().commits(), 1);
+  ASSERT_TRUE(
+      HasCommittedOnce([&failing] { return failing.device().commits(); }));
   const std::array<device::Device*, 1> devices = {workers.get()};
 
   Product product;
@@ -831,7 +852,8 @@ TEST(WorkerTest, RendersAProductOfTheMostSamplesPerPixelUntilStopped) {
   });
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   ASSERT_TRUE(workers->Commit(device::ChangeSet{}).has_value());
-  ASSERT_EQ(device.commits(), 1) << "the worker joined too late to render";
+  ASSERT_TRUE(HasCommittedOnce([&device] { return device.commits(); }))
+      << "the worker joined too late to render";
   const std::array<device::Device*, 1> devices = {workers.get()};
 
   Product huge;

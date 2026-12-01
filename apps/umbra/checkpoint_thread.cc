@@ -5,7 +5,7 @@
 // described in checkpoint_thread.h, the file in checkpoint.h.
 //
 // 1. A write takes the writing lock, so that the thread's and the
-//    suspend's never overlap, then the checkpoint of the frame in progress
+//    suspend's never overlap, then the checkpoint of the frames in progress
 //    from the session, which waits for the devices' copies of their films.
 // 2. It writes the file (WriteCheckpoint).
 // 3. Its time, as its phase measured it, and its bytes add to the figures
@@ -25,6 +25,7 @@
 #include <stop_token>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "checkpoint.h"
 #include "umbra/core/error.h"
@@ -98,12 +99,12 @@ std::expected<bool, Error> Checkpoints::Write(const std::stop_token& stop,
   // the wait for the devices' copies, which is what the render waits on it.
   core::ProgressPhase phase("Writing checkpoint", "files", 1,
                             core::ProgressRate::kHidden, line);
-  const std::optional<delegate::CheckpointFrame> taken =
+  const std::vector<delegate::CheckpointFrame> taken =
       session_->Checkpoint(frame, stop);
-  if (!taken.has_value()) {
+  if (taken.empty()) {
     return false;
   }
-  const auto written = WriteCheckpoint(path_, identity_, *taken);
+  const auto written = WriteCheckpoint(path_, identity_, taken);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }

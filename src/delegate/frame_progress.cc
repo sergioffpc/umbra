@@ -4,8 +4,8 @@
 // How the checkpoint of a frame in progress is taken; what it holds is in
 // include/umbra/delegate/checkpoint.h.
 //
-// 1. Under the lock, it raises a copy request of the product rendering, if
-//    the frame asked for is the one in progress and a product renders.
+// 1. Under the lock, it raises a copy request of every product rendering,
+//    of every frame in progress.
 // 2. Without the lock, it waits, polling every few milliseconds, until each
 //    device to wait for has a copy that answers the request, or its render
 //    has returned, or the product has ended. A device copies its film after
@@ -15,8 +15,9 @@
 //    rendering merges its devices' copies into new means, each read under
 //    its film's lock with the ranges of its passes, so that the ranges are
 //    exactly the passes the means average (device::MergeFilms); any other
-//    product has means of 0 and no pass. A frame that has not started is
-//    its products before, none started.
+//    product has means of 0 and no pass. With no frame in progress, it is
+//    the frame asked for, with the products of the frame begun last, none
+//    started.
 // 4. Without the lock, it reads the size and modification time of every
 //    file the devices hold.
 
@@ -30,6 +31,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -128,16 +130,16 @@ FileStamp StampOf(const std::string& path) {
 
 }  // namespace
 
-void FrameProgress::BeginFrame(std::optional<double> frame,
-                               std::vector<ProgressProduct> products) {
+std::uint64_t FrameProgress::BeginFrame(std::optional<double> frame,
+                                        std::vector<ProgressProduct> products) {
   const std::scoped_lock lock(mutex_);
-  state_ = FrameState::kStarted;
-  frame_ = frame;
-  entries_.clear();
-  entries_.reserve(products.size());
-  for (ProgressProduct& product : products) {
-    entries_.push_back({
-        .product = std::move(product),
+  InProgress& begun = frames_.emplace_back();
+  begun.number = begun_++;
+  begun.frame = frame;
+  begun.entries.reserve(products.size());
+  for (const ProgressProduct& product : products) {
+    begun.entries.push_back({
+        .product = product,
         .stage = Stage::kPending,
         .ranges = {},
         .buffers = {},
@@ -145,45 +147,54 @@ void FrameProgress::BeginFrame(std::optional<double> frame,
         .serial = 0,
     });
   }
+  last_ = std::move(products);
+  return begun.number;
 }
 
-void FrameProgress::BeginProduct(std::size_t index,
+FrameProgress::Entry* UMBRA_NULLABLE FrameProgress::Find(std::uint64_t frame,
+                                                         std::size_t index) {
+  for (InProgress& in_progress : frames_) {
+    if (in_progress.number == frame && index < in_progress.entries.size()) {
+      return &in_progress.entries.at(index);
+    }
+  }
+  return nullptr;
+}
+
+void FrameProgress::BeginProduct(std::uint64_t frame, std::size_t index,
                                  const RenderingProduct& rendering) {
   const std::scoped_lock lock(mutex_);
-  if (index >= entries_.size()) {
+  Entry* const UMBRA_NULLABLE entry = Find(frame, index);
+  if (entry == nullptr) {
     return;
   }
-  Entry& entry = entries_.at(index);
-  entry.stage = Stage::kRendering;
-  entry.rendering = rendering;
-  entry.serial = ++serial_;
+  entry->stage = Stage::kRendering;
+  entry->rendering = rendering;
+  entry->serial = ++serial_;
 }
 
-void FrameProgress::EndProduct(std::size_t index,
+void FrameProgress::EndProduct(std::uint64_t frame, std::size_t index,
                                std::optional<device::PassRanges> ranges,
                                std::vector<std::span<const float>> buffers) {
   const std::scoped_lock lock(mutex_);
-  if (index >= entries_.size()) {
+  Entry* const UMBRA_NULLABLE entry = Find(frame, index);
+  if (entry == nullptr) {
     return;
   }
-  Entry& entry = entries_.at(index);
-  entry.rendering.reset();
+  entry->rendering.reset();
   if (!ranges.has_value()) {
-    entry.stage = Stage::kPending;
+    entry->stage = Stage::kPending;
     return;
   }
-  entry.stage = Stage::kRendered;
-  entry.ranges = *std::move(ranges);
-  entry.buffers = std::move(buffers);
+  entry->stage = Stage::kRendered;
+  entry->ranges = *std::move(ranges);
+  entry->buffers = std::move(buffers);
 }
 
 void FrameProgress::EndFrame() {
   const std::scoped_lock lock(mutex_);
-  state_ = FrameState::kEnded;
-  for (Entry& entry : entries_) {
-    entry.stage = Stage::kPending;
-    entry.buffers.clear();
-    entry.rendering.reset();
+  if (!frames_.empty()) {
+    frames_.pop_front();
   }
 }
 
@@ -192,43 +203,54 @@ void FrameProgress::SetFiles(std::vector<std::string> files) {
   files_ = std::move(files);
 }
 
-std::optional<CheckpointFrame> FrameProgress::Checkpoint(
+std::vector<CheckpointFrame> FrameProgress::Checkpoint(
     std::optional<double> frame, const std::stop_token& stop) {
   {
     const std::scoped_lock lock(mutex_);
-    if (entries_.empty()) {
-      return std::nullopt;
+    if (begun_ == 0) {
+      return {};
     }
   }
-  if (const std::vector<Raised> raised = Raise(frame); !raised.empty()) {
+  if (const std::vector<Raised> raised = Raise(); !raised.empty()) {
     while (!stop.stop_requested() && !IsAnswered(raised)) {
       std::this_thread::sleep_for(kPoll);
     }
   }
-  CheckpointFrame checkpoint = Build(frame);
+  std::vector<CheckpointFrame> checkpoint = Build(frame);
   std::vector<std::string> files;
   {
     const std::scoped_lock lock(mutex_);
     files = files_;
   }
-  checkpoint.files.reserve(files.size());
+  std::vector<FileStamp> stamps;
+  stamps.reserve(files.size());
   for (const std::string& file : files) {
-    checkpoint.files.push_back(StampOf(file));
+    stamps.push_back(StampOf(file));
+  }
+  for (CheckpointFrame& in_progress : checkpoint) {
+    in_progress.files = stamps;
   }
   return checkpoint;
 }
 
-std::vector<FrameProgress::Raised> FrameProgress::Raise(
-    std::optional<double> frame) {
+std::vector<FrameProgress::Raised> FrameProgress::Raise() {
   const std::scoped_lock lock(mutex_);
   std::vector<Raised> raised;
-  if (state_ != FrameState::kStarted || frame_ != frame) {
-    return raised;
+  for (const InProgress& in_progress : frames_) {
+    const std::vector<Raised> in_frame = RaiseIn(in_progress);
+    raised.insert(raised.end(), in_frame.begin(), in_frame.end());
   }
+  return raised;
+}
+
+std::vector<FrameProgress::Raised> FrameProgress::RaiseIn(
+    const InProgress& in_progress) {
+  std::vector<Raised> raised;
   std::size_t index = 0;
-  for (const Entry& entry : entries_) {
+  for (const Entry& entry : in_progress.entries) {
     if (entry.rendering.has_value()) {
       raised.push_back({
+          .frame = in_progress.number,
           .index = index,
           .serial = entry.serial,
           .request = entry.rendering->copies->Raise(),
@@ -246,8 +268,7 @@ bool FrameProgress::IsAnswered(std::span<const Raised> raised) {
   std::vector<std::pair<const RenderingProduct*, std::uint64_t>> rendering;
   rendering.reserve(raised.size());
   for (const Raised& one : raised) {
-    const Entry* const UMBRA_NULLABLE entry =
-        one.index < entries_.size() ? &entries_.at(one.index) : nullptr;
+    const Entry* const UMBRA_NULLABLE entry = Find(one.frame, one.index);
     if (entry != nullptr && entry->rendering.has_value() &&
         entry->serial == one.serial) {
       rendering.emplace_back(&*entry->rendering, one.request);
@@ -273,17 +294,37 @@ bool FrameProgress::IsAnswered(const RenderingProduct& rendering,
       });
 }
 
-CheckpointFrame FrameProgress::Build(std::optional<double> frame) {
+std::vector<CheckpointFrame> FrameProgress::Build(std::optional<double> frame) {
   const std::scoped_lock lock(mutex_);
-  const bool started = state_ == FrameState::kStarted && frame_ == frame;
-  CheckpointFrame checkpoint{.frame = frame, .products = {}, .files = {}};
-  checkpoint.products.reserve(entries_.size());
-  for (const Entry& entry : entries_) {
-    CheckpointProduct& product =
-        checkpoint.products.emplace_back(Empty(entry.product));
-    if (!started) {
-      continue;
+  std::vector<CheckpointFrame> checkpoint;
+  if (frames_.empty()) {
+    CheckpointFrame& next = checkpoint.emplace_back(CheckpointFrame{
+        .frame = frame,
+        .products = {},
+        .files = {},
+    });
+    next.products.reserve(last_.size());
+    for (const ProgressProduct& product : last_) {
+      next.products.push_back(Empty(product));
     }
+    return checkpoint;
+  }
+  for (const InProgress& in_progress : frames_) {
+    checkpoint.push_back(CheckpointOf(in_progress));
+  }
+  return checkpoint;
+}
+
+CheckpointFrame FrameProgress::CheckpointOf(const InProgress& in_progress) {
+  CheckpointFrame out{
+      .frame = in_progress.frame,
+      .products = {},
+      .files = {},
+  };
+  out.products.reserve(in_progress.entries.size());
+  for (const Entry& entry : in_progress.entries) {
+    CheckpointProduct& product =
+        out.products.emplace_back(Empty(entry.product));
     product.file = entry.product.file;
     if (entry.stage == Stage::kRendered) {
       CopyRendered(entry.buffers, entry.ranges, product);
@@ -292,7 +333,7 @@ CheckpointFrame FrameProgress::Build(std::optional<double> frame) {
       MergeRendering(*entry.rendering, product);
     }
   }
-  return checkpoint;
+  return out;
 }
 
 }  // namespace umbra::delegate::internal

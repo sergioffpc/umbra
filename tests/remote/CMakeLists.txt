@@ -12,6 +12,7 @@ umbra_add_test(
   change_set_wire_test.cc
   films_test.cc
   workers_test.cc
+  frames_ahead_test.cc
   late_worker_test.cc
   returned_passes_test.cc
   DEPENDS

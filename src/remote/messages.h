@@ -10,9 +10,10 @@
 //   kind           connection  from         payload
 //   kJoin          control     worker       host, device names
 //   kHeartbeat     control     both         nothing
-//   kChangeSet     data        coordinator  the change set
+//   kChangeSet     data        coordinator  frame, when to commit, the
+//                                           change set
 //   kCommitted     control     worker       work time, bytes held
-//   kProduct       control     coordinator  product, frame parameters
+//   kProduct       control     coordinator  product, frame, frame parameters
 //   kBlockRequest  control     worker       product, passes wanted, taken
 //   kBlock         control     coordinator  product, first pass, end
 //   kFilm          data        worker       product, passes, work, each
@@ -23,7 +24,11 @@
 //   kLeave         control     worker       product, taken, ranges returned
 //
 // A product is numbered by the coordinator, from 0, in the order of its run,
-// so that a message about one product is never taken for another's.
+// so that a message about one product is never taken for another's. A frame
+// is numbered by the commits, from 0: a change set, a snapshot included,
+// carries the frame it brings a worker's devices to, and a product the frame
+// it belongs to, which the worker's devices commit to before rendering it
+// (include/umbra/remote/workers.h).
 
 #ifndef UMBRA_REMOTE_MESSAGES_H_
 #define UMBRA_REMOTE_MESSAGES_H_
@@ -61,6 +66,33 @@ struct JoinMessage {
   std::vector<std::string> devices;
 };
 
+// When a worker's devices commit a change set.
+enum class CommitWhen : std::uint8_t {
+  // As they move to its frame: before the first product of that frame, or
+  // of a later one, they render.
+  kWithItsFrame,
+  // As soon as it has arrived: a worker sent no product yet, which renders
+  // nothing until it has.
+  kAtOnce,
+};
+
+// The fields of kChangeSet before the change set itself.
+struct ChangeSetHeader {
+  // The frame the change set brings the devices to.
+  std::uint32_t frame = 0;
+  // See CommitWhen.
+  CommitWhen commit = CommitWhen::kWithItsFrame;
+};
+
+// kChangeSet, as a worker reads its header.
+struct ChangeSetMessage {
+  // Its header.
+  ChangeSetHeader header;
+  // The change set, as src/remote/change_set_wire.h lays it out, viewing the
+  // payload.
+  std::span<const std::byte> changes;
+};
+
 // kCommitted: what a worker's commit took.
 struct CommittedMessage {
   // From the change set's arrival, whole, to the end of its devices'
@@ -74,6 +106,8 @@ struct CommittedMessage {
 struct ProductMessage {
   // The product's number in the run.
   std::uint32_t product = 0;
+  // The number of the frame it belongs to.
+  std::uint32_t frame_number = 0;
   // Its frame parameters, but its vars, which `vars` holds, and its
   // mirroring, which is kAtTheEnd: a worker copies its films once.
   device::FrameParameters frame;
@@ -181,10 +215,16 @@ void WriteCommitted(const CommittedMessage& committed, WireWriter& out);
 [[nodiscard]] std::expected<CommittedMessage, core::Error> ReadCommitted(
     std::span<const std::byte> payload);
 
-// See above: kProduct, of the product numbered `product`, rendered with
-// `frame`, whose vars' pixels are left out.
-void WriteProduct(std::uint32_t product, const device::FrameParameters& frame,
-                  WireWriter& out);
+// See above: kChangeSet's header, which the change set follows.
+void WriteChangeSetHeader(const ChangeSetHeader& header, WireWriter& out);
+// See above: kChangeSet, its header read, the change set viewing `payload`.
+[[nodiscard]] std::expected<ChangeSetMessage, core::Error> ReadChangeSetHeader(
+    std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
+
+// See above: kProduct, of the product numbered `product` of frame
+// `frame_number`, rendered with `frame`, whose vars' pixels are left out.
+void WriteProduct(std::uint32_t product, std::uint32_t frame_number,
+                  const device::FrameParameters& frame, WireWriter& out);
 // See above: kProduct.
 [[nodiscard]] std::expected<ProductMessage, core::Error> ReadProduct(
     std::span<const std::byte> payload);

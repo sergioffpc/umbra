@@ -5,42 +5,51 @@
 // in include/umbra/remote/worker.h, and the run in
 // include/umbra/remote/workers.h.
 //
-// 1. It sends its join, then starts two threads: one sends a heartbeat
-//    every second, the other reads the data connection, and has the
-//    devices commit each change set, then answers on the control
-//    connection.
-// 2. The calling thread reads the control connection: a product starts a
-//    thread that renders it; a block goes to the feed of the product
+// 1. It sends its join, then starts three threads: one sends a heartbeat
+//    every second; one reads the data connection, reads each change set
+//    into storage of its own and queues it, with its frame; one renders,
+//    taking the queued change sets and products in the order of the
+//    protocol.
+// 2. The calling thread reads the control connection: a product is queued
+//    for the rendering thread; a block goes to the feed of the product
 //    rendering; the end of the run, a closed connection, its data
 //    connection's reader finding that closed, or kSilence with nothing
 //    heard ends the service, and a request to stop has it leave first
 //    (step 5).
-// 3. A product's thread installs a BlockFeed, which asks for blocks over
-//    the control connection, and a PassCounter fed by it, has every device
-//    render from it on a host thread of its own, then merges the devices'
-//    films in their order and sends the result, or the failure. The feed's
-//    last block size is where the next product's feed starts.
-// 4. The feed installed is superseded, under the lock, when the next
-//    product arrives or the service ends: it is stopped, so the devices
-//    finish the batch they hold and take no more, and released, so the
-//    product's thread sends no film of it. Only then does the reader of
-//    the control connection join that thread, which never waits for a
-//    block the reader would have to deliver. A product's thread that comes
-//    to install its feed once the service has ended, or a later product
-//    has arrived, renders nothing.
+// 3. The rendering thread waits until a change set to commit at once is
+//    queued, which the devices commit, after every change set queued
+//    before it, each on a host thread of its own, and it answers each; or until
+//    the oldest product is queued and the change set of its frame has arrived.
+//    It then has the devices commit every change set queued up to that frame,
+//    in order, answering each, installs a BlockFeed for the product, which asks
+//    for blocks over the control connection, and a PassCounter fed by it, has
+//    every device render from it on a host thread of its own, then merges the
+//    devices' films in their order and sends the result, or the failure. The
+//    feed's last block size is where the next product's feed starts. So the
+//    devices render each product from the frame it belongs to, and hold the
+//    frame they render while the next one's change set waits in the queue.
+//    A product of a frame before the one the devices hold, sent to render
+//    passes returned to a frame every other worker has left, waits for the
+//    rebuild that takes the devices back to it, which comes, to commit at
+//    once, on the data connection while the product comes on the control
+//    one.
+// 4. When the service ends, under the lock, the feed installed is stopped,
+//    so the devices finish the batch they hold and take no more, and
+//    released, so the rendering thread sends no film of it; the rendering
+//    thread takes nothing more from the queues.
 // 5. To leave, the reader of the control connection marks the service as
-//    leaving, under the lock, so that no product's thread installs a feed
-//    after, and has the feed in use leave: its devices take nothing more.
-//    It joins the product's thread, which sends the film of the passes
-//    taken, as its feed is still in use. It then sends the leave, with the
-//    product of the feed installed last, kept after it is released since
-//    the coordinator may still render that product, its passes taken and
-//    the rest of its blocks, and reads the control connection, dropping
-//    what comes, until the coordinator's answer or the connection's close,
-//    however long: the coordinator answers once it has read the film, so
-//    that the close, which resets the connection when bytes sent to the
-//    worker are unread, drops nothing it still needs. A second signal ends
-//    the wait, and the worker, at once.
+//    leaving, under the lock, so that the rendering thread takes nothing
+//    more from the queues, and has the feed in use leave: its devices take
+//    nothing more. It joins the rendering thread, which sends the film of
+//    the passes taken, as its feed is still in use. It then sends the
+//    leave, with the product of the feed installed last, kept after it is
+//    released since the coordinator may still render that product, its
+//    passes taken and the rest of its blocks, and reads the control
+//    connection, dropping what comes, until the coordinator's answer or the
+//    connection's close, however long: the coordinator answers once it has
+//    read the films, so that the close, which resets the connection when
+//    bytes sent to the worker are unread, drops nothing it still needs. A
+//    second signal ends the wait, and the worker, at once.
 // 6. At the end, both connections are closed, and every thread is joined.
 
 #include "umbra/remote/worker.h"
@@ -48,8 +57,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <expected>
 #include <format>
 #include <functional>
@@ -103,8 +114,7 @@ std::size_t IndexOf(std::span<device::Device* const> devices,
 enum class FilmFate : std::uint8_t {
   // Its feed was still in use: the coordinator waits for the film.
   kSent,
-  // Its feed was superseded, by the next product or the end of the
-  // service: nobody waits for the film.
+  // Its feed was released as the service ended: nobody waits for the film.
   kDropped,
 };
 
@@ -121,6 +131,32 @@ struct DeviceFilms {
 // pixel, a number from the network, which could otherwise ask a log of
 // 2^32 records of each device.
 constexpr std::size_t kLoggedBatches = 1;
+// A change set read from the data connection, waiting for the devices to
+// move to its frame.
+struct QueuedChangeSet {
+  // Its header: its frame, and when to commit it.
+  internal::ChangeSetHeader header;
+  // The change set, in storage of its own; never null.
+  std::unique_ptr<internal::ReceivedChangeSet> changes;
+  // When it had arrived whole: its commit's work counts from then, or from
+  // the product's start when the devices commit it as they move to it.
+  std::chrono::steady_clock::time_point arrived;
+};
+
+// Whether `queued` is to commit at once, not as the devices move to its
+// frame.
+bool IsAtOnce(const QueuedChangeSet& queued) {
+  return queued.header.commit == internal::CommitWhen::kAtOnce;
+}
+
+// What the rendering thread takes next.
+struct NextWork {
+  // The change sets to commit first, in order.
+  std::vector<QueuedChangeSet> change_sets;
+  // The product to render after them; none for change sets committed at
+  // once, or once the service no longer renders.
+  std::optional<internal::ProductMessage> product;
+};
 
 // One service of a coordinator: the threads of the worker's side.
 class Service {
@@ -175,19 +211,32 @@ class Service {
   // Reads the control connection, dropping what arrives, until the
   // coordinator answers the leave or the connection closes.
   void AwaitLeaveAnswer() const;
-  // Reads the data connection, committing each change set, until it
-  // closes, which it records in data_link_.
-  void ReceiveChangeSets();
-  // Has every device commit the change set of `payload`, and answers.
-  void Commit(std::span<const std::byte> payload);
-  // Starts rendering the product of `payload` on a thread of its own.
-  void StartProduct(std::span<const std::byte> payload);
-  // Renders the product of `message` on every device, and sends the film.
-  void RenderProduct(const internal::ProductMessage& message)
+  // Reads the data connection, queueing each change set, until it closes,
+  // which it records in data_link_.
+  void ReceiveChangeSets() UMBRA_EXCLUDES(mutex_);
+  // Queues the change set of `payload`, with its header.
+  void Queue(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
+  // Takes the queued work in the order of the protocol, and does it, until
+  // the service no longer renders.
+  void RenderQueued() UMBRA_EXCLUDES(mutex_);
+  // Waits until there is work to take, and takes it; none once the service
+  // no longer renders.
+  [[nodiscard]] std::optional<NextWork> AwaitWork() UMBRA_EXCLUDES(mutex_);
+  // Whether there is work to take: a change set to commit at once, or the
+  // oldest product, whose frame's change set has arrived, and of no frame
+  // before the one the devices hold.
+  [[nodiscard]] bool HasWork() const UMBRA_REQUIRES(mutex_);
+  // Has every device commit `queued`, and answers; reports a failure, and
+  // gives it.
+  [[nodiscard]] std::expected<void, Error> Commit(const QueuedChangeSet& queued)
+      UMBRA_EXCLUDES(mutex_);
+  // Renders the product of `message` on every device, and sends the film;
+  // its work counts from `start`.
+  void RenderProduct(const internal::ProductMessage& message,
+                     std::chrono::steady_clock::time_point start)
       UMBRA_EXCLUDES(mutex_);
   // A feed of product `number`'s blocks, installed as the feed in use;
-  // null once the service has ended or a later product has arrived, when
-  // nothing is to render.
+  // null once the service no longer renders.
   [[nodiscard]] std::shared_ptr<BlockFeed> Install(std::uint32_t number)
       UMBRA_EXCLUDES(mutex_);
   // Renders `frame` on every device, their batches taken from `feed` and
@@ -197,14 +246,11 @@ class Service {
   // Uninstalls `feed`, when it is still the feed in use, and says whether
   // its product's film is still wanted: only when it was.
   [[nodiscard]] FilmFate Release(const BlockFeed& feed) UMBRA_EXCLUDES(mutex_);
-  // Starts the threads that send heartbeats and commit change sets.
+  // Starts the threads that send heartbeats, read change sets and render.
   void StartThreads();
   // Ends the service: no feed installed any more, the connections closed,
   // every thread joined.
   void End() UMBRA_EXCLUDES(mutex_);
-  // Stops and uninstalls the feed in use, if any: its devices take no
-  // more, and its film is not sent.
-  void Supersede() UMBRA_REQUIRES(mutex_);
   // Merges the devices' `films` of product `number`, laid out as `layout`,
   // and sends the result, with `work`, the time its devices rendered it,
   // and their times rendering its batches.
@@ -212,6 +258,8 @@ class Service {
                 const DeviceFilms& films, std::chrono::nanoseconds work) const;
   // Gives the block of `payload` to the feed of its product.
   void GiveBlock(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
+  // Queues the product of `payload`.
+  void QueueProduct(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
   // Tells the coordinator `message` failed, and logs it.
   void Fail(std::string_view message) const;
 
@@ -245,8 +293,21 @@ class Service {
     kEnded,
   };
 
-  // Guards the feed and serving_.
+  // Guards the queues, the feed and serving_.
   std::mutex mutex_;
+  // Woken when a change set or a product is queued, and as the service
+  // stops rendering; waits on mutex_ itself.
+  std::condition_variable_any queued_;
+  // The change sets arrived and not yet committed, in the order they were
+  // sent.
+  std::deque<QueuedChangeSet> change_sets_ UMBRA_GUARDED_BY(mutex_);
+  // The frame of the last change set arrived; none before the first.
+  std::optional<std::uint32_t> arrived_frame_ UMBRA_GUARDED_BY(mutex_);
+  // The frame the devices hold: that of the last change set they
+  // committed; none before the first. Written by the rendering thread.
+  std::optional<std::uint32_t> held_frame_ UMBRA_GUARDED_BY(mutex_);
+  // The products arrived and not yet started, in the order they were sent.
+  std::deque<internal::ProductMessage> products_ UMBRA_GUARDED_BY(mutex_);
   // The feed of the product rendering; null between products.
   std::shared_ptr<BlockFeed> feed_ UMBRA_GUARDED_BY(mutex_);
   // A feed and the number of its product.
@@ -261,9 +322,6 @@ class Service {
   // since the coordinator may still be rendering its product after this
   // worker's part of it is done.
   NumberedFeed last_feed_ UMBRA_GUARDED_BY(mutex_);
-  // The number of the product that arrived last: the only one whose feed
-  // may be installed, and whose blocks go to it.
-  std::uint32_t product_ UMBRA_GUARDED_BY(mutex_) = 0;
   // See Serving.
   Serving serving_ UMBRA_GUARDED_BY(mutex_) = Serving::kOn;
   // The block size the next product's feed asks for first: one pass per
@@ -298,14 +356,19 @@ void Service::StartThreads() {
         *clock_);
   });
   receiving_ = std::jthread([this] { ReceiveChangeSets(); });
+  rendering_ = std::jthread([this] { RenderQueued(); });
 }
 
 void Service::End() {
   {
     const std::scoped_lock lock(mutex_);
     serving_ = Serving::kEnded;
-    Supersede();
+    if (feed_ != nullptr) {
+      feed_->Stop();
+      feed_.reset();
+    }
   }
+  queued_.notify_all();
   link_.control->Close();
   link_.data->Close();
   for (std::jthread* thread : {&beating_, &receiving_, &rendering_}) {
@@ -370,7 +433,7 @@ Service::Answered Service::Handle(const cluster::Received& received) {
     case MessageKind::kHeartbeat:
       break;
     case MessageKind::kProduct:
-      StartProduct(received.payload);
+      QueueProduct(received.payload);
       break;
     case MessageKind::kBlock:
       GiveBlock(received.payload);
@@ -389,24 +452,24 @@ Service::Answered Service::Handle(const cluster::Received& received) {
 
 void Service::Leave() {
   // The feed of the last product it rendered, in use or done: its passes
-  // taken are those of its film. Without one, it rendered nothing of the
-  // product that arrived last.
+  // taken are those of its film. Without one, it rendered nothing.
   std::shared_ptr<BlockFeed> feed;
   std::uint32_t product = 0;
   {
     const std::scoped_lock lock(mutex_);
     serving_ = Serving::kLeaving;
     feed = last_feed_.feed;
-    product = feed != nullptr ? last_feed_.product : product_;
+    product = last_feed_.product;
     if (feed_ != nullptr) {
       feed_->Leave();
     }
   }
+  queued_.notify_all();
   UMBRA_LOG_INFO(kCluster,
                  "Leaving the run: the devices finish the batches they "
                  "hold; interrupt again to end at once");
-  // The product's thread sends the film of the passes taken, its feed
-  // still being the one in use.
+  // The rendering thread sends the film of the passes taken, its feed
+  // still being the one in use, and takes nothing more.
   if (rendering_.joinable()) {
     rendering_.join();
   }
@@ -457,34 +520,136 @@ void Service::ReceiveChangeSets() {
                       cluster::MessageKindName(received->kind)));
       continue;
     }
-    Commit(received->payload);
+    Queue(received->payload);
   }
 }
 
-void Service::Commit(std::span<const std::byte> payload) {
-  const auto start = std::chrono::steady_clock::now();
-  const auto changes = internal::ReadChangeSet(payload);
+void Service::Queue(std::span<const std::byte> payload) {
+  const auto arrived = std::chrono::steady_clock::now();
+  const auto message = internal::ReadChangeSetHeader(payload);
+  if (!message.has_value()) {
+    Fail(message.error().message());
+    return;
+  }
+  auto changes = internal::ReadChangeSet(message->changes);
   if (!changes.has_value()) {
     Fail(changes.error().message());
     return;
   }
-  const device::ChangeSet& view = changes->view();
+  {
+    const std::scoped_lock lock(mutex_);
+    change_sets_.push_back({
+        .header = message->header,
+        .changes =
+            std::make_unique<internal::ReceivedChangeSet>(std::move(*changes)),
+        .arrived = arrived,
+    });
+    arrived_frame_ = message->header.frame;
+  }
+  queued_.notify_all();
+}
+
+void Service::QueueProduct(std::span<const std::byte> payload) {
+  auto message = internal::ReadProduct(payload);
+  if (!message.has_value()) {
+    Fail(message.error().message());
+    return;
+  }
+  {
+    const std::scoped_lock lock(mutex_);
+    products_.push_back(std::move(*message));
+  }
+  queued_.notify_all();
+}
+
+void Service::RenderQueued() {
+  core::ConfigureThreadFloatingPoint();
+  while (std::optional<NextWork> work = AwaitWork()) {
+    const auto start = std::chrono::steady_clock::now();
+    const bool committed = std::ranges::all_of(
+        work->change_sets, [this](const QueuedChangeSet& queued) {
+          return Commit(queued).has_value();
+        });
+    // A commit that failed leaves render data no product renders right
+    // from: the coordinator, told, stops the render.
+    if (committed && work->product.has_value()) {
+      RenderProduct(*work->product, start);
+    }
+  }
+}
+
+std::optional<NextWork> Service::AwaitWork() {
+  const std::scoped_lock lock(mutex_);
+  while (serving_ == Serving::kOn && !HasWork()) {
+    queued_.wait(mutex_);
+  }
+  if (serving_ != Serving::kOn) {
+    return std::nullopt;
+  }
+  NextWork work;
+  // A change set to commit at once is committed with every one before it,
+  // which it follows.
+  if (const auto last_at_once =
+          std::ranges::find_last_if(change_sets_, IsAtOnce);
+      !last_at_once.empty()) {
+    const auto end = std::next(last_at_once.begin());
+    std::ranges::move(change_sets_.begin(), end,
+                      std::back_inserter(work.change_sets));
+    change_sets_.erase(change_sets_.begin(), end);
+    return work;
+  }
+  // The devices move to the product's frame: they commit every change set
+  // up to it, in order, and keep the later ones for the frame after.
+  work.product = std::move(products_.front());
+  products_.pop_front();
+  while (!change_sets_.empty() &&
+         change_sets_.front().header.frame <= work.product->frame_number) {
+    work.change_sets.push_back(std::move(change_sets_.front()));
+    change_sets_.pop_front();
+  }
+  return work;
+}
+
+bool Service::HasWork() const {
+  if (std::ranges::any_of(change_sets_, IsAtOnce)) {
+    return true;
+  }
+  if (products_.empty() || !arrived_frame_.has_value()) {
+    return false;
+  }
+  const std::uint32_t frame = products_.front().frame_number;
+  // A product of a frame before the one the devices hold waits for the
+  // rebuild that takes them back to it, a change set to commit at once.
+  return *arrived_frame_ >= frame &&
+         (!held_frame_.has_value() || *held_frame_ <= frame);
+}
+
+std::expected<void, Error> Service::Commit(const QueuedChangeSet& queued) {
+  const auto start = std::chrono::steady_clock::now();
+  const device::ChangeSet& view = queued.changes->view();
   if (auto committed = device::OnEachDevice(
           devices_,
           [&view](device::Device& device) { return device.Commit(view); });
       !committed.has_value()) {
     Fail(committed.error().message());
-    return;
+    return std::unexpected(std::move(committed.error()));
+  }
+  {
+    const std::scoped_lock lock(mutex_);
+    held_frame_ = queued.header.frame;
   }
   internal::CommittedMessage answer{
-      .work = std::chrono::steady_clock::now() - start,
+      .work = std::chrono::steady_clock::now() -
+              (queued.header.commit == internal::CommitWhen::kAtOnce
+                   ? queued.arrived
+                   : start),
       .held_bytes = 0,
   };
   for (const device::Device* device : devices_) {
     answer.held_bytes += device->last_commit().held_bytes;
   }
-  UMBRA_LOG_DEBUG(kDevice, "commit: {} held, in {}",
-                  core::FormatBytes(answer.held_bytes),
+  UMBRA_LOG_DEBUG(kDevice, "commit of frame {}: {} held, in {}",
+                  queued.header.frame, core::FormatBytes(answer.held_bytes),
                   core::FormatDuration(answer.work));
   internal::WireWriter out;
   internal::WriteCommitted(answer, out);
@@ -494,32 +659,11 @@ void Service::Commit(std::span<const std::byte> payload) {
     UMBRA_LOG_DEBUG(kCluster, "the commit's answer not sent: {}",
                     sent.error().message());
   }
+  return {};
 }
 
-void Service::StartProduct(std::span<const std::byte> payload) {
-  auto message = internal::ReadProduct(payload);
-  if (!message.has_value()) {
-    Fail(message.error().message());
-    return;
-  }
-  // A new product ends the one before, whose film the coordinator no longer
-  // waits for: its devices stop taking, so its thread ends without a block
-  // from this thread.
-  {
-    const std::scoped_lock lock(mutex_);
-    Supersede();
-    product_ = message->product;
-  }
-  if (rendering_.joinable()) {
-    rendering_.join();
-  }
-  rendering_ = std::jthread([this, product = std::move(*message)] {
-    core::ConfigureThreadFloatingPoint();
-    RenderProduct(product);
-  });
-}
-
-void Service::RenderProduct(const internal::ProductMessage& message) {
+void Service::RenderProduct(const internal::ProductMessage& message,
+                            std::chrono::steady_clock::time_point start) {
   device::FrameParameters frame = message.frame;
   frame.vars = message.vars;
   frame.mirroring = device::FilmMirroring::kAtTheEnd;
@@ -533,7 +677,6 @@ void Service::RenderProduct(const internal::ProductMessage& message) {
   if (feed == nullptr) {
     return;
   }
-  const auto start = std::chrono::steady_clock::now();
   const auto films = RenderOn(frame, *feed);
   const auto work = std::chrono::steady_clock::now() - start;
   wanted_.store(feed->wanted());
@@ -544,9 +687,9 @@ void Service::RenderProduct(const internal::ProductMessage& message) {
     Fail(films.error().message());
     return;
   }
-  UMBRA_LOG_DEBUG(kDevice, "render product {}: {} passes in {}",
-                  message.product, core::FormatCount(feed->taken()),
-                  core::FormatDuration(work));
+  UMBRA_LOG_DEBUG(kDevice, "render product {} of frame {}: {} passes in {}",
+                  message.product, message.frame_number,
+                  core::FormatCount(feed->taken()), core::FormatDuration(work));
   SendFilm(message.product, *layout, *films, work);
 }
 
@@ -566,7 +709,7 @@ std::shared_ptr<BlockFeed> Service::Install(std::uint32_t number) {
         }
       });
   const std::scoped_lock lock(mutex_);
-  if (serving_ != Serving::kOn || product_ != number) {
+  if (serving_ != Serving::kOn) {
     return nullptr;
   }
   feed_ = feed;
@@ -617,13 +760,6 @@ FilmFate Service::Release(const BlockFeed& feed) {
   return FilmFate::kSent;
 }
 
-void Service::Supersede() {
-  if (feed_ != nullptr) {
-    feed_->Stop();
-    feed_.reset();
-  }
-}
-
 void Service::SendFilm(std::uint32_t number, const device::FilmLayout& layout,
                        const DeviceFilms& films,
                        std::chrono::nanoseconds work) const {
@@ -656,7 +792,7 @@ void Service::GiveBlock(std::span<const std::byte> payload) {
     return;
   }
   const std::scoped_lock lock(mutex_);
-  if (feed_ != nullptr && product_ == block->product) {
+  if (feed_ != nullptr && last_feed_.product == block->product) {
     feed_->Give(block->block);
   }
 }

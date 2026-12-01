@@ -420,21 +420,24 @@ is cancelled or fails. Signals end it early:
 
 | Signal | The render is | What happens | Exit status |
 | --- | --- | --- | --- |
-| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The devices finish the batch of samples each renders, and the frame in progress is written to the checkpoint. | 75 |
-| SIGINT (Ctrl-C) | cancelled | The devices finish the batch of samples each renders, nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The devices finish the batch of samples each renders, and the frames in progress are written to the checkpoint. | 75 |
+| SIGINT (Ctrl-C) | cancelled | The devices finish the batch of samples each renders, nothing of the frames in progress is written, and the checkpoint is deleted. | 130 |
 | A second one of any | ended at once | umbra exits without waiting for the devices, and the last checkpoint written every interval stays. | 1 |
 
-The frames written before the one in progress stay either way. A render
+The frames written before those in progress stay either way. A frame is in
+progress from its start until it is written; the devices that run out of
+samples of a frame start the next, so up to two frames are in progress at
+a time. A render
 that completes deletes its checkpoint; one that fails keeps the last one it
 wrote. Until the run directory is ready, a signal ends umbra as it does any
 program, with nothing written.
 
-While it renders, umbra writes the frame in progress to `checkpoint` in the
+While it renders, umbra writes the frames in progress to `checkpoint` in the
 run directory every 10 minutes, so that a crash loses at most that much of
 it. `--checkpoint-interval=<duration>` writes it as often as a whole number
 with its unit says, `s`, `m` or `h` (`90s`, `10m`, `2h`; a number alone is
 seconds), and `--no-checkpoint` writes none, so that a suspended render
-keeps nothing of its frame in progress.
+keeps nothing of its frames in progress.
 
 ```sh
 umbra render scene.usda --checkpoint-interval=30m
@@ -443,9 +446,11 @@ umbra render scene.usda --no-checkpoint
 
 The checkpoint is one multipart OpenEXR file, without the `.exr` suffix so
 that a glob of the run's images leaves it out. It holds one part per render
-var of each product of the frame, named `<product>/<var>` with the product's
-index in the render settings (`0/color`), as float32 means of the samples
-rendered so far. Each part's header says which: `umbra:frame`,
+var of each product of each frame in progress, named `<product>/<var>` with
+the product's index in the render settings (`0/color`) for the oldest frame,
+and `next/<product>/<var>` for the frame after it, as float32 means of the
+samples rendered so far. Each part's header says which: `umbra:frame`,
+`umbra:frameInProgress`, 1 on the parts of the frame after the oldest,
 `umbra:product`, `umbra:file`, `umbra:var`, `umbra:samplesPerPixel`, the
 samples per pixel of the product, `umbra:passes`, those rendered, and
 `umbra:passRanges`, which ones, as half-open ranges (`[0,36) [40,52)`). It
@@ -482,8 +487,8 @@ umbra render scene.usda --settings=/Render/final --resume     # renders the rest
 ```
 
 The resumed render skips the frames written before the checkpoint, starts
-the frame in progress from the samples the checkpoint holds, renders only
-those it does not hold, and goes on to the frames after it. Its images are
+the frames in progress from the samples the checkpoint holds, renders only
+those it does not hold, and goes on to the frames after them. Its images are
 those of a render that never stopped, up to the rounding of the mean of
 their samples. `--stats` adds the lines of its frames after those of the
 frames already in `stats.jsonl`. The devices, their number and the cluster
@@ -566,14 +571,16 @@ its last samples have nobody left to render them, and the image has fewer
 samples than it asks for, with a warning.
 
 ```text
-warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of the product go to the others
+warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of its products go to the others
 ```
 
 The coordinator says when each worker joins, with its devices. A worker
 may join at any time: one that joins while the coordinator renders first
-receives the whole scene as the coordinator holds it, then takes its share
-of the image rendering, or of the next one when that image has no samples
-left to hand out. The coordinator renders on its own devices too,
+receives the whole scene as of the oldest frame still rendering, then takes
+its share of the first image with samples left to hand out. Each worker
+moves on to the next image, of the same frame or the next, as soon as it
+finds no sample left of its own, while the others finish theirs, so no
+worker waits for the slowest. The coordinator renders on its own devices too,
 splitting every image's samples with its workers, merges what they
 rendered, then denoises and writes each image itself; the images are
 those one machine renders, up to the rounding of the last bits of a float,
@@ -953,7 +960,7 @@ carries the hints that frame fired, under `hints`.
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
-| 75 | A render suspended by SIGTERM or SIGTSTP, its frame in progress in its checkpoint. |
+| 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
 
 ## Preparing a scene

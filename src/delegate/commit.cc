@@ -17,12 +17,13 @@
 //    after every mesh.
 // 4. Report the warnings of the content, then fail on the first fatal
 //    error, a material's before a light's; warn of light linking last.
-// 5. Build the change set as views of the host copies, describe it in the
-//    debug log when that is enabled, and commit it on every device in
-//    parallel, each on its own host thread.
-// 6. Only once every device has committed, recycle the ids this commit
-//    freed, for the next commit, and record the shutter the prims were
-//    sampled over.
+// 5. Build the change set as views of the host copies, kept with the
+//    committer whose arrays it views, and describe it in the debug log when
+//    that is enabled. Each device commits it later, as it moves to the
+//    frame (src/delegate/frame_render.h).
+// 6. Recycle the ids this commit freed, for the next commit, which builds
+//    its change set only once every device has committed this one, and
+//    record the shutter the prims were sampled over.
 
 #include "commit.h"
 
@@ -30,7 +31,7 @@
 
 #include <expected>
 #include <format>
-#include <span>
+#include <memory>
 #include <string>
 #include <utility>
 
@@ -49,8 +50,6 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
-#include "umbra/device/device.h"
-#include "umbra/device/device_threads.h"
 #include "views.h"
 
 namespace umbra::delegate::internal {
@@ -187,6 +186,7 @@ std::expected<Committed, Error> FrameCommit::CommitSettings(
               .vars = {},
           },
       .description = {},
+      .changes = nullptr,
   };
 }
 
@@ -237,18 +237,32 @@ std::string FrameCommit::DescribeCommit(
                   });
 }
 
+// A commit's change set, with the committer whose arrays it views: both
+// live until every device has committed it.
+struct HeldChanges {
+  // The commit of `prims` against `ledger`, as `inputs` asks; its change set
+  // is empty until built.
+  HeldChanges(const CommitInputs& inputs UMBRA_LIFETIMEBOUND,
+              const SyncedPrims& prims UMBRA_LIFETIMEBOUND,
+              Ledger& ledger UMBRA_LIFETIMEBOUND)
+      : commit(inputs, prims, ledger) {}
+
+  FrameCommit commit;
+  device::ChangeSet changes;
+};
+
 }  // namespace
 
-std::expected<Committed, Error> Commit(
-    const CommitInputs& inputs, SyncedPrims& prims, Ledger& ledger,
-    std::span<device::Device* const> devices) {
+std::expected<Committed, Error> Commit(const CommitInputs& inputs,
+                                       SyncedPrims& prims, Ledger& ledger) {
   const auto found = prims.settings.find(inputs.settings);
   if (found == prims.settings.end()) {
     return std::unexpected(
         Error(ErrorCode::kNotFound, std::format("no RenderSettings prim at {}",
                                                 inputs.settings.GetString())));
   }
-  FrameCommit commit(inputs, prims, ledger);
+  const auto held = std::make_shared<HeldChanges>(inputs, prims, ledger);
+  FrameCommit& commit = held->commit;
   auto committed = commit.CommitSettings(*found->second);
   if (!committed.has_value()) {
     return committed;
@@ -256,25 +270,21 @@ std::expected<Committed, Error> Commit(
   if (auto content = commit.CommitContent(); !content.has_value()) {
     return std::unexpected(std::move(content.error()));
   }
-  const device::ChangeSet change_set = commit.Build();
+  held->changes = commit.Build();
   // Only the debug log gives the description, which walks every prim added.
   if (core::IsLogEnabled(core::LogComponent::kUsd, core::LogLevel::kDebug)) {
     committed->description =
-        commit.DescribeCommit(committed->settings, change_set);
-  }
-  // The devices copy from the same views at once: the change set is read
-  // only, and each device writes only its own memory.
-  const auto commit_on_device = [&change_set](device::Device& device) {
-    return device.Commit(change_set);
-  };
-  if (auto done = device::OnEachDevice(devices, commit_on_device);
-      !done.has_value()) {
-    return std::unexpected(std::move(done.error()));
+        commit.DescribeCommit(committed->settings, held->changes);
   }
   // Freed ids become free only now, so that no id is removed and added in
   // the same change set.
   ledger.Recycle();
   ledger.shutter = prims.shutter;
+  // The devices copy from the same views, each as it moves to the frame:
+  // the change set is read only, and each device writes only its own
+  // memory.
+  committed->changes =
+      std::shared_ptr<const device::ChangeSet>(held, &held->changes);
   return committed;
 }
 

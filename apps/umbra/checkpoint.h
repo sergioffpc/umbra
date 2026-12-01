@@ -8,9 +8,11 @@
 // holds, and why, is in include/umbra/delegate/checkpoint.h; the thread that
 // writes one while the run renders is in checkpoint_thread.h.
 //
-// The file has one part per render var of each product of the frame in
-// progress, named "<product>/<var>", the product by its index in the render
-// settings ("0/color"), each a float32 image of the var's channels over the
+// The file has one part per render var of each product of each frame in
+// progress, at most two (docs/adr/0027-devices-run-one-frame-ahead.md),
+// named "<product>/<var>" for the oldest frame and "next/<product>/<var>"
+// for the one after it, the product by its index in the render settings
+// ("0/color"), each a float32 image of the var's channels over the
 // product's data window, compressed with ZIP. OpenEXR requires the parts of
 // one file to share their display window, and the products may each have a
 // resolution of their own: every part's display window is the widest width
@@ -19,6 +21,8 @@
 //
 //   umbra:frame             the frame's time code (absent at the default
 //                           time)
+//   umbra:frameInProgress   1 for the frame after the oldest; absent for
+//                           the oldest
 //   umbra:product           the product's index in the render settings
 //   umbra:file              its file, once its frame has started
 //   umbra:var               the var's name
@@ -107,12 +111,17 @@ struct CheckpointIdentity {
 [[nodiscard]] std::expected<std::vector<delegate::LayerDigest>, core::Error>
 DigestLayers(std::span<const delegate::LayerSource> layers);
 
-// Writes the checkpoint of `frame`, of the run `identity`, at `path`, as
-// the file this header describes. Fails when the frame has no product, or
-// as ext::oiio::WriteMultipartExr does.
+// The frames in progress a checkpoint holds at most.
+inline constexpr std::int32_t kMostFramesInProgress = 2;
+
+// Writes the checkpoint of `frames`, the frames in progress of the run
+// `identity`, the oldest first, at most kMostFramesInProgress, at `path`, as
+// the file this header describes; the textures are the first frame's.
+// Fails when the frames have no var, or more than two, or as
+// ext::oiio::WriteMultipartExr does.
 [[nodiscard]] std::expected<ext::oiio::ExrWritten, core::Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
-    const delegate::CheckpointFrame& frame);
+    std::span<const delegate::CheckpointFrame> frames);
 
 // Removes the checkpoint at `path`, if any, with its temporary file: the
 // run has completed or is cancelled. Fails with kUnavailable when a file

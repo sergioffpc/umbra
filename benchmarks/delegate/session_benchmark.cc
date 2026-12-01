@@ -95,7 +95,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
     return;
   }
   // The products of /Render/open are checked writable in build/bench/tmp,
-  // never written: RenderFrame leaves the writes to its caller.
+  // never written: FinishFrame leaves the writes to its caller.
   const std::filesystem::path directory =
       std::filesystem::path(UMBRA_BENCH_SCENES_DIR).parent_path() / "tmp" /
       "session";
@@ -114,7 +114,11 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
-    if (auto frame = (*session)->RenderFrame(1.0); !frame.has_value()) {
+    if (auto started = (*session)->StartFrame(1.0); !started.has_value()) {
+      state.SkipWithError(std::string(started.error().message()));
+      return;
+    }
+    if (auto frame = (*session)->FinishFrame(); !frame.has_value()) {
       state.SkipWithError(std::string(frame.error().message()));
       return;
     }

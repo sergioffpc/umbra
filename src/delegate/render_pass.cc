@@ -3,7 +3,7 @@
 //
 // How a render pass prepares one render product, and finishes it once the
 // devices have rendered it (see src/delegate/frame_render.h for how they
-// render every product of the frame at once).
+// render the products of two frames at once).
 //
 // 1. Execute reads the pass state's AOV bindings (HdRenderPassAovBinding):
 //    the buffers of the product's vars come first, in its order, then those
@@ -781,7 +781,7 @@ void RenderPass::Start() {
                          core::ProgressLine::kLater);
   prepared.passes.SetProgress(*prepared.phase);
   if (tracking_.progress != nullptr) {
-    tracking_.progress->BeginProduct(tracking_.index,
+    tracking_.progress->BeginProduct(tracking_.frame, tracking_.index,
                                      {
                                          .films = prepared.films,
                                          .layout = &prepared.layout,
@@ -895,7 +895,7 @@ void RenderPass::EndTracking(
     buffers.emplace_back(var.pixels);
   }
   tracking_.progress->EndProduct(
-      tracking_.index,
+      tracking_.frame, tracking_.index,
       merged.has_value() ? std::optional(*merged) : std::nullopt,
       std::move(buffers));
 }

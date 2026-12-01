@@ -13,8 +13,11 @@
 // The network figures are the difference of its connections' counters
 // (include/umbra/cluster/connection.h) between the phase's start and end;
 // the work is the worker's own measure, on its machine, which it sends with
-// its answer: the committed message for a commit, its film for a render
-// (src/remote/messages.h). Nothing is measured while a pass renders
+// its film (src/remote/messages.h). A commit waits for no answer, as a
+// worker commits a frame's change set only once its devices move to the
+// frame (docs/adr/0027-devices-run-one-frame-ahead.md): its figures are
+// those of the send, with no work, and the worker's commit counts in the
+// work of the product it moved to. Nothing is measured while a pass renders
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // Over TCP the figures also hold what the run's hints read of the link
@@ -54,9 +57,8 @@ struct WorkerFigures {
   // The time those bytes took to cross: sending, and receiving from a
   // message's first byte to its last, not the wait for it to begin.
   std::chrono::nanoseconds network{0};
-  // Its own work, on its machine: from the change set's arrival to the end
-  // of its devices' commits, or from the product's start to its devices'
-  // films.
+  // Its own work, on its machine, from the product's start to its devices'
+  // films, the commits of the frame it moved to included; 0 for a commit.
   std::chrono::nanoseconds work{0};
   // Each of its devices' time rendering the product's batches, in the order
   // of `devices`, on its machine: the time `work` holds less the waits for

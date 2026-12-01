@@ -17,9 +17,9 @@
 // size and modification time of every texture the devices held, which are
 // read again from the disk.
 //
-// What the resumed run then does with the checkpoint's frame in progress is
-// the render delegate's (include/umbra/delegate/session.h, Session::Resume):
-// the frames before it were written, and are skipped.
+// What the resumed run then does with the checkpoint's frames in progress,
+// at most two, is the render delegate's (include/umbra/delegate/session.h,
+// Session::Resume): the frames before them were written, and are skipped.
 
 #ifndef UMBRA_APPS_UMBRA_RESUME_H_
 #define UMBRA_APPS_UMBRA_RESUME_H_
@@ -40,8 +40,9 @@ namespace umbra {
 struct StoredCheckpoint {
   // The run it belongs to.
   CheckpointIdentity identity;
-  // Its frame in progress, with the textures the devices held.
-  delegate::CheckpointFrame frame;
+  // Its frames in progress, the oldest first, one or two, each with the
+  // textures the devices held.
+  std::vector<delegate::CheckpointFrame> frames;
 };
 
 // Reads the checkpoint at `path`, written by WriteCheckpoint. Fails with

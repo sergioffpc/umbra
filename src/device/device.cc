@@ -34,12 +34,14 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <initializer_list>
 #include <iterator>
 #include <ranges>
 #include <span>
 #include <vector>
 
+#include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
@@ -227,6 +229,48 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
   return film.passes;
 }
 
+std::vector<float> CombineFilms(const FilmView& first, const FilmView& second) {
+  if (first.passes == 0) {
+    return {second.means.begin(), second.means.end()};
+  }
+  std::vector<float> combined(first.means.begin(), first.means.end());
+  if (second.passes == 0) {
+    return combined;
+  }
+  const PassCounts counts{.before = first.passes, .batch = second.passes};
+  for (const auto& [value, mean] : std::views::zip(combined, second.means)) {
+    value = UpdateMean(value, mean, counts);
+  }
+  return combined;
+}
+
+std::expected<void, core::Error> AddFilm(HostFilm& film,
+                                         const HostFilm& again) {
+  std::vector<float> means;
+  PassRanges ranges;
+  std::uint64_t added = 0;
+  const auto add_ranges = [&ranges](const FilmView& view) {
+    if (view.ranges != nullptr) {
+      ranges.Add(*view.ranges);
+    }
+  };
+  film.Read([&](const FilmView& before) {
+    again.Read([&](const FilmView& after) {
+      added = after.passes;
+      means = CombineFilms(before, after);
+      add_ranges(before);
+      add_ranges(after);
+    });
+  });
+  if (added == 0) {
+    return {};
+  }
+  return film.Write(means.size(), ranges, [&means](std::span<float> into) {
+    std::ranges::copy(means, into.begin());
+    return std::expected<void, core::Error>();
+  });
+}
+
 std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,
                          std::span<const FilmVar> vars,
@@ -251,7 +295,7 @@ CommitFigures Device::last_commit() const { return {}; }
 
 std::vector<WorkerFigures> Device::last_commit_workers() const { return {}; }
 
-std::vector<WorkerFigures> Device::last_render_workers() const { return {}; }
+RemoteWorkers* UMBRA_NULLABLE Device::remote_workers() { return nullptr; }
 
 bool Device::IsCounted() const { return true; }
 
