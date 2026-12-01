@@ -30,7 +30,7 @@
 //   umbra:passRanges        which ones, as half-open ranges: "[0,4) [12,16)"
 //   umbra:version           umbra's version, and the commit it was built
 //   umbra:commit            from (empty when unknown)
-//   umbra:scene             the scene, as the command line gave it
+//   umbra:scene             the scene's canonical path (CanonicalScenePath)
 //   umbra:settings          the render settings prim's path
 //   umbra:layers            one line per layer of the stage: its SHA-1, two
 //                           spaces and its identifier
@@ -85,13 +85,22 @@ struct CheckpointIdentity {
   // when unknown.
   std::string umbra;
   std::string commit;
-  // The scene, as the command line gave it.
+  // The scene's canonical path, as CanonicalScenePath gives it.
   std::string scene;
   // The render settings prim's path.
   std::string settings;
   // A digest of every layer of the stage.
   std::vector<delegate::LayerDigest> layers;
 };
+
+// The scene at `path`, as the command line gives it, by its canonical path:
+// absolute, with no "." or "..", and with every symlink that exists on the
+// way resolved, so that every spelling of one file, from any working
+// directory, gives the same path. A run directory is named after the
+// scene's file name only, so two files of one name in two directories share
+// it; their canonical paths tell them apart. The path as given when it
+// cannot be resolved.
+[[nodiscard]] std::string CanonicalScenePath(std::string_view path);
 
 // The digests of `layers`: of each one's file, or of its text. Fails when a
 // file cannot be read.

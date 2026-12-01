@@ -17,7 +17,9 @@
 // 3. Compare the identity with the run's now, part by part, in the order a
 //    user would look for the change: umbra, the scene, the settings, the
 //    layers, then each texture, whose size and modification time are read
-//    again from the disk.
+//    again from the disk. Both scenes are canonical paths
+//    (CanonicalScenePath), so that any path to the same file matches; a
+//    checkpoint written before they were holds the path as it was typed.
 
 #include "resume.h"
 
