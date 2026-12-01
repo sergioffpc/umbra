@@ -1,9 +1,11 @@
 # No allocations on the render hot path
 
-The hot path is the work a render repeats for every sample: generating rays,
-traversing the scene, shading, sampling lights and accumulating into the
-image, on the CPU and on the GPU, and the per-frame loop around it. Nothing on
-the hot path allocates memory: no `malloc`, no `new`, no container that grows,
+The hot path is the integrator: the work a render repeats for every sample,
+from generating a pixel's camera ray, through traversing the scene, shading
+and sampling lights, to returning the pixel's color into the film, on the CPU
+and on the GPU. A device runs it over a batch of sample passes, from the
+batch's first pixel to its last; what a device does between two batches is
+not on it. Nothing on the hot path allocates memory: no `malloc`, no `new`, no container that grows,
 no `std::string` or `std::format`, and on the GPU no device-side `malloc` and
 no `cudaMalloc` between frames.
 
@@ -35,8 +37,14 @@ library's.
 - A device renders a render product in batches of sample passes
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
   hot path is a batch, from its first pixel to its last. Taking a batch from
-  the counter the devices share and copying a film to the host, under a
-  lock a display's thread may hold, happen between batches, outside it.
+  the counter the devices share, recording the passes a film holds and
+  copying a film to the host, under a lock a display's thread may hold,
+  happen between batches, outside it, and may allocate.
+- Memory whose size follows a value that can be huge, such as the samples
+  per pixel a product asks for, is not reserved for its worst case before
+  the render starts: that would exhaust the machine's memory for passes
+  that may never be rendered. It grows between batches, as the render
+  needs it, as the ranges of passes a film holds do.
 - Diagnostics on the hot path are trace messages, which exist only in debug
   builds (docs/adr/0002-cli-diagnostics-on-stderr.md); a message that formats
   a string allocates.

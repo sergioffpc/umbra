@@ -54,6 +54,13 @@ batches, from the counter they share while the product renders, until the
 product's samples per pixel are taken
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
+**Hot path**:
+The integrator: what a device repeats for every sample, from generating a
+pixel's camera ray to returning its color into the film, over a batch of
+sample passes, from the batch's first pixel to its last. Nothing on it
+allocates; what a device does between two batches is not on it
+(docs/adr/0003-no-allocations-on-the-hot-path.md).
+
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
