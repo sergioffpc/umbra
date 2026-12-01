@@ -250,24 +250,27 @@ class RenderTask final : public pxr::HdTask {
   // The render index, from Prepare; null before.
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
   // The figures of the frame the next Execute hands the devices, whose
-  // products it sets, and what each device's commit of it tells; see
-  // SetFrame.
+  // products it sets; see SetFrame.
   FrameStatistics* UMBRA_NULLABLE statistics_ = nullptr;
+  // What each device's commit of that frame tells; see SetFrame.
   DeviceCommitted committed_;
   // What shows the products, if anything; outlives it.
   Display* UMBRA_NULLABLE display_;
-  // What a checkpoint reads the frame's progress from, if anything, and
-  // what asks the run to stop, if anything; both outlive it.
+  // What a checkpoint reads the frames' progress from, if anything; it
+  // outlives it.
   FrameProgress* UMBRA_NULLABLE progress_ = nullptr;
+  // What asks the run to stop, if anything; it outlives it.
   const RunControl* UMBRA_NULLABLE control_ = nullptr;
   // See SetResumed.
   const CheckpointFrame* UMBRA_NULLABLE resumed_ = nullptr;
   // See SetFrame.
   std::optional<double> frame_;
-  // The two sets the frames take in turn: frame n takes set n mod 2.
-  std::array<FrameSet, 2> sets_;
-  // The frames Execute has handed on, or tried to, and those finished.
+  // One set per frame in progress, which the frames take in turn: frame n
+  // takes set n mod kFramesInProgress.
+  std::array<FrameSet, kFramesInProgress> sets_;
+  // The frames Execute has handed on, or tried to.
   std::uint64_t begun_ = 0;
+  // The frames finished.
   std::uint64_t finished_ = 0;
   // What the last Execute gave, until TakeResult takes it.
   std::optional<std::expected<void, core::Error>> result_;

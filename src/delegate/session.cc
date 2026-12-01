@@ -124,6 +124,7 @@
 #include "denoiser.h"
 #include "device_lines.h"
 #include "frame_progress.h"
+#include "frame_render.h"
 #include "frame_summary.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -238,10 +239,10 @@ struct FrameSlot {
 }  // namespace
 
 struct Session::State {
-  // The frames in progress: frame n takes slot n mod 2. Destroyed after
-  // the render task, whose devices' threads report their commits into
-  // them.
-  std::array<FrameSlot, 2> slots;
+  // The frames in progress: frame n takes slot n mod kFramesInProgress.
+  // Destroyed after the render task, whose devices' threads report their
+  // commits into them.
+  std::array<FrameSlot, internal::kFramesInProgress> slots;
   // The frames started, and those finished.
   std::uint64_t started = 0;
   std::uint64_t finished = 0;
@@ -302,12 +303,18 @@ struct Session::State {
   // until it starts. See Session::Resume.
   std::vector<CheckpointFrame> resumed;
 
+  // The slot of frame `number`, as `self` is const or not.
+  template <typename Self>
+  [[nodiscard]] auto& SlotOf(this Self& self, std::uint64_t number) {
+    return self.slots.at(number % internal::kFramesInProgress);
+  }
   // The slot of the frame started last.
-  [[nodiscard]] FrameSlot& Newest() { return slots.at((started - 1) % 2); }
-  // The slot of the frame finished last; an empty slot before any.
-  [[nodiscard]] FrameSlot& Finished() { return slots.at((finished + 1) % 2); }
-  [[nodiscard]] const FrameSlot& Finished() const {
-    return slots.at((finished + 1) % 2);
+  [[nodiscard]] FrameSlot& Newest() { return SlotOf(started - 1); }
+  // The slot of the frame finished last, as `self` is const or not; an
+  // empty slot before any.
+  template <typename Self>
+  [[nodiscard]] auto& Finished(this Self& self) {
+    return self.SlotOf(self.finished + internal::kFramesInProgress - 1);
   }
 };
 
@@ -993,7 +1000,7 @@ namespace {
 void FinishLater(Session::State& state) {
   while (state.finished < state.started) {
     const bool synced =
-        state.slots.at(state.finished % 2).begun == FrameSlot::Begun::kSynced;
+        state.SlotOf(state.finished).begun == FrameSlot::Begun::kSynced;
     ++state.finished;
     if (!synced) {
       continue;
@@ -1018,7 +1025,7 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
   if (state.started == state.finished + 1) {
     FreeCommitted(state);
   }
-  FrameSlot& slot = state.slots.at(state.finished % 2);
+  FrameSlot& slot = state.SlotOf(state.finished);
   ++state.finished;
   std::expected<FrameEnd, Error> ended = FrameEnd::kStopped;
   if (slot.begun == FrameSlot::Begun::kSynced) {
