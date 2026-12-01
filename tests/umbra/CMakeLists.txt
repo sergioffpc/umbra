@@ -47,3 +47,18 @@ umbra_add_test(umbra_app_tev_tests
                        "${app_dir}/command_line.cc"
                DEPENDS core delegate device)
 target_include_directories(umbra_app_tev_tests PRIVATE "${app_dir}")
+
+# The bash completion, generated from umbra's tables and run by bash.
+umbra_add_test(umbra_app_bash_completion_tests
+               SOURCES bash_completion_test.cc
+                       "${app_dir}/bash_completion.cc"
+                       "${app_dir}/command_line.cc"
+               DEPENDS core)
+target_include_directories(umbra_app_bash_completion_tests PRIVATE
+                           "${app_dir}")
+
+# The parser of the command line, on umbra's own tables.
+umbra_add_test(umbra_app_command_line_tests
+               SOURCES command_line_test.cc "${app_dir}/command_line.cc"
+               DEPENDS core)
+target_include_directories(umbra_app_command_line_tests PRIVATE "${app_dir}")

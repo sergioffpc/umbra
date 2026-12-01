@@ -24,6 +24,7 @@ inline constexpr cli::CommandSpec kDevicesCommand = {
     .summary = "List the devices umbra can render on",
     .options = kHelpOnly,
     .arguments = {},
+    .argument_choices = {},
 };
 
 // Runs `umbra devices`; gives umbra's exit status.

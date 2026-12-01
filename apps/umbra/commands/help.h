@@ -28,6 +28,7 @@ inline constexpr cli::CommandSpec kHelpCommand = {
     .summary = "Display help information about umbra",
     .options = kHelpOnly,
     .arguments = "[<command>]",
+    .argument_choices = {},
 };
 
 // The help of `program`, whose commands are `commands`: its usage and

@@ -12,10 +12,12 @@
 // renders for the coordinator of a cluster (worker.h); `umbra encode`
 // encodes the frames of a run into movies (encode.h); `umbra version`, or
 // `umbra --version`, shows the version (version.h); and `umbra help
-// [<command>]`, or -h before or after a command, the help (help.h). What
-// they share, the exit statuses included, is in commands/command.h, and
-// the parser of the command line in command_line.h. Without a command,
-// umbra shows its help and fails; -q silences it.
+// [<command>]`, or -h before or after a command, the help (help.h); and
+// `umbra completion bash` the script that completes umbra in bash
+// (completion.h). What they share, the exit statuses included, is in
+// commands/command.h, their tables gathered in program.h, and the parser
+// of the command line in command_line.h. Without a command, umbra shows
+// its help and fails; -q silences it.
 //
 // Diagnostics go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md):
 // errors, warnings and info are shown, -q shows errors only, and the
@@ -26,17 +28,16 @@
 //
 // 1. Set the main thread's floating-point state (subnormals flushed to
 //    zero; see include/umbra/core/floating_point.h) before it computes.
-// 2. Parse the command line against the global options below and the
-//    commands' tables; a malformed one is a usage error.
+// 2. Parse the command line against the global options and the commands'
+//    tables (program.h); a malformed one is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
 //    every later message, the libraries' included, is filtered.
-// 4. Answer --help, --version, `help`, `version` and a command's -h
-//    without touching the hardware or the libraries.
+// 4. Answer --help, --version, `help`, `version`, `completion` and a
+//    command's -h without touching the hardware or the libraries.
 // 5. Run the command, which initializes the libraries it needs once its
 //    options are checked, and exit with its status.
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <expected>
@@ -46,12 +47,14 @@
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "commands/completion.h"
 #include "commands/encode.h"
 #include "commands/help.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
 #include "commands/version.h"
 #include "commands/worker.h"
+#include "program.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
@@ -61,34 +64,12 @@
 namespace {
 
 using ::umbra::cli::CommandSpec;
-using ::umbra::cli::OptionSpec;
 using ::umbra::cli::ParsedCommand;
+using ::umbra::commands::kCommands;
+using ::umbra::commands::kProgram;
 using ::umbra::core::Error;
 using ::umbra::core::LogFilter;
 using ::umbra::core::LogLevel;
-
-// The options given before a command.
-constexpr std::array<OptionSpec, 3> kGlobalOptions = {
-    umbra::cli::FlagOption('\0', "version", "show the version"),
-    umbra::commands::kHelpOption,
-    umbra::cli::FlagOption('q', "quiet", "show errors only"),
-};
-
-// umbra itself, as the parser and the help see it: its name and global
-// options.
-constexpr CommandSpec kProgram = {
-    .name = "umbra",
-    .summary = "umbra, a physically based path tracer.",
-    .options = kGlobalOptions,
-    .arguments = {},
-};
-
-// umbra's commands, in the order its help lists them.
-constexpr std::array<CommandSpec, 6> kCommands = {
-    umbra::commands::kDevicesCommand, umbra::commands::kRenderCommand,
-    umbra::commands::kEncodeCommand,  umbra::commands::kWorkerCommand,
-    umbra::commands::kVersionCommand, umbra::commands::kHelpCommand,
-};
 
 // The value of an environment variable, or empty when it is unset.
 std::string_view Environment(const char* name) {
@@ -148,6 +129,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
   }
   if (command.name() == "help") {
     return umbra::commands::Help(command, kProgram, kCommands);
+  }
+  if (command.name() == "completion") {
+    return umbra::commands::Completion(command, kProgram, kCommands);
   }
   if (command.name() == "version") {
     umbra::commands::PrintVersion(command);

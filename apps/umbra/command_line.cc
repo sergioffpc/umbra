@@ -11,10 +11,12 @@
 // 3. Each option is looked up by long name (--name, --name=value) or, for a
 //    run of short flags (-qh), one letter at a time; a value option among
 //    short ones takes the rest of the run, or the next argument, as its
-//    value, which must be among its choices when it has any.
+//    value, which must be among its choices when it has any; so must an
+//    argument be among the command's argument choices, when it has any.
 // 4. The help lays out the usage line from the specs, wrapping at 80
-//    columns under its first token, and lists each option with its help
-//    starting at column 28, or on the next line when its names are wider.
+//    columns under its first token, lists the choices of the arguments
+//    when they have any, and each option with its help starting at column
+//    28, or on the next line when its names are wider.
 
 #include "command_line.h"
 
@@ -205,6 +207,12 @@ std::expected<void, Error> Parser::ParseOption(std::string_view arg) {
 std::expected<void, Error> Parser::AddArgument(std::string_view arg) {
   if (spec_->arguments.empty()) {
     return std::unexpected(Fail(std::format("unexpected argument '{}'", arg)));
+  }
+  if (!spec_->argument_choices.empty() &&
+      !std::ranges::contains(spec_->argument_choices, arg)) {
+    return std::unexpected(
+        Fail(std::format("{} expects {}, got '{}'", spec_->arguments,
+                         JoinChoices(spec_->argument_choices), arg)));
   }
   parsed_.arguments_.push_back(arg);
   ++next_;
@@ -419,6 +427,14 @@ std::string OptionHelpLine(const OptionSpec& option) {
                      option.help);
 }
 
+// The line of a command's arguments in its help, when they have choices:
+// "    <shell>                   bash".
+std::string ArgumentHelpLine(const CommandSpec& command) {
+  return std::format("{}{:<{}}{}\n", kOptionsIndent, command.arguments,
+                     kOptionsWidth + kOptionsGap - kOptionsIndent.size(),
+                     JoinChoices(command.argument_choices));
+}
+
 }  // namespace
 
 std::string FormatHelp(const CommandSpec& program,
@@ -451,10 +467,14 @@ std::string FormatCommandHelp(const CommandSpec& program,
   std::string help =
       UsageLines(std::format("{} {}", program.name, command.name),
                  OptionTokens(command, "help"));
-  if (std::ranges::all_of(command.options, IsHelp)) {
+  if (std::ranges::all_of(command.options, IsHelp) &&
+      command.argument_choices.empty()) {
     return help;
   }
   help += '\n';
+  if (!command.argument_choices.empty()) {
+    help += ArgumentHelpLine(command);
+  }
   for (const OptionSpec& option : command.options) {
     if (!IsHelp(option)) {
       help += OptionHelpLine(option);
