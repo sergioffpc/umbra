@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Tests of the umbra program itself, which run it as processes. The cluster
+# Tests of the umbra program: of its own sources, built into the test from
+# apps/umbra, and of the program itself, run as processes. The cluster
 # test needs a network namespace with an interface that has multicast, so it
 # carries the label `cluster`, which the test presets leave out; it runs
 # with `python3 -m forge check-cluster`.
@@ -13,3 +14,10 @@ target_compile_definitions(
   umbra_app_cluster_tests PRIVATE UMBRA_TEST_BINARY="$<TARGET_FILE:umbra>"
   UMBRA_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/cluster_scene.usda")
 add_dependencies(umbra_app_cluster_tests umbra)
+
+set(app_dir "${PROJECT_SOURCE_DIR}/apps/umbra")
+umbra_add_test(umbra_app_tests
+               SOURCES checkpoint_test.cc "${app_dir}/checkpoint.cc"
+                       "${app_dir}/resume.cc"
+               DEPENDS core delegate device ext::oiio)
+target_include_directories(umbra_app_tests PRIVATE "${app_dir}")

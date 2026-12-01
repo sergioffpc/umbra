@@ -80,6 +80,25 @@ std::string RangesText(const device::PassRanges& ranges) {
   return text;
 }
 
+// `resolution` as its width and height: "1920 1080".
+std::string ResolutionText(const std::array<std::int32_t, 2>& resolution) {
+  return std::format("{} {}", resolution.at(0), resolution.at(1));
+}
+
+// The display window every part of `frame`'s checkpoint shares: OpenEXR
+// requires one across the parts of a file, and the products may each have
+// a resolution of their own, so the widest width and the tallest height,
+// which holds every product's.
+std::array<std::int32_t, 2> SharedResolution(
+    const delegate::CheckpointFrame& frame) {
+  std::array<std::int32_t, 2> shared{0, 0};
+  for (const delegate::CheckpointProduct& product : frame.products) {
+    shared.at(0) = std::max(shared.at(0), product.resolution.at(0));
+    shared.at(1) = std::max(shared.at(1), product.resolution.at(1));
+  }
+  return shared;
+}
+
 // The layers of `identity`, one line each: its SHA-1, two spaces, its
 // identifier.
 std::string LayersText(const CheckpointIdentity& identity) {
@@ -123,6 +142,8 @@ struct PartVar {
   std::string name;
   // The product's passes, as RangesText gives them.
   std::string ranges;
+  // The product's resolution, as ResolutionText gives it.
+  std::string resolution;
 };
 
 // The attributes of the header of `part`'s part, of the run `identity`,
@@ -141,6 +162,7 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
     attributes.push_back({.name = "umbra:file", .value = product.file});
   }
   attributes.push_back({.name = "umbra:var", .value = part.var->name});
+  attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
   attributes.push_back({
       .name = "umbra:samplesPerPixel",
       .value = IntOf(product.samples_per_pixel),
@@ -172,6 +194,7 @@ std::vector<PartVar> PartVarsOf(const delegate::CheckpointFrame& frame) {
           .var = &var,
           .name = std::format("{}/{}", index, var.name),
           .ranges = RangesText(product.ranges),
+          .resolution = ResolutionText(product.resolution),
       });
     }
   }
@@ -277,13 +300,14 @@ std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(
     layers.push_back(LayerOf(part));
     headers.push_back(AttributesOf(part, identity, run));
   }
+  const std::array<std::int32_t, 2> resolution = SharedResolution(frame);
   std::vector<ext::oiio::ExrPart> parts;
   parts.reserve(vars.size());
   for (std::size_t index = 0; index < vars.size(); ++index) {
     const PartVar& part = vars.at(index);
     parts.push_back({
         .name = part.name,
-        .resolution = part.product->resolution,
+        .resolution = resolution,
         .data_origin = part.product->data_origin,
         .data_size = part.product->data_size,
         .layers = std::span(layers).subspan(index, 1),

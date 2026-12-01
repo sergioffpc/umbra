@@ -11,13 +11,20 @@
 // The file has one part per render var of each product of the frame in
 // progress, named "<product>/<var>", the product by its index in the render
 // settings ("0/color"), each a float32 image of the var's channels over the
-// product's data window, compressed with ZIP. Every part's header carries:
+// product's data window, compressed with ZIP. OpenEXR requires the parts of
+// one file to share their display window, and the products may each have a
+// resolution of their own: every part's display window is the widest width
+// and the tallest height among the products, and its product's resolution
+// is an attribute. Every part's header carries:
 //
 //   umbra:frame             the frame's time code (absent at the default
 //                           time)
 //   umbra:product           the product's index in the render settings
 //   umbra:file              its file, once its frame has started
 //   umbra:var               the var's name
+//   umbra:resolution        the product's resolution: "1920 1080"; a
+//                           checkpoint without it has each part's display
+//                           window the product's resolution
 //   umbra:samplesPerPixel   the passes the product renders in all
 //   umbra:passes            the passes its means average
 //   umbra:passRanges        which ones, as half-open ranges: "[0,4) [12,16)"

@@ -5,11 +5,11 @@
 // resume.h for why, and checkpoint.h for the file.
 //
 // 1. Read every part of the file. Each part is one var of one product: the
-//    product's index, file, samples per pixel and ranges of passes, the
-//    var's name, and its channels' means over the product's data window,
-//    which the part's pixels hold in the order the checkpoint keeps them,
-//    every channel of a pixel together. Group the vars by product, in the
-//    order of their parts.
+//    product's index, file, resolution, samples per pixel and ranges of
+//    passes, the var's name, and its channels' means over the product's
+//    data window, which the part's pixels hold in the order the checkpoint
+//    keeps them, every channel of a pixel together. Group the vars by
+//    product, in the order of their parts.
 // 2. Read the run's identity and the frame from the first part's header,
 //    which every part shares: the version, commit, scene and settings as
 //    they are, the layers one per line, "<sha1>  <identifier>", and the
@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -162,6 +163,29 @@ std::optional<std::vector<delegate::FileStamp>> FilesOf(std::string_view text) {
   return files;
 }
 
+// The resolution of `part`'s product: its umbra:resolution, "<width>
+// <height>", or, in a checkpoint written before every part shared one
+// display window, the part's display window. None when the attribute is
+// not two numbers.
+std::optional<std::array<std::int32_t, 2>> ResolutionOf(
+    const ext::oiio::ExrReadPart& part) {
+  const auto text = AttributeOf<std::string>(part, "umbra:resolution");
+  if (!text.has_value()) {
+    return part.resolution;
+  }
+  const std::string_view view = *text;
+  const std::size_t space = view.find(' ');
+  if (space == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto width = NumberOf<std::int32_t>(view.substr(0, space));
+  const auto height = NumberOf<std::int32_t>(view.substr(space + 1));
+  if (!width.has_value() || !height.has_value()) {
+    return std::nullopt;
+  }
+  return std::array<std::int32_t, 2>{*width, *height};
+}
+
 // The product of `frame` at `index`, made when the frame has fewer.
 delegate::CheckpointProduct& ProductAt(delegate::CheckpointFrame& frame,
                                        std::size_t index) {
@@ -180,15 +204,19 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
   const auto ranges =
       RangesOf(AttributeOf<std::string>(part, "umbra:passRanges").value_or(""));
   auto var = AttributeOf<std::string>(part, "umbra:var");
+  const auto resolution = ResolutionOf(part);
   if (!index.has_value() || *index < 0 || !samples.has_value() ||
-      *samples < 0 || !ranges.has_value() || !var.has_value()) {
-    return std::unexpected(std::format(
-        "its part '{}' lacks the product, samples, passes or var", part.name));
+      *samples < 0 || !ranges.has_value() || !var.has_value() ||
+      !resolution.has_value()) {
+    return std::unexpected(
+        std::format("its part '{}' lacks the product, resolution, samples, "
+                    "passes or var",
+                    part.name));
   }
   delegate::CheckpointProduct& product =
       ProductAt(frame, static_cast<std::size_t>(*index));
   product.file = AttributeOf<std::string>(part, "umbra:file").value_or("");
-  product.resolution = part.resolution;
+  product.resolution = *resolution;
   product.data_origin = part.data_origin;
   product.data_size = part.data_size;
   product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
