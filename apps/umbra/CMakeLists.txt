@@ -29,6 +29,8 @@ set_source_files_properties(cpu_check.cc PROPERTIES
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
+# The code that only umbra runs is reported too, at 0% when no test runs it.
+umbra_add_coverage_object(umbra)
 if(UMBRA_GPU_ENABLED)
   add_dependencies(umbra umbra_device_gpu_backend)
 endif()

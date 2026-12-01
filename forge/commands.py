@@ -523,6 +523,12 @@ def coverage(options: Options) -> list[Step]:
     ]
 
 
+def coverage_summary(options: Options) -> list[Step]:
+    """Returns the step that writes the coverage of each module."""
+    del options  # Unused: coverage-summary takes no options.
+    return [Call("forge.coverage_summary")]
+
+
 def fuzz(options: Options) -> list[Step]:
     """Returns the steps that build the fuzz targets and run each in turn.
 
@@ -932,8 +938,21 @@ COMMANDS = (
         coverage,
         (Option.VERBOSE,),
         details=(
-            "Clang source-based coverage of umbra's sources, tests excluded, "
-            "for local use: CI does not run it."
+            "Clang source-based coverage of every umbra source file, those no "
+            "test reaches at 0%; the tests and the bridges to the "
+            "dependencies are left out, and the GPU module is reported apart. "
+            "It informs and has no minimum: CI runs it on every push to "
+            "develop."
+        ),
+    ),
+    Command(
+        "coverage-summary",
+        "Write the coverage of each module, from the report of coverage, to"
+        " the job's summary (CI).",
+        coverage_summary,
+        details=(
+            "Outside GitHub Actions the table is printed. It never fails for"
+            " a percentage."
         ),
     ),
     Command(

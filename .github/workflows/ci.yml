@@ -17,7 +17,7 @@ permissions:
 
 # The compiler cache of the build and sanitizer jobs, kept between runs by
 # actions/cache, one per preset (see CONTRIBUTING.md, Building). Each holds
-# at most CCACHE_MAXSIZE, so that the five fit in the repository's cache
+# at most CCACHE_MAXSIZE, so that the six fit in the repository's cache
 # quota. A checkout gives every file a new modification time, which ccache
 # would otherwise take as a header changed during the compile, and look up
 # each file through its preprocessed source, more slowly.
@@ -563,6 +563,67 @@ jobs:
 
       - name: Cluster test
         run: python3 -m forge check-cluster --preset release
+
+  # The coverage of every umbra source file, for information: the coverage
+  # per module goes to the job's summary and the HTML report is kept as an
+  # artifact of the run. It has no minimum and fails only when the build or
+  # a test does. Not a required check: it runs on pushes to develop and on
+  # dispatched runs, not on pull requests.
+  coverage:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
+          || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-coverage-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
+      - name: Build, test and report
+        run: python3 -m forge coverage
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Coverage per module
+        run: python3 -m forge coverage-summary
+
+      - name: Upload the coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: build/coverage/report/html/
+          if-no-files-found: error
+          retention-days: 14
 
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
   # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks

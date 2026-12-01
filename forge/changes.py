@@ -19,7 +19,8 @@ Each changed file is of one kind:
 The step outputs are ``code``, ``true`` when the pull request changes a file
 other than documentation, which the image job and lint, which needs only
 it, run on; and ``cpp``, ``true`` when it changes a ``cpp`` file, which the
-build and sanitizer jobs run on. A skipped required
+build and sanitizer jobs run on, as does the coverage job, which runs on
+pushes and dispatched runs only. A skipped required
 check counts as passed. The files are those of the whole pull request,
 renames counted by both names. Every event without a pull request (a push,
 a dispatched run) sets both to ``true``. Needs the GitHub Actions variables
@@ -51,8 +52,10 @@ class Kind(enum.Enum):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # The Python modules the build, sanitizer and module jobs run, as files:
 # forge's command line (check, check-asan, check-tsan, check-rtsan,
-# check-cluster, audit) and the modules that audit, check-cluster and
-# modules call.
+# check-cluster, coverage, audit) and the modules that audit, check-cluster
+# and modules call. The module that only the coverage job calls,
+# forge/coverage_summary.py, is not one: that job runs on no pull request, so
+# a change to it needs only lint.
 BUILD_ENTRIES = (
     "forge/__main__.py",
     "forge/cluster_network.py",
