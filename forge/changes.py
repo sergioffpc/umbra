@@ -17,9 +17,9 @@ Each changed file is of one kind:
   this one, so that a file nothing names still builds.
 
 The step outputs are ``code``, ``true`` when the pull request changes a file
-other than documentation, which the image job and the jobs that need only
-it (format, lint) run on; and ``cpp``, ``true`` when it changes a ``cpp``
-file, which the build, sanitizer and module jobs run on. A skipped required
+other than documentation, which the image job and lint, which needs only
+it, run on; and ``cpp``, ``true`` when it changes a ``cpp`` file, which the
+build and sanitizer jobs run on. A skipped required
 check counts as passed. The files are those of the whole pull request,
 renames counted by both names. Every event without a pull request (a push,
 a dispatched run) sets both to ``true``. Needs the GitHub Actions variables
