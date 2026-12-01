@@ -57,15 +57,21 @@ Image WindowImage(std::int64_t window) {
 // image's pixels times its channels: RGBA color, RGB albedo and normal, and
 // depth.
 struct RenderBuffers {
+  // Buffers for an image of `pixels` pixels, zeroed.
   explicit RenderBuffers(std::size_t pixels)
       : color(4 * pixels),
         albedo(3 * pixels),
         normal(3 * pixels),
         depth(pixels) {}
 
+  // Radiance and coverage, RGBA, 4 floats a pixel (VarSource, in
+  // include/umbra/device/image.h, says what each var holds).
   std::vector<float> color;
+  // The diffuse reflectance of the first hit, RGB, 3 floats a pixel.
   std::vector<float> albedo;
+  // Its geometric normal, 3 floats a pixel.
   std::vector<float> normal;
+  // Its distance along the camera ray, 1 float a pixel.
   std::vector<float> depth;
 };
 

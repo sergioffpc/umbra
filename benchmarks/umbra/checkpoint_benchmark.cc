@@ -94,8 +94,11 @@ constexpr std::uint32_t kPassesRendered = 64;
 // A var of the products: its name, its channels, and the noise its means
 // carry, as a fraction of their value.
 struct VarShape {
+  // The name the checkpoint stores it under.
   std::string_view name;
+  // The floats of a pixel.
   std::uint32_t channels;
+  // The relative amplitude of the noise added to the gradient: 0 for none.
   float noise;
 };
 

@@ -148,7 +148,9 @@ class Sink {
     close(connection);
   }
 
+  // The listening socket; -1 when it could not listen.
   int listener_ = -1;
+  // See port(); 0 when it does not listen.
   std::uint16_t port_ = 0;
   // The bytes read, written by the reader alone until Finish joins it.
   std::uint64_t received_ = 0;
