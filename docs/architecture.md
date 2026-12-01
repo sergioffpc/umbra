@@ -293,8 +293,9 @@ umbra render scene.usda                                     apps/umbra
 ```
 
 The first frame builds the chain of Hydra scene indices from the stage to
-the render index; every later frame only moves that chain to its time, so
-only what varies over time syncs again.
+the render index; every later frame only applies the edits made to the
+stage since the last, which usdImaging queued, and moves that chain to its
+time, so only what was edited or varies over time syncs again.
 
 Each bracketed step is a phase, timed once where it runs, from its start to
 its end, by the `ProgressPhase` of core that writes its line on stderr

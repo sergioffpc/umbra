@@ -52,3 +52,7 @@ umbra_add_test(
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_delegate_session_tests PRIVATE work)
+# OpenUSD's Sdf and Usd, through which the tests edit a stage between frames,
+# and whose headers need RTTI: the tests are built as the delegate is.
+target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
+umbra_enable_exceptions(umbra_delegate_session_tests)

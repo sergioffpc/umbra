@@ -229,7 +229,12 @@ class Session {
   // delegate commits them to every device and frees them, as a phase of its
   // own, "Committing scene" or "Committing frame <frame>", which counts the
   // devices: a later frame gives the devices only the prims that changed
-  // since the last, with what changed in each, and the prims removed. The
+  // since the last, with what changed in each, and the prims removed, the
+  // stage's time-varying values and the edits made to its prims between the
+  // two frames alike. Such edits are made on the thread that calls
+  // RenderFrame, between calls. The stage's metadata (its units and up
+  // axis) and the render plan OpenSession read (the settings prim, its
+  // products and their vars) stay as the session opened them. The
   // stage, its textures and what does not change are loaded once. A frame
   // commits the render settings, which stay on the host, their camera and their
   // products, whose files, resolved against the directory of the session's
