@@ -8,10 +8,12 @@ Usage: python3 -m unittest forge.cli_test
 
 import contextlib
 import io
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from forge import cli
 from forge import commands
@@ -424,6 +426,123 @@ class FlavorTest(unittest.TestCase):
         for argv, expected in cases.items():
             with self.subTest(argv=argv):
                 self.assertEqual(args_of(cli.steps(list(argv))), expected)
+
+
+# The environment that ClusterFuzzLite's compile gives fuzz --oss-fuzz.
+OSS_FUZZ_ENV = {
+    "CXX": "clang++",
+    "CXXFLAGS": "-fsanitize=address",
+    "LIB_FUZZING_ENGINE": "-fsanitize=fuzzer",
+    "SRC": "/src",
+    "WORK": "/work",
+    "OUT": "/out",
+}
+
+
+class OssFuzzTest(unittest.TestCase):
+    """fuzz --oss-fuzz, the build of the fuzz targets for ClusterFuzzLite."""
+
+    def test_builds_the_dependencies_then_the_targets_into_out(self) -> None:
+        jobs = str(len(os.sched_getaffinity(0)))
+        with mock.patch.dict(os.environ, OSS_FUZZ_ENV, clear=True):
+            steps = args_of(cli.steps(["fuzz", "--oss-fuzz"]))
+        install = "-DCMAKE_INSTALL_PREFIX=/work/prefix"
+        targets = (
+            "mdns_records_fuzzer",
+            "cluster_connection_fuzzer",
+            "remote_change_set_fuzzer",
+        )
+        self.assertEqual(
+            steps,
+            [
+                [
+                    "cmake",
+                    "-S",
+                    "/src/deps/Imath",
+                    "-B",
+                    "/work/Imath",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    install,
+                    "-DBUILD_SHARED_LIBS=OFF",
+                    "-DBUILD_TESTING=OFF",
+                    "-DIMATH_INSTALL_PKG_CONFIG=OFF",
+                ],
+                ["cmake", "--build", "/work/Imath", "--parallel", jobs],
+                ["cmake", "--install", "/work/Imath"],
+                [
+                    "cmake",
+                    "-S",
+                    "/src/deps/mdns",
+                    "-B",
+                    "/work/mdns",
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    install,
+                    "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+                    "-DMDNS_BUILD_EXAMPLE=OFF",
+                ],
+                ["cmake", "--build", "/work/mdns", "--parallel", jobs],
+                ["cmake", "--install", "/work/mdns"],
+                [
+                    "cmake",
+                    "-S",
+                    "/src/umbra",
+                    "-B",
+                    "/work/umbra",
+                    "-DCMAKE_BUILD_TYPE=Debug",
+                    "-DCMAKE_PREFIX_PATH=/work/prefix",
+                    "-DUMBRA_FUZZ=ON",
+                    "-DUMBRA_FUZZ_ENGINE=-fsanitize=fuzzer",
+                ],
+                [
+                    "cmake",
+                    "--build",
+                    "/work/umbra",
+                    "--parallel",
+                    jobs,
+                    "--target",
+                    *targets,
+                ],
+                *(
+                    step
+                    for target in targets
+                    for step in (
+                        ["cp", f"/work/umbra/fuzz/{target}", f"/out/{target}"],
+                        [
+                            "zip",
+                            "-q",
+                            "-j",
+                            "-r",
+                            f"/out/{target}_seed_corpus.zip",
+                            f"/src/umbra/fuzz/corpus/{target}",
+                        ],
+                    )
+                ),
+            ],
+        )
+
+    def test_a_missing_variable_fails_naming_it(self) -> None:
+        for name in OSS_FUZZ_ENV:
+            with self.subTest(name=name):
+                env = {k: v for k, v in OSS_FUZZ_ENV.items() if k != name}
+                with mock.patch.dict(os.environ, env, clear=True):
+                    status, out, err = run_main("fuzz", "--oss-fuzz")
+                self.assertEqual(status, 1)
+                self.assertEqual(out, "")
+                self.assertIn(f"error: {name} is not set", err)
+
+    def test_a_target_or_seconds_is_a_usage_error(self) -> None:
+        cases = (
+            (["mdns_records_fuzzer"], "TARGET"),
+            (["--seconds", "5"], "--seconds"),
+            (["-v"], "--verbose"),
+        )
+        for argv, name in cases:
+            with self.subTest(argv=argv):
+                status, _, err = run_main("fuzz", "--oss-fuzz", *argv)
+                self.assertEqual(status, 2, err)
+                self.assertIn("usage:", err)
+                self.assertIn("--oss-fuzz", err)
+                self.assertIn(name, err)
 
 
 class UsageErrorTest(unittest.TestCase):

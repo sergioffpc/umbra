@@ -20,9 +20,12 @@ from checks import git
 
 
 class StepError(Exception):
-    """A step cannot run: a GitHub Actions variable or a tool is missing.
+    """A step cannot run: a variable of the run, such as GitHub Actions' or
+    ClusterFuzzLite's, or a tool is missing.
 
-    A ``Call`` step reports it as an error and fails with exit status 1.
+    A ``Call`` step that raises it, or a flavor that raises it while writing
+    its steps (forge.cli), reports it as an error and fails with exit status
+    1.
     """
 
 

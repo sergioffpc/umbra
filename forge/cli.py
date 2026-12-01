@@ -18,6 +18,7 @@ import sys
 import textwrap
 
 from forge import commands
+from forge import github
 
 PROG = "python3 -m forge"
 USAGE = f"{PROG} COMMAND [OPTION...]\n       {PROG} help [COMMAND]"
@@ -375,7 +376,9 @@ def main(
 
     Returns:
         The process exit status: 0 when every step passed, otherwise the
-        status of the step that failed; 2 for a usage error.
+        status of the step that failed; 1, reported as an error, when the
+        steps cannot be written (``github.StepError``), such as a flavor
+        whose variables are not set; 2 for a usage error.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or args == ["help"]:
@@ -391,4 +394,9 @@ def main(
             )
         print(command_help(names[args[1]]), end="")
         return 0
-    return execute(steps(args))
+    try:
+        command_steps = steps(args)
+    except github.StepError as error:
+        github.error(str(error))
+        return 1
+    return execute(command_steps)

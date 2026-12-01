@@ -29,5 +29,7 @@ submodule bump pull requests). Those of the release workflow: ``release_tag``
 step outputs of GitHub Actions, reads the event and runs gh.
 
 Only the Python 3 standard library is used, so that the commands that need
-no toolchain also run directly on a CI runner.
+no toolchain also run directly on a CI runner. ``fuzz --oss-fuzz`` runs on
+the Python of OSS-Fuzz's builder image, 3.11, so ``cli`` and the modules it
+imports keep to Python 3.11.
 """

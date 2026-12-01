@@ -2,8 +2,8 @@
 # Copyright The Umbra Authors
 #
 # The image ClusterFuzzLite builds the fuzz targets of the network parsers in
-# (fuzz/), with .clusterfuzzlite/build.sh; the fuzz workflow
-# (.github/workflows/fuzz.yml) runs it.
+# (fuzz/), with .clusterfuzzlite/build.sh, which runs python3 -m forge fuzz
+# --oss-fuzz; the fuzz workflow (.github/workflows/fuzz.yml) runs it.
 #
 # It is OSS-Fuzz's base-builder, not umbra's toolchain image. ClusterFuzzLite
 # runs the targets it builds in its own runner image, OSS-Fuzz's base-runner
@@ -11,8 +11,10 @@
 # builder's clang, libc++ and libFuzzer are built for it. umbra's toolchain
 # image is Ubuntu 26.04, whose C library is newer than the runner's, and a
 # private package. The targets need only Imath and mjansson/mdns, which
-# build.sh builds from the commits of their submodules, and CMake 4.2, which umbra's
-# CMakeLists.txt requires and the builder's CMake predates.
+# forge builds from the commits of their submodules, and CMake 4.2, which
+# umbra's CMakeLists.txt requires and the builder's CMake predates. forge
+# runs on the builder's Python, 3.11, so what fuzz --oss-fuzz imports keeps
+# to Python 3.11.
 #
 # Built by ClusterFuzzLite from the repository root, as its context.
 
