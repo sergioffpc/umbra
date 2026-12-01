@@ -119,7 +119,7 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, run directory, products, checkpoints, report, tev, movies) |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/umbra/` runs the `umbra` executable |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
@@ -354,7 +354,6 @@ python3 -m forge check                # build and run the tests
 python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
 python3 -m forge check --preset asan  # the tests under ASan + UBSan
-python3 -m forge check --label cluster   # workers fail, leave and join
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
@@ -406,8 +405,7 @@ reporting a read-only token. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
 `check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, then
-`audit` on their build tree, and the `cluster` job runs
-`check --preset release --label cluster`; `coverage` runs `coverage`, then
+`audit` on their build tree; `coverage` runs `coverage`, then
 `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
 `lint`, which checks the formatting too, and `lint --only modules`; the
@@ -415,7 +413,7 @@ other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`.
 
-The build, sanitizer and cluster jobs, and `release-image`, run once per
+The build and sanitizer jobs, and `release-image`, run once per
 architecture, as a matrix over an amd64 runner (`ubuntu-26.04`) and an
 arm64 runner (`ubuntu-26.04-arm`), each in the deps image of its
 architecture, natively
@@ -827,8 +825,8 @@ double focus_distance = 0.0;
 - There is no one-test-per-source rule and no coverage gate: coverage
   informs, with no minimum to meet. The coverage preset
   (`python3 -m forge coverage`: clang source-based coverage, merged with
-  llvm-profdata) writes llvm-cov reports of every umbra source file, the
-  `umbra` executable's included, to `build/coverage/report/`
+  llvm-profdata) writes llvm-cov reports of every source file of `src/` to
+  `build/coverage/report/`
   (`summary.txt` and `html/index.html`): a file no test reaches is listed at
   0%. The tests and the bridges to the dependencies (`src/ext/`) are left
   out, and the GPU module, which needs a GPU, is reported apart
@@ -839,30 +837,17 @@ double focus_distance = 0.0;
   the module tree.
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
-- Tests cover the C++ code: the libraries of `src/` and the umbra program.
-  Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
+- Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
+  only glues what they offer together, so it has no tests, and no
+  benchmarks of its own parts. Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
   LABELS gpu)`). CI runners have no GPU, so the test presets leave them out
-  (`ctest -LE 'gpu|cluster'`); run them on a GPU host with
+  (`ctest -LE gpu`); run them on a GPU host with
   `python3 -m forge check --label gpu` (`ctest -L gpu`). CI still builds
   them, and the GPU module.
-- The cluster test (`tests/umbra/cluster_test.cc`) runs umbra as a
-  coordinator and workers that fail, leave and join a distributed render.
-  They find one another by mDNS, which needs an interface with multicast
-  other than loopback, so the test runs in a network namespace of its own
-  with a veth pair, `umbra0`, and needs CAP_NET_ADMIN there. It carries the
-  CTest label `cluster`, which the test presets leave out, and CI runs it as
-  the `cluster` job. Run it locally with
-  `python3 -m forge check --label cluster [--preset release]`: it builds
-  only umbra and the test, enters a new user and network namespace, which
-  needs no privilege where the kernel allows unprivileged user namespaces,
-  as the devcontainer does, creates `umbra0` there and runs the test. As root, as in
-  CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
-  CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
-  host's network is never changed.
 - A test has a time limit, so that a hang fails it instead of waiting
   forever: the `execution.timeout` of its test preset in
   `CMakePresets.json`, 300 seconds in debug, release and coverage and 900
@@ -886,9 +871,7 @@ slower number never does.
 - One directory per module, mirroring `src/` as `tests/` does, and one
   executable each, in `bin/` of the build tree: `umbra_cluster_benchmarks`,
   `umbra_delegate_benchmarks`,
-  `umbra_device_benchmarks`, `umbra_remote_benchmarks`,
-  `umbra_app_benchmarks` (`benchmarks/umbra/`,
-  the program's own parts, whose sources a case compiles in) and, with the
+  `umbra_device_benchmarks`, `umbra_remote_benchmarks` and, with the
   GPU module, `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
 - `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
   so that they keep compiling; the asan, tsan, rtsan, coverage and fuzz
@@ -926,16 +909,6 @@ slower number never does.
   cloud, committed once, over windows, passes, vars and a display, in
   samples per second, with a warm-up of 1 s that covers the OptiX JIT.
   `umbra_gpu_benchmarks` skips them without a usable GPU.
-- `benchmarks/umbra/checkpoint_benchmark.cc` times the checkpoint file:
-  `WriteCheckpoint` of a frame in progress at 1080p with 4 vars (full: 3
-  products of different resolutions), in ms, MB/s, its compression ratio
-  and its share of the default interval, against the 5% a run warns about;
-  `ReadCheckpoint` with `CheckSameRun`, as a resume does; and, in the full
-  suite, `DigestLayers` of the generated `forest` scene.
-- `BM_TevUpdate` (`benchmarks/umbra/tev_benchmark.cc`) sends a whole data
-  window through `TevDisplay::Update` to a TCP sink of its own on the
-  loopback, standing in for tev: the time per update, the bytes a second,
-  and the `headroom` it leaves of the render's 250 ms display period.
 - `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
   simulated devices of different speeds, threads that sleep for each
   batch, take a product's passes from one `PassCounter`, and reports their
@@ -1016,9 +989,10 @@ The macro cases (`forge/bench_macro.py`) render whole scenes with
 - Without a label, `animated` also renders on a cluster on this machine,
   as `macro/animated/cluster/...` (`forge/bench_cluster.py`): a
   coordinator with no device of its own and four workers, each on a CPU
-  device pinned to a CPU set of its own. Like the cluster test, it runs in
-  a network namespace of its own, which needs unprivileged user namespaces
-  or CAP_SYS_ADMIN and CAP_NET_ADMIN as root.
+  device pinned to a CPU set of its own. It runs in a network namespace of
+  its own (`forge/cluster_network.py`), with a veth pair for mDNS, which
+  needs unprivileged user namespaces or CAP_SYS_ADMIN and CAP_NET_ADMIN as
+  root.
 
 `python3 -m forge bench --compare BASE NEW` compares two runs, each a results
 file or a commit, whose newest results file it takes, smoke runs left out,

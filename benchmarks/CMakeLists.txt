@@ -9,8 +9,7 @@
 #   delegate/    umbra_delegate_benchmarks  a session opened on a scene;
 #   device/      umbra_device_benchmarks    the CPU device, the films' merge;
 #   device/gpu/  umbra_gpu_benchmarks       the GPU device (GPU module);
-#   remote/      umbra_remote_benchmarks    the coordinator, its workers;
-#   umbra/       umbra_app_benchmarks       the umbra program's own parts.
+#   remote/      umbra_remote_benchmarks    the coordinator, its workers.
 #
 # Every executable links umbra_benchmark_support: the synthetic scenes of
 # fixtures/ and the films the merge cases fold, and the defaults of a micro
@@ -39,4 +38,3 @@ add_subdirectory(cluster)
 add_subdirectory(delegate)
 add_subdirectory(device)
 add_subdirectory(remote)
-add_subdirectory(umbra)

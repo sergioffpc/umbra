@@ -17,7 +17,7 @@ The workers find their coordinator by mDNS, which needs an interface with
 multicast other than loopback: the cluster runs in a network namespace of
 its own with the veth pair that forge/cluster_network.py makes, so the
 host's network is never touched. That needs unprivileged user namespaces,
-or CAP_SYS_ADMIN as root, as the cluster test does.
+or CAP_SYS_ADMIN as root.
 
 Usage: python3 -m forge.bench_cluster ROOT SCENE [UMBRA_RENDER_OPTION...]
 renders SCENE with ``--stats --root=ROOT`` and the options given, then

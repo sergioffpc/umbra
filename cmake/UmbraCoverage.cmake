@@ -9,16 +9,16 @@
 # ruleset requires it.
 #
 # With UMBRA_COVERAGE on, every umbra target is instrumented
-# (-fprofile-instr-generate -fcoverage-mapping), the umbra executable
-# included. The coverage test preset sets LLVM_PROFILE_FILE so that each test
-# process, and each umbra a test starts, writes a raw profile to
+# (-fprofile-instr-generate -fcoverage-mapping). The coverage test preset
+# sets LLVM_PROFILE_FILE so that each test process writes a raw profile to
 # <build>/profiles/, and the coverage-report target merges them with
 # llvm-profdata and writes the llvm-cov reports to <build>/report/. See
 # GenerateCoverageReport.cmake.
 #
 # llvm-cov reports only the code of the objects it is given, so it is given
-# every test executable, the umbra executable and every module library: a
-# file no test reaches is listed at 0% instead of missing. The bridges
+# every test executable and every module library: a file no test reaches is
+# listed at 0% instead of missing. The umbra executable is not one: it only
+# glues the modules together, and no test runs it. The bridges
 # (src/ext) wrap the dependencies and stay out of the totals. The GPU module
 # needs a GPU to run, which CI does not have, so it is reported apart, from
 # its own objects.

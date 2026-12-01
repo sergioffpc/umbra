@@ -603,53 +603,7 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset rtsan
 
-  # The cluster test: a coordinator and workers as umbra processes, which
-  # fail, leave and join a distributed render. It runs in a network
-  # namespace of its own, which needs CAP_SYS_ADMIN, with a veth pair for
-  # mDNS, which needs CAP_NET_ADMIN, so the job adds both to the container;
-  # the test presets of the build jobs leave the test out.
-  cluster:
-    name: cluster (${{ matrix.arch }})
-    needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: read
-    container:
-      image: ${{ needs.image.outputs.ref }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # It starts from build-release's compiler cache of its architecture,
-      # and saves none.
-      - name: Restore the compiler cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ccache
-          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
-          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
-
-      - name: Cluster test
-        run: python3 -m forge check --preset release --label cluster
-
-  # The coverage of every umbra source file, for information: the coverage
+  # The coverage of every source file of src/, for information: the coverage
   # per module goes to the job's summary and the HTML report is kept as an
   # artifact of the run. It has no minimum and fails only when the build or
   # a test does. Not a required check: it runs on pushes to develop and on
@@ -809,8 +763,8 @@ jobs:
   # a GPU. Not a required check: it runs on pushes to develop and on
   # dispatched runs, not on pull requests. Its macro cases render one scene
   # on a cluster of workers on the runner, in a network namespace of its
-  # own, so the container has CAP_SYS_ADMIN and CAP_NET_ADMIN, as the
-  # cluster job's does.
+  # own (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
+  # CAP_NET_ADMIN.
   bench:
     needs: [changes, image]
     if: >-

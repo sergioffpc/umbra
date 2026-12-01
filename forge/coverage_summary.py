@@ -7,10 +7,9 @@ build/coverage/report/summary.json and, when the GPU module is built,
 gpu-summary.json (see cmake/GenerateCoverageReport.cmake), and writes a
 Markdown table of the lines, functions and branches covered in each module,
 with the totals. A file's module is the deepest directory of src/ with a
-CMakeLists.txt that holds it, or its headers in include/umbra/; the files of
-apps/ are those of the umbra executable. It informs and never fails for a
-percentage. Under GitHub Actions, the table goes to the job's summary
-(GITHUB_STEP_SUMMARY); elsewhere it is printed.
+CMakeLists.txt that holds it, or its headers in include/umbra/. It informs
+and never fails for a percentage. Under GitHub Actions, the table goes to
+the job's summary (GITHUB_STEP_SUMMARY); elsewhere it is printed.
 
 Usage: python3 -m forge coverage --summary
 """
@@ -44,7 +43,6 @@ MEASURES = (
 # The directories of the public headers of the modules in src/.
 HEADERS = pathlib.PurePosixPath("include/umbra")
 SOURCES = pathlib.PurePosixPath("src")
-APPS = pathlib.PurePosixPath("apps")
 
 
 @dataclasses.dataclass
@@ -75,11 +73,8 @@ def module_of(path: pathlib.PurePosixPath) -> str:
             include/umbra/core/log.h.
 
     Returns:
-        The module, such as device/cpu or core, or for a file of apps/ the
-        executable's directory, such as apps/umbra.
+        The module, such as device/cpu or core.
     """
-    if path.is_relative_to(APPS):
-        return str(APPS / path.relative_to(APPS).parts[0])
     if path.is_relative_to(HEADERS):
         path = SOURCES / path.relative_to(HEADERS)
     if not path.is_relative_to(SOURCES):
