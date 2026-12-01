@@ -28,9 +28,9 @@ which their pages give; none is copied here. They go well beyond the Cornell
 box, so a stage may hold prims of types umbra does not render: it skips
 them, and `--stats` counts them under `sync.prim_types.unsupported`.
 
-- [Moana Island Scene](https://www.disneyanimation.com/resources/moana-island-scene/),
-  from Walt Disney Animation Studios: an island from the film, of billions
-  of instanced primitives, to measure a render at production scale.
+- [Moana Island Scene](https://www.disneyanimation.com/data-sets/), from
+  Walt Disney Animation Studios: an island from the film, of billions of
+  instanced primitives, to measure a render at production scale.
 - [ALab](https://dpel.aswf.io/alab/), from Netflix Animation Studios, in
   the Academy Software Foundation's Digital Production Example Library: a
   full production scene of over 300 assets, with textures, cameras and
