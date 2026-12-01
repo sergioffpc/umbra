@@ -856,10 +856,16 @@ slower number never does.
   commit and build type, the integrator, the CPU, NUMA nodes and frequency
   governor, the GPUs and their driver, and the transparent huge page mode.
   Each case also reports its allocations per iteration (`allocs_per_iter`),
-  counted on every thread.
+  counted on every thread; `bench::AllocationCount` counts those of one
+  piece of a case's work.
 - A case whose buffers do not fit in half the available memory, as an 8K
   merge of dozens of films, is skipped with a message, never failed
   (`fixtures::Affordable`).
+- `benchmarks/device/render_throughput.h` holds the `BM_Render` cases the
+  CPU and the GPU devices share: `Device::Render` of the plane and the
+  cloud, committed once, over windows, passes, vars and a display, in
+  samples per second, with a warm-up of 1 s that covers the OptiX JIT.
+  `umbra_gpu_benchmarks` skips them without a usable GPU.
 
 ```sh
 cmake --build build/release

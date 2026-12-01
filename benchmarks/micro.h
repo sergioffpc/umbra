@@ -29,6 +29,7 @@
 
 #include <benchmark/benchmark.h>
 
+#include <cstdint>
 #include <vector>
 
 #include "umbra/core/safety.h"
@@ -49,6 +50,32 @@ namespace umbra::bench {
 // Applies the micro defaults to a case: the "iqr" aggregate, beside Google
 // Benchmark's own.
 void Micro(benchmark::Benchmark* benchmark);
+
+// Counts the allocations of every thread while it lives: those of one
+// piece of a case's work, where Google Benchmark's "allocs_per_iter"
+// counts its whole loop. It reads the allocator benchmarks/main.cc
+// defines, which counts while a count runs: it starts a count when none
+// runs, and stops it as it ends; inside the run Google Benchmark counts, it
+// counts on top of that run's count. One at a time.
+class AllocationCount {
+ public:
+  AllocationCount();
+  AllocationCount(const AllocationCount&) = delete;
+  AllocationCount& operator=(const AllocationCount&) = delete;
+  AllocationCount(AllocationCount&&) = delete;
+  AllocationCount& operator=(AllocationCount&&) = delete;
+  ~AllocationCount();
+
+  // The blocks allocated since it was made, a realloc that moves or grows
+  // one included.
+  [[nodiscard]] std::int64_t allocations() const;
+
+ private:
+  // The allocator's count of blocks when it was made.
+  std::int64_t start_ = 0;
+  // Whether it started the count, and so stops it.
+  bool started_ = false;
+};
 
 }  // namespace umbra::bench
 

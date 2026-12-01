@@ -47,7 +47,9 @@
 // allocator under the names glibc exports for that purpose
 // (__libc_malloc, ...), and counts while a count runs. Sizes are the
 // usable sizes of the blocks, malloc_usable_size, which the frees can read
-// too, so that the bytes freed match the bytes allocated.
+// too, so that the bytes freed match the bytes allocated. A case counts the
+// allocations of one piece of its work with bench::AllocationCount
+// (benchmarks/micro.h), which this file defines over the same counts.
 //
 // The flags default to the micro defaults: a warm-up of 0.5 s before each
 // case is timed, 5 repetitions, and the repetitions of every case
@@ -82,6 +84,7 @@
 #include <system_error>
 #include <vector>
 
+#include "micro.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
@@ -278,6 +281,24 @@ void AddUmbraContext() {
 }
 
 }  // namespace
+
+namespace umbra::bench {
+
+AllocationCount::AllocationCount()
+    : start_(counts.allocations.load(std::memory_order_relaxed)),
+      started_(!counts.counting.exchange(true, std::memory_order_seq_cst)) {}
+
+AllocationCount::~AllocationCount() {
+  if (started_) {
+    counts.counting.store(false, std::memory_order_seq_cst);
+  }
+}
+
+std::int64_t AllocationCount::allocations() const {
+  return counts.allocations.load(std::memory_order_relaxed) - start_;
+}
+
+}  // namespace umbra::bench
 
 // The C allocator's entry points, which every library of the process calls
 // through this executable's definitions (see the file's description). Each
