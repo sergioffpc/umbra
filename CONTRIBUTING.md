@@ -1068,9 +1068,9 @@ A pull request keeps the documents in step with the code it changes:
 - A module's README follows its module.
 
 Every pull request must pass the required CI jobs: conventions, image,
-format, lint, build-debug, build-release, sanitize-address, sanitize-thread,
-modules, third-party and, on release and hotfix pull requests into `main`,
-release and release-image.
+lint, which checks the formatting and the target graph too, build-debug,
+build-release, sanitize-address, sanitize-thread, third-party and, on release
+and hotfix pull requests into `main`, release and release-image.
 
 ## Releases
 
