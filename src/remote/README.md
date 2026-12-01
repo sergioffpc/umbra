@@ -44,7 +44,8 @@ Public headers (`include/umbra/remote/`):
   worker leaves.
 - `returned_passes.h`: `ReturnedPasses`, where the coordinator keeps the
   returned ranges of a product it renders and the passes of the blocks its
-  workers hold, beside the product's counter, under a lock of its own. Its
+  workers hold, beside the product's counter, which keeps it for as long
+  as the product lasts, under a lock of its own. Its
   workers' blocks take a returned range before new passes, and the
   coordinator's devices take from it once the counter has no new pass,
   waiting while a block is held, so every pass is merged exactly once. The

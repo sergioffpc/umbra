@@ -55,7 +55,9 @@ Public headers (`include/umbra/device/`):
   also follow the counter, `ContinueWith`, for the devices to take from once
   every pass is taken: on a coordinator, the returned ranges of the
   workers that left, which live in the `remote` module's `ReturnedPasses`
-  (`include/umbra/remote/returned_passes.h`), not in the counter.
+  (`include/umbra/remote/returned_passes.h`), not in the counter. The
+  counter keeps the feed that follows it until it is destroyed, since a
+  device may take from it until it has left the product.
   `MergeFilm` merges one film into render buffers already holding a merge
   of others, the step `MergeFilms` repeats, and which the coordinator of a
   distributed render folds its workers' films with.

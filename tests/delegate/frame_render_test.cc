@@ -37,6 +37,7 @@
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -905,8 +906,7 @@ class ReturningWorkers final : public device::Device,
 TEST(FramePipelineTest, ADeviceGoesBackForPassesReturnedToAFrameEveryoneLeft) {
   Frames frames({{16}, {8}}, 2);
   device::PassCounter& first = frames.products.at(0).at(0).counter;
-  Returned returned;
-  first.ContinueWith(returned);
+  Returned& returned = first.ContinueWith(std::make_unique<Returned>());
   Signal took;
   Signal moved;
   PassDevice cpu0("cpu0", 2);
@@ -940,6 +940,130 @@ TEST(FramePipelineTest, ADeviceGoesBackForPassesReturnedToAFrameEveryoneLeft) {
   EXPECT_EQ(workers.asked(),
             (std::vector<std::string>{"rebuild cpu0 from frame 1",
                                       "forward cpu0 to frame 1"}));
+}
+
+// The workers of a distributed render that render nothing and return no
+// pass, as one device that renders several products at once. It keeps the
+// counters of the products finished, and whether a device asked it for the
+// passes returned to one of them: the render pass destroys a product's
+// counter as the product is finished (src/delegate/render_pass.h), so such a
+// question would read a counter that is gone.
+class AskedWorkers final : public device::Device, public device::RemoteWorkers {
+ public:
+  [[nodiscard]] std::string_view name() const override { return "workers"; }
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    return {};
+  }
+  [[nodiscard]] device::RemoteWorkers* UMBRA_NULLABLE
+  remote_workers() override {
+    return this;
+  }
+  void AwaitRoomFor(const device::PassCounter& /*passes*/,
+                    std::uint32_t /*frame*/) override {}
+  [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
+      const device::PassCounter& /*passes*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& /*frame*/, device::PassCounter& /*passes*/,
+      device::HostFilm& /*film*/, device::BatchLog& /*batches*/) override {
+    return {};
+  }
+  [[nodiscard]] bool HasReturnedPasses(
+      const device::PassCounter& passes) override {
+    const std::scoped_lock lock(mutex_);
+    if (std::ranges::contains(finished_, &passes)) {
+      asked_ = Asked::kOfAFinishedProduct;
+    }
+    return false;
+  }
+  [[nodiscard]] std::expected<void, Error> RebuildTo(
+      const device::PassCounter& /*passes*/, device::Device& /*device*/,
+      std::uint32_t /*held*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> MoveForward(
+      device::Device& /*device*/, std::uint32_t /*held*/) override {
+    return {};
+  }
+
+  // The product whose counter is `passes` is finished: its counter may be
+  // gone from now on.
+  void Finish(const device::PassCounter& passes) {
+    const std::scoped_lock lock(mutex_);
+    finished_.push_back(&passes);
+  }
+
+  // Whether a device asked for the passes returned to a product that was
+  // finished.
+  [[nodiscard]] bool WasAskedOfAFinishedProduct() {
+    const std::scoped_lock lock(mutex_);
+    return asked_ == Asked::kOfAFinishedProduct;
+  }
+
+ private:
+  // What the devices asked of.
+  enum class Asked : std::uint8_t { kOfProductsRendering, kOfAFinishedProduct };
+
+  std::mutex mutex_;
+  // The counters of the products finished, by address: never read.
+  std::vector<const device::PassCounter*> finished_;
+  Asked asked_ = Asked::kOfProductsRendering;
+};
+
+// The events of a frame that tell `workers` as each of `products` is
+// finished, and raise `first` once the first is.
+class FinishTelling final : public ProductEvents {
+ public:
+  FinishTelling(std::deque<Product>& products, AskedWorkers& workers,
+                Signal& first)
+      : products_(&products), workers_(&workers), first_(&first) {}
+
+  void Started(std::size_t /*index*/) override {}
+  void Oldest(std::size_t /*index*/) override {}
+  void Finished(std::size_t index, ProductEnd /*end*/,
+                std::chrono::steady_clock::time_point /*returned*/) override {
+    workers_->Finish(products_->at(index).counter);
+    if (index == 0) {
+      first_->Raise();
+    }
+  }
+
+ private:
+  std::deque<Product>* products_;
+  AskedWorkers* workers_;
+  Signal* first_;
+};
+
+// A product is finished, and its counter may be destroyed, while the
+// devices render the frame's later products. A device looks, before each
+// product, for passes returned to those it has left: it must ask nothing of
+// a product once it is finished. The device starts the second product only
+// once the first is finished, so that before the third it has left a
+// finished product.
+TEST(FramePipelineTest, ADeviceAsksNothingOfAProductOnceItIsFinished) {
+  std::deque<Product> products = ProductsOf({4, 4, 4}, 2);
+  const std::vector<ProductRender> renders = RendersOf(products);
+  PassDevice cpu0("cpu0", 2);
+  AskedWorkers workers;
+  Signal first_finished;
+  FinishTelling events(products, workers, first_finished);
+  cpu0.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &products.at(1).frame) {
+          EXPECT_TRUE(first_finished.IsRaisedInTime());
+        }
+      });
+  const std::array<device::Device*, 2> devices{&cpu0, &workers};
+
+  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_FALSE(workers.WasAskedOfAFinishedProduct());
+  ExpectEveryPassOnce(products.at(0), 4);
+  ExpectEveryPassOnce(products.at(1), 4);
+  ExpectEveryPassOnce(products.at(2), 4);
 }
 
 // A suspend while one device renders frame 0 and the other frame 1 stops
