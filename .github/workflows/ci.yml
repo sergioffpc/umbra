@@ -52,12 +52,12 @@ jobs:
       # inputs. The deps workflow builds that image and commits the pin.
       - name: Compute the deps image tag
         id: deps-image
-        run: python3 -m forge layer-image deps
+        run: python3 -m forge image --layer deps
 
       - name: Devcontainer image pin
         env:
           REF: ${{ steps.deps-image.outputs.ref }}
-        run: python3 -m forge pin --ref "$REF"
+        run: python3 -m forge deps --pin "$REF"
 
       # The pull request of the event, or on a dispatched run the open pull
       # request whose head is the branch: its branch name (Dependabot's
@@ -68,7 +68,7 @@ jobs:
       - name: Pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge pull-request
+        run: python3 -m forge ci --pull-request
 
   # Checks third_party/versions.md against the submodule commits recorded in
   # the tree and against the upstream release tags, and every license against
@@ -86,7 +86,7 @@ jobs:
 
       # Licenses are SPDX expressions, compared whole.
       - name: Versions manifest and licenses
-        run: python3 -m forge third-party
+        run: python3 -m forge deps --third-party
 
   # Every C++ file in src/, include/, apps/, tests/ and benchmarks/ opens
   # with a description block after its SPDX header (CONTRIBUTING.md,
@@ -103,7 +103,7 @@ jobs:
           persist-credentials: false
 
       - name: File descriptions
-        run: python3 -m forge descriptions
+        run: python3 -m forge lint --only descriptions
 
   # On release and hotfix pull requests into main: the version in the branch
   # name must equal the CMake project version and git-cliff's bumped version,
@@ -141,7 +141,7 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Versions, changelog and tags
-        run: python3 -m forge release
+        run: python3 -m forge release --branch
 
   # Which jobs a pull request needs, by the kinds of files it changes (see
   # forge/changes.py): `code` when it changes more than documentation, which
@@ -167,7 +167,7 @@ jobs:
         id: files
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge changes
+        run: python3 -m forge ci --changes
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.
@@ -198,7 +198,7 @@ jobs:
 
       - name: Pinned image
         id: pin
-        run: python3 -m forge image
+        run: python3 -m forge image --resolve
 
   build-debug:
     name: build-debug (${{ matrix.arch }})
@@ -386,16 +386,16 @@ jobs:
       # a file system without a shell, a package manager or any program but
       # umbra, and umbra starting in it.
       - name: Contract and start
-        run: python3 -m forge release-image "$IMAGE"
+        run: python3 -m forge release --image "$IMAGE"
 
       - name: SBOM
-        run: python3 -m forge sbom "$IMAGE" --output sbom.spdx.json
+        run: python3 -m forge image --sbom "$IMAGE" --output sbom.spdx.json
 
       - name: Release assets
         env:
           ARCH: ${{ matrix.arch }}
         run: >-
-          python3 -m forge release-assets release-assets
+          python3 -m forge release --assets release-assets
           --arch "${ARCH}" --sbom sbom.spdx.json
 
       - name: Upload the release assets
@@ -447,7 +447,7 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
-        run: python3 -m forge check-asan
+        run: python3 -m forge check --preset asan
 
       - name: Compiler cache statistics
         if: always()
@@ -508,7 +508,7 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
-        run: python3 -m forge check-tsan
+        run: python3 -m forge check --preset tsan
 
       - name: Compiler cache statistics
         if: always()
@@ -570,7 +570,7 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
-        run: python3 -m forge check-rtsan
+        run: python3 -m forge check --preset rtsan
 
       - name: Compiler cache statistics
         if: always()
@@ -631,7 +631,7 @@ jobs:
           restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
 
       - name: Cluster test
-        run: python3 -m forge check-cluster --preset release
+        run: python3 -m forge check --preset release --label cluster
 
   # The coverage of every umbra source file, for information: the coverage
   # per module goes to the job's summary and the HTML report is kept as an
@@ -684,7 +684,7 @@ jobs:
           key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Coverage per module
-        run: python3 -m forge coverage-summary
+        run: python3 -m forge coverage --summary
 
       - name: Upload the coverage report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -722,7 +722,7 @@ jobs:
       - name: Every build and sanitizer job passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: python3 -m forge gate
+        run: python3 -m forge ci --gate
 
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
   # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
@@ -732,7 +732,8 @@ jobs:
   # parent is the base (see checks/lint.py). A push lints every file, which
   # keeps the cache warm for the pull requests. clang-tidy's cache is
   # restored from the latest one of the image, on the branch or else its
-  # base branch, and saved even when the job fails.
+  # base branch, and saved even when the job fails. Then the target graph,
+  # and the unit tests of forge.
   lint:
     needs: image
     runs-on: ubuntu-26.04
@@ -779,15 +780,19 @@ jobs:
       # accepts cycles between static libraries, so forge checks the graph
       # that CMake writes.
       - name: Module graph
-        run: python3 -m forge modules
+        run: python3 -m forge lint --only modules
 
-  # The benchmarks, for information: the unit tests of forge bench, then
-  # every case once (smoke), which catches a case that crashes, then the
-  # quick suite, whose results are kept as the bench-results artifact of the
-  # run for 90 days, the history of the numbers. The job's summary compares
-  # them with those of the last successful develop run, on the same machine
-  # where one of the last runs was. It fails only when a test, a case or the
-  # build does, never on a slower number, and leaves out the cases that need
+      # The standard-library unittest tests of forge: bench's arithmetic and
+      # the command line, its help and its shell completion.
+      - name: Unit tests of forge
+        run: python3 -m forge bench --test
+
+  # The benchmarks, for information: every case once (smoke), which catches
+  # a case that crashes, then the quick suite, whose results are kept as the
+  # bench-results artifact of the run for 90 days, the history of the
+  # numbers. The job's summary compares them with those of the last
+  # successful develop run, on the same machine where one of the last runs
+  # was. It fails only when a case or the build does, never on a slower number, and leaves out the cases that need
   # a GPU. Not a required check: it runs on pushes to develop and on
   # dispatched runs, not on pull requests. Its macro cases render one scene
   # on a cluster of workers on the runner, in a network namespace of its
@@ -822,9 +827,6 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Unit tests of forge bench
-        run: python3 -m forge bench-test
-
       # It starts from build-release's compiler cache, and saves none.
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -851,12 +853,12 @@ jobs:
         id: baseline
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge bench-baseline
+        run: python3 -m forge bench --baseline
 
       - name: Compare with the last successful develop run
         if: steps.baseline.outputs.results != ''
         env:
           BASE: ${{ steps.baseline.outputs.results }}
         run: >-
-          python3 -m forge bench-compare "$BASE" HEAD
+          python3 -m forge bench --compare "$BASE" HEAD
           --markdown "$GITHUB_STEP_SUMMARY"

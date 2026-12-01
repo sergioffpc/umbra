@@ -9,7 +9,7 @@ BOLT runtimes exist, no LLVM package comes from apt (the stage-1 compiler is
 discarded), and the default toolchain builds a program, plain and sanitized,
 that runs and uses only the LLVM runtimes (see ``no_gcc_runtime``).
 
-Usage: python3 -m forge verify-toolchain
+Usage: python3 -m forge image --verify-toolchain
 """
 
 import argparse

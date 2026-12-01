@@ -13,7 +13,7 @@ each passed or was skipped, and fails when one failed or was cancelled.
 It reads the needed jobs' results from NEEDS, the JSON of the workflow's
 ``needs`` context, set by the job.
 
-Usage: python3 -m forge gate
+Usage: python3 -m forge ci --gate
 """
 
 from collections.abc import Sequence

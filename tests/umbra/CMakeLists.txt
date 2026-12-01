@@ -5,7 +5,7 @@
 # apps/umbra, and of the program itself, run as processes. The cluster
 # test needs a network namespace with an interface that has multicast, so it
 # carries the label `cluster`, which the test presets leave out; it runs
-# with `python3 -m forge check-cluster`.
+# with `python3 -m forge check --label cluster`.
 
 umbra_add_test(umbra_app_cluster_tests SOURCES cluster_test.cc
                DEPENDS core ext::oiio

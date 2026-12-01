@@ -6,9 +6,9 @@
 # together. Release tags are the tags shaped like the pinned one (same prefix,
 # then X.Y.Z), so pre-releases are ignored. Dependabot handles only GitHub
 # Actions: it would move submodules to branch heads, not release tags. The
-# job runs python3 -m forge bump-submodules (forge/bump_submodules.py), which
-# skips a submodule whose bump branch exists and labels the pull requests,
-# creating the label when missing.
+# job runs python3 -m forge deps --bump-submodules
+# (forge/bump_submodules.py), which skips a submodule whose bump branch exists
+# and labels the pull requests, creating the label when missing.
 #
 # The commit is created through the REST Git database API, which can record a
 # submodule commit, so GitHub signs it. Branches and pull requests created
@@ -48,4 +48,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python3 -m forge bump-submodules --base "${BASE}" --label "${LABEL}"
+          python3 -m forge deps --bump-submodules
+          --base "${BASE}" --label "${LABEL}"

@@ -12,7 +12,7 @@ apps/ are those of the umbra executable. It informs and never fails for a
 percentage. Under GitHub Actions, the table goes to the job's summary
 (GITHUB_STEP_SUMMARY); elsewhere it is printed.
 
-Usage: python3 -m forge coverage-summary
+Usage: python3 -m forge coverage --summary
 """
 
 import argparse

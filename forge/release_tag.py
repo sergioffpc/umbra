@@ -13,7 +13,7 @@ image's repository, ghcr.io/<owner>/<repository> in lowercase, from
 GITHUB_REPOSITORY) and ``tags``, the image with its tags X.Y.Z, X.Y, X and
 latest, separated by commas.
 
-Usage: python3 -m forge release-tag [--tag NAME]
+Usage: python3 -m forge release --tag [NAME]
 """
 
 import argparse

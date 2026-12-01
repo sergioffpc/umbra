@@ -6,7 +6,7 @@ CMake accepts cycles between static libraries, so this checks the graph that
 the debug configure writes with --graphviz, in build/graph/. Every edge of the
 graph is printed, and a cycle is reported with the targets along it.
 
-Usage: python3 -m forge modules
+Usage: python3 -m forge lint --only modules
 """
 
 import argparse

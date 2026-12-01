@@ -3,7 +3,7 @@
 """The GitHub Release of a release tag.
 
 Creates the release of the tag vX.Y.Z, titled umbra X.Y.Z, from the
-directory that release-assets wrote: its notes are notes.md, and its assets
+directory that release --assets wrote: its notes are notes.md, and its assets
 the build provenance and the signature bundle of the image index, and the
 build provenance, the signature bundle and the SBOM of each platform image,
 each named umbra-X.Y.Z, then -<arch> for a platform image, with its suffix
@@ -12,7 +12,7 @@ release yet: a release is created whole, once. The tag is --tag, or in
 GitHub Actions the tag of the run. Needs gh, with a token that may write the
 repository's contents in ``GH_TOKEN``.
 
-Usage: python3 -m forge github-release DIR [--tag NAME]
+Usage: python3 -m forge release --github DIR
 """
 
 import argparse
@@ -52,7 +52,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "dir", metavar="DIR", help="the directory that release-assets wrote"
+        "dir", metavar="DIR", help="the directory that release --assets wrote"
     )
     parser.add_argument(
         "--tag",
@@ -77,7 +77,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         if not path.is_file()
     ]
     for path in missing:
-        github.error(f"{path} is missing: run release-assets with every asset")
+        github.error(
+            f"{path} is missing: run release --assets with every asset"
+        )
     if missing:
         return 1
     repository = github.variable("GITHUB_REPOSITORY")

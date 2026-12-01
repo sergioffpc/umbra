@@ -3,17 +3,18 @@
 #
 # Builds the prebuilt container image layers when their inputs change, or on
 # manual dispatch (e.g. on a Dependabot branch, whose token is read-only).
-# Each layer is tagged with a hash of its inputs (python3 -m forge layer-image,
-# forge/layer_image.py) and skipped when that tag is already published.
+# Each layer is tagged with a hash of its inputs (python3 -m forge image
+# --layer, forge/layer_image.py) and skipped when that tag is already
+# published.
 #
 # Each layer is built natively for linux/amd64 and linux/arm64, one job per
 # architecture on a runner of that architecture, never under QEMU
 # (docs/adr/0029-linux-arm64-is-a-native-target.md). Each job has its own
 # build cache and pushes its platform image, <ref>-<arch>; a final job joins
-# the two into the manifest list <ref> (python3 -m forge manifest-list), from
-# which docker and podman pull the image of the host's architecture. The
-# deps image is built on the toolchain's manifest list, pinned by its digest,
-# and the devcontainer pins the deps image by its tag:
+# the two into the manifest list <ref> (python3 -m forge image
+# --manifest-list), from which docker and podman pull the image of the host's
+# architecture. The deps image is built on the toolchain's manifest list,
+# pinned by its digest, and the devcontainer pins the deps image by its tag:
 # when the pinned tag differs, this workflow commits the new pin to the branch.
 # Either way it then dispatches CI on the branch, whose image jobs fail until
 # the pinned image is published. Its logic is in forge commands, run on the
@@ -85,7 +86,7 @@ jobs:
         id: image
         env:
           ARCH: ${{ matrix.arch }}
-        run: python3 -m forge layer-image toolchain --arch "${ARCH}"
+        run: python3 -m forge image --layer toolchain --arch "${ARCH}"
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -98,14 +99,14 @@ jobs:
         id: published
         env:
           REF: ${{ steps.image.outputs.platform_ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
 
       # Source mtimes are set to each submodule's commit time so that a build
       # tree restored from the cache is newer than the sources and ninja
       # resumes instead of rebuilding everything.
       - name: Check out submodules
         if: steps.published.outputs.exists == 'false'
-        run: python3 -m forge checkout-submodules --layer toolchain --touch
+        run: python3 -m forge deps --checkout-submodules toolchain --touch
 
       - name: Set up Buildx
         id: buildx
@@ -130,7 +131,7 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
           CACHE_DIR: ${{ runner.temp }}/toolchain-build
         run: >-
-          python3 -m forge buildkit-cache load --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache load --builder "${BUILDER}"
           --id "${TOOLCHAIN_CACHE_ID}" --target "${TOOLCHAIN_CACHE_TARGET}"
           --from-dir "${CACHE_DIR}"
 
@@ -161,7 +162,7 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
           CACHE_DIR: ${{ runner.temp }}/toolchain-build
         run: >-
-          python3 -m forge buildkit-cache save --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache save --builder "${BUILDER}"
           --id "${TOOLCHAIN_CACHE_ID}" --target "${TOOLCHAIN_CACHE_TARGET}"
           --to-dir "${CACHE_DIR}"
 
@@ -186,7 +187,8 @@ jobs:
           REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-gcc-runtime /usr/local /opt/python-tools
+          python3 -B -m forge audit
+          --no-gcc-runtime /usr/local /opt/python-tools
 
       # The tools and runtimes of the toolchain, and test programs that use only
       # the LLVM runtimes.
@@ -196,7 +198,7 @@ jobs:
           REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge verify-toolchain
+          python3 -B -m forge image --verify-toolchain
 
       - name: Report a read-only token
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE != 'true'
@@ -233,7 +235,7 @@ jobs:
 
       - name: Compute image tag
         id: image
-        run: python3 -m forge layer-image toolchain
+        run: python3 -m forge image --layer toolchain
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -246,13 +248,13 @@ jobs:
         id: published
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
 
       - name: Publish the manifest list
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge manifest-list "${REF}"
+        run: python3 -m forge image --manifest-list "${REF}"
 
       # A tag is three container image versions here, the two platform
       # images and the manifest list, each one manifest (no provenance or SBOM
@@ -272,7 +274,7 @@ jobs:
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
 
   # Built on the toolchain's manifest list, pinned by its digest, from which
   # each runner pulls the toolchain of its own architecture. Skipped when the
@@ -312,7 +314,7 @@ jobs:
         id: image
         env:
           ARCH: ${{ matrix.arch }}
-        run: python3 -m forge layer-image deps --arch "${ARCH}"
+        run: python3 -m forge image --layer deps --arch "${ARCH}"
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -325,11 +327,11 @@ jobs:
         id: published
         env:
           REF: ${{ steps.image.outputs.platform_ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
 
       - name: Check out submodules
         if: steps.published.outputs.exists == 'false'
-        run: python3 -m forge checkout-submodules --layer deps
+        run: python3 -m forge deps --checkout-submodules deps
 
       - name: Set up Buildx
         id: buildx
@@ -349,7 +351,7 @@ jobs:
         env:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
-          python3 -m forge buildkit-cache load --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache load --builder "${BUILDER}"
           --id "${DEPS_CCACHE_ID}" --target "${DEPS_CCACHE_TARGET}"
           --from-package "${CCACHE_PACKAGE}"
 
@@ -383,7 +385,7 @@ jobs:
           REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-gcc-runtime /opt/umbra
+          python3 -B -m forge audit --no-gcc-runtime /opt/umbra
 
       # No library of the dependencies may link the CUDA driver, except the
       # modules loaded at run time.
@@ -393,7 +395,7 @@ jobs:
           REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-libcuda /opt/umbra
+          python3 -B -m forge audit --no-libcuda /opt/umbra
 
       # Saved even when the build failed: what it compiled is still valid.
       - name: Save the compiler cache
@@ -404,7 +406,7 @@ jobs:
         env:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
-          python3 -m forge buildkit-cache save --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache save --builder "${BUILDER}"
           --id "${DEPS_CCACHE_ID}" --target "${DEPS_CCACHE_TARGET}"
           --to-package "${CCACHE_PACKAGE}"
 
@@ -456,7 +458,7 @@ jobs:
 
       - name: Compute image tag
         id: image
-        run: python3 -m forge layer-image deps
+        run: python3 -m forge image --layer deps
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -469,13 +471,13 @@ jobs:
         id: published
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
 
       - name: Publish the manifest list
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge manifest-list "${REF}"
+        run: python3 -m forge image --manifest-list "${REF}"
 
       # Three versions per tag, as for the toolchain: the five most recent
       # tags.
@@ -504,5 +506,5 @@ jobs:
           TAG: ${{ steps.image.outputs.tag }}
           BRANCH: ${{ github.ref_name }}
         run: >-
-          python3 -m forge pin-devcontainer --ref "${REF}" --tag "${TAG}"
+          python3 -m forge deps --pin-devcontainer "${REF}" --tag "${TAG}"
           --branch "${BRANCH}"

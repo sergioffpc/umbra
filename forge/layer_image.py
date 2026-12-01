@@ -28,9 +28,9 @@ LAYERS with its paths and its parent layer.
 Each layer is built natively for every architecture in ARCHES
 (docs/adr/0029-linux-arm64-is-a-native-target.md), and each build is pushed
 as a platform image, ``ref-<arch>``. ``ref`` itself is the manifest list that
-joins them (``python3 -m forge manifest-list``), from which docker and podman
-pull the image of the machine's architecture. The inputs are the same for
-every architecture, so the architectures share the tag.
+joins them (``python3 -m forge image --manifest-list``), from which docker
+and podman pull the image of the machine's architecture. The inputs are the
+same for every architecture, so the architectures share the tag.
 
 The step outputs are ``tag``, ``image`` (the reference without the tag),
 ``ref`` (``image:tag``), ``submodules``, the space-separated paths of the
@@ -38,7 +38,7 @@ submodules among the layer's inputs, to check out before building it, and,
 with ``--arch``, ``platform_ref``, the platform image of that architecture.
 Needs git and GITHUB_REPOSITORY_OWNER.
 
-Usage: python3 -m forge layer-image {toolchain,deps} [--arch {amd64,arm64}]
+Usage: python3 -m forge image --layer {toolchain,deps} [--arch {amd64,arm64}]
 """
 
 import argparse

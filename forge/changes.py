@@ -26,7 +26,7 @@ renames counted by both names. Every event without a pull request (a push,
 a dispatched run) sets both to ``true``. Needs the GitHub Actions variables
 GITHUB_EVENT_PATH and GITHUB_REPOSITORY, and gh (authenticated by GH_TOKEN).
 
-Usage: python3 -m forge changes
+Usage: python3 -m forge ci --changes
 """
 
 import argparse
@@ -51,11 +51,10 @@ class Kind(enum.Enum):
 # The workflow of the build jobs: a change to it changes how they build.
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # The Python modules the build, sanitizer and module jobs run, as files:
-# forge's command line (check, check-asan, check-tsan, check-rtsan,
-# check-cluster, coverage, audit) and the modules that audit, check-cluster
-# and modules call. The module that only the coverage job calls,
-# forge/coverage_summary.py, is not one: that job runs on no pull request, so
-# a change to it needs only lint.
+# forge's command line (check, coverage, audit, lint --only modules) and the
+# modules that audit, check --label cluster and lint --only modules call. The
+# module that only the coverage job calls, forge/coverage_summary.py, is not
+# one: that job runs on no pull request, so a change to it needs only lint.
 BUILD_ENTRIES = (
     "forge/__main__.py",
     "forge/cluster_network.py",

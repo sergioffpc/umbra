@@ -17,7 +17,7 @@ The image is one platform image, which runs on a machine of its
 architecture. It needs docker, and pulls the image when docker does not have
 it.
 
-Usage: python3 -m forge release-image IMAGE
+Usage: python3 -m forge release --image IMAGE
 """
 
 import argparse

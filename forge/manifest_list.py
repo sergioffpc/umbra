@@ -16,7 +16,7 @@ It then reads the pushed list back and fails unless it names a
 ``linux/<arch>`` image for every architecture. Needs docker with buildx,
 logged in to the registry, and every platform image published.
 
-Usage: python3 -m forge manifest-list REF
+Usage: python3 -m forge image --manifest-list REF
 """
 
 import argparse

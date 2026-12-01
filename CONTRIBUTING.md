@@ -81,7 +81,7 @@ that explains it in full.
 
    ```sh
    python3 -m forge format
-   python3 -m forge check-all
+   python3 -m forge check --all
    ```
 
 8. **Commit.** Every commit is a Conventional Commit, cryptographically
@@ -159,7 +159,7 @@ machine's architecture.
 
 Nothing depends on a GCC runtime: CI fails when any binary of the toolchain,
 of the dependencies or of an umbra build tree needs libstdc++, libgcc_s or
-GCC's libatomic (`python3 -m forge no-gcc-runtime`). The prebuilt tools of
+GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`). The prebuilt tools of
 the image, such as tev in `/opt/tev`, are outside that rule: umbra does not
 use them (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
@@ -169,7 +169,7 @@ none, since arm64 has no GPU devices. nvcc compiles device code only, with
 clang as its host compiler; the GPU backend is a module, `libumbra-gpu.so`,
 that umbra loads at run time.
 CI fails when any binary other than such a module needs the CUDA driver,
-`libcuda.so.1` (`python3 -m forge no-libcuda`). Those NVIDIA tools are not
+`libcuda.so.1` (`python3 -m forge audit --no-libcuda`). Those NVIDIA tools are not
 redistributable, so the image is a **private** package: log in to the GitHub
 Container Registry before opening the devcontainer, with a personal access
 token that has `read:packages`:
@@ -284,8 +284,8 @@ toolchain builds LLVM and the deps image every dependency, so each takes
 hours on a laptop:
 
 ```sh
-python3 -m forge checkout-submodules --layer toolchain
-python3 -m forge checkout-submodules --layer deps
+python3 -m forge deps --checkout-submodules toolchain
+python3 -m forge deps --checkout-submodules deps
 podman build -f docker/toolchain.Dockerfile --target toolchain \
     -t localhost/umbra-toolchain:local .
 podman build -f docker/deps.Dockerfile --target deps \
@@ -353,16 +353,41 @@ python3 -m forge build                # debug build
 python3 -m forge check                # build and run the tests
 python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
-python3 -m forge check-cluster        # workers fail, leave and join a render
+python3 -m forge check --preset asan  # the tests under ASan + UBSan
+python3 -m forge check --label cluster   # workers fail, leave and join
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
-python3 -m forge bench-compare HEAD~1 HEAD   # compare two commits' results
+python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
-python3 -m forge check-all            # everything to run before a pull request
+python3 -m forge check --all          # everything to run before a pull request
 ```
 
-`python3 -m forge --help` lists every command, those CI runs included, and
-`python3 -m forge <command> --help` says what one does and its options.
+forge has one command per domain, and each way to run a command is one of
+its flavors, selected by an option: `check --preset asan` builds and tests
+the ASan preset, `bench --compare` compares two runs instead of running the
+benchmarks, `clean --all` removes the build trees instead of cleaning them.
+Two flavors, or a flavor with an option it does not take, such as
+`check --all --preset asan`, are a usage error, which exits 2.
+`python3 -m forge help` (or `--help`, or no command at all) lists the
+commands, each with its flavors, those only CI runs marked `(CI)`, and
+`python3 -m forge help <command>` (or `<command> --help`) says what each
+flavor does and derives, with its options and an example.
+
+`python3 -m forge completion bash` and `completion zsh` print the script
+that completes the commands, their flavors and options, and the values of
+the options with a fixed set (the presets, the CTest labels, the bench
+suites, the shells), for `python3 -m forge` and for the alias `forge`. The
+devcontainer installs both, with the alias, in `~/.bashrc` and `~/.zshrc`.
+Elsewhere, write the script from the repository root and source it from the
+shell's start-up file; zsh needs `compinit` first:
+
+```sh
+python3 -m forge completion bash > ~/.local/share/forge/forge.bash
+echo 'alias forge="python3 -m forge"' >> ~/.bashrc
+echo 'source ~/.local/share/forge/forge.bash' >> ~/.bashrc
+```
+
+The alias, like `python3 -m forge`, runs from the repository root.
 
 Every preset compiles through ccache, which the image carries, when the
 build finds it (`cmake/UmbraCompiler.cmake`): a file
@@ -375,15 +400,15 @@ is one forge command, apart from trusting the checkout, pushing an image and
 reporting a read-only token. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
-`check --preset debug`, `check --preset release`, `check-asan`,
-`check-tsan` and `check-rtsan`, then `audit` on their build tree, and the
-`cluster` job runs `check-cluster --preset release`; `coverage` runs
-`coverage`, then `coverage-summary`; `bench` runs `bench-test`,
-`bench --suite smoke`, `bench --suite quick`, `bench-baseline` and
-`bench-compare`; `lint` runs `lint`, which checks the
-formatting too, and `modules`; the other jobs
-run the commands that check what CI checks, such as `pin`, `third-party`,
-`descriptions` and `release-image`.
+`check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, then
+`audit` on their build tree, and the `cluster` job runs
+`check --preset release --label cluster`; `coverage` runs `coverage`, then
+`coverage --summary`; `bench` runs `bench --suite smoke`,
+`bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
+`lint`, which checks the formatting too, `lint --only modules` and
+`bench --test`, the unit tests of forge; the other jobs run the commands
+that check what CI checks, such as `deps --pin`, `deps --third-party`,
+`lint --only descriptions`, `ci --gate` and `release --image`.
 
 The build, sanitizer and cluster jobs, and `release-image`, run once per
 architecture, as a matrix over an amd64 runner (`ubuntu-26.04`) and an
@@ -400,7 +425,7 @@ jobs: a matrix job that a pull request does not need is reported under its
 unexpanded name, such as `build-debug (${{ matrix.arch }})`, so a ruleset
 that named `build-debug (amd64)` would wait on it forever. `gate` runs on
 every pull request, after `changes`, `image` and the build and sanitizer
-jobs, whatever they did, and `python3 -m forge gate` passes when each passed
+jobs, whatever they did, and `python3 -m forge ci --gate` passes when each passed
 or was skipped and fails when one failed or was cancelled.
 
 Each build job keeps its preset's ccache between runs, with
@@ -796,7 +821,7 @@ double focus_distance = 0.0;
   (`summary.txt` and `html/index.html`): a file no test reaches is listed at
   0%. The tests and the bridges to the dependencies (`src/ext/`) are left
   out, and the GPU module, which needs a GPU, is reported apart
-  (`gpu-summary.txt`). `python3 -m forge coverage-summary` prints the
+  (`gpu-summary.txt`). `python3 -m forge coverage --summary` prints the
   coverage per module. CI's `coverage` job runs both on every push to
   `develop`, for information only.
 - A tested source file gets one test file under `tests/<module>/`, mirroring
@@ -804,12 +829,14 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
-  tests; it is validated by use. The one exception is the arithmetic of
-  `forge bench`, whose mistakes no use would show: the machine key, the
-  comparison of `forge bench-compare`, the folding of the macro runs'
-  reports and the determinism of the generated scenes have standard-library
-  `unittest` tests beside them, `forge/bench*_test.py`, run with
-  `python3 -m forge bench-test`, as CI's `bench` job does.
+  tests; it is validated by use. The exceptions are two parts of forge
+  whose mistakes no use would show: the arithmetic of `forge bench` (the
+  machine key, the comparison of `forge bench --compare`, the folding of
+  the macro runs' reports and the determinism of the generated scenes) and
+  forge's command line (what `check` derives from its options, the usage
+  errors, the help and the shell completion). They have standard-library
+  `unittest` tests beside them, `forge/*_test.py`, run with
+  `python3 -m forge bench --test`, as CI's `lint` job does.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
@@ -824,10 +851,10 @@ double focus_distance = 0.0;
   with a veth pair, `umbra0`, and needs CAP_NET_ADMIN there. It carries the
   CTest label `cluster`, which the test presets leave out, and CI runs it as
   the `cluster` job. Run it locally with
-  `python3 -m forge check-cluster [--preset release]`: it builds umbra and
-  the test, enters a new user and network namespace, which needs no
-  privilege where the kernel allows unprivileged user namespaces, as the
-  devcontainer does, creates `umbra0` there and runs the test. As root, as in
+  `python3 -m forge check --label cluster [--preset release]`: it builds
+  only umbra and the test, enters a new user and network namespace, which
+  needs no privilege where the kernel allows unprivileged user namespaces,
+  as the devcontainer does, creates `umbra0` there and runs the test. As root, as in
   CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
   CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
   host's network is never changed.
@@ -976,7 +1003,7 @@ The macro cases (`forge/bench_macro.py`) render whole scenes with
   a network namespace of its own, which needs unprivileged user namespaces
   or CAP_SYS_ADMIN and CAP_NET_ADMIN as root.
 
-`python3 -m forge bench-compare BASE NEW` compares two runs, each a results
+`python3 -m forge bench --compare BASE NEW` compares two runs, each a results
 file or a commit, whose newest results file it takes, smoke runs left out,
 preferring for the base one of the new run's machine, suite and label. It
 matches the cases by machine, executable and name, since the CPU's and the
@@ -986,19 +1013,18 @@ a verdict: within noise when the IQR bands overlap or the medians differ by
 less than 2 %, faster or slower otherwise.
 `--markdown FILE` also appends the table to FILE, such as a CI job's
 summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
-read. `forge clean` keeps the results; `forge distclean` removes them with
+read. `forge clean` keeps the results; `forge clean --all` removes them with
 the build trees.
 
 CI's `bench` job runs on every push to `develop` and on dispatched runs,
 never on pull requests, and is required by no ruleset. It runs
-`forge bench-test`, then the smoke suite, which catches a case that
-crashes, then the quick suite, and keeps `build/bench/results/` as the
+the smoke suite, which catches a case that crashes, then the quick suite, and keeps `build/bench/results/` as the
 `bench-results` artifact of the run for 90 days: that is the history.
-`forge bench-baseline` downloads the results of the last successful
+`forge bench --baseline` downloads the results of the last successful
 `develop` runs, newest first, until one ran on the same machine (GitHub's
-runners are not all one), else takes the newest, and `forge bench-compare`
+runners are not all one), else takes the newest, and `forge bench --compare`
 writes the table against it to the job's summary. The job fails only when a
-test, a case or the build does, never on a slower number. The cases that
+case or the build does, never on a slower number. The cases that
 need a GPU never run in CI.
 
 The cluster's transfers are timed in one process, in memory and over TCP on
@@ -1087,13 +1113,14 @@ what a target checks.
 - The images the Dockerfiles build on are pinned by digest. The Ubuntu
   image is named once, in the `base` stage of `docker/toolchain.Dockerfile`,
   as `ubuntu:<release>@sha256:<digest>`, the digest of its multi-platform
-  image index; the other stages, and the helper image of `python3 -m forge
-  buildkit-cache`, start from it. The deps and release Dockerfiles take the
+  image index; the other stages, and the helper image of
+  `python3 -m forge image --buildkit-cache`, start from it. The deps and release Dockerfiles take the
   image they build on as two build arguments, its content-hash tag and the
   digest of its manifest (`TOOLCHAIN_IMAGE` and `TOOLCHAIN_SHA256`,
   `DEPS_IMAGE` and `DEPS_SHA256`), and pull it by the digest. The workflows
-  resolve the digest from the registry: `python3 -m forge published` for the
-  toolchain image, `python3 -m forge image` for the deps image the
+  resolve the digest from the registry: `python3 -m forge image --published`
+  for the toolchain image, `python3 -m forge image --resolve` for the deps
+  image the
   devcontainer pins by its tag.
 - Updates arrive as weekly pull requests titled `build(deps): bump ...` and
   labelled `dependencies`, one per dependency:
@@ -1282,7 +1309,7 @@ share their validators (in `checks/`) with CI, so local feedback matches CI:
   release or hotfix branch.
 - **pre-push** validates branch names, rejects unsigned commits, then checks
   what the new commits change, those on no branch of the remote yet, by the
-  kinds `python3 -m forge changes` gives their files: the shared validators
+  kinds `python3 -m forge ci --changes` gives their files: the shared validators
   on every changed file, pylint on every Python file when one is `python`,
   actionlint on every workflow when one is `workflows`, and a debug build
   and every test (`python3 -m forge check`) when one is `cpp`. The build is
@@ -1307,7 +1334,7 @@ files, even when `core.hooksPath` names another checkout's `.githooks`.
 2. Branch from `develop` following the git flow naming rules.
 3. Keep commits small, themed and signed. Major new functionality comes
    with its tests; see [Testing policy](#testing-policy).
-4. Run `python3 -m forge check-all` inside the devcontainer: lint, the
+4. Run `python3 -m forge check --all` inside the devcontainer: lint, the
    description check and every test preset.
 5. Open the pull request against `develop` and fill in the template. Its title
    must be a Conventional Commit.
@@ -1390,13 +1417,13 @@ To cut a release:
    section for it, and that every existing release tag is signed. The CI
    `release-image` jobs, one per architecture, each build the release image,
    `docker/release.Dockerfile`, natively, without publishing it, and
-   `python3 -m forge release-image` checks that it runs as UID 65532, which
+   `python3 -m forge release --image` checks that it runs as UID 65532, which
    owns `/work`, with no shell and no package manager, with the GPU module
    on amd64 and without one on arm64, and runs
    `umbra version --build-options`, `umbra devices` and `umbra render` in
    it, without a GPU. Each job then writes what the GitHub Release can carry
    without publishing, its image's SBOM and the release notes, with
-   `python3 -m forge release-assets`, and keeps them as the run's
+   `python3 -m forge release --assets`, and keeps them as the run's
    `release-assets-<arch>` artifact.
 6. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
@@ -1414,24 +1441,25 @@ To cut a release:
    **Update branch**, whose commits are not signed by you.
 
 The tag starts the release workflow, `.github/workflows/release.yml`:
-`python3 -m forge release-tag` checks that the tag is `vX.Y.Z`, annotated
+`python3 -m forge release --tag` checks that the tag is `vX.Y.Z`, annotated
 and signed, on a commit of `main` whose CMake project version is `X.Y.Z`.
 The `publish` jobs, one per architecture on a runner of that architecture,
 then each build the release image on the pinned deps image, push it to
 `ghcr.io/<owner>/umbra` by digest, untagged, check it with
-`python3 -m forge release-image`, write its SPDX SBOM with
-`python3 -m forge sbom`, sign it with cosign, keyless, under the workflow's
+`python3 -m forge release --image`, write its SPDX SBOM with
+`python3 -m forge image --sbom`, sign it with cosign, keyless, under the workflow's
 identity, and attest its SLSA build provenance and its SBOM. The `index`
 job joins the two platform images, by the digests their build provenances
-attest, into a manifest list (`python3 -m forge release-index`), pushes it
+attest, into a manifest list (`python3 -m forge release --index`), pushes it
 by digest, signs it and attests its build provenance, and only then tags it
 `X.Y.Z`, `X.Y`, `X` and `latest`, and verifies the signature of each tag
-and of each platform image. Last, `python3 -m forge github-release`, in the
+and of each platform image. Last, `python3 -m forge release --github`, in the
 only job that may write the repository's contents, creates the GitHub
 Release of the tag: its notes are the version's section of the changelog,
 and its assets the Sigstore bundles of the build provenance and of the
 signature of the manifest list and of each platform image, and the SBOM of
-each platform image, gathered by `python3 -m forge release-assets`. The README's
+each platform image, gathered by `python3 -m forge release --assets`. The
+README's
 [Verify the image](README.md#verify-the-image) section shows how to verify
 them.
 

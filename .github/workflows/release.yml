@@ -40,7 +40,7 @@ jobs:
 
       - name: Release tag
         id: tag
-        run: python3 -m forge release-tag
+        run: python3 -m forge release --tag
 
   # Builds the release image of each architecture natively, on a runner of
   # that architecture (docs/adr/0029-linux-arm64-is-a-native-target.md), on
@@ -89,7 +89,7 @@ jobs:
       # runner's architecture.
       - name: Pinned deps image
         id: deps
-        run: python3 -m forge image
+        run: python3 -m forge image --resolve
 
       - name: Set up Buildx
         id: buildx
@@ -123,7 +123,7 @@ jobs:
       - name: Contract and start
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: python3 -m forge release-image "${IMAGE}@${DIGEST}"
+        run: python3 -m forge release --image "${IMAGE}@${DIGEST}"
 
       # The Ubuntu packages from Chisel's manifest in the image, umbra, and
       # the submodules whose license texts the image carries.
@@ -131,7 +131,7 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: >-
-          python3 -m forge sbom "${IMAGE}@${DIGEST}"
+          python3 -m forge image --sbom "${IMAGE}@${DIGEST}"
           --output sbom.spdx.json
 
       - name: Install cosign
@@ -141,7 +141,7 @@ jobs:
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
         run: >-
-          python3 -m forge sign "${IMAGE}@${DIGEST}"
+          python3 -m forge image --sign "${IMAGE}@${DIGEST}"
           --bundle signature.sigstore.json
 
       # The repository is owned by a user, not an organization, so GitHub
@@ -172,7 +172,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
         run: >-
-          python3 -m forge release-assets release-assets --arch "${ARCH}"
+          python3 -m forge release --assets release-assets --arch "${ARCH}"
           --sbom sbom.spdx.json --provenance "${PROVENANCE}"
           --signature signature.sigstore.json
 
@@ -227,7 +227,7 @@ jobs:
 
       - name: Push the image index by digest
         id: index
-        run: python3 -m forge release-index "${IMAGE}" release-assets
+        run: python3 -m forge release --index "${IMAGE}" release-assets
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -236,7 +236,7 @@ jobs:
         env:
           DIGEST: ${{ steps.index.outputs.digest }}
         run: >-
-          python3 -m forge sign "${IMAGE}@${DIGEST}"
+          python3 -m forge image --sign "${IMAGE}@${DIGEST}"
           --bundle signature.sigstore.json
 
       - name: Attest the build provenance
@@ -254,7 +254,7 @@ jobs:
         env:
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
         run: >-
-          python3 -m forge release-assets release-assets
+          python3 -m forge release --assets release-assets
           --provenance "${PROVENANCE}" --signature signature.sigstore.json
 
       - name: Upload the release assets
@@ -269,7 +269,7 @@ jobs:
       - name: Tag the image
         env:
           DIGEST: ${{ steps.index.outputs.digest }}
-        run: python3 -m forge tag-image "${IMAGE}@${DIGEST}" "${TAGS}"
+        run: python3 -m forge image --tag "${IMAGE}@${DIGEST}" "${TAGS}"
 
       # Each tag verified by tag, as the README verifies it, and each
       # platform image by its digest: a tag that names anything but the
@@ -277,7 +277,7 @@ jobs:
       - name: Verify the tags and the platform images
         env:
           PLATFORMS: ${{ steps.index.outputs.platforms }}
-        run: python3 -m forge verify-image "${TAGS},${PLATFORMS}"
+        run: python3 -m forge image --verify "${TAGS},${PLATFORMS}"
 
   # The GitHub Release of the tag, from the assets and notes of index: the
   # only job that may write the repository's contents. Runs directly on the
@@ -302,4 +302,4 @@ jobs:
       - name: Create the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge github-release release-assets
+        run: python3 -m forge release --github release-assets

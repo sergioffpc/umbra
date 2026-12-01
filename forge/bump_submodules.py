@@ -17,7 +17,7 @@ workflow runs: the deps workflow is dispatched on the branch by hand, which
 builds and pins the image and then dispatches CI on it. Needs git, access to
 the upstream repositories and gh, authenticated with ``GH_TOKEN``.
 
-Usage: python3 -m forge bump-submodules --base BRANCH --label NAME
+Usage: python3 -m forge deps --bump-submodules --base BRANCH --label NAME
 """
 
 import argparse

@@ -9,10 +9,10 @@ LIMITED_LICENSES for the submodules each one is limited to. Every gitlink of
 the tree must be listed, every listed path must be a gitlink at that commit,
 and the tag must exist upstream (its URL in .gitmodules) and point to that
 commit, peeled when annotated. Needs git and access to the upstream
-repositories. The bump-submodules command reads the manifest through this
+repositories. deps --bump-submodules reads the manifest through this
 module too.
 
-Usage: python3 -m forge third-party
+Usage: python3 -m forge deps --third-party
 """
 
 import argparse

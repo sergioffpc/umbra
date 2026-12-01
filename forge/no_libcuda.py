@@ -10,7 +10,7 @@ usable GPU exists, may need it. Also fails when there is no ELF file at all
 (a wrong path). Needs llvm-readelf. ``python3 -m forge audit`` checks the
 build trees with it, and the deps workflow the deps image.
 
-Usage: python3 -m forge no-libcuda PATH...
+Usage: python3 -m forge audit --no-libcuda PATH...
 """
 
 import argparse

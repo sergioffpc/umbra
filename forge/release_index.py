@@ -16,7 +16,7 @@ carry, ``umbra-X.Y.Z-<arch>.intoto.jsonl`` in DIR for each architecture
 its digest, so that the index names exactly the images that were attested.
 
 The index is pushed by its own digest, untagged, as the platform images
-are, so that it too is signed and attested before tag-image gives it the
+are, so that it too is signed and attested before image --tag gives it the
 release's tags. ``docker buildx imagetools create --dry-run`` prints the
 index without pushing it; its digest is the SHA-256 of those bytes, and the
 push names the index by it. The index is then read back by that digest and
@@ -26,7 +26,7 @@ The step outputs are ``digest``, the index's digest, sha256:<hex>, and
 ``platforms``, the platform images, ``IMAGE@DIGEST``, comma-separated. Needs
 docker with buildx, logged in to the registry.
 
-Usage: python3 -m forge release-index IMAGE DIR
+Usage: python3 -m forge release --index IMAGE DIR
 """
 
 import argparse

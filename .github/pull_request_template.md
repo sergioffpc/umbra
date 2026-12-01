@@ -22,7 +22,7 @@ Closes #
 
 - [ ] The branch follows git flow naming (`feature/*`, `bugfix/*`, `release/X.Y.Z`, `hotfix/X.Y.Z`, kebab-case)
 - [ ] Every commit is a signed Conventional Commit, signed off under the DCO (`git commit -s`)
-- [ ] `python3 -m forge check-all` passes inside the devcontainer
+- [ ] `python3 -m forge check --all` passes inside the devcontainer
 - [ ] Major new functionality comes with tests in the automated suite (Testing policy in `CONTRIBUTING.md`)
 - [ ] Every new source file carries the Apache-2.0 SPDX header
 - [ ] Every unsafe region and NOLINT is justified (`// SAFETY:` comment, named check with a reason)

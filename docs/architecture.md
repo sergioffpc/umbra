@@ -708,7 +708,8 @@ worker is killed mid-product, another leaves, and a third joins and catches
 up. Each product's merged passes must add up to its samples per pixel, and
 its image must match a render on one device up to rounding. It needs
 CAP_NET_ADMIN in its namespace, so the test presets leave it out and CI runs
-it as a job of its own, `cluster` (`python3 -m forge check-cluster`).
+it as a job of its own, `cluster`
+(`python3 -m forge check --label cluster`).
 
 ### Encoding a movie
 
@@ -908,7 +909,7 @@ render, or between two batches, where the ranges of passes a film holds
 grow as it gains them rather than being reserved for the samples per pixel
 asked for. Within a batch of sample passes, from its first pixel to its last, a
 device's functions are declared `[[clang::nonblocking]]`: clang rejects a call to
-anything not declared so, and the `check-rtsan` preset fails if one
+anything not declared so, and the `rtsan` preset fails if one
 allocates, locks or blocks at run time
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares
 nonblocking the library functions the hot path calls.
@@ -1001,6 +1002,13 @@ are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
 
 ### Builds and CI
 
+Development and CI run through forge (`python3 -m forge`, `forge/`): one
+command per domain (build, check, bench, image, release, ...), each way to
+run it a flavor that an option selects, such as `check --all` or
+`bench --compare`. One table (`forge/commands.py`) holds the commands, their
+flavors and options; the command line, its help and the bash and zsh
+completion are written from it.
+
 Every CMake preset compiles through ccache, which the toolchain image
 carries, when the build finds it, so a build recompiles only the files
 whose source, flags or compiler changed. CI runs in that image, and a pull
@@ -1020,7 +1028,7 @@ scenes, and production scenes from a path the user gives, with
 `umbra render --stats`, reading the report's figures as macro cases
 without a timer of its own, and files the results
 of each run by commit and machine under `build/bench/results/`, and
-`forge bench-compare` compares two runs case by case
+`forge bench --compare` compares two runs case by case
 ([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)). A push to `develop`
 also runs them in CI, for information: the results of each run are kept as
 an artifact of it, and compared with those of the last successful run.

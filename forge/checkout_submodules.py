@@ -10,7 +10,7 @@ submodule then gets the time of the submodule's commit as its modification
 time, so that a build tree restored from a cache is newer than the sources
 and ninja resumes instead of rebuilding everything. Needs git.
 
-Usage: python3 -m forge checkout-submodules --layer LAYER [--touch]
+Usage: python3 -m forge deps --checkout-submodules LAYER [--touch]
 """
 
 import argparse
