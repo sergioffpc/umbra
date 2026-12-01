@@ -21,10 +21,16 @@ on:
     # include and the CMake modules their configure reads, not the rest of
     # the build. The root CMakeLists.txt is left out, since a pull request
     # changes it to add a module, which the fuzz build returns before; a
-    # change to its fuzz path is caught by the next batch run.
+    # change to its fuzz path is caught by the next batch run. forge builds
+    # the targets with fuzz --oss-fuzz on the builder's Python 3.11, so its
+    # modules and those of checks it imports are here, their tests left out.
     paths:
       - .clusterfuzzlite/**
       - .github/workflows/fuzz.yml
+      - checks/__init__.py
+      - checks/git.py
+      - forge/*.py
+      - '!forge/*_test.py'
       - cmake/UmbraBuildInfo.cmake
       - cmake/UmbraCompiler.cmake
       - cmake/UmbraCoverage.cmake

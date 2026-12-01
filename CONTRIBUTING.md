@@ -1080,6 +1080,16 @@ what a target checks.
   OSS-Fuzz's builder rather than umbra's toolchain image: it runs them in
   OSS-Fuzz's runner image, whose C library is older than the toolchain
   image's. A crash fails the job; its input is an artifact of the run.
+- ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
+  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath and
+  mdns from their submodules' sources, then the targets with the compiler,
+  flags and fuzzing engine that ClusterFuzzLite sets, and puts each target
+  in `OUT` with its seed corpus, zipped as `<target>_seed_corpus.zip`. It
+  needs the variables ClusterFuzzLite sets (`CXX`, `CXXFLAGS`,
+  `LIB_FUZZING_ENGINE`, `SRC`, `WORK`, `OUT`) and fails when one is not set.
+  The targets are listed once, in `FUZZ_TARGETS` of `forge/commands.py`.
+  The builder's Python is 3.11, so forge's command line and what it imports
+  keep to Python 3.11.
 
 ## Third-party dependencies
 

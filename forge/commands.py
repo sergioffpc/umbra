@@ -86,6 +86,30 @@ FUZZ_TARGETS = (
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
+# The variables that ClusterFuzzLite's compile sets for fuzz --oss-fuzz: the
+# compiler and its sanitizer and coverage flags, which CMake takes from the
+# environment; the flags that link libFuzzer; where the sources are (SRC),
+# where to build (WORK) and where to put the targets (OUT).
+OSS_FUZZ_VARIABLES = (
+    "CXX",
+    "CXXFLAGS",
+    "LIB_FUZZING_ENGINE",
+    "SRC",
+    "WORK",
+    "OUT",
+)
+# The dependencies of the fuzz targets that fuzz --oss-fuzz builds, each
+# from SRC/deps/<name>, where .clusterfuzzlite/Dockerfile copies its
+# submodule, with the options of its configure. mdns asks for a CMake older
+# than 3.5, whose compatibility CMake 4 dropped.
+OSS_FUZZ_DEPENDENCIES = {
+    "Imath": (
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DBUILD_TESTING=OFF",
+        "-DIMATH_INSTALL_PKG_CONFIG=OFF",
+    ),
+    "mdns": ("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DMDNS_BUILD_EXAMPLE=OFF"),
+}
 
 # The CTest label of the cluster test, which the test presets leave out,
 # and its executable, which builds umbra too (tests/umbra/).
@@ -594,6 +618,95 @@ def fuzz(options: Options) -> list[Step]:
                 ]
             )
         )
+    return steps
+
+
+def oss_fuzz_variable(name: str) -> str:
+    """Returns a variable of OSS_FUZZ_VARIABLES.
+
+    Raises:
+        StepError: The variable is unset or empty.
+    """
+    found = os.environ.get(name)
+    if not found:
+        raise github.StepError(
+            f"{name} is not set: fuzz --oss-fuzz runs in ClusterFuzzLite's"
+            " compile, which sets " + ", ".join(OSS_FUZZ_VARIABLES)
+        )
+    return found
+
+
+def fuzz_oss_fuzz(options: Options) -> list[Step]:
+    """Returns the steps that build the fuzz targets for ClusterFuzzLite.
+
+    Each dependency of OSS_FUZZ_DEPENDENCIES is built in WORK/<name> and
+    installed in WORK/prefix, then umbra, from its checkout in SRC/umbra, is
+    configured in WORK/umbra with UMBRA_FUZZ, which builds the targets alone,
+    against the engine of LIB_FUZZING_ENGINE. Each target goes to OUT with
+    its seed corpus zipped beside it, as <target>_seed_corpus.zip, where
+    ClusterFuzzLite finds it. The builds run as many jobs as the process may
+    use processors.
+
+    Raises:
+        StepError: A variable of OSS_FUZZ_VARIABLES is unset or empty.
+    """
+    del options  # Unused: --oss-fuzz takes no options.
+    variables = {name: oss_fuzz_variable(name) for name in OSS_FUZZ_VARIABLES}
+    src, work, out = variables["SRC"], variables["WORK"], variables["OUT"]
+    engine = variables["LIB_FUZZING_ENGINE"]
+    umbra = f"{src}/umbra"
+    prefix = f"{work}/prefix"
+    jobs = ["--parallel", str(len(os.sched_getaffinity(0)))]
+    steps: list[Step] = []
+    for name, flags in OSS_FUZZ_DEPENDENCIES.items():
+        tree = f"{work}/{name}"
+        steps += [
+            Program(
+                [
+                    "cmake",
+                    "-S",
+                    f"{src}/deps/{name}",
+                    "-B",
+                    tree,
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    f"-DCMAKE_INSTALL_PREFIX={prefix}",
+                    *flags,
+                ]
+            ),
+            Program(["cmake", "--build", tree, *jobs]),
+            Program(["cmake", "--install", tree]),
+        ]
+    tree = f"{work}/umbra"
+    steps += [
+        Program(
+            [
+                "cmake",
+                "-S",
+                umbra,
+                "-B",
+                tree,
+                "-DCMAKE_BUILD_TYPE=Debug",
+                f"-DCMAKE_PREFIX_PATH={prefix}",
+                "-DUMBRA_FUZZ=ON",
+                f"-DUMBRA_FUZZ_ENGINE={engine}",
+            ]
+        ),
+        Program(["cmake", "--build", tree, *jobs, "--target", *FUZZ_TARGETS]),
+    ]
+    for target in FUZZ_TARGETS:
+        steps += [
+            Program(["cp", f"{tree}/fuzz/{target}", f"{out}/{target}"]),
+            Program(
+                [
+                    "zip",
+                    "-q",
+                    "-j",
+                    "-r",
+                    f"{out}/{target}_seed_corpus.zip",
+                    f"{umbra}/fuzz/corpus/{target}",
+                ]
+            ),
+        ]
     return steps
 
 
@@ -1256,6 +1369,28 @@ FUZZ = Command(
                 " corpus (fuzz/corpus/) and the corpus that earlier runs kept"
                 " in build/fuzz/corpus/; a crash stops the command and leaves"
                 " its input in build/fuzz/."
+            ),
+        ),
+        Flavor(
+            "Build the fuzz targets for ClusterFuzzLite, in its builder"
+            " image, and put each in OUT with its seed corpus.",
+            fuzz_oss_fuzz,
+            "--oss-fuzz",
+            flag=switch(
+                "--oss-fuzz", "", "build the fuzz targets for ClusterFuzzLite"
+            ),
+            details=(
+                "Builds "
+                + " and ".join(OSS_FUZZ_DEPENDENCIES)
+                + " from SRC/deps into WORK/prefix, then"
+                " the targets of SRC/umbra in WORK/umbra with"
+                " LIB_FUZZING_ENGINE, the"
+                " compiler CXX and its flags CXXFLAGS; each target goes to"
+                " OUT with its seed corpus as <target>_seed_corpus.zip."
+                " .clusterfuzzlite/build.sh runs it. It needs the variables"
+                " that ClusterFuzzLite's compile sets, "
+                + ", ".join(OSS_FUZZ_VARIABLES)
+                + ", and fails when one is not set."
             ),
         ),
     ),
