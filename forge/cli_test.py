@@ -8,8 +8,8 @@ Usage: python3 -m unittest forge.cli_test
 
 import contextlib
 import io
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -239,6 +239,27 @@ class DerivedBehaviourTest(unittest.TestCase):
         steps = args_of(cli.steps(["check", "--all", "-v"]))
         self.assertIn(["ctest", "--preset", "rtsan", "--extra-verbose"], steps)
 
+    def test_forge_runs_the_unit_tests_and_builds_nothing(self) -> None:
+        self.assertIn(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "--start-directory",
+                "forge",
+                "--pattern",
+                "*_test.py",
+                "--top-level-directory",
+                ".",
+            ],
+            args_of(cli.steps(["check", "--forge"])),
+        )
+        self.assertNotIn(
+            "cmake",
+            [step[0] for step in args_of(cli.steps(["check", "--forge"]))],
+        )
+
     def test_compare_builds_and_runs_nothing(self) -> None:
         self.assertEqual(
             args_of(
@@ -386,7 +407,7 @@ class FlavorTest(unittest.TestCase):
             ],
             ("release", "--github", "d"): [["forge.github_release", "d"]],
             ("bench", "--baseline"): [["forge.bench_baseline"]],
-            ("completion", "zsh"): [["forge.completion", "zsh"]],
+            ("completion", "bash"): [["forge.completion", "bash"]],
             ("fuzz", "mdns_records_fuzzer", "--seconds", "5"): [
                 ["cmake", "--preset", "fuzz"],
                 ["cmake", "--build", "--preset", "fuzz"],
@@ -430,7 +451,11 @@ class UsageErrorTest(unittest.TestCase):
                 "--compare",
                 "--baseline",
             ),
-            (["bench", "--test", "--label", "gpu"], "--test", "--label"),
+            (["bench", "--test"], "--test"),
+            (["check", "--forge", "--preset", "asan"], "--forge", "--preset"),
+            (["check", "--forge", "--label", "gpu"], "--forge", "--label"),
+            (["check", "--forge", "--all"], "--forge", "--all"),
+            (["completion", "zsh"], "zsh"),
             (["bench", "--markdown", "f"], "--markdown", "--compare"),
             (["coverage", "--summary", "-v"], "--summary", "--verbose"),
             (
@@ -553,7 +578,7 @@ def flags_of(command: commands.Command) -> set[str]:
 
 
 class CompletionTest(unittest.TestCase):
-    """The completion scripts of bash and zsh."""
+    """The bash completion script."""
 
     def test_every_command_flavor_and_option_appears(self) -> None:
         for shell in completion.SHELLS:
@@ -565,19 +590,11 @@ class CompletionTest(unittest.TestCase):
                         self.assertIn(flag, script)
 
     def test_bash_accepts_the_script(self) -> None:
-        self.assert_parses("bash")
-
-    @unittest.skipUnless(shutil.which("zsh"), "zsh is not installed")
-    def test_zsh_accepts_the_script(self) -> None:
-        self.assert_parses("zsh")
-
-    def assert_parses(self, shell: str) -> None:
-        """Asserts the shell's -n accepts its script."""
-        with tempfile.NamedTemporaryFile("w", suffix=f".{shell}") as file:
-            file.write(completion.script(shell))
+        with tempfile.NamedTemporaryFile("w", suffix=".bash") as file:
+            file.write(completion.script("bash"))
             file.flush()
             result = subprocess.run(
-                [shell, "-n", file.name],
+                ["bash", "-n", file.name],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -633,7 +650,7 @@ class CompletionTest(unittest.TestCase):
         )
         self.assertEqual(
             self.complete("python3", "-m", "forge", "completion", ""),
-            ["bash", "zsh"],
+            ["bash"],
         )
 
 

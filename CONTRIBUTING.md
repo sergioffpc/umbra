@@ -373,13 +373,12 @@ commands, each with its flavors, those only CI runs marked `(CI)`, and
 `python3 -m forge help <command>` (or `<command> --help`) says what each
 flavor does and derives, with its options and an example.
 
-`python3 -m forge completion bash` and `completion zsh` print the script
-that completes the commands, their flavors and options, and the values of
-the options with a fixed set (the presets, the CTest labels, the bench
-suites, the shells), for `python3 -m forge` and for the alias `forge`. The
-devcontainer installs both, with the alias, in `~/.bashrc` and `~/.zshrc`.
-Elsewhere, write the script from the repository root and source it from the
-shell's start-up file; zsh needs `compinit` first:
+`python3 -m forge completion bash` prints the bash script that completes
+the commands, their flavors and options, and the values of the options with
+a fixed set (the presets, the CTest labels, the bench suites, the shell),
+for `python3 -m forge` and for the alias `forge`. The devcontainer installs
+it, with the alias, in `~/.bashrc`. Elsewhere, write the script from the
+repository root and source it from `~/.bashrc`:
 
 ```sh
 python3 -m forge completion bash > ~/.local/share/forge/forge.bash
@@ -406,7 +405,7 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
 `lint`, which checks the formatting too, `lint --only modules` and
-`bench --test`, the unit tests of forge; the other jobs run the commands
+`check --forge`, the unit tests of forge; the other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`.
 
@@ -835,10 +834,9 @@ double focus_distance = 0.0;
   the macro runs' reports and the determinism of the generated scenes) and
   forge's command line (what `check` derives from its options, the usage
   errors, the help and the shell completion). They have standard-library
-  `unittest` tests beside them, `forge/*_test.py`, run with
-  `python3 -m forge bench --test`, as CI's `lint` job does. The test that
-  zsh accepts its completion script runs where zsh is installed, as in the
-  devcontainer, and is skipped elsewhere, as in CI.
+  `unittest` tests beside them, `forge/*_test.py`, run without a build by
+  `python3 -m forge check --forge`, as CI's `lint` job does; it runs
+  `checks/*_test.py` too, when the checks have tests.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...

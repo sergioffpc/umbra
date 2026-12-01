@@ -785,7 +785,7 @@ jobs:
       # The standard-library unittest tests of forge: bench's arithmetic and
       # the command line, its help and its shell completion.
       - name: Unit tests of forge
-        run: python3 -m forge bench --test
+        run: python3 -m forge check --forge
 
   # The benchmarks, for information: every case once (smoke), which catches
   # a case that crashes, then the quick suite, whose results are kept as the
