@@ -171,17 +171,16 @@ class Lanes {
 class FrameSchedule {
  public:
   // The schedule of `products`, of frame `number`, counted from 0 in the
-  // order added, on `devices` devices, which tells `events`, and halts the
-  // whole render through `halt` when a device fails; all outlive it.
-  FrameSchedule(
-      std::span<const ProductRender> products UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::uint32_t number, std::size_t devices, std::function<void()> halt)
+  // order added, on `devices` devices, which tells `events`; both outlive
+  // it.
+  FrameSchedule(std::span<const ProductRender> products
+                    UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                std::uint32_t number, std::size_t devices)
       : products_(products),
         events_(&events),
         number_(number),
         devices_(devices),
-        halt_(std::move(halt)),
         starts_(products.size()),
         slots_(products.size(),
                Slot{
@@ -209,16 +208,17 @@ class FrameSchedule {
   [[nodiscard]] bool HasProducts() const { return !products_.empty(); }
 
   // Renders the products, in order, on `device`, the `index`th, until the
-  // frame is halted; fails with the device's first error, once it has
-  // halted the render, before it leaves the product it failed. A device
-  // that renders several products at once renders each on one of `lanes`,
-  // and has `fail` keep its error and halt the render instead.
-  // A device that renders one product at a time calls `between`, given the
-  // product it is about to start, before each.
-  std::expected<void, Error> RenderOn(
-      std::size_t index, device::Device& device, Lanes& lanes,
-      const std::function<void(Error)>& fail,
-      const std::function<void(std::size_t)>& between) UMBRA_EXCLUDES(mutex_);
+  // frame is halted. A device that fails has `fail` keep its error and halt
+  // the render before it leaves the product it failed: the calling thread
+  // may finish the frame, and read the errors kept, as soon as the last
+  // device has left. A device that renders several products at once
+  // renders each on one of `lanes`. A device that renders one product at a
+  // time calls `between`, given the product it is about to start, before
+  // each.
+  void RenderOn(std::size_t index, device::Device& device, Lanes& lanes,
+                const std::function<void(Error)>& fail,
+                const std::function<void(std::size_t)>& between)
+      UMBRA_EXCLUDES(mutex_);
 
   // The products of the frame.
   [[nodiscard]] std::size_t products() const { return products_.size(); }
@@ -237,12 +237,10 @@ class FrameSchedule {
   // Has `device`, the `index`th, come back to the `product`th product,
   // which it has reentered, render the passes it takes into a film of its
   // own, combine that film with the one it handed the product before, and
-  // leave the product again. Fails with the device's error, once it has
-  // left the product failed.
-  [[nodiscard]] std::expected<void, Error> Revisit(std::size_t product,
-                                                   std::size_t index,
-                                                   device::Device& device)
-      UMBRA_EXCLUDES(mutex_);
+  // leave the product again. A device that fails has `fail` keep its error
+  // and halt the render before it leaves the product failed, as RenderOn.
+  void Revisit(std::size_t product, std::size_t index, device::Device& device,
+               const std::function<void(Error)>& fail) UMBRA_EXCLUDES(mutex_);
 
   // A device that has reentered the `index`th product leaves it again,
   // failed, before it rendered anything of it.
@@ -326,9 +324,10 @@ class FrameSchedule {
 
   // RenderOn for a device that renders one product at a time, on its own
   // thread, calling `between` before each product.
-  std::expected<void, Error> RenderInOrder(
-      std::size_t index, device::Device& device,
-      const std::function<void(std::size_t)>& between) UMBRA_EXCLUDES(mutex_);
+  void RenderInOrder(std::size_t index, device::Device& device,
+                     const std::function<void(Error)>& fail,
+                     const std::function<void(std::size_t)>& between)
+      UMBRA_EXCLUDES(mutex_);
   // RenderOn for the device of remote workers, `remote`, which renders
   // several at once, on `lanes`.
   void RenderOnLanes(std::size_t index, device::Device& device,
@@ -377,7 +376,6 @@ class FrameSchedule {
   ProductEvents* events_;
   std::uint32_t number_;
   std::size_t devices_;
-  std::function<void()> halt_;
   // Each product's start, once.
   std::vector<std::once_flag> starts_;
   // Whether the frame is halted: set before the counters are stopped, so a
@@ -398,17 +396,17 @@ class FrameSchedule {
   std::size_t entered_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
 
-std::expected<void, Error> FrameSchedule::RenderOn(
-    std::size_t index, device::Device& device, Lanes& lanes,
-    const std::function<void(Error)>& fail,
-    const std::function<void(std::size_t)>& between) {
+void FrameSchedule::RenderOn(std::size_t index, device::Device& device,
+                             Lanes& lanes,
+                             const std::function<void(Error)>& fail,
+                             const std::function<void(std::size_t)>& between) {
   if (device::RemoteWorkers* const UMBRA_NULLABLE remote =
           device.remote_workers();
       remote != nullptr) {
     RenderOnLanes(index, device, *remote, lanes, fail);
-    return {};
+    return;
   }
-  return RenderInOrder(index, device, between);
+  RenderInOrder(index, device, fail, between);
 }
 
 std::expected<void, Error> FrameSchedule::RenderProduct(
@@ -464,8 +462,9 @@ void FrameSchedule::RenderOnLane(std::size_t product, std::size_t index,
       Reach::kThisProduct));
 }
 
-std::expected<void, Error> FrameSchedule::RenderInOrder(
+void FrameSchedule::RenderInOrder(
     std::size_t index, device::Device& device,
+    const std::function<void(Error)>& fail,
     const std::function<void(std::size_t)>& between) {
   // Read once: the frame may be gone as soon as the device has left its
   // last product.
@@ -475,21 +474,20 @@ std::expected<void, Error> FrameSchedule::RenderInOrder(
     const ProductRender& render = At(products, product);
     if (IsHalted(render)) {
       static_cast<void>(LeaveFrom(product, Outcome::kRendered));
-      return {};
+      return;
     }
     Start(product);
     At(render.watches, index).begun.store(true, std::memory_order_release);
     auto rendered = RenderProduct(product, index, device);
     if (!rendered.has_value()) {
-      halt_();
+      fail(std::move(rendered.error()));
       static_cast<void>(LeaveFrom(product, Outcome::kFailed));
-      return rendered;
+      return;
     }
     if (LeaveFrom(product, Outcome::kRendered) == Left::kEveryProductLeft) {
-      return {};
+      return;
     }
   }
-  return {};
 }
 
 std::optional<std::size_t> FrameSchedule::ReenterReturned(
@@ -511,9 +509,9 @@ std::optional<std::size_t> FrameSchedule::ReenterReturned(
   return std::nullopt;
 }
 
-std::expected<void, Error> FrameSchedule::Revisit(std::size_t product,
-                                                  std::size_t index,
-                                                  device::Device& device) {
+void FrameSchedule::Revisit(std::size_t product, std::size_t index,
+                            device::Device& device,
+                            const std::function<void(Error)>& fail) {
   const ProductRender& render = At(products_, product);
   // A film of its own: the device's film of the product holds its first
   // render, which a render into it would replace. The batches are not
@@ -526,10 +524,14 @@ std::expected<void, Error> FrameSchedule::Revisit(std::size_t product,
   if (rendered.has_value()) {
     rendered = device::AddFilm(At(render.films, index), again);
   }
-  static_cast<void>(LeaveFrom(
-      product, rendered.has_value() ? Outcome::kRendered : Outcome::kFailed,
-      Reach::kThisProduct));
-  return rendered;
+  if (!rendered.has_value()) {
+    fail(std::move(rendered.error()));
+    static_cast<void>(
+        LeaveFrom(product, Outcome::kFailed, Reach::kThisProduct));
+    return;
+  }
+  static_cast<void>(
+      LeaveFrom(product, Outcome::kRendered, Reach::kThisProduct));
 }
 
 void FrameSchedule::LeaveFailed(std::size_t index) {
@@ -753,11 +755,11 @@ class FramePipeline::Schedule {
   // Has `device`, the `index`th, which holds frame `held`, render the
   // passes returned to the product of `revisit`, which it has reentered,
   // rebuilt to the product's frame first when it is earlier, and moved
-  // forward again after; fails with the first error, having left the
-  // product.
-  [[nodiscard]] std::expected<void, Error> RenderReturned(
-      std::size_t index, device::Device& device, std::uint64_t held,
-      const Revisit& revisit) UMBRA_EXCLUDES(mutex_);
+  // forward again after. It keeps its first error (Fail) before it leaves
+  // the product, as RenderOn, which halts the render.
+  void RenderReturned(std::size_t index, device::Device& device,
+                      std::uint64_t held, const Revisit& revisit)
+      UMBRA_EXCLUDES(mutex_);
   // Whether a device other than the `index`th, that renders one product at
   // a time, has not left frame `number` yet.
   [[nodiscard]] bool IsHeldByAnother(std::size_t index,
@@ -863,17 +865,15 @@ void FramePipeline::Schedule::GoBack(std::size_t index, device::Device& device,
     if (revisit.frame == nullptr) {
       return;
     }
-    if (auto rendered = RenderReturned(index, device, held, revisit);
-        !rendered.has_value()) {
-      Fail(index, std::move(rendered.error()));
-      return;
-    }
+    // A failure halts the render, which ends the loop.
+    RenderReturned(index, device, held, revisit);
   }
 }
 
-std::expected<void, Error> FramePipeline::Schedule::RenderReturned(
-    std::size_t index, device::Device& device, std::uint64_t held,
-    const Revisit& revisit) {
+void FramePipeline::Schedule::RenderReturned(std::size_t index,
+                                             device::Device& device,
+                                             std::uint64_t held,
+                                             const Revisit& revisit) {
   FrameSchedule& back = *revisit.frame;
   const auto frame = static_cast<std::uint32_t>(held);
   // Its render data holds a later frame than the product's: no device
@@ -884,15 +884,23 @@ std::expected<void, Error> FramePipeline::Schedule::RenderReturned(
     if (auto rebuild =
             remote_->RebuildTo(back.PassesOf(revisit.product), device, frame);
         !rebuild.has_value()) {
+      Fail(index, std::move(rebuild.error()));
       back.LeaveFailed(revisit.product);
-      return rebuild;
+      return;
     }
   }
-  if (auto rendered = back.Revisit(revisit.product, index, device);
-      !rendered.has_value() || !rebuilt) {
-    return rendered;
+  bool failed = false;
+  back.Revisit(revisit.product, index, device,
+               [this, index, &failed](Error error) {
+                 failed = true;
+                 Fail(index, std::move(error));
+               });
+  if (!rebuilt || failed) {
+    return;
   }
-  return remote_->MoveForward(device, frame);
+  if (auto moved = remote_->MoveForward(device, frame); !moved.has_value()) {
+    Fail(index, std::move(moved.error()));
+  }
 }
 
 bool FramePipeline::Schedule::IsHeldByAnother(std::size_t index,
@@ -975,15 +983,12 @@ void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, std::size_t index,
     frame.LeaveAll();
     return;
   }
-  if (auto rendered = frame.RenderOn(
-          index, device, lanes,
-          [this, index](Error error) { Fail(index, std::move(error)); },
-          [this, index, &device, number](std::size_t next) {
-            GoBack(index, device, number, next);
-          });
-      !rendered.has_value()) {
-    Fail(index, std::move(rendered.error()));
-  }
+  frame.RenderOn(
+      index, device, lanes,
+      [this, index](Error error) { Fail(index, std::move(error)); },
+      [this, index, &device, number](std::size_t next) {
+        GoBack(index, device, number, next);
+      });
 }
 
 FrameSchedule* UMBRA_NULLABLE FramePipeline::Schedule::AwaitFrame(
@@ -1028,8 +1033,8 @@ void FramePipeline::Schedule::Add(std::span<const ProductRender> products,
     }
     frames_.push_back(std::make_unique<FrameSchedule>(
         products, events,
-        static_cast<std::uint32_t>(finished_ + frames_.size()), devices_.size(),
-        [this] { Halt(); }));
+        static_cast<std::uint32_t>(finished_ + frames_.size()),
+        devices_.size()));
     if (halted_.load(std::memory_order_acquire)) {
       frames_.back()->Halt();
     }
