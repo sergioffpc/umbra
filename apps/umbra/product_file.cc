@@ -4,7 +4,8 @@
 // How the umbra app writes a render product.
 //
 // 1. Make one OpenEXR layer per render var, in the product's order, viewing
-//    the var's pixels in place: no copy is made.
+//    the var's pixels in place: no copy is made. OpenEXR stores them sorted
+//    by name.
 // 2. Convert the camera's Imath matrices to the row-major float arrays the
 //    file's worldToCamera and worldToNDC attributes hold.
 // 3. Give the file the stage's time codes per second as its frame rate,

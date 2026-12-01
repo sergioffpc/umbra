@@ -27,7 +27,8 @@ namespace umbra {
 
 // Writes `rendered`, a product of `frame`, as its OpenEXR file at the
 // product's path: each var a layer of half or float channels, as its type
-// asks, named as channels.h names them; worldToCamera, worldToNDC, the file's
+// asks, named as channels.h names them, the layers sorted by name as OpenEXR
+// keeps them, not in the product's order; worldToCamera, worldToNDC, the file's
 // pixel aspect ratio and the software ("umbra <version>") as attributes.
 // Unless `frame` is none (the default time), the file also holds the frame,
 // its time code, as `frame`, and the stage's rate, `time_codes_per_second`,

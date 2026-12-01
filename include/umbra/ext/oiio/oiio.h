@@ -13,7 +13,11 @@
 // values are ACEScg (see include/umbra/ext/ocio/ocio.h). Its display window is
 // the whole image, from (0, 0) to the resolution; its data window, the region
 // holding pixels, may be smaller, offset, or larger (see
-// include/umbra/device/image.h). A multipart OpenEXR file holds several such
+// include/umbra/device/image.h). OpenEXR keeps a file's channels sorted by
+// name, whatever order they are written in, so a file does not record the
+// order of its layers: OpenImageIO reads them back layer by layer, the
+// layers sorted by name, and a layer's R, G, B and A in that order. A
+// multipart OpenEXR file holds several such
 // images, its parts, each with a header of its own: a run's checkpoint is
 // one (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). The bridge
 // also digests contents with OpenImageIO's SHA-1, as the checkpoint's
@@ -88,7 +92,8 @@ struct ExrImage {
   // The data window: its top left pixel, and its width and height.
   std::array<std::int32_t, 2> data_origin{};
   std::array<std::int32_t, 2> data_size{};
-  // Its layers, in the order their channels are written.
+  // Its layers, in the order their channels are handed to OpenEXR, which
+  // stores them sorted by name.
   std::span<const ExrLayer> layers;
   // worldToCamera and worldToNDC, row-major for row vectors: the camera
   // that rendered it, from world space to camera space and to normalized
@@ -137,8 +142,8 @@ struct ExrHeader {
   // The width of a pixel over its height, as displayed.
   float pixel_aspect_ratio = 1.0F;
   // The layers, the prefixes of its channels before their last dot, in the
-  // order of their first channel; a channel without a dot is in the layer
-  // "".
+  // order of their first channel, sorted by name as OpenEXR keeps them; a
+  // channel without a dot is in the layer "".
   std::vector<std::string> layers;
   // Its frame attribute, if it has one.
   std::optional<double> frame;
