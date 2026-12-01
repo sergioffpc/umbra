@@ -21,14 +21,14 @@
 //    other device waits for that call before rendering it; then it marks
 //    its watch begun, renders, reads the clock and its workers' figures,
 //    marks its watch done, and leaves the product.
-// 2a. A device that renders several products at once
-//    (device::ProductOverlap::kSeveral), the workers of a distributed render,
+// 2a. The device of the workers of a distributed render
+//    (device::RemoteWorkers), which renders several products at once,
 //    commits each frame on a thread of its own instead, as soon as the frame
 //    is added, and its own thread enters each frame once it is committed.
 //    It does the same for each product but renders it on a lane, a host
 //    thread of its own, which leaves that product alone once its render
 //    returns. Before each product, its own thread waits until the device
-//    has room for it (device::Device::AwaitRoomFor), given the frame's
+//    has room for it (device::RemoteWorkers::AwaitRoomFor), given the frame's
 //    number, then looks again whether the frame is halted; it starts the
 //    product, and goes on to the next, and to the next frame, while the
 //    lanes render. Its lanes are joined once done, and all of them as its
@@ -289,8 +289,10 @@ class FrameSchedule {
   std::expected<void, Error> RenderInOrder(std::size_t index,
                                            device::Device& device)
       UMBRA_EXCLUDES(mutex_);
-  // RenderOn for a device that renders several at once, on `lanes`.
-  void RenderOnLanes(std::size_t index, device::Device& device, Lanes& lanes,
+  // RenderOn for the device of remote workers, `remote`, which renders
+  // several at once, on `lanes`.
+  void RenderOnLanes(std::size_t index, device::Device& device,
+                     device::RemoteWorkers& remote, Lanes& lanes,
                      const std::function<void(Error)>& fail)
       UMBRA_EXCLUDES(mutex_);
   // Renders the `product`th product, started, on `device`, the `index`th,
@@ -359,8 +361,10 @@ class FrameSchedule {
 std::expected<void, Error> FrameSchedule::RenderOn(
     std::size_t index, device::Device& device, Lanes& lanes,
     const std::function<void(Error)>& fail) {
-  if (device.overlap() == device::ProductOverlap::kSeveral) {
-    RenderOnLanes(index, device, lanes, fail);
+  if (device::RemoteWorkers* const UMBRA_NULLABLE remote =
+          device.remote_workers();
+      remote != nullptr) {
+    RenderOnLanes(index, device, *remote, lanes, fail);
     return {};
   }
   return RenderInOrder(index, device);
@@ -374,13 +378,17 @@ std::expected<void, Error> FrameSchedule::RenderProduct(
   auto rendered = device.Render(*render.frame, *render.passes,
                                 At(render.films, index), run.batches);
   run.time = std::chrono::steady_clock::now() - start;
-  run.workers = device.TakeRenderWorkers(*render.passes);
+  if (device::RemoteWorkers* const UMBRA_NULLABLE remote =
+          device.remote_workers();
+      remote != nullptr) {
+    run.workers = remote->TakeRenderWorkers(*render.passes);
+  }
   At(render.watches, index).done.store(true, std::memory_order_release);
   return rendered;
 }
 
 void FrameSchedule::RenderOnLanes(std::size_t index, device::Device& device,
-                                  Lanes& lanes,
+                                  device::RemoteWorkers& remote, Lanes& lanes,
                                   const std::function<void(Error)>& fail) {
   // Read once: the frame may be gone as soon as the last lane has left its
   // product.
@@ -389,7 +397,7 @@ void FrameSchedule::RenderOnLanes(std::size_t index, device::Device& device,
   for (std::size_t product = 0; product < products.size(); ++product) {
     const ProductRender& render = At(products, product);
     if (!IsHalted(render)) {
-      device.AwaitRoomFor(*render.passes, number);
+      remote.AwaitRoomFor(*render.passes, number);
     }
     if (IsHalted(render)) {
       static_cast<void>(LeaveFrom(product, Outcome::kRendered));
@@ -666,7 +674,7 @@ void FramePipeline::Schedule::RenderOn(device::Device& device) {
   // A device that renders several products at once commits each frame on
   // a thread of its own, joined before the lanes.
   std::optional<std::jthread> committing;
-  const bool several = device.overlap() == device::ProductOverlap::kSeveral;
+  const bool several = device.remote_workers() != nullptr;
   if (several) {
     committing.emplace([this, index, &device] { CommitEach(index, device); });
   }

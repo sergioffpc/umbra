@@ -105,7 +105,7 @@ using RoomHook =
 // A device that renders each pass s as the value s, in batches of its own
 // size, into a film of one value, calling a hook after each batch, and
 // failing the product whose frame parameters are `fails`, if any.
-class PassDevice final : public device::Device {
+class PassDevice final : public device::Device, public device::RemoteWorkers {
  public:
   PassDevice(std::string name, std::uint32_t batch)
       : name_(std::move(name)), batch_(batch) {}
@@ -163,15 +163,17 @@ class PassDevice final : public device::Device {
   // render, calling `hook` as it waits for room for each.
   void RenderSeveral(RoomHook hook) { room_ = std::move(hook); }
 
-  [[nodiscard]] device::ProductOverlap overlap() const override {
-    return room_ != nullptr ? device::ProductOverlap::kSeveral
-                            : device::ProductOverlap::kOneAtATime;
+  [[nodiscard]] device::RemoteWorkers* UMBRA_NULLABLE
+  remote_workers() override {
+    return room_ != nullptr ? this : nullptr;
   }
   void AwaitRoomFor(const device::PassCounter& passes,
                     std::uint32_t frame) override {
-    if (room_ != nullptr) {
-      room_(passes, frame);
-    }
+    room_(passes, frame);
+  }
+  [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
+      const device::PassCounter& /*passes*/) override {
+    return {};
   }
 
  private:

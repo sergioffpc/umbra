@@ -41,7 +41,7 @@
 // starts a product it has not.
 //
 // The workers of a distributed render are one device of the render that
-// renders several products at once (device::ProductOverlap::kSeveral): each
+// renders several products at once (device::RemoteWorkers): each
 // worker moves to the next product, and to the next frame, on its own,
 // while others still render the product before. That device renders each
 // product on a host thread of its own, started in order once the device
@@ -88,7 +88,7 @@ struct DeviceRun {
   // thread.
   std::chrono::steady_clock::duration time{};
   // The remote workers' parts of the product, when the device drives
-  // workers (device::Device::TakeRenderWorkers), taken on the device's
+  // workers (device::RemoteWorkers::TakeRenderWorkers), taken on the device's
   // thread as its render returns: by the time the product is finished the
   // device may render the next one.
   std::vector<device::WorkerFigures> workers;

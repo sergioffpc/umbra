@@ -764,30 +764,50 @@ enum class DeviceKind : std::uint8_t {
   return std::format("{}{}", kind == DeviceKind::kCpu ? "cpu" : "gpu", index);
 }
 
-// How many render products a device renders at once.
-enum class ProductOverlap : std::uint8_t {
-  // One: its Render of a product returns before the next starts, as for
-  // every device of this machine, which renders on the one host thread
-  // that drives it.
-  kOneAtATime,
-  // Several, each Render on a host thread of its own: a device that drives
-  // other machines, the workers of a distributed render
-  // (include/umbra/remote/workers.h), each of which moves to the next
-  // product, or the next frame, on its own while the device's Render of
-  // the product before still waits for the others' films.
-  kSeveral,
+class Device;
+
+// What a render needs, besides a Device, of the device that drives the
+// workers of a distributed render (include/umbra/remote/workers.h). Each
+// worker moves to the next product, or the next frame, on its own, while
+// the device's Render of the product before still waits for the others'
+// films: so such a device renders several products at once, each Render on
+// a host thread of its own, where every device of this machine renders one
+// product at a time, on the one host thread that drives it.
+class RemoteWorkers {
+ public:
+  RemoteWorkers() = default;
+  RemoteWorkers(const RemoteWorkers&) = delete;
+  RemoteWorkers& operator=(const RemoteWorkers&) = delete;
+  RemoteWorkers(RemoteWorkers&&) = delete;
+  RemoteWorkers& operator=(RemoteWorkers&&) = delete;
+  virtual ~RemoteWorkers() = default;
+
+  // Called on the thread that drives the device, in the order of the
+  // render, before its Render of the product whose counter is `passes`, of
+  // frame `frame`, numbered from 0 in the order of the commits: waits until
+  // the device has room for that product, as when a worker has no pass left
+  // of the products it renders, or until every product it renders is
+  // stopped. The device may have committed the next frame already.
+  virtual void AwaitRoomFor(const PassCounter& passes, std::uint32_t frame) = 0;
+
+  // What each worker did in the device's render of the product whose
+  // counter is `passes`, in the order of their session ids, taken once that
+  // Render has returned, so that the Renders running at once keep their
+  // figures apart.
+  [[nodiscard]] virtual std::vector<WorkerFigures> TakeRenderWorkers(
+      const PassCounter& passes) = 0;
 };
 
 // A device: what a render runs on, which renders from its own memory only.
 // The render calls Commit, then Render for each render product of the
 // frame, in order, then the same for the next frame, never two at once on
-// one device, but on a device of ProductOverlap::kSeveral, whose Renders of
-// the products of up to two frames may run at once, each started, in order,
-// once AwaitRoomFor has returned for it, and whose Commit of the next frame
-// may come before the products of the frame before have room; every device
-// commits and renders
-// on host threads of its own at the same time, not always the same product
-// nor the same frame.
+// one device, but on the device of remote workers (RemoteWorkers), whose
+// Renders of the products of up to two frames may run at once, each
+// started, in order, once RemoteWorkers::AwaitRoomFor has returned for it,
+// and whose Commit of the next frame may come before the products of the
+// frame before have room; every device commits and renders on host threads
+// of its own at the same time, not always the same product nor the same
+// frame.
 class Device {
  public:
   Device() = default;
@@ -819,25 +839,11 @@ class Device {
   // include/umbra/device/worker_figures.h): read once Commit has returned,
   // never while it runs. Empty by default, for a device of this machine.
   [[nodiscard]] virtual std::vector<WorkerFigures> last_commit_workers() const;
-  // What each remote worker it drives did in its render of the product whose
-  // counter is `passes`, in the order of their session ids, taken once that
-  // Render has returned, so that the Renders of a device that runs several
-  // at once keep their figures apart. Empty by default, for a device of
-  // this machine.
-  [[nodiscard]] virtual std::vector<WorkerFigures> TakeRenderWorkers(
-      const PassCounter& passes);
 
-  // How many products it renders at once; kOneAtATime by default.
-  [[nodiscard]] virtual ProductOverlap overlap() const;
-
-  // For a device of ProductOverlap::kSeveral, called on the thread that
-  // drives it, in the order of the render, before its Render of the
-  // product whose counter is `passes`, of frame `frame`, numbered from 0 in
-  // the order of the commits: waits until it has room for that product, as
-  // when a machine it drives has no pass left of the products it renders,
-  // or until every product it renders is stopped. The device may have
-  // committed the next frame already. Returns at once by default.
-  virtual void AwaitRoomFor(const PassCounter& passes, std::uint32_t frame);
+  // The remote workers it drives, when it stands for those of a distributed
+  // render, which has it render several products at once; null by default,
+  // for a device of this machine. It never changes, and is cheap.
+  [[nodiscard]] virtual RemoteWorkers* UMBRA_NULLABLE remote_workers();
 
   // Whether a frame's figures count it: true for every device that
   // renders. A device that renders nothing and is added only at some log

@@ -251,15 +251,7 @@ CommitFigures Device::last_commit() const { return {}; }
 
 std::vector<WorkerFigures> Device::last_commit_workers() const { return {}; }
 
-std::vector<WorkerFigures> Device::TakeRenderWorkers(
-    const PassCounter& /*passes*/) {
-  return {};
-}
-
-ProductOverlap Device::overlap() const { return ProductOverlap::kOneAtATime; }
-
-void Device::AwaitRoomFor(const PassCounter& /*passes*/,
-                          std::uint32_t /*frame*/) {}
+RemoteWorkers* UMBRA_NULLABLE Device::remote_workers() { return nullptr; }
 
 bool Device::IsCounted() const { return true; }
 

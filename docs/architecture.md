@@ -674,7 +674,7 @@ moves to that product while the others finish theirs, so that the tail of
 a product, the last blocks a few workers still render, keeps no other
 worker idle. A worker goes back to a product it left only for passes
 returned to it, as below. `Workers` is a device that renders several
-products at once (`device::ProductOverlap::kSeveral`): the render delegate's frame pipeline
+products at once (`device::RemoteWorkers`): the render delegate's frame pipeline
 calls `Render` for each product on a thread of its own, once `AwaitRoomFor`
 finds a worker with nothing left to render, and each `Render` waits for
 the films of its own product while the workers that left it render the

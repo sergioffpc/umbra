@@ -46,7 +46,7 @@
 // next, while the others still render the product before, so that the
 // tail of a product, the last blocks a few workers still render, keeps no
 // other worker idle. Workers is a device that renders several products at
-// once (device::ProductOverlap::kSeveral): the render calls Render for each
+// once (device::RemoteWorkers): the render calls Render for each
 // product on a thread of its own, once AwaitRoomFor finds a worker with
 // nothing left to render, and each Render waits for the films of its own
 // product while the workers that left it render the next.
@@ -243,7 +243,7 @@ enum class OwnDevices : std::uint8_t {
 // coordinator's. It keeps the returned passes of each product it renders,
 // which the coordinator's devices take from once the product's counter has
 // no new pass, and which wake its waits.
-class Workers final : public device::Device {
+class Workers final : public device::Device, public device::RemoteWorkers {
  public:
   // Accepts the workers that connect through `listener`, which outlives
   // it, for a coordinator with `own` devices, timing their silence by
@@ -282,9 +282,9 @@ class Workers final : public device::Device {
   // Not counted: see the class.
   [[nodiscard]] bool IsCounted() const override { return false; }
 
-  // Several: see the class.
-  [[nodiscard]] device::ProductOverlap overlap() const override {
-    return device::ProductOverlap::kSeveral;
+  // Itself: see the class.
+  [[nodiscard]] device::RemoteWorkers* remote_workers() override {
+    return this;
   }
 
   // Waits until a worker that renders has no pass at hand in the products
