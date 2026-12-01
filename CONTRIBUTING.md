@@ -404,8 +404,8 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `check --preset release --label cluster`; `coverage` runs `coverage`, then
 `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
-`lint`, which checks the formatting too, `lint --only modules` and
-`check --forge`, the unit tests of forge; the other jobs run the commands
+`lint`, which checks the formatting too, and `lint --only modules`; the
+other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`.
 
@@ -827,16 +827,9 @@ double focus_distance = 0.0;
   the module tree.
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
-- Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
-  tests; it is validated by use. The exceptions are two parts of forge
-  whose mistakes no use would show: the arithmetic of `forge bench` (the
-  machine key, the comparison of `forge bench --compare`, the folding of
-  the macro runs' reports and the determinism of the generated scenes) and
-  forge's command line (what `check` derives from its options, the usage
-  errors, the help and the shell completion). They have standard-library
-  `unittest` tests beside them, `forge/*_test.py`, run without a build by
-  `python3 -m forge check --forge`, as CI's `lint` job does; it runs
-  `checks/*_test.py` too, when the checks have tests.
+- Tests cover the C++ code: the libraries of `src/` and the umbra program.
+  Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
+  no tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...

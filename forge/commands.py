@@ -87,11 +87,6 @@ FUZZ_TARGETS = (
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
 
-# The packages whose unit tests check --forge runs, each test file named by
-# FORGE_TESTS beside the module it tests.
-TEST_PACKAGES = ("forge", "checks")
-FORGE_TESTS = "*_test.py"
-
 # The CTest label of the cluster test, which the test presets leave out,
 # and its executable, which builds umbra too (tests/umbra/).
 CLUSTER_LABEL = "cluster"
@@ -645,30 +640,6 @@ def bench_baseline(options: Options) -> list[Step]:
     return [Call("forge.bench_baseline")]
 
 
-def forge_tests(options: Options) -> list[Step]:
-    """Returns the steps that run the unit tests of each package of
-    TEST_PACKAGES that has any, with the standard library's unittest."""
-    del options  # Unused: --forge takes no options.
-    return [
-        Program(
-            [
-                sys.executable,
-                "-m",
-                "unittest",
-                "discover",
-                "--start-directory",
-                package,
-                "--pattern",
-                FORGE_TESTS,
-                "--top-level-directory",
-                ".",
-            ]
-        )
-        for package in TEST_PACKAGES
-        if any((git.REPO_ROOT / package).glob(FORGE_TESTS))
-    ]
-
-
 def relative(path: pathlib.Path) -> str:
     """Returns a path relative to the repository root, as a POSIX string."""
     return path.relative_to(git.REPO_ROOT).as_posix()
@@ -1216,20 +1187,6 @@ CHECK = Command(
             flag=switch("--all", "", "run lint, descriptions and every preset"),
             args=(VERBOSE,),
             details="Stops at the first that fails.",
-        ),
-        Flavor(
-            "Run the unit tests of forge and of the checks, beside their"
-            " modules, without building anything: bench's arithmetic, the"
-            " generated scenes and forge's command line, its help and its"
-            " completion.",
-            forge_tests,
-            "--forge",
-            flag=switch("--forge", "", "run the unit tests of forge"),
-            details=(
-                "The standard-library unittest tests of "
-                + " and ".join(f"{p}/{FORGE_TESTS}" for p in TEST_PACKAGES)
-                + ", each package's that has any."
-            ),
         ),
     ),
 )

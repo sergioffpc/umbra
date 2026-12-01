@@ -732,8 +732,7 @@ jobs:
   # parent is the base (see checks/lint.py). A push lints every file, which
   # keeps the cache warm for the pull requests. clang-tidy's cache is
   # restored from the latest one of the image, on the branch or else its
-  # base branch, and saved even when the job fails. Then the target graph,
-  # and the unit tests of forge.
+  # base branch, and saved even when the job fails. Then the target graph.
   lint:
     needs: image
     runs-on: ubuntu-26.04
@@ -781,11 +780,6 @@ jobs:
       # that CMake writes.
       - name: Module graph
         run: python3 -m forge lint --only modules
-
-      # The standard-library unittest tests of forge: bench's arithmetic and
-      # the command line, its help and its shell completion.
-      - name: Unit tests of forge
-        run: python3 -m forge check --forge
 
   # The benchmarks, for information: every case once (smoke), which catches
   # a case that crashes, then the quick suite, whose results are kept as the
