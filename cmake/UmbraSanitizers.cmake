@@ -28,7 +28,8 @@
 #
 # Every executable of a sanitizer build links sanitizers/default_options.cc,
 # which sets the default runtime options (halt and abort on the first error,
-# llvm-symbolizer for file:line reports, the TSan suppressions file). The
+# llvm-symbolizer for file:line reports, the TSan and LSan suppressions
+# files). The
 # environment variables (ASAN_OPTIONS, UBSAN_OPTIONS, TSAN_OPTIONS,
 # RTSAN_OPTIONS) still
 # override them.
@@ -97,7 +98,8 @@ function(umbra_add_sanitizer_options target)
                 "${PROJECT_SOURCE_DIR}/sanitizers/default_options.cc")
     target_compile_definitions(umbra_sanitizer_options PRIVATE
       UMBRA_LLVM_SYMBOLIZER="${UMBRA_LLVM_SYMBOLIZER}"
-      UMBRA_TSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/tsan.supp")
+      UMBRA_TSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/tsan.supp"
+      UMBRA_LSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/lsan.supp")
     umbra_apply_settings(umbra_sanitizer_options)
   endif()
   target_link_libraries(${target} PRIVATE umbra_sanitizer_options)

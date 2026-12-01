@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# The tests build the delegate's sources that hold no OpenUSD type
+# The unit tests build the delegate's sources that hold no OpenUSD type
 # themselves, rather than link the delegate and OpenUSD with it: they see its
 # public headers without linking it.
 
@@ -33,3 +33,22 @@ target_include_directories(umbra_delegate_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
 umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
 target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU)
+
+# The render end to end, through the public Session on a CPU device: it links
+# the delegate whole, with OpenUSD, and so stands apart from the tests above,
+# which build some of the delegate's sources themselves. stage_render.h is
+# the harness other tests of a whole render share.
+umbra_add_test(
+  umbra_delegate_session_tests
+  SOURCES
+  session_test.cc
+  stage_render.cc
+  DEPENDS
+  delegate
+  device::cpu
+  ext::embree
+  ext::ocio
+  ext::usd)
+# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
+find_package(pxr CONFIG REQUIRED)
+target_link_libraries(umbra_delegate_session_tests PRIVATE work)
