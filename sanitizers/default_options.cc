@@ -8,8 +8,9 @@
 //
 // Every runtime stops at the first error and aborts, so a test that triggers
 // a report fails, and symbolizes its reports (file:line) with the toolchain's
-// llvm-symbolizer. UMBRA_LLVM_SYMBOLIZER and UMBRA_TSAN_SUPPRESSIONS are
-// absolute paths defined by cmake/UmbraSanitizers.cmake.
+// llvm-symbolizer. UMBRA_LLVM_SYMBOLIZER, UMBRA_TSAN_SUPPRESSIONS and
+// UMBRA_LSAN_SUPPRESSIONS are absolute paths defined by
+// cmake/UmbraSanitizers.cmake.
 //
 // oneTBB opens tbbbind, the library that lists the NUMA nodes a CPU device's
 // arena binds to, with RTLD_DEEPBIND, which AddressSanitizer refuses: the
@@ -19,6 +20,7 @@
 // environment sets it already.
 
 #include <sanitizer/asan_interface.h>
+#include <sanitizer/lsan_interface.h>
 #include <sanitizer/rtsan_interface.h>
 #include <sanitizer/tsan_interface.h>
 #include <sanitizer/ubsan_interface.h>
@@ -40,6 +42,13 @@ extern "C" const char* __asan_default_options() {
       ":detect_leaks=1:detect_stack_use_after_return=1"
       ":check_initialization_order=1:strict_init_order=1"
       ":strict_string_checks=1";
+}
+
+// LeakSanitizer, which AddressSanitizer runs at exit: read the justified
+// suppressions of leaks in uninstrumented libraries. LSAN_OPTIONS overrides
+// them.
+extern "C" const char* __lsan_default_options() {
+  return "suppressions=" UMBRA_LSAN_SUPPRESSIONS;
 }
 
 // UndefinedBehaviorSanitizer: print the stack of every report.

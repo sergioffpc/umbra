@@ -49,3 +49,6 @@ umbra_add_test(
   ext::embree
   ext::ocio
   ext::usd)
+# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
+find_package(pxr CONFIG REQUIRED)
+target_link_libraries(umbra_delegate_session_tests PRIVATE work)

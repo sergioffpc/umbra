@@ -4,7 +4,14 @@
 // How a test's stage is rendered: see tests/delegate/stage_render.h.
 //
 // 1. The libraries are initialized once per process, as umbra's commands
-//    initialize them, those a render on the CPU reads alone.
+//    initialize them, those a render on the CPU reads alone. Under
+//    ThreadSanitizer, OpenUSD runs its own work on one thread: its parallel
+//    loops and dispatchers run on oneTBB through oneTBB's headers inlined
+//    into its libraries, which are not instrumented, so TSan does not see
+//    the waits that order its tasks, and reports races between them, and
+//    between the stack they ran on and umbra's code that reuses it later
+//    (as sanitizers/tsan.supp says of Embree). The devices and the render
+//    keep their own threads.
 // 2. A scratch directory of its own, under GoogleTest's temporary
 //    directory, gets the stage's text as scene.usda.
 // 3. OpenSession opens it on cpu0, its products' relative files resolved
@@ -37,6 +44,15 @@
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/usd/usd.h"
 
+// Defined when ThreadSanitizer instruments the build, under which OpenUSD's
+// work runs on one thread (see InitializeLibraries).
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#include <pxr/base/work/threadLimits.h>
+#define UMBRA_STAGE_RENDER_UNDER_TSAN
+#endif
+#endif
+
 namespace umbra::delegate {
 namespace {
 
@@ -47,6 +63,10 @@ using ::umbra::core::ErrorCode;
 // converts the stage's colors, OpenUSD opens it, and Embree builds the CPU
 // device's BVHs.
 std::expected<void, Error> InitializeLibraries() {
+#ifdef UMBRA_STAGE_RENDER_UNDER_TSAN
+  // Before OpenUSD's first parallel work, which loads its plugins.
+  PXR_NS::WorkSetConcurrencyLimit(1);
+#endif
   static const std::expected<void, Error> kInitialized =
       ext::ocio::Initialize()
           .and_then(ext::usd::Initialize)

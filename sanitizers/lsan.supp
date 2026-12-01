@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# LeakSanitizer suppressions, read by every executable of the asan preset
+# (see sanitizers/default_options.cc).
+#
+# LeakSanitizer targets umbra's own allocations. The dependencies are not
+# instrumented, so a leak a library reports at exit for memory it keeps for
+# the life of the process is not umbra's to chase: suppress it only when it is
+# proven to come from the library alone, with an entry matching the
+# library's own function, never a pattern matching umbra's code.
+#
+# Keep this file minimal. Every entry is preceded by a comment that names the
+# library, the report it causes and why that report is not a leak of umbra:
+#
+#   # <library>: <report and why it is not umbra's>.
+#   leak:<its function>
+
+# OpenUSD: its libraries' static initializers allocate through oneTBB's
+# allocator objects they keep until the process exits, and never free.
+# LeakSanitizer reports 1008 bytes in 6 objects whenever OpenUSD's libraries
+# are loaded, by a test that links the render delegate, even when it runs
+# no code of umbra's (--gtest_list_tests). OpenUSD and libtbb are built
+# without frame pointers, so the report's stack stops at oneTBB's allocator,
+# and the entry cannot name OpenUSD. It would also hide a leak of umbra's own
+# through oneTBB's allocator, whose stack stops there as well: umbra's one
+# such object is the enumerable_thread_specific of src/delegate/subdivision.cc,
+# a member whose owner frees it.
+leak:tbb::detail::r1::allocate_memory
+
+# OpenUSD: the registry of the identities of the specs of open layers keeps
+# some of them alive for the life of the process (96 bytes in 4 objects once
+# a stage has been opened and closed).
+leak:Sdf_IdRegistryImpl::Identify
