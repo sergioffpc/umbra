@@ -228,6 +228,24 @@ class HelpAction(argparse.Action):
         owner.exit()
 
 
+def choice_of(
+    choices: Sequence[str], parse: Callable[[str], object]
+) -> Callable[[str], object]:
+    """Returns a type that refuses a value outside the choices, as argparse's
+    choices do, and converts the others with parse."""
+
+    def checked(value: str) -> object:
+        if value not in choices:
+            raise argparse.ArgumentTypeError(
+                f"invalid choice: {value!r} (choose from "
+                + ", ".join(repr(choice) for choice in choices)
+                + ")"
+            )
+        return parse(value)
+
+    return checked
+
+
 def add_argument(target, arg: commands.Arg) -> None:
     """Adds an argument of the table to a parser or a group.
 
@@ -238,7 +256,11 @@ def add_argument(target, arg: commands.Arg) -> None:
     if arg.switch:
         kwargs["action"] = "store_true"
     else:
-        if arg.choices:
+        # A positional that may be left out is checked against its choices
+        # when it is given: argparse before Python 3.12 checks the default of
+        # one left out too, which SUPPRESS is not among.
+        optional_positional = arg.nargs == "?" and not arg.flags
+        if arg.choices and not optional_positional:
             kwargs["choices"] = arg.choices
         if arg.metavar:
             kwargs["metavar"] = arg.metavar
@@ -246,7 +268,11 @@ def add_argument(target, arg: commands.Arg) -> None:
             kwargs["nargs"] = arg.nargs
         if arg.nargs == "?" and arg.flags:
             kwargs["const"] = None
-        kwargs["type"] = arg.parse
+        kwargs["type"] = (
+            choice_of(arg.choices, arg.parse)
+            if arg.choices and optional_positional
+            else arg.parse
+        )
     if arg.flags:
         target.add_argument(*arg.flags, dest=key(arg), **kwargs)
     else:
