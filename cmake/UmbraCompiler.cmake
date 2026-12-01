@@ -77,11 +77,18 @@ set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
     "Target architecture (${UMBRA_ARCH_FLAG}) of every build type")
 option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
 
+# ccache hashes the compiler's flags but not the files they name, and the
+# sanitizer presets compile with -fsanitize-ignorelist: an entry added to
+# sanitizers/ubsan_ignorelist.txt would leave the cached objects, compiled
+# without it, in use. extra_files_to_hash puts the file's content in every
+# object's key.
 find_program(UMBRA_CCACHE ccache)
 if(UMBRA_CCACHE)
   foreach(language IN ITEMS CXX CUDA)
     if(NOT DEFINED CMAKE_${language}_COMPILER_LAUNCHER)
-      set(CMAKE_${language}_COMPILER_LAUNCHER "${UMBRA_CCACHE}")
+      set(CMAKE_${language}_COMPILER_LAUNCHER
+          "${UMBRA_CCACHE}"
+          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
     endif()
   endforeach()
 endif()
