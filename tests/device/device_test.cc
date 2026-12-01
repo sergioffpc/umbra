@@ -17,7 +17,9 @@
 // pass reaches the merge exactly once, those its checkpoint's film holds
 // and those its devices render after, so that the merged image is the
 // mean of every sample, as a run that never stopped gives it, up to the
-// rounding of the merge.
+// rounding of the merge. A device's hand-off of its film is right when its
+// memory follows the ranges of passes its film gains, never the samples
+// per pixel asked for, which may be more than a machine holds.
 
 #include "umbra/device/device.h"
 
@@ -302,6 +304,35 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
   ranges.Add({.first = 6, .end = 8});
   EXPECT_EQ(ranges,
             (PassRanges{{.first = 0, .end = 12}, {.first = 20, .end = 22}}));
+}
+
+// A product may ask for any samples per pixel the protocol carries, far
+// more than a machine could hold a range for each: the hand-off's memory
+// follows the ranges its film gains, batch after batch, not the passes
+// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md).
+TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
+  FrameParameters frame;
+  frame.samples_per_pixel = 0xFFFFFFFFU;
+  frame.mirroring = FilmMirroring::kEveryBatch;
+  HostFilm host;
+  FilmHandOff hand_off(frame, host);
+  const auto copy = [](std::span<float> into) {
+    std::ranges::fill(into, 0.5F);
+    return std::expected<void, core::Error>();
+  };
+
+  // The batches of one device of three, which take turns.
+  for (const PassBatch batch :
+       {PassBatch{.first = 0, .end = 4}, PassBatch{.first = 12, .end = 16},
+        PassBatch{.first = 24, .end = 28}}) {
+    ASSERT_TRUE(hand_off.AfterBatch(batch, 2, copy).has_value());
+  }
+
+  EXPECT_EQ(hand_off.ranges(), (PassRanges{{.first = 0, .end = 4},
+                                           {.first = 12, .end = 16},
+                                           {.first = 24, .end = 28}}));
+  // Room for a few ranges, whatever the samples per pixel.
+  EXPECT_LE(hand_off.ranges().capacity(), 64U);
 }
 
 // A stopped counter hands out no more passes: a device's loop ends after

@@ -169,6 +169,8 @@ class PassRanges {
   }
   // The passes it holds, the sum of its ranges' sizes.
   [[nodiscard]] std::uint64_t passes() const { return passes_; }
+  // The ranges it has room for before adding a batch allocates.
+  [[nodiscard]] std::size_t capacity() const { return ranges_.capacity(); }
 
   // Whether both hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);
@@ -648,21 +650,29 @@ class HostFilm {
 class FilmHandOff {
  public:
   // Hands `host`, which outlives it, the film of a product rendered with
-  // `frame`, which outlives it too. It makes room for a range per pass, as
-  // many as the device can take, before the first batch, so that no batch
-  // allocates (docs/adr/0003-no-allocations-on-the-hot-path.md).
+  // `frame`, which outlives it too. It makes room for kStartRanges ranges,
+  // never for one per pass the frame asks for, which may be more than the
+  // machine's memory holds: the ranges grow in AfterBatch, between two
+  // batches, as the film gains them
+  // (docs/adr/0003-no-allocations-on-the-hot-path.md).
   FilmHandOff(const FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
               HostFilm& host UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(&frame), host_(&host) {
-    held_.Reserve(frame.samples_per_pixel);
+    held_.Reserve(kStartRanges);
   }
 
   // The passes the device's film holds: n of its running means.
   [[nodiscard]] std::uint64_t passes() const { return held_.passes(); }
+  // Which passes they are.
+  [[nodiscard]] const PassRanges& ranges() const UMBRA_LIFETIMEBOUND {
+    return held_;
+  }
 
   // `batch` has been rendered into the device's film, of `floats` floats:
   // counts its passes, and copies the film with `copy` when the frame
-  // mirrors every batch or a new copy request has been raised.
+  // mirrors every batch or a new copy request has been raised. Between two
+  // batches, off the hot path: counting a batch that touches no range held
+  // may allocate.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> AfterBatch(
       PassBatch batch, std::uint64_t floats, const Copier& copy) {
@@ -694,6 +704,12 @@ class FilmHandOff {
   }
 
  private:
+  // The ranges it has room for before the first batch, a fixed few: a
+  // device alone on the counter holds one, and one that shares it gains a
+  // range whenever another took passes between two of its batches, so the
+  // rest grow, between batches, as the film gains them.
+  static constexpr std::size_t kStartRanges = 16;
+
   // What the device renders, and the host's film.
   const FrameParameters* frame_;
   HostFilm* host_;
