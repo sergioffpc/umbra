@@ -72,7 +72,7 @@ FUZZ_SECONDS = 60
 # The CTest label of the cluster test, which the test presets leave out,
 # and its executable, which builds umbra too (tests/umbra/).
 CLUSTER_LABEL = "cluster"
-CLUSTER_TEST_TARGET = "umbra_cluster_tests"
+CLUSTER_TEST_TARGET = "umbra_app_cluster_tests"
 
 # The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
 # under.
