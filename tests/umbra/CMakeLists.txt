@@ -15,6 +15,17 @@ target_compile_definitions(
   UMBRA_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/cluster_scene.usda")
 add_dependencies(umbra_app_cluster_tests umbra)
 
+# The files of a run's products, written by umbra render, run as a process,
+# and read back.
+umbra_add_test(umbra_app_render_products_tests
+               SOURCES render_products_test.cc
+               DEPENDS core ext::oiio)
+target_compile_definitions(
+  umbra_app_render_products_tests PRIVATE
+  UMBRA_TEST_BINARY="$<TARGET_FILE:umbra>"
+  UMBRA_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/render_products_scene.usda")
+add_dependencies(umbra_app_render_products_tests umbra)
+
 set(app_dir "${PROJECT_SOURCE_DIR}/apps/umbra")
 umbra_add_test(umbra_app_tests
                SOURCES checkpoint_test.cc resume_test.cc

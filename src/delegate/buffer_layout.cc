@@ -4,7 +4,8 @@
 // How a product's buffer layout is built.
 //
 // 1. One slot per var of the product, in its order, with the var's
-//    channels, so that the first slots line up with the file's layers.
+//    channels, so that the first slots line up with the product's vars,
+//    from which the file's layers are written.
 // 2. If the product has a denoised var, one slot per source the
 //    denoise reads (DenoiseRole::kInput in kRenderVars) of which it has no
 //    var, in the table's order, with the source's channels.
