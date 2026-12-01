@@ -801,8 +801,13 @@ connection (`cluster_connection_fuzzer`) and the change set wire format
 above, granted for these parsers only: they are added unrequested, and they
 call each parser through its decoding entry point even where that is a
 private header of its module (`src/cluster/handshake.h`,
-`src/remote/change_set_wire.h`). No other fuzz target, and no unit test of
-the parsers, is added. `fuzz/fuzz.h` explains what a target checks.
+`src/remote/change_set_wire.h`). No other fuzz target is added. The
+change set wire format also has unit tests, through the same header
+(`tests/remote/change_set_wire_test.cc`): its fuzz target checks that what
+reads writes back the same, not that a worker reads every field the
+coordinator wrote, so they make a round trip of each kind of change set and
+check the refusals. No other parser gets unit tests. `fuzz/fuzz.h` explains
+what a target checks.
 
 - They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan
   preset's sanitizers), which builds nothing else; the other presets and
