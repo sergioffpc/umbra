@@ -918,9 +918,9 @@ executables and files every case of the run in
   architecture the build targets, so that the runs of two machines, or of
   x86-64 and arm64, never mix. A build type other than Release is refused,
   and a CPU frequency governor other than `performance` is warned about.
-- A results file keeps, per case, the time of an iteration in each
-  repetition, their median and quartiles, and the median of each counter,
-  beside the run's context.
+- A results file keeps, per case, its executable, the time of an iteration
+  in each repetition, their median and quartiles, and the median of each
+  counter, beside the run's suite, label and context.
 
 The macro cases (`forge/bench_macro.py`) render whole scenes with
 `umbra render --stats` and read the phases' figures from its `stats.jsonl`
@@ -969,10 +969,13 @@ The macro cases (`forge/bench_macro.py`) render whole scenes with
   or CAP_SYS_ADMIN and CAP_NET_ADMIN as root.
 
 `python3 -m forge bench-compare BASE NEW` compares two runs, each a results
-file or a commit, whose newest results file it takes, smoke runs left out. It matches the cases
-by name and machine and prints the two medians, their ratio, the two
-interquartile ranges and a verdict: within noise when the IQR bands overlap
-or the medians differ by less than 2 %, faster or slower otherwise.
+file or a commit, whose newest results file it takes, smoke runs left out,
+preferring for the base one of the new run's machine, suite and label. It
+matches the cases by machine, executable and name, since the CPU's and the
+GPU's executables register the same names, and prints the two medians,
+their ratio (none against a median of 0), the two interquartile ranges and
+a verdict: within noise when the IQR bands overlap or the medians differ by
+less than 2 %, faster or slower otherwise.
 `--markdown FILE` also appends the table to FILE, such as a CI job's
 summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
 read. `forge clean` keeps the results; `forge distclean` removes them with

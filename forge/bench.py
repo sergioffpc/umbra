@@ -376,6 +376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "date": f"{when:%Y-%m-%dT%H:%M:%SZ}",
         "commit": commit,
         "suite": args.suite,
+        "label": args.label,
         "machine": machine,
         "context": context,
         "cases": found,

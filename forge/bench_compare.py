@@ -4,10 +4,12 @@
 
 Each run is a results file of forge bench, or a commit: a ref names the
 newest results file of its commit in build/bench/results, smoke runs left
-out, preferring, for the base, one of the new run's machine and suite. The
-cases of the two runs are matched by name and machine, and each pair gets a
-row: the two medians of the time of an iteration, their ratio (new / base),
-the two interquartile ranges and a verdict:
+out, preferring, for the base, one of the new run's machine, suite and
+label. The cases of the two runs are matched by machine, executable and
+name, since the CPU's and the GPU's executables register the same names,
+and each pair gets a row: the two medians of the time of an iteration, their
+ratio (new / base, none against a base median of 0), the two interquartile
+ranges and a verdict:
 
 - ``within noise``: the IQR bands [Q₁, Q₃] of the two overlap, or the
   medians differ by less than 2 %; the runs do not tell the two apart;
@@ -91,7 +93,8 @@ def verdict(base: Mapping[str, Any], new: Mapping[str, Any]) -> str:
 
 
 def compare(base: Mapping[str, Any], new: Mapping[str, Any]) -> list[Row]:
-    """Returns a row per case of two runs, matched by name and machine.
+    """Returns a row per case of two runs, matched by machine, executable
+    and name.
 
     Args:
         base: The results of the base run.
@@ -102,9 +105,11 @@ def compare(base: Mapping[str, Any], new: Mapping[str, Any]) -> list[Row]:
         only in the new run.
     """
 
-    def keyed(results: Mapping[str, Any]) -> dict[tuple[str, str], Any]:
+    def keyed(
+        results: Mapping[str, Any],
+    ) -> dict[tuple[str, str, str], Any]:
         return {
-            (results["machine"], case["name"]): case
+            (results["machine"], case.get("executable", ""), case["name"]): case
             for case in results["cases"]
         }
 
@@ -254,8 +259,8 @@ def results_of(ref: str, like: Mapping[str, Any] | None) -> pathlib.Path:
 
     Args:
         ref: The commit.
-        like: The other run, if known: a file of its machine and suite is
-            preferred.
+        like: The other run, if known: a file of its machine, suite and
+            label is preferred.
 
     Raises:
         UnreadableError: The commit has no results, or one cannot be read.
@@ -284,6 +289,7 @@ def results_of(ref: str, like: Mapping[str, Any] | None) -> pathlib.Path:
             for path, run in runs
             if run["machine"] == like["machine"]
             and run.get("suite") == like.get("suite")
+            and run.get("label") == like.get("label")
         ]
         runs = same or runs
     return runs[-1][0]

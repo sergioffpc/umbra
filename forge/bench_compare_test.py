@@ -11,18 +11,26 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
+from forge import bench
 from forge import bench_compare
 
 MACHINE = "0123456789ab"
 
 
-def case(name: str, q1: float, median: float, q3: float) -> dict:
+def case(
+    name: str,
+    q1: float,
+    median: float,
+    q3: float,
+    executable: str = "umbra_device_benchmarks",
+) -> dict:
     """A case of a results file, its times in seconds."""
     return {
         "name": name,
         "tier": "micro",
-        "executable": "umbra_device_benchmarks",
+        "executable": executable,
         "seconds": [q1, median, q3],
         "median": median,
         "q1": q1,
@@ -31,13 +39,19 @@ def case(name: str, q1: float, median: float, q3: float) -> dict:
     }
 
 
-def run(*cases: dict, machine: str = MACHINE, commit: str = "a" * 40) -> dict:
+def run(
+    *cases: dict,
+    machine: str = MACHINE,
+    commit: str = "a" * 40,
+    label: str | None = None,
+) -> dict:
     """A results file of one run."""
     return {
         "schema": 1,
         "date": "2026-12-01T12:00:00Z",
         "commit": commit,
         "suite": "quick",
+        "label": label,
         "machine": machine,
         "context": {},
         "cases": list(cases),
@@ -126,6 +140,49 @@ class CompareTest(unittest.TestCase):
         new = run(case("BM_Commit", 0.49, 0.50, 0.51), machine="bbbbbbbbbbbb")
         verdicts = [row.verdict for row in bench_compare.compare(base, new)]
         self.assertEqual(verdicts, ["only in base", "only in new"])
+
+    def test_never_matches_the_cases_of_two_executables(self):
+        # The CPU and the GPU executables register the same BM_Render names.
+        name = "BM_Render/cornell_box"
+        base = run(case(name, 0.99, 1.00, 1.01, "umbra_device_benchmarks"))
+        new = run(case(name, 0.49, 0.50, 0.51, "umbra_gpu_benchmarks"))
+        verdicts = [row.verdict for row in bench_compare.compare(base, new)]
+        self.assertEqual(verdicts, ["only in base", "only in new"])
+
+
+class ResultsOfTest(unittest.TestCase):
+    """The results file a commit names."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(
+            self.enterContext(tempfile.TemporaryDirectory())
+        )
+        self.enterContext(mock.patch.object(bench, "RESULTS_DIR", self.dir))
+        self.enterContext(
+            mock.patch.object(bench_compare, "commit_of", lambda ref: ref)
+        )
+
+    def write(self, date: str, results: dict) -> pathlib.Path:
+        """Files `results` as a run of `date`, of its commit and machine."""
+        commit, machine = results["commit"][:12], results["machine"]
+        name = f"{date}-{commit}-{machine}.json"
+        path = self.dir / name
+        path.write_text(json.dumps(results), encoding="utf-8")
+        return path
+
+    def test_prefers_a_run_of_the_same_label(self):
+        commit = "c" * 40
+        gpu = self.write("20261201T100000Z", run(commit=commit, label="gpu"))
+        self.write("20261201T110000Z", run(commit=commit))
+        self.assertEqual(
+            bench_compare.results_of(commit, run(label="gpu")), gpu
+        )
+
+    def test_takes_the_newest_run_without_a_like(self):
+        commit = "c" * 40
+        self.write("20261201T100000Z", run(commit=commit, label="gpu"))
+        newest = self.write("20261201T110000Z", run(commit=commit))
+        self.assertEqual(bench_compare.results_of(commit, None), newest)
 
 
 class MainTest(unittest.TestCase):
