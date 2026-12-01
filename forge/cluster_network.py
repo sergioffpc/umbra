@@ -2,11 +2,11 @@
 # Copyright The Umbra Authors
 """Runs a command in a network namespace of its own, with a network for mDNS.
 
-The cluster test (tests/umbra/cluster_test.cc) runs a coordinator and
-workers as umbra processes, which find one another by mDNS. mDNS needs an
-interface with multicast other than loopback, and the test must not touch
-the host's network, so this enters a new network namespace, where only
-loopback exists, and creates one there:
+The macro benchmark of a cluster (forge.bench_cluster) runs a coordinator
+and workers as umbra processes, which find one another by mDNS. mDNS needs
+an interface with multicast other than loopback, and the benchmark must not
+touch the host's network, so this enters a new network namespace, where
+only loopback exists, and creates one there:
 
 1. Enter a new network namespace: directly as root, which needs
    CAP_SYS_ADMIN (a CI container started with it), or else inside a new user
@@ -22,8 +22,6 @@ loopback exists, and creates one there:
    exit status.
 
 The namespace ends with the last process in it, its interfaces with it.
-``python3 -m forge check --label cluster`` calls it last, with ctest as the
-command: forge stays in the namespace once it has entered it.
 """
 
 from collections.abc import Sequence
@@ -37,7 +35,7 @@ import sys
 from checks import git
 from forge import github
 
-# The interface the test's processes use, and its peer.
+# The interface the cluster's processes use, and its peer.
 INTERFACE = "umbra0"
 PEER = "umbra1"
 # The address of INTERFACE and its network's mask.
@@ -188,7 +186,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except OSError as error:
         github.error(
             "cannot enter a network namespace of its own: "
-            f"{error.strerror}; the cluster test needs CAP_SYS_ADMIN as root, "
+            f"{error.strerror}; it needs CAP_SYS_ADMIN as root, "
             "or unprivileged user namespaces"
         )
         return 1

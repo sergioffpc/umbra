@@ -62,9 +62,10 @@ string(REGEX REPLACE "([][.*+?^$()|\\])" "\\\\\\1" source_regex
        "${SOURCE_DIR}")
 set(gpu_dirs src/device/gpu include/umbra/device/gpu)
 list(JOIN gpu_dirs "|" gpu_regex)
-# Only umbra's sources: not the tests, the build tree (generated sources),
-# the dependencies or their bridges, nor the GPU module.
-set(ignored "^${source_regex}/(tests|build|src/ext|include/umbra/ext|${gpu_regex})/|/opt/|/usr/")
+# Only the modules' sources: not the tests, the umbra executable, the build
+# tree (generated sources), the dependencies or their bridges, nor the GPU
+# module.
+set(ignored "^${source_regex}/(tests|apps|build|src/ext|include/umbra/ext|${gpu_regex})/|/opt/|/usr/")
 set(options "-instr-profile=${profile}" "-ignore-filename-regex=${ignored}")
 
 object_arguments(objects "${OBJECTS}")

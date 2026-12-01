@@ -8,8 +8,8 @@ flag selects, such as ``check --all`` or ``bench --compare``. The table,
 COMMANDS, holds each command's flavors with their options, help and an
 example; the command line, its help and the shell completion are written from
 it (forge.cli, forge.completion). The options select the steps too: ``check
---preset asan --label gpu`` runs the labelled tests under compute-sanitizer,
-``check --label cluster`` in a network namespace of their own (see check).
+--preset asan --label gpu`` runs the labelled tests under compute-sanitizer
+(see check).
 
 A flavor's command line is a list of steps, run in order until the first
 that fails. A step is a program run as a subprocess from the repository root
@@ -27,7 +27,6 @@ import importlib
 import os
 import pathlib
 import platform
-import re
 import shlex
 import subprocess
 import sys
@@ -111,13 +110,9 @@ OSS_FUZZ_DEPENDENCIES = {
     "mdns": ("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DMDNS_BUILD_EXAMPLE=OFF"),
 }
 
-# The CTest label of the cluster test, which the test presets leave out,
-# and its executable, which builds umbra too (tests/umbra/).
-CLUSTER_LABEL = "cluster"
-CLUSTER_TEST_TARGET = "umbra_app_cluster_tests"
 # The CTest labels of the tests that the test presets leave out: those that
-# need a GPU, and the cluster test.
-CTEST_LABELS = ("gpu", CLUSTER_LABEL)
+# need a GPU.
+CTEST_LABELS = ("gpu",)
 
 # The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
 # under.
@@ -471,50 +466,15 @@ def build(options: Options) -> list[Step]:
     ]
 
 
-def labels_matched(label: str | None) -> set[str]:
-    """Returns the labels of CTEST_LABELS that a label regex matches, as
-    ctest matches it: anywhere in the label. None, or a regex that Python
-    cannot read, matches none."""
-    if label is None:
-        return set()
-    try:
-        pattern = re.compile(label)
-    except re.error:
-        return set()
-    return {name for name in CTEST_LABELS if pattern.search(name)}
-
-
 def check(options: Options = Options()) -> list[Step]:
     """Returns the steps that build a preset and run its tests.
 
     What runs follows from the preset and the label, a regular expression
-    that ctest matches against each test's labels:
-
-    - a label that matches the cluster label runs the tests last, in a
-      network namespace that forge.cluster_network makes, since forge itself
-      stays in it; when it matches no other label of CTEST_LABELS, only the
-      cluster test's target builds, which builds umbra too;
-    - another label, with a sanitizer preset of GPU_SANITIZER_RUNS, runs the
-      labelled tests under each of its compute-sanitizer runs;
-    - otherwise ctest runs the labelled tests, or the test preset.
+    that ctest matches against each test's labels: a label, with a sanitizer
+    preset of GPU_SANITIZER_RUNS, runs the labelled tests under each of its
+    compute-sanitizer runs; otherwise ctest runs the labelled tests, or the
+    test preset.
     """
-    matched = labels_matched(options.label)
-    if CLUSTER_LABEL in matched:
-        target = ["--target", CLUSTER_TEST_TARGET] if len(matched) == 1 else []
-        return [
-            configure(options),
-            Program(
-                [
-                    "cmake",
-                    "--build",
-                    "--preset",
-                    options.preset,
-                    *target,
-                    *options.build_flags(),
-                ]
-            ),
-            Call("forge.cluster_network", ctest_args(options)),
-        ]
     tests = ctest_args(options)
     gpu_runs = GPU_SANITIZER_RUNS.get(options.preset, ())
     if options.label is None or not gpu_runs:
@@ -1263,8 +1223,7 @@ BUILD = Command(
 
 CHECK = Command(
     "check",
-    "Build a preset and run its tests, except those that need a GPU or a"
-    " network of their own.",
+    "Build a preset and run its tests, except those that need a GPU.",
     (
         Flavor(
             "Build a preset and run its tests; with --label, only the"
@@ -1283,7 +1242,7 @@ CHECK = Command(
                     ("--label",),
                     "label",
                     "run only the tests with a matching CTest label, e.g."
-                    " gpu, on a GPU host, or cluster",
+                    " gpu, on a GPU host",
                     metavar="REGEX",
                     completions=CTEST_LABELS,
                 ),
@@ -1292,12 +1251,7 @@ CHECK = Command(
             details=(
                 "With --preset asan or tsan, --label runs the labelled tests"
                 " under compute-sanitizer: memcheck and initcheck for asan,"
-                " racecheck and synccheck for tsan. A --label that matches"
-                " cluster runs the tests in a network namespace of their own"
-                " with a veth pair for mDNS: as root it needs CAP_SYS_ADMIN"
-                " and CAP_NET_ADMIN, otherwise unprivileged user namespaces;"
-                " --label cluster builds only the cluster test's target, which"
-                " builds umbra too."
+                " racecheck and synccheck for tsan."
             ),
         ),
         Flavor(

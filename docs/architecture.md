@@ -701,16 +701,6 @@ When the coordinator's render returns, `Workers` tells every worker the
 run is over and closes the connections; the worker destroys its devices,
 which frees their render data, and searches for the next coordinator.
 
-The cluster test (`tests/umbra/cluster_test.cc`) runs all of this as umbra
-processes, in a network namespace of its own with a veth pair for mDNS: a
-coordinator with no device and two workers render three frames while one
-worker is killed mid-product, another leaves, and a third joins and catches
-up. Each product's merged passes must add up to its samples per pixel, and
-its image must match a render on one device up to rounding. It needs
-CAP_NET_ADMIN in its namespace, so the test presets leave it out and CI runs
-it as a job of its own, `cluster`
-(`python3 -m forge check --label cluster`).
-
 ### Encoding a movie
 
 ```text

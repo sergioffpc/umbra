@@ -52,12 +52,11 @@ class Kind(enum.Enum):
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # The Python modules the build, sanitizer and module jobs run, as files:
 # forge's command line (check, coverage, audit, lint --only modules) and the
-# modules that audit, check --label cluster and lint --only modules call. The
+# modules that audit and lint --only modules call. The
 # module that only the coverage job calls, forge/coverage_summary.py, is not
 # one: that job runs on no pull request, so a change to it needs only lint.
 BUILD_ENTRIES = (
     "forge/__main__.py",
-    "forge/cluster_network.py",
     "forge/gpu_module.py",
     "forge/modules.py",
     "forge/no_gcc_runtime.py",
