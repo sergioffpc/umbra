@@ -30,6 +30,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Each job's timeout-minutes is its usual duration, a cold compiler cache
+# included, with margin: a hung step ends the job instead of holding the
+# runner for GitHub's default of six hours.
 jobs:
   # Runs directly on the runner: it needs only Python 3 and the GitHub API,
   # not the toolchain image. On a dispatched run (after the deps workflow pins
@@ -39,6 +42,7 @@ jobs:
       github.event_name == 'pull_request'
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -76,6 +80,7 @@ jobs:
   # git.
   third-party:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -94,6 +99,7 @@ jobs:
   # it says. Runs directly on the runner: it needs only Python 3 and git.
   descriptions:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -118,6 +124,7 @@ jobs:
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
     needs: image
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
@@ -151,6 +158,7 @@ jobs:
   # check as passed. Pushes and dispatched runs run every job.
   changes:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -177,6 +185,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
@@ -213,6 +222,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -271,6 +281,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -343,6 +354,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -421,6 +433,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -482,6 +495,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -545,6 +559,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -606,6 +621,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -645,6 +661,7 @@ jobs:
       && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
           || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -711,6 +728,7 @@ jobs:
       - sanitize-thread
     if: always()
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -736,6 +754,7 @@ jobs:
   lint:
     needs: image
     runs-on: ubuntu-26.04
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -799,6 +818,7 @@ jobs:
       && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
           || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
+    timeout-minutes: 120
     permissions:
       actions: read
       contents: read

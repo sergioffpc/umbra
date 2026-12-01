@@ -134,12 +134,14 @@
   "testPresets": [
     {
       "name": "common",
+      "$comment": "A test over its timeout fails, with the stacks of its threads (tests/main.cc); a test that needs more sets TIMEOUT through umbra_add_test.",
       "hidden": true,
       "output": {
         "outputOnFailure": true
       },
       "execution": {
-        "noTestsAction": "ignore"
+        "noTestsAction": "ignore",
+        "timeout": 300
       }
     },
     {
@@ -150,6 +152,15 @@
         "exclude": {
           "label": "gpu|cluster"
         }
+      }
+    },
+    {
+      "name": "sanitized",
+      "$comment": "The sanitizers run the tests several times slower.",
+      "hidden": true,
+      "inherits": "base",
+      "execution": {
+        "timeout": 900
       }
     },
     {
@@ -164,17 +175,17 @@
     },
     {
       "name": "asan",
-      "inherits": "base",
+      "inherits": "sanitized",
       "configurePreset": "asan"
     },
     {
       "name": "tsan",
-      "inherits": "base",
+      "inherits": "sanitized",
       "configurePreset": "tsan"
     },
     {
       "name": "rtsan",
-      "inherits": "base",
+      "inherits": "sanitized",
       "configurePreset": "rtsan"
     },
     {
