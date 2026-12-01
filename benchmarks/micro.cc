@@ -22,6 +22,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 
 namespace umbra::bench {
@@ -48,6 +50,12 @@ double Iqr(const std::vector<double>& values) {
   std::vector<double> sorted = values;
   std::ranges::sort(sorted);
   return Quantile(sorted, 0.75) - Quantile(sorted, 0.25);
+}
+
+bool FullSuite() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): read before any thread starts.
+  const char* suite = std::getenv("UMBRA_BENCH_SUITE");
+  return suite != nullptr && std::string_view(suite) == "full";
 }
 
 void Micro(benchmark::Benchmark* benchmark) {

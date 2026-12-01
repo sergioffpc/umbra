@@ -355,6 +355,8 @@ python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
 python3 -m forge check-cluster        # workers fail, leave and join a render
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
+python3 -m forge bench                # run the benchmarks, file the results
+python3 -m forge bench-compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check-all            # everything to run before a pull request
 ```
@@ -791,7 +793,11 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
-  tests; it is validated by use.
+  tests; it is validated by use. The one exception is the arithmetic of
+  `forge bench`, whose mistakes no use would show: the machine key and the
+  comparison of `forge bench-compare` have standard-library `unittest`
+  tests beside them, run with
+  `python3 -m unittest forge.bench_test forge.bench_compare_test`.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
@@ -857,6 +863,37 @@ build/release/bin/umbra_device_benchmarks --benchmark_format=json
 Add a case to the file of its module's source (`cpu_device_benchmark.cc`
 for `src/device/cpu/cpu_device.cc`), or a new file listed in the
 directory's `CMakeLists.txt`.
+
+`python3 -m forge bench` builds the release preset, runs the benchmark
+executables and files every case of the run in
+`build/bench/results/<date>-<commit>-<machine>.json`:
+
+- `--suite quick` (the default) keeps the defaults; `--suite full` repeats
+  each case 10 times and adds the larger sizes, which a case registers only
+  when `bench::FullSuite()` holds; `--suite smoke` runs every quick case
+  once, without warm-up, to catch a case that crashes. The suite reaches the
+  cases as the environment variable `UMBRA_BENCH_SUITE`.
+- `--label gpu` runs only the cases that need a GPU
+  (`umbra_gpu_benchmarks`), which are otherwise left out; `--tier micro`
+  only the Google Benchmark cases; `--filter REGEX` only the cases whose
+  name matches.
+- The machine is a hash of the CPU's model, its cores, the GPUs and the
+  architecture the build targets, so that the runs of two machines, or of
+  x86-64 and arm64, never mix. A build type other than Release is refused,
+  and a CPU frequency governor other than `performance` is warned about.
+- A results file keeps, per case, the time of an iteration in each
+  repetition, their median and quartiles, and the median of each counter,
+  beside the run's context.
+
+`python3 -m forge bench-compare BASE NEW` compares two runs, each a results
+file or a commit, whose newest results file it takes, smoke runs left out. It matches the cases
+by name and machine and prints the two medians, their ratio, the two
+interquartile ranges and a verdict: within noise when the IQR bands overlap
+or the medians differ by less than 2 %, faster or slower otherwise.
+`--markdown FILE` also appends the table to FILE, such as a CI job's
+summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
+read. `forge clean` keeps the results; `forge distclean` removes them with
+the build trees.
 
 #### Fuzz targets
 

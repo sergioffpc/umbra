@@ -1008,7 +1008,10 @@ and with no minimum. The jobs and their caches are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands). The debug and release
 presets also build the Google Benchmark executables of `benchmarks/`, one
 per module, which time public seams on seeded synthetic scenes and gate
-nothing ([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)).
+nothing. `forge bench` runs them on the release build and files the results
+of each run by commit and machine under `build/bench/results/`, and
+`forge bench-compare` compares two runs case by case
+([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)).
 
 ### Code that teaches
 

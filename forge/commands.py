@@ -117,6 +117,8 @@ class Option(enum.Enum):
     RELEASE_IMAGE = enum.auto()
     FUZZ = enum.auto()
     SINCE = enum.auto()
+    BENCH = enum.auto()
+    BENCH_RUNS = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -181,6 +183,8 @@ class Options:
         fuzz_seconds: How long fuzz runs each target, in seconds.
         since: The commit lint compares HEAD with, linting only what
             changed since; None to lint every file.
+        bench_args: The options of bench and the runs of bench-compare,
+            passed on to forge.bench and forge.bench_compare.
     """
 
     preset: Preset = Preset.DEBUG
@@ -217,6 +221,7 @@ class Options:
     fuzz_targets: tuple[str, ...] = FUZZ_TARGETS
     fuzz_seconds: int = FUZZ_SECONDS
     since: str | None = None
+    bench_args: tuple[str, ...] = ()
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -577,7 +582,8 @@ def clean(options: Options) -> list[Step]:
     """Returns the steps that remove what the builds built.
 
     Each configured build tree is cleaned, keeping its configuration; a tree
-    that was never configured has nothing to clean.
+    that was never configured has nothing to clean. The benchmark results,
+    build/bench/results, are no build tree and are kept.
     """
     if not BUILD_DIR.is_dir():
         return []
@@ -852,6 +858,20 @@ def bump_submodules(options: Options) -> list[Step]:
     ]
 
 
+def bench(options: Options) -> list[Step]:
+    """Returns the steps that build the release preset and run its
+    benchmarks, filing the results in build/bench/results."""
+    return [
+        *build(options.with_preset(Preset.RELEASE)),
+        Call("forge.bench", options.bench_args),
+    ]
+
+
+def bench_compare(options: Options) -> list[Step]:
+    """Returns the step that compares two benchmark runs."""
+    return [Call("forge.bench_compare", options.bench_args)]
+
+
 def descriptions(options: Options) -> list[Step]:
     """Returns the step that checks every C++ file opens with a description."""
     del options  # Unused: descriptions takes no options.
@@ -1012,14 +1032,45 @@ COMMANDS = (
         ),
     ),
     Command(
+        "bench",
+        "Build the release preset, run its benchmarks and file the results"
+        " in build/bench/results.",
+        bench,
+        (Option.BENCH, Option.VERBOSE),
+        details=(
+            "Informative: a failing case or a crash fails the command, a slower"
+            " number never does. The results file is named"
+            " <date>-<commit>-<machine>.json, the machine a hash of the CPU,"
+            " its cores, the GPUs and the architecture. A build type other"
+            " than Release is refused, and a CPU frequency governor other than"
+            " performance is warned about."
+        ),
+    ),
+    Command(
+        "bench-compare",
+        "Compare two benchmark runs, each a results file or a commit, case"
+        " by case: faster, slower or within noise.",
+        bench_compare,
+        (Option.BENCH_RUNS,),
+        details=(
+            "Cases are matched by name and machine. A case is within noise"
+            " when the IQR bands of the two runs overlap or the medians differ"
+            " by less than 2 %. A commit names the newest results file of it"
+            " in build/bench/results, smoke runs left out. Exits 0 whatever"
+            " the verdicts, 1 when a run cannot be read."
+        ),
+    ),
+    Command(
         "clean",
-        "Remove what the builds built, keeping their configuration.",
+        "Remove what the builds built, keeping their configuration and the"
+        " benchmark results.",
         clean,
         (Option.VERBOSE,),
     ),
     Command(
         "distclean",
-        "Remove the build trees, with their configuration.",
+        "Remove the build trees, with their configuration, and the"
+        " benchmark results.",
         distclean,
     ),
     Command(

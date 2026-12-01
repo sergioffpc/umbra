@@ -8,6 +8,13 @@
 // and their random interleaving are flags, which benchmarks/main.cc
 // defaults, so that `forge bench` can set them per suite.
 //
+// `forge bench` runs one of three suites, which it also names in the
+// environment variable UMBRA_BENCH_SUITE: "quick", the sizes a run on a
+// laptop or CI finishes in minutes; "full", which adds the sizes of a
+// production scene; and "smoke", every quick case once. A case adds its
+// larger sizes only when FullSuite() holds, so that the executable run by
+// hand, with no suite, runs the quick sizes.
+//
 // Timings of the same code are not normally distributed: most repetitions
 // cluster near the true cost, and a few run long when the scheduler moves
 // the thread, an interrupt lands or another process takes the cache. The
@@ -34,6 +41,10 @@ namespace umbra::bench {
 // Each quartile interpolates linearly between the two order statistics
 // around it.
 [[nodiscard]] double Iqr(const std::vector<double>& values);
+
+// Whether the run is of the full suite: UMBRA_BENCH_SUITE is "full". Read
+// while the cases register, before any thread starts.
+[[nodiscard]] bool FullSuite();
 
 // Applies the micro defaults to a case: the "iqr" aggregate, beside Google
 // Benchmark's own.
