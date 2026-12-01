@@ -102,8 +102,10 @@ struct Feature {
 // and so that the compiler may emit, from code generation or the ACLE
 // intrinsics, by the Linux HWCAP that reports it. Armv8.6-A's features that
 // only the kernel uses (FGT, AMU, ECV, PAN, VHE and the like) are left out;
-// so are DIT and SSBS, PSTATE bits that only inline assembly sets, and
-// EVTSTRM and CPUID, services of the kernel.
+// so are DIT and SSBS, PSTATE bits that only inline assembly sets, EVTSTRM
+// and CPUID, services of the kernel, and BTI, whose landing pads are in the
+// hint space and run as no-ops on a core without it (the arm64 runners of
+// GitHub Actions do not report it).
 constexpr std::array kFeatures = {
     // Armv8.0-A: floating point and Advanced SIMD (NEON).
     Feature{AT_HWCAP, HWCAP_FP, "FP"},
@@ -142,11 +144,10 @@ constexpr std::array kFeatures = {
     Feature{AT_HWCAP, HWCAP_USCAT, "LSE2"},
     Feature{AT_HWCAP, HWCAP_ILRCPC, "RCPC2"},
     // Armv8.5-A: more flag manipulation, the rounding to 32- and 64-bit
-    // integers, branch target identification, the speculation barrier and
-    // the cache clean to the point of deep persistence.
+    // integers, the speculation barrier and the cache clean to the point of
+    // deep persistence.
     Feature{AT_HWCAP2, HWCAP2_FLAGM2, "FLAGM2"},
     Feature{AT_HWCAP2, HWCAP2_FRINT, "FRINT"},
-    Feature{AT_HWCAP2, HWCAP2_BTI, "BTI"},
     Feature{AT_HWCAP, HWCAP_SB, "SB"},
     Feature{AT_HWCAP2, HWCAP2_DCPODP, "DPB2"},
     // Armv8.6-A: bfloat16 and the 8-bit integer matrix multiplies.
