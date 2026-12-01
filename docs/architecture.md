@@ -1018,7 +1018,10 @@ whose source, flags or compiler changed. CI runs in that image, and a pull
 request runs only the jobs the kinds of files it changes need
 (`forge/changes.py`): no build for documentation, the lint job alone for
 Python and the workflows it does not build from, and the builds and
-sanitizers for the rest. Each build job keeps its preset's compiler cache
+sanitizers for the rest. Every test has a time limit, and one that hangs
+fails with the stacks of its threads, which a debugger prints from inside
+the test process (`tests/main.cc`); every CI job has one too, so that a hang
+ends it. Each build job keeps its preset's compiler cache
 between runs, and the lint job clang-tidy's results, so that a change to
 one file recompiles and re-analyses little more than that file. A push to
 `develop` also measures the coverage of every source file, for information

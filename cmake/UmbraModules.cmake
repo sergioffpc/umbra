@@ -57,7 +57,7 @@
 # `python3 -m forge check --label gpu` runs only them (see CMakePresets.json).
 # Each test has the time limit of its test preset, or TIMEOUT seconds when
 # its tests legitimately need more, with a comment saying why; one that
-# passes it gets SIGUSR1, on which main() prints the stacks of its threads,
+# passes it gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its threads,
 # and is killed UMBRA_TEST_STACKS_SECONDS later.
 #
 #   umbra_add_benchmark(<name> [SOURCES <file>...] [DEPENDS <module>...])
@@ -193,6 +193,9 @@ function(umbra_add_executable name)
   umbra_apply_settings(${name})
 endfunction()
 
+# The signal CTest sends a test that passes its timeout, on which its main()
+# (tests/main.cc) prints the stacks of its threads.
+set(UMBRA_TEST_TIMEOUT_SIGNAL SIGUSR1)
 # The seconds that a test passed its timeout has to print the stacks of its
 # threads with lldb before CTest kills it; CTest takes less than 60.
 set(UMBRA_TEST_STACKS_SECONDS 50)
@@ -205,12 +208,13 @@ function(umbra_add_test name)
     add_library(umbra_test_main OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
     target_link_libraries(umbra_test_main PUBLIC GTest::gtest umbra::core)
     umbra_apply_settings(umbra_test_main)
+    target_compile_definitions(umbra_test_main PRIVATE
+      UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})
   endif()
   umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
   target_link_libraries(${name} PRIVATE umbra_test_main)
-  # SIGUSR1 is the kTimeoutSignal of tests/main.cc; without a TIMEOUT, the
-  # test preset's applies.
-  set(properties TIMEOUT_SIGNAL_NAME SIGUSR1
+  # Without a TIMEOUT, the test preset's applies.
+  set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
                  TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})

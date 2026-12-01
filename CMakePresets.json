@@ -160,7 +160,6 @@
       "hidden": true,
       "inherits": "base",
       "execution": {
-        "noTestsAction": "ignore",
         "timeout": 900
       }
     },

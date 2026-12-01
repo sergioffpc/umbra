@@ -35,9 +35,9 @@
 
 namespace {
 
-// The signal CTest sends a test that passes its timeout; it must be the
-// TIMEOUT_SIGNAL_NAME that umbra_add_test sets (cmake/UmbraModules.cmake).
-constexpr int kTimeoutSignal = SIGUSR1;
+// The signal CTest sends a test that passes its timeout, which
+// umbra_add_test defines (cmake/UmbraModules.cmake).
+constexpr int kTimeoutSignal = UMBRA_TEST_TIMEOUT_SIGNAL;
 
 // Has lldb attach to this process and print the backtrace of every thread
 // to stderr, which CTest shows with the test's output, then waits for it.
@@ -80,7 +80,9 @@ void PrintStacks() {
 // Blocks kTimeoutSignal on the calling thread, and so on every thread it
 // starts from then on, and starts a thread that waits for it, prints the
 // stacks and ends the process. Called first thing in main, before any thread
-// exists, so that no other thread can take the signal.
+// exists, so that no other thread can take the signal. A process that a
+// test starts inherits the blocked signal too, lldb and umbra included,
+// which neither uses.
 void PrintStacksOnTimeout() {
   sigset_t signals{};
   sigemptyset(&signals);
@@ -94,6 +96,8 @@ void PrintStacksOnTimeout() {
   // Detached: it waits for as long as the process runs, and a normal exit
   // ends it.
   std::thread([signals] {
+    // Every thread first, though this one computes nothing in floating point.
+    umbra::core::ConfigureThreadFloatingPoint();
     int signal = 0;
     if (sigwait(&signals, &signal) != 0) {
       return;

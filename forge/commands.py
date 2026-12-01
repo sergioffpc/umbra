@@ -418,9 +418,10 @@ GPU_SANITIZER_RUNS = {
 }
 
 
-# A label regex that matches no label: it replaces the test preset's
-# exclusion of the CTEST_LABELS when a label selects the tests.
-NO_LABEL = "a^"
+# A label regex that matches no label: as the label exclusion of a run
+# that a label selects, it lifts the test preset's exclusion of the
+# CTEST_LABELS.
+MATCHES_NO_LABEL = "a^"
 
 
 def ctest_args(options: Options) -> list[str]:
@@ -434,7 +435,9 @@ def ctest_args(options: Options) -> list[str]:
             verbosity.
     """
     labels = (
-        [] if options.label is None else ["-L", options.label, "-LE", NO_LABEL]
+        []
+        if options.label is None
+        else ["-L", options.label, "-LE", MATCHES_NO_LABEL]
     )
     return [
         "ctest",
