@@ -29,6 +29,10 @@
 # on its stack (in tbb::detail::r1::destroy against bind_to). Every frame of
 # such a report below umbra's commit is Embree's or oneTBB's.
 race:embree::
+# On arm64 the same report, freeing the context as umbra releases the
+# scene, names no embree:: frame: oneTBB's task_group destructor is inlined
+# into libembree4's scene.cpp. umbra uses no task_group of its own.
+race:tbb::detail::d2::task_group_base::~task_group_base
 
 # compute-sanitizer: `python3 -m forge check-tsan --label REGEX` runs the
 # tests under NVIDIA's compute-sanitizer, which injects this library into

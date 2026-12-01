@@ -47,12 +47,22 @@ may break compatibility**: breaking changes bump the minor version.
 ## Install
 
 Each release of Umbra is a container image, `ghcr.io/sergioffpc/umbra`,
-tagged `X.Y.Z`, `X.Y`, `X` and `latest`, for Linux on x86-64 CPUs with AVX2,
-FMA and BMI2 (`x86-64-v3`). Umbra also builds natively for Linux on arm64
-CPUs with every feature of the Apple M2 (Apple M2 and later, AWS
-Graviton4), where it renders on the CPU only; it has no release image
-there. Its entrypoint is `umbra`, which runs as user and
-group 65532 in `/work`, the directory to mount scenes and outputs on:
+tagged `X.Y.Z`, `X.Y`, `X` and `latest`. Each tag names a manifest list of
+two platform images, and `docker run` and `podman run` pull the one of the
+machine's architecture:
+
+| Platform | CPUs | Devices |
+| --- | --- | --- |
+| `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
+| `linux/arm64` | Apple M2 and later, AWS Graviton4: built with `-mcpu=apple-m2` | CPUs only |
+
+The arm64 image needs every feature of the Apple M2's cores: Apple M1, AWS
+Graviton2 and Graviton3 and Ampere Altra lack some, and umbra stops on them
+with a fatal error that names what is missing. It has no GPU module: CUDA is
+not built for arm64, so `umbra devices` lists CPU devices only. Both images
+run natively, never under emulation. The entrypoint is `umbra`, which runs as
+user and group 65532 in `/work`, the directory to mount scenes and outputs
+on:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
@@ -60,8 +70,8 @@ docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
   render scene.usda
 ```
 
-With the NVIDIA Container Toolkit installed, `--gpus all` gives the
-container the GPU and its driver:
+On amd64, with the NVIDIA Container Toolkit installed, `--gpus all` gives
+the container the GPU and its driver:
 
 ```sh
 docker run --rm --gpus all -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
@@ -95,6 +105,26 @@ shows at most 25 unless `--limit` says otherwise):
 podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
 ```
 
+On a Mac with Apple M2 or later, Podman runs the arm64 image natively in its
+Linux virtual machine, without Rosetta. Give the machine most of the Mac's
+cores and memory, then run umbra from the directory of your scenes:
+
+```sh
+podman machine init --cpus <cores> --memory <MiB>
+podman machine start
+podman run --rm ghcr.io/sergioffpc/umbra:X.Y.Z devices
+podman run --rm --userns=keep-id:uid=65532,gid=65532 -v "$PWD:/work" \
+  ghcr.io/sergioffpc/umbra:X.Y.Z render scene.usda
+```
+
+`devices` lists the CPU device of the machine, and no GPU. The image Podman
+pulled is the arm64 one:
+
+```sh
+podman image inspect --format '{{.Architecture}}' \
+  ghcr.io/sergioffpc/umbra:X.Y.Z    # arm64
+```
+
 The image holds the license texts of Umbra and of every component in it in
 `/opt/umbra/share/licenses/`, and the copyright file of each Ubuntu package
 in `/usr/share/doc/<package>/`. FFmpeg's libraries, `libavcodec`,
@@ -106,8 +136,10 @@ with the script that configured it, is in
 ### Verify the image
 
 The release workflow signs the image with cosign, keyless, under its own
-identity, and attests its SLSA build provenance and its SPDX SBOM. To check
-the signature, with [cosign](https://docs.sigstore.dev/cosign/):
+identity, and attests its SLSA build provenance: the manifest list that the
+tags name, and each platform image in it, which also carries the attestation
+of its SPDX SBOM. To check the signature of the manifest list, with
+[cosign](https://docs.sigstore.dev/cosign/):
 
 ```sh
 cosign verify ghcr.io/sergioffpc/umbra:X.Y.Z \
@@ -116,25 +148,50 @@ cosign verify ghcr.io/sergioffpc/umbra:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-To check the build provenance, and then the SBOM, with the
-[GitHub CLI](https://cli.github.com/):
+and its build provenance, with the [GitHub CLI](https://cli.github.com/):
 
 ```sh
 gh attestation verify oci://ghcr.io/sergioffpc/umbra:X.Y.Z \
   --repo sergioffpc/umbra
-gh attestation verify oci://ghcr.io/sergioffpc/umbra:X.Y.Z \
+```
+
+A platform image is verified by its digest, which the manifest list names
+for each platform:
+
+```sh
+docker buildx imagetools inspect ghcr.io/sergioffpc/umbra:X.Y.Z
+```
+
+prints, under `Manifests:`, each platform's `Name:`,
+`ghcr.io/sergioffpc/umbra:X.Y.Z@sha256:<digest>`, and its `Platform:`,
+`linux/amd64` or `linux/arm64` (Podman: `podman manifest inspect
+ghcr.io/sergioffpc/umbra:X.Y.Z`, the `digest` of each entry of
+`manifests`). With that digest, check the platform image's signature, its
+build provenance and its SBOM:
+
+```sh
+cosign verify ghcr.io/sergioffpc/umbra@sha256:<digest> \
+  --certificate-identity-regexp \
+  '^https://github\.com/sergioffpc/umbra/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/sergioffpc/umbra@sha256:<digest> \
+  --repo sergioffpc/umbra
+gh attestation verify oci://ghcr.io/sergioffpc/umbra@sha256:<digest> \
   --repo sergioffpc/umbra --predicate-type https://spdx.dev/Document/v2.3
 ```
 
-The SBOM lists the Ubuntu packages of the image with their versions, Umbra,
-and the third-party components built into it with their versions and
-licenses.
+The SBOM of a platform image lists its Ubuntu packages with their versions
+and architecture, Umbra, and the third-party components built into it with
+their versions and licenses.
 
 The [GitHub Release](https://github.com/sergioffpc/umbra/releases) of each
-version carries its release notes and, for the image, the Sigstore bundle of
-its build provenance (`umbra-X.Y.Z.intoto.jsonl`), the Sigstore bundle of its
-signature (`umbra-X.Y.Z.sigstore.json`) and its SBOM
-(`umbra-X.Y.Z.spdx.json`).
+version carries its release notes and, as Sigstore bundles, the build
+provenance (`umbra-X.Y.Z.intoto.jsonl`) and the signature
+(`umbra-X.Y.Z.sigstore.json`) of the manifest list. For each platform image,
+`amd64` and `arm64`, it carries its build provenance
+(`umbra-X.Y.Z-<arch>.intoto.jsonl`), its signature
+(`umbra-X.Y.Z-<arch>.sigstore.json`) and its SBOM
+(`umbra-X.Y.Z-<arch>.spdx.json`).
 
 ## Usage
 

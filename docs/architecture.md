@@ -780,9 +780,20 @@ coordinator withdraws or expires.
 ## 7. Deployment view
 
 ```text
+ ghcr.io/sergioffpc/umbra:X.Y.Z  (tags X.Y.Z, X.Y, X, latest)
+ manifest list: signed, build provenance
+ ┌──────────────────────────────────┬──────────────────────────────────┐
+ │ linux/amd64 image                │ linux/arm64 image                │
+ │ x86-64-v3                        │ -mcpu=apple-m2                   │
+ │ libumbra-gpu.so                  │ no GPU module                    │
+ │ signed, provenance, SBOM         │ signed, provenance, SBOM         │
+ └────────────────┬─────────────────┴────────────────┬─────────────────┘
+                  │                                  │
+                  ▼ pulled on Linux x86-64 hosts     ▼ pulled by Podman on Macs
+
  host: Linux x86-64-v3 ─────────────────────────────────────────────────┐
  │                                                                      │
- │  container ghcr.io/sergioffpc/umbra:X.Y.Z  (chiseled Ubuntu)         │
+ │  container of the linux/amd64 image  (chiseled Ubuntu)               │
  │  ┌────────────────────────────────────────────────────────────────┐  │
  │  │ /opt/umbra/bin/umbra   (entrypoint, UID 65532, workdir /work)  │  │
  │  │ /opt/umbra/lib/        libumbra-gpu.so, OpenUSD and plugins,   │  │
@@ -798,27 +809,48 @@ coordinator withdraws or expires.
  │                                                                      │
  │   NUMA node 0 ── cpu0      NUMA node 1 ── cpu1      GPU 0 ── gpu0    │
  └──────────────────────────────────────────────────────────────────────┘
+
+ host: Mac with Apple M2 or later ──────────────────────────────────────┐
+ │  Podman machine: Linux arm64 virtual machine                         │
+ │  ┌────────────────────────────────────────────────────────────────┐  │
+ │  │ container of the linux/arm64 image  (chiseled Ubuntu)          │  │
+ │  │ /opt/umbra/bin/umbra, /opt/umbra/lib/ without libumbra-gpu.so  │  │
+ │  └───────────────┬────────────────────────────────────────────────┘  │
+ │                  │ -v "$PWD:/work"                                   │
+ │                  ▼                                                   │
+ │   scenes and outputs on the Mac       cpu0: the VM's cores           │
+ └──────────────────────────────────────────────────────────────────────┘
 ```
 
 - **The release image** holds umbra, the libraries it loads and their
   license texts, with no shell and no package manager. FFmpeg's libraries
   come with their corresponding source, which their LGPL asks for. Its
-  Ubuntu libraries are cut with Chisel slices. It is signed with cosign and carries its SLSA
-  provenance and SPDX SBOM ([0005](adr/0005-releases-are-a-chiseled-image.md)).
-  It is built for x86-64.
+  Ubuntu libraries are cut with Chisel slices
+  ([0005](adr/0005-releases-are-a-chiseled-image.md)). It is a manifest
+  list of two platform images, `linux/amd64` and `linux/arm64`, each built
+  natively by the release workflow on a runner of its architecture, from
+  which `docker run` and `podman run` pull the one of their machine
+  ([0029](adr/0029-linux-arm64-is-a-native-target.md)). Each platform image
+  is signed with cosign and carries its SLSA provenance and SPDX SBOM; the
+  manifest list, which the tags name, is signed and carries its SLSA
+  provenance. The arm64 image has no GPU module, and so no CUDA runtime.
 - **The GitHub Release** of each `vX.Y.Z` tag carries no binary: its notes
   are the version's section of `CHANGELOG.md`, and its assets the Sigstore
-  bundles of the image's build provenance (`umbra-X.Y.Z.intoto.jsonl`) and
-  of its cosign signature (`umbra-X.Y.Z.sigstore.json`), and its SBOM
-  (`umbra-X.Y.Z.spdx.json`).
+  bundles of the manifest list's build provenance
+  (`umbra-X.Y.Z.intoto.jsonl`) and cosign signature
+  (`umbra-X.Y.Z.sigstore.json`) and, for each platform image, those of its
+  build provenance (`umbra-X.Y.Z-<arch>.intoto.jsonl`) and signature
+  (`umbra-X.Y.Z-<arch>.sigstore.json`), and its SBOM
+  (`umbra-X.Y.Z-<arch>.spdx.json`).
 - **Targets**: umbra and its toolchain and dependency layers build natively
   for two targets, each with one baseline, chosen by the processor of the
   build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
   x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m2`, the ISA and tuning
-  of the Apple M2's cores. The toolchain and deps images are each a
-  manifest list of a `linux/amd64` and a `linux/arm64` image, built on
+  of the Apple M2's cores. The toolchain, deps and release images are each
+  a manifest list of a `linux/amd64` and a `linux/arm64` image, built on
   runners of each architecture, and the devcontainer pulls the one of its
-  host. Before any library initializes, umbra checks
+  host. CI builds and tests umbra on both, on the hosted runners of each
+  architecture. Before any library initializes, umbra checks
   that the CPU has every feature of its target's baseline, from CPUID on
   x86-64 and from the kernel's HWCAP bits on arm64, and stops with a fatal
   line that names what is missing instead of an illegal instruction. On

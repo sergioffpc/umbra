@@ -19,8 +19,9 @@ chiseled image, its contract, and how it is signed and attested.
 
 Apple M2 and later run the arm64 image: M3 and M4 have every feature of the
 M2. Apple M1 (Armv8.4-A with most of Armv8.5-A, without BF16 and I8MM), AWS Graviton2 and Ampere
-Altra (Armv8.2-A) and AWS Graviton3 (Neoverse V1, Armv8.4-A, without FRINT
-and BTI) are not supported, and the CPU check rejects them. AWS Graviton4
+Altra (Armv8.2-A) and AWS Graviton3 (Neoverse V1, Armv8.4-A, without FRINT)
+are not supported, and the CPU check rejects them. The check leaves out BTI:
+its landing pads are hints, which run as no-ops on a core without it. AWS Graviton4
 (Neoverse V2) has the features and runs it.
 
 The other baselines that were weighed are under **Considered options**.
