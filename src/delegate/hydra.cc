@@ -20,8 +20,9 @@
 //    copy the commit needs anew, because a portal became guided or stopped
 //    being so, are read again.
 // 5. CommitResources: on the first frame, every rprim Hydra did not sync is
-//    counted, so the phase's count reaches its total; the committer runs,
-//    and every host copy is freed, success or not.
+//    counted, so the phase's count reaches its total; the committer runs.
+//    The host copies are freed only when the session asks, once every
+//    device has committed their change set.
 
 #include "hydra.h"
 
@@ -506,8 +507,6 @@ void RenderDelegate::CommitResources(pxr::HdChangeTracker* /*tracker*/) {
   }
   committed_ = committer_(prims_);
   ++commits_;
-  // No host copy outlives the commit, whether it succeeds or not.
-  FreeHostCopies();
 }
 
 }  // namespace umbra::delegate::internal

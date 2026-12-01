@@ -4,11 +4,11 @@
 // A USD stage rendered end to end inside a test, through the public way in
 // that umbra render takes (include/umbra/delegate/session.h): the stage's
 // text is written to a file of its own, OpenSession opens it on one CPU
-// device, cpu0, and each RenderFrame syncs it through Hydra, commits it to
-// the device and renders its products into the session's render buffers,
-// which the test then reads by var. No product file is written: the session
-// only checks that its directory is writable, a scratch directory removed
-// with the render.
+// device, cpu0, and each RenderFrame starts a frame and finishes it, alone:
+// it syncs the stage through Hydra, commits it to the device and renders its
+// products into the session's render buffers, which the test then reads by
+// var. No product file is written: the session only checks that its
+// directory is writable, a scratch directory removed with the render.
 //
 // A test that builds its stage in memory with OpenUSD hands it in as text,
 // its root layer's ExportToString. One that edits the stage between frames
@@ -56,8 +56,8 @@ class StageRender {
   [[nodiscard]] static std::expected<std::unique_ptr<StageRender>, core::Error>
   Open(std::string_view usda);
 
-  // Renders frame `frame`, or the default time for none, as
-  // Session::RenderFrame does.
+  // Renders frame `frame`, or the default time for none, with no other
+  // frame in progress: Session::StartFrame, then Session::FinishFrame.
   [[nodiscard]] std::expected<FrameEnd, core::Error> RenderFrame(
       std::optional<double> frame = std::nullopt);
 

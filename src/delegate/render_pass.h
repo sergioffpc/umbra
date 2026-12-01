@@ -4,11 +4,11 @@
 // umbra's render pass and render buffers in Hydra: one pass per render
 // product, which prepares the product's sample passes
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md) for
-// the devices, which render every product of the frame at once, each moving
-// to the next product as it finds no pass left in its own
-// (src/delegate/frame_render.h); then, once every device has returned from
-// it, merges the product's films and denoises its color when it asks for
-// it. And the render buffers it fills, float32 over the product's data
+// the devices, which render the products of up to two frames at once, each
+// moving to the next product, or the next frame, as it finds no pass left
+// in its own (src/delegate/frame_render.h); then, once every device has
+// returned from it, merges the product's films and denoises its color when it
+// asks for it. And the render buffers it fills, float32 over the product's data
 // window, created by the delegate rather than as bprims.
 //
 // A render buffer holds one render var of a product, one quantity per pixel
@@ -145,7 +145,9 @@ struct ProductTracking {
   // What a checkpoint reads the product's progress from; null when nothing
   // does. It outlives the render.
   FrameProgress* UMBRA_NULLABLE progress = nullptr;
-  // The product's index among the frame's, in `progress`.
+  // The number of the product's frame, and its index among the frame's, in
+  // `progress`.
+  std::uint64_t frame = 0;
   std::size_t index = 0;
   // The product as the checkpoint of a resumed run holds it, whose film the
   // render starts from: it renders only the passes the film does not hold,
@@ -173,8 +175,8 @@ struct ProductTracking {
 // SetProduct gave it, for the devices to render into the render buffers
 // bound to the pass state's AOVs, those of AOVs no device renders left at
 // 0: its frame parameters, its pass counter, one film per device. The
-// render task then renders every product of the frame at once
-// (RenderProducts), and tells each pass as its product starts, becomes the
+// render task then hands every product of the frame to the devices
+// (FramePipeline), and tells each pass as its product starts, becomes the
 // oldest and is finished. Its render is a phase, "Rendering <file>", whose
 // sample passes the devices count, "37/256 spp", from the first device that
 // starts it; its line shows once the product is the oldest, after the lines
@@ -225,8 +227,8 @@ class RenderPass final : public pxr::HdRenderPass {
     return devices_;
   }
 
-  // The render of the product the last Execute prepared, for
-  // RenderProducts; null when none is prepared: before Execute, when it
+  // The render of the product the last Execute prepared, for the
+  // FramePipeline; null when none is prepared: before Execute, when it
   // failed, as TakeResult then says, and once the product is finished. It
   // stays valid until Finish.
   [[nodiscard]] const ProductRender* UMBRA_NULLABLE render() const;
@@ -243,7 +245,7 @@ class RenderPass final : public pxr::HdRenderPass {
   // failed, merges the devices' films into the render buffers and, unless
   // it was stopped, denoises it; tells the progress, if any, how it ended,
   // and keeps the result for TakeResult. A failed product's error is the
-  // failing device's, which RenderProducts gives.
+  // failing device's, which the FramePipeline gives.
   void Finish(ProductEnd end, std::chrono::steady_clock::time_point returned);
 
   // What the last Execute and Finish gave: fails with kUnavailable when no

@@ -766,8 +766,9 @@ enum class DeviceKind : std::uint8_t {
 
 // A device: what a render runs on, which renders from its own memory only.
 // The render calls Commit, then Render for each render product of the
-// frame, in order, never two at once on one device; every device renders on
-// a host thread of its own at the same time, not always the same product.
+// frame, in order, then the same for the next frame, never two at once on
+// one device; every device commits and renders on a host thread of its own
+// at the same time, not always the same product nor the same frame.
 class Device {
  public:
   Device() = default;

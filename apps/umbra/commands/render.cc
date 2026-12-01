@@ -312,15 +312,16 @@ std::expected<void, Error> WritePhase(
   return {};
 }
 
-// Renders `frame` in `session`, writes its products, each by WritePhase,
+// Finishes the oldest frame started in `session`, `frame`, writes its
+// products, each by WritePhase, while the devices render the next frame,
 // keeps the figures of the checkpoints written meanwhile, if any, ends the
 // frame and writes its line to `report`, if any. Writes nothing when the
 // run was asked to stop before the frame rendered whole.
-std::expected<umbra::delegate::FrameEnd, Error> RenderAndWrite(
+std::expected<umbra::delegate::FrameEnd, Error> FinishAndWrite(
     umbra::delegate::Session& session, std::optional<double> frame,
     umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
     RunReport* UMBRA_NULLABLE report) {
-  const auto rendered = session.RenderFrame(frame);
+  const auto rendered = session.FinishFrame();
   if (!rendered.has_value() ||
       *rendered == umbra::delegate::FrameEnd::kStopped) {
     return rendered;
@@ -544,10 +545,11 @@ std::optional<std::uint64_t> IndexOf(const umbra::Frames& frames,
 // Where the run of `request`, whose plan is `plan`, starts in `session`:
 // the index of its first frame to render, 0 for a new run. A resumed run
 // reads its checkpoint at `path`, refuses when the run `identity` is not
-// the checkpoint's or its frame is not among the plan's, and has the
-// session take up the checkpoint's frame, which it starts at: the frames
-// before it are written. Reports its error and gives its exit code when it
-// refuses, as a usage error, or cannot read the checkpoint, as a failure.
+// the checkpoint's or its frames in progress are not the plan's, one after
+// the other, and has the session take up the checkpoint's frames, starting
+// at the oldest: the frames before it are written. Reports its error and gives
+// its exit code when it refuses, as a usage error, or cannot read the
+// checkpoint, as a failure.
 std::expected<std::uint64_t, int> ResumeAt(
     const RenderRequest& request, const RunPlan& plan,
     umbra::delegate::Session& session,
@@ -570,39 +572,68 @@ std::expected<std::uint64_t, int> ResumeAt(
   if (auto same = umbra::CheckSameRun(*stored, *identity); !same.has_value()) {
     return refused(same.error().message());
   }
-  const std::optional<std::uint64_t> first =
-      IndexOf(plan.frames, stored->frame.frame);
-  if (!first.has_value()) {
+  const std::optional<double> oldest = stored->frames.front().frame;
+  const std::optional<std::uint64_t> first = IndexOf(plan.frames, oldest);
+  // A second frame in progress is the plan's next.
+  const bool follows =
+      stored->frames.size() < 2 ||
+      (first.has_value() && *first + 1 < plan.frames.count() &&
+       plan.frames.At(*first + 1) == stored->frames.at(1).frame);
+  if (!first.has_value() || !follows) {
     return refused(
-        "the frame of its checkpoint is not among the frames to "
+        "the frames of its checkpoint are not among the frames to "
         "render: --frames or --step changed");
   }
   UMBRA_LOG_INFO(kCore, "Resuming the run in '{}' from its checkpoint, at {}",
                  plan.options.directory,
-                 stored->frame.frame.has_value()
-                     ? std::format("frame {}", *stored->frame.frame)
-                     : std::string("the default time"));
-  session.Resume(std::move(stored->frame));
+                 oldest.has_value() ? std::format("frame {}", *oldest)
+                                    : std::string("the default time"));
+  session.Resume(std::move(stored->frames));
   return *first;
 }
 
-// Renders and writes `frames` in `session` from the one at `first`, as
-// RenderAndWrite does, keeping `checkpoints`, if any, on the frame in
-// progress, until one fails, or the run is asked to stop. Gives how the
-// last frame ended.
+// Starts in `session` the frame of `frames` after the one at `index`, if
+// there is one.
+std::expected<void, Error> StartAfter(umbra::delegate::Session& session,
+                                      const umbra::Frames& frames,
+                                      std::uint64_t index) {
+  if (index + 1 >= frames.count()) {
+    return {};
+  }
+  return session.StartFrame(frames.At(index + 1));
+}
+
+// Renders and writes `frames` in `session` from the one at `first`, until
+// one fails, or the run is asked to stop, keeping `checkpoints`, if any, on
+// the oldest frame not written. Each frame after the first starts as soon
+// as the one before is finished and written, so that the session syncs it
+// while the devices render the frame before
+// (docs/adr/0027-devices-run-one-frame-ahead.md); each frame is finished
+// and written as FinishAndWrite does. Gives how the last frame ended.
 std::expected<umbra::delegate::FrameEnd, Error> RenderEach(
     umbra::delegate::Session& session, const umbra::Frames& frames,
     std::uint64_t first, umbra::Checkpoints* UMBRA_NULLABLE checkpoints,
     RunReport* UMBRA_NULLABLE report) {
   auto last = umbra::delegate::FrameEnd::kRendered;
+  if (first >= frames.count()) {
+    return last;
+  }
+  if (auto started = session.StartFrame(frames.At(first));
+      !started.has_value()) {
+    return std::unexpected(started.error());
+  }
   for (std::uint64_t index = first;
        index < frames.count() && last == umbra::delegate::FrameEnd::kRendered;
        ++index) {
+    if (auto started = StartAfter(session, frames, index);
+        !started.has_value()) {
+      return std::unexpected(started.error());
+    }
     if (checkpoints != nullptr) {
       checkpoints->SetFrame(frames.At(index));
     }
     const auto rendered =
-        RenderAndWrite(session, frames.At(index), checkpoints, report);
+        FinishAndWrite(session, frames.At(index), checkpoints, report);
     if (!rendered.has_value()) {
       return rendered;
     }

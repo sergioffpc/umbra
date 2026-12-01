@@ -12,7 +12,10 @@
 // its own memory (docs/adr/0013-devices-render-from-their-own-memory.md).
 // See src/delegate/hydra.h. A frame then renders each render product, an
 // image file holding render vars, one quantity per pixel each; see
-// src/delegate/render_vars.h.
+// src/delegate/render_vars.h. Two frames overlap: the session syncs the next
+// frame while the devices render one, and each device commits the next
+// frame, and starts it, as it finds no pass left in the one before
+// (docs/adr/0027-devices-run-one-frame-ahead.md).
 
 #ifndef UMBRA_DELEGATE_SESSION_H_
 #define UMBRA_DELEGATE_SESSION_H_
@@ -161,7 +164,11 @@ struct LayerSource {
 
 // What a render keeps alive while it renders: the stage, its render index
 // and umbra's render delegate, whose prims stay synced from frame to frame,
-// and the render settings and frame parameters of the frame committed last.
+// and up to two frames in progress. A render starts a frame (StartFrame),
+// starts the next one while the devices render it, then finishes the first
+// (FinishFrame), writes its products and ends it (EndFrame), and so on: at
+// most two frames are started and not finished, the next frame starting
+// only once the oldest has ended.
 class Session {
  public:
   Session(const Session&) = delete;
@@ -170,8 +177,8 @@ class Session {
   Session& operator=(Session&&) = delete;
   ~Session();
 
-  // The render settings and the frame parameters of the frame committed
-  // last, once one is; empty before. Each RenderFrame replaces them.
+  // The render settings and the frame parameters of the frame finished
+  // last, once one is; empty before.
   [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
   [[nodiscard]] const device::FrameParameters& frame() const
       UMBRA_LIFETIMEBOUND;
@@ -182,10 +189,10 @@ class Session {
   // to 24 when neither is.
   [[nodiscard]] double time_codes_per_second() const;
 
-  // The figures of the frame rendered last: its sync, its commit and each
+  // The figures of the frame finished last: its sync, its commit and each
   // product's render, merge and denoise, kept as each phase ends. The
   // caller that writes the products keeps each product's write in it, then
-  // calls EndFrame. Reset by each RenderFrame.
+  // calls EndFrame.
   [[nodiscard]] FrameStatistics& statistics() UMBRA_LIFETIMEBOUND;
   [[nodiscard]] const FrameStatistics& statistics() const UMBRA_LIFETIMEBOUND;
 
@@ -193,13 +200,14 @@ class Session {
   [[nodiscard]] const LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
-  // Ends the frame rendered last, once its products are written: reads the
-  // host's peak RSS, the frame's whole time, from the start of
-  // RenderFrame, and its end, from the start of loading the stage, into its
-  // statistics, and logs its summary at info, the time of each
-  // phase with a line summed over its products and the peak RSS. Then
+  // Ends the frame finished last, once its products are written: reads the
+  // host's peak RSS, the frame's whole time, from the start of its
+  // StartFrame, and its end, from the start of loading the stage, into its
+  // statistics, and logs its summary at info, the time of each phase with a
+  // line summed over its products and the peak RSS. Then
   // evaluates the rules of include/umbra/delegate/hints.h on its figures
-  // and the system's since RenderFrame, into hints().
+  // and the system's since its StartFrame, into hints(). The next frame may
+  // start only once it has.
   void EndFrame();
 
   // The hints the frame ended last fired, for its line of the report; empty
@@ -214,27 +222,33 @@ class Session {
   // it (include/umbra/delegate/hints.h).
   void EndRender() const;
 
-  // The products of the frame rendered last, with their pixels, valid until
-  // the next RenderFrame.
+  // The products of the frame finished last, with their pixels, valid until
+  // the second StartFrame after it.
   [[nodiscard]] std::vector<RenderedProduct> Rendered() const
       UMBRA_LIFETIMEBOUND;
 
-  // Renders the stage at `frame`, or at the default time for none: syncs it
-  // and commits it to the devices, then renders each of its products on
-  // every device, through Hydra.
+  // Starts the stage at `frame`, or at the default time for none: syncs it
+  // through Hydra and hands it to the devices, which commit it, then render
+  // each of its products, once each has found no pass left in the frame
+  // before, if any; returns while they render. At most one frame started
+  // and not finished may be in progress: the next frame waits until the
+  // oldest has ended (EndFrame). It first waits until every device has
+  // committed the frame started before, if any.
   //
   // Hydra syncs the stage into the host copies of the delegate's prims, as
   // a phase of the render: "Syncing scene" for the first frame, which adds
-  // every prim, and "Syncing frame <frame>" for each later one. Then the
-  // delegate commits them to every device and frees them, as a phase of its
-  // own, "Committing scene" or "Committing frame <frame>", which counts the
-  // devices: a later frame gives the devices only the prims that changed
-  // since the last, with what changed in each, and the prims removed, the
-  // stage's time-varying values and the edits made to its prims between the
-  // two frames alike. Such edits are made on the thread that calls
-  // RenderFrame, between calls. The stage's metadata (its units and up
-  // axis) and the render plan OpenSession read (the settings prim, its
-  // products and their vars) stay as the session opened them. The
+  // every prim, and "Syncing frame <frame>" for each later one. Then each
+  // device commits them as it moves to the frame, and once every device has
+  // they are freed, as a phase of its own, "Committing scene" or "Committing
+  // frame <frame>", which counts the devices, and whose line shows only once
+  // it is done while another frame is in progress. A later frame gives the
+  // devices only the prims that changed since the last, with what changed in
+  // each, and the prims removed, the stage's time-varying values and the
+  // edits made to its prims between the two frames alike. Such edits are
+  // made on the thread that calls StartFrame, between calls. The stage's
+  // metadata (its units and up axis) and the render plan OpenSession read
+  // (the settings prim, its products and their vars) stay as the session
+  // opened them. The
   // stage, its textures and what does not change are loaded once. A frame
   // commits the render settings, which stay on the host, their camera and their
   // products, whose files, resolved against the directory of the session's
@@ -327,40 +341,52 @@ class Session {
   // device's error, naming the device, when its commit or its render fails;
   // and with Open Image Denoise's error, naming the product's file, when a
   // denoise fails.
-  // The session renders no further frame then.
+  // The session renders no further frame then. StartFrame fails with the
+  // errors of the sync and the commit's build; FinishFrame with the others.
   //
-  // With a run control (SetRunControl), a run asked to stop renders nothing
-  // more: RenderFrame gives kStopped at once when it was asked before the
-  // frame, and otherwise once the products rendering have stopped, their
-  // devices having finished their batches, without denoising them nor
-  // starting the products after them. Its products must not be written: the
-  // frame's progress (Checkpoint) holds what it rendered.
-  [[nodiscard]] std::expected<FrameEnd, core::Error> RenderFrame(
+  // With a run control (SetRunControl), a run asked to stop starts nothing
+  // more: a frame started once it was asked syncs nothing.
+  [[nodiscard]] std::expected<void, core::Error> StartFrame(
       std::optional<double> frame);
 
-  // The checkpoint of frame `frame`, the frame in progress of the run
-  // (include/umbra/delegate/checkpoint.h): once its render has
-  // started, its products rendered with the passes their render buffers
-  // hold, each product rendering with those its devices' films hold, which
-  // it asks the devices to copy and waits for, until `stop`, and the others
-  // with none; before, every product of the frame before, with none. The
-  // products' files are known only once the frame has started. It holds
-  // the size and modification time of the textures the devices hold. None
-  // before the first frame has started. Callable from any thread while the
-  // session renders, but not while it is destroyed.
-  [[nodiscard]] std::optional<CheckpointFrame> Checkpoint(
+  // Finishes the oldest frame started, on the calling thread, while the
+  // devices render the next one, if started: merges and denoises each of
+  // its products once every device has returned from it, as the phases of
+  // StartFrame say, and makes it the frame finished last, whose products and
+  // figures the caller reads, then writes, before EndFrame. Gives kStopped
+  // when the run was asked to stop before the frame synced, or before every
+  // product rendered whole: the products rendering have stopped, their
+  // devices having finished their batches, without denoising them nor
+  // starting the products after them. Its products must not be written: the
+  // progress (Checkpoint) holds what it rendered. A frame stopped, or one
+  // that fails, finishes the frame started after it too, which then holds
+  // what it rendered. Fails as StartFrame says.
+  [[nodiscard]] std::expected<FrameEnd, core::Error> FinishFrame();
+
+  // The checkpoint of the run whose oldest frame not written is `frame`
+  // (include/umbra/delegate/checkpoint.h): each frame in progress, up to
+  // two, the oldest first, with its products rendered with the passes
+  // their render buffers hold, each product rendering with those its
+  // devices' films hold, which it asks the devices to copy and waits for,
+  // until `stop`, and the others with none; with no frame in progress,
+  // `frame` alone, with every product of the frame before, with none. The
+  // products' files are known only once their frame has started. Each
+  // frame holds the size and modification time of the textures the devices
+  // hold. Empty before the first frame has started. Callable from any
+  // thread while the session renders, but not while it is destroyed.
+  [[nodiscard]] std::vector<CheckpointFrame> Checkpoint(
       std::optional<double> frame, const std::stop_token& stop);
 
-  // Has the render of frame `resumed.frame` take up `resumed`, the frame in
-  // progress of the checkpoint a run resumes from
-  // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): each of its
-  // products starts from the films of the checkpoint's product of the same
-  // index, renders only the passes they do not hold, and merges them with
-  // its devices' films; a product the checkpoint holds whole renders no
-  // pass. A product that is not the checkpoint's, by its file, samples per
-  // pixel, data window or vars, fails that frame's render with
-  // kInvalidArgument. Applies to the next render of that frame alone.
-  void Resume(CheckpointFrame resumed);
+  // Has the render of each frame of `resumed`, the frames in progress of
+  // the checkpoint a run resumes from
+  // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), take it up: each
+  // of its products starts from the films of the checkpoint's product of the
+  // same index, renders only the passes they do not hold, and merges them
+  // with its devices' films; a product the checkpoint holds whole renders
+  // no pass. A product that is not the checkpoint's, by its file, samples
+  // per pixel, data window or vars, fails that frame's render with
+  // kInvalidArgument. Applies to the next render of each frame alone.
+  void Resume(std::vector<CheckpointFrame> resumed);
 
   // Has `control`, which outlives the session, ask its run to stop
   // (include/umbra/delegate/checkpoint.h), from the next frame on.

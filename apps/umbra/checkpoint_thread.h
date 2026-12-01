@@ -5,12 +5,13 @@
 // written as it suspends; the file itself is described in checkpoint.h.
 //
 // While the run renders, the thread writes one every interval, 10 minutes by
-// default: it takes the checkpoint of the frame in progress from the session,
-// which asks the devices for copies of their films, and writes it. Each write
-// is a phase of the render (docs/adr/0023-phases-are-timed-and-reported.md)
-// with no line, whose time and bytes the frame's statistics keep; one that
-// takes more than 5% of the interval is warned about, as it then costs the
-// render time a user notices. The devices never wait for it.
+// default: it takes the checkpoint of the frames in progress from the
+// session, which asks the devices for copies of their films, and writes it.
+// Each write is a phase of the render
+// (docs/adr/0023-phases-are-timed-and-reported.md) with no line, whose time
+// and bytes the frame's statistics keep; one that takes more than 5% of the
+// interval is warned about, as it then costs the render time a user notices.
+// The devices never wait for it.
 //
 // It is apart from checkpoint.h so that what writes and reads the file needs
 // no session: only this reaches into the render delegate.
@@ -59,8 +60,9 @@ class Checkpoints {
   // Stops, as Stop does.
   ~Checkpoints();
 
-  // Makes `frame`, none for the default time, the frame in progress, which
-  // the next checkpoint holds: the frame the run renders, or renders next.
+  // Makes `frame`, none for the default time, the oldest frame not
+  // written, which the next checkpoint holds when no frame is in progress:
+  // the frame the run renders, or renders next.
   void SetFrame(std::optional<double> frame) UMBRA_EXCLUDES(mutex_);
 
   // Stops writing checkpoints every interval, once the one being written,
@@ -81,7 +83,7 @@ class Checkpoints {
  private:
   // Writes one every interval_ until `stop`.
   void Run(const std::stop_token& stop) UMBRA_EXCLUDES(mutex_);
-  // Takes the checkpoint of the frame in progress and writes it, in a phase
+  // Takes the checkpoint of the frames in progress and writes it, in a phase
   // whose line `line` says; counts it into the figures. Gives whether one
   // was written.
   [[nodiscard]] std::expected<bool, core::Error> Write(

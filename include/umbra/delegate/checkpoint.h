@@ -8,27 +8,31 @@
 //
 // A run is one `umbra render` over its frames. It is pending while it loads
 // the stage, running from its first commit, and ends completed, every frame
-// written, or cancelled, nothing of the frame in progress kept; it may also
+// written, or cancelled, nothing of the frames in progress kept; it may also
 // stop suspended, with a checkpoint to resume from, or fail. Two requests
 // move it from running: suspend and cancel, which the process's signals
 // make (RunControl). Either stops the counters of the products rendering
 // (device::PassCounter::Stop), several when a device has moved on to the
-// next product while others finish one: every device finishes the batch it
-// holds and takes no other, so the run stops within one batch, without losing a
-// pass a device has rendered.
+// next product, or the next frame, while others finish one: every device
+// finishes the batch it holds and takes no other, so the run stops within one
+// batch, without losing a pass a device has rendered.
 //
-// What a run has rendered of a frame in progress is the films of its
+// At most two frames are in progress
+// (docs/adr/0027-devices-run-one-frame-ahead.md): the oldest frame not
+// written, and the next, which the devices that found no pass left in the
+// oldest have moved to. What a run has rendered of a frame in progress is
+// the films of its
 // products: for each render var a device renders, the running mean of the
 // samples of the passes rendered so far, and which passes those are
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 // Pass s draws sample s of every pixel's sequence, so the passes a film
 // holds say exactly which samples its means average, and a resumed run
 // renders the others: its images are those of a run that never stopped, up
-// to the rounding of the merge. A checkpoint is therefore, for the frame in
-// progress, each product's merged films with the ranges of their passes: a
-// product rendered holds all its passes, a product rendering those its
-// devices had rendered when their films were copied, and a product not
-// started none.
+// to the rounding of the merge. A checkpoint is therefore, for each frame in
+// progress, the oldest first, each product's merged films with the ranges of
+// their passes: a product rendered holds all its passes, a product rendering
+// those its devices had rendered when their films were copied, and a product
+// not started none.
 //
 // While the run renders, a checkpoint is taken from copies of the devices'
 // films, which each device makes on its own thread between two batches
@@ -59,7 +63,7 @@ enum class RunStop : std::uint8_t {
   kNone,
   // Stop with a checkpoint, to be resumed: SIGTERM, SIGTSTP.
   kSuspend,
-  // Stop with nothing of the frame in progress kept: SIGINT.
+  // Stop with nothing of the frames in progress kept: SIGINT.
   kCancel,
 };
 
@@ -110,7 +114,7 @@ struct CheckpointVar {
   std::vector<float> means;
 };
 
-// One render product of the frame in progress, in a checkpoint.
+// One render product of a frame in progress, in a checkpoint.
 struct CheckpointProduct {
   // Its file, its frame expanded; empty for a product whose frame has not
   // started, which is not known yet.
@@ -140,7 +144,7 @@ struct FileStamp {
   std::int64_t modified_ns = 0;
 };
 
-// The frame in progress of a run, as a checkpoint holds it.
+// A frame in progress of a run, as a checkpoint holds it.
 struct CheckpointFrame {
   // The frame's time code; none for the default time.
   std::optional<double> frame;

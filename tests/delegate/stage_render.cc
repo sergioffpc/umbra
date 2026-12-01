@@ -138,7 +138,10 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 
 std::expected<FrameEnd, Error> StageRender::RenderFrame(
     std::optional<double> frame) {
-  return session().RenderFrame(frame);
+  if (auto started = session().StartFrame(frame); !started.has_value()) {
+    return std::unexpected(started.error());
+  }
+  return session().FinishFrame();
 }
 
 std::span<const float> StageRender::Pixels(std::string_view var,

@@ -40,8 +40,9 @@ namespace umbra {
 struct StoredCheckpoint {
   // The run it belongs to.
   CheckpointIdentity identity;
-  // Its frame in progress, with the textures the devices held.
-  delegate::CheckpointFrame frame;
+  // Its frames in progress, the oldest first, one or two, each with the
+  // textures the devices held.
+  std::vector<delegate::CheckpointFrame> frames;
 };
 
 // Reads the checkpoint at `path`, written by WriteCheckpoint. Fails with

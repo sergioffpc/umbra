@@ -11,9 +11,12 @@
 // the render delegate's CommitResources once; this is what it runs. See
 // src/delegate/hydra.h. The commit reads only host copies, compares them
 // with what the ledger says the devices hold (src/delegate/ledger.h), and
-// hands every device the differences as views of the host copies (see
-// src/delegate/host_copy.h); when it returns, every device has copied what
-// it needs into its own memory, and the host copies may be freed.
+// builds the differences as views of the host copies (see
+// src/delegate/host_copy.h). Each device commits them, copying what it
+// needs into its own memory, as it moves to the frame, while the devices
+// still on the frame before render from theirs
+// (docs/adr/0027-devices-run-one-frame-ahead.md); once every device has, the
+// host copies may be freed, and the next frame synced.
 
 #ifndef UMBRA_DELEGATE_COMMIT_H_
 #define UMBRA_DELEGATE_COMMIT_H_
@@ -23,14 +26,12 @@
 
 #include <expected>
 #include <optional>
-#include <span>
 #include <string>
 
 #include "hydra.h"
 #include "ledger.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -51,10 +52,11 @@ struct CommitInputs {
   std::optional<double> frame;
 };
 
-// Commits to `devices` what changed in the synced prims since the commit
-// `ledger` records, and records this one, reading only the prims' host
-// copies. Fails with kNotFound when no RenderSettings prim is at the
-// settings' path, and kInvalidArgument when the settings author an invalid
+// Builds the change set of what changed in the synced prims since the
+// commit `ledger` records, for every device to commit, and records this
+// one, reading only the prims' host copies, which must outlive every
+// device's commit of it. Fails with kNotFound when no RenderSettings prim is at
+// the settings' path, and kInvalidArgument when the settings author an invalid
 // umbra:dicingRate, when the settings or a product have no camera or one that
 // is not a Camera, a product has no orderedVars or none umbra renders, or a
 // product's file is not .exr; kUnavailable when a file cannot be written.
@@ -89,12 +91,10 @@ struct CommitInputs {
 // down to
 // kMaxMotionSamples, with their count and the first; a warning a commit
 // logged before is not logged again. The frame's shutter is that the prims
-// were sampled over. Then every device commits the change set, in
-// parallel, each on a host thread of its own; the first, in order, that
-// fails stops the commit, with its error, naming it.
+// were sampled over. The change set is Committed::changes, which no device
+// has committed yet.
 [[nodiscard]] std::expected<Committed, core::Error> Commit(
-    const CommitInputs& inputs, SyncedPrims& prims, Ledger& ledger,
-    std::span<device::Device* const> devices);
+    const CommitInputs& inputs, SyncedPrims& prims, Ledger& ledger);
 
 }  // namespace umbra::delegate::internal
 

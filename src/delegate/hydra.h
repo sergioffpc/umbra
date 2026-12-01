@@ -5,8 +5,9 @@
 // render delegate, created directly rather than as a plugin, which creates
 // the prims, each in a file of its own, that convert what they sync into
 // their host copies. Hydra syncs rprims in parallel, each into its own prim.
-// The delegate's CommitResources commits the host copies to the devices,
-// then frees them (docs/adr/0013-devices-render-from-their-own-memory.md).
+// The delegate's CommitResources builds the change set the devices commit
+// from the host copies, which are freed once every device has committed it
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
 //
 // Hydra. Hydra is OpenUSD's rendering framework: it stands between a scene
 // (a USD stage, read through a chain of scene indices) and a renderer, so
@@ -41,13 +42,17 @@
 //    one thread, which sees every prim at once. It builds the change set
 //    (the prims added, updated and removed since the last commit, by dense
 //    id, with what changed in each) from the host copies and from what the
-//    devices hold after the last commit, and hands it to every device. Each
-//    device copies what it needs into its own memory and builds or updates
-//    its render data from it before the commit returns. The delegate then
-//    frees every host copy, whether the commit succeeded or not: from here
-//    on only the devices' copies exist.
-// 3. Render. The render task's Execute renders each render product through
-//    a render pass, from the devices' own memory only.
+//    devices hold after the last commit. Each device commits it as it moves
+//    to the frame, on its own host thread, while the devices still on the
+//    frame before render from their own memory
+//    (docs/adr/0027-devices-run-one-frame-ahead.md): it copies what it needs
+//    into its own memory and builds or updates its render data from it.
+//    Once every device has, or once the commit failed, the session has the
+//    delegate free every host copy (FreeHostCopies): from there on only
+//    the devices' copies exist, and the next frame may sync.
+// 3. Render. The render task's Execute hands the frame's render products
+//    to the devices, each through a render pass, which render them from
+//    their own memory only (see src/delegate/frame_render.h).
 //
 // Why two steps rather than one. A device renders only from its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md), so whatever the
@@ -59,8 +64,8 @@
 // its portals), assigns the ids every device shares, and gives each device
 // the whole change at once, so that it rebuilds or refits its acceleration
 // structures once per frame rather than once per prim. Freeing the host
-// copies after the commit keeps them in host memory only for that
-// hand-off.
+// copies once every device has committed keeps them in host memory only for
+// that hand-off.
 
 #ifndef UMBRA_DELEGATE_HYDRA_H_
 #define UMBRA_DELEGATE_HYDRA_H_
@@ -83,6 +88,7 @@
 #include <expected>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -101,6 +107,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/render_settings.h"
+#include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "unsupported_prim.h"  // IWYU pragma: export
 
@@ -155,6 +162,9 @@ struct Committed {
   device::FrameParameters frame;
   // The debug line's counts, or empty when the debug log is off.
   std::string description;
+  // The change set every device commits as it moves to the frame: views of
+  // the host copies, valid until RenderDelegate::FreeHostCopies.
+  std::shared_ptr<const device::ChangeSet> changes;
 };
 
 // What commits the host copies of the synced prims to the devices: what it
@@ -233,6 +243,11 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // target it.
   void Place(const pxr::TfTokenVector& render_tags);
 
+  // The devices every frame is committed to and rendered on.
+  [[nodiscard]] std::span<device::Device* const> devices() const {
+    return devices_;
+  }
+
   // What CommitResources committed, or its error; none before.
   [[nodiscard]] std::optional<std::expected<Committed, core::Error>>
   TakeCommitted();
@@ -286,9 +301,14 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   void DestroyBprim(pxr::HdBprim* bprim) override;
   // The commit: see the file's description. On the first frame, counts the
   // rprims Hydra did not sync first, so that the phase completes. Then calls
-  // the committer, keeps what it gives for TakeCommitted, and frees every
-  // host copy.
+  // the committer and keeps what it gives for TakeCommitted; the host
+  // copies stay until FreeHostCopies.
   void CommitResources(pxr::HdChangeTracker* tracker) override;
+
+  // Frees the host copies of every prim, once every device has committed
+  // the change set that views them, or the commit failed; before the next
+  // sync.
+  void FreeHostCopies();
 
  private:
   // The shutter of `settings`: see ChooseShutter.
@@ -298,8 +318,6 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   // Counts the rprims Hydra did not sync into the counter's phase, which then
   // ends complete.
   void CountNotSynced();
-  // Frees the host copies of every prim.
-  void FreeHostCopies();
   // Finds the portals the domes guide: see Place.
   void GuidePortals(const pxr::TfTokenVector& render_tags);
   // Reads again the placed lights that target `portal`, if they did not
