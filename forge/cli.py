@@ -228,14 +228,22 @@ class HelpAction(argparse.Action):
         owner.exit()
 
 
-def choice_of(
+def left_out_or(
     choices: Sequence[str], parse: Callable[[str], object]
 ) -> Callable[[str], object]:
-    """Returns a type that refuses a value outside the choices, as argparse's
-    choices do, and converts the others with parse."""
+    """Returns the type of a positional that may be left out: it refuses a
+    value outside the choices, as argparse's choices do, and converts the
+    others with parse.
+
+    argparse before Python 3.12 runs the type of a positional left out on
+    its default too, which is SUPPRESS, a string: that one is passed through,
+    neither checked nor converted.
+    """
 
     def checked(value: str) -> object:
-        if value not in choices:
+        if value == argparse.SUPPRESS:
+            return value
+        if choices and value not in choices:
             raise argparse.ArgumentTypeError(
                 f"invalid choice: {value!r} (choose from "
                 + ", ".join(repr(choice) for choice in choices)
@@ -257,8 +265,8 @@ def add_argument(target, arg: commands.Arg) -> None:
         kwargs["action"] = "store_true"
     else:
         # A positional that may be left out is checked against its choices
-        # when it is given: argparse before Python 3.12 checks the default of
-        # one left out too, which SUPPRESS is not among.
+        # by its type: argparse before Python 3.12 checks the default of one
+        # left out too, which SUPPRESS is not among.
         optional_positional = arg.nargs == "?" and not arg.flags
         if arg.choices and not optional_positional:
             kwargs["choices"] = arg.choices
@@ -269,8 +277,8 @@ def add_argument(target, arg: commands.Arg) -> None:
         if arg.nargs == "?" and arg.flags:
             kwargs["const"] = None
         kwargs["type"] = (
-            choice_of(arg.choices, arg.parse)
-            if arg.choices and optional_positional
+            left_out_or(arg.choices or (), arg.parse)
+            if optional_positional
             else arg.parse
         )
     if arg.flags:
