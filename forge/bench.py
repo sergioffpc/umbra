@@ -210,7 +210,9 @@ def executables(label: str | None) -> list[pathlib.Path]:
     """Returns the benchmark executables that a run with `label` runs.
 
     Raises:
-        RunError: --label gpu, and the build has no GPU benchmarks.
+        RunError: The build has no benchmark executable, whose context the
+            Release check and the governor's warning read; or --label gpu,
+            and the build has no GPU benchmarks.
     """
     every = sorted(BIN_DIR.glob("umbra_*_benchmarks"))
     if label == "gpu":
@@ -220,7 +222,12 @@ def executables(label: str | None) -> list[pathlib.Path]:
                 f"{GPU_EXECUTABLE} was not built: the build has no GPU module"
             )
         return gpu
-    return [path for path in every if path.name != GPU_EXECUTABLE]
+    chosen = [path for path in every if path.name != GPU_EXECUTABLE]
+    if not chosen:
+        raise RunError(
+            f"no benchmark executable in {BIN_DIR}: build the release preset"
+        )
+    return chosen
 
 
 def run_executable(
@@ -356,7 +363,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             check_build_type(output.get("context", {}))
             found.extend(cases(output, path.name))
         if args.tier in (None, "macro"):
-            if not context and paths:
+            if not context:
                 context = machine_context(paths[0])
                 warn_of_governor(context)
                 check_build_type(context)

@@ -6,7 +6,10 @@ and the cases it files from an executable's output.
 Usage: python3 -m unittest forge.bench_test
 """
 
+import pathlib
+import tempfile
 import unittest
+from unittest import mock
 
 from forge import bench
 
@@ -108,6 +111,31 @@ class CasesTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(bench.RunError, "a send failed"):
             bench.cases({"benchmarks": [failed]}, "umbra_core_benchmarks")
+
+
+class ExecutablesTest(unittest.TestCase):
+    """The benchmark executables a run runs."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(
+            self.enterContext(tempfile.TemporaryDirectory())
+        )
+        self.enterContext(mock.patch.object(bench, "BIN_DIR", self.dir))
+
+    def build(self, *names: str) -> None:
+        """Puts executables of `names` in the build's bin directory."""
+        for name in names:
+            (self.dir / name).touch()
+
+    def test_leaves_out_the_gpu_executable_without_a_label(self):
+        self.build("umbra_core_benchmarks", "umbra_gpu_benchmarks")
+        names = [path.name for path in bench.executables(None)]
+        self.assertEqual(names, ["umbra_core_benchmarks"])
+
+    def test_refuses_a_build_without_benchmarks(self):
+        # Without one, no context tells the build type or the governor.
+        with self.assertRaisesRegex(bench.RunError, "release preset"):
+            bench.executables(None)
 
 
 if __name__ == "__main__":
