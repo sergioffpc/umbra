@@ -110,7 +110,7 @@ which its devices then take in batches from a counter of its own
 (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
 
 **Snapshot**:
-The change set of the whole stage as of the oldest frame in flight, every
+The change set of the whole stage as of the oldest frame in progress, every
 prim added, that a worker joining a run in progress commits first; the
 change sets of later frames and commits follow it. The coordinator writes
 it from its own copy of the stage, kept by the device that stands for its
@@ -232,6 +232,14 @@ The directory that holds every file a run writes: its render products, its
 checkpoint, its report and its movies, at `<root>/<scene>/<settings>/`. It
 belongs to umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ output directory, render folder
+
+**Frame in progress**:
+A frame of a run that a device has committed and that is not finished,
+its products not all merged and written: the oldest such frame, and the
+next, which the devices that found no pass left in the oldest have moved
+to, so a run has two at most
+(docs/adr/0027-devices-run-one-frame-ahead.md).
+_Avoid:_ frame in flight
 
 **Checkpoint**:
 The one file that holds a run's frames in progress, their films and the

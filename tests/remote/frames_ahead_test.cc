@@ -779,7 +779,7 @@ TEST(FramesAheadTest, AWorkerThatFailsHoldingTwoFramesHasItsPassesRendered) {
 
 // A worker joins once frame 1's change set has gone out, while a worker
 // still renders frame 0: it catches up from a snapshot of frame 0, the
-// oldest in flight, with frame 1's change set behind it, renders frame 0,
+// oldest in progress, with frame 1's change set behind it, renders frame 0,
 // then moves to frame 1, committing it, while the other still holds
 // passes of frame 0, and every pass of both frames is merged once. The
 // coordinator's own device renders what a worker would return, so no
@@ -947,7 +947,7 @@ TEST(FramesAheadTest, PassesReturnedToAFrameEveryWorkerLeftAreRenderedOnce) {
 // The run is suspended while workers render two frames: every counter in
 // flight is stopped, each worker finishes the batches it holds, and every
 // product holds exactly the passes its devices rendered, each once.
-TEST(FramesAheadTest, ASuspendWithTwoFramesInFlightKeepsEveryPassOnce) {
+TEST(FramesAheadTest, ASuspendWithTwoFramesInProgressKeepsEveryPassOnce) {
   cluster::InMemoryNetwork network;
   Tally tally;
   auto workers = Workers::Start(network, OwnDevices::kNone);

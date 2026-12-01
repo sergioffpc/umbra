@@ -885,7 +885,7 @@ Workers::Member* UMBRA_NULLABLE Workers::TakeRebuild(Rebuild& rebuild,
 
 void Workers::SendRebuild(Member& member, const Rebuild& rebuild) {
   // A member goes back only to the frame the copy holds; the copy moves on
-  // only once no product of that frame is in flight, the one it went back
+  // only once no product of that frame is in progress, the one it went back
   // to among them.
   if (stage_frame_ != rebuild.frame) {
     Fail(member, std::format("its render data could not be rebuilt to frame "
@@ -1752,7 +1752,7 @@ std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
     internal::WireWriter payload;
     internal::WriteChangeSet(changes, payload);
     // Kept as sent, and applied to the copy of the stage once no product of
-    // an earlier frame is in flight.
+    // an earlier frame is in progress.
     KeptChangeSet kept{.frame = 0, .payload = {}};
     {
       const std::scoped_lock lock(mutex_);
@@ -1813,7 +1813,7 @@ internal::CommitWhen Workers::CommitWhenFor(const MemberState& state,
   const bool earlier =
       !products_.empty() || !reserved_.empty() || opening_frame_ < frame;
   // A member catching up, or one sent no product yet while no product of an
-  // earlier frame is in flight, renders nothing it could change under: it
+  // earlier frame is in progress, renders nothing it could change under: it
   // commits at once, and renders from this frame on. Any other commits as
   // its devices move to the frame.
   return state.role != MemberState::Role::kRendering ||

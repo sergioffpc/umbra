@@ -58,7 +58,7 @@
 // they render N. The render may commit N+1 before it has room for the last
 // products of N, so each product carries the number of the frame the render
 // gave AwaitRoomFor for it. A worker sent no
-// product yet while no product of an earlier frame is in flight, which
+// product yet while no product of an earlier frame is in progress, which
 // renders nothing its commit could change, commits each change set at once
 // instead, and renders from its frame on. A worker thus
 // holds at most two frames of render data, the one it renders and the next,
@@ -125,7 +125,7 @@
 // stage (src/remote/stage_copy.h), which its devices commit at once, then
 // the change set of every later commit, in order, on the same data
 // connection. The copy of the stage trails the commits: it holds the frame
-// of the oldest product in flight, so that a worker joining while frames
+// of the oldest product in progress, so that a worker joining while frames
 // overlap may render that frame too; the change sets of later frames, kept
 // as sent, follow the snapshot, each committed as the worker's devices
 // move to its frame:
@@ -149,7 +149,7 @@
 //
 // A run that suspends or is cancelled
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) stops the counter
-// of every product in flight (device::PassCounter::Stop), which then counts
+// of every product in progress (device::PassCounter::Stop), which then counts
 // as spent: every worker's next request gets an empty block, so each
 // finishes the blocks it holds, at most about two of kBlockTime
 // (include/umbra/remote/blocks.h), and sends its film and its count as at
@@ -169,7 +169,7 @@
 //
 //   ... the products render          ── silence, or a connection closed
 //   closes its connections; drops what still arrives, its films included
-//   gives back, in each product in flight, every pass of its blocks not in
+//   gives back, in each product in progress, every pass of its blocks not in
 //   a film already taken in: those held, as a leave's; those it counted as
 //   taken, recalled
 //
@@ -291,8 +291,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   }
 
   // Waits until a worker that renders has no pass at hand in the products
-  // it renders, or none is in flight, or none renders, or every product in
-  // flight is spent, stopped ones included; then reserves for the product
+  // it renders, or none is in progress, or none renders, or every product
+  // in progress is spent, stopped ones included; then reserves for the product
   // of `passes` the next number, and `frame`, which it has committed, and
   // may have committed the frame after.
   void AwaitRoomFor(const device::PassCounter& passes,
@@ -511,7 +511,7 @@ class Workers final : public device::Device, public device::RemoteWorkers {
 
   // Holds `member` failed, as `why` says, unless it left or reported a
   // failure already: it renders nothing more of the run, every pass of its
-  // blocks of each product in flight goes back, but those its films taken
+  // blocks of each product in progress goes back, but those its films taken
   // in hold, and its connections are closed, so that nothing more of it is
   // read. Reassigns the others, and warns.
   void Lose(const Member& member, std::string_view why) UMBRA_EXCLUDES(mutex_);
@@ -845,7 +845,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   };
 
   // The change sets committed after stage_frame_, in order: at most the
-  // one of the frame after it, as two frames at most are in flight.
+  // one of the frame after it, as two frames at most are in progress (see
+  // src/delegate/frame_render.h).
   std::deque<KeptChangeSet> kept_ UMBRA_GUARDED_BY(stage_mutex_);
   // Guards the members, their states, the run and the products.
   mutable std::mutex mutex_;

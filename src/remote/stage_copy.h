@@ -29,7 +29,7 @@
 // (src/remote/change_set_wire.h), so a prim updated or removed frees what
 // it held, and the copy holds the stage once, however many commits built
 // it. Workers applies a commit to the copy once no product of an earlier
-// frame is in flight, so that the snapshot holds the oldest frame a late
+// frame is in progress, so that the snapshot holds the oldest frame a late
 // worker may still render (include/umbra/remote/workers.h).
 //
 // The same snapshot takes a worker back to that frame

@@ -758,7 +758,7 @@ nothing more of the run.
 
 A worker that joins later catches up from a snapshot
 ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change
-set of the whole stage as of the oldest frame in flight, every prim added,
+set of the whole stage as of the oldest frame in progress, every prim added,
 which its devices commit at once, followed on the same data connection by
 the change sets of the later frames, kept until its devices move to them,
 and that of every later commit, in order. The render delegate keeps no
@@ -766,7 +766,7 @@ prim beyond its commit, so `Workers`, as every device does, keeps its own
 copy of the stage, in host memory (`src/remote/stage_copy.h`), each prim in
 storage of its own, and writes the snapshot from it: a cluster coordinator
 holds the stage a second time. It applies a commit's change set to the
-copy once no product of an earlier frame is in flight, keeping it as sent
+copy once no product of an earlier frame is in progress, keeping it as sent
 until then, so that a worker joining while frames overlap may render the
 older one, and the passes returned to it. A lock orders the snapshot
 against the commits: one that joins during a commit gets its snapshot once

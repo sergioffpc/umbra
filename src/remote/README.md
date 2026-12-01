@@ -24,7 +24,7 @@ Public headers (`include/umbra/remote/`):
   there for one, and sends a worker back to passes returned to a frame
   every other one has left, rebuilding its render data from the snapshot
   of that frame first when its devices have moved on. One that joins later catches up from a snapshot of
-  the stage of the oldest frame in flight, then renders a product with a
+  the stage of the oldest frame in progress, then renders a product with a
   pass at hand. A worker silent for 5 s, or whose connection closes before
   it leaves, is lost: every pass of its blocks not in a film taken in goes
   back, and the render goes on without it.
@@ -55,7 +55,7 @@ Public headers (`include/umbra/remote/`):
 Private headers (`src/remote/`): `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
 threads, and the heartbeat loop both ends run; `stage_copy.h`, the
-coordinator's copy of the stage, as of the oldest frame in flight, which
+coordinator's copy of the stage, as of the oldest frame in progress, which
 it writes a late worker's snapshot from; `change_set_wire.h`, a change set
 written to and read from the network, read into a view over storage of its
 own;
