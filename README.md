@@ -469,10 +469,13 @@ may differ from the first render's.
 
 The checkpoint's samples are of the scene as it was, so umbra resumes only
 the same render: it refuses, with a usage error that names what changed,
-when umbra's version or commit, the scene's path as given, the render
-settings prim, a layer of the stage (its SHA-1), a texture (its size or
+when umbra's version or commit, the scene's file, the render settings
+prim, a layer of the stage (its SHA-1), a texture (its size or
 modification time) or the frames (`--frames`, `--step`) are not the
-checkpoint's. Nothing overrides that; render it anew with `--overwrite`.
+checkpoint's. The scene's file may be named by another path of the same
+file name: from another directory, by its absolute path or through a
+symlinked directory; a file of the same name elsewhere is another scene.
+Nothing overrides that; render it anew with `--overwrite`.
 A run directory with no checkpoint, after a render that completed or was
 cancelled, has nothing to resume, which is a usage error too, and so is
 `--resume` with `--overwrite`.

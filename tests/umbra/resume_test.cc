@@ -14,6 +14,12 @@
 // layer gone or added, and a texture's size or modification time, which are
 // read again from the disk. The texture is a file of the test whose size and
 // modification time it sets, so the expected stamps are known literals.
+//
+// The scene is one file however the command names it, as its identity
+// gives it (CanonicalScenePath): from the working directory, by its absolute
+// path or through a symlinked directory, each is accepted. A file of the
+// same name in another directory, whose run directory is the same, is
+// another scene and is refused.
 
 #include "resume.h"
 
@@ -64,6 +70,7 @@ class ResumeTest : public ::testing::Test {
     std::filesystem::create_directories(directory_);
     // A space in its name, as a path in a checkpoint's header may have.
     texture_ = (directory_ / "wood albedo.png").string();
+    std::ofstream(directory_ / "scene.usda") << "#usda 1.0\n";
     ASSERT_NO_FATAL_FAILURE(
         WriteTexture(kTexture, kModifiedSeconds, kModifiedNanoseconds));
   }
@@ -106,6 +113,19 @@ class ResumeTest : public ::testing::Test {
   // See texture_.
   [[nodiscard]] const std::string& TexturePath() const { return texture_; }
 
+  // The test's own directory, with every symlink on the way resolved.
+  [[nodiscard]] std::filesystem::path Directory() const {
+    return std::filesystem::canonical(directory_);
+  }
+
+  // The run as its checkpoint stores it, its scene the test's scene.usda by
+  // its canonical path, literally: absolute and with no symlink.
+  [[nodiscard]] StoredCheckpoint StoredWithSceneFile() const {
+    StoredCheckpoint stored = Stored();
+    stored.identity.scene = (Directory() / "scene.usda").string();
+    return stored;
+  }
+
   // The identity of the run, as the command and the stage give it when
   // nothing changed.
   [[nodiscard]] static CheckpointIdentity Identity() {
@@ -134,6 +154,24 @@ class ResumeTest : public ::testing::Test {
   // The texture's absolute path, in directory_, which the stored run lists
   // among the textures its devices held.
   std::string texture_;
+};
+
+// The working directory changed to another for as long as it lives.
+class WorkingDirectory {
+ public:
+  explicit WorkingDirectory(const std::filesystem::path& path)
+      : previous_(std::filesystem::current_path()) {
+    std::filesystem::current_path(path);
+  }
+  WorkingDirectory(const WorkingDirectory&) = delete;
+  WorkingDirectory& operator=(const WorkingDirectory&) = delete;
+  WorkingDirectory(WorkingDirectory&&) = delete;
+  WorkingDirectory& operator=(WorkingDirectory&&) = delete;
+  ~WorkingDirectory() { std::filesystem::current_path(previous_); }
+
+ private:
+  // The working directory before, restored at the end.
+  std::filesystem::path previous_;
 };
 
 // Expects `checked` to be a refusal of the resume whose message holds every
@@ -209,6 +247,50 @@ TEST_F(ResumeTest, RefusesAnotherScene) {
 
   ExpectRefused(CheckSameRun(Stored(), now),
                 {"scene", "shots/kitchen.usda", "shots/garden.usda"});
+}
+
+TEST_F(ResumeTest, AcceptsTheSceneNamedFromTheWorkingDirectory) {
+  const WorkingDirectory working(Directory());
+  CheckpointIdentity now = Identity();
+  now.scene = CanonicalScenePath("./scene.usda");
+
+  const auto checked = CheckSameRun(StoredWithSceneFile(), now);
+
+  EXPECT_TRUE(checked.has_value()) << checked.error().message();
+}
+
+TEST_F(ResumeTest, AcceptsTheSceneNamedByAnotherAbsolutePath) {
+  CheckpointIdentity now = Identity();
+  now.scene = CanonicalScenePath((Directory() / "." / "scene.usda").string());
+
+  const auto checked = CheckSameRun(StoredWithSceneFile(), now);
+
+  EXPECT_TRUE(checked.has_value()) << checked.error().message();
+}
+
+TEST_F(ResumeTest, AcceptsTheSceneNamedThroughASymlinkedDirectory) {
+  // The same file name, so the same run directory, as a resume needs.
+  std::filesystem::create_directory_symlink(Directory(),
+                                            Directory() / "linked");
+  CheckpointIdentity now = Identity();
+  now.scene =
+      CanonicalScenePath((Directory() / "linked" / "scene.usda").string());
+
+  const auto checked = CheckSameRun(StoredWithSceneFile(), now);
+
+  EXPECT_TRUE(checked.has_value()) << checked.error().message();
+}
+
+TEST_F(ResumeTest, RefusesASceneOfTheSameNameInAnotherDirectory) {
+  std::filesystem::create_directory(Directory() / "other");
+  std::ofstream(Directory() / "other" / "scene.usda") << "#usda 1.0\n";
+  CheckpointIdentity now = Identity();
+  now.scene =
+      CanonicalScenePath((Directory() / "other" / "scene.usda").string());
+
+  ExpectRefused(CheckSameRun(StoredWithSceneFile(), now),
+                {"scene", (Directory() / "scene.usda").string(),
+                 (Directory() / "other" / "scene.usda").string()});
 }
 
 TEST_F(ResumeTest, RefusesOtherRenderSettings) {

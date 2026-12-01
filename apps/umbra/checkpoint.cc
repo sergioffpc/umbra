@@ -246,6 +246,13 @@ std::expected<std::chrono::seconds, Error> ParseInterval(
   return std::chrono::seconds(static_cast<std::int64_t>(count * scale));
 }
 
+std::string CanonicalScenePath(std::string_view path) {
+  std::error_code error;
+  const std::filesystem::path canonical =
+      std::filesystem::weakly_canonical(std::filesystem::path(path), error);
+  return error ? std::string(path) : canonical.string();
+}
+
 std::expected<std::vector<delegate::LayerDigest>, Error> DigestLayers(
     std::span<const delegate::LayerSource> layers) {
   std::vector<delegate::LayerDigest> digests;

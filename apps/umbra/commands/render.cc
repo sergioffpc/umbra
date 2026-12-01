@@ -431,8 +431,9 @@ std::expected<void, Error> HandleRunSignals() {
 }
 
 // What a checkpoint says of a render of `request`, whose plan is `plan`, in
-// `session`: umbra's version and commit, the scene, the settings and a
-// digest of each of the stage's layers. Fails when a layer cannot be read.
+// `session`: umbra's version and commit, the scene's canonical path, the
+// settings and a digest of each of the stage's layers. Fails when a layer
+// cannot be read.
 std::expected<umbra::CheckpointIdentity, Error> CheckpointIdentityOf(
     const RenderRequest& request, const RunPlan& plan,
     const umbra::delegate::Session& session) {
@@ -443,7 +444,7 @@ std::expected<umbra::CheckpointIdentity, Error> CheckpointIdentityOf(
   return umbra::CheckpointIdentity{
       .umbra = std::string(umbra::core::Version()),
       .commit = ShortCommit(umbra::core::GetBuildInfo().commit),
-      .scene = std::string(request.scene),
+      .scene = umbra::CanonicalScenePath(request.scene),
       .settings = plan.settings_path,
       .layers = *std::move(layers),
   };
