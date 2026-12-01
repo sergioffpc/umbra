@@ -57,10 +57,6 @@ using core::ErrorCode;
 // tev reads the integers and floats of a packet little-endian.
 static_assert(std::endian::native == std::endian::little);
 
-// The values Packet::PutHalves rounds at a time: 16 KiB of floats, which
-// stay in the first-level cache between their rounding and their append.
-constexpr std::size_t kHalfBlock = 4096;
-
 // The host and port of the text after "tev:", unparsed.
 struct HostPort {
   // Empty for the default host; an IPv6 host without its brackets.
@@ -266,7 +262,10 @@ void Packet::Start(PacketType type) {
 }
 
 void Packet::Reserve(std::size_t bytes) {
-  bytes_.reserve(bytes_.size() + bytes);
+  const std::size_t needed = bytes_.size() + bytes;
+  if (needed > bytes_.capacity()) {
+    bytes_.reserve(std::max(needed, 2 * bytes_.capacity()));
+  }
 }
 
 void Packet::PutFloats(std::span<const float> values) {
@@ -278,14 +277,14 @@ void Packet::PutHalves(std::span<const float> values) {
   // Rounded a block at a time into a buffer small enough to stay in the
   // cache, where the loop, free of the packet's growth, compiles to the
   // processor's vector conversions; then each block goes in one append.
-  std::array<float, kHalfBlock> block{};
   while (!values.empty()) {
-    const std::size_t count = std::min(values.size(), block.size());
-    std::ranges::transform(values.first(count), block.begin(), [](float value) {
-      // Rounds to the nearest half, ties to even, as OpenEXR does.
-      return static_cast<float>(static_cast<_Float16>(value));
-    });
-    PutFloats(std::span(block).first(count));
+    const std::size_t count = std::min(values.size(), halves_.size());
+    std::ranges::transform(
+        values.first(count), halves_.begin(), [](float value) {
+          // Rounds to the nearest half, ties to even, as OpenEXR does.
+          return static_cast<float>(static_cast<_Float16>(value));
+        });
+    PutFloats(std::span(halves_).first(count));
     values = values.subspan(count);
   }
 }

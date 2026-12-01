@@ -19,6 +19,7 @@
 #ifndef UMBRA_APPS_UMBRA_TEV_H_
 #define UMBRA_APPS_UMBRA_TEV_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -82,8 +83,9 @@ class Packet {
     bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
   }
   // Makes room for `bytes` more bytes, so that appending them grows the
-  // packet at most once; the room is kept by the next Start, so a packet as
-  // large as the last is built without growing.
+  // packet at most once. The room is kept by the next Start, so a packet no
+  // larger than one built before is built without growing, and it grows at
+  // least twofold, so that packets that grow a little each time seldom do.
   void Reserve(std::size_t bytes);
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);
@@ -97,8 +99,15 @@ class Packet {
   [[nodiscard]] std::span<const std::byte> Seal() UMBRA_LIFETIMEBOUND;
 
  private:
+  // The values PutHalves rounds at a time: 16 KiB of floats, which stay in
+  // the first-level cache between their rounding and their append.
+  static constexpr std::size_t kHalfBlock = 4096;
+
   // The packet so far, from its 4-byte size (0 until Seal writes it) on.
   std::vector<std::byte> bytes_;
+  // Where PutHalves rounds a block of values before appending it; its
+  // contents mean nothing between calls.
+  std::array<float, kHalfBlock> halves_{};
 };
 
 // Shows the products in the tev at an address. It connects as the first
