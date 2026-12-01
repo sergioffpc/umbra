@@ -9,8 +9,10 @@
 // task's Execute. umbra has one task, which steers both halves of the
 // render delegate's sync-then-commit model: its Sync, between the sprims
 // and the rprims, has the delegate choose the shutter, the dicing view and
-// the lights' placement, and its Execute renders each render product once
-// the commit has given every device the frame (see src/delegate/hydra.h).
+// the lights' placement, and its Execute renders the render products once
+// the commit has given every device the frame (see src/delegate/hydra.h),
+// every product at once, each device moving to the next product as it finds
+// no pass left in its own (see src/delegate/frame_render.h).
 // Render products and the render vars a buffer holds are explained in
 // src/delegate/render_vars.h.
 
@@ -35,6 +37,7 @@
 
 #include "buffer_layout.h"
 #include "denoiser.h"
+#include "frame_render.h"
 #include "hydra.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
@@ -143,9 +146,21 @@ class RenderTask final : public pxr::HdTask {
   // state: those it has, while their layout fits it, or new ones.
   [[nodiscard]] std::expected<void, core::Error> Bind(
       const RenderProduct& product, std::size_t index);
-  // Renders the `index`th product of `committed`, once the passes are
-  // created.
-  [[nodiscard]] std::expected<void, core::Error> RenderOne(
+  // Makes room for `products`, the frame's, on `render_index`: their
+  // buffers, layouts and pass states, their statistics, named after their
+  // files, and a render pass for each product index not seen before.
+  void MakeRoom(std::span<const RenderProduct> products,
+                pxr::HdRenderIndex& render_index);
+  // Prepares the render of every product of `committed`, once the passes
+  // are created, as Prepare does; fails with the first product's error.
+  [[nodiscard]] std::expected<std::vector<ProductRender>, core::Error>
+  PrepareAll(const Committed& committed);
+  // The result of the first of `passes` that failed, taking every pass's.
+  [[nodiscard]] static std::expected<void, core::Error> FirstResultOf(
+      std::span<const std::shared_ptr<RenderPass>> passes);
+  // Prepares the render of the `index`th product of `committed`, once the
+  // passes are created: binds its buffers and has its pass prepare it.
+  [[nodiscard]] std::expected<void, core::Error> Prepare(
       const Committed& committed, std::size_t index);
   // The denoiser of `product`, created if it is not yet: null when it has
   // no denoised var.

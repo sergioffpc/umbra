@@ -14,10 +14,15 @@
 //    layout with the one its buffers were made for, and makes new buffers,
 //    set to 0, and a new pass state binding them only when it differs;
 //    the denoiser is created on the first product that needs it; and the
-//    product's pass renders into the bound buffers, keeping its figures in
-//    the product's statistics. The first product that fails stops the
-//    frame, and so does a run asked to stop, before each product.
-// 5. With a progress, Render first tells it the frame's products, each with
+//    product's pass prepares its render into the bound buffers. The first
+//    product that fails to prepare fails the frame before any renders, and
+//    a run asked to stop renders none.
+// 5. RenderProducts renders every product at once on the devices, telling
+//    each product's pass as it starts, becomes the oldest and is finished,
+//    which keeps its figures in the product's statistics; with a run
+//    control, it halts the frame once the run is asked to stop. A device's
+//    error fails the frame; otherwise the first product that failed does.
+// 6. With a progress, Render first tells it the frame's products, each with
 //    the vars its devices render: those of its buffer layout whose AOV a
 //    device renders, named after the product's var, or after their AOV for
 //    the inputs of the denoise it has no var of, in the order the render
@@ -40,6 +45,7 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -47,6 +53,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -54,6 +61,7 @@
 #include "buffer_layout.h"
 #include "denoiser.h"
 #include "frame_progress.h"
+#include "frame_render.h"
 #include "hydra.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
@@ -247,14 +255,71 @@ void RenderTask::BeginFrame(const Committed& committed) {
   progress_->BeginFrame(frame_, std::move(products));
 }
 
+namespace {
+
+// What the frame's render tells the render passes of its products, each by
+// its index.
+class PassEvents final : public ProductEvents {
+ public:
+  // Tells `passes`, which outlive it.
+  explicit PassEvents(std::span<const std::shared_ptr<RenderPass>> passes
+                          UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : passes_(passes) {}
+
+  void Started(std::size_t index) override { PassAt(index).Start(); }
+  void Oldest(std::size_t index) override { PassAt(index).Show(); }
+  void Finished(std::size_t index, ProductEnd end,
+                std::chrono::steady_clock::time_point returned) override {
+    PassAt(index).Finish(end, returned);
+  }
+
+ private:
+  // The pass of the `index`th product.
+  RenderPass& PassAt(std::size_t index) {
+    return *passes_.subspan(index, 1).front();
+  }
+
+  // One per product, in the settings' order.
+  std::span<const std::shared_ptr<RenderPass>> passes_;
+};
+
+}  // namespace
+
 std::expected<FrameEnd, core::Error> RenderTask::Render(
     const Committed& committed) {
   if (index_ == nullptr) {
     return std::unexpected(core::Error(core::ErrorCode::kInternal,
                                        "the render task was not prepared"));
   }
-  pxr::HdRenderIndex& render_index = *index_;
   const std::vector<RenderProduct>& products = committed.settings.products;
+  MakeRoom(products, *index_);
+  BeginFrame(committed);
+  if (IsStopRequested() || products.empty()) {
+    return IsStopRequested() ? FrameEnd::kStopped : FrameEnd::kRendered;
+  }
+  auto renders = PrepareAll(committed);
+  if (!renders.has_value()) {
+    return std::unexpected(std::move(renders.error()));
+  }
+  const std::span<const std::shared_ptr<RenderPass>> passes =
+      std::span(passes_).first(products.size());
+  PassEvents events(passes);
+  const auto rendered =
+      RenderProducts(passes.front()->devices(), *renders, control_, events);
+  // A device's error comes first; the passes' results are taken either
+  // way, so that none is left for the next frame.
+  auto finished = FirstResultOf(passes);
+  if (!rendered.has_value()) {
+    return std::unexpected(rendered.error());
+  }
+  if (!finished.has_value()) {
+    return std::unexpected(std::move(finished.error()));
+  }
+  return IsStopRequested() ? FrameEnd::kStopped : FrameEnd::kRendered;
+}
+
+void RenderTask::MakeRoom(std::span<const RenderProduct> products,
+                          pxr::HdRenderIndex& render_index) {
   buffers_.resize(products.size());
   layouts_.resize(products.size());
   states_.resize(products.size());
@@ -273,16 +338,38 @@ std::expected<FrameEnd, core::Error> RenderTask::Render(
                                pxr::HdTokens->geometry,
                                pxr::HdReprSelector(pxr::HdReprTokens->hull)))));
   }
-  BeginFrame(committed);
-  for (std::size_t index = 0; index < products.size(); ++index) {
-    if (IsStopRequested()) {
-      return FrameEnd::kStopped;
+}
+
+std::expected<std::vector<ProductRender>, core::Error> RenderTask::PrepareAll(
+    const Committed& committed) {
+  const std::size_t products = committed.settings.products.size();
+  std::vector<ProductRender> renders;
+  renders.reserve(products);
+  for (std::size_t index = 0; index < products; ++index) {
+    if (auto prepared = Prepare(committed, index); !prepared.has_value()) {
+      return std::unexpected(std::move(prepared.error()));
     }
-    if (auto rendered = RenderOne(committed, index); !rendered.has_value()) {
-      return std::unexpected(std::move(rendered.error()));
+    const ProductRender* UMBRA_NULLABLE const render =
+        passes_.at(index)->render();
+    if (render == nullptr) {
+      return std::unexpected(core::Error(core::ErrorCode::kInternal,
+                                         "the render pass prepared nothing"));
+    }
+    renders.push_back(*render);
+  }
+  return renders;
+}
+
+std::expected<void, core::Error> RenderTask::FirstResultOf(
+    std::span<const std::shared_ptr<RenderPass>> passes) {
+  std::expected<void, core::Error> first;
+  for (const std::shared_ptr<RenderPass>& pass : passes) {
+    auto result = pass->TakeResult();
+    if (first.has_value() && !result.has_value()) {
+      first = std::move(result);
     }
   }
-  return IsStopRequested() ? FrameEnd::kStopped : FrameEnd::kRendered;
+  return first;
 }
 
 std::expected<void, core::Error> RenderTask::Bind(const RenderProduct& product,
@@ -305,8 +392,8 @@ std::expected<void, core::Error> RenderTask::Bind(const RenderProduct& product,
   return {};
 }
 
-std::expected<void, core::Error> RenderTask::RenderOne(
-    const Committed& committed, std::size_t index) {
+std::expected<void, core::Error> RenderTask::Prepare(const Committed& committed,
+                                                     std::size_t index) {
   const RenderProduct& product = committed.settings.products.at(index);
   if (auto bound = Bind(product, index); !bound.has_value()) {
     return bound;
@@ -321,13 +408,20 @@ std::expected<void, core::Error> RenderTask::RenderOne(
   pass.SetTracking({
       .progress = progress_,
       .index = index,
-      .control = control_,
       .resumed = resumed_ != nullptr && index < resumed_->products.size()
                      ? &resumed_->products.at(index)
                      : nullptr,
   });
   pass.Execute(states_.at(index), render_tags_);
-  return pass.TakeResult();
+  if (pass.render() != nullptr) {
+    return {};
+  }
+  auto result = pass.TakeResult();
+  if (result.has_value()) {
+    return std::unexpected(core::Error(core::ErrorCode::kInternal,
+                                       "the render pass prepared nothing"));
+  }
+  return result;
 }
 
 }  // namespace umbra::delegate::internal

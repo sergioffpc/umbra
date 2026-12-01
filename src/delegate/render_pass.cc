@@ -1,45 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a render pass renders one render product and denoises it.
+// How a render pass prepares one render product, and finishes it once the
+// devices have rendered it (see src/delegate/frame_render.h for how they
+// render every product of the frame at once).
 //
-// 1. It reads the pass state's AOV bindings (HdRenderPassAovBinding): the
-//    buffers of the product's vars come first, in its order, then those of
-//    the denoise's inputs it has no var of. Each binding whose render var a
-//    device renders becomes a film var; each of the product's vars, a var
+// 1. Execute reads the pass state's AOV bindings (HdRenderPassAovBinding):
+//    the buffers of the product's vars come first, in its order, then those
+//    of the denoise's inputs it has no var of. Each binding whose render var
+//    a device renders becomes a film var; each of the product's vars, a var
 //    the display shows; the denoise's inputs and outputs are found by
 //    their bindings' aovName.
-// 2. It makes the frame parameters of the product, with the frame's
-//    shutter, the film's layout, a pass counter of the product's samples
-//    per pixel, the counter every device takes its passes from, and one
-//    host film per device, which the device hands its film to.
-// 3. If a display is given, the devices copy their films into the host
-//    films after every batch, and a host thread of the display's own
-//    merges them into the render buffers every 250 ms and shows the whole
-//    window.
-// 4. Every device renders on its own host thread until the counter is
-//    exhausted, or stopped: with a run control, a host thread of its own
-//    polls it every few tens of milliseconds and stops the counter once the
-//    run is asked to stop. The pass waits for all of them, each marking its
-//    watch done as its render returns, so that a checkpoint stops waiting
-//    for its copy. A counter left with passes never taken, unless stopped,
-//    means no device could render, which fails the pass. With a progress,
-//    the product is told rendering before the devices start, with the
-//    devices' films, a copy request every device reads between batches, and
-//    their watches; and told ended once merged, with the passes the merge
-//    took in, or as holding none when it failed.
-//    Each device's thread reads the clock before and after the device's
-//    render, and the device records each batch it renders into a log of
-//    its own, sized before the render starts and allocated by the device
-//    in its own memory, when the batches are traced.
-//    Its phase ends there, and the merge, a phase with no line, merges the
-//    host films into the render buffers, in the devices' order, and shows
-//    them once more. Each phase keeps its time, as its ProgressPhase
-//    measured it, in the product's statistics, once the devices have
-//    returned; so does each device's passes and time, which a debug line
-//    gives with its share of the product's passes, and each batch, which a
-//    trace line gives, all written after the render, never from it.
-// 5. If the product has a denoised var, and its counter was not stopped,
+// 2. It prepares the product's render: the frame parameters, with the
+//    frame's shutter, the film's layout, a pass counter of the product's
+//    samples per pixel, the counter every device takes its passes from, one
+//    host film per device, which the device hands its film to, and one run
+//    and one watch per device. With a display, the devices copy their films
+//    into the host films after every batch; with a progress, between two
+//    batches when a checkpoint asks. A resumed product also gets its
+//    checkpoint's film, as one more device's that is done.
+// 3. Start, on the thread of the first device to reach the product, begins
+//    its phase, whose line waits, and has the counter count into it; with
+//    a progress, tells it the product renders, from its films.
+// 4. Show, once the products before it are finished, shows the phase's
+//    line and, with a display, starts a host thread of the display's own
+//    that merges the films into the render buffers every 250 ms and shows
+//    the whole window.
+// 5. Finish, once every device has returned from the product: a product
+//    never started is left as it is; a failed one fails its phase and its
+//    progress. Otherwise a counter left with passes never taken, unless
+//    stopped, means no device could render, which fails the pass. The
+//    phase ends as the last device returned, and the merge, a phase with no
+//    line, merges the host films into the render buffers, in the devices'
+//    order, and shows them once more. Each phase keeps its time, as its
+//    ProgressPhase measured it, in the product's statistics; so does each
+//    device's passes and time, which a debug line gives with its share of
+//    the product's passes, and each batch, which a trace line gives, all
+//    written after the render, never from it. The progress, if any, is told
+//    the passes the merge took in.
+// 6. If the product has a denoised var, and its counter was not stopped,
 //    the color is denoised from the albedo and the normal into the first
 //    such buffer, which is copied into the others; the display is updated
 //    once more, whole.
@@ -75,6 +74,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -88,6 +88,7 @@
 #include "denoiser.h"
 #include "device_lines.h"
 #include "frame_progress.h"
+#include "frame_render.h"
 #include "render_vars.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
@@ -100,7 +101,6 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
-#include "umbra/device/device_threads.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/worker_figures.h"
@@ -130,11 +130,6 @@ device::FrameParameters FrameOf(const RenderProduct& product,
       .mirroring = mirroring,
   };
 }
-
-// How often the watch of a run control looks whether the run is asked to
-// stop: often enough that a signal stops the devices within a batch or so,
-// rarely enough to cost nothing.
-constexpr std::chrono::milliseconds kStopPoll{20};
 
 // How often a display's thread merges the devices' films and shows the
 // whole window: often enough to watch the noise clear, rarely enough that
@@ -199,110 +194,10 @@ std::string Names(std::span<device::Device* const> devices) {
   return names;
 }
 
-// The position of `device` among `devices`.
-std::size_t IndexOf(std::span<device::Device* const> devices,
-                    const device::Device& device) {
-  return static_cast<std::size_t>(std::ranges::distance(
-      devices.begin(), std::ranges::find(devices, &device)));
-}
-
 // The element of `items` at `index`, which is within it.
 template <typename T>
 T& At(std::span<T> items, std::size_t index) {
   return items.subspan(index, 1).front();
-}
-
-// What one device's thread keeps of its render, besides its film: written
-// by that thread only, and read once every device has returned.
-struct DeviceRun {
-  // The batches the device rendered, when they are traced.
-  device::BatchLog batches;
-  // Its time rendering, between two reads of the clock on its thread.
-  std::chrono::steady_clock::duration time{};
-};
-
-// A product's render on its devices: what each device's host thread reads.
-struct DeviceRender {
-  // The devices, each rendering on a host thread of its own.
-  std::span<device::Device* const> devices;
-  // The product's frame parameters.
-  const device::FrameParameters* frame;
-  // The counter the devices take the product's passes from.
-  device::PassCounter* passes;
-  // One host film per device, in their order, which it hands its film to.
-  std::span<device::HostFilm> films;
-  // One run per device, in their order.
-  std::span<DeviceRun> runs;
-  // One watch per device, in their order, which a checkpoint reads.
-  std::span<DeviceWatch> watches;
-  // What asks the run to stop; null when nothing does.
-  const RunControl* UMBRA_NULLABLE control;
-  // The passes the film of a resumed product's checkpoint holds, which no
-  // device renders; 0 for a product rendered from nothing.
-  std::uint64_t held = 0;
-};
-
-// Stops `passes` once `control` asks the run to stop, polling it every
-// kStopPoll until `stop` is requested.
-void WatchStop(const std::stop_token& stop, const RunControl& control,
-               device::PassCounter& passes) {
-  std::mutex mutex;
-  std::condition_variable_any wake;
-  std::unique_lock lock(mutex);
-  while (!stop.stop_requested()) {
-    if (control.requested() != RunStop::kNone) {
-      passes.Stop();
-      return;
-    }
-    wake.wait_for(lock, stop, kStopPoll, [] { return false; });
-  }
-}
-
-// Renders `render`'s product on every device at once, each on a host
-// thread of its own, while `feed`'s display, if any, shows it from a thread
-// of its own, until every device is done. Fails as OnEachDevice does, or
-// with kUnavailable when no device took the product's passes.
-std::expected<void, Error> RenderOnDevices(const DeviceRender& render,
-                                           const DisplayFeed& feed) {
-  // Shows the product until the devices are done, then ends.
-  std::optional<std::jthread> shown;
-  if (feed.display != nullptr) {
-    shown.emplace(Feed, std::ref(*feed.display), std::cref(feed));
-  }
-  // Stops the counter once the run is asked to stop, until the devices are
-  // done.
-  std::optional<std::jthread> watched;
-  if (render.control != nullptr) {
-    watched.emplace(WatchStop, std::cref(*render.control),
-                    std::ref(*render.passes));
-  }
-  auto rendered =
-      device::OnEachDevice(render.devices, [&render](device::Device& device) {
-        const std::size_t index = IndexOf(render.devices, device);
-        DeviceRun& run = At(render.runs, index);
-        const auto start = std::chrono::steady_clock::now();
-        auto result = device.Render(*render.frame, *render.passes,
-                                    At(render.films, index), run.batches);
-        run.time = std::chrono::steady_clock::now() - start;
-        At(render.watches, index).done.store(true, std::memory_order_release);
-        return result;
-      });
-  watched.reset();
-  shown.reset();
-  if (!rendered.has_value()) {
-    return rendered;
-  }
-  // Every device returned without error, yet passes were left, and the
-  // counter was not stopped: none of them takes passes of this product.
-  if (!render.passes->IsStopped() &&
-      render.passes->taken() < render.passes->count()) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("no device rendered '{}': {} {} no passes",
-                          feed.product->file, Names(render.devices),
-                          render.devices.size() == 1 ? "takes" : "take")));
-  }
-  return {};
 }
 
 // The pixels of `product`'s data window.
@@ -367,34 +262,35 @@ std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
   return percentages;
 }
 
-// Each counted device's part of `render`'s product (see
-// device::Device::IsCounted), from its film and its run, in the devices'
-// order; logs each at debug, with its share of the product's passes, then
-// each batch it recorded at trace.
-std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
-                                              const RenderProduct& product) {
-  std::vector<DeviceRenderStatistics> devices;
-  devices.reserve(render.devices.size());
+// Each counted device's part of `render`'s product, rendered on `devices`
+// (see device::Device::IsCounted), from its film and its run, in the
+// devices' order; logs each at debug, with its share of the product's
+// passes, then each batch it recorded at trace.
+std::vector<DeviceRenderStatistics> DevicesOf(
+    std::span<device::Device* const> devices, const ProductRender& render,
+    const RenderProduct& product) {
+  std::vector<DeviceRenderStatistics> counted;
+  counted.reserve(devices.size());
   std::vector<std::uint64_t> passes;
-  passes.reserve(render.devices.size());
+  passes.reserve(devices.size());
   std::vector<std::size_t> indices;
-  indices.reserve(render.devices.size());
-  for (std::size_t index = 0; index < render.devices.size(); ++index) {
-    if (!At(render.devices, index)->IsCounted()) {
+  indices.reserve(devices.size());
+  for (std::size_t index = 0; index < devices.size(); ++index) {
+    if (!At(devices, index)->IsCounted()) {
       continue;
     }
     indices.push_back(index);
-    devices.push_back({
-        .name = std::string(At(render.devices, index)->name()),
+    counted.push_back({
+        .name = std::string(At(devices, index)->name()),
         .passes = PassesOf(At(render.films, index)),
         .time = At(render.runs, index).time,
     });
-    passes.push_back(devices.back().passes);
+    passes.push_back(counted.back().passes);
   }
   const std::vector<std::uint64_t> shares =
       PercentagesOf(passes, render.passes->count());
-  for (std::size_t index = 0; index < devices.size(); ++index) {
-    const DeviceRenderStatistics& device = At(std::span(devices), index);
+  for (std::size_t index = 0; index < counted.size(); ++index) {
+    const DeviceRenderStatistics& device = At(std::span(counted), index);
     const DeviceRun& run = At(render.runs, At(std::span(indices), index));
     UMBRA_LOG_DEBUG(kDevice, "render {} {}: {} passes ({}%) in {}",
                     product.file, device.name, core::FormatCount(device.passes),
@@ -407,17 +303,16 @@ std::vector<DeviceRenderStatistics> DevicesOf(const DeviceRender& render,
                       core::FormatDuration(batch.time));
     }
   }
-  return devices;
+  return counted;
 }
 
-// The remote workers' parts of `render`'s product, in the devices' order;
-// logs each at debug.
-std::vector<device::WorkerFigures> WorkersOf(const DeviceRender& render,
+// The remote workers' parts of `render`'s product, in the devices' order,
+// as each device's thread read them; logs each at debug.
+std::vector<device::WorkerFigures> WorkersOf(const ProductRender& render,
                                              const RenderProduct& product) {
   std::vector<device::WorkerFigures> workers;
-  for (const device::Device* const device : render.devices) {
-    std::ranges::move(device->last_render_workers(),
-                      std::back_inserter(workers));
+  for (const DeviceRun& run : render.runs) {
+    std::ranges::copy(run.workers, std::back_inserter(workers));
   }
   for (const device::WorkerFigures& worker : workers) {
     UMBRA_LOG_DEBUG(kDevice, "{}",
@@ -544,39 +439,6 @@ std::expected<void, Error> WriteResumed(const CheckpointProduct& resumed,
     }
     return std::expected<void, Error>();
   });
-}
-
-// Renders `render`'s product as RenderOnDevices does, in `phase`, which it
-// ends, then merges its films; keeps both phases' figures in `statistics`,
-// and gives the passes merged.
-std::expected<device::PassRanges, Error> RenderAndMerge(
-    const DeviceRender& render, const DisplayFeed& feed,
-    core::ProgressPhase& phase, ProductStatistics& statistics) {
-  if (auto rendered = RenderOnDevices(render, feed); !rendered.has_value()) {
-    return std::unexpected(std::move(rendered.error()));
-  }
-  const std::uint64_t pixels = PixelsOf(*feed.product);
-  std::vector<DeviceRenderStatistics> devices =
-      DevicesOf(render, *feed.product);
-  // A product the run stopped ends at the passes its devices rendered, not
-  // at its samples per pixel.
-  if (render.passes->IsStopped()) {
-    std::uint64_t rendered = render.held;
-    for (const DeviceRenderStatistics& device : devices) {
-      rendered += device.passes;
-    }
-    phase.SetTotal(rendered);
-  }
-  statistics.render = {
-      .time = phase.Finish({{.value = pixels, .noun = "pixels"}}),
-      .samples_per_pixel = render.passes->count(),
-      .pixels = pixels,
-      .devices = std::move(devices),
-      .workers = WorkersOf(render, *feed.product),
-  };
-  device::PassRanges ranges;
-  statistics.merge = Merge(feed, ranges);
-  return ranges;
 }
 
 // The render buffers a denoise reads and writes among `bindings`: the first
@@ -735,10 +597,124 @@ pxr::TfToken AovName(RenderVarSource source) {
   return kNames.at(static_cast<std::size_t>(source));
 }
 
+namespace {
+
+// The pass counter of a product of `frame`: of every pass, or of those
+// `resumed`'s checkpoint, if any, does not hold. It counts into the
+// product's phase once the product starts (PassCounter::SetProgress).
+device::PassCounter CounterOf(const device::FrameParameters& frame,
+                              const CheckpointProduct* UMBRA_NULLABLE resumed) {
+  return resumed == nullptr ? device::PassCounter(frame.samples_per_pixel)
+                            : device::PassCounter(frame.samples_per_pixel,
+                                                  resumed->ranges, nullptr);
+}
+
+// How many films a product of `devices` devices merges: one per device,
+// then a resumed product's checkpoint's, if `resumed`, which a merge and a
+// checkpoint read as one more device's that is done.
+std::size_t FilmCount(std::size_t devices,
+                      const CheckpointProduct* UMBRA_NULLABLE resumed) {
+  return devices + (resumed != nullptr ? 1 : 0);
+}
+
+// The frame parameters of `product`, with the frame's `settings`, rendering
+// `vars`: copied after every batch for a `display`, if any, and only at the
+// end otherwise.
+device::FrameParameters ParametersOf(const RenderProduct& product,
+                                     const device::FrameParameters& settings,
+                                     std::span<const device::FilmVar> vars,
+                                     Display* UMBRA_NULLABLE display) {
+  return FrameOf(product, settings, vars,
+                 display != nullptr ? device::FilmMirroring::kEveryBatch
+                                    : device::FilmMirroring::kAtTheEnd);
+}
+
+}  // namespace
+
+// A product's render, from Execute to Finish: what the devices read and
+// write, and what the pass shows and merges. It never moves, since the
+// frame parameters, the render and the display's feed view its members.
+struct RenderPass::Prepared {
+  // The render of `pass`'s product, as SetProduct and SetTracking gave
+  // it, into the buffers of `bindings`, on its devices. The product and
+  // the frame parameters of its settings must be set.
+  Prepared(const RenderPass& pass,
+           const pxr::HdRenderPassAovBindingVector& bindings)
+      : bound(BoundVarsOf(*pass.product_, bindings)),
+        denoise(DenoiseBuffersOf(bindings)),
+        frame(ParametersOf(*pass.product_, *pass.frame_, bound.rendered,
+                           pass.display_)),
+        // The devices plan the same layout; without one, for too many vars,
+        // they all fail, and nothing is merged.
+        layout(device::PlanFilm(frame).value_or(device::FilmLayout())),
+        passes(CounterOf(frame, pass.tracking_.resumed)),
+        films(FilmCount(pass.devices_.size(), pass.tracking_.resumed)),
+        watches(films.size()),
+        runs(RunsOf(pass.devices_.size(), passes.count())),
+        held(pass.tracking_.resumed != nullptr
+                 ? pass.tracking_.resumed->ranges.passes()
+                 : 0),
+        feed{
+            .display = pass.display_,
+            .product = pass.product_,
+            .vars = bound.shown,
+            .merge =
+                {
+                    .films = films,
+                    .layout = &layout,
+                    .vars = bound.rendered,
+                },
+        },
+        render{
+            .frame = &frame,
+            .passes = &passes,
+            .films = std::span(films).first(pass.devices_.size()),
+            .runs = runs,
+            .watches = std::span(watches).first(pass.devices_.size()),
+        } {
+    if (pass.tracking_.progress != nullptr) {
+      frame.copies = &copies;
+    }
+  }
+
+  // The vars the devices render and those a display shows, and the
+  // buffers the denoise reads and writes.
+  BoundVars bound;
+  DenoiseBuffers denoise;
+  // What a checkpoint asks the devices for copies of their films with.
+  device::CopyRequest copies;
+  // The product's frame parameters, and how its films lay out its vars.
+  device::FrameParameters frame;
+  device::FilmLayout layout;
+  // The counter its devices take its passes from.
+  device::PassCounter passes;
+  // One film, one watch per device, in their order, then a resumed
+  // product's checkpoint's.
+  std::vector<device::HostFilm> films;
+  std::vector<DeviceWatch> watches;
+  // One run per device, in their order.
+  std::vector<DeviceRun> runs;
+  // The passes the checkpoint's film holds, which no device renders.
+  std::uint64_t held;
+  // What the display shows, and what the devices render.
+  DisplayFeed feed;
+  ProductRender render;
+  // The render's phase, from the product's start on its first device.
+  std::optional<core::ProgressPhase> phase;
+  // Whether the display shows the product.
+  enum class Shown : std::uint8_t { kNo, kOnDisplay };
+  Shown displayed = Shown::kNo;
+  // The display's thread, while the product renders: destroyed first, so
+  // it stops before what it reads.
+  std::optional<std::jthread> display_thread;
+};
+
 RenderPass::RenderPass(pxr::HdRenderIndex* index,
                        const pxr::HdRprimCollection& collection,
                        std::span<device::Device* const> devices)
     : pxr::HdRenderPass(index, collection), devices_(devices) {}
+
+RenderPass::~RenderPass() = default;
 
 void RenderPass::SetProduct(const RenderProduct& product,
                             const device::FrameParameters& frame,
@@ -754,6 +730,10 @@ void RenderPass::SetProduct(const RenderProduct& product,
 
 void RenderPass::SetTracking(ProductTracking tracking) { tracking_ = tracking; }
 
+const ProductRender* UMBRA_NULLABLE RenderPass::render() const {
+  return prepared_ != nullptr ? &prepared_->render : nullptr;
+}
+
 std::expected<void, Error> RenderPass::TakeResult() {
   return std::exchange(result_, std::nullopt)
       .value_or(std::unexpected(
@@ -762,139 +742,145 @@ std::expected<void, Error> RenderPass::TakeResult() {
 
 void RenderPass::_Execute(const pxr::HdRenderPassStateSharedPtr& state,
                           const pxr::TfTokenVector& /*render_tags*/) {
-  if (product_ == nullptr) {
+  prepared_.reset();
+  result_.reset();
+  if (product_ == nullptr || frame_ == nullptr || statistics_ == nullptr) {
     result_ = std::unexpected(
         Error(ErrorCode::kInternal, "the render pass has no product"));
     return;
   }
-  const pxr::HdRenderPassAovBindingVector& bindings = state->GetAovBindings();
-  const BoundVars bound = BoundVarsOf(*product_, bindings);
-  const DenoiseBuffers denoise = DenoiseBuffersOf(bindings);
-  end_ = ProductEnd::kWhole;
-  // A product whose counter was stopped holds fewer passes than it asks
-  // for, and is not written: denoising it would be wasted.
-  result_ = Render(bound.rendered, bound.shown).and_then([&] {
-    return end_ == ProductEnd::kStopped ? std::expected<void, Error>()
-                                        : Denoise(denoise);
-  });
+  auto prepared = std::make_unique<Prepared>(*this, state->GetAovBindings());
+  if (auto started = StartFilms(*prepared); !started.has_value()) {
+    result_ = std::unexpected(std::move(started.error()));
+    return;
+  }
+  prepared_ = std::move(prepared);
+}
+
+std::expected<void, Error> RenderPass::StartFilms(Prepared& prepared) const {
+  WatchDevices(devices_, std::span(prepared.watches).first(devices_.size()));
+  if (tracking_.resumed == nullptr || prepared.films.empty() ||
+      prepared.watches.empty()) {
+    return {};
+  }
+  // No device renders into it: a checkpoint takes it as it is.
+  prepared.watches.back().begun.store(true, std::memory_order_release);
+  prepared.watches.back().done.store(true, std::memory_order_release);
+  return WriteResumed(*tracking_.resumed, *product_, prepared.frame,
+                      prepared.layout, prepared.films.back());
+}
+
+void RenderPass::Start() {
+  if (prepared_ == nullptr || product_ == nullptr) {
+    return;
+  }
+  Prepared& prepared = *prepared_;
+  prepared.phase.emplace(std::format("Rendering {}", product_->file), "spp",
+                         prepared.frame.samples_per_pixel,
+                         core::ProgressRate::kShown,
+                         core::ProgressLine::kLater);
+  prepared.passes.SetProgress(*prepared.phase);
+  if (tracking_.progress != nullptr) {
+    tracking_.progress->BeginProduct(tracking_.index,
+                                     {
+                                         .films = prepared.films,
+                                         .layout = &prepared.layout,
+                                         .copies = &prepared.copies,
+                                         .devices = prepared.watches,
+                                     });
+  }
+}
+
+void RenderPass::Show() {
+  if (prepared_ == nullptr) {
+    return;
+  }
+  Prepared& prepared = *prepared_;
+  if (prepared.phase.has_value()) {
+    prepared.phase->ShowLine();
+  }
   if (display_ != nullptr) {
-    if (result_->has_value() && !denoise.outputs.empty()) {
+    prepared.displayed = Prepared::Shown::kOnDisplay;
+    prepared.display_thread.emplace(Feed, std::ref(*display_),
+                                    std::cref(prepared.feed));
+  }
+}
+
+void RenderPass::Finish(ProductEnd end,
+                        std::chrono::steady_clock::time_point returned) {
+  if (prepared_ == nullptr) {
+    return;
+  }
+  // Destroyed as Finish returns, once nothing views it any more.
+  const std::unique_ptr<Prepared> prepared = std::move(prepared_);
+  prepared->display_thread.reset();
+  std::expected<void, Error> result;
+  if (end == ProductEnd::kFailed) {
+    EndTracking(std::unexpected(Error(ErrorCode::kInternal, "failed")),
+                prepared->bound.rendered);
+  } else if (end != ProductEnd::kNotStarted) {
+    const auto merged = Merge(*prepared, end, returned);
+    EndTracking(merged, prepared->bound.rendered);
+    // A product whose counter was stopped holds fewer passes than it asks
+    // for, and is not written: denoising it would be wasted.
+    result = merged.and_then([&](const device::PassRanges& /*ranges*/) {
+      return end == ProductEnd::kStopped ? std::expected<void, Error>()
+                                         : Denoise(prepared->denoise);
+    });
+  }
+  if (prepared->displayed == Prepared::Shown::kOnDisplay &&
+      display_ != nullptr) {
+    if (end == ProductEnd::kRendered && result.has_value() &&
+        !prepared->denoise.outputs.empty()) {
       display_->Update(product_->window);
     }
     display_->End();
   }
+  result_ = std::move(result);
 }
 
-std::expected<void, Error> RenderPass::Render(
-    std::span<const device::FilmVar> vars, std::span<const RenderedVar> shown) {
-  if (product_ == nullptr || frame_ == nullptr || statistics_ == nullptr) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal, "the render pass has no product"));
-  }
+std::expected<device::PassRanges, Error> RenderPass::Merge(
+    Prepared& prepared, ProductEnd end,
+    std::chrono::steady_clock::time_point returned) {
   const RenderProduct& product = *product_;
-  // What a checkpoint asks the devices for copies of their films with.
-  device::CopyRequest copies;
-  // With a display, the devices copy their films after every batch for it.
-  device::FrameParameters frame =
-      FrameOf(product, *frame_, vars,
-              display_ != nullptr ? device::FilmMirroring::kEveryBatch
-                                  : device::FilmMirroring::kAtTheEnd);
-  if (tracking_.progress != nullptr) {
-    frame.copies = &copies;
+  const ProductRender& render = prepared.render;
+  // Every device returned, yet passes were left, and the counter was not
+  // stopped: none of them takes passes of this product.
+  if (end == ProductEnd::kRendered &&
+      render.passes->taken() < render.passes->count()) {
+    return std::unexpected(Error(
+        ErrorCode::kUnavailable,
+        std::format("no device rendered '{}': {} {} no passes", product.file,
+                    Names(devices_), devices_.size() == 1 ? "takes" : "take")));
   }
-  // The devices plan the same layout; without one, for too many vars, they
-  // all fail, and nothing is merged.
-  const device::FilmLayout layout =
-      device::PlanFilm(frame).value_or(device::FilmLayout());
-  return RenderOnce(frame, layout, copies, vars, shown);
-}
-
-namespace {
-
-// The pass counter of a product of `frame`, counting into `phase`, whose
-// total it sets: of every pass, or of those `resumed`'s checkpoint, if any,
-// does not hold.
-device::PassCounter PassesOf(const device::FrameParameters& frame,
-                             const CheckpointProduct* UMBRA_NULLABLE resumed,
-                             core::ProgressPhase& phase) {
-  phase.SetTotal(frame.samples_per_pixel);
-  return resumed == nullptr
-             ? device::PassCounter(frame.samples_per_pixel, &phase)
-             : device::PassCounter(frame.samples_per_pixel, resumed->ranges,
-                                   &phase);
-}
-
-// How many films a product of `devices` devices merges: one per device,
-// then a resumed product's checkpoint's, if `resumed`, which a merge and a
-// checkpoint read as one more device's that is done.
-std::size_t FilmCount(std::size_t devices,
-                      const CheckpointProduct* UMBRA_NULLABLE resumed) {
-  return devices + (resumed != nullptr ? 1 : 0);
-}
-
-}  // namespace
-
-std::expected<void, Error> RenderPass::RenderOnce(
-    const device::FrameParameters& frame, const device::FilmLayout& layout,
-    device::CopyRequest& copies, std::span<const device::FilmVar> vars,
-    std::span<const RenderedVar> shown) {
-  const CheckpointProduct* UMBRA_NULLABLE const resumed = tracking_.resumed;
-  // The phase ends, failed, before the error is reported.
-  core::ProgressPhase phase(std::format("Rendering {}", product_->file), "spp",
-                            core::ProgressRate::kShown);
-  device::PassCounter passes = PassesOf(frame, resumed, phase);
-  std::vector<device::HostFilm> films(FilmCount(devices_.size(), resumed));
-  std::vector<DeviceWatch> watches(films.size());
-  if (auto started = StartFilms(frame, layout, films, watches);
-      !started.has_value()) {
-    return started;
+  const std::uint64_t pixels = PixelsOf(product);
+  std::vector<DeviceRenderStatistics> devices =
+      DevicesOf(devices_, render, product);
+  if (!prepared.phase.has_value()) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal,
+              std::format("{} rendered without starting", product.file)));
   }
-  std::vector<DeviceRun> runs = RunsOf(devices_.size(), passes.count());
-  const DeviceRender render{
-      .devices = devices_,
-      .frame = &frame,
-      .passes = &passes,
-      .films = std::span(films).first(devices_.size()),
-      .runs = runs,
-      .watches = std::span(watches).first(devices_.size()),
-      .control = tracking_.control,
-      .held = resumed != nullptr ? resumed->ranges.passes() : 0,
+  core::ProgressPhase& phase = *prepared.phase;
+  // A product the run stopped ends at the passes its devices rendered, not
+  // at its samples per pixel.
+  if (end == ProductEnd::kStopped) {
+    std::uint64_t rendered = prepared.held;
+    for (const DeviceRenderStatistics& device : devices) {
+      rendered += device.passes;
+    }
+    phase.SetTotal(rendered);
+  }
+  statistics_->render = {
+      .time = phase.FinishAt(returned, {{.value = pixels, .noun = "pixels"}}),
+      .samples_per_pixel = render.passes->count(),
+      .pixels = pixels,
+      .devices = std::move(devices),
+      .workers = WorkersOf(render, product),
   };
-  const DisplayFeed feed{
-      .display = display_,
-      .product = product_,
-      .vars = shown,
-      .merge = {.films = films, .layout = &layout, .vars = vars},
-  };
-  BeginTracking({
-      .films = films,
-      .layout = &layout,
-      .copies = &copies,
-      .devices = watches,
-  });
-  const auto merged = RenderAndMerge(render, feed, phase, *statistics_);
-  end_ = passes.IsStopped() ? ProductEnd::kStopped : ProductEnd::kWhole;
-  EndTracking(merged, vars);
-  return merged.transform([](const device::PassRanges& /*ranges*/) {});
-}
-
-std::expected<void, Error> RenderPass::StartFilms(
-    const device::FrameParameters& frame, const device::FilmLayout& layout,
-    std::span<device::HostFilm> films, std::span<DeviceWatch> watches) const {
-  WatchDevices(devices_, watches);
-  if (tracking_.resumed == nullptr || films.empty() || watches.empty()) {
-    return {};
-  }
-  // No device renders into it: a checkpoint takes it as it is.
-  watches.back().done.store(true, std::memory_order_release);
-  return WriteResumed(*tracking_.resumed, *product_, frame, layout,
-                      films.back());
-}
-
-void RenderPass::BeginTracking(const RenderingProduct& rendering) const {
-  if (tracking_.progress != nullptr) {
-    tracking_.progress->BeginProduct(tracking_.index, rendering);
-  }
+  device::PassRanges ranges;
+  statistics_->merge = internal::Merge(prepared.feed, ranges);
+  return ranges;
 }
 
 void RenderPass::EndTracking(

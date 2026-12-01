@@ -12,6 +12,8 @@ umbra_add_test(
   SOURCES
   buffer_layout_test.cc
   dicing_test.cc
+  frame_progress_test.cc
+  frame_render_test.cc
   hints_test.cc
   ies_tilt_test.cc
   motion_samples_test.cc
@@ -19,6 +21,8 @@ umbra_add_test(
   subdivision_test.cc
   "${PROJECT_SOURCE_DIR}/src/delegate/buffer_layout.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/dicing.cc"
+  "${PROJECT_SOURCE_DIR}/src/delegate/frame_progress.cc"
+  "${PROJECT_SOURCE_DIR}/src/delegate/frame_render.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/hints.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/motion_samples.cc"

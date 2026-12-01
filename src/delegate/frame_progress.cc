@@ -40,6 +40,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
@@ -140,10 +141,10 @@ void FrameProgress::BeginFrame(std::optional<double> frame,
         .stage = Stage::kPending,
         .ranges = {},
         .buffers = {},
+        .rendering = std::nullopt,
+        .serial = 0,
     });
   }
-  rendering_index_.reset();
-  rendering_.reset();
 }
 
 void FrameProgress::BeginProduct(std::size_t index,
@@ -152,24 +153,21 @@ void FrameProgress::BeginProduct(std::size_t index,
   if (index >= entries_.size()) {
     return;
   }
-  entries_.at(index).stage = Stage::kRendering;
-  rendering_index_ = index;
-  rendering_ = rendering;
-  ++serial_;
+  Entry& entry = entries_.at(index);
+  entry.stage = Stage::kRendering;
+  entry.rendering = rendering;
+  entry.serial = ++serial_;
 }
 
 void FrameProgress::EndProduct(std::size_t index,
                                std::optional<device::PassRanges> ranges,
                                std::vector<std::span<const float>> buffers) {
   const std::scoped_lock lock(mutex_);
-  if (rendering_index_ == index) {
-    rendering_index_.reset();
-    rendering_.reset();
-  }
   if (index >= entries_.size()) {
     return;
   }
   Entry& entry = entries_.at(index);
+  entry.rendering.reset();
   if (!ranges.has_value()) {
     entry.stage = Stage::kPending;
     return;
@@ -182,11 +180,10 @@ void FrameProgress::EndProduct(std::size_t index,
 void FrameProgress::EndFrame() {
   const std::scoped_lock lock(mutex_);
   state_ = FrameState::kEnded;
-  rendering_index_.reset();
-  rendering_.reset();
   for (Entry& entry : entries_) {
     entry.stage = Stage::kPending;
     entry.buffers.clear();
+    entry.rendering.reset();
   }
 }
 
@@ -203,8 +200,8 @@ std::optional<CheckpointFrame> FrameProgress::Checkpoint(
       return std::nullopt;
     }
   }
-  if (const std::optional<Raised> raised = Raise(frame); raised.has_value()) {
-    while (!stop.stop_requested() && !IsAnswered(*raised)) {
+  if (const std::vector<Raised> raised = Raise(frame); !raised.empty()) {
+    while (!stop.stop_requested() && !IsAnswered(raised)) {
       std::this_thread::sleep_for(kPoll);
     }
   }
@@ -221,29 +218,58 @@ std::optional<CheckpointFrame> FrameProgress::Checkpoint(
   return checkpoint;
 }
 
-std::optional<FrameProgress::Raised> FrameProgress::Raise(
+std::vector<FrameProgress::Raised> FrameProgress::Raise(
     std::optional<double> frame) {
   const std::scoped_lock lock(mutex_);
-  if (state_ != FrameState::kStarted || frame_ != frame ||
-      !rendering_.has_value()) {
-    return std::nullopt;
+  std::vector<Raised> raised;
+  if (state_ != FrameState::kStarted || frame_ != frame) {
+    return raised;
   }
-  return Raised{.serial = serial_, .request = rendering_->copies->Raise()};
+  std::size_t index = 0;
+  for (const Entry& entry : entries_) {
+    if (entry.rendering.has_value()) {
+      raised.push_back({
+          .index = index,
+          .serial = entry.serial,
+          .request = entry.rendering->copies->Raise(),
+      });
+    }
+    ++index;
+  }
+  return raised;
 }
 
-bool FrameProgress::IsAnswered(const Raised& raised) {
+bool FrameProgress::IsAnswered(std::span<const Raised> raised) {
   const std::scoped_lock lock(mutex_);
-  if (!rendering_.has_value() || serial_ != raised.serial) {
-    return true;
+  // Each product still rendering of those raised, with its request: one
+  // that has ended copies nothing more.
+  std::vector<std::pair<const RenderingProduct*, std::uint64_t>> rendering;
+  rendering.reserve(raised.size());
+  for (const Raised& one : raised) {
+    const Entry* const UMBRA_NULLABLE entry =
+        one.index < entries_.size() ? &entries_.at(one.index) : nullptr;
+    if (entry != nullptr && entry->rendering.has_value() &&
+        entry->serial == one.serial) {
+      rendering.emplace_back(&*entry->rendering, one.request);
+    }
   }
-  const RenderingProduct& rendering = *rendering_;
+  return std::ranges::all_of(rendering, [](const auto& product) {
+    return IsAnswered(*product.first, product.second);
+  });
+}
+
+bool FrameProgress::IsAnswered(const RenderingProduct& rendering,
+                               std::uint64_t request) {
   return std::ranges::all_of(
       std::views::zip(rendering.films, rendering.devices),
-      [&raised](const auto& pair) {
+      [request](const auto& pair) {
         const auto& [film, device] = pair;
+        // A device that has not begun copies nothing until it does, and its
+        // film holds no pass until then.
         return device.wait == DeviceWait::kSkipped ||
+               !device.begun.load(std::memory_order_acquire) ||
                device.done.load(std::memory_order_acquire) ||
-               film.request() >= raised.request;
+               film.request() >= request;
       });
 }
 
@@ -252,8 +278,7 @@ CheckpointFrame FrameProgress::Build(std::optional<double> frame) {
   const bool started = state_ == FrameState::kStarted && frame_ == frame;
   CheckpointFrame checkpoint{.frame = frame, .products = {}, .files = {}};
   checkpoint.products.reserve(entries_.size());
-  for (std::size_t index = 0; index < entries_.size(); ++index) {
-    const Entry& entry = entries_.at(index);
+  for (const Entry& entry : entries_) {
     CheckpointProduct& product =
         checkpoint.products.emplace_back(Empty(entry.product));
     if (!started) {
@@ -262,9 +287,9 @@ CheckpointFrame FrameProgress::Build(std::optional<double> frame) {
     product.file = entry.product.file;
     if (entry.stage == Stage::kRendered) {
       CopyRendered(entry.buffers, entry.ranges, product);
-    } else if (entry.stage == Stage::kRendering && rendering_index_ == index &&
-               rendering_.has_value()) {
-      MergeRendering(*rendering_, product);
+    } else if (entry.stage == Stage::kRendering &&
+               entry.rendering.has_value()) {
+      MergeRendering(*entry.rendering, product);
     }
   }
   return checkpoint;

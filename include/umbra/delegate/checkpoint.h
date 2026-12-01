@@ -11,10 +11,11 @@
 // written, or cancelled, nothing of the frame in progress kept; it may also
 // stop suspended, with a checkpoint to resume from, or fail. Two requests
 // move it from running: suspend and cancel, which the process's signals
-// make (RunControl). Either stops the counter of the product rendering
-// (device::PassCounter::Stop): every device finishes the batch it holds and
-// takes no other, so the run stops within one batch, without losing a pass
-// a device has rendered.
+// make (RunControl). Either stops the counters of the products rendering
+// (device::PassCounter::Stop), several when a device has moved on to the
+// next product while others finish one: every device finishes the batch it
+// holds and takes no other, so the run stops within one batch, without losing a
+// pass a device has rendered.
 //
 // What a run has rendered of a frame in progress is the films of its
 // products: for each render var a device renders, the running mean of the
@@ -25,7 +26,7 @@
 // renders the others: its images are those of a run that never stopped, up
 // to the rounding of the merge. A checkpoint is therefore, for the frame in
 // progress, each product's merged films with the ranges of their passes: a
-// product rendered holds all its passes, the product rendering those its
+// product rendered holds all its passes, a product rendering those its
 // devices had rendered when their films were copied, and a product not
 // started none.
 //

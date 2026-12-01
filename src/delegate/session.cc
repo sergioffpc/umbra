@@ -46,7 +46,7 @@
 //    and the render passes their renders, each commit the textures the
 //    devices hold, and EndFrame that the frame is written. A run asked to
 //    stop (include/umbra/delegate/checkpoint.h) renders no frame from then
-//    on, nor any product of the frame rendering after the one rendering.
+//    on, nor start any product of the frame rendering it has not started.
 
 #include "umbra/delegate/session.h"
 
