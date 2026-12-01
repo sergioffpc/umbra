@@ -970,8 +970,9 @@ request runs only the jobs the kinds of files it changes need
 Python and the workflows it does not build from, and the builds and
 sanitizers for the rest. Each build job keeps its preset's compiler cache
 between runs, and the lint job clang-tidy's results, so that a change to
-one file recompiles and re-analyses little more than that file. The jobs
-and their caches are in
+one file recompiles and re-analyses little more than that file. A push to
+`develop` also measures the coverage of every source file, for information
+and with no minimum. The jobs and their caches are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands).
 
 ### Code that teaches

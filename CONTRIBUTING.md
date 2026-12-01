@@ -375,8 +375,9 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
 `check --preset debug`, `check --preset release`, `check-asan`,
 `check-tsan` and `check-rtsan`, then `audit` on their build tree, and the
-`cluster` job runs `check-cluster --preset release`; `lint` runs `lint`,
-which checks the formatting too, and `modules`; the other jobs
+`cluster` job runs `check-cluster --preset release`; `coverage` runs
+`coverage`, then `coverage-summary`; `lint` runs `lint`, which checks the
+formatting too, and `modules`; the other jobs
 run the commands that check what CI checks, such as `pin`, `third-party`,
 `descriptions` and `release-image`.
 
@@ -385,7 +386,7 @@ Each build job keeps its preset's ccache between runs, with
 cache of its branch, or else of the branch it merges into, and saves its own
 even when it fails, with `ccache --show-stats` in its log. A push to
 `develop` saves the cache that the pull requests start from. Each preset's
-cache holds at most 500 MB, so the five fit in the repository's cache quota
+cache holds at most 500 MB, so the six fit in the repository's cache quota
 beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
@@ -395,10 +396,14 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime` and `coverage` |
 
 `sanitize-realtime`, the RTSan build, is not a required check: it runs on
-every push to `develop`, not on pull requests. A pull request that changes a network parser, its fuzz targets or their build also
+every push to `develop`, not on pull requests. Nor is `coverage`, which runs
+on every push to `develop` and on dispatched runs, never on pull requests,
+and fails only when the build or a test does: it writes the coverage per
+module to the job's summary and keeps the HTML report as the
+`coverage-report` artifact of the run. A pull request that changes a network parser, its fuzz targets or their build also
 runs the `fuzz` workflow, which fuzzes its targets for two minutes in all
 under ASan and two under UBSan; the daily run on `develop` fuzzes them for an
 hour.
@@ -758,11 +763,17 @@ double focus_distance = 0.0;
   automated suite, in the same pull request, whatever the module: rendering,
   the network, the command line or files. A smaller change adds tests when
   the maintainers ask for them. Third-party dependencies are never tested.
-- There is no one-test-per-source rule and no coverage gate. The coverage
-  preset (`python3 -m forge coverage`: clang source-based coverage, merged
-  with llvm-profdata) writes llvm-cov reports of umbra's sources, tests
-  excluded, to `build/coverage/report/` (`summary.txt` and
-  `html/index.html`) for local use only; CI does not run it.
+- There is no one-test-per-source rule and no coverage gate: coverage
+  informs, with no minimum to meet. The coverage preset
+  (`python3 -m forge coverage`: clang source-based coverage, merged with
+  llvm-profdata) writes llvm-cov reports of every umbra source file, the
+  `umbra` executable's included, to `build/coverage/report/`
+  (`summary.txt` and `html/index.html`): a file no test reaches is listed at
+  0%. The tests and the bridges to the dependencies (`src/ext/`) are left
+  out, and the GPU module, which needs a GPU, is reported apart
+  (`gpu-summary.txt`). `python3 -m forge coverage-summary` prints the
+  coverage per module. CI's `coverage` job runs both on every push to
+  `develop`, for information only.
 - A tested source file gets one test file under `tests/<module>/`, mirroring
   the module tree.
 - Test bodies follow the same lint rules, except the function-size limit and

@@ -28,6 +28,8 @@ umbra_add_loadable_module(umbra_device_gpu_backend
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu
   LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
+# Needs a GPU to run: reported apart from the rest (UmbraCoverage.cmake).
+umbra_add_coverage_object(umbra_device_gpu_backend GPU)
 
 # The placeholder integrator's programs, which run the single-source code:
 # std::array's members are constexpr host functions, which device code calls

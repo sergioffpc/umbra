@@ -64,7 +64,7 @@
     },
     {
       "name": "coverage",
-      "displayName": "Coverage (local reports)",
+      "displayName": "Coverage (informative reports)",
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",

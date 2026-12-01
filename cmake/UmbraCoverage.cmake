@@ -1,21 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Source-based code coverage of the tests, for local reports only (the
-# coverage preset, `python3 -m forge coverage`). There is no coverage gate and
-# CI does not run it.
+# Source-based code coverage of every umbra source file (the coverage preset,
+# `python3 -m forge coverage`). It informs and never gates: there is no
+# minimum to meet. CI's coverage job runs it on every push to develop and on
+# manual dispatch, writes the coverage per module to the job's summary and
+# keeps the HTML report as an artifact; it runs on no pull request and no
+# ruleset requires it.
 #
 # With UMBRA_COVERAGE on, every umbra target is instrumented
-# (-fprofile-instr-generate -fcoverage-mapping). The coverage test preset sets
-# LLVM_PROFILE_FILE so that each test process writes a raw profile to
+# (-fprofile-instr-generate -fcoverage-mapping), the umbra executable
+# included. The coverage test preset sets LLVM_PROFILE_FILE so that each test
+# process, and each umbra a test starts, writes a raw profile to
 # <build>/profiles/, and the coverage-report target merges them with
-# llvm-profdata and writes the llvm-cov reports of umbra's own sources (tests
-# excluded) to <build>/report/: summary.txt and html/index.html. See
+# llvm-profdata and writes the llvm-cov reports to <build>/report/. See
 # GenerateCoverageReport.cmake.
 #
+# llvm-cov reports only the code of the objects it is given, so it is given
+# every test executable, the umbra executable and every module library: a
+# file no test reaches is listed at 0% instead of missing. The bridges
+# (src/ext) wrap the dependencies and stay out of the totals. The GPU module
+# needs a GPU to run, which CI does not have, so it is reported apart, from
+# its own objects.
+#
 # The settings apply through umbra_apply_coverage(<target>), called by the
-# helpers in UmbraModules.cmake; umbra_add_coverage_object(<target>) adds a
-# test executable to the report.
+# helpers in UmbraModules.cmake, which also call
+# umbra_map_coverage_headers(<target> <scope> <include root>) for each module
+# whose headers a target sees, and umbra_add_coverage_object(<target> [GPU])
+# for each test and module; umbra_add_coverage_object(<target> GPU) adds a
+# target to the GPU module's report.
 
 include_guard(GLOBAL)
 
@@ -41,21 +54,46 @@ function(umbra_apply_coverage target)
   target_link_options(${target} PRIVATE -fprofile-instr-generate)
 endfunction()
 
-function(umbra_add_coverage_object target)
+# A module's public headers are included through a link under the build tree
+# (UmbraModules.cmake), and the coverage mapping records the path a header
+# was found by. The map names them by their path in include/umbra/ instead,
+# so that they are reported with the module's sources and not taken for
+# generated files.
+function(umbra_map_coverage_headers target scope include_root)
   if(UMBRA_COVERAGE)
+    target_compile_options(${target} ${scope}
+      "-fcoverage-prefix-map=${include_root}/umbra=${PROJECT_SOURCE_DIR}/include/umbra")
+  endif()
+endfunction()
+
+function(umbra_add_coverage_object target)
+  if(NOT UMBRA_COVERAGE)
+    return()
+  endif()
+  if(ARGN STREQUAL "GPU")
+    set_property(GLOBAL APPEND PROPERTY UMBRA_COVERAGE_GPU_OBJECTS ${target})
+  else()
     set_property(GLOBAL APPEND PROPERTY UMBRA_COVERAGE_OBJECTS ${target})
   endif()
 endfunction()
 
-# Defines the coverage-report target once every test is known.
+# Returns the files of targets, "|"-separated, so that the list stays one
+# argument of the command.
+function(umbra_coverage_files out)
+  set(files "")
+  foreach(target IN LISTS ARGN)
+    list(APPEND files "$<TARGET_FILE:${target}>")
+  endforeach()
+  list(JOIN files "|" files)
+  set(${out} "${files}" PARENT_SCOPE)
+endfunction()
+
+# Defines the coverage-report target once every target is known.
 function(umbra_define_coverage_report)
   get_property(targets GLOBAL PROPERTY UMBRA_COVERAGE_OBJECTS)
-  # "|"-separated, so that the list stays one argument of the command.
-  set(objects "")
-  foreach(target IN LISTS targets)
-    list(APPEND objects "$<TARGET_FILE:${target}>")
-  endforeach()
-  list(JOIN objects "|" objects)
+  get_property(gpu_targets GLOBAL PROPERTY UMBRA_COVERAGE_GPU_OBJECTS)
+  umbra_coverage_files(objects ${targets})
+  umbra_coverage_files(gpu_objects ${gpu_targets})
   add_custom_target(coverage-report
     COMMAND "${CMAKE_COMMAND}"
             "-DPROFDATA=${UMBRA_LLVM_PROFDATA}"
@@ -64,8 +102,9 @@ function(umbra_define_coverage_report)
             "-DPROFILE_DIR=${PROJECT_BINARY_DIR}/profiles"
             "-DREPORT_DIR=${PROJECT_BINARY_DIR}/report"
             "-DOBJECTS=${objects}"
+            "-DGPU_OBJECTS=${gpu_objects}"
             -P "${PROJECT_SOURCE_DIR}/cmake/GenerateCoverageReport.cmake"
-    DEPENDS ${targets}
+    DEPENDS ${targets} ${gpu_targets}
     COMMENT "Generating the coverage report"
     VERBATIM)
 endfunction()
