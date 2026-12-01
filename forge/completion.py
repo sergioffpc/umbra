@@ -68,6 +68,13 @@ def shared() -> str:
         if not arg.flags and arg.values
     }
     positionals["help"] = [command.name for command in commands.COMMANDS]
+    free = {
+        f"{command.name} {flag}": ["file"]
+        for command in commands.COMMANDS
+        for arg in command.args()
+        if arg.flags and not arg.switch and not arg.values
+        for flag in arg.flags
+    }
     return "\n\n".join(
         [
             case_function(
@@ -85,6 +92,12 @@ def shared() -> str:
                 "Prints the values of the arguments of the command $1.",
                 positionals,
             ),
+            case_function(
+                "_forge_free",
+                "Prints file when the option $2 of the command $1 takes a"
+                " value of no fixed set.",
+                free,
+            ),
             f"""\
 # Prints the candidates for the word $1, after the word $2, of the command
 # $3, empty when the word is the command's; returns 1 when the word is a
@@ -97,6 +110,9 @@ _forge_candidates() {{
   if [[ -z "${{command}}" ]]; then
     echo {words(command_words())}
     return 0
+  fi
+  if [[ -n "$(_forge_free "${{command}}" "${{prev}}")" ]]; then
+    return 1
   fi
   candidates="$(_forge_values "${{command}}" "${{prev}}")"
   if [[ -z "${{candidates}}" && "${{cur}}" == -* ]]; then
@@ -114,12 +130,18 @@ _forge_candidates() {{
 
 BASH_ENTRY = """\
 # Completes the words of forge, or of python3 -m forge; for python3 with
-# anything else, leaves bash to complete file names.
+# anything else, completes as bash-completion does for python3 when it has
+# loaded its completion, and file names otherwise.
 _forge_complete() {
   local start=1
   if [[ "${COMP_WORDS[0]}" != forge ]]; then
     if [[ "${COMP_WORDS[1]-}" != -m || "${COMP_WORDS[2]-}" != forge ]]; then
       COMPREPLY=()
+      if declare -F _comp_cmd_python > /dev/null; then
+        _comp_cmd_python "$@"
+      elif declare -F _python > /dev/null; then
+        _python "$@"
+      fi
       return 0
     fi
     start=3

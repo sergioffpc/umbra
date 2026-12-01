@@ -836,7 +836,9 @@ double focus_distance = 0.0;
   forge's command line (what `check` derives from its options, the usage
   errors, the help and the shell completion). They have standard-library
   `unittest` tests beside them, `forge/*_test.py`, run with
-  `python3 -m forge bench --test`, as CI's `lint` job does.
+  `python3 -m forge bench --test`, as CI's `lint` job does. The test that
+  zsh accepts its completion script runs where zsh is installed, as in the
+  devcontainer, and is skipped elsewhere, as in CI.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...

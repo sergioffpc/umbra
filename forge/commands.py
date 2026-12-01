@@ -27,6 +27,7 @@ import importlib
 import os
 import pathlib
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -440,19 +441,36 @@ def build(options: Options) -> list[Step]:
     ]
 
 
+def labels_matched(label: str | None) -> set[str]:
+    """Returns the labels of CTEST_LABELS that a label regex matches, as
+    ctest matches it: anywhere in the label. None, or a regex that Python
+    cannot read, matches none."""
+    if label is None:
+        return set()
+    try:
+        pattern = re.compile(label)
+    except re.error:
+        return set()
+    return {name for name in CTEST_LABELS if pattern.search(name)}
+
+
 def check(options: Options = Options()) -> list[Step]:
     """Returns the steps that build a preset and run its tests.
 
-    What runs follows from the preset and the label:
+    What runs follows from the preset and the label, a regular expression
+    that ctest matches against each test's labels:
 
-    - the cluster label builds only the cluster test's target, which builds
-      umbra too, and runs the test last, in a network namespace that
-      forge.cluster_network makes, since forge itself stays in it;
+    - a label that matches the cluster label runs the tests last, in a
+      network namespace that forge.cluster_network makes, since forge itself
+      stays in it; when it matches no other label of CTEST_LABELS, only the
+      cluster test's target builds, which builds umbra too;
     - another label, with a sanitizer preset of GPU_SANITIZER_RUNS, runs the
       labelled tests under each of its compute-sanitizer runs;
     - otherwise ctest runs the labelled tests, or the test preset.
     """
-    if options.label == CLUSTER_LABEL:
+    matched = labels_matched(options.label)
+    if CLUSTER_LABEL in matched:
+        target = ["--target", CLUSTER_TEST_TARGET] if len(matched) == 1 else []
         return [
             configure(options),
             Program(
@@ -461,8 +479,7 @@ def check(options: Options = Options()) -> list[Step]:
                     "--build",
                     "--preset",
                     options.preset,
-                    "--target",
-                    CLUSTER_TEST_TARGET,
+                    *target,
                     *options.build_flags(),
                 ]
             ),
@@ -1177,11 +1194,12 @@ CHECK = Command(
             details=(
                 "With --preset asan or tsan, --label runs the labelled tests"
                 " under compute-sanitizer: memcheck and initcheck for asan,"
-                " racecheck and synccheck for tsan. --label cluster builds"
-                " only the cluster test's target, which builds umbra too, and"
-                " runs it in a network namespace of its own with a veth pair"
-                " for mDNS: as root it needs CAP_SYS_ADMIN and CAP_NET_ADMIN,"
-                " otherwise unprivileged user namespaces."
+                " racecheck and synccheck for tsan. A --label that matches"
+                " cluster runs the tests in a network namespace of their own"
+                " with a veth pair for mDNS: as root it needs CAP_SYS_ADMIN"
+                " and CAP_NET_ADMIN, otherwise unprivileged user namespaces;"
+                " --label cluster builds only the cluster test's target, which"
+                " builds umbra too."
             ),
         ),
         Flavor(

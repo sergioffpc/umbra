@@ -180,6 +180,39 @@ class DerivedBehaviourTest(unittest.TestCase):
             ],
         )
 
+    def test_a_label_that_matches_cluster_runs_in_a_namespace(self) -> None:
+        steps = args_of(cli.steps(["check", "--label", "^clust"]))
+        self.assertEqual(
+            steps[1],
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                "debug",
+                "--target",
+                "umbra_app_cluster_tests",
+            ],
+        )
+        self.assertEqual(steps[2][0], "forge.cluster_network")
+
+    def test_a_label_that_matches_cluster_and_gpu_builds_everything(
+        self,
+    ) -> None:
+        steps = args_of(cli.steps(["check", "--label", "cluster|gpu"]))
+        self.assertEqual(steps[1], ["cmake", "--build", "--preset", "debug"])
+        self.assertEqual(
+            steps[2],
+            [
+                "forge.cluster_network",
+                "ctest",
+                "--test-dir",
+                "build/debug",
+                "--output-on-failure",
+                "-L",
+                "cluster|gpu",
+            ],
+        )
+
     def test_all_runs_lint_descriptions_and_every_preset(self) -> None:
         steps = args_of(cli.steps(["check", "--all"]))
         self.assertEqual(
@@ -586,6 +619,9 @@ class CompletionTest(unittest.TestCase):
 
     def test_bash_completes_a_flavor(self) -> None:
         self.assertEqual(self.complete("forge", "bench", "--c"), ["--compare"])
+
+    def test_bash_completes_a_free_value_as_a_file(self) -> None:
+        self.assertEqual(self.complete("forge", "fuzz", "--seconds", ""), [])
 
     def test_bash_completes_an_option_value(self) -> None:
         self.assertEqual(
