@@ -658,12 +658,14 @@ the rounding, varies from run to run.
 Each worker moves through the products, and the frames, on its own
 ([0027](adr/0027-devices-run-one-frame-ahead.md)). The frames are numbered
 by the commits, and `Workers` sends frame N+1's change set as soon as the
-render delegate commits it, while the workers still render frame N. A
-worker keeps it, in storage of its own, and its devices commit it only as
-they move to the first product of frame N+1, which carries its frame's
-number: until then they render frame N from N's render data. A worker
-sent no product yet, while no product of an earlier frame is in flight,
-commits a change set at once instead. So a worker holds at most two
+render delegate builds it: the frame pipeline commits each frame on
+`Workers` from a thread of its own as soon as the frame is added, while the
+products of frame N may still wait for room. A worker keeps it, in storage
+of its own, and its devices commit it only as they move to the first
+product of frame N+1, which carries its frame's number, given to
+`AwaitRoomFor`: until then they render frame N from N's render data. A
+worker sent no product yet, while no product of an earlier frame is in
+flight or still to come, commits a change set at once instead. So a worker holds at most two
 frames, the render data of the one it renders and the change set of the
 next, and the render delegate commits N+2 only once N is finished. A
 worker whose request finds no pass at hand of its product, while a later

@@ -55,7 +55,9 @@
 // out as soon as it is built, while the workers render frame N, with its
 // frame's number: a worker keeps it, and its devices commit it as they move
 // to the first product of that frame, so they hold N's render data while
-// they render N. Each product carries its frame's number. A worker sent no
+// they render N. The render may commit N+1 before it has room for the last
+// products of N, so each product carries the number of the frame the render
+// gave AwaitRoomFor for it. A worker sent no
 // product yet while no product of an earlier frame is in flight, which
 // renders nothing its commit could change, commits each change set at once
 // instead, and renders from its frame on. A worker thus
@@ -288,9 +290,10 @@ class Workers final : public device::Device {
   // Waits until a worker that renders has no pass at hand in the products
   // it renders, or none is in flight, or none renders, or every product in
   // flight is spent, stopped ones included; then reserves for the product
-  // of `passes` the next number, and the frame of the last commit.
-  void AwaitRoomFor(const device::PassCounter& passes) override
-      UMBRA_EXCLUDES(mutex_);
+  // of `passes` the next number, and `frame`, which it has committed, and
+  // may have committed the frame after.
+  void AwaitRoomFor(const device::PassCounter& passes,
+                    std::uint32_t frame) override UMBRA_EXCLUDES(mutex_);
 
   // Opens the product, of `frame`, rendered from `passes`, as reserved by
   // AwaitRoomFor, or else as the next product of the last commit's frame,
@@ -434,8 +437,8 @@ class Workers final : public device::Device {
   // Applies to the copy of the stage the change sets kept, up to the frame
   // of the oldest product in flight.
   void AdvanceStage() UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
-  // The frame of the oldest product open or reserved; the last frame
-  // committed when none is.
+  // The frame of the oldest product open or reserved, or yet to be
+  // reserved (opening_frame_); the last frame committed when none is.
   [[nodiscard]] std::uint32_t OldestFrameInFlight() const
       UMBRA_REQUIRES(mutex_);
   // The control connections of the members still connected.
@@ -524,10 +527,12 @@ class Workers final : public device::Device {
   // every member catching up still connected, and gives them, each with
   // the header of its change set.
   [[nodiscard]] std::vector<Receiver> OweChangeSet() UMBRA_EXCLUDES(mutex_);
-  // When `state`'s member, owed the change set of the frame just counted,
-  // commits it: at once when it renders nothing it could change under.
-  [[nodiscard]] internal::CommitWhen CommitWhenFor(
-      const MemberState& state) const UMBRA_REQUIRES(mutex_);
+  // When `state`'s member, owed the change set of frame `frame`, just
+  // counted, commits it: at once when it renders nothing it could change
+  // under, nor may be sent a product of an earlier frame.
+  [[nodiscard]] internal::CommitWhen CommitWhenFor(const MemberState& state,
+                                                   std::uint32_t frame) const
+      UMBRA_REQUIRES(mutex_);
   // Sends the change set of `parts` to each of `receivers` at once, behind
   // its header; one it cannot be sent to is lost.
   void SendChangeSet(std::span<const Receiver> receivers,
@@ -827,6 +832,10 @@ class Workers final : public device::Device {
   std::uint32_t staged_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The commits so far: the number of the next frame.
   std::uint32_t frames_ UMBRA_GUARDED_BY(mutex_) = 0;
+  // The frame of the last product AwaitRoomFor made room for: every product
+  // of an earlier frame is reserved already, while more of this frame's,
+  // and of the later ones committed ahead of their products, may come.
+  std::uint32_t opening_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The products whose Render runs, by number.
   std::map<std::uint32_t, std::unique_ptr<Product>> products_
       UMBRA_GUARDED_BY(mutex_);

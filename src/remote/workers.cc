@@ -18,14 +18,17 @@
 // 3. Commit takes the stage lock, applies the change set to the copy of the
 //    stage, numbers its frame, and counts it owed by the members that
 //    render and those catching up: to commit at once by a member sent no
-//    product yet, with its frame by the others. It writes it once, as parts
+//    product yet while no product of an earlier frame is open, reserved, or
+//    still to be reserved (the frame AwaitRoomFor is on is earlier), with its
+//    frame by the others. It writes it once, as parts
 //    that view the host copies, sends it to every one of them at once, each
 //    from a thread of its own behind a header of its own, and keeps each
 //    one's figures of the send. It waits for no answer: a member's devices
 //    commit it as they move to its frame.
 // 4. Before each product, the pipeline's thread waits in AwaitRoomFor until
 //    a member that renders has no pass of its products at hand, or none is
-//    open, and reserves the product's number and frame. Render then opens
+//    open, and reserves the product's number and the frame it is given,
+//    which may be before the last commit's. Render then opens
 //    the product, with its returned passes, which follow its counter, and
 //    has every member that can move to it do so.
 // 5. Whatever may change where a member stands, a request, a leave, a
@@ -963,7 +966,8 @@ void Workers::AdvanceStage() {
 }
 
 std::uint32_t Workers::OldestFrameInFlight() const {
-  std::uint32_t oldest = frames_ - 1;
+  // Products of the frame AwaitRoomFor is on may still come.
+  std::uint32_t oldest = std::min(frames_ - 1, opening_frame_);
   for (const std::unique_ptr<Product>& product :
        std::views::values(products_)) {
     oldest = std::min(oldest, product->frame_number);
@@ -1805,7 +1809,7 @@ std::vector<Workers::Receiver> Workers::OweChangeSet() {
                      state.link != MemberState::Link::kOpen)) {
       continue;
     }
-    const internal::CommitWhen when = CommitWhenFor(state);
+    const internal::CommitWhen when = CommitWhenFor(state, frame);
     if (when == internal::CommitWhen::kAtOnce) {
       // It commits every change set it holds up to this one.
       state.base_frame = frame;
@@ -1823,10 +1827,13 @@ std::vector<Workers::Receiver> Workers::OweChangeSet() {
   return receivers;
 }
 
-internal::CommitWhen Workers::CommitWhenFor(const MemberState& state) const {
+internal::CommitWhen Workers::CommitWhenFor(const MemberState& state,
+                                            std::uint32_t frame) const {
   // Whether a product of an earlier frame is open, or reserved and on its
-  // way, which a member with no product yet may still move to.
-  const bool earlier = !products_.empty() || !reserved_.empty();
+  // way, or may yet be reserved, the change set going out ahead of it, which
+  // a member with no product yet may still move to.
+  const bool earlier =
+      !products_.empty() || !reserved_.empty() || opening_frame_ < frame;
   // A member catching up, or one sent no product yet while no product of an
   // earlier frame is in flight, renders nothing it could change under: it
   // commits at once, and renders from this frame on. Any other commits as
@@ -1898,8 +1905,10 @@ std::expected<void, Error> Workers::RecordSent(const Receiver& receiver) {
   return {};
 }
 
-void Workers::AwaitRoomFor(const device::PassCounter& passes) {
+void Workers::AwaitRoomFor(const device::PassCounter& passes,
+                           std::uint32_t frame) {
   const std::scoped_lock lock(mutex_);
+  opening_frame_ = std::max(opening_frame_, frame);
   // A product reserved and not opened yet, its Render on its way, takes the
   // room it was reserved for; one stopped first, as a halted render's,
   // never opens.
@@ -1912,11 +1921,10 @@ void Workers::AwaitRoomFor(const device::PassCounter& passes) {
       return reserved.first->IsStopped();
     });
   }
-  reserved_.insert_or_assign(&passes,
-                             Reservation{
-                                 .number = next_product_++,
-                                 .frame = frames_ > 0 ? frames_ - 1 : 0,
-                             });
+  reserved_.insert_or_assign(&passes, Reservation{
+                                          .number = next_product_++,
+                                          .frame = frame,
+                                      });
 }
 
 bool Workers::HasRoom() const {

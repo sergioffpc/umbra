@@ -45,8 +45,10 @@
 // worker moves to the next product, and to the next frame, on its own,
 // while others still render the product before. That device renders each
 // product on a host thread of its own, started in order once the device
-// has room for it, and commits the next frame as soon as it has started the
-// products of the one before.
+// has room for it, and commits each frame on a host thread of its own as
+// soon as the frame is added, while the products of the frame before may
+// still wait for room: a distributed render's coordinator sends the next
+// frame's change set as soon as it is built.
 
 #ifndef UMBRA_DELEGATE_FRAME_RENDER_H_
 #define UMBRA_DELEGATE_FRAME_RENDER_H_

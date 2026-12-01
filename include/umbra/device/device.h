@@ -783,7 +783,9 @@ enum class ProductOverlap : std::uint8_t {
 // frame, in order, then the same for the next frame, never two at once on
 // one device, but on a device of ProductOverlap::kSeveral, whose Renders of
 // the products of up to two frames may run at once, each started, in order,
-// once AwaitRoomFor has returned for it; every device commits and renders
+// once AwaitRoomFor has returned for it, and whose Commit of the next frame
+// may come before the products of the frame before have room; every device
+// commits and renders
 // on host threads of its own at the same time, not always the same product
 // nor the same frame.
 class Device {
@@ -830,11 +832,12 @@ class Device {
 
   // For a device of ProductOverlap::kSeveral, called on the thread that
   // drives it, in the order of the render, before its Render of the
-  // product whose counter is `passes`: waits until it has room for that
-  // product, as when a machine it drives has no pass left of the products
-  // it renders, or until every product it renders is stopped. Returns at
-  // once by default.
-  virtual void AwaitRoomFor(const PassCounter& passes);
+  // product whose counter is `passes`, of frame `frame`, numbered from 0 in
+  // the order of the commits: waits until it has room for that product, as
+  // when a machine it drives has no pass left of the products it renders,
+  // or until every product it renders is stopped. The device may have
+  // committed the next frame already. Returns at once by default.
+  virtual void AwaitRoomFor(const PassCounter& passes, std::uint32_t frame);
 
   // Whether a frame's figures count it: true for every device that
   // renders. A device that renders nothing and is added only at some log

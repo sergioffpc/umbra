@@ -8,8 +8,9 @@
 // frame pipeline drives a device that renders several products at once
 // (src/delegate/frame_render.h): it commits a frame, waits for room for each
 // product, renders each on a thread of its own, and commits the next frame
-// as soon as it has started the last product of the one before, so that two
-// frames are in flight.
+// once it has started the last product of the one before, so that two
+// frames are in progress; or, as the pipeline does once both frames are
+// added, commits both before it waits for room for any product.
 //
 // The fake devices hold the frame of the last change set they committed,
 // which the change set's count of cameras gives, and refuse to render a
@@ -413,6 +414,11 @@ struct Hooks {
   std::function<void(std::uint32_t frame)> after_commit;
   // Whether the run is stopped: no product starts any more.
   const std::atomic<bool>* UMBRA_NULLABLE stopped = nullptr;
+  // Whether Workers commits both frames, of two, before it waits for room
+  // for any product: as the frame pipeline commits the next frame as soon
+  // as it is added, while the products of the frame before still wait for
+  // room.
+  bool commit_ahead = false;
 };
 
 // Renders `products` on `locals`, the coordinator's devices, each going
@@ -445,9 +451,16 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
   // The threads that render each frame's products on Workers, by frame.
   std::map<std::uint32_t, std::vector<std::jthread>> lanes;
   std::optional<std::uint32_t> committed;
+  if (hooks.commit_ahead && !products.empty()) {
+    for (std::uint32_t frame = 0; frame <= FrameOf(products.back()->camera);
+         ++frame) {
+      EXPECT_TRUE(workers.Commit(ChangesOf(frame)).has_value());
+      committed = frame;
+    }
+  }
   for (const std::unique_ptr<TestProduct>& product : products) {
     const std::uint32_t frame = FrameOf(product->camera);
-    if (committed != frame) {
+    if (!hooks.commit_ahead && committed != frame) {
       // Joins the lanes of the frame two before.
       if (frame >= 2) {
         lanes.erase(frame - 2);
@@ -460,7 +473,7 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
         hooks.after_commit(frame);
       }
     }
-    workers.AwaitRoomFor(*product->passes);
+    workers.AwaitRoomFor(*product->passes, frame);
     if (hooks.stopped != nullptr && hooks.stopped->load()) {
       continue;
     }
@@ -583,6 +596,29 @@ TEST(FramesAheadTest, WorkersOnTwoFramesMergeEveryPassOfEveryProductOnce) {
   workers.reset();
   EXPECT_EQ(ahead.Join(), ServiceEnd::kRunEnded);
   EXPECT_EQ(behind.Join(), ServiceEnd::kRunEnded);
+}
+
+// Workers sends frame 1's change set before it has room for any product of
+// frame 0: each product still goes out with its own frame, and a worker
+// with no product yet does not commit frame 1 before it renders frame 0.
+TEST(FramesAheadTest, AChangeSetSentAheadOfTheFrameBeforesProductsWaits) {
+  cluster::InMemoryNetwork network;
+  Tally tally;
+  auto workers = Workers::Start(network, OwnDevices::kNone);
+  TestWorker first(network, "first", tally);
+  TestWorker second(network, "second", tally);
+  AwaitAccepted();
+  auto products = MakeFrames(2, 2, 0);
+
+  RenderFrames(*workers, {}, products,
+               {.after_commit = {}, .stopped = nullptr, .commit_ahead = true});
+
+  for (const std::unique_ptr<TestProduct>& product : products) {
+    ExpectEveryPassOnce(*product, tally);
+  }
+  workers.reset();
+  EXPECT_EQ(first.Join(), ServiceEnd::kRunEnded);
+  EXPECT_EQ(second.Join(), ServiceEnd::kRunEnded);
 }
 
 // A worker leaves in the middle of frame 0, holding frame 1's change set

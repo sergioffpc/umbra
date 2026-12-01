@@ -97,6 +97,11 @@ class Signal {
 using BatchHook =
     std::function<void(const device::FrameParameters&, device::PassBatch)>;
 
+// What a device that renders several products at once calls as it waits
+// for room for a product: given the product's counter and frame number.
+using RoomHook =
+    std::function<void(const device::PassCounter&, std::uint32_t frame)>;
+
 // A device that renders each pass s as the value s, in batches of its own
 // size, into a film of one value, calling a hook after each batch, and
 // failing the product whose frame parameters are `fails`, if any.
@@ -154,12 +159,27 @@ class PassDevice final : public device::Device {
   void AfterEachBatch(BatchHook hook) { after_ = std::move(hook); }
   // Fails the render of the product of `frame`.
   void Fail(const device::FrameParameters& frame) { fails_ = &frame; }
+  // Renders several products at once, as the workers of a distributed
+  // render, calling `hook` as it waits for room for each.
+  void RenderSeveral(RoomHook hook) { room_ = std::move(hook); }
+
+  [[nodiscard]] device::ProductOverlap overlap() const override {
+    return room_ != nullptr ? device::ProductOverlap::kSeveral
+                            : device::ProductOverlap::kOneAtATime;
+  }
+  void AwaitRoomFor(const device::PassCounter& passes,
+                    std::uint32_t frame) override {
+    if (room_ != nullptr) {
+      room_(passes, frame);
+    }
+  }
 
  private:
   std::string name_;
   std::uint32_t batch_;
   BatchHook before_;
   BatchHook after_;
+  RoomHook room_;
   const device::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
 };
 
@@ -691,6 +711,48 @@ TEST(FramePipelineTest, AwaitsTheCommitOfTheLastFrameOnEveryDevice) {
             (std::vector<std::string>{"gpu0", "cpu0"}));
   EXPECT_TRUE(pipeline.FinishOldest().has_value());
   EXPECT_TRUE(pipeline.FinishOldest().has_value());
+}
+
+// A device that renders several products at once waits for room for frame
+// 0's product until it has committed frame 1: the commit of the next frame
+// goes out as soon as the frame is added, not once the frame before has
+// room for its products. Each product is given its own frame's number.
+TEST(FramePipelineTest, ADeviceOfSeveralProductsCommitsTheNextFrameAtOnce) {
+  PassDevice workers("workers", 2);
+  const std::array<device::Device*, 1> devices{&workers};
+  Frames frames({{8}, {8}}, devices.size());
+  std::atomic<bool> committed_ahead{false};
+  std::mutex mutex;
+  std::vector<std::uint32_t> rooms;
+  workers.RenderSeveral(
+      [&](const device::PassCounter& passes, std::uint32_t frame) {
+        {
+          const std::scoped_lock lock(mutex);
+          rooms.push_back(frame);
+        }
+        if (&passes != &frames.products.at(0).at(0).counter) {
+          return;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + kPatience;
+        while (frames.events.at(1).committed().empty() &&
+               std::chrono::steady_clock::now() < deadline) {
+          std::this_thread::yield();
+        }
+        committed_ahead = !frames.events.at(1).committed().empty();
+      });
+  FramePipeline pipeline(devices, nullptr);
+
+  frames.Add(pipeline, 0);
+  frames.Add(pipeline, 1);
+  const auto first = pipeline.FinishOldest();
+  const auto second = pipeline.FinishOldest();
+
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(second.has_value());
+  EXPECT_TRUE(committed_ahead);
+  EXPECT_EQ(rooms, (std::vector<std::uint32_t>{0, 1}));
+  ExpectEveryPassOnce(frames.products.at(0).at(0), 8);
+  ExpectEveryPassOnce(frames.products.at(1).at(0), 8);
 }
 
 // A suspend while one device renders frame 0 and the other frame 1 stops

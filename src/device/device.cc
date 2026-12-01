@@ -258,7 +258,8 @@ std::vector<WorkerFigures> Device::TakeRenderWorkers(
 
 ProductOverlap Device::overlap() const { return ProductOverlap::kOneAtATime; }
 
-void Device::AwaitRoomFor(const PassCounter& /*passes*/) {}
+void Device::AwaitRoomFor(const PassCounter& /*passes*/,
+                          std::uint32_t /*frame*/) {}
 
 bool Device::IsCounted() const { return true; }
 

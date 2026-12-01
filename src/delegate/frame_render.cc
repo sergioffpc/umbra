@@ -9,10 +9,11 @@
 //    is free to add and finish the frames: each device's thread goes
 //    through the frames in the order they are added, waiting for the next
 //    one when it has left every frame added. Unless the render is halted,
-//    it commits the frame (ProductEvents::Commit) and counts itself
-//    committed, then renders the frame's products in order; once halted, it
-//    leaves every product of each frame it reaches unstarted, and still
-//    counts itself, so that no wait for its commit lasts.
+//    it commits the frame (ProductEvents::Commit), then counts itself
+//    committed, with what it does in the frame: render its products, leave
+//    them unstarted, once halted or its commit failed, or nothing, for a
+//    frame with none. It then enters the frame, taking what it does there,
+//    and does it, so that no wait for its commit lasts.
 // 2. In a frame, before a product, a device looks whether the frame is
 //    halted, or the product's counter stopped, and leaves the product
 //    unstarted if so. Otherwise the first device to reach the product tells
@@ -22,14 +23,17 @@
 //    marks its watch done, and leaves the product.
 // 2a. A device that renders several products at once
 //    (device::ProductOverlap::kSeveral), the workers of a distributed render,
-//    does the same for each product but renders it on a lane, a host thread
-//    of its own, which leaves that product alone once its render returns.
-//    Before each product, its own thread waits until the device has room
-//    for it (device::Device::AwaitRoomFor), then looks again whether the
-//    frame is halted; it starts the product, and goes on to the next, and
-//    to the next frame, committing it, while the lanes render. Its lanes
-//    are joined once done, and all of them as its thread returns. The
-//    lane's leave is its last touch of the frame, as a device's is.
+//    commits each frame on a thread of its own instead, as soon as the frame
+//    is added, and its own thread enters each frame once it is committed.
+//    It does the same for each product but renders it on a lane, a host
+//    thread of its own, which leaves that product alone once its render
+//    returns. Before each product, its own thread waits until the device
+//    has room for it (device::Device::AwaitRoomFor), given the frame's
+//    number, then looks again whether the frame is halted; it starts the
+//    product, and goes on to the next, and to the next frame, while the
+//    lanes render. Its lanes are joined once done, and all of them as its
+//    thread returns, after its commit thread. The lane's leave is its last
+//    touch of the frame, as a device's is.
 // 3. Leaving a product, under the frame's lock, counts one device fewer on
 //    it, and wakes the calling thread, still under the lock, since that
 //    thread may destroy the frame as soon as the last device has left; the
@@ -46,7 +50,9 @@
 //    it waits until the product has started or every device has left it,
 //    tells the events it is the oldest if it started, waits until every
 //    device has left it, then tells the events it is finished, and how it
-//    ended. Then it forgets the frame, which no device reads any more.
+//    ended. Once every device has entered the frame, the last touch of a
+//    frame with no product, it forgets the frame, which no device reads any
+//    more.
 
 #include "frame_render.h"
 
@@ -154,24 +160,38 @@ class Lanes {
 // thread and the calling thread.
 class FrameSchedule {
  public:
-  // The schedule of `products` on `devices` devices, which tells `events`,
-  // and halts the whole render through `halt` when a device fails; all
-  // outlive it.
-  FrameSchedule(std::span<const ProductRender> products
-                    UMBRA_LIFETIME_CAPTURE_BY_THIS,
-                ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS,
-                std::size_t devices, std::function<void()> halt)
+  // The schedule of `products`, of frame `number`, counted from 0 in the
+  // order added, on `devices` devices, which tells `events`, and halts the
+  // whole render through `halt` when a device fails; all outlive it.
+  FrameSchedule(
+      std::span<const ProductRender> products UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      ProductEvents& events UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      std::uint32_t number, std::size_t devices, std::function<void()> halt)
       : products_(products),
         events_(&events),
+        number_(number),
         devices_(devices),
         halt_(std::move(halt)),
         starts_(products.size()),
-        slots_(products.size(), Slot{
-                                    .left = devices,
-                                    .stage = Stage::kWaiting,
-                                    .end = ProductEnd::kNotStarted,
-                                    .returned = {},
-                                }) {}
+        slots_(products.size(),
+               Slot{
+                   .left = devices,
+                   .stage = Stage::kWaiting,
+                   .end = ProductEnd::kNotStarted,
+                   .returned = {},
+               }),
+        entries_(devices, std::nullopt) {}
+
+  // What a device does in the frame once its commit is done.
+  enum class Entry : std::uint8_t {
+    // Renders its products.
+    kRenders,
+    // Leaves every product unstarted: the render is halted, or the commit
+    // failed.
+    kLeaves,
+    // Nothing: the frame has no product.
+    kNothing,
+  };
 
   // The events the frame tells.
   [[nodiscard]] ProductEvents& events() const { return *events_; }
@@ -198,11 +218,20 @@ class FrameSchedule {
   // more.
   void Halt() UMBRA_EXCLUDES(mutex_);
 
-  // One device more has committed the frame, or never will.
-  void CountCommitted() UMBRA_EXCLUDES(mutex_);
+  // The `index`th device has committed the frame, or never will, and does
+  // `entry` in it.
+  void CountCommitted(std::size_t index, Entry entry) UMBRA_EXCLUDES(mutex_);
 
   // Waits until every device has committed the frame, or never will.
   void AwaitCommitted() UMBRA_EXCLUDES(mutex_);
+
+  // Waits until the `index`th device has counted its commit, and gives
+  // what it does in the frame; the device's thread that renders takes it,
+  // and its call is the last touch of a frame with no product.
+  [[nodiscard]] Entry Enter(std::size_t index) UMBRA_EXCLUDES(mutex_);
+
+  // Waits until every device has entered the frame.
+  void AwaitEntered() UMBRA_EXCLUDES(mutex_);
 
   // Takes the products in order on the calling thread: tells the events
   // each is the oldest, once started, then finished, once every device has
@@ -304,6 +333,7 @@ class FrameSchedule {
   // What the constructor gave.
   std::span<const ProductRender> products_;
   ProductEvents* events_;
+  std::uint32_t number_;
   std::size_t devices_;
   std::function<void()> halt_;
   // Each product's start, once.
@@ -319,6 +349,11 @@ class FrameSchedule {
   std::vector<Slot> slots_ UMBRA_GUARDED_BY(mutex_);
   // The devices that have committed the frame, or never will.
   std::size_t committed_ UMBRA_GUARDED_BY(mutex_) = 0;
+  // What each device does in the frame, in their order, once it has
+  // counted its commit.
+  std::vector<std::optional<Entry>> entries_ UMBRA_GUARDED_BY(mutex_);
+  // The devices that have entered the frame.
+  std::size_t entered_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
 
 std::expected<void, Error> FrameSchedule::RenderOn(
@@ -350,10 +385,11 @@ void FrameSchedule::RenderOnLanes(std::size_t index, device::Device& device,
   // Read once: the frame may be gone as soon as the last lane has left its
   // product.
   const std::span<const ProductRender> products = products_;
+  const std::uint32_t number = number_;
   for (std::size_t product = 0; product < products.size(); ++product) {
     const ProductRender& render = At(products, product);
     if (!IsHalted(render)) {
-      device.AwaitRoomFor(*render.passes);
+      device.AwaitRoomFor(*render.passes, number);
     }
     if (IsHalted(render)) {
       static_cast<void>(LeaveFrom(product, Outcome::kRendered));
@@ -483,10 +519,32 @@ void FrameSchedule::Halt() {
   }
 }
 
-void FrameSchedule::CountCommitted() {
+void FrameSchedule::CountCommitted(std::size_t index, Entry entry) {
   const std::scoped_lock lock(mutex_);
+  entries_.at(index) = entry;
   ++committed_;
   changed_.notify_all();
+}
+
+FrameSchedule::Entry FrameSchedule::Enter(std::size_t index) {
+  const std::scoped_lock lock(mutex_);
+  std::optional<Entry> entry = entries_.at(index);
+  while (!entry.has_value()) {
+    changed_.wait(mutex_);
+    entry = entries_.at(index);
+  }
+  ++entered_;
+  // Under the lock: once every device has entered a frame with no product,
+  // the calling thread may destroy it.
+  changed_.notify_all();
+  return *entry;
+}
+
+void FrameSchedule::AwaitEntered() {
+  const std::scoped_lock lock(mutex_);
+  while (entered_ < devices_) {
+    changed_.wait(mutex_);
+  }
 }
 
 void FrameSchedule::AwaitCommitted() {
@@ -564,10 +622,21 @@ class FramePipeline::Schedule {
   // added, is added; null once the schedule is closed without it.
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE AwaitFrame(std::uint64_t number)
       UMBRA_EXCLUDES(mutex_);
-  // Has `device`, the `index`th, commit `frame` and render it, unless the
-  // render is halted, on `lanes` when it renders several products at once.
-  void Enter(FrameSchedule& frame, std::size_t index, device::Device& device,
-             Lanes& lanes) UMBRA_EXCLUDES(mutex_);
+  // Has `device`, the `index`th, commit `frame`, unless the render is
+  // halted, and count its commit.
+  void CommitTo(FrameSchedule& frame, std::size_t index, device::Device& device)
+      UMBRA_EXCLUDES(mutex_);
+  // Has `device`, the `index`th, enter `frame` once its commit is counted,
+  // and render its products, on `lanes` when it renders several at once,
+  // or leave them as its commit says.
+  void RenderIn(FrameSchedule& frame, std::size_t index, device::Device& device,
+                Lanes& lanes) UMBRA_EXCLUDES(mutex_);
+  // Commits every frame added on `device`, the `index`th, as soon as it is
+  // added, until the schedule is closed and the device has committed every
+  // frame added: for a device that renders several products at once, whose
+  // thread may wait for room for a product of the frame before.
+  void CommitEach(std::size_t index, device::Device& device)
+      UMBRA_EXCLUDES(mutex_);
   // Keeps `error`, the `index`th device's, unless it has one already, and
   // halts the render.
   void Fail(std::size_t index, Error error) UMBRA_EXCLUDES(mutex_);
@@ -594,38 +663,68 @@ void FramePipeline::Schedule::RenderOn(device::Device& device) {
   const std::size_t index = IndexOf(devices_, device);
   // Joined as the device's thread returns, once every frame is left.
   Lanes lanes;
+  // A device that renders several products at once commits each frame on
+  // a thread of its own, joined before the lanes.
+  std::optional<std::jthread> committing;
+  const bool several = device.overlap() == device::ProductOverlap::kSeveral;
+  if (several) {
+    committing.emplace([this, index, &device] { CommitEach(index, device); });
+  }
   for (std::uint64_t number = 0;; ++number) {
     FrameSchedule* const UMBRA_NULLABLE frame = AwaitFrame(number);
     if (frame == nullptr) {
       return;
     }
-    Enter(*frame, index, device, lanes);
+    if (!several) {
+      CommitTo(*frame, index, device);
+    }
+    RenderIn(*frame, index, device, lanes);
   }
 }
 
-void FramePipeline::Schedule::Enter(FrameSchedule& frame, std::size_t index,
-                                    device::Device& device, Lanes& lanes) {
-  // The frame is finished, and destroyed, once every device has counted
-  // its commit and left every product: whichever of the two a device does
-  // last is its last touch of the frame.
+void FramePipeline::Schedule::CommitEach(std::size_t index,
+                                         device::Device& device) {
+  core::ConfigureThreadFloatingPoint();
+  for (std::uint64_t number = 0;; ++number) {
+    FrameSchedule* const UMBRA_NULLABLE frame = AwaitFrame(number);
+    if (frame == nullptr) {
+      return;
+    }
+    CommitTo(*frame, index, device);
+  }
+}
+
+void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, std::size_t index,
+                                       device::Device& device) {
+  // A frame is finished, and destroyed, only once every device has entered
+  // it, which follows the count of its commit: the frame outlives the call.
   if (halted_.load(std::memory_order_acquire)) {
-    frame.LeaveAll();
-    frame.CountCommitted();
+    frame.CountCommitted(index, FrameSchedule::Entry::kLeaves);
     return;
   }
-  auto committed = frame.events().Commit(device);
-  if (!committed.has_value()) {
+  if (auto committed = frame.events().Commit(device); !committed.has_value()) {
     Fail(index, std::move(committed.error()));
-    frame.LeaveAll();
-    frame.CountCommitted();
-    return;
-  }
-  if (!frame.HasProducts()) {
-    frame.CountCommitted();
+    frame.CountCommitted(index, FrameSchedule::Entry::kLeaves);
     return;
   }
   // Counted before the render, so that the host waits on the commit alone.
-  frame.CountCommitted();
+  frame.CountCommitted(index, frame.HasProducts()
+                                  ? FrameSchedule::Entry::kRenders
+                                  : FrameSchedule::Entry::kNothing);
+}
+
+void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, std::size_t index,
+                                       device::Device& device, Lanes& lanes) {
+  // Read before the entry: a frame with no product may be gone after it.
+  const bool has_products = frame.HasProducts();
+  const FrameSchedule::Entry entry = frame.Enter(index);
+  if (!has_products) {
+    return;
+  }
+  if (entry == FrameSchedule::Entry::kLeaves) {
+    frame.LeaveAll();
+    return;
+  }
   if (auto rendered = frame.RenderOn(
           index, device, lanes,
           [this, index](Error error) { Fail(index, std::move(error)); });
@@ -662,7 +761,9 @@ void FramePipeline::Schedule::Add(std::span<const ProductRender> products,
       std::abort();
     }
     frames_.push_back(std::make_unique<FrameSchedule>(
-        products, events, devices_.size(), [this] { Halt(); }));
+        products, events,
+        static_cast<std::uint32_t>(finished_ + frames_.size()), devices_.size(),
+        [this] { Halt(); }));
     if (halted_.load(std::memory_order_acquire)) {
       frames_.back()->Halt();
     }
@@ -697,9 +798,8 @@ std::expected<void, Error> FramePipeline::Schedule::FinishOldest() {
         Error(ErrorCode::kInternal, "no frame is left to finish"));
   }
   oldest->FinishInOrder();
-  // A device may count its commit after it has left every product, or
-  // count it with no product to leave.
-  oldest->AwaitCommitted();
+  // A frame with no product is left by entering it alone.
+  oldest->AwaitEntered();
   const std::scoped_lock lock(mutex_);
   frames_.pop_front();
   ++finished_;
