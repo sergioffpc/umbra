@@ -6,6 +6,7 @@
 # CPU device's (../render_throughput.cc).
 
 umbra_add_benchmark(umbra_gpu_benchmarks
-                    SOURCES module_benchmark.cc ../render_throughput.cc
+                    SOURCES ../commit_cases.cc module_benchmark.cc
+                            ../render_throughput.cc
                     DEPENDS device device::gpu)
 add_dependencies(umbra_gpu_benchmarks umbra_device_gpu_backend)

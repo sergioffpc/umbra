@@ -13,6 +13,15 @@
 // the OptiX pipeline, or loads it from the driver's cache, which the
 // cases' warm-up of 1 s takes out of the times. Without a usable GPU every
 // case is skipped, with the reason; any other failure fails it.
+//
+// The build, rebuild and refit cases of benchmarks/device/commit_cases.h
+// run on the first usable GPU as BM_GpuBuild, BM_GpuRebuild and
+// BM_GpuRefit: OptiX's geometry acceleration structures (GAS), the bottom
+// levels, and its instance acceleration structure (IAS), the top level,
+// built in the GPU's memory. A commit's time includes the upload of what
+// changed and the waits for the GPU, so it is what a render waits for.
+// Without a usable GPU they are skipped too. Every case here needs a GPU,
+// so none runs in CI.
 
 #include <benchmark/benchmark.h>
 
@@ -20,6 +29,7 @@
 #include <memory>
 #include <string>
 
+#include "device/commit_cases.h"
 #include "device/render_throughput.h"
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"
@@ -46,8 +56,8 @@ const std::expected<Module, core::Error>& LoadedModule() {
 // A device of the first usable GPU, or why there is none.
 using MadeDevice = std::expected<std::unique_ptr<Device>, core::Error>;
 
-// A new device of the first usable GPU holding `scene`.
-MadeDevice MakeCommitted(RenderedScene scene) {
+// A new device of the first usable GPU, holding nothing.
+MadeDevice MakeDevice() {
   const std::expected<Module, core::Error>& module = LoadedModule();
   if (!module.has_value()) {
     return std::unexpected(module.error());
@@ -57,20 +67,24 @@ MadeDevice MakeCommitted(RenderedScene scene) {
     return std::unexpected(gpus.error());
   }
   for (const GpuDevice& gpu : gpus->gpus) {
-    if (gpu.usability != GpuUsability::kUsable) {
-      continue;
+    if (gpu.usability == GpuUsability::kUsable) {
+      return module->CreateDevice(gpu.ordinal);
     }
-    MadeDevice device = module->CreateDevice(gpu.ordinal);
-    if (!device.has_value()) {
-      return device;
-    }
-    if (auto committed = CommitScene(**device, scene); !committed.has_value()) {
-      return std::unexpected(committed.error());
-    }
-    return device;
   }
   return std::unexpected(
       core::Error(core::ErrorCode::kUnavailable, "no usable GPU"));
+}
+
+// A new device of the first usable GPU holding `scene`.
+MadeDevice MakeCommitted(RenderedScene scene) {
+  MadeDevice device = MakeDevice();
+  if (!device.has_value()) {
+    return device;
+  }
+  if (auto committed = CommitScene(**device, scene); !committed.has_value()) {
+    return std::unexpected(committed.error());
+  }
+  return device;
 }
 
 // The device of the first usable GPU holding `scene`, made and committed
@@ -106,6 +120,9 @@ BENCHMARK_CAPTURE(BM_Render, plane, RenderedScene::kPlane)
     ->Apply(RenderThroughputCases);
 BENCHMARK_CAPTURE(BM_Render, cloud, RenderedScene::kCloud)
     ->Apply(RenderThroughputCases);
+
+[[maybe_unused]] const bool kCommitCasesRegistered =
+    RegisterCommitCases("BM_Gpu", MakeDevice);
 
 }  // namespace
 }  // namespace umbra::device::gpu

@@ -18,6 +18,11 @@
 // node, each from its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md), so the CPU's
 // throughput is about this device's times the nodes.
+//
+// The build, rebuild and refit cases of benchmarks/device/commit_cases.h
+// run on a CPU device of NUMA node 0, as BM_CpuBuild, BM_CpuRebuild and
+// BM_CpuRefit: Embree's BVHs, the bottom levels built in parallel over the
+// device's arena.
 
 #include <benchmark/benchmark.h>
 
@@ -26,11 +31,13 @@
 #include <optional>
 #include <string>
 
+#include "device/commit_cases.h"
 #include "device/render_throughput.h"
 #include "fixtures/scenes.h"
 #include "micro.h"
 #include "umbra/core/error.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/device.h"
 #include "umbra/ext/embree/embree.h"
 
 namespace umbra::device::cpu {
@@ -108,6 +115,18 @@ BENCHMARK_CAPTURE(BM_Render, plane, RenderedScene::kPlane)
     ->Apply(RenderThroughputCases);
 BENCHMARK_CAPTURE(BM_Render, cloud, RenderedScene::kCloud)
     ->Apply(RenderThroughputCases);
+
+// A CPU device of node 0, once Embree is initialized.
+std::expected<std::unique_ptr<device::Device>, core::Error> MakeCpuDevice() {
+  if (const auto initialized = ext::embree::Initialize();
+      !initialized.has_value()) {
+    return std::unexpected(initialized.error());
+  }
+  return std::make_unique<CpuDevice>(0);
+}
+
+[[maybe_unused]] const bool kCommitCasesRegistered =
+    RegisterCommitCases("BM_Cpu", MakeCpuDevice);
 
 }  // namespace
 }  // namespace umbra::device::cpu
