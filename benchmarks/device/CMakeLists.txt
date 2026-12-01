@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 
 umbra_add_benchmark(umbra_device_benchmarks
-                    SOURCES cpu_device_benchmark.cc
+                    SOURCES cpu_device_benchmark.cc device_benchmark.cc
                     DEPENDS device device::cpu ext::embree)
 
 if(UMBRA_GPU_ENABLED)

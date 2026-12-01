@@ -5,17 +5,19 @@
 # directory per module, mirroring src/ as tests/ does, and one executable
 # each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
 #
-#   device/      umbra_device_benchmarks  the CPU device;
+#   device/      umbra_device_benchmarks  the CPU device and the films' merge;
 #   device/gpu/  umbra_gpu_benchmarks     the GPU device, with the GPU module;
 #   remote/      umbra_remote_benchmarks  the coordinator and its workers;
 #   umbra/       umbra_app_benchmarks     the umbra program's own parts.
 #
 # Every executable links umbra_benchmark_support: the synthetic scenes of
-# fixtures/ and the defaults of a micro benchmark (micro.h).
+# fixtures/ and the films the merge cases fold, and the defaults of a micro
+# benchmark (micro.h).
 
 find_package(benchmark CONFIG REQUIRED)
 
-add_library(umbra_benchmark_support STATIC micro.cc fixtures/scenes.cc)
+add_library(umbra_benchmark_support STATIC micro.cc fixtures/films.cc
+                                           fixtures/scenes.cc)
 target_include_directories(umbra_benchmark_support
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_benchmark_support PUBLIC benchmark::benchmark

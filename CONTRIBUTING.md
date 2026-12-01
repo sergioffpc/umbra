@@ -842,10 +842,13 @@ slower number never does.
   measures and why that stands for a real render.
 - `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds seeded
   synthetic scenes, each a change set with a camera: a plane, a cloud of
-  triangles and an instanced cloud. `benchmarks/micro.h` (`umbra::bench`)
-  gives a case the micro defaults, with
-  `BENCHMARK(BM_Case)->Apply(bench::Micro)`: an `iqr` aggregate beside the
-  mean, median, standard deviation and coefficient of variation.
+  triangles and an instanced cloud. `benchmarks/fixtures/films.h` lays out
+  the films a merge case folds together, 1080p to 8K with 1 or 4 vars, and
+  reports a merge's rate as a share of a memcpy of the same films, its
+  roofline. `benchmarks/micro.h` (`umbra::bench`) gives a case the micro
+  defaults, with `BENCHMARK(BM_Case)->Apply(bench::Micro)`: an `iqr`
+  aggregate beside the mean, median, standard deviation and coefficient of
+  variation.
 - Every run warms each case up for 0.5 s, repeats it 5 times and interleaves
   the repetitions in a random order; a flag on the command line overrides
   each default. Its context, the header of the console output and the
@@ -854,6 +857,9 @@ slower number never does.
   governor, the GPUs and their driver, and the transparent huge page mode.
   Each case also reports its allocations per iteration (`allocs_per_iter`),
   counted on every thread.
+- A case whose buffers do not fit in half the available memory, as an 8K
+  merge of dozens of films, is skipped with a message, never failed
+  (`fixtures::Affordable`).
 
 ```sh
 cmake --build build/release
