@@ -25,6 +25,11 @@
 // heartbeat at a time, so five seconds of it pass in two: the workers that
 // are alive beat at every step, and the failing one, on a clock of its own
 // that never moves, never does.
+//
+// A product's samples per pixel come to a worker off the network, as any
+// value the protocol carries: a worker that receives the most there are
+// renders until the coordinator stops the product, its device's memory
+// following the passes it renders, and serves on.
 
 #include "umbra/remote/workers.h"
 
@@ -479,6 +484,81 @@ class FailingWorker {
   std::jthread thread_;
 };
 
+// A device that renders SampleOf into a film of running means and hands it
+// to the host through a device::FilmHandOff, as every device of a machine
+// does, and records the most ranges its hand-off had room for.
+class HandOffDevice final : public device::Device {
+ public:
+  [[nodiscard]] std::string_view name() const override {
+    return "hand-off-cpu0";
+  }
+
+  // Commits nothing; counts the commits.
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    commits_.fetch_add(1);
+    return {};
+  }
+
+  // See device::Device: one plane of one channel, SampleOf per pixel.
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& frame, device::PassCounter& passes,
+      device::HostFilm& film, device::BatchLog& batches) override {
+    const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
+    if (!layout.has_value()) {
+      return std::unexpected(
+          Error(core::ErrorCode::kOutOfRange, "the product has no film"));
+    }
+    std::vector<float> means(static_cast<std::size_t>(layout->floats), 0.0F);
+    const auto copy = [&means](std::span<float> into) {
+      std::ranges::copy(means, into.begin());
+      return std::expected<void, Error>();
+    };
+    device::FilmHandOff hand_off(frame, film);
+    auto result = passes.ForEachBatch(
+        kBatchSize, batches,
+        [&](device::PassBatch batch) -> std::expected<void, Error> {
+          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+            const device::PassCounts counts{
+                .before = hand_off.passes() + (pass - batch.first),
+                .batch = 1,
+            };
+            for (std::size_t pixel = 0; pixel < means.size(); ++pixel) {
+              means.at(pixel) = device::UpdateMean(
+                  means.at(pixel),
+                  static_cast<float>(
+                      SampleOf(pass, static_cast<std::int32_t>(pixel))),
+                  counts);
+            }
+          }
+          auto handed = hand_off.AfterBatch(batch, layout->floats, copy);
+          room_.store(std::max(room_.load(), hand_off.ranges().capacity()));
+          batches_.fetch_add(1);
+          std::this_thread::sleep_for(kBatchTime);
+          return handed;
+        });
+    if (!result.has_value()) {
+      return result;
+    }
+    return hand_off.AtTheEnd(layout->floats, copy);
+  }
+
+  // The commits it ran.
+  [[nodiscard]] int commits() const { return commits_.load(); }
+  // The batches it rendered, over every product.
+  [[nodiscard]] int batches() const { return batches_.load(); }
+  // The most ranges its hand-off had room for, over every product.
+  [[nodiscard]] std::size_t room() const { return room_.load(); }
+
+ private:
+  // See commits().
+  std::atomic<int> commits_{0};
+  // See batches().
+  std::atomic<int> batches_{0};
+  // See room().
+  std::atomic<std::size_t> room_{0};
+};
+
 // A render product of kPixels × 1 pixels and one var of color, its render
 // buffer `pixels`.
 struct Product {
@@ -733,6 +813,59 @@ TEST(WorkerTest, AWorkerWhoseCoordinatorFallsSilentReturnsToDiscovery) {
       << "the worker gave up before kSilence";
   clock.Advance(2 * kHeartbeatInterval);
   EXPECT_EQ(served.get(), ServiceEnd::kCoordinatorLost);
+}
+
+// A product may ask for the most samples per pixel the protocol carries,
+// far more passes than a machine could hold a range for each: the worker
+// renders it until the coordinator stops it, its device's memory following
+// the ranges its film gains, not the passes asked for, and serves on.
+TEST(WorkerTest, RendersAProductOfTheMostSamplesPerPixelUntilStopped) {
+  cluster::InMemoryNetwork network;
+  auto workers = Workers::Start(network, OwnDevices::kNone);
+  HandOffDevice device;
+  auto link = network.Connect({});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  std::array<device::Device*, 1> served_devices = {&device};
+  auto served = std::async(std::launch::async, [&] {
+    return Serve(*link, served_devices, "worker", [] { return false; });
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  ASSERT_TRUE(workers->Commit(device::ChangeSet{}).has_value());
+  ASSERT_EQ(device.commits(), 1) << "the worker joined too late to render";
+  const std::array<device::Device*, 1> devices = {workers.get()};
+
+  Product huge;
+  huge.frame.samples_per_pixel = 0xFFFFFFFFU;
+  device::PassCounter passes(huge.frame.samples_per_pixel);
+  std::array<device::HostFilm, 1> films;
+  device::BatchLog log;
+  {
+    // Stops the product once the worker has rendered a few batches.
+    // Stops waiting too when the render ends first, so a failed render
+    // fails the test rather than hang it.
+    const std::jthread stopper([&](const std::stop_token& ended) {
+      while (!ended.stop_requested() &&
+             device.batches() < kBatchesBeforeLeaving) {
+        std::this_thread::sleep_for(kBatchTime);
+      }
+      passes.Stop();
+    });
+    const auto rendered = workers->Render(huge.frame, passes, films.at(0), log);
+    ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
+  }
+  const std::optional<device::FilmLayout> layout = device::PlanFilm(huge.frame);
+  ASSERT_TRUE(layout.has_value());
+  const std::uint64_t merged = device::MergeFilms(films, *layout, huge.vars);
+  EXPECT_GT(merged, 0U);
+  EXPECT_LT(merged, huge.frame.samples_per_pixel);
+  EXPECT_LE(device.room(), 64U);
+
+  // It serves on: the next product renders whole.
+  Product next;
+  EXPECT_EQ(RenderOn(devices, next), kSamplesPerPixel);
+
+  workers.reset();
+  EXPECT_EQ(served.get(), ServiceEnd::kRunEnded);
 }
 
 }  // namespace
