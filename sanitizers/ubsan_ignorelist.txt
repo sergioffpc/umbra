@@ -34,3 +34,9 @@ src:*/oqmc/*
 # 64-bit unsigned reference count, which wraps modulo 2^64 by design.
 [unsigned-integer-overflow]
 src:*/oneapi/tbb/*
+
+# libc++ <random>: std::mersenne_twister_engine, behind the discovery state
+# machines' random waits, tempers its output with left shifts that drop the
+# high bits of a 64-bit unsigned word, as the algorithm defines.
+[unsigned-shift-base]
+src:*/c++/v1/__random/*
