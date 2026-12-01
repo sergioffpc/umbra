@@ -110,11 +110,11 @@ which its devices then take in batches from a counter of its own
 (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
 
 **Snapshot**:
-The change set of the whole stage as of the last commit, every prim added,
-that a worker joining a run in progress commits first; the change sets of
-later commits follow it. The coordinator writes it from its own copy of the
-stage, kept by the device that stands for its workers
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+The change set of the whole stage as of the oldest frame in flight, every
+prim added, that a worker joining a run in progress commits first; the
+change sets of later frames and commits follow it. The coordinator writes
+it from its own copy of the stage, kept by the device that stands for its
+workers (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 **Returned range**:
 Sample passes of a block the coordinator handed out and must hand out

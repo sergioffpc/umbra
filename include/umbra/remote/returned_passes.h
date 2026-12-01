@@ -118,6 +118,11 @@ class ReturnedPasses final : public device::PassFeed {
   // give nothing to.
   [[nodiscard]] bool IsSpent() const UMBRA_EXCLUDES(mutex_);
 
+  // Whether a block taken now would hold a pass: the counter, not stopped,
+  // has new passes left, or a range is returned. A worker moves to a later
+  // product only when its own has none.
+  [[nodiscard]] bool HasPassAtHand() const UMBRA_EXCLUDES(mutex_);
+
   // Holds no block any more: no pass held will come back, as when the
   // workers' render has stopped, so no device waits for one.
   void ForgetHeld() UMBRA_EXCLUDES(mutex_);

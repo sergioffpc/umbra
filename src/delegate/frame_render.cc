@@ -20,6 +20,16 @@
 //    other device waits for that call before rendering it; then it marks
 //    its watch begun, renders, reads the clock and its workers' figures,
 //    marks its watch done, and leaves the product.
+// 2a. A device that renders several products at once
+//    (device::ProductOverlap::kSeveral), the workers of a distributed render,
+//    does the same for each product but renders it on a lane, a host thread
+//    of its own, which leaves that product alone once its render returns.
+//    Before each product, its own thread waits until the device has room
+//    for it (device::Device::AwaitRoomFor), then looks again whether the
+//    frame is halted; it starts the product, and goes on to the next, and
+//    to the next frame, committing it, while the lanes render. Its lanes
+//    are joined once done, and all of them as its thread returns. The
+//    lane's leave is its last touch of the frame, as a device's is.
 // 3. Leaving a product, under the frame's lock, counts one device fewer on
 //    it, and wakes the calling thread, still under the lock, since that
 //    thread may destroy the frame as soon as the last device has left; the
@@ -51,6 +61,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -93,6 +104,50 @@ std::size_t IndexOf(std::span<device::Device* const> devices,
       devices.begin(), std::ranges::find(devices, &device)));
 }
 
+// The host threads that render the products of a device that renders
+// several at once, one per product, from its start to the device's leave of
+// it; owned by the thread that drives the device.
+class Lanes {
+ public:
+  Lanes() = default;
+  Lanes(const Lanes&) = delete;
+  Lanes& operator=(const Lanes&) = delete;
+  Lanes(Lanes&&) = delete;
+  Lanes& operator=(Lanes&&) = delete;
+  // Joins every lane.
+  ~Lanes() = default;
+
+  // Runs `render` on a lane of its own, once the lanes done are joined.
+  void Run(std::function<void()> render) {
+    std::erase_if(lanes_, [](Lane& lane) {
+      if (!lane.done.load(std::memory_order_acquire)) {
+        return false;
+      }
+      lane.thread.join();
+      return true;
+    });
+    Lane& lane = lanes_.emplace_back();
+    lane.thread = std::jthread([&lane, render = std::move(render)] {
+      core::ConfigureThreadFloatingPoint();
+      render();
+      lane.done.store(true, std::memory_order_release);
+    });
+  }
+
+ private:
+  // One lane: its thread, and whether it is done, which the thread sets
+  // last.
+  struct Lane {
+    // See Lane.
+    std::atomic<bool> done{false};
+    std::jthread thread;
+  };
+
+  // The lanes not yet joined; a list, so that a lane stays put while its
+  // thread runs.
+  std::list<Lane> lanes_;
+};
+
 // Where the devices are in one frame's products, shared by every device's
 // thread and the calling thread.
 class FrameSchedule {
@@ -123,8 +178,12 @@ class FrameSchedule {
 
   // Renders the products, in order, on `device`, the `index`th, until the
   // frame is halted; fails with the device's first error, once it has
-  // halted the render, before it leaves the product it failed.
-  std::expected<void, Error> RenderOn(std::size_t index, device::Device& device)
+  // halted the render, before it leaves the product it failed. A device
+  // that renders several products at once renders each on one of `lanes`,
+  // and has `fail` keep its error and halt the render instead.
+  std::expected<void, Error> RenderOn(std::size_t index, device::Device& device,
+                                      Lanes& lanes,
+                                      const std::function<void(Error)>& fail)
       UMBRA_EXCLUDES(mutex_);
 
   // One device leaves every product it has not started: the render is
@@ -176,6 +235,16 @@ class FrameSchedule {
   // How a device's render of a product went.
   enum class Outcome : std::uint8_t { kRendered, kFailed };
 
+  // Which products a device leaves.
+  enum class Reach : std::uint8_t {
+    // The product, and every one after it when it failed or the frame is
+    // halted.
+    kAsTheFrameGoes,
+    // The product alone: a lane's, whose device's thread leaves the later
+    // ones itself.
+    kThisProduct,
+  };
+
   // What a device left.
   enum class Left : std::uint8_t {
     // The product it rendered: it takes the next.
@@ -184,14 +253,45 @@ class FrameSchedule {
     kEveryProductLeft,
   };
 
+  // RenderOn for a device that renders one product at a time, on its own
+  // thread.
+  std::expected<void, Error> RenderInOrder(std::size_t index,
+                                           device::Device& device)
+      UMBRA_EXCLUDES(mutex_);
+  // RenderOn for a device that renders several at once, on `lanes`.
+  void RenderOnLanes(std::size_t index, device::Device& device, Lanes& lanes,
+                     const std::function<void(Error)>& fail)
+      UMBRA_EXCLUDES(mutex_);
+  // Renders the `product`th product, started, on `device`, the `index`th,
+  // on the lane this runs on; has `fail` keep its error, and leaves the
+  // product alone.
+  void RenderOnLane(std::size_t product, std::size_t index,
+                    device::Device& device,
+                    const std::function<void(Error)>& fail)
+      UMBRA_EXCLUDES(mutex_);
+  // Has `device`, the `index`th, render the `product`th product, started,
+  // into its film, its watch begun, and records its run; marks its watch
+  // done.
+  [[nodiscard]] std::expected<void, Error> RenderProduct(
+      std::size_t product, std::size_t index, device::Device& device) const;
+  // Whether the frame is halted, or `render`'s counter stopped: no device
+  // starts it then.
+  [[nodiscard]] bool IsHalted(const ProductRender& render) const {
+    return halted_.load(std::memory_order_acquire) ||
+           render.passes->IsStopped();
+  }
   // Starts the `index`th product, unless a device has started it already;
   // returns once it has started.
   void Start(std::size_t index) UMBRA_EXCLUDES(mutex_);
   // One device leaves the `index`th product, its render having gone as
-  // `outcome`, and every product after it when it failed or the frame is
-  // halted.
-  [[nodiscard]] Left LeaveFrom(std::size_t index, Outcome outcome)
+  // `outcome`, and, as `reach` says, every product after it when it failed
+  // or the frame is halted.
+  [[nodiscard]] Left LeaveFrom(std::size_t index, Outcome outcome,
+                               Reach reach = Reach::kAsTheFrameGoes)
       UMBRA_EXCLUDES(mutex_);
+  // What a device leaves of the `index`th product on, as LeaveFrom.
+  [[nodiscard]] Left WhatLeaves(std::size_t index, Outcome outcome,
+                                Reach reach) const;
   // Waits until the `index`th product has started, or every device has left
   // it; gives its stage then.
   [[nodiscard]] Stage AwaitStart(std::size_t index) UMBRA_EXCLUDES(mutex_);
@@ -219,27 +319,78 @@ class FrameSchedule {
   std::size_t committed_ UMBRA_GUARDED_BY(mutex_) = 0;
 };
 
-std::expected<void, Error> FrameSchedule::RenderOn(std::size_t index,
-                                                   device::Device& device) {
+std::expected<void, Error> FrameSchedule::RenderOn(
+    std::size_t index, device::Device& device, Lanes& lanes,
+    const std::function<void(Error)>& fail) {
+  if (device.overlap() == device::ProductOverlap::kSeveral) {
+    RenderOnLanes(index, device, lanes, fail);
+    return {};
+  }
+  return RenderInOrder(index, device);
+}
+
+std::expected<void, Error> FrameSchedule::RenderProduct(
+    std::size_t product, std::size_t index, device::Device& device) const {
+  const ProductRender& render = At(products_, product);
+  DeviceRun& run = At(render.runs, index);
+  const auto start = std::chrono::steady_clock::now();
+  auto rendered = device.Render(*render.frame, *render.passes,
+                                At(render.films, index), run.batches);
+  run.time = std::chrono::steady_clock::now() - start;
+  run.workers = device.TakeRenderWorkers(*render.passes);
+  At(render.watches, index).done.store(true, std::memory_order_release);
+  return rendered;
+}
+
+void FrameSchedule::RenderOnLanes(std::size_t index, device::Device& device,
+                                  Lanes& lanes,
+                                  const std::function<void(Error)>& fail) {
+  // Read once: the frame may be gone as soon as the last lane has left its
+  // product.
+  const std::span<const ProductRender> products = products_;
+  for (std::size_t product = 0; product < products.size(); ++product) {
+    const ProductRender& render = At(products, product);
+    if (!IsHalted(render)) {
+      device.AwaitRoomFor(*render.passes);
+    }
+    if (IsHalted(render)) {
+      static_cast<void>(LeaveFrom(product, Outcome::kRendered));
+      return;
+    }
+    Start(product);
+    At(render.watches, index).begun.store(true, std::memory_order_release);
+    lanes.Run([this, product, index, &device, fail] {
+      RenderOnLane(product, index, device, fail);
+    });
+  }
+}
+
+void FrameSchedule::RenderOnLane(std::size_t product, std::size_t index,
+                                 device::Device& device,
+                                 const std::function<void(Error)>& fail) {
+  auto rendered = RenderProduct(product, index, device);
+  if (!rendered.has_value()) {
+    fail(std::move(rendered.error()));
+  }
+  static_cast<void>(LeaveFrom(
+      product, rendered.has_value() ? Outcome::kRendered : Outcome::kFailed,
+      Reach::kThisProduct));
+}
+
+std::expected<void, Error> FrameSchedule::RenderInOrder(
+    std::size_t index, device::Device& device) {
   // Read once: the frame may be gone as soon as the device has left its
   // last product.
   const std::span<const ProductRender> products = products_;
   for (std::size_t product = 0; product < products.size(); ++product) {
     const ProductRender& render = At(products, product);
-    if (halted_.load(std::memory_order_acquire) || render.passes->IsStopped()) {
+    if (IsHalted(render)) {
       static_cast<void>(LeaveFrom(product, Outcome::kRendered));
       return {};
     }
     Start(product);
-    DeviceWatch& watch = At(render.watches, index);
-    DeviceRun& run = At(render.runs, index);
-    watch.begun.store(true, std::memory_order_release);
-    const auto start = std::chrono::steady_clock::now();
-    auto rendered = device.Render(*render.frame, *render.passes,
-                                  At(render.films, index), run.batches);
-    run.time = std::chrono::steady_clock::now() - start;
-    run.workers = device.last_render_workers();
-    watch.done.store(true, std::memory_order_release);
+    At(render.watches, index).begun.store(true, std::memory_order_release);
+    auto rendered = RenderProduct(product, index, device);
     if (!rendered.has_value()) {
       halt_();
       static_cast<void>(LeaveFrom(product, Outcome::kFailed));
@@ -267,15 +418,22 @@ void FrameSchedule::Start(std::size_t index) {
   });
 }
 
-FrameSchedule::Left FrameSchedule::LeaveFrom(std::size_t index,
-                                             Outcome outcome) {
+FrameSchedule::Left FrameSchedule::WhatLeaves(std::size_t index,
+                                              Outcome outcome,
+                                              Reach reach) const {
   // A device that renders the product leaves it alone; one that stops
-  // leaves it and every product after it.
-  const Left left = outcome == Outcome::kFailed ||
-                            halted_.load(std::memory_order_acquire) ||
-                            At(products_, index).passes->IsStopped()
-                        ? Left::kEveryProductLeft
-                        : Left::kOneProduct;
+  // leaves it and every product after it, but on a lane.
+  return reach == Reach::kAsTheFrameGoes &&
+                 (outcome == Outcome::kFailed ||
+                  halted_.load(std::memory_order_acquire) ||
+                  At(products_, index).passes->IsStopped())
+             ? Left::kEveryProductLeft
+             : Left::kOneProduct;
+}
+
+FrameSchedule::Left FrameSchedule::LeaveFrom(std::size_t index, Outcome outcome,
+                                             Reach reach) {
+  const Left left = WhatLeaves(index, outcome, reach);
   const auto now = std::chrono::steady_clock::now();
   // One device fewer on `slot`, that of `render`; the last to leave ends
   // it now.
@@ -405,9 +563,9 @@ class FramePipeline::Schedule {
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE AwaitFrame(std::uint64_t number)
       UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, commit `frame` and render it, unless the
-  // render is halted.
-  void Enter(FrameSchedule& frame, std::size_t index, device::Device& device)
-      UMBRA_EXCLUDES(mutex_);
+  // render is halted, on `lanes` when it renders several products at once.
+  void Enter(FrameSchedule& frame, std::size_t index, device::Device& device,
+             Lanes& lanes) UMBRA_EXCLUDES(mutex_);
   // Keeps `error`, the `index`th device's, unless it has one already, and
   // halts the render.
   void Fail(std::size_t index, Error error) UMBRA_EXCLUDES(mutex_);
@@ -432,17 +590,19 @@ class FramePipeline::Schedule {
 
 void FramePipeline::Schedule::RenderOn(device::Device& device) {
   const std::size_t index = IndexOf(devices_, device);
+  // Joined as the device's thread returns, once every frame is left.
+  Lanes lanes;
   for (std::uint64_t number = 0;; ++number) {
     FrameSchedule* const UMBRA_NULLABLE frame = AwaitFrame(number);
     if (frame == nullptr) {
       return;
     }
-    Enter(*frame, index, device);
+    Enter(*frame, index, device, lanes);
   }
 }
 
 void FramePipeline::Schedule::Enter(FrameSchedule& frame, std::size_t index,
-                                    device::Device& device) {
+                                    device::Device& device, Lanes& lanes) {
   // The frame is finished, and destroyed, once every device has counted
   // its commit and left every product: whichever of the two a device does
   // last is its last touch of the frame.
@@ -464,7 +624,10 @@ void FramePipeline::Schedule::Enter(FrameSchedule& frame, std::size_t index,
   }
   // Counted before the render, so that the host waits on the commit alone.
   frame.CountCommitted();
-  if (auto rendered = frame.RenderOn(index, device); !rendered.has_value()) {
+  if (auto rendered = frame.RenderOn(
+          index, device, lanes,
+          [this, index](Error error) { Fail(index, std::move(error)); });
+      !rendered.has_value()) {
     Fail(index, std::move(rendered.error()));
   }
 }

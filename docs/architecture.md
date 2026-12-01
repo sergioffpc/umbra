@@ -563,9 +563,9 @@ it are finished, so one line is drawn at a time; its time runs from that
 start to the last device's return. A checkpoint copies the films of every
 product rendering. A run asked to stop, or a device that fails, halts the
 frames: every product's counter stops, and no device starts a product it
-has not started. `Workers` is one device: it moves to the next product
-once every worker is done with the product, so a cluster's protocol is the
-same.
+has not started. `Workers` is one device that renders several products at
+once: each worker moves to the next product on its own (see A distributed
+render).
 
 Frames overlap the same way, at most two at a time
 ([0027](adr/0027-devices-run-one-frame-ahead.md)):
@@ -586,9 +586,10 @@ Each frame has its own passes, films and render buffers, two sets of them
 alternating, and the host finishes the frames in order. Since a pass
 computes the same on any device, which frame a device is on changes when a
 pass renders, not what it computes, and the frames are the images of
-frames rendered one at a time, up to the rounding of the merge. A device's failure, and its first
-error, halt both frames; the error names the device. `Workers` moves to
-N+1 once every worker is done with N.
+frames rendered one at a time, up to the rounding of the merge. A
+device's failure, and its first error, halt both frames; the error names
+the device. Each worker of `Workers` moves to N+1 on its own, once it finds
+no pass left in N.
 
 ### A distributed render
 
@@ -597,23 +598,30 @@ N+1 once every worker is done with N.
  ──────────────────────────────────────────      ────────────────────────────────────
  accept the worker's control and data ◄───────── finds the coordinator, connects
    connections: session id 1, 2, ...      join   its host and its devices' names
- for each frame:
-   commit: own devices, and Workers ───────────► its devices commit the change set
-     sends the change set (data)   ◄─committed── on host threads of their own
-   for each render product:
-     own devices take batches        ─product──► its devices start, taking batches
-       from the counter; Workers     ◄─request── from the worker's blocks; it asks
-       answers each block request    ──block───► for the next before they run out
-       from the same counter
-     counter spent: an empty block ────────────► its devices finish; it merges
-                                     ◄──film──── their films, sends one (data)
-     Workers merges the workers' films in session order, the render pass merges
-       them after its own devices', denoises and writes
+ for each frame N, as soon as its change set is built:
+   Workers sends the change set,  ─────────────► kept until its devices move to
+     with N (data)                               frame N's first product
+ for each render product, once a worker has room for it:
+   own devices take batches        ─product,N──► its devices commit what it kept up
+     from the counter; Workers     ◄─committed── to frame N, then start, taking
+     answers each block request    ◄─request──── batches from the worker's blocks;
+       from the same counter       ──block─────► it asks for the next before they
+                                                 run out
+   no pass at hand for the worker,
+     and one at hand in a later    ──empty─────► its devices finish; it merges
+     product: an empty block         block       their films, sends one (data)
+                                   ◄──film──────
+                                   ─product,N+1► the next product, of frame N
+                                                 or N+1, while others finish N
+   Workers merges the workers' films in session order, the render pass merges
+     them after its own devices', denoises and writes
  a worker that joins while the run renders ◄─join── its host and its devices' names
-   snapshot of the stage (data) ─────────────► its devices commit it, then every
-   later change sets (data)      ◄─committed── later change set, in order
-   once it has committed them all ─product───► it renders the product rendering,
-                                                 unless its counter is spent, or the next
+   snapshot of the oldest frame in ─────────────► its devices commit it at once
+     flight (data), then the change ◄─committed──
+     sets of later frames (data)                  kept until they move to them
+   once it has committed the snapshot ─product─► it renders a product of that
+                                                 frame or a later one with a pass
+                                                 at hand
  the run ends ─────────────────────── end ─────► destroys its devices, freeing
                                                  their render data; searches again
  both ends: a heartbeat every second on the control connection; either
@@ -646,6 +654,34 @@ session 0. The merge is that of the devices' films, weighted by passes:
 the image is the same as on one machine up to float32 rounding, and, as on
 one machine with several devices, which passes each worker renders, and so
 the rounding, varies from run to run.
+
+Each worker moves through the products, and the frames, on its own
+([0027](adr/0027-devices-run-one-frame-ahead.md)). The frames are numbered
+by the commits, and `Workers` sends frame N+1's change set as soon as the
+render delegate commits it, while the workers still render frame N. A
+worker keeps it, in storage of its own, and its devices commit it only as
+they move to the first product of frame N+1, which carries its frame's
+number: until then they render frame N from N's render data. A worker
+sent no product yet, while no product of an earlier frame is in flight,
+commits a change set at once instead. So a worker holds at most two
+frames, the render data of the one it renders and the change set of the
+next, and the render delegate commits N+2 only once N is finished. A
+worker whose request finds no pass at hand of its product, while a later
+product it may move to has one, gets an empty block: it sends its film and
+moves to that product while the others finish theirs, so that the tail of
+a product, the last blocks a few workers still render, keeps no other
+worker idle. A worker never goes back to a product it left. `Workers` is a
+device that renders several products at once
+(`device::ProductOverlap::kSeveral`): the render delegate's frame pipeline
+calls `Render` for each product on a thread of its own, once `AwaitRoomFor`
+finds a worker with nothing left to render, and each `Render` waits for
+the films of its own product while the workers that left it render the
+next. The passes a worker returns as it leaves, or fails, need a device
+that still holds their frame: the coordinator's own devices, which wait
+for them, always do. With `--devices=none`, `Workers` keeps a worker on a
+frame while a product of it may still have passes returned: a worker that
+may render it moves to a later frame only while another one that holds
+none of its passes may render it too.
 
 A worker leaves a run cleanly on SIGINT or SIGTERM
 ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): its feed
@@ -682,10 +718,12 @@ worker's figures for the frame statistics
 (`include/umbra/device/worker_figures.h`): the bytes and time its two
 connections carried, the difference of their counters from the phase's
 start to its end, apart from the worker's own work, which it measures on
-its machine and sends with its answer, the committed message or its film.
-A film also carries each of the worker's devices' time rendering the
-product's batches, which its devices record as they render, since a device
-of a worker that finds no block left waits until the product ends.
+its machine and sends with its film. A commit waits for no answer, so its
+figures are those of the send; the worker's commit, done as its devices
+move to the frame, counts in the work of the product it moved to. A film
+also carries each of the worker's devices' time rendering the product's
+batches, which its devices record as they render, since a device of a
+worker that finds no block left waits, rendering nothing, until its feed ends.
 The session reads them from every device once the phase has returned, as
 it reads a device's commit figures, so that a render without workers has
 none. A worker belongs to the run once its join, which it
@@ -697,19 +735,23 @@ nothing more of the run.
 
 A worker that joins later catches up from a snapshot
 ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change
-set of the whole stage as of the last commit, every prim added, followed on
-the same data connection by the change set of every later commit, in order.
-The render delegate keeps no prim beyond its commit, so `Workers`, as every
-device does, keeps its own copy of the stage, in host memory, from the
-change sets it commits (`src/remote/stage_copy.h`), each prim in storage of
-its own, and writes the snapshot from it: a cluster coordinator holds the
-stage a second time. A lock orders the snapshot against the commits: one
-that joins during a commit gets its snapshot once the commit has gone out,
-and that commit with it. A commit does not wait for a worker catching up.
-Once the worker has answered every change set it was sent, it renders: the
-product rendering, which `Workers` sends it, as long as the product's
-passes are not spent, returned ranges included, and the next product
-otherwise.
+set of the whole stage as of the oldest frame in flight, every prim added,
+which its devices commit at once, followed on the same data connection by
+the change sets of the later frames, kept until its devices move to them,
+and that of every later commit, in order. The render delegate keeps no
+prim beyond its commit, so `Workers`, as every device does, keeps its own
+copy of the stage, in host memory (`src/remote/stage_copy.h`), each prim in
+storage of its own, and writes the snapshot from it: a cluster coordinator
+holds the stage a second time. It applies a commit's change set to the
+copy once no product of an earlier frame is in flight, keeping it as sent
+until then, so that a worker joining while frames overlap may render the
+older one, and the passes returned to it. A lock orders the snapshot
+against the commits: one that joins during a commit gets its snapshot once
+the commit has gone out, and that commit with it. A commit does not wait
+for a worker catching up. Once the worker has answered the snapshot, and
+every change set of a commit since, it renders a product of the
+snapshot's frame or a later one with a pass at hand, returned ranges
+included.
 
 `Workers::Render` therefore ends a product with one wait, on a condition
 variable, until the passes are spent: nothing left to hand out, by the
@@ -718,7 +760,8 @@ is woken when a film arrives, a block is handed out or counted, a worker
 catches up, leaves, fails or closes, and when one of the coordinator's
 devices, the counter exhausted, has taken from `ReturnedPasses` or found
 nothing there. It stops waiting sooner only once no worker can take part in
-the product any more: none renders it, and none catches up. A worker that
+the product any more: none renders it, none on an earlier product may move
+to it, and none catches up. A worker that
 renders and reports a failed commit or render fails the render with an
 error naming it; one that fails while it catches up renders nothing of the
 run, with a warning.

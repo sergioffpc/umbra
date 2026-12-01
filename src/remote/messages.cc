@@ -167,9 +167,29 @@ std::expected<CommittedMessage, Error> ReadCommitted(
   return Checked(reader, cluster::MessageKind::kCommitted, committed);
 }
 
-void WriteProduct(std::uint32_t product, const device::FrameParameters& frame,
-                  WireWriter& out) {
+void WriteChangeSetHeader(const ChangeSetHeader& header, WireWriter& out) {
+  out.Put(header.frame);
+  out.Put(header.commit);
+}
+
+std::expected<ChangeSetMessage, Error> ReadChangeSetHeader(
+    std::span<const std::byte> payload) {
+  WireReader reader(payload);
+  ChangeSetMessage message;
+  message.header.frame = reader.Get<std::uint32_t>();
+  message.header.commit = reader.GetEnum(CommitWhen::kAtOnce);
+  if (reader.HasFailed()) {
+    return std::unexpected(Error(ErrorCode::kOutOfRange,
+                                 "a change set message does not read as one"));
+  }
+  message.changes = reader.rest();
+  return message;
+}
+
+void WriteProduct(std::uint32_t product, std::uint32_t frame_number,
+                  const device::FrameParameters& frame, WireWriter& out) {
   out.Put(product);
+  out.Put(frame_number);
   out.Put(frame.shutter.open);
   out.Put(frame.shutter.close);
   out.Put(frame.camera);
@@ -189,6 +209,7 @@ std::expected<ProductMessage, Error> ReadProduct(
   WireReader reader(payload);
   ProductMessage message;
   message.product = reader.Get<std::uint32_t>();
+  message.frame_number = reader.Get<std::uint32_t>();
   device::FrameParameters& frame = message.frame;
   frame.shutter.open = reader.Get<double>();
   frame.shutter.close = reader.Get<double>();

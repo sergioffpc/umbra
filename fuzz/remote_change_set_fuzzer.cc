@@ -2,9 +2,10 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the change set wire format of a distributed render
-// (src/remote/change_set_wire.h). Its input is the payload of a kChangeSet
-// message, which a worker reads from whatever answers at its coordinator's
-// address. See fuzz/fuzz.h for fuzzing.
+// (src/remote/change_set_wire.h). Its input is the change set a kChangeSet
+// message carries after its header (src/remote/messages.h), which a worker
+// reads from whatever answers at its coordinator's address. See fuzz/fuzz.h
+// for fuzzing.
 //
 // On any payload, ReadChangeSet gives a change set or fails with
 // kOutOfRange, and a change set it gives makes a round trip: written with

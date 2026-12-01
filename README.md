@@ -571,14 +571,16 @@ its last samples have nobody left to render them, and the image has fewer
 samples than it asks for, with a warning.
 
 ```text
-warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of the product go to the others
+warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of its products go to the others
 ```
 
 The coordinator says when each worker joins, with its devices. A worker
 may join at any time: one that joins while the coordinator renders first
-receives the whole scene as the coordinator holds it, then takes its share
-of the image rendering, or of the next one when that image has no samples
-left to hand out. The coordinator renders on its own devices too,
+receives the whole scene as of the oldest frame still rendering, then takes
+its share of the first image with samples left to hand out. Each worker
+moves on to the next image, of the same frame or the next, as soon as it
+finds no sample left of its own, while the others finish theirs, so no
+worker waits for the slowest. The coordinator renders on its own devices too,
 splitting every image's samples with its workers, merges what they
 rendered, then denoises and writes each image itself; the images are
 those one machine renders, up to the rounding of the last bits of a float,

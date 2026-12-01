@@ -11,9 +11,15 @@
 // the coordinator's messages until the run ends. Each change set it
 // receives, its devices commit, each on a host thread of its own, as the
 // coordinator's devices commit theirs, so every device of the cluster
-// holds the same render data by the same ids. Each render product it
-// receives, its devices render, taking their batches from the blocks of
-// passes the worker asks the coordinator for (include/umbra/remote/blocks.h);
+// holds the same render data by the same ids. A change set comes with its
+// frame, and as soon as the coordinator has built it: the worker keeps it
+// until its devices move to the first product of that frame, so that they
+// render each product from the render data of its frame, and holds at most
+// two frames, the one it renders and the next
+// (docs/adr/0027-devices-run-one-frame-ahead.md). Each render product it
+// receives, in order, its devices render, taking their batches from the
+// blocks of passes the worker asks the coordinator for
+// (include/umbra/remote/blocks.h);
 // once the product has no pass left, it merges its devices' films in their
 // order, as the coordinator would, and sends one film and one count. A
 // worker neither denoises nor writes anything: the coordinator does, once,

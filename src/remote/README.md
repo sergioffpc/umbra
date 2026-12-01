@@ -10,34 +10,39 @@ its coordinator. It runs over the connections of `cluster`, and depends on
 Public headers (`include/umbra/remote/`):
 
 - `workers.h`: the run of a distributed render, and `Workers`, the
-  coordinator's workers as the last device of its render. It accepts the
-  workers that connect, sends each change set to those that render the run,
-  hands them blocks of the product's passes, takes back as returned ranges
+  coordinator's workers as the last device of its render, one that renders
+  several products at once. It accepts the workers that connect, sends each
+  frame's change set to those that render the run as soon as it is built,
+  hands them blocks of each product's passes, takes back as returned ranges
   the passes a worker that leaves did not render, and merges their films,
-  with the ranges of the blocks they rendered. A counter stopped, as the
-  run suspends or is cancelled, hands out no more blocks: each worker
-  finishes those it holds and sends its film. Those present at the run's
-  first commit render it; without devices of its own, the coordinator
-  waits there for one. One that joins later catches up from a snapshot of
-  the stage, then renders the product rendering, unless its passes are
-  spent, or the next. A worker silent for 5 s, or whose connection closes
-  before it leaves, is lost: every pass of its blocks not in a film taken
-  in goes back, and the render goes on without it.
+  with the ranges of the blocks they rendered. Each worker moves to the
+  next product, of its frame or the next, once it finds no pass left of
+  its own, while the others finish theirs. A counter stopped, as the run
+  suspends or is cancelled, hands out no more blocks: each worker finishes
+  those it holds and sends its film. Those present at the run's first
+  commit render it; without devices of its own, the coordinator waits
+  there for one, and keeps one worker on a frame while passes of it may
+  still be returned. One that joins later catches up from a snapshot of
+  the stage of the oldest frame in flight, then renders a product with a
+  pass at hand. A worker silent for 5 s, or whose connection closes before
+  it leaves, is lost: every pass of its blocks not in a film taken in goes
+  back, and the render goes on without it.
 - `liveness.h`: the heartbeats and the silence after which either end
   holds the other failed, the clock that times them, and `SilenceWatch`.
-- `worker.h`: `Serve`, a worker's service of one coordinator: its devices
-  commit each change set and render each product from the blocks it asks
-  for, and it sends one merged film per product. Asked to stop, it leaves
-  the run cleanly: its devices finish their batches, it sends the film of
-  what they rendered, then the rest of its blocks. A coordinator silent
-  for 5 s, or whose connections close, is lost, and the service ends.
+- `worker.h`: `Serve`, a worker's service of one coordinator: it keeps
+  each change set until its devices move to that frame, then they commit
+  it and render each product of the frame from the blocks it asks for, and
+  it sends one merged film per product. Asked to stop, it leaves the run
+  cleanly: its devices finish their batches, it sends the film of what
+  they rendered, then the rest of its blocks. A coordinator silent for
+  5 s, or whose connections close, is lost, and the service ends.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
   product's counter, and `BlockFeed`, how a worker hands their passes to
   its devices and asks for the next block, sized for about half a second
   of work, before they run out, and how it stops handing them out when the
   worker leaves.
 - `returned_passes.h`: `ReturnedPasses`, where the coordinator keeps the
-  returned ranges of the product it renders and the passes of the blocks its
+  returned ranges of a product it renders and the passes of the blocks its
   workers hold, beside the product's counter, under a lock of its own. Its
   workers' blocks take a returned range before new passes, and the
   coordinator's devices take from it once the counter has no new pass,
@@ -49,8 +54,9 @@ Public headers (`include/umbra/remote/`):
 Private headers (`src/remote/`): `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
 threads, and the heartbeat loop both ends run; `stage_copy.h`, the
-coordinator's copy of the stage as of its last commit, which it writes a
-late worker's snapshot from; `change_set_wire.h`, a change set written to
-and read from the network, read into a view over storage of its own;
+coordinator's copy of the stage, as of the oldest frame in flight, which
+it writes a late worker's snapshot from; `change_set_wire.h`, a change set
+written to and read from the network, read into a view over storage of its
+own;
 `wire.h`, the little-endian writer and reader the payloads are built with,
 which views large arrays in place instead of copying them.

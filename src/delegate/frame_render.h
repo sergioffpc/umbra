@@ -39,6 +39,14 @@
 // counter of every product not finished, of every frame, is stopped, each
 // device finishes the batch it renders, and no device commits a frame or
 // starts a product it has not.
+//
+// The workers of a distributed render are one device of the render that
+// renders several products at once (device::ProductOverlap::kSeveral): each
+// worker moves to the next product, and to the next frame, on its own,
+// while others still render the product before. That device renders each
+// product on a host thread of its own, started in order once the device
+// has room for it, and commits the next frame as soon as it has started the
+// products of the one before.
 
 #ifndef UMBRA_DELEGATE_FRAME_RENDER_H_
 #define UMBRA_DELEGATE_FRAME_RENDER_H_
@@ -74,7 +82,7 @@ struct DeviceRun {
   // thread.
   std::chrono::steady_clock::duration time{};
   // The remote workers' parts of the product, when the device drives
-  // workers (device::Device::last_render_workers), read on the device's
+  // workers (device::Device::TakeRenderWorkers), taken on the device's
   // thread as its render returns: by the time the product is finished the
   // device may render the next one.
   std::vector<device::WorkerFigures> workers;

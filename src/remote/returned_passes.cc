@@ -96,6 +96,12 @@ bool ReturnedPasses::IsSpentLocked() const {
                                   passes_->taken() == passes_->count());
 }
 
+bool ReturnedPasses::HasPassAtHand() const {
+  const std::scoped_lock lock(mutex_);
+  return !passes_->IsStopped() &&
+         (!returned_.empty() || passes_->taken() < passes_->count());
+}
+
 void ReturnedPasses::ForgetHeld() {
   {
     const std::scoped_lock lock(mutex_);

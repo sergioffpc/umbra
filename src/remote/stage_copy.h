@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The coordinator's copy of the stage as of its last commit, from which a
-// worker that joins a run in progress gets its snapshot
+// The coordinator's copy of the stage as of a commit, from which a worker
+// that joins a run in progress gets its snapshot
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file
 // owns the theory of snapshots; change sets, and how a device applies
 // them, are in include/umbra/device/change_set.h.
@@ -11,7 +11,7 @@
 // sends it, each the difference from the commit before. One that joins
 // after the first commit has missed those before it, and a later change
 // set would update or remove prims it never held. So it first receives a
-// snapshot: the change set of the whole stage as of the last commit, every
+// snapshot: the change set of the whole stage as of a commit, every
 // prim the devices hold added under its id, with the id counts of that
 // commit. Applied to a device that holds nothing, it leaves the device
 // holding what every device of the run holds; the change sets of later
@@ -28,7 +28,9 @@
 // storage of its own, read back from its own bytes on the wire
 // (src/remote/change_set_wire.h), so a prim updated or removed frees what
 // it held, and the copy holds the stage once, however many commits built
-// it.
+// it. Workers applies a commit to the copy once no product of an earlier
+// frame is in flight, so that the snapshot holds the oldest frame a late
+// worker may still render (include/umbra/remote/workers.h).
 
 #ifndef UMBRA_REMOTE_STAGE_COPY_H_
 #define UMBRA_REMOTE_STAGE_COPY_H_
@@ -45,8 +47,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote::internal {
 
-// The stage as of the last commit: a copy of every prim the devices hold,
-// by id, and the id counts. Not thread-safe: its owner guards it.
+// The stage as of the last change set applied: a copy of every prim the devices
+// hold, by id, and the id counts. Not thread-safe: its owner guards it.
 class StageCopy {
  public:
   // Applies `changes`, as a device commits them: its removals, then its
@@ -54,9 +56,9 @@ class StageCopy {
   void Apply(const device::ChangeSet& changes);
 
   // Writes the snapshot into `out`: the change set of every prim held,
-  // each added, with the id counts of the last commit, as WriteChangeSet
-  // lays it out. Its arrays are viewed in place, so the copy must not
-  // change until the parts are sent.
+  // each added, with the id counts of the last change set applied, as
+  // WriteChangeSet lays it out. Its arrays are viewed in place, so the copy
+  // must not change until the parts are sent.
   void WriteSnapshot(WireWriter& out UMBRA_LIFETIME_CAPTURE_BY_THIS) const;
 
  private:
@@ -65,7 +67,7 @@ class StageCopy {
   template <typename Id>
   using Held = std::map<Id, ReceivedChangeSet>;
 
-  // The id counts of the last commit.
+  // The id counts of the last change set applied.
   device::IdCounts ids_;
   // The prims held, by kind.
   Held<device::PrototypeId> prototypes_;
