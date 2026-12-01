@@ -5,9 +5,18 @@
 // stage, written as text, opened in a Session on cpu0, synced through
 // Hydra, committed to the device, its geometry, material and camera among
 // it, and rendered by the render task into the session's render buffers
-// (tests/delegate/stage_render.h). Each test compares the buffers with a
-// value derived from the scene alone, by geometry or by symmetry, never
-// with an image a render once gave.
+// (tests/delegate/stage_render.h). Each test of one frame compares the
+// buffers with a value derived from the scene alone, by geometry or by
+// symmetry, never with an image a render once gave.
+//
+// The tests of an edit render a frame, edit the stage, and render the next:
+// the session syncs only what the edit changed, and the device applies it,
+// as a change set, to the render data it holds
+// (docs/adr/0013-devices-render-from-their-own-memory.md). They compare that
+// frame with a render of the edited stage from scratch, which builds the
+// render data whole: the two must agree up to rounding, whatever the scene
+// looks like, for each kind of edit (a light moved, a material's parameter
+// changed, a mesh's transform changed, a prim added and one removed).
 //
 // What a pixel holds today is what the CPU device's integrator gives it
 // (include/umbra/device/film.h): each sample's camera ray is traced to its
@@ -20,12 +29,27 @@
 //
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
-// stage's units too. Their camera sits at the origin and looks down -Z,
-// and they render 9 × 9 pixels: an odd resolution puts the center of the
-// middle column, column 4, on the camera's axis.
+// stage's units too. Their camera sits at the origin and looks down -Z.
+// The stages of one frame render 9 × 9 pixels: an odd resolution puts the
+// center of the middle column, column 4, on the camera's axis.
 
 #include <gtest/gtest.h>
+#include <pxr/base/gf/vec3d.h>
+#include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/token.h>
+#include <pxr/base/vt/array.h>
+#include <pxr/base/vt/types.h>
+#include <pxr/pxr.h>
+#include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/path.h>
+#include <pxr/usd/sdf/types.h>
+#include <pxr/usd/usd/attribute.h>
+#include <pxr/usd/usd/common.h>
+#include <pxr/usd/usd/prim.h>
+#include <pxr/usd/usd/stage.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -44,6 +68,8 @@
 
 namespace umbra::delegate {
 namespace {
+
+namespace pxr = PXR_NS;
 
 // The pixels across and down.
 constexpr std::size_t kResolution = 9;
@@ -332,6 +358,283 @@ TEST(SessionTest, PinholeDepthIsTheDistanceAlongTheRay) {
   const auto corner = static_cast<double>(depth.at(IndexOf(0, 0, 1)));
   EXPECT_GE(corner, along(offset - kReach, offset - kReach) * (1.0 - 1e-5));
   EXPECT_LE(corner, along(offset + kReach, offset + kReach) * (1.0 + 1e-5));
+}
+
+// The stage the edits change: an orthographic camera at the origin, looking
+// down -Z over 20 × 20 units, renders the color, albedo, normal and depth
+// vars at 16 × 16 pixels and 16 samples per pixel. Before it, from the
+// nearest: a green rect light 4 units wide, centered at (5, 5, -200); a red
+// square 6 units wide, from (-7, -7) to (-1, -1) at z = -250; and a gray
+// backdrop at z = -500 that fills the view. The light and the square each
+// carry a translation, the square's 0, for an edit to change.
+constexpr std::string_view kEditedStage = R"(#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/settings"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        token projection = "orthographic"
+        float focalLength = 50
+        float horizontalAperture = 200
+        float verticalAperture = 200
+        float2 clippingRange = (1, 100000)
+    }
+
+    def Material "red"
+    {
+        token outputs:surface.connect = </World/red/surface.outputs:surface>
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.8, 0.2, 0.1)
+            token outputs:surface
+        }
+    }
+
+    def Material "gray"
+    {
+        token outputs:surface.connect = </World/gray/surface.outputs:surface>
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+            token outputs:surface
+        }
+    }
+
+    def RectLight "lamp"
+    {
+        float inputs:width = 4
+        float inputs:height = 4
+        color3f inputs:color = (0.2, 0.9, 0.3)
+        double3 xformOp:translate = (5, 5, -200)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "square" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/red>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-7, -7, -250), (-1, -7, -250), (-1, -1, -250),
+                            (-7, -1, -250)]
+        double3 xformOp:translate = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "backdrop" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-20, -20, -500), (20, -20, -500), (20, 20, -500),
+                            (-20, 20, -500)]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </World/camera>
+        int2 resolution = (16, 16)
+        int umbra:samplesPerPixel = 16
+        rel products = </Render/product>
+    }
+
+    def RenderProduct "product"
+    {
+        token productName = "product.exr"
+        rel orderedVars = [</Render/color>, </Render/albedo>,
+                           </Render/normal>, </Render/depth>]
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+    }
+    def RenderVar "albedo"
+    {
+        uniform string sourceName = "albedo"
+    }
+    def RenderVar "normal"
+    {
+        uniform string sourceName = "normal"
+    }
+    def RenderVar "depth"
+    {
+        uniform string sourceName = "depth"
+    }
+}
+)";
+
+// The vars of kEditedStage, which an edit's frames are compared on.
+constexpr std::array<std::string_view, 4> kEditedVars = {"color", "albedo",
+                                                         "normal", "depth"};
+
+// An edit of a stage, made through OpenUSD to its root layer.
+using Edit = void (*)(const pxr::UsdStageRefPtr& stage);
+
+// The text of the stage `usda` with `edit` made to it: the edit is made to a
+// copy of its layer, in memory, which is then written out.
+std::string EditedText(std::string_view usda, Edit edit) {
+  const pxr::SdfLayerRefPtr layer = pxr::SdfLayer::CreateAnonymous(".usda");
+  EXPECT_TRUE(layer->ImportFromString(std::string(usda)));
+  edit(pxr::UsdStage::Open(layer));
+  std::string text;
+  EXPECT_TRUE(layer->ExportToString(&text));
+  return text;
+}
+
+// The pixels of each var of kEditedVars, in that order.
+std::vector<std::vector<float>> ImageOf(const StageRender& render) {
+  std::vector<std::vector<float>> image;
+  for (const std::string_view var : kEditedVars) {
+    image.push_back(PixelsOf(render, var));
+  }
+  return image;
+}
+
+// Whether two pixel values agree up to float rounding, relative to their
+// size: a pixel's running mean takes in its sample passes in the order the
+// device's threads finish them, which varies from render to render. An
+// infinite depth, where every sample misses, agrees with itself alone.
+bool AgreeUpToRounding(float a, float b) {
+  if (std::isinf(a) || std::isinf(b)) {
+    return a == b;
+  }
+  constexpr float kRounding = 1e-5F;
+  return std::abs(a - b) <= kRounding * std::max(1.0F, std::abs(a));
+}
+
+// Renders kEditedStage at frame 1, makes `edit` to the session's stage and
+// renders frame 2: the session syncs the edit through Hydra and commits it
+// to the device as a change set, which the device applies to the render
+// data it already holds
+// (docs/adr/0013-devices-render-from-their-own-memory.md). Then renders the
+// edited stage at frame 2 from scratch, in a session of its own, whose device
+// builds its render data whole. Both frames 2 draw the same samples, since a
+// sample depends on its pixel, its index and the frame alone
+// (include/umbra/device/sampler.h), so their images agree up to rounding only
+// if the change set left the device holding the edited scene, no more and no
+// less. The edit must show: frame 1, of the stage before it, differs from the
+// fresh render somewhere, or the test would pass with the edit dropped.
+void ExpectEditedFrameMatchesFreshRender(Edit edit) {
+  auto edited = StageRender::Open(kEditedStage);
+  ASSERT_TRUE(edited.has_value()) << edited.error().message();
+  const auto first = (*edited)->RenderFrame(1.0);
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  const std::vector<std::vector<float>> before = ImageOf(**edited);
+  // OpenUSD's layer registry hands back the layer the session's stage holds,
+  // and a stage opened on it edits that layer, which notifies the session's.
+  const pxr::SdfLayerRefPtr layer =
+      pxr::SdfLayer::FindOrOpen((*edited)->scene().string());
+  ASSERT_TRUE(layer);
+  edit(pxr::UsdStage::Open(layer));
+  const auto second = (*edited)->RenderFrame(2.0);
+  ASSERT_TRUE(second.has_value()) << second.error().message();
+  EXPECT_EQ(*second, FrameEnd::kRendered);
+  const std::vector<std::vector<float>> after = ImageOf(**edited);
+
+  auto fresh = StageRender::Open(EditedText(kEditedStage, edit));
+  ASSERT_TRUE(fresh.has_value()) << fresh.error().message();
+  const auto frame = (*fresh)->RenderFrame(2.0);
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  const std::vector<std::vector<float>> expected = ImageOf(**fresh);
+
+  bool shows = false;
+  for (std::size_t var = 0; var < kEditedVars.size(); ++var) {
+    const std::string_view name = kEditedVars.at(var);
+    ASSERT_FALSE(expected.at(var).empty()) << name;
+    ASSERT_EQ(after.at(var).size(), expected.at(var).size()) << name;
+    ASSERT_EQ(before.at(var).size(), expected.at(var).size()) << name;
+    for (std::size_t index = 0; index < expected.at(var).size(); ++index) {
+      const float value = after.at(var).at(index);
+      const float fresh_value = expected.at(var).at(index);
+      EXPECT_TRUE(AgreeUpToRounding(value, fresh_value))
+          << name << "[" << index << "]: " << value << " after the edit, "
+          << fresh_value << " rendered from scratch";
+      shows =
+          shows || !AgreeUpToRounding(before.at(var).at(index), fresh_value);
+    }
+  }
+  EXPECT_TRUE(shows) << "the edit does not change the image";
+}
+
+// A material's parameter changed: the square's red turns blue. The edit
+// reaches the device as a change to the material network alone, whose base
+// color the device resolves again.
+TEST(SessionTest, MaterialParameterEditedBetweenFramesShowsInTheNextFrame) {
+  ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
+    stage
+        ->GetAttributeAtPath(
+            pxr::SdfPath("/World/red/surface.inputs:diffuseColor"))
+        .Set(pxr::GfVec3f(0.1F, 0.3F, 0.9F));
+  });
+}
+
+// A mesh's transform changed: the square moves 6 units right and 7 up, to
+// span (-1, 0) to (5, 6), part of it behind the light. The edit reaches the
+// device as a new transform of the mesh's instance, with its points as they
+// were.
+TEST(SessionTest, MeshTransformEditedBetweenFramesShowsInTheNextFrame) {
+  ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
+    stage->GetAttributeAtPath(pxr::SdfPath("/World/square.xformOp:translate"))
+        .Set(pxr::GfVec3d(6.0, 7.0, 0.0));
+  });
+}
+
+// A light moved: the rect light goes from the top right of the view to the
+// bottom right, to (4, -5, -200). Camera rays see a light's shape, in its
+// color (include/umbra/device/light_shapes.h), so the edit shows; it reaches
+// the device as a new transform of the light, whose shape the device places
+// again in its acceleration structure.
+TEST(SessionTest, LightMovedBetweenFramesShowsInTheNextFrame) {
+  ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
+    stage->GetAttributeAtPath(pxr::SdfPath("/World/lamp.xformOp:translate"))
+        .Set(pxr::GfVec3d(4.0, -5.0, -200.0));
+  });
+}
+
+// A prim removed and one added: the red square goes, and a triangle with no
+// material, so the fallback material's gray, comes in the bottom right of the
+// view. The edit reaches the device as a prototype removed, its instance with
+// it, and a new prototype and instance.
+TEST(SessionTest, PrimAddedAndRemovedBetweenFramesShowInTheNextFrame) {
+  ExpectEditedFrameMatchesFreshRender([](const pxr::UsdStageRefPtr& stage) {
+    EXPECT_TRUE(stage->RemovePrim(pxr::SdfPath("/World/square")));
+    const pxr::UsdPrim triangle = stage->DefinePrim(
+        pxr::SdfPath("/World/triangle"), pxr::TfToken("Mesh"));
+    triangle
+        .CreateAttribute(pxr::TfToken("subdivisionScheme"),
+                         pxr::SdfValueTypeNames->Token, /*custom=*/false,
+                         pxr::SdfVariabilityUniform)
+        .Set(pxr::TfToken("none"));
+    triangle
+        .CreateAttribute(pxr::TfToken("faceVertexCounts"),
+                         pxr::SdfValueTypeNames->IntArray)
+        .Set(pxr::VtIntArray{3});
+    triangle
+        .CreateAttribute(pxr::TfToken("faceVertexIndices"),
+                         pxr::SdfValueTypeNames->IntArray)
+        .Set(pxr::VtIntArray{0, 1, 2});
+    triangle
+        .CreateAttribute(pxr::TfToken("points"),
+                         pxr::SdfValueTypeNames->Point3fArray)
+        .Set(pxr::VtVec3fArray{pxr::GfVec3f(1.0F, -8.0F, -300.0F),
+                               pxr::GfVec3f(8.0F, -8.0F, -300.0F),
+                               pxr::GfVec3f(8.0F, -1.0F, -300.0F)});
+  });
 }
 
 }  // namespace
