@@ -229,7 +229,9 @@ class Session {
   // delegate commits them to every device and frees them, as a phase of its
   // own, "Committing scene" or "Committing frame <frame>", which counts the
   // devices: a later frame gives the devices only the prims that changed
-  // since the last, with what changed in each, and the prims removed. The
+  // since the last, with what changed in each, and the prims removed, the
+  // stage's time-varying values and the edits made to the stage between the
+  // two frames alike, so that it renders the stage as it now is. The
   // stage, its textures and what does not change are loaded once. A frame
   // commits the render settings, which stay on the host, their camera and their
   // products, whose files, resolved against the directory of the session's

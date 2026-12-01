@@ -19,8 +19,9 @@
 //    settings and light linking filters, and implicit surfaces turned into
 //    meshes. It creates the render delegate, whose committer commits
 //    against the session's ledger, the render index on it, fed by the
-//    chain, and the render task. Every later frame only moves the chain
-//    to its time, which dirties what varies over time.
+//    chain, and the render task. Every later frame only applies the edits
+//    made to the stage since the last, which usdImaging queued, and moves
+//    the chain to its time, which dirties what varies over time.
 // 3. Each frame queues one collection of every rprim and runs
 //    HdEngine::Execute once: the prims sync, the delegate commits, and the
 //    task renders the products. The sync's progress phase counts the
@@ -519,8 +520,13 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   return {};
 }
 
-// Moves the chain to `time`: usdImaging dirties what varies over time.
+// Moves the chain to `time`, with the edits made to the stage since the last
+// frame: usdImaging queues the stage's change notices as they come, and turns
+// them into prims added, removed and dirtied only when asked to, here, so
+// that the frame syncs the stage as it now is. Then it dirties what varies
+// over time.
 void SetTime(const Session::State& state, pxr::UsdTimeCode time) {
+  state.stage_index->ApplyPendingUpdates();
   state.stage_index->SetTime(time);
   if (!time.IsDefault()) {
     state.globals->SetCurrentFrame(time.GetValue());
