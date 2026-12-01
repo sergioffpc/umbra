@@ -81,11 +81,15 @@ class Packet {
     const auto bytes = std::as_bytes(std::span(&value, 1));
     bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
   }
+  // Makes room for `bytes` more bytes, so that appending them grows the
+  // packet at most once; the room is kept by the next Start, so a packet as
+  // large as the last is built without growing.
+  void Reserve(std::size_t bytes);
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);
-  // Appends the bytes of `values`, each rounded to the nearest half and sent
-  // back as a float, so that tev shows what an OpenEXR file of half channels
-  // holds.
+  // Appends the bytes of `values`, each rounded to the nearest half, ties to
+  // even, and sent back as a float, so that tev shows what an OpenEXR file
+  // of half channels holds. It costs about a copy of the bytes.
   void PutHalves(std::span<const float> values);
   // Appends `text` and a NUL.
   void PutString(std::string_view text);
