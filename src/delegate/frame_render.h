@@ -73,6 +73,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
+// The frames in progress at most: the oldest not finished, and the one after
+// it, which the devices that have left the oldest render.
+inline constexpr std::size_t kFramesInProgress = 2;
+
 // What one device's thread keeps of its render of one product, besides its
 // film: written by that thread only, and read once the product is finished.
 struct DeviceRun {
@@ -186,7 +190,8 @@ class FramePipeline {
   // commits it and each product starts, becomes the oldest and is
   // finished: the devices move to it once they find no pass left in the
   // frame before. At most one frame added is not finished yet, so that no
-  // device runs more than one frame ahead. A frame added once the render is
+  // device runs more than one frame ahead: adding another ends the process,
+  // with a fatal message. A frame added once the render is
   // halted renders nothing. Everything it views outlives its FinishOldest.
   void Add(std::span<const ProductRender> products
                UMBRA_LIFETIME_CAPTURE_BY_THIS,

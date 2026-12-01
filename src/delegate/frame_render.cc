@@ -56,6 +56,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <expected>
 #include <format>
@@ -75,6 +76,7 @@
 #include "frame_progress.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
+#include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/device.h"
@@ -651,6 +653,14 @@ void FramePipeline::Schedule::Add(std::span<const ProductRender> products,
                                   ProductEvents& events) {
   {
     const std::scoped_lock lock(mutex_);
+    // Nothing else keeps a device from running two frames ahead: a device
+    // that has left every frame added enters the next one at once.
+    if (frames_.size() >= kFramesInProgress) {
+      core::Log(core::LogLevel::kFatal, core::LogComponent::kDevice,
+                std::format("frame {} added while {} frames are not finished",
+                            finished_ + frames_.size(), frames_.size()));
+      std::abort();
+    }
     frames_.push_back(std::make_unique<FrameSchedule>(
         products, events, devices_.size(), [this] { Halt(); }));
     if (halted_.load(std::memory_order_acquire)) {

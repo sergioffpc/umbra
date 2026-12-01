@@ -793,6 +793,25 @@ TEST(FramePipelineTest, AFrameWithNoProductIsFinishedOnceEveryDeviceCommitted) {
             (std::vector<std::string>{"gpu0", "cpu0"}));
 }
 
+// A device runs at most one frame ahead only because frame N+2 is added
+// once frame N is finished: a third frame added before that is a fault of
+// the caller, which ends the process rather than let a device run two
+// frames ahead.
+TEST(FramePipelineDeathTest, AThirdFrameAddedBeforeTheOldestIsFinishedAborts) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const std::array<device::Device*, 0> devices{};
+  Frames frames({{4}, {4}, {4}}, devices.size());
+
+  EXPECT_DEATH(
+      {
+        FramePipeline pipeline(devices, nullptr);
+        frames.Add(pipeline, 0);
+        frames.Add(pipeline, 1);
+        frames.Add(pipeline, 2);
+      },
+      "frame 2 added while 2 frames are not finished");
+}
+
 TEST(RenderProductsTest, FinishesEveryProductWithNoDevice) {
   const std::array<device::Device*, 0> devices{};
   std::deque<Product> products = ProductsOf({4, 4}, devices.size());
