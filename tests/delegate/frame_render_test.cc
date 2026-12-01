@@ -920,12 +920,18 @@ TEST(FramePipelineTest, ADeviceGoesBackForPassesReturnedToAFrameEveryoneLeft) {
         }
       });
   const std::array<device::Device*, 2> devices{&cpu0, &workers};
-  FramePipeline pipeline(devices, nullptr);
-
-  frames.Add(pipeline, 0);
-  frames.Add(pipeline, 1);
-  const auto oldest = pipeline.FinishOldest();
-  const auto next = pipeline.FinishOldest();
+  std::expected<void, Error> oldest;
+  std::expected<void, Error> next;
+  {
+    // Joined before what it was asked is read: the device moves forward
+    // after it has left frame 0's product, maybe once both frames are
+    // finished.
+    FramePipeline pipeline(devices, nullptr);
+    frames.Add(pipeline, 0);
+    frames.Add(pipeline, 1);
+    oldest = pipeline.FinishOldest();
+    next = pipeline.FinishOldest();
+  }
 
   ASSERT_TRUE(oldest.has_value());
   ASSERT_TRUE(next.has_value());
@@ -962,6 +968,18 @@ TEST(FramePipelineTest, AStoppedRunStopsTheProductsOfBothFrames) {
           until_stopped(frames.products.at(0).at(0).counter);
         }
       });
+  // The fast device starts frame 0 once the slow one has a batch of it:
+  // else, on a loaded machine, it may take every pass before the slow one
+  // takes any, and nothing asks the run to stop.
+  fast.BeforeEachRender([&](const device::FrameParameters& frame,
+                            device::PassBatch /*batch*/) {
+    const device::PassCounter& counter = frames.products.at(0).at(0).counter;
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (&frame == &frames.Of(0, 0) && counter.taken() == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+  });
   fast.AfterEachBatch(
       [&](const device::FrameParameters& frame, device::PassBatch batch) {
         if (&frame == &frames.Of(1, 0) && batch.first == 0) {
