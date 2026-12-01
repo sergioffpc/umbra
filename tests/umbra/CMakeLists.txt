@@ -37,3 +37,13 @@ target_include_directories(umbra_app_tests PRIVATE "${app_dir}")
 # linked, so that no OpenUSD library loads into the test.
 target_link_libraries(umbra_app_tests PRIVATE
                       "$<COMPILE_ONLY:umbra::delegate>")
+
+# The tev display's packets. The display implements the delegate's Display,
+# whose destructor the delegate defines, so the delegate is linked, as the
+# tev benchmark links it; the test reaches nothing of OpenUSD.
+umbra_add_test(umbra_app_tev_tests
+               SOURCES tev_test.cc "${app_dir}/tev.cc"
+                       "${app_dir}/channels.cc"
+                       "${app_dir}/command_line.cc"
+               DEPENDS core delegate device)
+target_include_directories(umbra_app_tev_tests PRIVATE "${app_dir}")

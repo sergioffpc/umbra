@@ -19,6 +19,7 @@
 #ifndef UMBRA_APPS_UMBRA_TEV_H_
 #define UMBRA_APPS_UMBRA_TEV_H_
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -81,11 +82,16 @@ class Packet {
     const auto bytes = std::as_bytes(std::span(&value, 1));
     bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
   }
+  // Makes room for `bytes` more bytes, so that appending them grows the
+  // packet at most once. The room is kept by the next Start, so a packet no
+  // larger than one built before is built without growing, and it grows at
+  // least twofold, so that packets that grow a little each time seldom do.
+  void Reserve(std::size_t bytes);
   // Appends the bytes of `values`.
   void PutFloats(std::span<const float> values);
-  // Appends the bytes of `values`, each rounded to the nearest half and sent
-  // back as a float, so that tev shows what an OpenEXR file of half channels
-  // holds.
+  // Appends the bytes of `values`, each rounded to the nearest half, ties to
+  // even, and sent back as a float, so that tev shows what an OpenEXR file
+  // of half channels holds. It costs about a copy of the bytes.
   void PutHalves(std::span<const float> values);
   // Appends `text` and a NUL.
   void PutString(std::string_view text);
@@ -93,8 +99,15 @@ class Packet {
   [[nodiscard]] std::span<const std::byte> Seal() UMBRA_LIFETIMEBOUND;
 
  private:
+  // The values PutHalves rounds at a time: 16 KiB of floats, which stay in
+  // the first-level cache between their rounding and their append.
+  static constexpr std::size_t kHalfBlock = 4096;
+
   // The packet so far, from its 4-byte size (0 until Seal writes it) on.
   std::vector<std::byte> bytes_;
+  // Where PutHalves rounds a block of values before appending it; its
+  // contents mean nothing between calls.
+  std::array<float, kHalfBlock> halves_{};
 };
 
 // Shows the products in the tev at an address. It connects as the first

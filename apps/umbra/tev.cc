@@ -11,7 +11,8 @@
 //    region's offset in the data window and its size, then for every shown
 //    channel the offset of its first value and its stride, then each var's
 //    values row by row, all channels of a pixel together, as its render
-//    buffer holds them. Half vars are rounded to half first.
+//    buffer holds them, the packet sized for them all once. Half vars are
+//    rounded to half first, a block at a time.
 // 4. Every send waits at most kTevTimeoutMs for room; a timeout or an error
 //    warns once and closes the connection for the rest of the render, so a
 //    slow or closed tev never holds the render back.
@@ -24,6 +25,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cerrno>
 #include <cstddef>
@@ -259,15 +261,31 @@ void Packet::Start(PacketType type) {
   Put(type);
 }
 
+void Packet::Reserve(std::size_t bytes) {
+  const std::size_t needed = bytes_.size() + bytes;
+  if (needed > bytes_.capacity()) {
+    bytes_.reserve(std::max(needed, 2 * bytes_.capacity()));
+  }
+}
+
 void Packet::PutFloats(std::span<const float> values) {
   const auto bytes = std::as_bytes(values);
   bytes_.insert(bytes_.end(), bytes.begin(), bytes.end());
 }
 
 void Packet::PutHalves(std::span<const float> values) {
-  for (const float value : values) {
-    // The conversion rounds to the nearest half, ties to even, as OpenEXR.
-    Put(static_cast<float>(static_cast<_Float16>(value)));
+  // Rounded a block at a time into a buffer small enough to stay in the
+  // cache, where the loop, free of the packet's growth, compiles to the
+  // processor's vector conversions; then each block goes in one append.
+  while (!values.empty()) {
+    const std::size_t count = std::min(values.size(), halves_.size());
+    std::ranges::transform(
+        values.first(count), halves_.begin(), [](float value) {
+          // Rounds to the nearest half, ties to even, as OpenEXR does.
+          return static_cast<float>(static_cast<_Float16>(value));
+        });
+    PutFloats(std::span(halves_).first(count));
+    values = values.subspan(count);
   }
 }
 
@@ -373,6 +391,14 @@ void TevDisplay::Update(const device::PixelWindow& region) {
   packet_.Put(static_cast<std::int32_t>(region.width()));
   packet_.Put(static_cast<std::int32_t>(region.height()));
   PutLayout(region);
+  // Every var's values, sized for at once.
+  const auto count = static_cast<std::size_t>(region.width()) *
+                     static_cast<std::size_t>(region.height());
+  std::size_t values = 0;
+  for (const delegate::RenderedVar& var : vars_) {
+    values += count * var.var->channels;
+  }
+  packet_.Reserve(values * sizeof(float));
   for (const delegate::RenderedVar& var : vars_) {
     PutPixels(var, region);
   }
