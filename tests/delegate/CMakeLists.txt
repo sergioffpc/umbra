@@ -56,3 +56,19 @@ target_link_libraries(umbra_delegate_session_tests PRIVATE work)
 # and whose headers need RTTI: the tests are built as the delegate is.
 target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
 umbra_enable_exceptions(umbra_delegate_session_tests)
+
+# Several frames rendered end to end on devices that move ahead, some of them
+# the tests' own: built without RTTI, as the devices they derive from, so it
+# stands apart from the session's tests, built as the delegate is.
+umbra_add_test(
+  umbra_delegate_frames_tests
+  SOURCES
+  frames_ahead_test.cc
+  stage_render.cc
+  DEPENDS
+  delegate
+  device::cpu
+  ext::embree
+  ext::ocio
+  ext::usd)
+target_link_libraries(umbra_delegate_frames_tests PRIVATE work)

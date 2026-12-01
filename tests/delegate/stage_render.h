@@ -4,7 +4,8 @@
 // A USD stage rendered end to end inside a test, through the public way in
 // that umbra render takes (include/umbra/delegate/session.h): the stage's
 // text is written to a file of its own, OpenSession opens it on one CPU
-// device, cpu0, and each RenderFrame starts a frame and finishes it, alone:
+// device, cpu0, or on the devices the test gives, and each RenderFrame
+// starts a frame and finishes it, alone:
 // it syncs the stage through Hydra, commits it to the device and renders its
 // products into the session's render buffers, which the test then reads by
 // var. No product file is written: the session only checks that its
@@ -18,7 +19,6 @@
 #ifndef UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
 #define UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
 
-#include <array>
 #include <cstddef>
 #include <expected>
 #include <filesystem>
@@ -26,6 +26,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -55,6 +56,15 @@ class StageRender {
   // directory cannot be made.
   [[nodiscard]] static std::expected<std::unique_ptr<StageRender>, core::Error>
   Open(std::string_view usda);
+  // Opens it as Open does, on `devices`, which outlive it, instead of cpu0
+  // unless empty. Devices of the test's own are made after Initialize.
+  [[nodiscard]] static std::expected<std::unique_ptr<StageRender>, core::Error>
+  Open(std::string_view usda, std::span<device::Device* const> devices);
+
+  // Initializes, once per process, the libraries a render needs, as Open
+  // does: a CPU device made before holds no Embree device, and fails to
+  // commit. Fails as their initialization does.
+  [[nodiscard]] static std::expected<void, core::Error> Initialize();
 
   // Renders frame `frame`, or the default time for none, with no other
   // frame in progress: Session::StartFrame, then Session::FinishFrame.
@@ -88,8 +98,9 @@ class StageRender {
   std::filesystem::path directory_;
   std::filesystem::path scene_;
   device::cpu::CpuDevice device_{0};
-  // The devices the session renders on, which it keeps a view of.
-  std::array<device::Device*, 1> devices_{&device_};
+  // The devices the session renders on, which it keeps a view of: cpu0's,
+  // or those Open was given.
+  std::vector<device::Device*> devices_{&device_};
   // Null until Open has opened it.
   std::unique_ptr<Session> UMBRA_NULLABLE session_;
 };
