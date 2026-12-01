@@ -36,3 +36,10 @@ race:embree::
 # instrument, so TSan reports races inside it that do not involve umbra's
 # memory.
 called_from_lib:libsanitizer-collection.so
+
+# OpenImageIO: its thread pool, which ImageInput::read_image decodes on,
+# keeps a map of its threads' ids (a tsl::robin_map) under a lock taken in
+# libOpenImageIO_Util, which is not instrumented: TSan does not see the
+# lock, and reports the pool's threads registering themselves as a race.
+# umbra uses no tsl::robin_map of its own.
+race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id

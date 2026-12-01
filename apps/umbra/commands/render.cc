@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "checkpoint.h"
+#include "checkpoint_thread.h"
 #include "command_line.h"
 #include "commands/command.h"
 #include "device_listing.h"

@@ -400,7 +400,7 @@ knows exactly which passes it holds. A device copies its film when a
 check one atomic read, so the devices never wait for the checkpoint and the
 hot path allocates nothing for it
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). The checkpoints'
-thread (`apps/umbra/checkpoint.h`) raises the request, waits until every
+thread (`apps/umbra/checkpoint_thread.h`) raises the request, waits until every
 device has copied or returned, merges, and writes the parts through
 `ext::oiio`, with the run's identity in every header: umbra's version and
 commit, the scene and settings, the SHA-1 of every layer, and the size and

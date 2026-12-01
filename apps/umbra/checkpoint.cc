@@ -1,22 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a checkpoint is written, and how often; the file is described in
-// checkpoint.h.
+// How a checkpoint file is written; the file is described in checkpoint.h,
+// and the thread that writes one every interval in checkpoint_thread.h.
 //
-// 1. A write takes the writing lock, so that the thread's and the
-//    suspend's never overlap, then the checkpoint of the frame in progress
-//    from the session, which waits for the devices' copies of their films.
-// 2. It lays the checkpoint out as parts, one per var of each product, with
-//    the run's identity and the product's passes in every header, and
-//    writes them through the OpenImageIO bridge, which flushes the file and
+// 1. Lay the checkpoint out as parts, one per var of each product, with the
+//    run's identity and the product's passes and resolution in every
+//    header, and one display window that every part shares.
+// 2. Write them through the OpenImageIO bridge, which flushes the file and
 //    renames it over the last.
-// 3. Its time, as its phase measured it, and its bytes add to the figures
-//    the frame ending takes; a write slower than 5% of the interval is
-//    warned about.
-// 4. The thread sleeps an interval between writes, woken at once when it
-//    is stopped; a write that fails is logged as an error, and the run
-//    renders on, its last checkpoint left as it was.
 
 #include "checkpoint.h"
 
@@ -32,24 +24,16 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <mutex>
-#include <optional>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
@@ -78,6 +62,25 @@ std::string RangesText(const device::PassRanges& ranges) {
                         range.end);
   }
   return text;
+}
+
+// `resolution` as its width and height: "1920 1080".
+std::string ResolutionText(const std::array<std::int32_t, 2>& resolution) {
+  return std::format("{} {}", resolution.at(0), resolution.at(1));
+}
+
+// The display window every part of `frame`'s checkpoint shares: OpenEXR
+// requires one across the parts of a file, and the products may each have
+// a resolution of their own, so the widest width and the tallest height,
+// which holds every product's.
+std::array<std::int32_t, 2> SharedResolution(
+    const delegate::CheckpointFrame& frame) {
+  std::array<std::int32_t, 2> shared{0, 0};
+  for (const delegate::CheckpointProduct& product : frame.products) {
+    shared.at(0) = std::max(shared.at(0), product.resolution.at(0));
+    shared.at(1) = std::max(shared.at(1), product.resolution.at(1));
+  }
+  return shared;
 }
 
 // The layers of `identity`, one line each: its SHA-1, two spaces, its
@@ -123,6 +126,8 @@ struct PartVar {
   std::string name;
   // The product's passes, as RangesText gives them.
   std::string ranges;
+  // The product's resolution, as ResolutionText gives it.
+  std::string resolution;
 };
 
 // The attributes of the header of `part`'s part, of the run `identity`,
@@ -141,6 +146,7 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
     attributes.push_back({.name = "umbra:file", .value = product.file});
   }
   attributes.push_back({.name = "umbra:var", .value = part.var->name});
+  attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
   attributes.push_back({
       .name = "umbra:samplesPerPixel",
       .value = IntOf(product.samples_per_pixel),
@@ -172,6 +178,7 @@ std::vector<PartVar> PartVarsOf(const delegate::CheckpointFrame& frame) {
           .var = &var,
           .name = std::format("{}/{}", index, var.name),
           .ranges = RangesText(product.ranges),
+          .resolution = ResolutionText(product.resolution),
       });
     }
   }
@@ -277,13 +284,14 @@ std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(
     layers.push_back(LayerOf(part));
     headers.push_back(AttributesOf(part, identity, run));
   }
+  const std::array<std::int32_t, 2> resolution = SharedResolution(frame);
   std::vector<ext::oiio::ExrPart> parts;
   parts.reserve(vars.size());
   for (std::size_t index = 0; index < vars.size(); ++index) {
     const PartVar& part = vars.at(index);
     parts.push_back({
         .name = part.name,
-        .resolution = part.product->resolution,
+        .resolution = resolution,
         .data_origin = part.product->data_origin,
         .data_size = part.product->data_size,
         .layers = std::span(layers).subspan(index, 1),
@@ -306,103 +314,6 @@ std::expected<void, Error> RemoveCheckpoint(std::string_view path) {
     }
   }
   return {};
-}
-
-Checkpoints::Checkpoints(delegate::Session& session, std::string path,
-                         CheckpointIdentity identity,
-                         std::chrono::seconds interval)
-    : session_(&session),
-      path_(std::move(path)),
-      identity_(std::move(identity)),
-      interval_(interval),
-      thread_([this](const std::stop_token& stop) { Run(stop); }) {}
-
-Checkpoints::~Checkpoints() { Stop(); }
-
-void Checkpoints::SetFrame(std::optional<double> frame) {
-  const std::scoped_lock lock(mutex_);
-  frame_ = frame;
-}
-
-void Checkpoints::Stop() {
-  thread_.request_stop();
-  if (thread_.joinable()) {
-    thread_.join();
-  }
-}
-
-std::expected<bool, Error> Checkpoints::WriteNow() {
-  return Write(std::stop_token(), core::ProgressLine::kWritten);
-}
-
-delegate::CheckpointStatistics Checkpoints::TakeStatistics() {
-  const std::scoped_lock lock(mutex_);
-  return std::exchange(statistics_, {});
-}
-
-void Checkpoints::Run(const std::stop_token& stop) {
-  std::mutex sleeping;
-  std::unique_lock lock(sleeping);
-  while (!wake_.wait_for(lock, stop, interval_, [] { return false; }) &&
-         !stop.stop_requested()) {
-    lock.unlock();
-    if (auto written = Write(stop, core::ProgressLine::kNone);
-        !written.has_value()) {
-      UMBRA_LOG_ERROR(kCore, "the checkpoint not written: {}",
-                      written.error().message());
-    }
-    lock.lock();
-  }
-}
-
-std::expected<bool, Error> Checkpoints::Write(const std::stop_token& stop,
-                                              core::ProgressLine line) {
-  const std::scoped_lock writing(writing_);
-  std::optional<double> frame;
-  {
-    const std::scoped_lock lock(mutex_);
-    frame = frame_;
-  }
-  // The phase ends, failed, before the error is reported. Its time includes
-  // the wait for the devices' copies, which is what the render waits on it.
-  core::ProgressPhase phase("Writing checkpoint", "files", 1,
-                            core::ProgressRate::kHidden, line);
-  const std::optional<delegate::CheckpointFrame> taken =
-      session_->Checkpoint(frame, stop);
-  if (!taken.has_value()) {
-    return false;
-  }
-  const auto written = WriteCheckpoint(path_, identity_, *taken);
-  if (!written.has_value()) {
-    return std::unexpected(written.error());
-  }
-  phase.Add(1);
-  const delegate::PhaseTime time = phase.Finish({
-      {.value = written->bytes, .noun = "", .unit = core::SizeUnit::kBytes},
-  });
-  Count(time, written->bytes, line);
-  return true;
-}
-
-void Checkpoints::Count(delegate::PhaseTime time, std::uint64_t bytes,
-                        core::ProgressLine line) {
-  {
-    const std::scoped_lock lock(mutex_);
-    statistics_.time += time;
-    ++statistics_.written;
-    statistics_.bytes += bytes;
-  }
-  UMBRA_LOG_DEBUG(kCore, "checkpoint: {}, {}", core::FormatBytes(bytes),
-                  core::FormatDuration(time));
-  if (line == core::ProgressLine::kNone &&
-      time > kSlowCheckpointShare * delegate::PhaseTime(interval_)) {
-    UMBRA_LOG_WARNING(kCore,
-                      "Writing the checkpoint took {}, more than {:.0f}% of "
-                      "its interval of {}; a longer --checkpoint-interval "
-                      "costs the render less",
-                      core::FormatDuration(time), kSlowCheckpointShare * 100.0,
-                      core::FormatDuration(interval_));
-  }
 }
 
 }  // namespace umbra

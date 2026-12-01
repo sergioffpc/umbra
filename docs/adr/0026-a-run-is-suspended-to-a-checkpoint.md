@@ -106,7 +106,11 @@ The checkpoint is an OpenEXR file of several parts, written through OIIO
 (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md): one part per
 render var of each product of each frame in progress, in float32, with the
 lossless ZIP compression. The counts, the ranges of passes and the run's
-identity are attributes of the parts' headers. A checkpoint can therefore
+identity are attributes of the parts' headers. OpenEXR requires the parts of
+one file to share their display window, while the products of a run may
+each have a resolution of their own: every part's display window is the
+widest width and the tallest height among the products, its data window
+its product's, and its product's resolution is an attribute too. A checkpoint can therefore
 be opened in tev or read with `oiiotool --info` to see how far a suspended
 run had come, and umbra adds no file format of its own.
 
