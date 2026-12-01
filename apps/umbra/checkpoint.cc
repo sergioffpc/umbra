@@ -315,9 +315,9 @@ std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(
   // Built in three passes, each vector whole before the next views it.
   const std::vector<PartVar> vars = PartVarsOf(frames);
   if (vars.empty()) {
-    return std::unexpected(Error(
-        ErrorCode::kInternal,
-        std::format("{}: the frame in progress has no var to keep", path)));
+    return std::unexpected(
+        Error(ErrorCode::kInternal,
+              std::format("{}: no frame in progress has a var to keep", path)));
   }
   std::vector<ext::oiio::ExrLayer> layers;
   std::vector<std::vector<ext::oiio::ExrAttribute>> headers;

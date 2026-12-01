@@ -179,20 +179,26 @@ class RenderTask final : public pxr::HdTask {
   // layouts and pass states of its set, one per product index, created as
   // more products appear and kept across the frames of the set.
   struct FrameSet {
+    // Each product's render pass, which prepares, merges and denoises it.
     std::vector<std::shared_ptr<RenderPass>> passes;
+    // Each product's render buffers, which the merge writes into.
     std::vector<ProductBuffers> buffers;
-    // The layout of each product's buffers, and the render pass state that
-    // binds them, null until they are created.
+    // The layout of each product's buffers.
     std::vector<BufferLayout> layouts;
+    // The render pass state that binds each product's buffers, null until
+    // they are created.
     std::vector<std::shared_ptr<pxr::HdRenderPassState>> states;
-    // The frame's products, as the devices render them, and what they tell
-    // its passes; empty while no frame renders with the set.
+    // The frame's products, as the devices render them; empty while no
+    // frame renders with the set.
     std::vector<ProductRender> renders;
+    // What the frame's products tell its passes; null while no frame
+    // renders with the set.
     std::unique_ptr<ProductEvents> events;
     // How each of the frame's products ended, once finished.
     std::vector<ProductEnd> ends;
-    // The frame's number in the progress, if any; its products' count.
+    // The frame's number in the progress, if any.
     std::uint64_t number = 0;
+    // The count of the frame's products.
     std::size_t products = 0;
     // See Handed.
     Handed handed = Handed::kNo;

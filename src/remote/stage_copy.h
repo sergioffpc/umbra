@@ -76,10 +76,15 @@ class StageCopy {
 
   // The ids of the prims a device holds, by kind, in no order.
   struct HeldIds {
+    // The prototypes': the meshes, each with the instances that place it.
     std::vector<device::PrototypeId> prototypes;
+    // The lights'.
     std::vector<device::LightId> lights;
+    // The materials'.
     std::vector<device::MaterialId> materials;
+    // The cameras'.
     std::vector<device::CameraId> cameras;
+    // The textures'.
     std::vector<device::TextureId> textures;
   };
 

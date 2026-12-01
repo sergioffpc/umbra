@@ -44,8 +44,8 @@
 //    id, with what changed in each) from the host copies and from what the
 //    devices hold after the last commit. Each device commits it as it moves
 //    to the frame, on its own host thread, while the devices still on the
-//    frame before render from their own memory
-//    (docs/adr/0027-devices-run-one-frame-ahead.md): it copies what it needs
+//    frame before render from their own memory (see
+//    src/delegate/frame_render.h): it copies what it needs
 //    into its own memory and builds or updates its render data from it.
 //    Once every device has, or once the commit failed, the session has the
 //    delegate free every host copy (FreeHostCopies): from there on only

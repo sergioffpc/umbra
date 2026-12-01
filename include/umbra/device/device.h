@@ -782,12 +782,9 @@ enum class DeviceKind : std::uint8_t {
 class Device;
 
 // What a render needs, besides a Device, of the device that drives the
-// workers of a distributed render (include/umbra/remote/workers.h). Each
-// worker moves to the next product, or the next frame, on its own, while
-// the device's Render of the product before still waits for the others'
-// films: so such a device renders several products at once, each Render on
-// a host thread of its own, where every device of this machine renders one
-// product at a time, on the one host thread that drives it.
+// workers of a distributed render (include/umbra/remote/workers.h), which
+// renders several products at once, each on a host thread of its own (see
+// src/delegate/frame_render.h).
 class RemoteWorkers {
  public:
   RemoteWorkers() = default;

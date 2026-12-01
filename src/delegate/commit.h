@@ -14,8 +14,8 @@
 // builds the differences as views of the host copies (see
 // src/delegate/host_copy.h). Each device commits them, copying what it
 // needs into its own memory, as it moves to the frame, while the devices
-// still on the frame before render from theirs
-// (docs/adr/0027-devices-run-one-frame-ahead.md); once every device has, the
+// still on the frame before render from theirs (see
+// src/delegate/frame_render.h); once every device has, the
 // host copies may be freed, and the next frame synced.
 
 #ifndef UMBRA_DELEGATE_COMMIT_H_

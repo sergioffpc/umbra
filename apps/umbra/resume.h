@@ -17,9 +17,9 @@
 // size and modification time of every texture the devices held, which are
 // read again from the disk.
 //
-// What the resumed run then does with the checkpoint's frame in progress is
-// the render delegate's (include/umbra/delegate/session.h, Session::Resume):
-// the frames before it were written, and are skipped.
+// What the resumed run then does with the checkpoint's frames in progress,
+// at most two, is the render delegate's (include/umbra/delegate/session.h,
+// Session::Resume): the frames before them were written, and are skipped.
 
 #ifndef UMBRA_APPS_UMBRA_RESUME_H_
 #define UMBRA_APPS_UMBRA_RESUME_H_

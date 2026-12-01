@@ -40,15 +40,10 @@
 // and both ends send a heartbeat every second, from a thread of its own,
 // on the control connection.
 //
-// Each worker moves through the products, and the frames, on its own
-// (docs/adr/0027-devices-run-one-frame-ahead.md): one that finds no pass
-// left of its product moves to the next product, of its frame or of the
-// next, while the others still render the product before, so that the
-// tail of a product, the last blocks a few workers still render, keeps no
-// other worker idle. Workers is a device that renders several products at
-// once (device::RemoteWorkers): the render calls Render for each
-// product on a thread of its own, once AwaitRoomFor finds a worker with
-// nothing left to render, and each Render waits for the films of its own
+// Each worker moves through the products, and the frames, on its own, as
+// each device of a render does (src/delegate/frame_render.h owns that
+// theory). Workers is thus a device that renders several products at once
+// (device::RemoteWorkers): each Render waits for the films of its own
 // product while the workers that left it render the next.
 //
 // The frames are numbered by the commits. The change set of frame N+1 goes

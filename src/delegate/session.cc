@@ -28,7 +28,7 @@
 //    HdEngine::Execute once: the prims sync, the delegate builds the change
 //    set, and the task hands the products and the change set to the
 //    devices, which commit it as each moves to the frame, while the frame
-//    before may still render (docs/adr/0027-devices-run-one-frame-ahead.md).
+//    before may still render (see src/delegate/frame_render.h).
 //    The sync's progress phase counts the prims' syncs and ends as the
 //    commit starts, in the committer, which then starts the commit's phase;
 //    the last device to commit ends it, on its own thread, through the

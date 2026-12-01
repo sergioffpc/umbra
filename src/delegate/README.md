@@ -29,7 +29,7 @@ Public headers (`include/umbra/delegate/`):
   each rule, its thresholds, and the remedy it gives.
 - `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
   cancel, `RunControl`, how its frames end, and what a checkpoint holds of
-  its frame in progress.
+  its frames in progress, at most two.
 
 Sources (`src/delegate/`):
 
@@ -75,11 +75,13 @@ Sources (`src/delegate/`):
 - `render_pass.h`: the render pass and the render buffers; it prepares a
   product's render, then merges its films and runs the denoise of its
   color once the devices have rendered it.
-- `frame_render.h`: the render of a frame's products on every device at
-  once, each device moving to the next product as it finds no pass left,
-  each product finished in order on the host; it halts the frame once the
-  run is asked to stop.
-- `frame_progress.h`: the frame in progress, product by product, from
+- `frame_render.h`: the render of the frames' products on every device at
+  once, each device moving to the next product, and to the next frame, as
+  it finds no pass left, so that two frames are in progress at most, and
+  each product finished in order on the host; it owns the theory of the
+  devices running one frame ahead, and halts the render once the run is
+  asked to stop.
+- `frame_progress.h`: each frame in progress, product by product, from
   which a checkpoint is taken while the devices render.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and

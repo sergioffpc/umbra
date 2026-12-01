@@ -181,8 +181,9 @@ class FrameProgress {
 
   // A frame in progress.
   struct InProgress {
-    // Its number, as BeginFrame gave it, and its time code.
+    // Its number, as BeginFrame gave it.
     std::uint64_t number = 0;
+    // Its time code.
     std::optional<double> frame;
     // Its products, in the settings' order.
     std::vector<Entry> entries;
