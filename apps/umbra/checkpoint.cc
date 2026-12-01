@@ -1,22 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a checkpoint is written, and how often; the file is described in
-// checkpoint.h.
+// How a checkpoint file is written; the file is described in checkpoint.h,
+// and the thread that writes one every interval in checkpoint_thread.h.
 //
-// 1. A write takes the writing lock, so that the thread's and the
-//    suspend's never overlap, then the checkpoint of the frame in progress
-//    from the session, which waits for the devices' copies of their films.
-// 2. It lays the checkpoint out as parts, one per var of each product, with
-//    the run's identity and the product's passes in every header, and
-//    writes them through the OpenImageIO bridge, which flushes the file and
+// 1. Lay the checkpoint out as parts, one per var of each product, with the
+//    run's identity and the product's passes and resolution in every
+//    header, and one display window that every part shares.
+// 2. Write them through the OpenImageIO bridge, which flushes the file and
 //    renames it over the last.
-// 3. Its time, as its phase measured it, and its bytes add to the figures
-//    the frame ending takes; a write slower than 5% of the interval is
-//    warned about.
-// 4. The thread sleeps an interval between writes, woken at once when it
-//    is stopped; a write that fails is logged as an error, and the run
-//    renders on, its last checkpoint left as it was.
 
 #include "checkpoint.h"
 
@@ -32,24 +24,16 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <mutex>
-#include <optional>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/core/log.h"
-#include "umbra/core/number_format.h"
-#include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
@@ -330,103 +314,6 @@ std::expected<void, Error> RemoveCheckpoint(std::string_view path) {
     }
   }
   return {};
-}
-
-Checkpoints::Checkpoints(delegate::Session& session, std::string path,
-                         CheckpointIdentity identity,
-                         std::chrono::seconds interval)
-    : session_(&session),
-      path_(std::move(path)),
-      identity_(std::move(identity)),
-      interval_(interval),
-      thread_([this](const std::stop_token& stop) { Run(stop); }) {}
-
-Checkpoints::~Checkpoints() { Stop(); }
-
-void Checkpoints::SetFrame(std::optional<double> frame) {
-  const std::scoped_lock lock(mutex_);
-  frame_ = frame;
-}
-
-void Checkpoints::Stop() {
-  thread_.request_stop();
-  if (thread_.joinable()) {
-    thread_.join();
-  }
-}
-
-std::expected<bool, Error> Checkpoints::WriteNow() {
-  return Write(std::stop_token(), core::ProgressLine::kWritten);
-}
-
-delegate::CheckpointStatistics Checkpoints::TakeStatistics() {
-  const std::scoped_lock lock(mutex_);
-  return std::exchange(statistics_, {});
-}
-
-void Checkpoints::Run(const std::stop_token& stop) {
-  std::mutex sleeping;
-  std::unique_lock lock(sleeping);
-  while (!wake_.wait_for(lock, stop, interval_, [] { return false; }) &&
-         !stop.stop_requested()) {
-    lock.unlock();
-    if (auto written = Write(stop, core::ProgressLine::kNone);
-        !written.has_value()) {
-      UMBRA_LOG_ERROR(kCore, "the checkpoint not written: {}",
-                      written.error().message());
-    }
-    lock.lock();
-  }
-}
-
-std::expected<bool, Error> Checkpoints::Write(const std::stop_token& stop,
-                                              core::ProgressLine line) {
-  const std::scoped_lock writing(writing_);
-  std::optional<double> frame;
-  {
-    const std::scoped_lock lock(mutex_);
-    frame = frame_;
-  }
-  // The phase ends, failed, before the error is reported. Its time includes
-  // the wait for the devices' copies, which is what the render waits on it.
-  core::ProgressPhase phase("Writing checkpoint", "files", 1,
-                            core::ProgressRate::kHidden, line);
-  const std::optional<delegate::CheckpointFrame> taken =
-      session_->Checkpoint(frame, stop);
-  if (!taken.has_value()) {
-    return false;
-  }
-  const auto written = WriteCheckpoint(path_, identity_, *taken);
-  if (!written.has_value()) {
-    return std::unexpected(written.error());
-  }
-  phase.Add(1);
-  const delegate::PhaseTime time = phase.Finish({
-      {.value = written->bytes, .noun = "", .unit = core::SizeUnit::kBytes},
-  });
-  Count(time, written->bytes, line);
-  return true;
-}
-
-void Checkpoints::Count(delegate::PhaseTime time, std::uint64_t bytes,
-                        core::ProgressLine line) {
-  {
-    const std::scoped_lock lock(mutex_);
-    statistics_.time += time;
-    ++statistics_.written;
-    statistics_.bytes += bytes;
-  }
-  UMBRA_LOG_DEBUG(kCore, "checkpoint: {}, {}", core::FormatBytes(bytes),
-                  core::FormatDuration(time));
-  if (line == core::ProgressLine::kNone &&
-      time > kSlowCheckpointShare * delegate::PhaseTime(interval_)) {
-    UMBRA_LOG_WARNING(kCore,
-                      "Writing the checkpoint took {}, more than {:.0f}% of "
-                      "its interval of {}; a longer --checkpoint-interval "
-                      "costs the render less",
-                      core::FormatDuration(time), kSlowCheckpointShare * 100.0,
-                      core::FormatDuration(interval_));
-  }
 }
 
 }  // namespace umbra

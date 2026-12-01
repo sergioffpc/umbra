@@ -7,9 +7,14 @@
 // share its display window; the products of a run may each have a
 // resolution of their own, so every part shares one display window, the
 // largest, and keeps its product's resolution in umbra:resolution.
+//
+// The test builds the file's code alone, without the render delegate, which
+// only the thread that writes checkpoints while a run renders reaches into
+// (checkpoint_thread.h).
 
 #include "checkpoint.h"
 
+#include <OpenImageIO/imageio.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -35,6 +40,13 @@ namespace {
 class CheckpointTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    // As umbra does at startup.
+    ASSERT_TRUE(ext::oiio::Initialize().has_value());
+    // And on one thread: OpenImageIO's own thread pool synchronizes inside
+    // its library, which ThreadSanitizer does not instrument, and a
+    // sanitized run that reads on it can hang. One thread reads the same
+    // file.
+    OIIO::attribute("threads", 1);
     directory_ =
         std::filesystem::path(::testing::TempDir()) /
         ::testing::UnitTest::GetInstance()->current_test_info()->name();

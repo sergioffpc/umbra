@@ -19,5 +19,9 @@ set(app_dir "${PROJECT_SOURCE_DIR}/apps/umbra")
 umbra_add_test(umbra_app_tests
                SOURCES checkpoint_test.cc "${app_dir}/checkpoint.cc"
                        "${app_dir}/resume.cc"
-               DEPENDS core delegate device ext::oiio)
+               DEPENDS core device ext::oiio)
 target_include_directories(umbra_app_tests PRIVATE "${app_dir}")
+# The delegate's headers declare the checkpoint's types; nothing of it is
+# linked, so that no OpenUSD library loads into the test.
+target_link_libraries(umbra_app_tests PRIVATE
+                      "$<COMPILE_ONLY:umbra::delegate>")
