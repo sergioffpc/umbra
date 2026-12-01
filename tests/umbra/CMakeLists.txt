@@ -6,10 +6,10 @@
 # carries the label `cluster`, which the test presets leave out; it runs
 # with `python3 -m forge check-cluster`.
 
-umbra_add_test(umbra_cluster_tests SOURCES cluster_test.cc
+umbra_add_test(umbra_app_cluster_tests SOURCES cluster_test.cc
                DEPENDS core ext::oiio
                LABELS cluster)
 target_compile_definitions(
-  umbra_cluster_tests PRIVATE UMBRA_TEST_BINARY="$<TARGET_FILE:umbra>"
+  umbra_app_cluster_tests PRIVATE UMBRA_TEST_BINARY="$<TARGET_FILE:umbra>"
   UMBRA_TEST_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/cluster_scene.usda")
-add_dependencies(umbra_cluster_tests umbra)
+add_dependencies(umbra_app_cluster_tests umbra)
