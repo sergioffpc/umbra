@@ -119,7 +119,7 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, run directory, products, checkpoints, report, tev, movies) |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/umbra/` runs the `umbra` executable |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/` | Google Benchmark benchmarks |
@@ -353,6 +353,7 @@ python3 -m forge build                # debug build
 python3 -m forge check                # build and run the tests
 python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
+python3 -m forge check-cluster        # workers fail, leave and join a render
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check-all            # everything to run before a pull request
@@ -373,8 +374,9 @@ reporting a read-only token. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
 `check --preset debug`, `check --preset release`, `check-asan`,
-`check-tsan` and `check-rtsan`, then `audit` on their build tree; `lint`
-runs `lint`, which checks the formatting too, and `modules`; the other jobs
+`check-tsan` and `check-rtsan`, then `audit` on their build tree, and the
+`cluster` job runs `check-cluster --preset release`; `lint` runs `lint`,
+which checks the formatting too, and `modules`; the other jobs
 run the commands that check what CI checks, such as `pin`, `third-party`,
 `descriptions` and `release-image`.
 
@@ -764,12 +766,26 @@ double focus_distance = 0.0;
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
   tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
-  locally and in CI.
+  locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
   LABELS gpu)`). CI runners have no GPU, so the test presets leave them out
-  (`ctest -LE gpu`); run them on a GPU host with
+  (`ctest -LE 'gpu|cluster'`); run them on a GPU host with
   `python3 -m forge check --label gpu` (`ctest -L gpu`). CI still builds
   them, and the GPU module.
+- The cluster test (`tests/umbra/cluster_test.cc`) runs umbra as a
+  coordinator and workers that fail, leave and join a distributed render.
+  They find one another by mDNS, which needs an interface with multicast
+  other than loopback, so the test runs in a network namespace of its own
+  with a veth pair, `umbra0`, and needs CAP_NET_ADMIN there. It carries the
+  CTest label `cluster`, which the test presets leave out, and CI runs it as
+  the `cluster` job. Run it locally with
+  `python3 -m forge check-cluster [--preset release]`: it builds umbra and
+  the test, enters a new user and network namespace, which needs no
+  privilege where the kernel allows unprivileged user namespaces, as the
+  devcontainer does, creates `umbra0` there and runs the test. As root, as in
+  CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
+  CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
+  host's network is never changed.
 
 #### Fuzz targets
 

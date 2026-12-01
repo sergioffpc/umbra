@@ -50,10 +50,12 @@ class Kind(enum.Enum):
 # The workflow of the build jobs: a change to it changes how they build.
 CI_WORKFLOW = ".github/workflows/ci.yml"
 # The Python modules the build, sanitizer and module jobs run, as files:
-# forge's command line (check, check-asan, check-tsan, check-rtsan, audit)
-# and the modules that audit and modules call.
+# forge's command line (check, check-asan, check-tsan, check-rtsan,
+# check-cluster, audit) and the modules that audit, check-cluster and
+# modules call.
 BUILD_ENTRIES = (
     "forge/__main__.py",
+    "forge/cluster_network.py",
     "forge/gpu_module.py",
     "forge/modules.py",
     "forge/no_gcc_runtime.py",

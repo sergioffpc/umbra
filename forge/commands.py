@@ -69,6 +69,11 @@ FUZZ_TARGETS = (
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
 
+# The CTest label of the cluster test, which the test presets leave out,
+# and its executable, which builds umbra too (tests/umbra/).
+CLUSTER_LABEL = "cluster"
+CLUSTER_TEST_TARGET = "umbra_cluster_tests"
+
 # The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
 # under.
 OIDC_ISSUER = "https://token.actions.githubusercontent.com"
@@ -427,6 +432,43 @@ def check_tsan(options: Options) -> list[Step]:
 def check_rtsan(options: Options) -> list[Step]:
     """Returns the steps of the RTSan build and tests."""
     return check(options.with_preset(Preset.RTSAN))
+
+
+def check_cluster(options: Options) -> list[Step]:
+    """Returns the steps that build and run the cluster test.
+
+    Only umbra and the test build. The test runs last, in a network
+    namespace that forge.cluster_network makes, since forge itself stays
+    in it.
+    """
+    return [
+        Program(
+            ["cmake", "--preset", options.preset, *options.configure_flags()]
+        ),
+        Program(
+            [
+                "cmake",
+                "--build",
+                "--preset",
+                options.preset,
+                "--target",
+                CLUSTER_TEST_TARGET,
+                *options.build_flags(),
+            ]
+        ),
+        Call(
+            "forge.cluster_network",
+            [
+                "ctest",
+                "--test-dir",
+                f"build/{options.preset}",
+                "--output-on-failure",
+                "-L",
+                CLUSTER_LABEL,
+                *options.test_flags(),
+            ],
+        ),
+    ]
 
 
 def lint(options: Options) -> list[Step]:
@@ -861,6 +903,18 @@ COMMANDS = (
             "A function declared [[clang::nonblocking]] that allocates, locks "
             "or blocks, itself or through what it calls, inside third-party "
             "libraries too, aborts its test."
+        ),
+    ),
+    Command(
+        "check-cluster",
+        "Build umbra and run the cluster test: a coordinator and workers on a"
+        " network of their own, where workers fail, leave and join.",
+        check_cluster,
+        (Option.PRESET, Option.VERBOSE),
+        details=(
+            "The test runs in a new network namespace with a veth pair for"
+            " mDNS: as root it needs CAP_SYS_ADMIN and CAP_NET_ADMIN,"
+            " otherwise unprivileged user namespaces."
         ),
     ),
     Command(

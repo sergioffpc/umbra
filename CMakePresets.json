@@ -143,7 +143,7 @@
       "inherits": "common",
       "filter": {
         "exclude": {
-          "label": "gpu"
+          "label": "gpu|cluster"
         }
       }
     },
