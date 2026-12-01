@@ -381,12 +381,24 @@ formatting too, and `modules`; the other jobs
 run the commands that check what CI checks, such as `pin`, `third-party`,
 `descriptions` and `release-image`.
 
+The build, sanitizer and cluster jobs, and `release-image`, run once per
+architecture, as a matrix over an amd64 runner (`ubuntu-26.04`) and an
+arm64 runner (`ubuntu-26.04-arm`), each in the deps image of its
+architecture, natively
+([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): each is
+named after its job and its architecture, such as `build-debug (amd64)`
+and `build-debug (arm64)`. On arm64, `audit` checks no GPU module, which
+arm64 does not build. `lint`, `conventions` and the other jobs run on amd64
+only.
+
 Each build job keeps its preset's ccache between runs, with
-`actions/cache`, under the image it ran in: a run starts from the latest
-cache of its branch, or else of the branch it merges into, and saves its own
-even when it fails, with `ccache --show-stats` in its log. A push to
-`develop` saves the cache that the pull requests start from. Each preset's
-cache holds at most 500 MB, so the six fit in the repository's cache quota
+`actions/cache`, under its architecture and the image it ran in: a run
+starts from the latest cache of its branch, or else of the branch it merges
+into, and saves its own even when it fails, with `ccache --show-stats` in
+its log. A push to `develop` saves the cache that the pull requests start
+from. Each cache holds at most 500 MB, so the eleven, five presets on two
+architectures and the coverage job's on amd64, fit in the repository's
+cache quota
 beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
@@ -1105,8 +1117,10 @@ A pull request keeps the documents in step with the code it changes:
 
 Every pull request must pass the required CI jobs: conventions, image,
 lint, which checks the formatting and the target graph too, build-debug,
-build-release, sanitize-address, sanitize-thread, third-party and, on release
-and hotfix pull requests into `main`, release and release-image.
+build-release, sanitize-address and sanitize-thread, each on amd64 and on
+arm64 (`build-debug (amd64)`, `build-debug (arm64)`, ...), third-party and,
+on release and hotfix pull requests into `main`, release and release-image
+on both architectures.
 
 ## Releases
 
@@ -1165,14 +1179,16 @@ To cut a release:
    branch version equals the CMake project version and git-cliff's bumped
    version, that `vX.Y.Z` is not tagged yet, that the changelog has a dated
    section for it, and that every existing release tag is signed. The CI
-   `release-image` job builds the release image, `docker/release.Dockerfile`,
-   without publishing it, and `python3 -m forge release-image` checks that it
-   runs as UID 65532, which owns `/work`, with no shell and no package
-   manager, and runs `umbra version --build-options`,
-   `umbra devices` and `umbra render` in it, without a GPU. The job then
-   writes what the GitHub Release can carry without publishing, the SBOM
-   and the release notes, with `python3 -m forge release-assets`, and keeps
-   them as the run's `release-assets` artifact.
+   `release-image` jobs, one per architecture, each build the release image,
+   `docker/release.Dockerfile`, natively, without publishing it, and
+   `python3 -m forge release-image` checks that it runs as UID 65532, which
+   owns `/work`, with no shell and no package manager, with the GPU module
+   on amd64 and without one on arm64, and runs
+   `umbra version --build-options`, `umbra devices` and `umbra render` in
+   it, without a GPU. Each job then writes what the GitHub Release can carry
+   without publishing, its image's SBOM and the release notes, with
+   `python3 -m forge release-assets`, and keeps them as the run's
+   `release-assets-<arch>` artifact.
 6. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`) and push the tag.
@@ -1190,17 +1206,23 @@ To cut a release:
 
 The tag starts the release workflow, `.github/workflows/release.yml`:
 `python3 -m forge release-tag` checks that the tag is `vX.Y.Z`, annotated
-and signed, on a commit of `main` whose CMake project version is `X.Y.Z`;
-the workflow then builds the release image on the pinned deps image, checks
-it with `python3 -m forge release-image`, writes its SPDX SBOM with
-`python3 -m forge sbom`, pushes it to `ghcr.io/<owner>/umbra` with the tags
-`X.Y.Z`, `X.Y`, `X` and `latest`, signs it with cosign, keyless, under the
-workflow's identity, and attests its SLSA build provenance and its SBOM.
-Last, `python3 -m forge github-release`, in the only job that may write the
-repository's contents, creates the GitHub Release of the tag: its notes are
-the version's section of the changelog, and its assets the Sigstore bundles
-of the build provenance and of the signature, and the SBOM, gathered by
-`python3 -m forge release-assets`. The README's
+and signed, on a commit of `main` whose CMake project version is `X.Y.Z`.
+The `publish` jobs, one per architecture on a runner of that architecture,
+then each build the release image on the pinned deps image, push it to
+`ghcr.io/<owner>/umbra` by digest, untagged, check it with
+`python3 -m forge release-image`, write its SPDX SBOM with
+`python3 -m forge sbom`, sign it with cosign, keyless, under the workflow's
+identity, and attest its SLSA build provenance and its SBOM. The `index`
+job joins the two platform images, by the digests their build provenances
+attest, into a manifest list (`python3 -m forge release-index`), pushes it
+by digest, signs it and attests its build provenance, and only then tags it
+`X.Y.Z`, `X.Y`, `X` and `latest`, and verifies the signature of each tag
+and of each platform image. Last, `python3 -m forge github-release`, in the
+only job that may write the repository's contents, creates the GitHub
+Release of the tag: its notes are the version's section of the changelog,
+and its assets the Sigstore bundles of the build provenance and of the
+signature of the manifest list and of each platform image, and the SBOM of
+each platform image, gathered by `python3 -m forge release-assets`. The README's
 [Verify the image](README.md#verify-the-image) section shows how to verify
 them.
 

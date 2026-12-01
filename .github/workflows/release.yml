@@ -2,8 +2,10 @@
 # Copyright The Umbra Authors
 name: release
 
-# A signed vX.Y.Z tag on main publishes the release image and the GitHub
-# Release of the tag (docs/adr/0005-releases-are-a-chiseled-image.md).
+# A signed vX.Y.Z tag on main publishes the release image, a manifest list of
+# a linux/amd64 and a linux/arm64 image, and the GitHub Release of the tag
+# (docs/adr/0005-releases-are-a-chiseled-image.md,
+# docs/adr/0029-linux-arm64-is-a-native-target.md).
 on:
   push:
     tags: ['v*.*.*']
@@ -40,18 +42,29 @@ jobs:
         id: tag
         run: python3 -m forge release-tag
 
-  # Builds the release image on the pinned deps image and pushes it by
-  # digest, untagged. That image, by its digest, is checked as the release
-  # pull requests check it, described by its SPDX SBOM, signed with cosign,
-  # keyless, under the identity of this workflow, and attested (its SLSA
-  # build provenance and its SBOM); only then do its tags name it. The
-  # signature and the attestations are stored in the registry next to the
-  # image; the attestations also in the repository's attestations. The
-  # bundles of the signature and of the build provenance, with the SBOM and
-  # the release notes, are the GitHub Release's, passed on as an artifact.
+  # Builds the release image of each architecture natively, on a runner of
+  # that architecture (docs/adr/0029-linux-arm64-is-a-native-target.md), on
+  # the pinned deps image, and pushes it by digest, untagged. That platform
+  # image, by its digest, is checked as the release pull requests check it,
+  # described by its SPDX SBOM, signed with cosign, keyless, under the
+  # identity of this workflow, and attested (its SLSA build provenance and
+  # its SBOM). The signature and the attestations are stored in the registry
+  # next to the image; the attestations also in the repository's
+  # attestations. The bundles of the signature and of the build provenance,
+  # with the SBOM and the release notes, are passed on to the index job as
+  # an artifact of the architecture.
   publish:
+    name: publish (${{ matrix.arch }})
     needs: tag
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -59,7 +72,6 @@ jobs:
       attestations: write
     env:
       IMAGE: ${{ needs.tag.outputs.image }}
-      TAGS: ${{ needs.tag.outputs.tags }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +85,8 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A manifest list, from which the build pulls the deps image of the
+      # runner's architecture.
       - name: Pinned deps image
         id: deps
         run: python3 -m forge image
@@ -104,7 +118,8 @@ jobs:
 
       # The user, entrypoint, command and working directory of the contract,
       # a file system without a shell, a package manager or any program but
-      # umbra, and umbra starting in it.
+      # umbra, the GPU module on amd64 and none on arm64, and umbra starting
+      # in it.
       - name: Contract and start
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
@@ -149,16 +164,98 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
-      # Each named umbra-X.Y.Z with its kind's suffix, and the notes from
-      # the version's section of CHANGELOG.md; before the tags, so that an
+      # Each named umbra-X.Y.Z-<arch> with its kind's suffix, and the notes
+      # from the version's section of CHANGELOG.md. The build provenance
+      # names the image's digest, by which the index job finds the image.
+      - name: Release assets
+        env:
+          ARCH: ${{ matrix.arch }}
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: >-
+          python3 -m forge release-assets release-assets --arch "${ARCH}"
+          --sbom sbom.spdx.json --provenance "${PROVENANCE}"
+          --signature signature.sigstore.json
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ matrix.arch }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+  # Joins the platform images, each named by the digest that its build
+  # provenance attests, into the image index, pushed by its digest,
+  # untagged, then signs it and attests its build provenance, as each
+  # platform image is. Only then do the tags X.Y.Z, X.Y, X and latest name
+  # the index, from which docker and podman pull the image of the machine's
+  # architecture. The assets of both architectures and of the index are the
+  # GitHub Release's, passed on as one artifact.
+  index:
+    needs: [tag, publish]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ needs.tag.outputs.image }}
+      TAGS: ${{ needs.tag.outputs.tags }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the platform images' assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-assets-*
+          path: release-assets/
+          merge-multiple: true
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Push the image index by digest
+        id: index
+        run: python3 -m forge release-index "${IMAGE}" release-assets
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+        run: >-
+          python3 -m forge sign "${IMAGE}@${DIGEST}"
+          --bundle signature.sigstore.json
+
+      - name: Attest the build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      # Named umbra-X.Y.Z with its kind's suffix; before the tags, so that an
       # asset or notes that fail leave the image untagged.
       - name: Release assets
         env:
           PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
         run: >-
           python3 -m forge release-assets release-assets
-          --sbom sbom.spdx.json --provenance "${PROVENANCE}"
-          --signature signature.sigstore.json
+          --provenance "${PROVENANCE}" --signature signature.sigstore.json
 
       - name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -168,22 +265,25 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
-      # X.Y.Z, X.Y, X and latest, each pointing to the manifest above.
+      # X.Y.Z, X.Y, X and latest, each pointing to the index above.
       - name: Tag the image
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
+          DIGEST: ${{ steps.index.outputs.digest }}
         run: python3 -m forge tag-image "${IMAGE}@${DIGEST}" "${TAGS}"
 
-      # Each tag verified by tag, as the README verifies it: a tag that names
-      # anything but the signed manifest fails the release.
-      - name: Verify the tags
-        run: python3 -m forge verify-image "${TAGS}"
+      # Each tag verified by tag, as the README verifies it, and each
+      # platform image by its digest: a tag that names anything but the
+      # signed index, or an unsigned platform image, fails the release.
+      - name: Verify the tags and the platform images
+        env:
+          PLATFORMS: ${{ steps.index.outputs.platforms }}
+        run: python3 -m forge verify-image "${TAGS},${PLATFORMS}"
 
-  # The GitHub Release of the tag, from the assets and notes of publish: the
+  # The GitHub Release of the tag, from the assets and notes of index: the
   # only job that may write the repository's contents. Runs directly on the
   # runner: it needs only Python 3 and gh.
   github-release:
-    needs: publish
+    needs: index
     runs-on: ubuntu-26.04
     permissions:
       contents: write

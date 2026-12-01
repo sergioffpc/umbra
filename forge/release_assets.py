@@ -2,26 +2,34 @@
 # Copyright The Umbra Authors
 """The assets and the release notes of a release's GitHub Release.
 
-A release publishes its image, and the GitHub Release of its tag carries,
-beside the notes, the files that describe and sign that image:
+A release publishes its image as an image index of one platform image per
+architecture (docs/adr/0029-linux-arm64-is-a-native-target.md), and the
+GitHub Release of its tag carries, beside the notes, the files that describe
+and sign each of them. For a platform image, of architecture ARCH:
 
-- ``umbra-X.Y.Z.intoto.jsonl``, the SLSA build provenance of the image: the
+- ``umbra-X.Y.Z-ARCH.intoto.jsonl``, its SLSA build provenance: the
   Sigstore bundle of its attestation, one JSON object on one line, whose
   DSSE envelope holds the in-toto statement;
-- ``umbra-X.Y.Z.sigstore.json``, the Sigstore bundle of the image's cosign
+- ``umbra-X.Y.Z-ARCH.sigstore.json``, the Sigstore bundle of its cosign
   signature: the signature of its digest, the certificate of the workflow's
   identity and the entry of Sigstore's transparency log;
-- ``umbra-X.Y.Z.spdx.json``, the SPDX SBOM of the image.
+- ``umbra-X.Y.Z-ARCH.spdx.json``, its SPDX SBOM.
+
+The index, which the release's tags name, has the first two without the
+architecture, ``umbra-X.Y.Z.intoto.jsonl`` and ``umbra-X.Y.Z.sigstore.json``,
+and no SBOM: what it holds is its platform images, which have theirs.
 
 X.Y.Z is the CMake project version. The notes are the body of the version's
 section of CHANGELOG.md, without its heading, and are written to
 ``notes.md``. Each asset is read before it is copied, so that a file of the
 wrong kind fails the step. The provenance and the signature are made only
 when the release is published, since both are records of Sigstore's public
-transparency log: the dry run of a release pull request gives only the SBOM.
+transparency log: the dry run of a release pull request gives only the SBOM
+of each platform image.
 
-Usage: python3 -m forge release-assets DIR --sbom FILE
+Usage: python3 -m forge release-assets DIR --arch ARCH --sbom FILE
     [--provenance FILE --signature FILE]
+       python3 -m forge release-assets DIR --provenance FILE --signature FILE
 """
 
 import argparse
@@ -36,6 +44,7 @@ from typing import Any
 
 from checks import git
 from forge import github
+from forge import layer_image
 from forge import release
 
 NOTES = "notes.md"
@@ -51,9 +60,11 @@ class Asset:
 
     Attributes:
         option: The option of release-assets that names its source file.
-        label: What it is, as the release's page shows it.
-        suffix: What follows umbra-X.Y.Z in its name; the provenance and
-            signature suffixes are those that OpenSSF Scorecard recognizes.
+        label: What it is, as the release's page shows it before the image
+            it describes.
+        suffix: What follows umbra-X.Y.Z, and the architecture of a platform
+            image, in its name; the provenance and signature suffixes are
+            those that OpenSSF Scorecard recognizes.
         errors: Returns how the text of a file breaks the kind, if it does.
     """
 
@@ -62,9 +73,26 @@ class Asset:
     suffix: str
     errors: Callable[[str], list[str]]
 
-    def name(self, version: str) -> str:
-        """Returns the asset's name in the release of a version, X.Y.Z."""
-        return f"umbra-{version}{self.suffix}"
+    def name(self, version: str, arch: str | None) -> str:
+        """Returns the asset's name in the release of a version.
+
+        Args:
+            version: The version, X.Y.Z.
+            arch: The architecture of the platform image it describes, one
+                of layer_image.ARCHES, or None for the image index.
+        """
+        platform = f"-{arch}" if arch else ""
+        return f"umbra-{version}{platform}{self.suffix}"
+
+    def title(self, arch: str | None) -> str:
+        """Returns what the release's page shows for the asset.
+
+        Args:
+            arch: The architecture of the platform image it describes, or
+                None for the image index.
+        """
+        image = f"the {arch} image" if arch else "the image index"
+        return f"{self.label} of {image}"
 
 
 def sbom_errors(text: str) -> list[str]:
@@ -136,19 +164,68 @@ def provenance_errors(text: str) -> list[str]:
 
 PROVENANCE = Asset(
     "provenance",
-    "SLSA build provenance of the image",
+    "SLSA build provenance",
     ".intoto.jsonl",
     provenance_errors,
 )
 SIGNATURE = Asset(
     "signature",
-    "cosign signature bundle of the image",
+    "cosign signature bundle",
     ".sigstore.json",
     signature_errors,
 )
-SBOM = Asset("sbom", "SPDX SBOM of the image", ".spdx.json", sbom_errors)
-# Every asset of a published release, in the order of the release's list.
+SBOM = Asset("sbom", "SPDX SBOM", ".spdx.json", sbom_errors)
+# Every kind of asset, in the order of the release's list: a platform image
+# has each, the image index the first two.
 ASSETS = (PROVENANCE, SIGNATURE, SBOM)
+INDEX_ASSETS = (PROVENANCE, SIGNATURE)
+
+
+def release_files(version: str) -> list[tuple[str, str]]:
+    """Returns every asset of a published release, in the release's order.
+
+    Args:
+        version: The version, X.Y.Z.
+
+    Returns:
+        The name and the title of each asset: those of the image index, then
+        those of each platform image.
+    """
+    images: list[tuple[str | None, tuple[Asset, ...]]] = [
+        (None, INDEX_ASSETS),
+        *((arch, ASSETS) for arch in layer_image.ARCHES),
+    ]
+    return [
+        (asset.name(version, arch), asset.title(arch))
+        for arch, assets in images
+        for asset in assets
+    ]
+
+
+def provenance_subject(text: str) -> tuple[str, str]:
+    """Returns the image that a build provenance asset attests.
+
+    Args:
+        text: The asset, which provenance_errors accepts.
+
+    Returns:
+        The name of its in-toto statement's subject, the image's repository,
+        and the digest of the subject's manifest, sha256:<hex>.
+
+    Raises:
+        github.StepError: The statement has no single subject with a SHA-256
+            digest.
+    """
+    bundle = json.loads(text.splitlines()[0])
+    statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+    subjects = statement.get("subject")
+    if not isinstance(subjects, list) or len(subjects) != 1:
+        raise github.StepError("the provenance has no single subject")
+    name = subjects[0].get("name")
+    digest = subjects[0].get("digest", {}).get("sha256")
+    if not isinstance(name, str) or not isinstance(digest, str):
+        raise github.StepError("the provenance's subject has no sha256 digest")
+    return name, f"sha256:{digest}"
 
 
 def changelog_notes(changelog: str, version: str) -> str:
@@ -212,9 +289,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Writes the assets and the release notes of the GitHub Release.
 
     Args:
-        argv: The arguments without the program name: the directory,
-            ``--sbom FILE`` and, when publishing, ``--provenance FILE`` and
-            ``--signature FILE``.
+        argv: The arguments without the program name: the directory and,
+            for a platform image, ``--arch ARCH`` and ``--sbom FILE``; when
+            publishing, ``--provenance FILE`` and ``--signature FILE``,
+            which are all that the image index has.
 
     Returns:
         The process exit status: 0 when every given file is an asset of its
@@ -222,14 +300,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("dir", metavar="DIR", help="the directory to write")
+    parser.add_argument(
+        "--arch",
+        choices=layer_image.ARCHES,
+        help="the architecture of the platform image; none for the index",
+    )
     for asset in ASSETS:
         parser.add_argument(
-            f"--{asset.option}",
-            required=asset is SBOM,
-            metavar="FILE",
-            help=f"the {asset.label}",
+            f"--{asset.option}", metavar="FILE", help=f"the {asset.label}"
         )
     args = parser.parse_args(argv)
+    arch = args.arch
     sources = {
         asset: getattr(args, asset.option)
         for asset in ASSETS
@@ -237,6 +318,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     if (PROVENANCE in sources) != (SIGNATURE in sources):
         parser.error("give both --provenance and --signature, or neither")
+    if arch and SBOM not in sources:
+        parser.error("a platform image needs its --sbom")
+    if not arch and set(sources) != set(INDEX_ASSETS):
+        parser.error(
+            "the image index has --provenance and --signature, and no --sbom"
+        )
     version = project_version()
     notes = release_notes(version)
     errors = []
@@ -254,9 +341,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = pathlib.Path(args.dir)
     directory.mkdir(parents=True, exist_ok=True)
     for asset, source in sources.items():
-        target = directory / asset.name(version)
+        target = directory / asset.name(version, arch)
         shutil.copyfile(source, target)
-        print(f"{target}: the {asset.label}", flush=True)
+        print(f"{target}: the {asset.title(arch)}", flush=True)
     (directory / NOTES).write_text(notes + "\n", encoding="utf-8")
     print(f"{directory / NOTES}: the release notes of {version}", flush=True)
     return 0

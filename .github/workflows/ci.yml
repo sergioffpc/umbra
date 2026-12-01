@@ -16,11 +16,12 @@ permissions:
   contents: read
 
 # The compiler cache of the build and sanitizer jobs, kept between runs by
-# actions/cache, one per preset (see CONTRIBUTING.md, Building). Each holds
-# at most CCACHE_MAXSIZE, so that the six fit in the repository's cache
-# quota. A checkout gives every file a new modification time, which ccache
-# would otherwise take as a header changed during the compile, and look up
-# each file through its preprocessed source, more slowly.
+# actions/cache, one per preset and architecture (see CONTRIBUTING.md,
+# Daily commands), and the coverage job's, on amd64. Each holds at most
+# CCACHE_MAXSIZE, so that the eleven fit in the repository's cache quota. A
+# checkout gives every file a new modification time, which ccache would
+# otherwise take as a header changed during the compile, and look up each
+# file through its preprocessed source, more slowly.
 env:
   CCACHE_MAXSIZE: 500M
   CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime
@@ -170,7 +171,8 @@ jobs:
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.
-  # Its digest pins it in the release image's build.
+  # Its digest pins it in the release image's build. The image is a manifest
+  # list, from which each runner pulls the image of its own architecture.
   image:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -199,9 +201,18 @@ jobs:
         run: python3 -m forge image
 
   build-debug:
+    name: build-debug (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -220,8 +231,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-debug-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -238,19 +249,28 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
-      # builds the GPU module; its tests need a GPU and run on GPU hosts only.
-      # No binary needs a GCC runtime, nor the CUDA driver unless it is a
-      # module loaded at run time.
+      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
+      # (AUTO) builds the GPU module there; its tests need a GPU and run on
+      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
+      # runtime, nor the CUDA driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
   build-release:
+    name: build-release (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -269,8 +289,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -287,32 +307,42 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
-      # builds the GPU module; its tests need a GPU and run on GPU hosts only.
-      # No binary needs a GCC runtime, nor the CUDA driver unless it is a
-      # module loaded at run time.
+      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
+      # (AUTO) builds the GPU module there; its tests need a GPU and run on
+      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
+      # runtime, nor the CUDA driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset release
 
   # On release and hotfix pull requests into main: builds the release image
-  # (docker/release.Dockerfile) on the pinned deps image, without publishing
-  # it, and checks its contract and that it starts, without network: every
-  # run loads the libraries umbra links, and devices and render also
-  # initialize each dependency, which loads OpenUSD's plugins, and load the
-  # GPU module, which without a GPU reports CUDA's error. The runner has no
-  # GPU, so the GPU path is not checked. Then the assets of the GitHub
-  # Release that it can make without publishing, its SBOM and the release
-  # notes, are written and kept as an artifact of the run.
+  # (docker/release.Dockerfile) of each architecture, natively, on the pinned
+  # deps image, without publishing it, and checks its contract and that it
+  # starts, without network: every run loads the libraries umbra links, and
+  # devices and render also initialize each dependency, which loads
+  # OpenUSD's plugins, and on amd64 load the GPU module, which without a GPU
+  # reports CUDA's error. The runners have no GPU, so the GPU path is not
+  # checked. Then the assets of the GitHub Release that it can make without
+  # publishing, the image's SBOM and the release notes, are written and kept
+  # as an artifact of the run.
   release-image:
+    name: release-image (${{ matrix.arch }})
     if: >-
       ((github.event_name == 'pull_request' && github.base_ref == 'main')
        || github.event_name == 'workflow_dispatch')
       && (startsWith(github.head_ref || github.ref_name, 'release/')
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
     needs: image
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -362,14 +392,16 @@ jobs:
         run: python3 -m forge sbom "$IMAGE" --output sbom.spdx.json
 
       - name: Release assets
+        env:
+          ARCH: ${{ matrix.arch }}
         run: >-
           python3 -m forge release-assets release-assets
-          --sbom sbom.spdx.json
+          --arch "${ARCH}" --sbom sbom.spdx.json
 
       - name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-assets
+          name: release-assets-${{ matrix.arch }}
           path: release-assets/
           if-no-files-found: error
           retention-days: 5
@@ -377,9 +409,18 @@ jobs:
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
   sanitize-address:
+    name: sanitize-address (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -399,8 +440,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-asan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -417,7 +458,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -429,9 +470,18 @@ jobs:
   # with address space randomization disabled when the runner's randomization
   # is too strong for its memory layout.
   sanitize-thread:
+    name: sanitize-thread (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -451,8 +501,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-tsan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -469,7 +519,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -480,12 +530,21 @@ jobs:
   # in third-party libraries, neither allocate, lock nor block. Not a
   # required check: it runs on pushes to develop only, not on pull requests.
   sanitize-realtime:
+    name: sanitize-realtime (${{ matrix.arch }})
     needs: [changes, image]
     if: >-
       needs.changes.outputs.cpp == 'true'
       && github.event_name == 'push'
       && github.ref == 'refs/heads/develop'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -504,8 +563,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-rtsan-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-
 
       - name: Reset the compiler cache's statistics
         run: ccache --zero-stats
@@ -522,7 +581,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -535,9 +594,18 @@ jobs:
   # mDNS, which needs CAP_NET_ADMIN, so the job adds both to the container;
   # the test presets of the build jobs leave the test out.
   cluster:
+    name: cluster (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: read
@@ -553,13 +621,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # It starts from build-release's compiler cache, and saves none.
+      # It starts from build-release's compiler cache of its architecture,
+      # and saves none.
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ needs.image.outputs.ref }}-release-
-          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
 
       - name: Cluster test
         run: python3 -m forge check-cluster --preset release

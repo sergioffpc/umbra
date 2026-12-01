@@ -4,11 +4,13 @@
 
 Creates the release of the tag vX.Y.Z, titled umbra X.Y.Z, from the
 directory that release-assets wrote: its notes are notes.md, and its assets
-the build provenance, the signature bundle and the SBOM of the image, each
-named umbra-X.Y.Z with its suffix (see release_assets). Every asset must be
-there, and the tag must have no release yet: a release is created whole,
-once. The tag is --tag, or in GitHub Actions the tag of the run. Needs gh,
-with a token that may write the repository's contents in ``GH_TOKEN``.
+the build provenance and the signature bundle of the image index, and the
+build provenance, the signature bundle and the SBOM of each platform image,
+each named umbra-X.Y.Z, then -<arch> for a platform image, with its suffix
+(see release_assets). Every asset must be there, and the tag must have no
+release yet: a release is created whole, once. The tag is --tag, or in
+GitHub Actions the tag of the run. Needs gh, with a token that may write the
+repository's contents in ``GH_TOKEN``.
 
 Usage: python3 -m forge github-release DIR [--tag NAME]
 """
@@ -66,9 +68,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = pathlib.Path(args.dir)
     notes = directory / release_assets.NOTES
     assets = [
-        directory / asset.name(version) for asset in release_assets.ASSETS
+        (directory / name, title)
+        for name, title in release_assets.release_files(version)
     ]
-    missing = [str(path) for path in (notes, *assets) if not path.is_file()]
+    missing = [
+        str(path)
+        for path in (notes, *(path for path, _ in assets))
+        if not path.is_file()
+    ]
     for path in missing:
         github.error(f"{path} is missing: run release-assets with every asset")
     if missing:
@@ -79,10 +86,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"{tag} already has a GitHub Release: delete it to publish again"
         )
         return 1
-    files = [
-        f"{path}#{asset.label}"
-        for asset, path in zip(release_assets.ASSETS, assets, strict=True)
-    ]
+    files = [f"{path}#{title}" for path, title in assets]
     github.gh(
         "release",
         "create",

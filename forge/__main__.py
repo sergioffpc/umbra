@@ -120,11 +120,19 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
     asset_files = argparse.ArgumentParser(add_help=False)
     for asset in release_assets.ASSETS:
         asset_files.add_argument(
-            f"--{asset.option}",
-            required=asset is release_assets.SBOM,
-            metavar="FILE",
-            help=f"the {asset.label}",
+            f"--{asset.option}", metavar="FILE", help=f"the {asset.label}"
         )
+    asset_arch = argparse.ArgumentParser(add_help=False)
+    asset_arch.add_argument(
+        "--arch",
+        choices=layer_image.ARCHES,
+        help="the architecture of the platform image the assets describe;"
+        " none for the image index",
+    )
+    release_image = argparse.ArgumentParser(add_help=False)
+    release_image.add_argument(
+        "image", metavar="IMAGE", help="the release image's repository"
+    )
     layer = argparse.ArgumentParser(add_help=False)
     layer.add_argument(
         "layer", choices=layer_image.LAYERS, help="the image layer"
@@ -229,6 +237,8 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         commands.Option.BUNDLE: bundle,
         commands.Option.ASSETS_DIR: assets_dir,
         commands.Option.ASSET_FILES: asset_files,
+        commands.Option.ASSET_ARCH: asset_arch,
+        commands.Option.RELEASE_IMAGE: release_image,
         commands.Option.FUZZ: fuzz,
         commands.Option.SINCE: since,
     }

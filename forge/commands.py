@@ -16,6 +16,7 @@ import enum
 import importlib
 import os
 import pathlib
+import platform
 import shlex
 import subprocess
 import sys
@@ -56,6 +57,10 @@ AUDIT_PRESETS = (
 )
 # The build trees that have the GPU module: the sanitizer presets leave it out.
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
+# The machines, as platform.machine() names them, whose builds have the GPU
+# module: CUDA is not built for arm64
+# (docs/adr/0029-linux-arm64-is-a-native-target.md).
+GPU_MACHINES = ("x86_64",)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
@@ -108,6 +113,8 @@ class Option(enum.Enum):
     BUNDLE = enum.auto()
     ASSETS_DIR = enum.auto()
     ASSET_FILES = enum.auto()
+    ASSET_ARCH = enum.auto()
+    RELEASE_IMAGE = enum.auto()
     FUZZ = enum.auto()
     SINCE = enum.auto()
 
@@ -132,7 +139,7 @@ class Options:
         branch: The release or hotfix branch, for release, None for that of
             the GitHub Actions run; the branch to pin, for pin-devcontainer.
         image: The release image, in docker or in its registry, for
-            release-image and sbom.
+            release-image and sbom; its repository, for release-index.
         tag: The release tag, for release-tag and github-release; None for
             that of the GitHub Actions run.
         output: The file that sbom writes.
@@ -141,7 +148,8 @@ class Options:
         bundle: The file that sign writes the Sigstore bundle of the
             signature to, if any.
         assets_dir: The directory of the GitHub Release's assets and notes,
-            that release-assets writes and github-release reads.
+            that release-assets writes and release-index and github-release
+            read.
         sbom: The SBOM of the image, for release-assets.
         provenance: The bundle of the image's build provenance attestation,
             for release-assets; None in a dry run.
@@ -151,7 +159,8 @@ class Options:
             tag-image; those to verify, for verify-image.
         layer: The image layer, for layer-image and checkout-submodules.
         arch: The architecture whose platform image layer-image also
-            writes, if any.
+            writes, if any; for release-assets, that of the platform image
+            the assets describe, None for the image index.
         touch: Whether checkout-submodules gives the files of each
             submodule its commit time.
         paths: The files or directories that no-gcc-runtime and no-libcuda
@@ -601,14 +610,17 @@ def distclean(options: Options) -> list[Step]:
 def audit(options: Options) -> list[Step]:
     """Returns the steps that check the build tree of a preset.
 
-    The debug and release trees must have the GPU module. No ELF file of the
-    tree may need a GCC runtime, or the CUDA driver unless it is a module
-    loaded at run time.
+    The debug and release trees must have the GPU module, on the machines
+    that build it. No ELF file of the tree may need a GCC runtime, or the
+    CUDA driver unless it is a module loaded at run time.
     """
     tree = f"build/{options.preset}"
     gpu_module = [Call("forge.gpu_module", [tree])]
+    has_gpu_module = (
+        options.preset in GPU_PRESETS and platform.machine() in GPU_MACHINES
+    )
     return [
-        *(gpu_module if options.preset in GPU_PRESETS else []),
+        *(gpu_module if has_gpu_module else []),
         *(Call(module, [tree]) for module in ELF_CHECKS),
     ]
 
@@ -678,10 +690,11 @@ def sign(options: Options) -> list[Step]:
 def tag_image(options: Options) -> list[Step]:
     """Returns the step that tags a pushed image in its registry.
 
-    Each tag points to the pushed manifest itself, so that the image checked,
-    signed and attested by digest is the one the tags name. From a single
-    source, imagetools would otherwise wrap the manifest in a new, unsigned
-    image index; --prefer-index=false copies the manifest as it is.
+    Each tag points to the pushed manifest or image index itself, so that
+    the image signed and attested by digest is the one the tags name. From a
+    single image manifest, imagetools would otherwise wrap it in a new,
+    unsigned image index; --prefer-index=false copies the manifest as it is.
+    An image index, as the release's, is copied as it is either way.
     """
     tags = [tag for tag in options.tags.split(",") if tag]
     flags = [flag for tag in tags for flag in ("--tag", tag)]
@@ -723,12 +736,17 @@ def verify_image(options: Options) -> list[Step]:
 
 def release_assets(options: Options) -> list[Step]:
     """Returns the step that writes the GitHub Release's assets and notes."""
-    files = []
+    files = ["--arch", options.arch] if options.arch else []
     for asset in release_assets_module.ASSETS:
         source = getattr(options, asset.option)
         if source:
             files += [f"--{asset.option}", source]
     return [Call("forge.release_assets", [options.assets_dir, *files])]
+
+
+def release_index(options: Options) -> list[Step]:
+    """Returns the step that pushes the release's image index by digest."""
+    return [Call("forge.release_index", [options.image, options.assets_dir])]
 
 
 def github_release(options: Options) -> list[Step]:
@@ -1006,14 +1024,15 @@ COMMANDS = (
     ),
     Command(
         "audit",
-        "Check a build tree: the GPU module (debug and release), no GCC"
-        " runtime and no CUDA driver.",
+        "Check a build tree: the GPU module (debug and release, on amd64), no"
+        " GCC runtime and no CUDA driver.",
         audit,
         (Option.AUDIT_PRESET,),
         details=(
-            "The debug and release trees have the GPU module; no ELF file "
-            "needs a GCC runtime; none needs the CUDA driver unless it is a "
-            "module loaded at run time."
+            "The debug and release trees have the GPU module, except on "
+            "arm64, which does not build it; no ELF file needs a GCC runtime; "
+            "none needs the CUDA driver unless it is a module loaded at run "
+            "time."
         ),
     ),
     Command(
@@ -1126,13 +1145,28 @@ COMMANDS = (
         "Write the assets of a release's GitHub Release, named after the"
         " CMake project version, and its notes from CHANGELOG.md.",
         release_assets,
-        (Option.ASSETS_DIR, Option.ASSET_FILES),
+        (Option.ASSETS_DIR, Option.ASSET_ARCH, Option.ASSET_FILES),
         details=(
-            "The assets are the image's build provenance (*.intoto.jsonl),"
-            " its signature bundle (*.sigstore.json) and its SBOM"
-            " (*.spdx.json), each checked to be of its kind; without"
-            " --provenance and --signature, as in the dry run of a release"
-            " pull request, only the SBOM."
+            "With --arch, those of a platform image: its build provenance"
+            " (*-ARCH.intoto.jsonl), its signature bundle"
+            " (*-ARCH.sigstore.json) and its SBOM (*-ARCH.spdx.json), or only"
+            " the SBOM without --provenance and --signature, as in the dry run"
+            " of a release pull request. Without --arch, the image index's"
+            " build provenance and signature bundle. Each is checked to be of"
+            " its kind."
+        ),
+    ),
+    Command(
+        "release-index",
+        "Join the platform images of a release, as its assets' build"
+        " provenances name them, into an image index pushed by digest (CI).",
+        release_index,
+        (Option.RELEASE_IMAGE, Option.ASSETS_DIR),
+        details=(
+            "The index must name linux/"
+            + " and linux/".join(layer_image_module.ARCHES)
+            + "; its digest and its platform images are written to the step"
+            " outputs digest and platforms."
         ),
     ),
     Command(
