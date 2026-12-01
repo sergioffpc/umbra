@@ -136,6 +136,12 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         choices=layer_image.LAYERS,
         help="the image layer",
     )
+    arch = argparse.ArgumentParser(add_help=False)
+    arch.add_argument(
+        "--arch",
+        choices=layer_image.ARCHES,
+        help="also write the platform image of that architecture",
+    )
     touch = argparse.ArgumentParser(add_help=False)
     touch.add_argument(
         "--touch",
@@ -211,6 +217,7 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         commands.Option.TAGS: tags,
         commands.Option.LAYER: layer,
         commands.Option.LAYER_OPTION: layer_option,
+        commands.Option.ARCH: arch,
         commands.Option.TOUCH: touch,
         commands.Option.PATHS: paths,
         commands.Option.PUBLISHED_REF: published_ref,
@@ -333,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pushed=getattr(args, "pushed", ""),
         tags=getattr(args, "tags", ""),
         layer=getattr(args, "layer", ""),
+        arch=getattr(args, "arch", None),
         touch=getattr(args, "touch", False),
         paths=tuple(getattr(args, "paths", ())),
         cache_action=getattr(args, "cache_action", ""),

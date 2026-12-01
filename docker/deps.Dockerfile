@@ -16,23 +16,30 @@
 #                               under /opt/umbra/src (for an External index)
 #
 # The dependencies with GPU backends build against the NVIDIA development
-# stack the toolchain image carries under /opt/cuda, and Open Image Denoise's
-# CPU device with its ISPC. Like the toolchain image, this image is a private
-# package.
+# stack the toolchain image carries under /opt/cuda on amd64, and Open Image
+# Denoise's CPU device with its ISPC. Like the toolchain image, this image is
+# a private package.
+#
+# Like the toolchain image, it is built natively for linux/amd64 and for
+# linux/arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md): the
+# dependency build compiles every layer for the processor it runs on, and
+# leaves out the GPU backends on arm64 (third_party/layers/deps.cmake).
 #
 # The image also carries tev, the HDR image viewer, in /opt/tev, on PATH: a
-# tool umbra does not use, taken prebuilt from its release
-# (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
+# tool umbra does not use, taken prebuilt from its release for the target's
+# architecture (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 #
-# Build from the repository root with the layer's submodules checked out, on
-# top of the toolchain image whose tag the deps layer hash includes:
+# Build from the repository root with the layer's submodules checked out, on a
+# host of the target architecture, on top of the toolchain image whose tag the
+# deps layer hash includes (its manifest list gives the image of the host):
 #   docker buildx build -f docker/deps.Dockerfile \
 #     --build-arg TOOLCHAIN_IMAGE=ghcr.io/<owner>/umbra-toolchain:<tag> \
 #     --build-arg TOOLCHAIN_SHA256=<digest> .
 #
-# The toolchain image is pinned by the SHA-256 digest of its manifest as well
-# as named by its tag: the digest, which the deps workflow resolves from the
-# registry, is what the build pulls.
+# The toolchain image is pinned by the SHA-256 digest of its manifest list as
+# well as named by its tag: the digest, which the deps workflow resolves from
+# the registry, is what the build pulls, the image of the host's architecture
+# from the list.
 
 ARG TOOLCHAIN_IMAGE
 ARG TOOLCHAIN_SHA256
@@ -50,12 +57,13 @@ ARG TOOLCHAIN_SHA256
 # below: the deps workflow loads it before the build and saves it after, so a
 # build recompiles only the files whose source, flags or compiler changed.
 # The paths of the build are fixed, and ccache hashes the compiler's content,
-# so a hit is a file compiled the same way. ccache stays in this stage only.
+# so a hit is a file compiled the same way. ccache comes from the toolchain
+# image, as the compiler launcher of every build made on it.
 FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS build
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
-    libhwloc-dev libdeflate-dev libzstd-dev ccache \
+    libhwloc-dev libdeflate-dev libzstd-dev \
     libexpat1-dev zlib1g-dev libminizip-ng-dev \
     libjpeg-turbo8-dev libpng-dev libwebp-dev libgif-dev libopenjp2-7-dev \
     libfreetype-dev flex bison make nasm pkgconf \
@@ -72,20 +80,29 @@ RUN --mount=type=cache,id=umbra-deps-ccache,target=/var/cache/ccache,sharing=loc
   && cmake --build /tmp/dependency-build --target layer-deps \
   && ccache --show-stats
 
-# tev's Linux release is an AppImage, unpacked here without FUSE. Its
-# executable finds the libraries the AppImage bundles in ../lib; the window
-# libraries come from Ubuntu, in the final stage.
+# tev's Linux release is an AppImage per architecture, tev.appimage for
+# x86-64 and tev-arm.appimage for aarch64, each verified by its SHA256 and
+# unpacked here without FUSE; the AppImage runs to unpack itself, so it must
+# be the target's. Its executable finds the libraries the AppImage bundles in
+# ../lib; the window libraries come from Ubuntu, in the final stage.
 FROM ${TOOLCHAIN_IMAGE}@sha256:${TOOLCHAIN_SHA256} AS tev
 ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
 ARG TEV_VERSION=2.14.0
-ARG TEV_SHA256=a7d4147c2984b93c135ac2559422cb1f80310cf971b07056320e8fbbd63fdf82
+ARG TEV_SHA256_AMD64=a7d4147c2984b93c135ac2559422cb1f80310cf971b07056320e8fbbd63fdf82
+ARG TEV_SHA256_ARM64=df50480fda7019c1d2178ae32060d9ea5bb5f57129406eb0f832eb69baa2ef83
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSLo /tmp/tev.appimage \
-    "https://github.com/Tom94/tev/releases/download/v${TEV_VERSION}/tev.appimage"; \
-  echo "${TEV_SHA256}  /tmp/tev.appimage" | sha256sum -c -; \
+RUN case "${TARGETARCH}" in \
+    amd64) readonly APPIMAGE=tev.appimage SHA256="${TEV_SHA256_AMD64}" ;; \
+    arm64) readonly APPIMAGE=tev-arm.appimage SHA256="${TEV_SHA256_ARM64}" ;; \
+    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
+  curl -fsSLo /tmp/tev.appimage \
+    "https://github.com/Tom94/tev/releases/download/v${TEV_VERSION}/${APPIMAGE}"; \
+  echo "${SHA256}  /tmp/tev.appimage" | sha256sum -c -; \
   chmod +x /tmp/tev.appimage; \
   cd /tmp; \
   ./tev.appimage --appimage-extract >/dev/null; \

@@ -14,8 +14,10 @@
 {
   "name": "umbra",
   // Pinned by content hash: the deps workflow rewrites this line, and CI
-  // fails when it differs from the hash of the current deps inputs.
-  "image": "ghcr.io/sergioffpc/umbra-deps:17cb5f92a37d679c",
+  // fails when it differs from the hash of the current deps inputs. The tag
+  // is a manifest list of a linux/amd64 and a linux/arm64 image, and podman
+  // pulls the one of the host's architecture.
+  "image": "ghcr.io/sergioffpc/umbra-deps:770a1c1d2a2e4886",
 
   // No "hostRequirements.gpu": its probe runs `podman info -f
   // {{.Runtimes.nvidia}}`, a Docker-only field, and podman fails the start.

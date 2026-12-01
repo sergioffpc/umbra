@@ -13,33 +13,54 @@
 # redistributable, so this image, and the deps image built on it, are
 # private packages.
 #
-# Build from the repository root with the submodules checked out:
+# The image is built natively for linux/amd64 and for linux/arm64
+# (docs/adr/0029-linux-arm64-is-a-native-target.md), never emulated: each
+# prebuilt download is the release archive of the target's architecture,
+# chosen by BuildKit's TARGETARCH (amd64 or arm64) and pinned by its own
+# SHA-256 (docs/adr/0018-prebuilt-tools-of-the-deps-image.md). The NVIDIA
+# development stack is amd64 only: arm64 has no GPU devices, and its image
+# has no /opt/cuda.
+#
+# Build from the repository root with the submodules checked out, on a host
+# of the target architecture:
 #   docker buildx build -f docker/toolchain.Dockerfile .
 #
 # The LLVM build tree lives in the cache mount "umbra-toolchain-build" so that
 # an interrupted build resumes; the deps workflow persists it between runs.
 
 # Ubuntu, pinned by the digest of its multi-platform image index: every stage
-# starts from this one. Dependabot moves the digest when Docker Hub republishes
-# the tag, and the release stays a deliberate change of the tag.
+# starts from this one, and BuildKit pulls the image of the target's
+# architecture from the index. Dependabot moves the digest when Docker Hub
+# republishes the tag, and the release stays a deliberate change of the tag.
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
 
-# Release binaries of git-cliff, git-flow-next, actionlint and shellcheck,
-# verified by SHA256. All four are statically linked and need no GCC runtime
-# (for git-cliff that is the musl build). actionlint runs shellcheck on the
-# workflows' scripts when it is on PATH. With them, the client of ctcache
-# (Python, standard library only in its local mode) from its source release,
-# also verified by SHA256, through which checks.lint runs clang-tidy.
+# Release binaries of git-cliff, git-flow-next, actionlint and shellcheck for
+# the target's architecture, verified by SHA256. All four are statically linked
+# and need no GCC runtime (for git-cliff that is the musl build). actionlint
+# runs shellcheck on the workflows' scripts when it is on PATH. With them, the
+# client of ctcache (Python, standard library only in its local mode) from its
+# source release, also verified by SHA256, through which checks.lint runs
+# clang-tidy; it is the same on every architecture.
+#
+# Each archive's SHA256 is an ARG <TOOL>_SHA256_<ARCH>, ARCH the TARGETARCH in
+# upper case; sha256 TOOL reads the one of the target. The releases name the
+# architectures in two ways: as Docker does (amd64, arm64), and as the kernel
+# does (x86_64, aarch64), which is MACHINE below.
 FROM base AS build
 ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
 ARG GIT_CLIFF_VERSION=2.14.2
-ARG GIT_CLIFF_SHA256=fa21e2fc70046fcfd0e43e5e4613873ab799aff3d9dc8559c00d31b270e417d0
+ARG GIT_CLIFF_SHA256_AMD64=fa21e2fc70046fcfd0e43e5e4613873ab799aff3d9dc8559c00d31b270e417d0
+ARG GIT_CLIFF_SHA256_ARM64=4be21b21ec9699af4d330b224aeba8a41d41d8f5b351ca2da8a9ea2bdc36380f
 ARG GIT_FLOW_NEXT_VERSION=2.1.0
-ARG GIT_FLOW_NEXT_SHA256=e335b5818f2b2f820c17844c194030d0db78f3cdfa9bb999fcb9ce092ba9ecd2
+ARG GIT_FLOW_NEXT_SHA256_AMD64=e335b5818f2b2f820c17844c194030d0db78f3cdfa9bb999fcb9ce092ba9ecd2
+ARG GIT_FLOW_NEXT_SHA256_ARM64=aea866eb7f9287aedf65795251ef3f556b4c7b677d3aa201f2089ec8ee4166eb
 ARG ACTIONLINT_VERSION=1.7.12
-ARG ACTIONLINT_SHA256=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ARG ACTIONLINT_SHA256_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+ARG ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
 ARG SHELLCHECK_VERSION=0.11.0
-ARG SHELLCHECK_SHA256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+ARG SHELLCHECK_SHA256_AMD64=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
+ARG SHELLCHECK_SHA256_ARM64=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588
 ARG CTCACHE_VERSION=1.2.0
 ARG CTCACHE_SHA256=8a5423bf81599f4613c771b144dbbad1125af86eac622fc0d500f8dc1105a16b
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
@@ -49,6 +70,15 @@ RUN apt-get update \
 WORKDIR /tmp/tools
 # fetch FILE URL SHA256 downloads URL to FILE and verifies it.
 RUN readonly GITHUB=https://github.com; \
+  case "${TARGETARCH}" in \
+    amd64) readonly MACHINE=x86_64 ;; \
+    arm64) readonly MACHINE=aarch64 ;; \
+    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
+  sha256() { \
+    local name="${1}_SHA256_${TARGETARCH^^}"; \
+    echo "${!name}"; \
+  }; \
   fetch() { \
     local file="$1" url="$2" sha256="$3"; \
     curl -fsSLo "${file}" "${url}"; \
@@ -56,21 +86,21 @@ RUN readonly GITHUB=https://github.com; \
   }; \
   fetch git-cliff.tar.gz \
     "${GITHUB}/orhun/git-cliff/releases/download/v${GIT_CLIFF_VERSION}/\
-git-cliff-${GIT_CLIFF_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
-    "${GIT_CLIFF_SHA256}"; \
+git-cliff-${GIT_CLIFF_VERSION}-${MACHINE}-unknown-linux-musl.tar.gz" \
+    "$(sha256 GIT_CLIFF)"; \
   fetch git-flow-next.tar.gz \
     "${GITHUB}/gittower/git-flow-next/releases/download/\
 v${GIT_FLOW_NEXT_VERSION}/\
-git-flow-next-v${GIT_FLOW_NEXT_VERSION}-linux-amd64.tar.gz" \
-    "${GIT_FLOW_NEXT_SHA256}"; \
+git-flow-next-v${GIT_FLOW_NEXT_VERSION}-linux-${TARGETARCH}.tar.gz" \
+    "$(sha256 GIT_FLOW_NEXT)"; \
   fetch actionlint.tar.gz \
     "${GITHUB}/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/\
-actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
-    "${ACTIONLINT_SHA256}"; \
+actionlint_${ACTIONLINT_VERSION}_linux_${TARGETARCH}.tar.gz" \
+    "$(sha256 ACTIONLINT)"; \
   fetch shellcheck.tar.xz \
     "${GITHUB}/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/\
-shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz" \
-    "${SHELLCHECK_SHA256}"; \
+shellcheck-v${SHELLCHECK_VERSION}.linux.${MACHINE}.tar.xz" \
+    "$(sha256 SHELLCHECK)"; \
   fetch ctcache.tar.gz \
     "${GITHUB}/matus-chochlik/ctcache/archive/refs/tags/\
 ${CTCACHE_VERSION}.tar.gz" \
@@ -127,21 +157,29 @@ RUN --mount=type=bind,source=third_party,target=/src/third_party,rw \
     -DUMBRA_BUILD_CACHE_DIR=/var/cache/umbra-build \
   && cmake --build /tmp/dependency-build --target layer-toolchain
 
-# ISPC, which compiles the kernels of Open Image Denoise's CPU device: the
-# official release archive, verified by SHA256, statically linked, in
-# /opt/ispc.
+# ISPC, which compiles the kernels of Open Image Denoise's CPU device, for
+# x86-64 on amd64 and for aarch64 on arm64: the official release archive of
+# the target's architecture, verified by its SHA256, statically linked, in
+# /opt/ispc. The amd64 archive's name has no architecture.
 FROM base AS ispc
 ARG DEBIAN_FRONTEND=noninteractive
+ARG TARGETARCH
 ARG ISPC_VERSION=1.32.0
-ARG ISPC_SHA256=faf266bda2b702d68976ffd26bbd36c1ddba43424cc3c44f25b092cd1aa1f64a
+ARG ISPC_SHA256_AMD64=faf266bda2b702d68976ffd26bbd36c1ddba43424cc3c44f25b092cd1aa1f64a
+ARG ISPC_SHA256_ARM64=ddb892a25ffb2f212a63c59540262556e50cc72b1b0c89bed7735d66da69626d
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
-RUN readonly ARCHIVE="ispc-v${ISPC_VERSION}-linux.tar.gz"; \
+RUN case "${TARGETARCH}" in \
+    amd64) readonly SUFFIX="" SHA256="${ISPC_SHA256_AMD64}" ;; \
+    arm64) readonly SUFFIX=.aarch64 SHA256="${ISPC_SHA256_ARM64}" ;; \
+    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
+  readonly ARCHIVE="ispc-v${ISPC_VERSION}-linux${SUFFIX}.tar.gz"; \
   curl -fsSLo "/tmp/${ARCHIVE}" \
     "https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/${ARCHIVE}"; \
-  echo "${ISPC_SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -; \
+  echo "${SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -; \
   install -d /opt/ispc; \
   tar -xzf "/tmp/${ARCHIVE}" -C /opt/ispc --strip-components=1; \
   rm "/tmp/${ARCHIVE}"
@@ -186,6 +224,9 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 # Since CUDA 13.4 the toolkit carries no driver: the driver (libcuda.so.1) and
 # the OptiX runtime come from the host. nvcc compiles device code only, with
 # clang as host compiler (see cmake/UmbraCuda.cmake).
+#
+# The archives are those of linux-x86_64. Only the amd64 image takes this
+# stage (toolchain-amd64 below), so BuildKit never builds it for arm64.
 FROM base AS nvidia
 ARG CUDA_VERSION=13.5.0
 ARG CUDA_NVCC_VERSION=13.5.37
@@ -256,7 +297,8 @@ RUN ln -s lib /opt/cuda/lib64 \
   && printf '%s\n' "CUDA ${CUDA_VERSION}, OptiX ${OPTIX_VERSION}" \
     >/opt/cuda/version.txt
 
-FROM base AS toolchain
+# The image of every architecture; toolchain-amd64 adds the NVIDIA stack.
+FROM base AS toolchain-common
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # Build tools and the C-ABI libraries the toolchain links (zlib, zstd, libedit,
@@ -270,10 +312,13 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # git-lfs fetches the files a submodule keeps in Git LFS (Open Image Denoise's
 # weights); its filters are set up for every repository, so that git checks
 # them out and git status works in such a submodule.
+# ccache is the compiler launcher of every build made on this image: the
+# dependency build of the deps image, and umbra's own builds in CI and in the
+# devcontainer, which use it when they find it.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     ca-certificates cmake ninja-build python3 python3-yaml python3-pygments \
-    git git-lfs openssh-client \
+    git git-lfs openssh-client ccache \
     libc6-dev zlib1g libzstd1 libedit2 libncursesw6 libncurses6 liblzma5 \
     libxml2-16 linux-perf \
   && rm -rf /var/lib/apt/lists/* \
@@ -289,19 +334,32 @@ COPY --from=build /out/bin/ /usr/local/bin/
 COPY --from=build /out/ctcache/ /opt/ctcache/
 COPY --from=ispc /opt/ispc/ /opt/ispc/
 COPY --from=python /opt/python-tools /opt/python-tools
-COPY --from=nvidia /opt/cuda/ /opt/cuda/
 RUN ln -s clang /usr/local/bin/cc \
   && ln -s clang++ /usr/local/bin/c++ \
   && ldconfig
 # The Python tools' venv comes last on PATH, so python3 stays the system one
 # (with python3-yaml and python3-pygments for opt-viewer).
-ENV PATH=/opt/cuda/bin:/opt/ispc/bin:${PATH}:/opt/python-tools/bin \
+ENV PATH=/opt/ispc/bin:${PATH}:/opt/python-tools/bin \
     CC=clang \
-    CXX=clang++ \
+    CXX=clang++
+RUN ispc --version
+
+# amd64 adds the NVIDIA development stack, its tools on PATH, and the
+# variables through which CMake finds CUDA and OptiX.
+FROM toolchain-common AS toolchain-amd64
+COPY --from=nvidia /opt/cuda/ /opt/cuda/
+ENV PATH=/opt/cuda/bin:${PATH} \
     CUDAToolkit_ROOT=/opt/cuda \
     OptiX_INSTALL_DIR=/opt/cuda/optix
 RUN nvcc --version \
   && cuobjdump --version \
   && cuda-gdb --version \
-  && compute-sanitizer --version \
-  && ispc --version
+  && compute-sanitizer --version
+
+# arm64 adds nothing: it has no GPU devices.
+FROM toolchain-common AS toolchain-arm64
+
+# The image of the target's architecture. A FROM may name a stage through a
+# build argument, and BuildKit builds only the stages the target reaches: the
+# nvidia stage for amd64 alone.
+FROM toolchain-${TARGETARCH} AS toolchain
