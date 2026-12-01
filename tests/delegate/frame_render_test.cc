@@ -25,6 +25,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -33,6 +34,7 @@
 #include <cstdint>
 #include <deque>
 #include <expected>
+#include <format>
 #include <functional>
 #include <initializer_list>
 #include <mutex>
@@ -173,6 +175,19 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
   }
   [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
       const device::PassCounter& /*passes*/) override {
+    return {};
+  }
+  [[nodiscard]] bool HasReturnedPasses(
+      const device::PassCounter& /*passes*/) override {
+    return false;
+  }
+  [[nodiscard]] std::expected<void, Error> RebuildTo(
+      const device::PassCounter& /*passes*/, device::Device& /*device*/,
+      std::uint32_t /*held*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> MoveForward(
+      device::Device& /*device*/, std::uint32_t /*held*/) override {
     return {};
   }
 
@@ -755,6 +770,170 @@ TEST(FramePipelineTest, ADeviceOfSeveralProductsCommitsTheNextFrameAtOnce) {
   EXPECT_EQ(rooms, (std::vector<std::uint32_t>{0, 1}));
   ExpectEveryPassOnce(frames.products.at(0).at(0), 8);
   ExpectEveryPassOnce(frames.products.at(1).at(0), 8);
+}
+
+// The passes a worker returned to a product, kept beside its counter, as the
+// coordinator keeps them (include/umbra/remote/returned_passes.h): a device
+// takes them once every pass of the counter is taken, and waits for none.
+class Returned final : public device::PassFeed {
+ public:
+  // Gives back `batch`, for a device to take.
+  void Return(device::PassBatch batch) {
+    const std::scoped_lock lock(mutex_);
+    returned_.push_back(batch);
+  }
+  // Whether a pass is returned and not yet taken again.
+  [[nodiscard]] bool HasAny() {
+    const std::scoped_lock lock(mutex_);
+    return !returned_.empty();
+  }
+
+  [[nodiscard]] device::PassBatch Take(std::uint32_t size) override {
+    const std::scoped_lock lock(mutex_);
+    if (returned_.empty()) {
+      return {.first = 0, .end = 0};
+    }
+    device::PassBatch& range = returned_.front();
+    const device::PassBatch batch{
+        .first = range.first,
+        .end = std::min(range.end, range.first + size),
+    };
+    range.first = batch.end;
+    if (range.IsEmpty()) {
+      returned_.erase(returned_.begin());
+    }
+    return batch;
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<device::PassBatch> returned_;
+};
+
+// The workers of a distributed render, as one device that renders several
+// products at once: of the product whose counter is `held`, a worker takes
+// `size` passes before any device, then, once `moved` is raised, returns
+// them, unrendered, and waits until they are taken again, rendering none of
+// the run. It records each rebuild and move forward it is asked for.
+class ReturningWorkers final : public device::Device,
+                               public device::RemoteWorkers {
+ public:
+  ReturningWorkers(device::PassCounter& held, Returned& returned,
+                   std::uint32_t size, Signal& took, Signal& moved)
+      : held_(&held),
+        returned_(&returned),
+        size_(size),
+        took_(&took),
+        moved_(&moved) {}
+
+  [[nodiscard]] std::string_view name() const override { return "workers"; }
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    return {};
+  }
+  [[nodiscard]] device::RemoteWorkers* UMBRA_NULLABLE
+  remote_workers() override {
+    return this;
+  }
+  void AwaitRoomFor(const device::PassCounter& passes,
+                    std::uint32_t /*frame*/) override {
+    if (&passes == held_) {
+      taken_ = held_->Take(size_);
+      took_->Raise();
+    }
+  }
+  [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
+      const device::PassCounter& /*passes*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& /*frame*/, device::PassCounter& passes,
+      device::HostFilm& /*film*/, device::BatchLog& /*batches*/) override {
+    if (&passes != held_) {
+      return {};
+    }
+    EXPECT_TRUE(moved_->IsRaisedInTime());
+    returned_->Return(taken_);
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (returned_->HasAny() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    return {};
+  }
+  [[nodiscard]] bool HasReturnedPasses(
+      const device::PassCounter& passes) override {
+    return &passes == held_ && returned_->HasAny();
+  }
+  [[nodiscard]] std::expected<void, Error> RebuildTo(
+      const device::PassCounter& passes, device::Device& device,
+      std::uint32_t held) override {
+    const std::scoped_lock lock(mutex_);
+    asked_.push_back(std::format("rebuild {} from frame {}{}", device.name(),
+                                 held, &passes == held_ ? "" : " (other)"));
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> MoveForward(
+      device::Device& device, std::uint32_t held) override {
+    const std::scoped_lock lock(mutex_);
+    asked_.push_back(
+        std::format("forward {} to frame {}", device.name(), held));
+    return {};
+  }
+
+  // What it was asked, in order.
+  [[nodiscard]] std::vector<std::string> asked() {
+    const std::scoped_lock lock(mutex_);
+    return asked_;
+  }
+
+ private:
+  device::PassCounter* held_;
+  Returned* returned_;
+  std::uint32_t size_;
+  Signal* took_;
+  Signal* moved_;
+  device::PassBatch taken_{.first = 0, .end = 0};
+  std::mutex mutex_;
+  std::vector<std::string> asked_;
+};
+
+// A worker returns passes of frame 0 once the coordinator's device has
+// moved to frame 1, and no device holds frame 0 any more: the device
+// rebuilds its render data to frame 0, renders them, and moves forward to
+// frame 1 again, and every pass of frame 0 is merged once
+// (docs/adr/0027-devices-run-one-frame-ahead.md).
+TEST(FramePipelineTest, ADeviceGoesBackForPassesReturnedToAFrameEveryoneLeft) {
+  Frames frames({{16}, {8}}, 2);
+  device::PassCounter& first = frames.products.at(0).at(0).counter;
+  Returned returned;
+  first.ContinueWith(returned);
+  Signal took;
+  Signal moved;
+  PassDevice cpu0("cpu0", 2);
+  ReturningWorkers workers(first, returned, 6, took, moved);
+  cpu0.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &frames.Of(0, 0)) {
+          EXPECT_TRUE(took.IsRaisedInTime());
+        } else if (&frame == &frames.Of(1, 0)) {
+          moved.Raise();
+        }
+      });
+  const std::array<device::Device*, 2> devices{&cpu0, &workers};
+  FramePipeline pipeline(devices, nullptr);
+
+  frames.Add(pipeline, 0);
+  frames.Add(pipeline, 1);
+  const auto oldest = pipeline.FinishOldest();
+  const auto next = pipeline.FinishOldest();
+
+  ASSERT_TRUE(oldest.has_value());
+  ASSERT_TRUE(next.has_value());
+  ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
+  ExpectEveryPassOnce(frames.products.at(1).at(0), 8);
+  EXPECT_EQ(workers.asked(),
+            (std::vector<std::string>{"rebuild cpu0 from frame 1",
+                                      "forward cpu0 to frame 1"}));
 }
 
 // A suspend while one device renders frame 0 and the other frame 1 stops

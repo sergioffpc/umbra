@@ -86,21 +86,24 @@
 // block ends the product for the worker. A worker that left renders nothing
 // more of the run.
 //
-// The passes a worker returns need a device that holds their frame. The
-// coordinator's own devices, which wait for them, always do. With no device
-// of its own, the coordinator sends a worker that finds nothing left of its
-// product back to an earlier product with passes returned that no other
-// worker is on or may move to (docs/adr/0027-devices-run-one-frame-ahead.md):
-// of a frame its devices hold, or of the oldest frame in flight, whose
-// snapshot the coordinator keeps until it is merged. To that frame, the
-// coordinator rebuilds the worker's render data first: the snapshot, with
-// every id its devices hold removed, to commit at once, then the change
-// sets after it again, which its devices commit as they move forward. The
-// worker renders the returned passes as a stint, a product of a number of
-// its own that shares the earlier product's counter, and its films of the
-// product are combined into one before the merge. Passes returned once no
-// worker may render them are lost, with a warning, and the product has
-// fewer samples than it asks for.
+// The passes a worker returns need a device that holds their frame. With
+// devices of its own, the coordinator's devices come back for them,
+// rebuilt to the product's frame when they hold a later one, from the
+// snapshot of the copy of the stage (RebuildTo, MoveForward; see
+// src/delegate/frame_render.h); Render waits for its product's films until
+// none of the passes returned is left for them. With no device of its own, the
+// coordinator sends a worker that finds nothing left of its product back to an
+// earlier product with passes returned that no other worker is on or may move
+// to (docs/adr/0027-devices-run-one-frame-ahead.md): of a frame its devices
+// hold, or of the oldest frame in progress, whose snapshot the coordinator
+// keeps until it is merged. To that frame, the coordinator rebuilds the
+// worker's render data first: the snapshot, with every id its devices hold
+// removed, to commit at once, then the change sets after it again, which its
+// devices commit as they move forward. The worker renders the returned passes
+// as a stint, a product of a number of its own that shares the earlier
+// product's counter, and its films of the product are combined into one before
+// the merge. Passes returned once no worker may render them are lost, with a
+// warning, and the product has fewer samples than it asks for.
 //
 // The coordinator renders as it would alone, its own devices taking
 // batches from each product's counter, and Workers, a device of its render,
@@ -323,6 +326,34 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
       const device::PassCounter& passes) override UMBRA_EXCLUDES(mutex_);
 
+  // Whether the returned passes of the product of `passes` hold a range,
+  // the counter not stopped.
+  [[nodiscard]] bool HasReturnedPasses(
+      const device::PassCounter& passes) override UMBRA_EXCLUDES(mutex_);
+
+  // Rebuilds `device`, which holds frame `held`, to the frame of the open
+  // product of `passes`, as a worker's devices are rebuilt: the snapshot of
+  // the copy of the stage, with every id the device holds removed, which it
+  // finds by applying the change sets kept up to `held` to the copy's ids.
+  // First waits until it has committed frame `held` itself, on the thread
+  // the render commits it on, or the counter is stopped; the copy of the
+  // stage then stays at the product's frame until MoveForward. Fails with
+  // kUnavailable when the counter is stopped first, no product of it is
+  // open, or the copy of the stage holds another frame; with the error of
+  // a change set kept that does not read; and with the device's.
+  [[nodiscard]] std::expected<void, core::Error> RebuildTo(
+      const device::PassCounter& passes, device::Device& device,
+      std::uint32_t held) override UMBRA_EXCLUDES(mutex_, stage_mutex_);
+
+  // Commits to `device`, rebuilt by RebuildTo, the change sets kept after
+  // the frame it was rebuilt to, up to frame `held`, and lets the copy of
+  // the stage move on. Fails with kInternal for a device not rebuilt, with
+  // the error of a change set kept that does not read, and with the
+  // device's.
+  [[nodiscard]] std::expected<void, core::Error> MoveForward(
+      device::Device& device, std::uint32_t held) override
+      UMBRA_EXCLUDES(mutex_, stage_mutex_);
+
  private:
   // A message to send a worker, written; defined in src/remote/workers.cc.
   struct Outgoing;
@@ -430,16 +461,28 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // later commits follow it, and the copy of the stage, which the snapshot
   // views, does not change while it goes out; a commit waits meanwhile.
   void AdmitLate(Member& member) UMBRA_EXCLUDES(mutex_, stage_mutex_);
+  // Commits to `device`, a device of the coordinator's that holds frame
+  // `held`, the rebuild of its render data to frame `frame`, which the copy
+  // of the stage must hold: RebuildTo once it has found the frame.
+  [[nodiscard]] std::expected<void, core::Error> CommitRebuild(
+      device::Device& device, std::uint32_t frame, std::uint32_t held)
+      UMBRA_EXCLUDES(mutex_, stage_mutex_);
+  // Commits to `device` the change sets kept of the frames after `from`, up
+  // to `held`, in order: MoveForward, the copy of the stage held at `from`.
+  [[nodiscard]] std::expected<void, core::Error> CommitKept(
+      device::Device& device, std::uint32_t from, std::uint32_t held)
+      UMBRA_EXCLUDES(mutex_, stage_mutex_);
   // Sends `member`, admitted late, the snapshot of the stage, of frame
   // `frame`, and the change sets kept after it, each behind its header.
   void SendSnapshot(Member& member, std::uint32_t frame)
       UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
   // Applies to the copy of the stage the change sets kept, up to the frame
-  // of the oldest product in flight.
+  // of the oldest product in progress.
   void AdvanceStage() UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
   // The frame of the oldest product open or reserved, or yet to be
-  // reserved (opening_frame_); the last frame committed when none is.
-  [[nodiscard]] std::uint32_t OldestFrameInFlight() const
+  // reserved (opening_frame_), or that a device of the coordinator's was
+  // rebuilt to (rewound_); the last frame committed when none is.
+  [[nodiscard]] std::uint32_t OldestFrameInProgress() const
       UMBRA_REQUIRES(mutex_);
   // The control connections of the members still connected.
   [[nodiscard]] std::vector<cluster::Connection*> OpenControls() const
@@ -838,6 +881,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   std::uint32_t opening_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The products whose Render runs, by number.
   std::map<std::uint32_t, std::unique_ptr<Product>> products_
+      UMBRA_GUARDED_BY(mutex_);
+  // The frame each device of the coordinator's that RebuildTo rebuilt holds
+  // until MoveForward, by device: the copy of the stage stays there.
+  std::map<const device::Device*, std::uint32_t> rewound_
       UMBRA_GUARDED_BY(mutex_);
   // The returned passes of each counter a product was rendered from, kept
   // until a product of the same counter opens: the coordinator's devices

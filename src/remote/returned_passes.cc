@@ -10,15 +10,15 @@
 //    them, takes them off, and taking off more than are held is a fault
 //    that ends the process, since a pass would then render twice or never.
 // 2. A device that found the counter exhausted cuts its batch from a
-//    returned range, waiting on the lock's condition variable while there
-//    is none and passes are held; Return, Count and ForgetHeld wake it.
-//    Once it has its batch, or none, it releases the lock and wakes the
+//    returned range, or takes none when there is none, without waiting for
+//    the passes held: it leaves the product, and comes back for those
+//    returned later (docs/adr/0027-devices-run-one-frame-ahead.md). Once it
+//    has its batch, or none, it releases the lock and wakes the
 //    coordinator's wait under that wait's own lock, which the coordinator
 //    may hold while it calls in here: taken in the other order, the two
 //    locks could deadlock.
-// 3. A stopped counter gives no block, wakes the devices waiting for a
-//    returned range, which then take nothing, and counts as spent, so the
-//    coordinator's wait ends with the blocks its workers hold.
+// 3. A stopped counter gives no block, no batch, and counts as spent, so
+//    the coordinator's wait ends with the blocks its workers hold.
 
 #include "umbra/remote/returned_passes.h"
 
@@ -57,33 +57,24 @@ void ReturnedPasses::Return(device::PassBatch range) {
   if (range.IsEmpty()) {
     return;
   }
-  {
-    const std::scoped_lock lock(mutex_);
-    Release(range.size(), "returned");
-    returned_.push_back(range);
-  }
-  changed_.notify_all();
+  const std::scoped_lock lock(mutex_);
+  Release(range.size(), "returned");
+  returned_.push_back(range);
 }
 
 std::uint64_t ReturnedPasses::Recall(device::PassBatch range) {
-  {
-    const std::scoped_lock lock(mutex_);
-    if (range.IsEmpty() || IsSpentLocked()) {
-      return 0;
-    }
-    returned_.push_back(range);
+  const std::scoped_lock lock(mutex_);
+  if (range.IsEmpty() || IsSpentLocked()) {
+    return 0;
   }
-  changed_.notify_all();
+  returned_.push_back(range);
   return range.size();
 }
 
 void ReturnedPasses::Count(std::uint64_t passes) {
   passes_->Count(passes);
-  {
-    const std::scoped_lock lock(mutex_);
-    Release(passes, "counted");
-  }
-  changed_.notify_all();
+  const std::scoped_lock lock(mutex_);
+  Release(passes, "counted");
 }
 
 bool ReturnedPasses::IsSpent() const {
@@ -96,6 +87,11 @@ bool ReturnedPasses::IsSpentLocked() const {
                                   passes_->taken() == passes_->count());
 }
 
+bool ReturnedPasses::HasReturned() const {
+  const std::scoped_lock lock(mutex_);
+  return !passes_->IsStopped() && !returned_.empty();
+}
+
 bool ReturnedPasses::HasPassAtHand() const {
   const std::scoped_lock lock(mutex_);
   return !passes_->IsStopped() &&
@@ -103,26 +99,19 @@ bool ReturnedPasses::HasPassAtHand() const {
 }
 
 void ReturnedPasses::ForgetHeld() {
-  {
-    const std::scoped_lock lock(mutex_);
-    held_ = 0;
-  }
-  changed_.notify_all();
+  const std::scoped_lock lock(mutex_);
+  held_ = 0;
 }
 
 device::PassBatch ReturnedPasses::Take(std::uint32_t size) {
-  // Locked and unlocked by hand, around the wait, so that the analysis of
-  // the lock follows it; the condition variable waits on the mutex itself.
-  mutex_.lock();
-  while (returned_.empty() && held_ > 0 && !passes_->IsStopped()) {
-    changed_.wait(mutex_);
+  device::PassBatch batch{.first = 0, .end = 0};
+  {
+    const std::scoped_lock lock(mutex_);
+    const std::uint32_t end = passes_->count();
+    batch = returned_.empty() || passes_->IsStopped()
+                ? device::PassBatch{.first = end, .end = end}
+                : CutReturned(size);
   }
-  const std::uint32_t end = passes_->count();
-  const device::PassBatch batch = returned_.empty() || passes_->IsStopped()
-                                      ? device::PassBatch{.first = end,
-                                                          .end = end,}
-                                      : CutReturned(size);
-  mutex_.unlock();
   // After the unlock: the coordinator calls in here under the lock of its
   // wait, which a wake made under mutex_ would take in the opposite order.
   {
@@ -133,13 +122,8 @@ device::PassBatch ReturnedPasses::Take(std::uint32_t size) {
 }
 
 void ReturnedPasses::OnCounterStopped() {
-  {
-    // Under the lock, so that a wait cannot miss the stop between its look
-    // at the counter and its sleep.
-    const std::scoped_lock lock(mutex_);
-  }
-  changed_.notify_all();
-  // After mutex_, as Take does, for the same order of the two locks.
+  // Under the wait's own lock, so that the coordinator's wait cannot miss
+  // the stop between its look at the counter and its sleep.
   const std::scoped_lock lock(*woken_mutex_);
   woken_->notify_all();
 }

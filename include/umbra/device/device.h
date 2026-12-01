@@ -734,6 +734,21 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
                         const FilmLayout& layout,
                         std::span<const FilmVar> vars);
 
+// The means of `first` and `second`, two films of one product, as one film
+// of both their passes, as a device that rendered the product twice holds
+// it: each value the mean of theirs weighted by their passes, as MergeFilm
+// takes a film into a render buffer. A film of no pass weighs nothing, and
+// its means may be empty. Host code, outside the hot path.
+[[nodiscard]] std::vector<float> CombineFilms(const FilmView& first,
+                                              const FilmView& second);
+
+// Takes `again`, a device's film of more passes of the product of `film`,
+// into `film`, as one film of both their passes (CombineFilms); a film
+// `again` of no pass leaves it as it was. Fails as HostFilm::Write. Host
+// code, outside the hot path.
+[[nodiscard]] std::expected<void, core::Error> AddFilm(HostFilm& film,
+                                                       const HostFilm& again);
+
 // Merges `films`, the devices' films of a product laid out as `layout`, in
 // their order, into the render buffers of `vars`, in the order of the
 // layout's planes: each value the mean of the films' means weighted by
@@ -796,6 +811,33 @@ class RemoteWorkers {
   // figures apart.
   [[nodiscard]] virtual std::vector<WorkerFigures> TakeRenderWorkers(
       const PassCounter& passes) = 0;
+
+  // Whether passes of the product whose counter is `passes` came back from
+  // a worker that left or failed, every pass of the counter taken, for a
+  // device of this machine to render: a device that has left the product
+  // must come back to it for them, since the workers render none of them
+  // (docs/adr/0027-devices-run-one-frame-ahead.md). Callable from any
+  // thread; it takes a lock, outside the hot path.
+  [[nodiscard]] virtual bool HasReturnedPasses(const PassCounter& passes) = 0;
+
+  // Rebuilds the render data of `device`, a device of this machine that
+  // has committed frame `held`, numbered as AwaitRoomFor numbers it, to the
+  // earlier frame of the product whose counter is `passes`, which no device
+  // holds any more, so that it renders the passes returned to it: commits
+  // the snapshot of that frame, with the removal of every prim the device
+  // holds, on the calling thread, the device's. That frame stays the one a
+  // snapshot holds until MoveForward. Fails when the device's commit fails,
+  // or when that frame is no longer the oldest the device of remote
+  // workers holds a snapshot of.
+  [[nodiscard]] virtual std::expected<void, core::Error> RebuildTo(
+      const PassCounter& passes, Device& device, std::uint32_t held) = 0;
+
+  // Moves `device`, rebuilt by RebuildTo, forward again to frame `held`:
+  // commits the change sets after the frame it was rebuilt to, up to
+  // `held`, in order, on the calling thread, the device's. Fails when the
+  // device's commit fails.
+  [[nodiscard]] virtual std::expected<void, core::Error> MoveForward(
+      Device& device, std::uint32_t held) = 0;
 };
 
 // A device: what a render runs on, which renders from its own memory only.

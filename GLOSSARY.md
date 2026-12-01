@@ -122,8 +122,11 @@ again: the passes a worker that leaves did not render, the rest of the
 block it was rendering and every block after it. They join a list the
 coordinator keeps beside the product's counter. A worker that asks for a
 block takes a returned range before new passes, and a device of the
-coordinator takes one once the counter has no new pass
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+coordinator takes one once the counter has no new pass, coming back to the
+product for it when it has already left it, its render data rebuilt to the
+product's frame when no device holds that frame any more
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
+docs/adr/0027-devices-run-one-frame-ahead.md).
 
 ## What umbra renders
 

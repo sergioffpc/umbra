@@ -21,14 +21,17 @@
 // passes of a worker that left are rendered while the counter still runs.
 // The coordinator's own devices take new passes from the counter first,
 // with no lock
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), and only
-// once every pass of it is taken do they come here, as what follows the counter
-// (PassCounter::ContinueWith): each takes its batches from the returned ranges,
-// and waits while there is none and passes are held, so that a range returned
-// after its last new batch is still rendered, also with a single worker and one
-// device of the coordinator's. The product's passes are spent once every pass
-// of the counter is taken, none is returned and none is held: only then can
-// nothing come back.
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), and
+// only once every pass of it is taken do they come here, as what follows the
+// counter (PassCounter::ContinueWith): each takes its batches from the
+// returned ranges, and leaves the product once there is none, while workers
+// may still hold passes of it, for the next product or the next frame
+// (docs/adr/0027-devices-run-one-frame-ahead.md). A range returned after
+// that is rendered by a worker still on the product, or by a device of the
+// coordinator's that comes back for it (HasReturned; see
+// src/delegate/frame_render.h). The product's passes are spent once every
+// pass of the counter is taken, none is returned and none is held: only
+// then can nothing come back.
 //
 // A worker that fails (include/umbra/remote/liveness.h) sends no film, so
 // none of its passes of the product reaches the merge, not even those it
@@ -123,20 +126,24 @@ class ReturnedPasses final : public device::PassFeed {
   // product only when its own has none.
   [[nodiscard]] bool HasPassAtHand() const UMBRA_EXCLUDES(mutex_);
 
+  // Whether a range is returned and not taken again, the counter not
+  // stopped: passes a device must come back to the product for, once it
+  // has left it.
+  [[nodiscard]] bool HasReturned() const UMBRA_EXCLUDES(mutex_);
+
   // Holds no block any more: no pass held will come back, as when the
   // workers' render has stopped, so no device waits for one.
   void ForgetHeld() UMBRA_EXCLUDES(mutex_);
 
   // A device's batch of `size` passes, once every pass of the counter is
-  // taken: the first passes of a returned range, waiting while none is
-  // returned and a block is held, and none once no block is held. Wakes
-  // `woken` once it has the batch, or none.
+  // taken: the first passes of a returned range, and none when no range is
+  // returned, whatever blocks are held. Wakes `woken` once it has the batch,
+  // or none.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override
       UMBRA_EXCLUDES(mutex_);
 
   // The counter has been stopped (device::PassCounter::Stop): wakes the
-  // devices waiting in Take, which then give nothing, and the coordinator's
-  // wait, which then finds the passes spent.
+  // coordinator's wait, which then finds the passes spent.
   void OnCounterStopped() override UMBRA_EXCLUDES(mutex_);
 
  private:
@@ -161,9 +168,6 @@ class ReturnedPasses final : public device::PassFeed {
   std::condition_variable_any* woken_;
   // Guards the returned ranges and the passes held.
   mutable std::mutex mutex_;
-  // Woken when a range is returned or passes stop being held, for the
-  // devices waiting in Take; waits on mutex_ itself.
-  std::condition_variable_any changed_;
   // The ranges returned and not yet taken again, in no order.
   std::vector<device::PassBatch> returned_ UMBRA_GUARDED_BY(mutex_);
   // The passes of the blocks taken that are neither counted nor returned:

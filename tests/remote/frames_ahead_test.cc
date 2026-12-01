@@ -421,6 +421,35 @@ struct Hooks {
   bool commit_ahead = false;
 };
 
+// Has `local`, the `index`th of the coordinator's devices, which holds
+// frame `held` and has left `product`, come back for the passes returned to
+// it, as the frame pipeline has it (src/delegate/frame_render.h): rebuilt
+// to the product's frame when it is earlier, it renders them into a film of
+// its own, combines that with its film of the product, and moves forward
+// again.
+void GoBack(Workers& workers, FrameDevice& local, std::size_t index,
+            std::uint32_t held, TestProduct& product) {
+  if (!workers.HasReturnedPasses(*product.passes)) {
+    return;
+  }
+  const bool rebuilt = FrameOf(product.camera) < held;
+  if (rebuilt) {
+    const auto rebuild = workers.RebuildTo(*product.passes, local, held);
+    ASSERT_TRUE(rebuild.has_value()) << rebuild.error().message();
+  }
+  device::HostFilm again;
+  device::BatchLog log;
+  const auto rendered =
+      local.Render(product.frame, *product.passes, again, log);
+  EXPECT_TRUE(rendered.has_value())
+      << (rendered.has_value() ? "" : rendered.error().message());
+  EXPECT_TRUE(device::AddFilm(product.films.at(index), again).has_value());
+  if (rebuilt) {
+    const auto moved = workers.MoveForward(local, held);
+    EXPECT_TRUE(moved.has_value()) << moved.error().message();
+  }
+}
+
 // Renders `products` on `locals`, the coordinator's devices, each going
 // through the products in order on a thread of its own and committing each
 // frame before its first product, and on `workers`, driven as the frame
@@ -429,22 +458,38 @@ struct Hooks {
 void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
                   std::span<const std::unique_ptr<TestProduct>> products,
                   const Hooks& hooks = {}) {
+  // Raised once every Render on Workers has returned: the coordinator's
+  // devices stop coming back for returned passes then.
+  std::atomic<bool> rendered_on_workers{false};
   std::vector<std::jthread> threads;
   for (std::size_t index = 0; index < locals.size(); ++index) {
     threads.emplace_back([&, index] {
       FrameDevice& local = *locals[index];
       std::optional<std::uint32_t> held;
-      for (const std::unique_ptr<TestProduct>& product : products) {
-        const std::uint32_t frame = FrameOf(product->camera);
+      const auto go_back = [&](std::size_t before) {
+        for (std::size_t at = 0; at < before; ++at) {
+          GoBack(workers, local, index, *held, *products[at]);
+        }
+      };
+      for (std::size_t at = 0; at < products.size(); ++at) {
+        TestProduct& product = *products[at];
+        if (held.has_value()) {
+          go_back(at);
+        }
+        const std::uint32_t frame = FrameOf(product.camera);
         if (held != frame) {
           EXPECT_TRUE(local.Commit(ChangesOf(frame)).has_value());
           held = frame;
         }
         device::BatchLog log;
-        const auto rendered = local.Render(product->frame, *product->passes,
-                                           product->films.at(index), log);
+        const auto rendered = local.Render(product.frame, *product.passes,
+                                           product.films.at(index), log);
         EXPECT_TRUE(rendered.has_value())
             << (rendered.has_value() ? "" : rendered.error().message());
+      }
+      while (held.has_value() && !rendered_on_workers.load()) {
+        go_back(products.size());
+        std::this_thread::sleep_for(kBatchTime);
       }
     });
   }
@@ -486,6 +531,7 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
     });
   }
   lanes.clear();
+  rendered_on_workers.store(true);
   threads.clear();
 }
 
@@ -623,8 +669,8 @@ TEST(FramesAheadTest, AChangeSetSentAheadOfTheFrameBeforesProductsWaits) {
 
 // A worker leaves in the middle of frame 0, holding frame 1's change set
 // too: the passes it returns are rendered by the coordinator's device,
-// which waits for them while a worker holds passes of the product, and
-// every pass of both frames is merged once.
+// which comes back for them, rebuilt to frame 0 when it has moved to frame
+// 1, and every pass of both frames is merged once.
 TEST(FramesAheadTest, AWorkerThatLeavesHoldingTwoFramesReturnsItsPasses) {
   cluster::InMemoryNetwork network;
   Tally tally;

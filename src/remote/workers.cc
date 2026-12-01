@@ -273,32 +273,6 @@ void AddFirstPasses(std::span<const device::PassBatch> blocks,
   }
 }
 
-// The means of `first` and `second`, two films of one product by the same
-// member, as one film of both their passes: each value the mean of theirs
-// weighted by their passes, as a merge weighs two devices' films
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). A film
-// of no pass weighs nothing, and its means may be empty.
-std::vector<float> Combined(const device::FilmView& first,
-                            const device::FilmView& second) {
-  if (first.passes == 0) {
-    return {second.means.begin(), second.means.end()};
-  }
-  if (second.passes == 0) {
-    return {first.means.begin(), first.means.end()};
-  }
-  const auto weight = static_cast<double>(second.passes) /
-                      static_cast<double>(first.passes + second.passes);
-  std::vector<float> combined(first.means.size());
-  std::ranges::transform(
-      first.means, second.means, combined.begin(),
-      [weight](float before, float after) {
-        const auto mean = static_cast<double>(before);
-        return static_cast<float>(
-            mean + ((static_cast<double>(after) - mean) * weight));
-      });
-  return combined;
-}
-
 // Adds to `into`, a member's figures of a product, `stint`, its figures of a
 // later stint of the product: their passes, work and render times. The
 // network figures stay `into`'s, which run from its first stint's start to
@@ -948,7 +922,7 @@ void Workers::AdvanceStage() {
   std::uint32_t oldest = 0;
   {
     const std::scoped_lock lock(mutex_);
-    oldest = OldestFrameInFlight();
+    oldest = OldestFrameInProgress();
   }
   while (!kept_.empty() && kept_.front().frame <= oldest) {
     if (const auto changes = internal::ReadChangeSet(kept_.front().payload);
@@ -965,7 +939,7 @@ void Workers::AdvanceStage() {
   staged_frame_ = stage_frame_;
 }
 
-std::uint32_t Workers::OldestFrameInFlight() const {
+std::uint32_t Workers::OldestFrameInProgress() const {
   // Products of the frame AwaitRoomFor is on may still come.
   std::uint32_t oldest = std::min(frames_ - 1, opening_frame_);
   for (const std::unique_ptr<Product>& product :
@@ -974,6 +948,9 @@ std::uint32_t Workers::OldestFrameInFlight() const {
   }
   for (const Reservation& reservation : std::views::values(reserved_)) {
     oldest = std::min(oldest, reservation.frame);
+  }
+  for (const std::uint32_t frame : std::views::values(rewound_)) {
+    oldest = std::min(oldest, frame);
   }
   return oldest;
 }
@@ -1422,9 +1399,10 @@ bool Workers::HasPlaceAfter(const MemberState& state,
 
 bool Workers::CanGoBackTo(const MemberState& state,
                           const Product& product) const {
-  // The coordinator's own devices wait for the passes returned to each
-  // product until none is held (include/umbra/remote/returned_passes.h): a
-  // device of the product's frame always takes them.
+  // With devices of its own, the coordinator's devices come back for the
+  // passes returned to a product that no worker is on, rebuilding their
+  // render data to its frame when they hold a later one: no worker goes
+  // back for them.
   if (own_ != OwnDevices::kNone || product.stint_of.has_value() ||
       product.joining != Product::Joining::kOpen || !state.CanRender() ||
       !state.latest_frame.has_value() ||
@@ -2040,8 +2018,12 @@ std::expected<std::vector<Workers::TakenFilm>, Error> Workers::AwaitFilms(
     // Every film is in. A member that still holds passes of it may yet
     // return them, with a leave on its way, and one that catches up may
     // yet move to it while the passes are not spent; spent, they stay so.
+    // With devices of its own, passes returned that no worker will render
+    // wait for a device of the coordinator's to come back for them.
     if (!*pending &&
-        (product.returns->IsSpent() || !HasWorkerToWaitFor(product))) {
+        (product.returns->IsSpent() ||
+         (!HasWorkerToWaitFor(product) &&
+          (own_ == OwnDevices::kNone || !product.returns->HasReturned())))) {
       product.joining = Product::Joining::kClosed;
       break;
     }
@@ -2260,7 +2242,7 @@ void Workers::AddFilm(std::uint32_t session, const device::FilmView& film,
   }
   device::FilmView& before = gathered.films.back().film;
   const std::vector<float>& combined =
-      gathered.combined.emplace_back(Combined(before, film));
+      gathered.combined.emplace_back(device::CombineFilms(before, film));
   before = {.means = combined, .passes = before.passes + film.passes};
 }
 
@@ -2286,6 +2268,124 @@ device::WorkerFigures Workers::FiguresOf(const TakenFilm& taken,
   figures.work = film.work;
   figures.rendering = film.rendering;
   return figures;
+}
+
+bool Workers::HasReturnedPasses(const device::PassCounter& passes) {
+  const std::scoped_lock lock(mutex_);
+  const auto found = returns_.find(&passes);
+  return found != returns_.end() && found->second->HasReturned();
+}
+
+std::expected<void, Error> Workers::RebuildTo(const device::PassCounter& passes,
+                                              device::Device& device,
+                                              std::uint32_t held) {
+  std::uint32_t frame = 0;
+  {
+    const std::scoped_lock lock(mutex_);
+    // The render commits a frame on this device from a thread of its own,
+    // which may come after the coordinator's device has committed it.
+    while (frames_ <= held && !passes.IsStopped()) {
+      changed_.wait(mutex_);
+    }
+    const auto returns = returns_.find(&passes);
+    const auto product =
+        returns == returns_.end()
+            ? products_.end()
+            : std::ranges::find_if(products_, [&](const auto& open) {
+                return open.second->returns == returns->second.get() &&
+                       !open.second->stint_of.has_value();
+              });
+    if (frames_ <= held || product == products_.end()) {
+      return std::unexpected(
+          Error(ErrorCode::kUnavailable,
+                std::format("{}: no frame to rebuild its render data to",
+                            device.name())));
+    }
+    frame = product->second->frame_number;
+    rewound_.insert_or_assign(&device, frame);
+  }
+  auto rebuilt = CommitRebuild(device, frame, held);
+  if (!rebuilt.has_value()) {
+    const std::scoped_lock lock(mutex_);
+    rewound_.erase(&device);
+  }
+  return rebuilt;
+}
+
+std::expected<void, Error> Workers::CommitRebuild(device::Device& device,
+                                                  std::uint32_t frame,
+                                                  std::uint32_t held) {
+  std::vector<std::byte> bytes;
+  {
+    // The copy holds still while the rebuild is written from it; the device
+    // commits it outside the lock, from bytes of its own.
+    const std::scoped_lock stage_lock(stage_mutex_);
+    AdvanceStage();
+    if (stage_frame_ != frame) {
+      return std::unexpected(Error(
+          ErrorCode::kUnavailable,
+          std::format("{}: its render data could not be rebuilt to frame {}: "
+                      "the copy of the stage holds frame {}",
+                      device.name(), frame, stage_frame_)));
+    }
+    const auto ids = HeldAfter(*stage_, kept_, held);
+    if (!ids.has_value()) {
+      return std::unexpected(ids.error());
+    }
+    internal::WireWriter body;
+    stage_->WriteRebuild(*ids, body);
+    for (const std::span<const std::byte> part : body.parts()) {
+      bytes.insert(bytes.end(), part.begin(), part.end());
+    }
+  }
+  const auto rebuild = internal::ReadChangeSet(bytes);
+  if (!rebuild.has_value()) {
+    return std::unexpected(rebuild.error());
+  }
+  UMBRA_LOG_DEBUG(kCluster, "{}: its render data rebuilt from frame {} to {}",
+                  device.name(), held, frame);
+  return device.Commit(rebuild->view());
+}
+
+std::expected<void, Error> Workers::MoveForward(device::Device& device,
+                                                std::uint32_t held) {
+  std::uint32_t from = 0;
+  {
+    const std::scoped_lock lock(mutex_);
+    const auto found = rewound_.find(&device);
+    if (found == rewound_.end()) {
+      return std::unexpected(Error(
+          ErrorCode::kInternal,
+          std::format("{}: moved forward, but not rebuilt", device.name())));
+    }
+    from = found->second;
+  }
+  auto moved = CommitKept(device, from, held);
+  const std::scoped_lock lock(mutex_);
+  rewound_.erase(&device);
+  return moved;
+}
+
+std::expected<void, Error> Workers::CommitKept(device::Device& device,
+                                               std::uint32_t from,
+                                               std::uint32_t held) {
+  // The copy stays at `from`, rewound_ pinning it, so every change set
+  // after it is kept.
+  const std::scoped_lock stage_lock(stage_mutex_);
+  for (const KeptChangeSet& kept : kept_) {
+    if (kept.frame <= from || kept.frame > held) {
+      continue;
+    }
+    const auto changes = internal::ReadChangeSet(kept.payload);
+    if (!changes.has_value()) {
+      return std::unexpected(changes.error());
+    }
+    if (auto committed = device.Commit(changes->view());
+        !committed.has_value()) {
+      return committed;
+    }
+  }
+  return {};
 }
 
 std::vector<device::WorkerFigures> Workers::TakeRenderWorkers(

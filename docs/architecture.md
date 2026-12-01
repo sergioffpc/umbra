@@ -679,11 +679,22 @@ calls `Render` for each product on a thread of its own, once `AwaitRoomFor`
 finds a worker with nothing left to render, and each `Render` waits for
 the films of its own product while the workers that left it render the
 next. The passes a worker returns as it leaves, or fails, need a device
-that holds their frame: the coordinator's own devices, which wait for
-them, always do. With `--devices=none`, a worker that finds nothing left
+that holds their frame. With devices of its own, the coordinator's devices
+come back for them: before each product it starts, and while it waits for
+the next frame, a device of the frame pipeline looks at the products it
+has left, of its frame and of the one before, and renders the passes
+returned to one into a film of its own, which it combines with its first
+film of the product. When it holds a later frame and no other device of
+the coordinator's still holds the product's, `RemoteWorkers::RebuildTo`
+first commits to it, on its own thread, the snapshot of the product's
+frame with every id it holds removed, and `MoveForward` commits the change
+sets kept after it again once it is done; `Workers` keeps the copy of the
+stage at that frame meanwhile. `Render` waits for the films of its
+product until no worker may come back and no returned range is left for
+the coordinator's devices. With `--devices=none`, a worker that finds nothing left
 of its product goes back to an earlier product with passes returned that
 no other worker is on or may move to, of a frame its devices hold or of
-the oldest frame in flight, whose snapshot `Workers` keeps until that
+the oldest frame in progress, whose snapshot `Workers` keeps until that
 frame is merged ([0027](adr/0027-devices-run-one-frame-ahead.md)). When
 its devices hold a later frame, `Workers` first rebuilds its render data
 to that frame, from a thread of its own under the stage lock: the
@@ -712,7 +723,8 @@ before new passes. The counter itself stays the lock-free atomic of
 [0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md):
 `Workers` has it continue into `ReturnedPasses` once it is exhausted, so a
 device of the coordinator takes a returned range once the counter has no
-new pass, and waits there while workers hold blocks, while a local render,
+new pass, and leaves the product when there is none, coming back for the
+ranges returned after, as above, while a local render,
 or a worker's devices, end the product on the first empty batch, taking no
 lock. A request no pass is at hand for is kept until a range is returned
 or no block is held, and a feed that holds nothing while its
