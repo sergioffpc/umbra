@@ -57,6 +57,14 @@
 
 #include "umbra/ext/oiio/oiio.h"
 
+// Defined when ThreadSanitizer instruments the build, under which umbra runs
+// OpenUSD's work on one thread (see UmbraCommand).
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#define UMBRA_RENDER_PRODUCTS_UNDER_TSAN
+#endif
+#endif
+
 namespace umbra::umbra {
 namespace {
 
@@ -147,11 +155,26 @@ std::string ReadFile(const std::filesystem::path& path) {
   return std::move(text).str();
 }
 
+// The command that starts umbra: its binary. Under ThreadSanitizer, env(1)
+// starts it with PXR_WORK_THREAD_LIMIT=1, so that OpenUSD's work runs on one
+// thread, as tests/delegate/stage_render.cc limits it: OpenUSD's parallel
+// loops run on oneTBB through oneTBB's headers inlined into its libraries,
+// which are not instrumented, so TSan does not see the waits that order its
+// tasks and reports races between them. The devices keep their own threads.
+std::vector<std::string> UmbraCommand() {
+#ifdef UMBRA_RENDER_PRODUCTS_UNDER_TSAN
+  return {"/usr/bin/env", "PXR_WORK_THREAD_LIMIT=1", UMBRA_TEST_BINARY};
+#else
+  return {UMBRA_TEST_BINARY};
+#endif
+}
+
 // Runs umbra with `args`, its stdout to /dev/null and its stderr into
 // `log`, and waits for it. Gives its exit status, or -1 when it cannot
 // start or does not exit normally.
 int RunUmbra(std::vector<std::string> args, const std::filesystem::path& log) {
-  args.insert(args.begin(), UMBRA_TEST_BINARY);
+  const std::vector<std::string> command = UmbraCommand();
+  args.insert(args.begin(), command.begin(), command.end());
   std::vector<char*> argv;
   argv.reserve(args.size() + 1);
   for (std::string& arg : args) {
