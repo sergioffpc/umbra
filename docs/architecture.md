@@ -901,9 +901,12 @@ kind of prim let every device hold its prims in flat tables.
 
 ### The hot path
 
-Everything that allocates (copies, acceleration structures, films,
-samplers' caches) happens at the commit or at a device's first render.
-Within a batch of sample passes, from its first pixel to its last, a
+The hot path is the integrator, from a pixel's camera ray to its color in
+the film. Everything that allocates (copies, acceleration structures,
+films, samplers' caches) happens at the commit or at a device's first
+render, or between two batches, where the ranges of passes a film holds
+grow as it gains them rather than being reserved for the samples per pixel
+asked for. Within a batch of sample passes, from its first pixel to its last, a
 device's functions are declared `[[clang::nonblocking]]`: clang rejects a call to
 anything not declared so, and the `check-rtsan` preset fails if one
 allocates, locks or blocks at run time
