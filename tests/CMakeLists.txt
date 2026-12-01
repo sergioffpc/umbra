@@ -4,6 +4,7 @@
 # GoogleTest tests, one directory per module, mirroring src/, and umbra/ for
 # the umbra program of apps/umbra/.
 
+add_subdirectory(cluster)
 add_subdirectory(core)
 add_subdirectory(delegate)
 add_subdirectory(device)
