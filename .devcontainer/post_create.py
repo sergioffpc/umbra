@@ -5,8 +5,9 @@
 
 Runs once, as the devcontainer's postCreateCommand, from the repository root:
 installs the git hooks, enables commit and tag signing in the repository's
-local configuration, configures the debug CMake preset, and installs Claude
-Code with the project's plugins. Every step runs even when an earlier one
+local configuration, configures the debug CMake preset, installs the alias
+forge and its bash and zsh completion, and installs Claude Code with the
+project's plugins. Every step runs even when an earlier one
 fails; the script fails at the end if any step did.
 
 Usage: python3 .devcontainer/post_create.py
@@ -29,6 +30,15 @@ CLAUDE_BIN = pathlib.Path.home() / ".local" / "bin" / "claude"
 PLUGIN_MARKETPLACE = "claude-plugins-official"
 PLUGIN_MARKETPLACE_REPO = "anthropics/claude-plugins-official"
 PLUGIN = f"mattpocock-skills@{PLUGIN_MARKETPLACE}"
+
+# Where the completion scripts of forge are written, and the start-up file
+# of each shell that sources its script.
+COMPLETION_DIR = pathlib.Path.home() / ".local" / "share" / "forge"
+SHELL_RCS = {"bash": ".bashrc", "zsh": ".zshrc"}
+# The lines each start-up file gets: the alias forge, then the completion of
+# forge and python3 -m forge, which in zsh needs compinit first.
+FORGE_ALIAS = "alias forge='python3 -m forge'"
+ZSH_COMPINIT = "autoload -Uz compinit && compinit"
 
 
 def run(args: Sequence[str], stdin: bytes | None = None) -> str:
@@ -103,6 +113,38 @@ def configure_debug_preset() -> None:
     run(["cmake", "--preset", "debug"])
 
 
+def install_completion() -> None:
+    """Writes forge's completion scripts, and has each shell's start-up file
+    define the alias forge and source its script.
+
+    A start-up file that already sources the script is left as it is.
+    """
+    COMPLETION_DIR.mkdir(parents=True, exist_ok=True)
+    for shell, rc_name in SHELL_RCS.items():
+        script = COMPLETION_DIR / f"forge.{shell}"
+        script.write_text(
+            subprocess.run(
+                [sys.executable, "-m", "forge", "completion", shell],
+                cwd=REPO_ROOT,
+                stdout=subprocess.PIPE,
+                check=True,
+                text=True,
+            ).stdout,
+            encoding="utf-8",
+        )
+        source = f"source {script}"
+        rc = pathlib.Path.home() / rc_name
+        text = rc.read_text(encoding="utf-8") if rc.is_file() else ""
+        if source in text.splitlines():
+            continue
+        lines = [ZSH_COMPINIT] if shell == "zsh" else []
+        lines += [FORGE_ALIAS, source]
+        with rc.open("a", encoding="utf-8") as file:
+            file.write("\n# forge: the alias and its completion.\n")
+            file.write("\n".join(lines) + "\n")
+        print(f"{rc}: sources {script}")
+
+
 def install_claude() -> None:
     """Installs Claude Code and the plugins its project settings enable.
 
@@ -126,6 +168,7 @@ STEPS: Sequence[tuple[str, Callable[[], None]]] = (
     ("install the git hooks", install_hooks),
     ("enable commit and tag signing", enable_signing),
     ("configure the debug preset", configure_debug_preset),
+    ("install the forge completion", install_completion),
     ("install Claude Code", install_claude),
 )
 
