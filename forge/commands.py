@@ -74,6 +74,9 @@ FUZZ_TARGETS = (
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
 
+# The unit tests of forge bench, in forge/: the one part of forge with tests.
+BENCH_TESTS = "bench*_test.py"
+
 # The CTest label of the cluster test, which the test presets leave out,
 # and its executable, which builds umbra too (tests/umbra/).
 CLUSTER_LABEL = "cluster"
@@ -872,6 +875,34 @@ def bench_compare(options: Options) -> list[Step]:
     return [Call("forge.bench_compare", options.bench_args)]
 
 
+def bench_baseline(options: Options) -> list[Step]:
+    """Returns the step that fetches the results of the last successful
+    develop run."""
+    del options  # Unused: bench-baseline takes no options.
+    return [Call("forge.bench_baseline")]
+
+
+def bench_test(options: Options) -> list[Step]:
+    """Returns the step that runs the unit tests of forge bench."""
+    del options  # Unused: bench-test takes no options.
+    return [
+        Program(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "--start-directory",
+                "forge",
+                "--pattern",
+                BENCH_TESTS,
+                "--top-level-directory",
+                ".",
+            ]
+        )
+    ]
+
+
 def descriptions(options: Options) -> list[Step]:
     """Returns the step that checks every C++ file opens with a description."""
     del options  # Unused: descriptions takes no options.
@@ -1062,6 +1093,29 @@ COMMANDS = (
             " by less than 2 %. A commit names the newest results file of it"
             " in build/bench/results, smoke runs left out. Exits 0 whatever"
             " the verdicts, 1 when a run cannot be read."
+        ),
+    ),
+    Command(
+        "bench-test",
+        "Run the unit tests of forge bench: the machine key, the comparison,"
+        " the folding of the macro runs and the generated scenes.",
+        bench_test,
+        details=(
+            "The standard-library unittest tests of forge/bench*_test.py,"
+            " the one part of forge with tests."
+        ),
+    ),
+    Command(
+        "bench-baseline",
+        "Fetch the benchmark results of the last successful develop run, the"
+        " base of the bench job's comparison (CI).",
+        bench_baseline,
+        details=(
+            "Downloads the bench-results artifacts of the successful develop"
+            " runs, newest first, into build/bench/baseline until one holds"
+            " results of the machine and suite of the newest run in"
+            " build/bench/results, else takes the newest; its path is the"
+            " step output results, empty when no run kept any."
         ),
     ),
     Command(

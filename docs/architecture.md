@@ -1014,7 +1014,9 @@ scenes, and production scenes from a path the user gives, with
 without a timer of its own, and files the results
 of each run by commit and machine under `build/bench/results/`, and
 `forge bench-compare` compares two runs case by case
-([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)).
+([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)). A push to `develop`
+also runs them in CI, for information: the results of each run are kept as
+an artifact of it, and compared with those of the last successful run.
 
 ### Code that teaches
 

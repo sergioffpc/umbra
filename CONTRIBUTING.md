@@ -378,7 +378,9 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `check --preset debug`, `check --preset release`, `check-asan`,
 `check-tsan` and `check-rtsan`, then `audit` on their build tree, and the
 `cluster` job runs `check-cluster --preset release`; `coverage` runs
-`coverage`, then `coverage-summary`; `lint` runs `lint`, which checks the
+`coverage`, then `coverage-summary`; `bench` runs `bench-test`,
+`bench --suite smoke`, `bench --suite quick`, `bench-baseline` and
+`bench-compare`; `lint` runs `lint`, which checks the
 formatting too, and `modules`; the other jobs
 run the commands that check what CI checks, such as `pin`, `third-party`,
 `descriptions` and `release-image`.
@@ -410,14 +412,15 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime` and `coverage` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime`, `coverage` and `bench` |
 
 `sanitize-realtime`, the RTSan build, is not a required check: it runs on
 every push to `develop`, not on pull requests. Nor is `coverage`, which runs
 on every push to `develop` and on dispatched runs, never on pull requests,
 and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
-`coverage-report` artifact of the run. A pull request that changes a network parser, its fuzz targets or their build also
+`coverage-report` artifact of the run. Nor is `bench`, which runs on the
+same events (see [Benchmarks](#benchmarks)). A pull request that changes a network parser, its fuzz targets or their build also
 runs the `fuzz` workflow, which fuzzes its targets for two minutes in all
 under ASan and two under UBSan; the daily run on `develop` fuzzes them for an
 hour.
@@ -797,9 +800,8 @@ double focus_distance = 0.0;
   `forge bench`, whose mistakes no use would show: the machine key, the
   comparison of `forge bench-compare`, the folding of the macro runs'
   reports and the determinism of the generated scenes have standard-library
-  `unittest` tests beside them, run with
-  `python3 -m unittest forge.bench_test forge.bench_compare_test
-  forge.bench_macro_test forge.bench_scenes_test`.
+  `unittest` tests beside them, `forge/bench*_test.py`, run with
+  `python3 -m forge bench-test`, as CI's `bench` job does.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
@@ -939,6 +941,18 @@ or the medians differ by less than 2 %, faster or slower otherwise.
 summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
 read. `forge clean` keeps the results; `forge distclean` removes them with
 the build trees.
+
+CI's `bench` job runs on every push to `develop` and on dispatched runs,
+never on pull requests, and is required by no ruleset. It runs
+`forge bench-test`, then the smoke suite, which catches a case that
+crashes, then the quick suite, and keeps `build/bench/results/` as the
+`bench-results` artifact of the run for 90 days: that is the history.
+`forge bench-baseline` downloads the results of the last successful
+`develop` runs, newest first, until one ran on the same machine (GitHub's
+runners are not all one), else takes the newest, and `forge bench-compare`
+writes the table against it to the job's summary. The job fails only when a
+test, a case or the build does, never on a slower number. The cases that
+need a GPU never run in CI.
 
 The cluster's transfers are timed in one process, in memory and over TCP on
 the loopback: `umbra_cluster_benchmarks` times a connection's throughput and
