@@ -828,8 +828,9 @@ threshold, no gate and no required check. A crash or an error fails a run; a
 slower number never does.
 
 - One directory per module, mirroring `src/` as `tests/` does, and one
-  executable each, in `bin/` of the build tree: `umbra_device_benchmarks`,
-  `umbra_remote_benchmarks`, `umbra_app_benchmarks` (`benchmarks/umbra/`,
+  executable each, in `bin/` of the build tree: `umbra_cluster_benchmarks`,
+  `umbra_device_benchmarks`, `umbra_remote_benchmarks`,
+  `umbra_app_benchmarks` (`benchmarks/umbra/`,
   the program's own parts, whose sources a case compiles in) and, with the
   GPU module, `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
 - `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
@@ -906,6 +907,28 @@ or the medians differ by less than 2 %, faster or slower otherwise.
 summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
 read. `forge clean` keeps the results; `forge distclean` removes them with
 the build trees.
+
+The cluster's transfers are timed in one process, in memory and over TCP on
+the loopback: `umbra_cluster_benchmarks` times a connection's throughput and
+round trip for messages of 64 B to 64 MiB (beyond 1 MiB in the full suite
+only), and `umbra_remote_benchmarks` a change set's trip, a late worker's
+catch-up from a snapshot and a film's return, through the coordinator's
+`Workers` and a worker's `Serve`. Their
+loopback cases are named and labelled `loopback`: no packet leaves the
+machine, so they time the kernel's TCP path, not a network. To measure a
+real link, render on two machines with umbra itself:
+
+1. On the coordinator, `umbra render scene.usda --cluster=bench
+   --devices=none --stats`, so that every pass is the worker's and every
+   byte crosses the link.
+2. On the worker, `umbra worker --cluster=bench`, on the same network.
+3. Read `stats.jsonl` in the run directory: `commit.workers` gives the
+   change set's `sent_bytes` and `network_seconds`, and
+   `products[].render.workers` the film's `received_bytes` and
+   `network_seconds`; bytes over seconds is the link's throughput, and
+   `work_seconds` the worker's own part, which a faster link does not
+   shorten. Note both machines and the link (`ethtool <interface>`) beside
+   the numbers.
 
 #### Fuzz targets
 

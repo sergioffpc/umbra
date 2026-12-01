@@ -3,7 +3,7 @@
 //
 // The micro defaults of benchmarks/micro.h.
 //
-// 1. Iqr sorts a copy of the repetitions' values, x₍₁₎ ≤ … ≤ x₍ₙ₎.
+// 1. Quantile and Iqr sort a copy of the values, x₍₁₎ ≤ … ≤ x₍ₙ₎.
 // 2. The quantile p lies at the fractional position h = (n − 1)·p, counted
 //    from 0, and is x₍⌊h⌋₎ + (h − ⌊h⌋)·(x₍⌊h⌋+1₎ − x₍⌊h⌋₎): the definition
 //    7 of Hyndman and Fan, which R, NumPy and spreadsheets use by default,
@@ -30,7 +30,7 @@ namespace umbra::bench {
 namespace {
 
 // The quantile `p`, within 0 and 1, of `sorted`, ascending and not empty.
-double Quantile(const std::vector<double>& sorted, double p) {
+double SortedQuantile(const std::vector<double>& sorted, double p) {
   const double position = static_cast<double>(sorted.size() - 1) * p;
   const double below = std::floor(position);
   const auto index = static_cast<std::size_t>(below);
@@ -43,13 +43,21 @@ double Quantile(const std::vector<double>& sorted, double p) {
 
 }  // namespace
 
+double Quantile(std::vector<double> values, double p) {
+  if (values.empty()) {
+    return 0.0;
+  }
+  std::ranges::sort(values);
+  return SortedQuantile(values, p);
+}
+
 double Iqr(const std::vector<double>& values) {
   if (values.size() < 2) {
     return 0.0;
   }
   std::vector<double> sorted = values;
   std::ranges::sort(sorted);
-  return Quantile(sorted, 0.75) - Quantile(sorted, 0.25);
+  return SortedQuantile(sorted, 0.75) - SortedQuantile(sorted, 0.25);
 }
 
 bool FullSuite() {

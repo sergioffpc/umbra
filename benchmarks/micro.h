@@ -38,6 +38,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::bench {
 
+// The quantile `p`, within 0 and 1, of `values`, in their unit, as Iqr
+// takes its quartiles; 0 for no value. A case that times each iteration
+// itself reads its median (p = 0.5) and its tail (p = 0.99) with it.
+[[nodiscard]] double Quantile(std::vector<double> values, double p);
+
 // The interquartile range of `values`, in their unit; 0 for fewer than two.
 // Each quartile interpolates linearly between the two order statistics
 // around it.
