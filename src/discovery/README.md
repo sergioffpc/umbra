@@ -12,7 +12,8 @@ depends on `core` and `ext::mdns`.
 
 Each half is a state machine that takes the time and the messages heard as
 arguments and says what to send and when, so that it runs without a
-network or a clock, and a driver that runs it over the sockets.
+network or a clock, and a driver that runs it over the sockets. The tests
+of both state machines, in `tests/discovery/`, drive them that way.
 
 Public headers (`include/umbra/discovery/`):
 
