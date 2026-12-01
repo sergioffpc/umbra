@@ -529,6 +529,41 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset rtsan
 
+  # The cluster test: a coordinator and workers as umbra processes, which
+  # fail, leave and join a distributed render. It runs in a network
+  # namespace of its own, which needs CAP_SYS_ADMIN, with a veth pair for
+  # mDNS, which needs CAP_NET_ADMIN, so the job adds both to the container;
+  # the test presets of the build jobs leave the test out.
+  cluster:
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # It starts from build-release's compiler cache, and saves none.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-release-
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+
+      - name: Cluster test
+        run: python3 -m forge check-cluster --preset release
+
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
   # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
   # of the Python embedded in the workflows. On a pull request, the static
