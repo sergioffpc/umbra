@@ -14,7 +14,10 @@
 // spent reading a message from its first byte to its last. The time Receive
 // waits for a message to begin is idle, not transfer, and is not counted.
 // The counts are relaxed atomics, read at any time from any thread, and cost
-// a few additions and two reads of the clock per message.
+// a few additions and two reads of the clock per message. A transport with a
+// link under it also gives the link's state, as its kernel keeps it, which
+// a run's hints read once per phase
+// (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
 #ifndef UMBRA_CLUSTER_CONNECTION_H_
 #define UMBRA_CLUSTER_CONNECTION_H_
@@ -25,6 +28,7 @@
 #include <cstdint>
 #include <expected>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -99,6 +103,27 @@ struct ConnectionFigures {
   std::chrono::nanoseconds receive_time{0};
 };
 
+// The state of the link under a connection, as the kernel keeps it for its
+// socket (TCP_INFO, tcp(7)) and limits its buffers. TCP sends a stream as
+// segments and sends again a segment whose acknowledgement does not come
+// back in time; on a healthy link almost none is, so a share of segments
+// sent again is a link that drops or corrupts them, or a path whose MTU is
+// smaller than its ends believe.
+struct LinkFigures {
+  // Segments sent since the connection opened, those sent again included.
+  std::uint64_t segments_sent = 0;
+  // Segments sent again.
+  std::uint64_t segments_retransmitted = 0;
+  // The kernel's smoothed round trip.
+  std::chrono::microseconds round_trip{0};
+  // The largest a data connection's send buffer may grow on this machine,
+  // in bytes, under the kernel's limits (include/umbra/cluster/
+  // tcp_transport.h says which); none when they cannot be read.
+  std::optional<std::uint64_t> send_buffer_ceiling;
+  // The largest a data connection's receive buffer may grow, likewise.
+  std::optional<std::uint64_t> receive_buffer_ceiling;
+};
+
 // A framed connection. One thread may Send while another Receives; Sends
 // from several threads are serialized, a message at a time, and so are
 // Receives. Close may be called from any thread, at any time.
@@ -134,6 +159,10 @@ class Connection {
 
   // The figures so far; cheap, from any thread.
   [[nodiscard]] ConnectionFigures figures() const;
+
+  // The state of its link now, from any thread: a few system calls, so read
+  // once per phase. None for a transport with no link, as one in memory.
+  [[nodiscard]] virtual std::optional<LinkFigures> link() const;
 
  protected:
   Connection() = default;

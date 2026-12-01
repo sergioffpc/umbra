@@ -243,4 +243,6 @@ ConnectionFigures Connection::figures() const {
   };
 }
 
+std::optional<LinkFigures> Connection::link() const { return std::nullopt; }
+
 }  // namespace umbra::cluster

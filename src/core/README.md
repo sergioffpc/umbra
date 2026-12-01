@@ -31,6 +31,12 @@ Public headers (`include/umbra/core/`):
   read and wrote, from `getrusage`, each read as the phase starts and ends.
   Loading the stage and writing each product report them (see
   `docs/adr/0023-phases-are-timed-and-reported.md`).
+- `system_figures.h`: the state of the system a run's hints read, over a
+  frame: umbra's major faults, its cgroup's memory and CPU limits, the
+  times it reached them and the time they throttled it, the CPUs umbra may
+  run on, and whether a file is on a network mount (see
+  `docs/adr/0025-a-run-ends-with-measured-hints.md`). The cgroup's files
+  are found and parsed once, for it and `io_wait.h`, in `src/core/cgroup.h`.
 - `number_format.h`: the durations, rates, sizes and counts umbra shows on
   stderr, whatever the locale.
 - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs (model,

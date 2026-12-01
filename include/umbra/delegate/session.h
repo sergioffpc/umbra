@@ -30,6 +30,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
+#include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 
@@ -195,13 +196,21 @@ class Session {
   // Ends the frame rendered last, once its products are written: reads the
   // host's peak RSS and the frame's whole time into its statistics, from
   // the start of RenderFrame, and logs its summary at info, the time of each
-  // phase with a line summed over its products and the peak RSS.
+  // phase with a line summed over its products and the peak RSS. Then
+  // evaluates the rules of include/umbra/delegate/hints.h on its figures
+  // and the system's since RenderFrame, into hints().
   void EndFrame();
+
+  // The hints the frame ended last fired, for its line of the report; empty
+  // before the first EndFrame and on a healthy machine.
+  [[nodiscard]] const std::vector<Hint>& hints() const UMBRA_LIFETIMEBOUND;
 
   // Ends the render, after its last EndFrame: for more than one frame
   // ended, logs its summary at info: its whole time, from the start of
   // loading the stage, the load's time, each other phase's mean per frame,
-  // and the peak RSS. Logs nothing for a single frame.
+  // and the peak RSS; nothing for a single frame. Then logs at info each
+  // finding the frames fired, once, as the first frame to fire it measured
+  // it (include/umbra/delegate/hints.h).
   void EndRender() const;
 
   // The products of the frame rendered last, with their pixels, valid until

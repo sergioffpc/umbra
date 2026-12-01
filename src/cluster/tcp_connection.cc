@@ -28,6 +28,11 @@
 // 3. Otherwise set it to kDataBufferBytes when the program's limit allows
 //    it, and leave it to Linux when not, or when a limit cannot be read.
 // 4. Log the sizes the socket ends with.
+//
+// The link's state reads the socket's TCP_INFO, and the same limits again:
+// the ceiling of a data connection's buffer is kDataBufferBytes when step 3
+// sets it, and else as far as Linux grows it by itself. Below
+// kDataBufferBytes, the kernel caps what umbra wants.
 
 #include "tcp_connection.h"
 
@@ -179,13 +184,31 @@ std::optional<BufferLimits> ReadLimits(std::string_view settable,
   return BufferLimits{.settable = *most, .grown = *tuned};
 }
 
+// Whether a data connection sets a buffer under `limits` itself: Linux
+// would not grow it to kDataBufferBytes by itself, and lets a program set
+// it that large.
+bool IsSetByUmbra(const BufferLimits& limits) {
+  return limits.grown < kDataBufferBytes && limits.settable >= kDataBufferBytes;
+}
+
+// The largest a data connection's buffer grows under `limits`: what umbra
+// sets it to, or else as far as Linux grows it by itself; none when the
+// limits cannot be read.
+std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
+  if (!limits.has_value()) {
+    return std::nullopt;
+  }
+  const std::int64_t ceiling =
+      IsSetByUmbra(*limits) ? kDataBufferBytes : limits->grown;
+  return ceiling < 0 ? 0 : static_cast<std::uint64_t>(ceiling);
+}
+
 // Sets the buffer `option` (SO_SNDBUF or SO_RCVBUF) of `socket` to
 // kDataBufferBytes when Linux would not grow it that far by itself and lets
 // a program set it that large; see the file's description.
 std::expected<void, Error> SizeBuffer(int socket, int option,
                                       std::optional<BufferLimits> limits) {
-  if (!limits.has_value() || limits->grown >= kDataBufferBytes ||
-      limits->settable < kDataBufferBytes) {
+  if (!limits.has_value() || !IsSetByUmbra(*limits)) {
     return {};
   }
   if (setsockopt(socket, SOL_SOCKET, option, &kDataBufferBytes,
@@ -346,6 +369,23 @@ std::expected<Endpoint, Error> PeerOf(int socket) {
 }
 
 TcpConnection::~TcpConnection() { close(socket_); }
+
+std::optional<LinkFigures> TcpConnection::link() const {
+  tcp_info info{};
+  socklen_t length = sizeof(info);
+  if (getsockopt(socket_, IPPROTO_TCP, TCP_INFO, &info, &length) != 0) {
+    return std::nullopt;
+  }
+  return LinkFigures{
+      .segments_sent = info.tcpi_segs_out,
+      .segments_retransmitted = info.tcpi_total_retrans,
+      .round_trip = std::chrono::microseconds(info.tcpi_rtt),
+      .send_buffer_ceiling =
+          Ceiling(ReadLimits("core/wmem_max", "ipv4/tcp_wmem")),
+      .receive_buffer_ceiling =
+          Ceiling(ReadLimits("core/rmem_max", "ipv4/tcp_rmem")),
+  };
+}
 
 int TcpConnection::SendFlags(Flush flush) {
   auto flags = static_cast<unsigned int>(MSG_NOSIGNAL) |

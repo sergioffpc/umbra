@@ -3,6 +3,7 @@
 
 umbra_add_module(core
   SOURCES
+    cgroup.cc
     cpu_topology.cc
     error.cc
     floating_point.cc
@@ -12,6 +13,7 @@ umbra_add_module(core
     number_format.cc
     progress.cc
     stderr_output.cc
+    system_figures.cc
     version.cc)
 
 # Only version.cc sees the version, so a version bump recompiles one file.

@@ -598,7 +598,10 @@ codes, rendered at USD's default time, is named `Frame default`.
 
 A render of more than one frame ends with one more line: its whole time,
 from loading the stage to writing the last file, the time of loading the
-stage, and each other phase's mean per frame.
+stage, and each other phase's mean per frame. A render that waited on
+something outside umbra, the disk, the network, or the limits of a
+container, then ends with hints that say which setting of the system would
+lift it (see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
 
 `UMBRA_LOG` adds the details of umbra's work, for diagnosing a problem. It
 is a comma-separated list of entries, each a level for every component or
@@ -806,6 +809,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `checkpoints.seconds` | The time of writing the checkpoints written while the frame rendered, since the frame before ended, summed: each waits for the devices' images, then writes, flushes and renames its file. |
 | `checkpoints.written` | How many were written. |
 | `checkpoints.bytes` | Their sizes on disk, summed. |
+| `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)), each with its `rule`, the `worker` it is about when it is about one, the `figures` it read, by name, its `finding` and its `remedy`, as the log writes them. Absent when the frame fired none. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
 one that parsed or compressed: a large share of `seconds` in
@@ -823,6 +827,41 @@ wherever it runs.
 Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does
 not know reads every line of the same `schema`.
+
+### Hints at the end of a run
+
+A render that waited on something outside umbra ends with hints: each says
+what held the render back, the figures that show it, and which setting of
+the system would lift it. They come after the render's summary, at info,
+each once however many frames fired it, and each line starts with `hint:`,
+its remedy indented under it:
+
+```text
+hint: the container's CPU limit, 4 CPUs, held umbra back 12.00 s of the frame's 40.00 s (30%); its threads may run on 32 CPUs.
+      Give the container the CPUs umbra runs on:
+      podman run --cpus=32 ...
+      docker run --cpus=32 ...
+```
+
+A hint fires only when a figure of the render and a figure of the system
+agree on the cause; a phase shorter than a second fires none. On a healthy
+machine a render ends with no hint. The rules, by the name the report gives
+them:
+
+| Rule | Fires when | Remedy |
+| --- | --- | --- |
+| `memory-limit` | The frame took 1,000 major page faults or more while umbra's cgroup reached its memory limit. | A memory limit for the container of 1.5 times the larger of the peak RSS and the limit, in GiB: `podman run --memory=24g` or `docker run --memory=24g`. |
+| `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32` or `docker run --cpus=32`. |
+| `load-io` | Loading the stage was blocked on IO half its time or more. | On a network mount, the commands that measure its throughput (`dd`) and the link's speed (`ethtool`); on a disk, `iostat -x 1`, whose `r_await` is the disk's latency. |
+| `write-io` | Writing a product was blocked on IO half its time or more. | As `load-io`, for the file written; on a disk, `w_await`. |
+| `network-buffer` | A worker's connections took half of the commit or of a product's render or more, while this machine's kernel caps the data connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on this machine and the worker's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
+| `retransmissions` | 1% or more of the TCP segments sent to a worker in a phase, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the worker. |
+
+A remedy gives a value only when it follows from what umbra measured; when
+it depends on what umbra cannot measure, such as a disk's throughput, it
+gives the commands that measure it. umbra never changes the system, and
+never runs the commands it suggests. With `--stats`, each frame's line also
+carries the hints that frame fired, under `hints`.
 
 ### Exit status
 
