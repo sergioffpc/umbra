@@ -108,6 +108,22 @@ enum class FilmFate : std::uint8_t {
   kDropped,
 };
 
+// What the devices made of a product, in their order: each one's film, and
+// its time rendering the product's batches.
+struct DeviceFilms {
+  std::vector<device::HostFilm> films;
+  std::vector<std::chrono::nanoseconds> rendering;
+};
+
+// The time the batches of `log` took, summed.
+std::chrono::nanoseconds RenderingOf(const device::BatchLog& log) {
+  std::chrono::nanoseconds total{0};
+  for (const device::BatchRecord& record : log.records()) {
+    total += record.time;
+  }
+  return total;
+}
+
 // One service of a coordinator: the threads of the worker's side.
 class Service {
  public:
@@ -176,9 +192,9 @@ class Service {
   // nothing is to render.
   [[nodiscard]] std::shared_ptr<BlockFeed> Install(std::uint32_t number)
       UMBRA_EXCLUDES(mutex_);
-  // Renders `frame` on every device, their batches taken from `feed`, and
-  // gives each device's film, in their order.
-  [[nodiscard]] std::expected<std::vector<device::HostFilm>, Error> RenderOn(
+  // Renders `frame` on every device, their batches taken from `feed` and
+  // recorded, and gives each device's film and render time.
+  [[nodiscard]] std::expected<DeviceFilms, Error> RenderOn(
       const device::FrameParameters& frame, BlockFeed& feed);
   // Uninstalls `feed`, when it is still the feed in use, and says whether
   // its product's film is still wanted: only when it was.
@@ -192,10 +208,10 @@ class Service {
   // more, and its film is not sent.
   void Supersede() UMBRA_REQUIRES(mutex_);
   // Merges the devices' `films` of product `number`, laid out as `layout`,
-  // and sends the result, with `work`, the time its devices rendered it.
+  // and sends the result, with `work`, the time its devices rendered it,
+  // and their times rendering its batches.
   void SendFilm(std::uint32_t number, const device::FilmLayout& layout,
-                std::span<const device::HostFilm> films,
-                std::chrono::nanoseconds work) const;
+                const DeviceFilms& films, std::chrono::nanoseconds work) const;
   // Gives the block of `payload` to the feed of its product.
   void GiveBlock(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
   // Tells the coordinator `message` failed, and logs it.
@@ -560,23 +576,38 @@ std::shared_ptr<BlockFeed> Service::Install(std::uint32_t number) {
   return feed;
 }
 
-std::expected<std::vector<device::HostFilm>, Error> Service::RenderOn(
+std::expected<DeviceFilms, Error> Service::RenderOn(
     const device::FrameParameters& frame, BlockFeed& feed) {
   device::PassCounter passes(frame.samples_per_pixel, feed);
-  std::vector<device::HostFilm> films(devices_.size());
-  std::vector<device::BatchLog> logs(devices_.size());
+  DeviceFilms out{
+      .films = std::vector<device::HostFilm>(devices_.size()),
+      .rendering = {},
+  };
+  // Each batch is recorded, so that a device's render time leaves out its
+  // waits for blocks: a worker's device that finds none waits until the
+  // product ends. A log holds one batch per pass, the most a device
+  // renders, and costs two reads of the clock a batch.
+  std::vector<device::BatchLog> logs;
+  logs.reserve(devices_.size());
+  for (std::size_t index = 0; index < devices_.size(); ++index) {
+    logs.emplace_back(frame.samples_per_pixel);
+  }
   feed.Start();
   if (auto rendered = device::OnEachDevice(
           devices_,
           [&](device::Device& device) {
             const std::size_t index = IndexOf(devices_, device);
-            return device.Render(frame, passes, films.at(index),
+            return device.Render(frame, passes, out.films.at(index),
                                  logs.at(index));
           });
       !rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
-  return films;
+  out.rendering.reserve(logs.size());
+  for (const device::BatchLog& log : logs) {
+    out.rendering.push_back(RenderingOf(log));
+  }
+  return out;
 }
 
 FilmFate Service::Release(const BlockFeed& feed) {
@@ -596,15 +627,16 @@ void Service::Supersede() {
 }
 
 void Service::SendFilm(std::uint32_t number, const device::FilmLayout& layout,
-                       std::span<const device::HostFilm> films,
+                       const DeviceFilms& films,
                        std::chrono::nanoseconds work) const {
   std::vector<float> merged(static_cast<std::size_t>(layout.floats));
   const std::uint64_t passes =
-      device::MergeFilms(films, layout, VarsOver(layout, merged));
+      device::MergeFilms(films.films, layout, VarsOver(layout, merged));
   const internal::FilmHeader header{
       .product = number,
       .passes = passes,
       .work = work,
+      .rendering = films.rendering,
       .floats = passes > 0 ? layout.floats : 0,
   };
   internal::WireWriter out;

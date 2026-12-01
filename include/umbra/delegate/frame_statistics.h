@@ -20,7 +20,8 @@
 //
 //   LoadStatistics       layers, prims, layer bytes,  once per render
 //                        IO
-//   FrameStatistics      the frame's total, peak RSS  once per frame
+//   FrameStatistics      the frame's total and end,   once per frame
+//                        peak RSS
 //     SyncStatistics     prims, triangles, host-copy bytes
 //       PrimSyncStatistics   syncs, work              per PrimType
 //       DicingStatistics     meshes, work, wall and CPU time, triangles
@@ -407,6 +408,10 @@ struct FrameStatistics {
   // The frame's whole time, from the start of its sync to the end of its
   // last write: its phases and what runs between them, the merges included.
   PhaseTime time{};
+  // When it ended, the end of its last write, from the start of loading the
+  // stage: two frames' ends give the wall time between them, which their
+  // times add up to only when no two frames overlap.
+  PhaseTime end{};
   // The prims that changed, into host copies.
   SyncStatistics sync;
   // The host copies, into every device's memory.

@@ -245,6 +245,7 @@ void WriteFilm(const FilmHeader& header, std::span<const float> means,
   out.Put(header.product);
   out.Put(header.passes);
   out.Put(static_cast<std::int64_t>(header.work.count()));
+  out.PutArray(std::span<const std::chrono::nanoseconds>(header.rendering));
   out.Put(header.floats);
   out.PutBytes(std::as_bytes(means));
 }
@@ -255,6 +256,7 @@ std::expected<FilmMessage, Error> ReadFilm(std::span<const std::byte> payload) {
   film.header.product = reader.Get<std::uint32_t>();
   film.header.passes = reader.Get<std::uint64_t>();
   film.header.work = std::chrono::nanoseconds(reader.Get<std::int64_t>());
+  film.header.rendering = reader.GetArray<std::chrono::nanoseconds>();
   film.header.floats = reader.Get<std::uint64_t>();
   // The means are the rest of the payload, read in place.
   film.means = reader.rest();

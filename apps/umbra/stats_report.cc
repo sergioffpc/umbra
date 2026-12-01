@@ -17,7 +17,8 @@
 //             "layer_bytes": 1288490, "fileless_layers": 1,
 //             "blocked_seconds": 0.002, "major_faults": 12,
 //             "read_bytes": 0, "written_bytes": 0},
-//    "frame": 1001, "seconds": 78.6, "peak_rss_bytes": 10522669875,
+//    "frame": 1001, "seconds": 78.6, "end_seconds": 79.1,
+//    "peak_rss_bytes": 10522669875,
 //    "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000,
 //             "host_copy_bytes": 1288490188, "host_copies": {...},
 //             "prim_types": {"meshes": {"prims": 1180, "work_seconds": 77.1},
@@ -41,7 +42,9 @@
 //                  "render": {"seconds": 72.0, "samples_per_pixel": 512,
 //                             "devices": [...],
 //                             "workers": [{"name": "render02",
-//                                          "passes": 416, ...}]},
+//                                          "passes": 416, ...,
+//                                          "devices": [{"name": "cpu0",
+//                                                       "seconds": 70.2}]}]},
 //                  "merge": {"seconds": 0.038},
 //                  "denoise": {"seconds": 0.845},
 //                  "write": {"seconds": 0.096, ...,
@@ -352,8 +355,18 @@ Value DeviceRenderOf(const delegate::DeviceRenderStatistics& device) {
 
 // A worker's part of a product's render: its name, the passes its film
 // averages, the bytes that crossed its connections and their time, and its
-// own work.
+// own work, then each of its devices' time rendering its batches.
 Value WorkerRenderOf(const device::WorkerFigures& worker) {
+  Array devices;
+  devices.reserve(worker.rendering.size());
+  for (std::size_t index = 0;
+       index < std::min(worker.devices.size(), worker.rendering.size());
+       ++index) {
+    devices.emplace_back(Object{
+        {.name = "name", .value = worker.devices.at(index)},
+        {.name = "seconds", .value = Seconds(worker.rendering.at(index))},
+    });
+  }
   return Object{
       {.name = "name", .value = worker.name},
       {.name = "passes", .value = worker.passes},
@@ -361,6 +374,7 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
       {.name = "received_bytes", .value = worker.received_bytes},
       {.name = "network_seconds", .value = Seconds(worker.network)},
       {.name = "work_seconds", .value = Seconds(worker.work)},
+      {.name = "devices", .value = std::move(devices)},
   };
 }
 
@@ -476,6 +490,7 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
       {.name = "load", .value = LoadOf(session.load_statistics())},
       {.name = "frame", .value = FrameOf(frame.frame)},
       {.name = "seconds", .value = Seconds(frame.time)},
+      {.name = "end_seconds", .value = Seconds(frame.end)},
       {.name = "peak_rss_bytes", .value = frame.peak_rss_bytes},
       {.name = "sync", .value = SyncOf(frame.sync)},
       {.name = "commit", .value = CommitOf(frame.commit)},
