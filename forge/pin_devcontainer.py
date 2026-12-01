@@ -10,7 +10,7 @@ branch: its jobs report on the pin commit. When the branch already pins the
 image, CI is dispatched all the same, since the image may have been missing
 when it ran. Needs gh, authenticated with ``GH_TOKEN``.
 
-Usage: python3 -m forge pin-devcontainer --ref IMAGE --tag TAG --branch NAME
+Usage: python3 -m forge deps --pin-devcontainer IMAGE --tag TAG --branch NAME
 """
 
 import argparse

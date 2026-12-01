@@ -16,9 +16,9 @@ loads nothing: the build starts cold. A pushed image has one manifest, without
 provenance or SBOM manifests, and the source label of the repository. Needs
 docker with buildx, logged in to the registry for a package.
 
-Usage: python3 -m forge buildkit-cache {load,save} --builder NAME --id ID
-       --target DIR (--from-dir DIR | --from-package NAME | --to-dir DIR |
-       --to-package NAME)
+Usage: python3 -m forge image --buildkit-cache {load,save} --builder NAME
+       --id ID --target DIR (--from-dir DIR | --from-package NAME |
+       --to-dir DIR | --to-package NAME)
 """
 
 import argparse

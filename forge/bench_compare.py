@@ -20,7 +20,7 @@ The comparison is informative: it exits 0 whatever the verdicts, and 1 only
 when a run cannot be read. With --markdown FILE it also appends the table,
 as Markdown, to FILE (a CI job's summary, $GITHUB_STEP_SUMMARY).
 
-Usage: python3 -m forge bench-compare BASE NEW [--markdown FILE]
+Usage: python3 -m forge bench --compare BASE NEW [--markdown FILE]
 """
 
 import argparse

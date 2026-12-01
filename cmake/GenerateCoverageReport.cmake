@@ -11,7 +11,7 @@
 # deletes them, so that the next test run starts afresh. Then writes, to
 # REPORT_DIR, the reports of every umbra source file in OBJECTS, those no
 # test reaches at 0%: the summary (printed, in summary.txt, and per file in
-# summary.json, which `python3 -m forge coverage-summary` reads) and the
+# summary.json, which `python3 -m forge coverage --summary` reads) and the
 # annotated sources (html/index.html). The tests, the generated sources, the
 # dependencies and their bridges (src/ext) are left out, and so is the GPU
 # module, which needs a GPU: its own summary, from GPU_OBJECTS, is in

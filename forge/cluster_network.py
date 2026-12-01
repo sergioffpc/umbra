@@ -22,7 +22,7 @@ loopback exists, and creates one there:
    exit status.
 
 The namespace ends with the last process in it, its interfaces with it.
-``python3 -m forge check-cluster`` calls it last, with ctest as the
+``python3 -m forge check --label cluster`` calls it last, with ctest as the
 command: forge stays in the namespace once it has entered it.
 """
 

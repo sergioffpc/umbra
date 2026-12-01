@@ -27,9 +27,10 @@ when the release is published, since both are records of Sigstore's public
 transparency log: the dry run of a release pull request gives only the SBOM
 of each platform image.
 
-Usage: python3 -m forge release-assets DIR --arch ARCH --sbom FILE
+Usage: python3 -m forge release --assets DIR --arch ARCH --sbom FILE
     [--provenance FILE --signature FILE]
-       python3 -m forge release-assets DIR --provenance FILE --signature FILE
+       python3 -m forge release --assets DIR --provenance FILE
+    --signature FILE
 """
 
 import argparse
@@ -59,7 +60,7 @@ class Asset:
     """A kind of asset of the GitHub Release.
 
     Attributes:
-        option: The option of release-assets that names its source file.
+        option: The option of release --assets that names its source file.
         label: What it is, as the release's page shows it before the image
             it describes.
         suffix: What follows umbra-X.Y.Z, and the architecture of a platform

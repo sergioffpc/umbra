@@ -24,7 +24,7 @@ fails:
 Needs the GitHub Actions variables GITHUB_EVENT_NAME, GITHUB_EVENT_PATH,
 GITHUB_REF_NAME and GITHUB_REPOSITORY, and gh (authenticated by GH_TOKEN).
 
-Usage: python3 -m forge pull-request
+Usage: python3 -m forge ci --pull-request
 """
 
 import argparse

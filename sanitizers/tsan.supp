@@ -34,8 +34,8 @@ race:embree::
 # into libembree4's scene.cpp. umbra uses no task_group of its own.
 race:tbb::detail::d2::task_group_base::~task_group_base
 
-# compute-sanitizer: `python3 -m forge check-tsan --label REGEX` runs the
-# tests under NVIDIA's compute-sanitizer, which injects this library into
+# compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
+# the tests under NVIDIA's compute-sanitizer, which injects this library into
 # every process. Its own threads synchronize in code TSan does not
 # instrument, so TSan reports races inside it that do not involve umbra's
 # memory.

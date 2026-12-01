@@ -19,7 +19,7 @@ namespace is made of the repository, the version and the image ID, and the
 packages and relationships are sorted. Needs docker, with the image loaded,
 and git.
 
-Usage: python3 -m forge sbom IMAGE --output FILE
+Usage: python3 -m forge image --sbom IMAGE --output FILE
 """
 
 import argparse

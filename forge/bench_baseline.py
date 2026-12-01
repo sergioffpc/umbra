@@ -21,7 +21,7 @@ run has no results.
 Needs the GitHub Actions variables GITHUB_API_URL, GITHUB_REPOSITORY and
 GITHUB_RUN_ID, and a token with ``actions: read`` in GH_TOKEN.
 
-Usage: python3 -m forge bench-baseline
+Usage: python3 -m forge bench --baseline
 """
 
 import argparse

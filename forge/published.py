@@ -7,7 +7,7 @@ that build the image run only when it is missing, and, when it is published,
 ``sha256``, the digest a Dockerfile built on the image pins it by. Needs
 docker, logged in to the registry.
 
-Usage: python3 -m forge published REF
+Usage: python3 -m forge image --published REF
 """
 
 import argparse

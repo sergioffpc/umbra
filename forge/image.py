@@ -9,7 +9,7 @@ and the digest of its manifest in the registry to ``sha256``, by which the
 release image's Dockerfile pins it. It needs docker, logged in to the
 registry.
 
-Usage: python3 -m forge image
+Usage: python3 -m forge image --resolve
 """
 
 import argparse

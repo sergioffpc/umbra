@@ -11,7 +11,7 @@ committed, and GitHub verifies the signatures in CI.
 
 When the refs and commits are valid, the checks the push needs run on the
 working tree. They follow the files the new commits change, those on no
-branch of the remote yet, each of the kind ``python3 -m forge changes``
+branch of the remote yet, each of the kind ``python3 -m forge ci --changes``
 gives it (forge/changes.py):
 
 - the shared validators run over every changed file still present;

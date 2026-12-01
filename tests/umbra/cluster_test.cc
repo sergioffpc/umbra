@@ -19,10 +19,10 @@
 //
 // The workers find their coordinator by mDNS, which needs an interface with
 // multicast other than loopback. The test runs in a network namespace of its
-// own, where `python3 -m forge check-cluster` creates one, umbra0, and names
-// it in UMBRA_TEST_INTERFACE (CONTRIBUTING.md, Testing policy); it needs
-// CAP_NET_ADMIN there, so it carries the CTest label `cluster`, which the
-// test presets leave out.
+// own, where `python3 -m forge check --label cluster` creates one, umbra0,
+// and names it in UMBRA_TEST_INTERFACE (CONTRIBUTING.md, Testing policy); it
+// needs CAP_NET_ADMIN there, so it carries the CTest label `cluster`, which
+// the test presets leave out.
 //
 // 1. Render the scene on cpu0 alone: the reference.
 // 2. Start a coordinator with no device of its own and two workers, A and
@@ -332,7 +332,8 @@ TEST(ClusterTest, WorkersFailLeaveAndJoinWhileTheRunRenders) {
   const char* const interface = std::getenv("UMBRA_TEST_INTERFACE");
   ASSERT_NE(interface, nullptr)
       << "UMBRA_TEST_INTERFACE is not set: run this test with "
-         "`python3 -m forge check-cluster`, which creates its network";
+         "`python3 -m forge check --label cluster`, which creates its "
+         "network";
   const std::string scene = UMBRA_TEST_SCENE;
   const std::string frames =
       std::format("--frames={}..{}", kFirstFrame, kLastFrame);

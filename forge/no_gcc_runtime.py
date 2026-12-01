@@ -12,7 +12,7 @@ lack. Needs llvm-readelf and ldd. ``python3 -m forge audit`` checks the
 build trees with it, the deps workflow the toolchain and deps images, and
 verify-toolchain its test programs.
 
-Usage: python3 -m forge no-gcc-runtime PATH...
+Usage: python3 -m forge audit --no-gcc-runtime PATH...
 """
 
 import argparse
