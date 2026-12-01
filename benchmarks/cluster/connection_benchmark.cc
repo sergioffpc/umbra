@@ -168,22 +168,32 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
   std::jthread drain([&peer = *ends->peer, &received, &failed] {
     for (;;) {
       const auto message = Await(peer);
+      // An error or a close: either way no more messages come, so the
+      // sender must stop waiting for them. The sender's own Close after the
+      // loop ends here too, when nobody waits any more.
       if (!message.has_value() || message->status != ReceiveStatus::kMessage) {
-        failed.store(!message.has_value(), std::memory_order_release);
+        failed.store(true, std::memory_order_release);
         return;
       }
       received.fetch_add(1, std::memory_order_release);
     }
   });
+  // The messages that left: a failed send ends the case, so the drain is
+  // never waited on for a message that was not sent.
   std::uint64_t sent = 0;
+  bool sending = true;
   for (auto _ : state) {
     for (std::uint64_t message = 0; message < batch; ++message) {
       if (!ends->own->Send(MessageKind::kChangeSet, payload).has_value()) {
         state.SkipWithError("a send failed");
+        sending = false;
         break;
       }
+      ++sent;
     }
-    sent += batch;
+    if (!sending) {
+      break;
+    }
     while (received.load(std::memory_order_acquire) < sent &&
            !failed.load(std::memory_order_acquire)) {
       std::this_thread::yield();
