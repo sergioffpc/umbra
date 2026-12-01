@@ -84,14 +84,21 @@
 // block ends the product for the worker. A worker that left renders nothing
 // more of the run.
 //
-// The passes a worker returns need a device that still holds their frame.
-// The coordinator's own devices, which wait for them, always do. A
-// coordinator with no device of its own keeps one worker on a frame while
-// a product of it may still have passes returned: a worker that may render
-// the product moves to a later frame only while another one that holds
-// none of its passes may render it too. Passes returned once no worker may
-// render them are lost, with a warning, and the product has fewer samples
-// than it asks for.
+// The passes a worker returns need a device that holds their frame. The
+// coordinator's own devices, which wait for them, always do. With no device
+// of its own, the coordinator sends a worker that finds nothing left of its
+// product back to an earlier product with passes returned that no other
+// worker is on or may move to (docs/adr/0027-devices-run-one-frame-ahead.md):
+// of a frame its devices hold, or of the oldest frame in flight, whose
+// snapshot the coordinator keeps until it is merged. To that frame, the
+// coordinator rebuilds the worker's render data first: the snapshot, with
+// every id its devices hold removed, to commit at once, then the change
+// sets after it again, which its devices commit as they move forward. The
+// worker renders the returned passes as a stint, a product of a number of
+// its own that shares the earlier product's counter, and its films of the
+// product are combined into one before the merge. Passes returned once no
+// worker may render them are lost, with a warning, and the product has
+// fewer samples than it asks for.
 //
 // The coordinator renders as it would alone, its own devices taking
 // batches from each product's counter, and Workers, a device of its render,
@@ -184,6 +191,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "umbra/cluster/connection.h"
@@ -325,6 +333,9 @@ class Workers final : public device::Device {
   struct MemberState;
   // A product being rendered, while its Render runs, defined there too.
   struct Product;
+  // A rebuild of a member's render data to an earlier frame, defined there
+  // too.
+  struct Rebuild;
 
   // Whether the run's first commit has gone out.
   enum class Run : std::uint8_t {
@@ -355,16 +366,23 @@ class Workers final : public device::Device {
   // A film a Render took in.
   struct TakenFilm {
     // The member that sent it; never null.
-    Member* member;
+    Member* member = nullptr;
+    // The number it rendered the product under: the product's, or that of
+    // a stint of it (Product::stint_of).
+    std::uint32_t number = 0;
     // The film; null when the member was lost before it was taken in, or
     // left with none.
-    const Film* UMBRA_NULLABLE film;
+    const Film* UMBRA_NULLABLE film = nullptr;
   };
 
   // The films a Render took in, gathered for the merge.
   struct GatheredFilms {
-    // The films that hold passes, viewing what the members sent.
+    // The films that hold passes, one per member, viewing what the members
+    // sent, or `combined`.
     std::vector<SessionFilm> films;
+    // The means of the films of a member that rendered the product in more
+    // than one stint, combined into one, which `films` views.
+    std::vector<std::vector<float>> combined;
     // The passes they hold.
     device::PassRanges ranges;
     // How many those are.
@@ -569,19 +587,58 @@ class Workers final : public device::Device {
   // which it has.
   [[nodiscard]] static bool CanMoveTo(const MemberState& state,
                                       const Product& product);
-  // Whether `state`'s member, with no device of the coordinator's own,
-  // must stay on an earlier frame than `later`'s: an open product of it,
-  // which it may render, may yet have passes returned, and no other member
-  // that holds none of its passes may render it.
-  [[nodiscard]] bool ShouldStayBehind(const MemberState& state,
-                                      const Product& later) const
+  // Whether `state`'s member, which renders, may go back to `product`, a
+  // product it cannot move to (CanMoveTo), with no device of the
+  // coordinator's own: one it has passed, of its frame or the next, or one
+  // of a frame before its own that the copy of the stage holds, so that it
+  // can rebuild its render data to it.
+  [[nodiscard]] bool CanGoBackTo(const MemberState& state,
+                                 const Product& product) const
       UMBRA_REQUIRES(mutex_);
-  // Whether a member other than `state`'s, holding none of `product`'s
-  // passes, may still render it: one that would render what a member
-  // holding them returns.
-  [[nodiscard]] bool HasStandbyFor(const MemberState& state,
-                                   const Product& product) const
+  // Whether `state`'s member renders `product`, under its number or that of
+  // a stint of it.
+  [[nodiscard]] static bool IsOn(const MemberState& state,
+                                 const Product& product);
+  // Whether a member other than `state`'s renders `product`, or may move to
+  // it.
+  [[nodiscard]] bool HasOtherFor(const MemberState& state,
+                                 const Product& product) const
       UMBRA_REQUIRES(mutex_);
+  // The first open product, in their order, that `state`'s member should go
+  // back to: one it may go back to, other than product `number`, with a
+  // pass at hand that no other member would take; null when there is none.
+  [[nodiscard]] Product* UMBRA_NULLABLE PlaceBehind(
+      const MemberState& state, std::optional<std::uint32_t> number) const
+      UMBRA_REQUIRES(mutex_);
+  // Has `member`, of `state`, which has no product, go back to `product`:
+  // a stint of it, under a number of its own, after a rebuild of its render
+  // data to the product's frame when its devices hold a later one.
+  void GoBack(Member& member, MemberState& state, Product& product)
+      UMBRA_REQUIRES(mutex_);
+  // Sends each rebuild recorded (MemberState::rebuild), until `stop`.
+  void SendRebuilds(const std::stop_token& stop)
+      UMBRA_EXCLUDES(mutex_, stage_mutex_);
+  // Waits until a rebuild is recorded, or `stop`.
+  void AwaitRebuild(const std::stop_token& stop) UMBRA_EXCLUDES(mutex_);
+  // The first member still connected with a rebuild recorded, and that
+  // rebuild, which it is no longer recorded, counted as owing `change_sets`
+  // more change sets; null when there is none.
+  [[nodiscard]] Member* UMBRA_NULLABLE TakeRebuild(Rebuild& rebuild,
+                                                   std::size_t change_sets)
+      UMBRA_EXCLUDES(mutex_);
+  // Whether a rebuild is recorded for a member still connected.
+  [[nodiscard]] bool HasRebuildToSend() const UMBRA_REQUIRES(mutex_);
+  // Sends `member` `rebuild`, of its render data from the copy of the
+  // stage, then the change sets kept after the copy's frame, each to commit
+  // as its devices move to its frame. Fails the member when the copy holds
+  // another frame than the rebuild's, or a change set kept does not read.
+  void SendRebuild(Member& member, const Rebuild& rebuild)
+      UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
+  // Sends `member` the change sets kept after the copy of the stage, each
+  // behind its header, to commit as its devices move to its frame; gives
+  // the first failure to send.
+  [[nodiscard]] std::expected<void, core::Error> SendKept(Member& member)
+      UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
   // Whether an open product after product `number` that `state`'s member
   // may move to has a pass at hand.
   [[nodiscard]] bool HasPlaceAfter(const MemberState& state,
@@ -640,10 +697,18 @@ class Workers final : public device::Device {
   // failure of a member of it.
   [[nodiscard]] std::expected<std::vector<TakenFilm>, core::Error> AwaitFilms(
       std::uint32_t number) UMBRA_EXCLUDES(mutex_);
-  // Takes into `taken` the film of every member of `product` that is in, or
-  // will never come; gives whether one is still to come.
+  // Takes into `taken` the films of `product` and of its stints, as
+  // TakeFilms does; gives whether one is still to come.
+  [[nodiscard]] std::expected<bool, core::Error> TakeStintFilms(
+      Product& product,
+      std::map<std::pair<std::uint32_t, std::uint32_t>, TakenFilm>& taken)
+      UMBRA_REQUIRES(mutex_);
+  // Takes into `taken`, by session id and number, the film of every member
+  // of `product` that is in, or will never come; gives whether one is still
+  // to come.
   [[nodiscard]] std::expected<bool, core::Error> TakeFilms(
-      Product& product, std::map<std::uint32_t, TakenFilm>& taken)
+      Product& product,
+      std::map<std::pair<std::uint32_t, std::uint32_t>, TakenFilm>& taken)
       UMBRA_REQUIRES(mutex_);
   // Takes in `film`, `member`'s of `product`: counts its passes into the
   // progress. Fails when it is not laid out as the product's, or holds more
@@ -653,36 +718,44 @@ class Workers final : public device::Device {
       const Film& film);
   // Whether a worker may still render a pass of `product`: one on it, one
   // still on an earlier product that may move to it, one with passes of it
-  // held, which may return them as it leaves, or one catching up, which may
-  // move to it.
+  // held, which may return them as it leaves, one that may go back to it,
+  // or one catching up, which may move to it.
   [[nodiscard]] bool HasWorkerToWaitFor(const Product& product) const
       UMBRA_REQUIRES(mutex_);
-  // Closes product `number`: a late request gets an empty block, and the
-  // coordinator's devices stop waiting for a block to come back. Warns,
-  // when the product `rendered` without error, that passes workers
-  // returned as they left are left unrendered, with no device of the
-  // coordinator's to take them.
-  void EndProduct(std::uint32_t number,
-                  const std::expected<void, core::Error>& rendered)
+  // Whether `state`'s member holds passes of `product`, handed to it in the
+  // product or a stint of it and not counted in a film.
+  [[nodiscard]] static bool IsHoldingPassesOf(const MemberState& state,
+                                              const Product& product);
+  // Closes product `number`, and its stints: a late request gets an empty
+  // block, and the coordinator's devices stop waiting for a block to come
+  // back. Warns, when the product `rendered` without error, that passes
+  // workers returned as they left are left unrendered, with no device of
+  // the coordinator's to take them. Gives the numbers of the product and
+  // of its stints.
+  [[nodiscard]] std::vector<std::uint32_t> EndProduct(
+      std::uint32_t number, const std::expected<void, core::Error>& rendered)
       UMBRA_EXCLUDES(mutex_);
-  // Forgets every member's part in product `number`, and its films.
-  void Forget(std::uint32_t number) UMBRA_EXCLUDES(mutex_);
-  // Merges `films`, of product `number`, laid out as `layout`, in the order
-  // of their session ids, into `film`, as holding the first passes of each
+  // Forgets every member's part in the products `numbers`, and its films.
+  void Forget(std::span<const std::uint32_t> numbers) UMBRA_EXCLUDES(mutex_);
+  // Merges `films`, of one product, laid out as `layout`, in the order of
+  // their session ids, into `film`, as holding the first passes of each
   // member's blocks, as many as its film holds; leaves it with no pass when
   // they rendered none. Keeps each member's figures of the product, by
   // `passes`, in render_workers_.
   [[nodiscard]] std::expected<void, core::Error> MergeFilms(
-      std::uint32_t number, std::span<const TakenFilm> films,
-      const device::PassCounter& passes, const device::FilmLayout& layout,
-      device::HostFilm& film) UMBRA_EXCLUDES(mutex_);
-  // Gathers `films`, of product `number`, in the order of their session
-  // ids, and keeps each member's figures of the product, by `passes`, in
-  // render_workers_.
-  [[nodiscard]] GatheredFilms GatherFilms(std::uint32_t number,
-                                          std::span<const TakenFilm> films,
+      std::span<const TakenFilm> films, const device::PassCounter& passes,
+      const device::FilmLayout& layout, device::HostFilm& film)
+      UMBRA_EXCLUDES(mutex_);
+  // Gathers `films`, of one product, in the order of their session ids, the
+  // films of each member's stints combined into one, and keeps each
+  // member's figures of the product, by `passes`, in render_workers_.
+  [[nodiscard]] GatheredFilms GatherFilms(std::span<const TakenFilm> films,
                                           const device::PassCounter& passes)
       UMBRA_EXCLUDES(mutex_);
+  // Adds `film`, `session`'s, to `gathered`: combined with the last film
+  // gathered when that is `session`'s too, of an earlier stint.
+  static void AddFilm(std::uint32_t session, const device::FilmView& film,
+                      GatheredFilms& gathered);
   // The figures of `taken`'s member in its product, whose part is `part`,
   // with `film`, its film.
   [[nodiscard]] static device::WorkerFigures FiguresOf(const TakenFilm& taken,
@@ -749,6 +822,9 @@ class Workers final : public device::Device {
       UMBRA_GUARDED_BY(mutex_);
   // See Run.
   Run run_ UMBRA_GUARDED_BY(mutex_) = Run::kBeforeFirstCommit;
+  // stage_frame_ as of its last change, for what decides under mutex_
+  // alone whether a member can rebuild its render data to a frame.
+  std::uint32_t staged_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The commits so far: the number of the next frame.
   std::uint32_t frames_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The products whose Render runs, by number.
@@ -780,6 +856,8 @@ class Workers final : public device::Device {
   std::jthread accepting_;
   // Sends the heartbeats, until the destructor stops it.
   std::jthread beating_;
+  // Sends the rebuilds, until the destructor stops it.
+  std::jthread rebuilding_;
 };
 
 }  // namespace umbra::remote

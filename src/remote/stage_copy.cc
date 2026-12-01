@@ -16,9 +16,14 @@
 //    not read back is a fault that ends the process.
 // 3. A snapshot views every prim held, kind by kind in the order of ids, as
 //    the additions of one change set, and writes it as any.
+// 4. The ids a device holds after later change sets start from the copy's
+//    ids, kind by kind; each change set then drops those it removes and
+//    adds those it adds, an update keeping its id. A rebuild is the
+//    snapshot, with those ids as its removals.
 
 #include "stage_copy.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdlib>
@@ -116,6 +121,28 @@ std::vector<ViewOf<kKind>> ViewsOf(
   return views;
 }
 
+// The ids of `held`, the prims of one kind, then of each of `later`'s
+// changes of that kind, `kind` of each, applied in order.
+template <typename Id, typename Kind>
+std::vector<Id> IdsAfter(const std::map<Id, ReceivedChangeSet>& held,
+                         std::span<const device::ChangeSet> later, Kind kind) {
+  std::vector<Id> ids;
+  ids.reserve(held.size());
+  for (const Id kept : std::views::keys(held)) {
+    ids.push_back(kept);
+  }
+  for (const device::ChangeSet& changes : later) {
+    const auto& of_kind = changes.*kind;
+    std::erase_if(ids, [&](Id removed) {
+      return std::ranges::contains(of_kind.removed, removed);
+    });
+    for (const auto& added : of_kind.added) {
+      ids.push_back(added.id);
+    }
+  }
+  return ids;
+}
+
 }  // namespace
 
 void StageCopy::Apply(const device::ChangeSet& changes) {
@@ -160,6 +187,39 @@ void StageCopy::WriteSnapshot(WireWriter& out) const {
   snapshot.cameras.added = cameras;
   snapshot.textures.added = textures;
   WriteChangeSet(snapshot, out);
+}
+
+StageCopy::HeldIds StageCopy::HeldAfter(
+    std::span<const device::ChangeSet> later) const {
+  return {
+      .prototypes = IdsAfter(prototypes_, later, kPrototypes),
+      .lights = IdsAfter(lights_, later, &device::ChangeSet::lights),
+      .materials = IdsAfter(materials_, later, &device::ChangeSet::materials),
+      .cameras = IdsAfter(cameras_, later, &device::ChangeSet::cameras),
+      .textures = IdsAfter(textures_, later, &device::ChangeSet::textures),
+  };
+}
+
+void StageCopy::WriteRebuild(const HeldIds& held, WireWriter& out) const {
+  // As WriteSnapshot, with the removals.
+  const auto prototypes = ViewsOf<kPrototypes>(prototypes_);
+  const auto lights = ViewsOf<&device::ChangeSet::lights>(lights_);
+  const auto materials = ViewsOf<&device::ChangeSet::materials>(materials_);
+  const auto cameras = ViewsOf<&device::ChangeSet::cameras>(cameras_);
+  const auto textures = ViewsOf<&device::ChangeSet::textures>(textures_);
+  device::ChangeSet rebuild;
+  rebuild.ids = ids_;
+  rebuild.prototypes.added = prototypes;
+  rebuild.prototypes.removed = held.prototypes;
+  rebuild.lights.added = lights;
+  rebuild.lights.removed = held.lights;
+  rebuild.materials.added = materials;
+  rebuild.materials.removed = held.materials;
+  rebuild.cameras.added = cameras;
+  rebuild.cameras.removed = held.cameras;
+  rebuild.textures.added = textures;
+  rebuild.textures.removed = held.textures;
+  WriteChangeSet(rebuild, out);
 }
 
 }  // namespace umbra::remote::internal

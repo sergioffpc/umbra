@@ -28,6 +28,11 @@
 //    feed's last block size is where the next product's feed starts. So the
 //    devices render each product from the frame it belongs to, and hold the
 //    frame they render while the next one's change set waits in the queue.
+//    A product of a frame before the one the devices hold, sent to render
+//    passes returned to a frame every other worker has left, waits for the
+//    rebuild that takes the devices back to it, which comes, to commit at
+//    once, on the data connection while the product comes on the control
+//    one.
 // 4. When the service ends, under the lock, the feed installed is stopped,
 //    so the devices finish the batch they hold and take no more, and
 //    released, so the rendering thread sends no film of it; the rendering
@@ -218,12 +223,13 @@ class Service {
   // no longer renders.
   [[nodiscard]] std::optional<NextWork> AwaitWork() UMBRA_EXCLUDES(mutex_);
   // Whether there is work to take: a change set to commit at once, or the
-  // oldest product, whose frame's change set has arrived.
+  // oldest product, whose frame's change set has arrived, and of no frame
+  // before the one the devices hold.
   [[nodiscard]] bool HasWork() const UMBRA_REQUIRES(mutex_);
   // Has every device commit `queued`, and answers; reports a failure, and
   // gives it.
-  [[nodiscard]] std::expected<void, Error> Commit(
-      const QueuedChangeSet& queued);
+  [[nodiscard]] std::expected<void, Error> Commit(const QueuedChangeSet& queued)
+      UMBRA_EXCLUDES(mutex_);
   // Renders the product of `message` on every device, and sends the film;
   // its work counts from `start`.
   void RenderProduct(const internal::ProductMessage& message,
@@ -297,6 +303,9 @@ class Service {
   std::deque<QueuedChangeSet> change_sets_ UMBRA_GUARDED_BY(mutex_);
   // The frame of the last change set arrived; none before the first.
   std::optional<std::uint32_t> arrived_frame_ UMBRA_GUARDED_BY(mutex_);
+  // The frame the devices hold: that of the last change set they
+  // committed; none before the first. Written by the rendering thread.
+  std::optional<std::uint32_t> held_frame_ UMBRA_GUARDED_BY(mutex_);
   // The products arrived and not yet started, in the order they were sent.
   std::deque<internal::ProductMessage> products_ UMBRA_GUARDED_BY(mutex_);
   // The feed of the product rendering; null between products.
@@ -605,8 +614,14 @@ bool Service::HasWork() const {
   if (std::ranges::any_of(change_sets_, IsAtOnce)) {
     return true;
   }
-  return !products_.empty() && arrived_frame_.has_value() &&
-         *arrived_frame_ >= products_.front().frame_number;
+  if (products_.empty() || !arrived_frame_.has_value()) {
+    return false;
+  }
+  const std::uint32_t frame = products_.front().frame_number;
+  // A product of a frame before the one the devices hold waits for the
+  // rebuild that takes them back to it, a change set to commit at once.
+  return *arrived_frame_ >= frame &&
+         (!held_frame_.has_value() || *held_frame_ <= frame);
 }
 
 std::expected<void, Error> Service::Commit(const QueuedChangeSet& queued) {
@@ -618,6 +633,10 @@ std::expected<void, Error> Service::Commit(const QueuedChangeSet& queued) {
       !committed.has_value()) {
     Fail(committed.error().message());
     return std::unexpected(std::move(committed.error()));
+  }
+  {
+    const std::scoped_lock lock(mutex_);
+    held_frame_ = queued.header.frame;
   }
   internal::CommittedMessage answer{
       .work = std::chrono::steady_clock::now() -

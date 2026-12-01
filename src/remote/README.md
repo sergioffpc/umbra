@@ -21,8 +21,9 @@ Public headers (`include/umbra/remote/`):
   suspends or is cancelled, hands out no more blocks: each worker finishes
   those it holds and sends its film. Those present at the run's first
   commit render it; without devices of its own, the coordinator waits
-  there for one, and keeps one worker on a frame while passes of it may
-  still be returned. One that joins later catches up from a snapshot of
+  there for one, and sends a worker back to passes returned to a frame
+  every other one has left, rebuilding its render data from the snapshot
+  of that frame first when its devices have moved on. One that joins later catches up from a snapshot of
   the stage of the oldest frame in flight, then renders a product with a
   pass at hand. A worker silent for 5 s, or whose connection closes before
   it leaves, is lost: every pass of its blocks not in a film taken in goes

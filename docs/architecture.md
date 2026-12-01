@@ -670,18 +670,27 @@ worker whose request finds no pass at hand of its product, while a later
 product it may move to has one, gets an empty block: it sends its film and
 moves to that product while the others finish theirs, so that the tail of
 a product, the last blocks a few workers still render, keeps no other
-worker idle. A worker never goes back to a product it left. `Workers` is a
-device that renders several products at once
-(`device::ProductOverlap::kSeveral`): the render delegate's frame pipeline
+worker idle. A worker goes back to a product it left only for passes
+returned to it, as below. `Workers` is a device that renders several
+products at once (`device::ProductOverlap::kSeveral`): the render delegate's frame pipeline
 calls `Render` for each product on a thread of its own, once `AwaitRoomFor`
 finds a worker with nothing left to render, and each `Render` waits for
 the films of its own product while the workers that left it render the
 next. The passes a worker returns as it leaves, or fails, need a device
-that still holds their frame: the coordinator's own devices, which wait
-for them, always do. With `--devices=none`, `Workers` keeps a worker on a
-frame while a product of it may still have passes returned: a worker that
-may render it moves to a later frame only while another one that holds
-none of its passes may render it too.
+that holds their frame: the coordinator's own devices, which wait for
+them, always do. With `--devices=none`, a worker that finds nothing left
+of its product goes back to an earlier product with passes returned that
+no other worker is on or may move to, of a frame its devices hold or of
+the oldest frame in flight, whose snapshot `Workers` keeps until that
+frame is merged ([0027](adr/0027-devices-run-one-frame-ahead.md)). When
+its devices hold a later frame, `Workers` first rebuilds its render data
+to that frame, from a thread of its own under the stage lock: the
+snapshot, with every id the worker's devices hold removed, committed at
+once, then the change sets kept after it, which its devices commit again
+as they move forward. The worker renders the returned passes as a stint,
+a product of a number of its own that shares the earlier product's
+counter and returned passes, and `Render` combines its films of the
+product into one, weighted by their passes, before the merge.
 
 A worker leaves a run cleanly on SIGINT or SIGTERM
 ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): its feed
