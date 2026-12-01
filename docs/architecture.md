@@ -1008,7 +1008,10 @@ and with no minimum. The jobs and their caches are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands). The debug and release
 presets also build the Google Benchmark executables of `benchmarks/`, one
 per module, which time public seams on seeded synthetic scenes and gate
-nothing. `forge bench` runs them on the release build and files the results
+nothing. `forge bench` runs them on the release build, renders generated
+scenes, and production scenes from a path the user gives, with
+`umbra render --stats`, reading the report's figures as macro cases
+without a timer of its own, and files the results
 of each run by commit and machine under `build/bench/results/`, and
 `forge bench-compare` compares two runs case by case
 ([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)).

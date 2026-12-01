@@ -1043,7 +1043,11 @@ COMMANDS = (
             " <date>-<commit>-<machine>.json, the machine a hash of the CPU,"
             " its cores, the GPUs and the architecture. A build type other"
             " than Release is refused, and a CPU frequency governor other than"
-            " performance is warned about."
+            " performance is warned about. The macro tier renders the scenes"
+            " generated in build/bench/scenes, and the production scenes the"
+            " environment variable UMBRA_BENCH_SCENES names (paths separated"
+            " by ':', each a USD file or a directory of them), with"
+            " umbra render --stats."
         ),
     ),
     Command(

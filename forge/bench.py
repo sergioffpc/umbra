@@ -2,8 +2,12 @@
 # Copyright The Umbra Authors
 """Runs the benchmarks of the release build and files their results.
 
-Each benchmark executable of build/release/bin runs with Google Benchmark's
-JSON output, and every case of every executable goes into one results file,
+Two tiers of cases run. The micro tier is the Google Benchmark cases: each
+benchmark executable of build/release/bin runs with Google Benchmark's JSON
+output. The macro tier renders whole scenes with umbra and reads the
+figures of its --stats report (forge/bench_macro.py), on the scenes that
+forge/bench_scenes.py generates first, which some micro cases open too.
+Every case of both goes into one results file,
 build/bench/results/<date>-<commit>-<machine>.json:
 
 - ``date``: when the run started, UTC, ``YYYYMMDDTHHMMSSZ``;
@@ -15,15 +19,18 @@ build/bench/results/<date>-<commit>-<machine>.json:
 
 The file holds ``schema`` (1), ``date``, ``commit`` (in full), ``suite``,
 ``machine``, the ``context`` of the run (benchmarks/main.cc) and ``cases``,
-each with its ``name``, ``tier`` (``micro``), ``executable``, the
-``seconds`` of an iteration in each repetition, their ``median``, ``q1``
+each with its ``name``, ``tier`` (``micro`` or ``macro``), ``executable``,
+the ``seconds`` of an iteration in each repetition (of a phase in each run,
+for a macro case), their ``median``, ``q1``
 and ``q3`` (Hyndman and Fan's definition 7, as benchmarks/micro.cc), and
-the median of each counter over the repetitions.
+the median of each counter over the repetitions. A run of the macro tier
+alone takes its context from a benchmark executable's ``--umbra_context``.
 
 The suites:
 
-- ``quick``: the micro defaults, 5 repetitions after a 0.5 s warm-up;
-- ``full``: 10 repetitions, and the cases' larger sizes;
+- ``quick``: the micro defaults, 5 repetitions after a 0.5 s warm-up, and
+  3 renders of each scene after one dropped;
+- ``full``: 10 repetitions, and the cases' larger sizes, and 7 renders;
 - ``smoke``: every case once, without warm-up, to catch a case that
   crashes; its numbers mean nothing.
 
@@ -35,7 +42,7 @@ between repetitions. A case that fails, or an executable that crashes,
 fails the command; a slower number never does.
 
 Usage: python3 -m forge bench [--suite quick|full|smoke] [--label gpu]
-    [--tier micro] [--filter REGEX]
+    [--tier micro|macro] [--filter REGEX]
 """
 
 import argparse
@@ -53,6 +60,8 @@ import tempfile
 from typing import Any
 
 from checks import git
+from forge import bench_macro
+from forge import bench_scenes
 from forge import github
 
 RESULTS_DIR = git.REPO_ROOT / "build" / "bench" / "results"
@@ -60,7 +69,7 @@ BIN_DIR = git.REPO_ROOT / "build" / "release" / "bin"
 # The version of the results file's layout.
 SCHEMA = 1
 SUITES = ("quick", "full", "smoke")
-TIERS = ("micro",)
+TIERS = ("micro", "macro")
 LABELS = ("gpu",)
 # The executable of the cases that need a GPU: --label gpu runs only it,
 # and without a label it is left out.
@@ -251,6 +260,27 @@ def run_executable(
             ) from error
 
 
+def machine_context(path: pathlib.Path) -> dict[str, str]:
+    """Returns the context that the benchmark executable `path` records,
+    without running a case: that of a run of the macro tier alone.
+
+    Raises:
+        RunError: It failed, or its output cannot be read.
+    """
+    printed = subprocess.run(
+        [str(path), "--umbra_context"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if printed.returncode:
+        raise RunError(f"{path.name} exited with status {printed.returncode}")
+    try:
+        return dict(json.loads(printed.stdout).get("context", {}))
+    except json.JSONDecodeError as error:
+        raise RunError(f"{path.name}: unreadable context: {error}") from error
+
+
 def check_build_type(context: Mapping[str, str]) -> None:
     """Refuses the numbers of a build other than Release.
 
@@ -308,7 +338,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     context: dict[str, str] = {}
     found: list[dict[str, Any]] = []
     try:
-        for path in executables(args.label):
+        # The micro tier's session cases open the generated scenes too.
+        for name in bench_scenes.SCENES:
+            bench_scenes.generate(name)
+        paths = executables(args.label)
+        for path in paths if args.tier in (None, "micro") else []:
             output = run_executable(path, args.suite, args.pattern)
             if output is None:
                 continue
@@ -317,7 +351,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 warn_of_governor(context)
             check_build_type(output.get("context", {}))
             found.extend(cases(output, path.name))
-    except RunError as error:
+        if args.tier in (None, "macro"):
+            if not context and paths:
+                context = machine_context(paths[0])
+                warn_of_governor(context)
+                check_build_type(context)
+            found.extend(
+                bench_macro.measure(args.suite, args.label, args.pattern)
+            )
+    except (RunError, bench_macro.MacroError, bench_scenes.SceneError) as error:
         github.error(str(error))
         return 1
     if not found:

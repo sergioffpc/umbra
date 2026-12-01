@@ -229,7 +229,9 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
     bench_options.add_argument(
         "--tier",
         choices=bench.TIERS,
-        help="run only the cases of a tier: micro, the Google Benchmark cases",
+        help="run only the cases of a tier: micro, the Google Benchmark"
+        " cases; macro, whole renders of umbra on scenes, measured by"
+        " --stats",
     )
     bench_options.add_argument(
         "--filter",

@@ -5,11 +5,12 @@
 # directory per module, mirroring src/ as tests/ does, and one executable
 # each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
 #
-#   cluster/     umbra_cluster_benchmarks the connections between machines;
-#   device/      umbra_device_benchmarks  the CPU device and the films' merge;
-#   device/gpu/  umbra_gpu_benchmarks     the GPU device, with the GPU module;
-#   remote/      umbra_remote_benchmarks  the coordinator and its workers;
-#   umbra/       umbra_app_benchmarks     the umbra program's own parts.
+#   cluster/     umbra_cluster_benchmarks   the connections between machines;
+#   delegate/    umbra_delegate_benchmarks  a session opened on a scene;
+#   device/      umbra_device_benchmarks    the CPU device, the films' merge;
+#   device/gpu/  umbra_gpu_benchmarks       the GPU device (GPU module);
+#   remote/      umbra_remote_benchmarks    the coordinator, its workers;
+#   umbra/       umbra_app_benchmarks       the umbra program's own parts.
 #
 # Every executable links umbra_benchmark_support: the synthetic scenes of
 # fixtures/ and the films the merge cases fold, and the defaults of a micro
@@ -30,6 +31,7 @@ target_link_libraries(umbra_benchmark_main PRIVATE umbra_benchmark_support)
 umbra_apply_settings(umbra_benchmark_main)
 
 add_subdirectory(cluster)
+add_subdirectory(delegate)
 add_subdirectory(device)
 add_subdirectory(remote)
 add_subdirectory(umbra)

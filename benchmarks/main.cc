@@ -58,12 +58,17 @@
 // the last. A flag given on the command line overrides its default, so
 // that `forge bench` sets them per suite.
 //
+// `--umbra_context` runs no case: it writes the context alone to stdout,
+// as the JSON of a run with no case, so that `forge bench` files a run of
+// the macro tier, which runs none of these cases, under the same machine.
+//
 // How:
 //
 // 1. Configure the floating-point state of the thread.
 // 2. Put the default flags before the command line's.
-// 3. Add umbra's context, then register the allocation counter.
-// 4. Run the cases the filter selects.
+// 3. Add umbra's context; with --umbra_context, write it and stop.
+// 4. Register the allocation counter and run the cases the filter
+//    selects.
 
 #include <benchmark/benchmark.h>
 #include <malloc.h>
@@ -77,6 +82,7 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iterator>
 #include <span>
 #include <string>
@@ -114,6 +120,9 @@ constexpr std::string_view kDefaultFlags[] = {
     "--benchmark_repetitions=5",
     "--benchmark_enable_random_interleaving=true",
 };
+
+// The flag that writes the context and runs no case.
+constexpr std::string_view kContextFlag = "--umbra_context";
 
 // What the allocator counted since the last Start, on every thread.
 // Constant-initialized, since the allocator runs before any static
@@ -380,7 +389,14 @@ int main(int argc, char** argv) {
   for (std::string& flag : defaults) {
     args.push_back(flag.data());
   }
-  args.insert(args.end(), given.begin() + 1, given.end());
+  bool context_only = false;
+  for (char* arg : given.subspan(1)) {
+    if (std::string_view(arg) == kContextFlag) {
+      context_only = true;
+    } else {
+      args.push_back(arg);
+    }
+  }
   int count = static_cast<int>(args.size());
   // argv's terminating null, past the count.
   args.push_back(nullptr);
@@ -390,6 +406,15 @@ int main(int argc, char** argv) {
     return 1;
   }
   AddUmbraContext();
+  if (context_only) {
+    benchmark::JSONReporter reporter;
+    reporter.SetOutputStream(&std::cout);
+    reporter.SetErrorStream(&std::cerr);
+    reporter.ReportContext(benchmark::BenchmarkReporter::Context());
+    reporter.Finalize();
+    benchmark::Shutdown();
+    return 0;
+  }
   AllocationCounter allocations;
   benchmark::RegisterMemoryManager(&allocations);
   benchmark::RunSpecifiedBenchmarks();
