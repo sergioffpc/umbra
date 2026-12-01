@@ -115,14 +115,12 @@ struct DeviceFilms {
   std::vector<std::chrono::nanoseconds> rendering;
 };
 
-// The time the batches of `log` took, summed.
-std::chrono::nanoseconds RenderingOf(const device::BatchLog& log) {
-  std::chrono::nanoseconds total{0};
-  for (const device::BatchRecord& record : log.records()) {
-    total += record.time;
-  }
-  return total;
-}
+// The batches a device's log keeps on a worker. The worker reads only the
+// log's time, which sums every batch whether kept or not, so one record is
+// enough to turn the timing on; its size never follows the samples per
+// pixel, a number from the network, which could otherwise ask a log of
+// 2^32 records of each device.
+constexpr std::size_t kLoggedBatches = 1;
 
 // One service of a coordinator: the threads of the worker's side.
 class Service {
@@ -583,14 +581,13 @@ std::expected<DeviceFilms, Error> Service::RenderOn(
       .films = std::vector<device::HostFilm>(devices_.size()),
       .rendering = {},
   };
-  // Each batch is recorded, so that a device's render time leaves out its
+  // Each batch is timed, so that a device's render time leaves out its
   // waits for blocks: a worker's device that finds none waits until the
-  // product ends. A log holds one batch per pass, the most a device
-  // renders, and costs two reads of the clock a batch.
+  // product ends. It costs two reads of the clock a batch.
   std::vector<device::BatchLog> logs;
   logs.reserve(devices_.size());
   for (std::size_t index = 0; index < devices_.size(); ++index) {
-    logs.emplace_back(frame.samples_per_pixel);
+    logs.emplace_back(kLoggedBatches);
   }
   feed.Start();
   if (auto rendered = device::OnEachDevice(
@@ -605,7 +602,8 @@ std::expected<DeviceFilms, Error> Service::RenderOn(
   }
   out.rendering.reserve(logs.size());
   for (const device::BatchLog& log : logs) {
-    out.rendering.push_back(RenderingOf(log));
+    out.rendering.push_back(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(log.time()));
   }
   return out;
 }

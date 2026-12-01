@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -58,6 +59,20 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
       });
   EXPECT_TRUE(rendered.has_value());
   return batches;
+}
+
+// A log of room for 2 batches handed 3 keeps the first 2, and its time is
+// that of all 3: a log smaller than the product's passes still times the
+// whole render.
+TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
+  BatchLog log(2);
+  log.Allocate();
+  for (std::uint32_t first = 0; first < 3; ++first) {
+    log.Record({.first = first, .passes = 1, .time = std::chrono::seconds(1)});
+  }
+  ASSERT_EQ(log.records().size(), 2U);
+  EXPECT_EQ(log.records()[1].first, 1U);
+  EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
 TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {

@@ -124,7 +124,7 @@ struct FilmHeader {
   // its devices' films, before their merge and the send.
   std::chrono::nanoseconds work{0};
   // Each of its devices' time rendering the product's batches, in the order
-  // of its devices: the times their BatchLogs recorded, summed. Unlike
+  // of its devices: the time of every batch their BatchLogs recorded. Unlike
   // `work`, it leaves out the time a device waits for a block or has none.
   std::vector<std::chrono::nanoseconds> rendering;
   // The floats of its means that follow: the film layout's, or 0 when it
