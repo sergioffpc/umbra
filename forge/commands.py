@@ -418,22 +418,29 @@ GPU_SANITIZER_RUNS = {
 }
 
 
+# A label regex that matches no label: it replaces the test preset's
+# exclusion of the CTEST_LABELS when a label selects the tests.
+NO_LABEL = "a^"
+
+
 def ctest_args(options: Options) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
+    The test preset gives the timeout and the output on failure; with a
+    label, the labelled tests run instead of the preset's selection.
+
     Args:
-        options: The preset, whose build tree is ``build/<preset>``, the
-            label that selects the tests, and the verbosity.
+        options: The preset, the label that selects the tests, and the
+            verbosity.
     """
-    if options.label is None:
-        return ["ctest", "--preset", options.preset, *options.test_flags()]
+    labels = (
+        [] if options.label is None else ["-L", options.label, "-LE", NO_LABEL]
+    )
     return [
         "ctest",
-        "--test-dir",
-        f"build/{options.preset}",
-        "--output-on-failure",
-        "-L",
-        options.label,
+        "--preset",
+        options.preset,
+        *labels,
         *options.test_flags(),
     ]
 

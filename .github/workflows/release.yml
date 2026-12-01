@@ -17,6 +17,8 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+# Each job's timeout-minutes is its usual duration with margin, so that a
+# hang ends the job instead of holding the runner for six hours.
 jobs:
   # The tag must be vX.Y.Z, annotated and signed, on a commit of main whose
   # CMake project version is X.Y.Z. Names the image and its tags: X.Y.Z,
@@ -24,6 +26,7 @@ jobs:
   # and git.
   tag:
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -65,6 +68,7 @@ jobs:
           - arch: arm64
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -194,6 +198,7 @@ jobs:
   index:
     needs: [tag, publish]
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -285,6 +290,7 @@ jobs:
   github-release:
     needs: index
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:

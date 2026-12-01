@@ -48,13 +48,17 @@
 # Adds an executable linked against the given modules.
 #
 #   umbra_add_test(<name> SOURCES <file>... [DEPENDS <module>...]
-#                  [LABELS <label>...])
+#                  [LABELS <label>...] [TIMEOUT <seconds>])
 #
 # Adds a GoogleTest executable registered with CTest, its tests carrying the
-# given CTest labels. Its main() configures the floating-point state of the
-# thread before running the tests. Tests that need a GPU carry the label
-# "gpu": the test presets leave them out, and
+# given CTest labels. Its main() (tests/main.cc) configures the
+# floating-point state of the thread before running the tests. Tests that
+# need a GPU carry the label "gpu": the test presets leave them out, and
 # `python3 -m forge check --label gpu` runs only them (see CMakePresets.json).
+# Each test has the time limit of its test preset, or TIMEOUT seconds when
+# its tests legitimately need more, with a comment saying why; one that
+# passes it gets SIGUSR1, on which main() prints the stacks of its threads,
+# and is killed UMBRA_TEST_STACKS_SECONDS later.
 #
 #   umbra_add_benchmark(<name> [SOURCES <file>...] [DEPENDS <module>...])
 #
@@ -189,8 +193,12 @@ function(umbra_add_executable name)
   umbra_apply_settings(${name})
 endfunction()
 
+# The seconds that a test passed its timeout has to print the stacks of its
+# threads with lldb before CTest kills it; CTest takes less than 60.
+set(UMBRA_TEST_STACKS_SECONDS 50)
+
 function(umbra_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;DEPENDS;LABELS")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "SOURCES;DEPENDS;LABELS")
   if(NOT TARGET umbra_test_main)
     find_package(GTest CONFIG REQUIRED)
     include(GoogleTest)
@@ -200,11 +208,20 @@ function(umbra_add_test name)
   endif()
   umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
   target_link_libraries(${name} PRIVATE umbra_test_main)
+  # SIGUSR1 is the kTimeoutSignal of tests/main.cc; without a TIMEOUT, the
+  # test preset's applies.
+  set(properties TIMEOUT_SIGNAL_NAME SIGUSR1
+                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
+  if(arg_TIMEOUT)
+    list(APPEND properties TIMEOUT ${arg_TIMEOUT})
+  endif()
+  # The labels stay one argument, a list, as LABELS takes them.
   if(arg_LABELS)
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES LABELS "${arg_LABELS}")
+                         PROPERTIES ${properties} LABELS "${arg_LABELS}")
   else()
-    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
+                         PROPERTIES ${properties})
   endif()
   umbra_add_coverage_object(${name})
 endfunction()

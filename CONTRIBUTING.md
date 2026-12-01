@@ -425,6 +425,12 @@ and `build-debug (arm64)`. On arm64, `audit` checks no GPU module, which
 arm64 does not build. `lint`, `conventions` and the other jobs run on amd64
 only.
 
+Every job of the workflows sets `timeout-minutes`, its usual duration (a
+cold compiler cache included) with margin, so that a hang ends the job
+instead of holding the runner for GitHub's default of six hours; a hung
+test ends sooner, at its own time limit (see [Testing
+policy](#testing-policy)).
+
 The rulesets of `develop` and `main` require `gate` in place of those
 jobs: a matrix job that a pull request does not need is reported under its
 unexpanded name, such as `build-debug (${{ matrix.arch }})`, so a ruleset
@@ -857,6 +863,18 @@ double focus_distance = 0.0;
   CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
   CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
   host's network is never changed.
+- A test has a time limit, so that a hang fails it instead of waiting
+  forever: the `execution.timeout` of its test preset in
+  `CMakePresets.json`, 300 seconds in debug, release and coverage and 900
+  under the sanitizers, which run the tests several times slower. A test
+  executable whose tests legitimately need more sets its own, with a comment
+  saying why: `umbra_add_test(... TIMEOUT <seconds>)`. A test over its limit
+  fails as `(Timeout)` with its name, and its output, which CTest shows,
+  ends with the backtrace of every thread of the process: CTest sends it
+  SIGUSR1, and the test's `main()` (`tests/main.cc`) has `lldb` attach to it
+  and print them before CTest kills it. This works wherever the tests run,
+  locally or in CI, with `forge check` or `ctest`, in every preset; the
+  stacks are in the job's log under the failed test.
 
 #### Benchmarks
 
