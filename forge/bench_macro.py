@@ -23,7 +23,9 @@ file system, a run whose figures are dropped, then 3 times (quick) or 7
 (full); smoke renders it once and keeps it. Each run renders into a run
 directory of its own under build/bench/tmp, deleted after it. Without a
 label the scene renders on the CPU devices, and with --label gpu on the
-GPUs.
+GPUs. Without a label, ``animated`` also renders on a cluster of workers
+on this machine, each on a CPU set of its own (forge/bench_cluster.py), the
+devices ``cluster``.
 
 The cases of a scene are named ``macro/<scene>/<devices>/<phase>``, a
 production scene's ``macro/external/<scene>/<devices>/<phase>``, and hold
@@ -38,7 +40,10 @@ once per run):
 - ``render``, ``merge``, ``denoise`` (only when a product denoises);
 - ``write``: with the bytes written, the time blocked on IO and the major
   faults;
-- ``frame``: the frames' whole time, with the frames and the peak RSS.
+- ``frame``: the frames' whole time, with the frames and the peak RSS;
+- ``steady``, for a scene of several frames: the seconds a frame takes
+  after the first, with the devices' occupancy, the share of the time they
+  could have rendered that they did.
 
 The denoise has cases of its own, on the Cornell box and the forest:
 their ``/Render/denoise`` settings render frames 1 to 5 of a 1920 x 1080
@@ -52,6 +57,7 @@ denoised a second, in millions.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
+import itertools
 import json
 import os
 import pathlib
@@ -93,6 +99,12 @@ DENOISE_SCENES = ("cornell_box", "forest")
 DENOISE_FRAMES = 5
 # Triangles or pixels in a million.
 MILLION = 1e6
+# The case of the frames after the first.
+STEADY = "steady"
+# The devices of the renders on a cluster of workers on this machine, and
+# the scenes rendered so.
+CLUSTER = "cluster"
+CLUSTER_SCENES = ("animated",)
 
 # A report's lines of one run, one per frame.
 Run = Sequence[Mapping[str, Any]]
@@ -304,6 +316,86 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     return cases
 
 
+def device_seconds(frame: Mapping[str, Any]) -> tuple[int, float] | None:
+    """Returns the devices that rendered a frame, its workers' included,
+    and the seconds they spent rendering it, summed over its products; None
+    when a worker's devices are not timed, as by an umbra before they were.
+    """
+    devices = 0
+    seconds = 0.0
+    for product in frame.get("products", []):
+        rendered = product["render"]
+        timed = list(rendered.get("devices", []))
+        for worker in rendered.get("workers", []):
+            if "devices" not in worker:
+                return None
+            timed += worker["devices"]
+        devices = max(devices, len(timed))
+        seconds += sum(device["seconds"] for device in timed)
+    return devices, seconds
+
+
+def frame_ends(run: Run) -> list[float]:
+    """Returns when each frame of a run ended, from the start of its load.
+
+    An umbra that does not report the ends renders one frame after the
+    other, so its frames' times add up to them, the load left out.
+    """
+    if all("end_seconds" in frame for frame in run):
+        return [frame["end_seconds"] for frame in run]
+    return list(itertools.accumulate(frame["seconds"] for frame in run))
+
+
+def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
+    """Returns the case of the steady state of a scene's runs, its frames
+    after the first, in the results' layout; none for a scene of one frame.
+
+    The frames after the first change little and start warm, as most of a
+    shot's do. Their wall time runs from the first frame's end to the
+    last's, by the ends the report gives, which holds even where frames
+    overlap and their own times add up to more. The case holds the seconds
+    a frame of each run, and the devices' occupancy: the seconds they spent
+    rendering over the seconds they could have, each frame's devices times
+    its wall time, from the end of the frame before. 1 is a render whose
+    devices never wait; a frame's tail, its sync, its commit and its write
+    lower it.
+
+    Args:
+        prefix: The case's name before ``steady``: "macro/animated/cpu".
+        runs: The report's lines of each run kept.
+    """
+    if not runs or any(len(run) < 2 for run in runs):
+        return []
+    seconds = []
+    occupancies = []
+    for run in runs:
+        ends = frame_ends(run)
+        seconds.append((ends[-1] - ends[0]) / (len(run) - 1))
+        busy = 0.0
+        capacity = 0.0
+        for frame, start, end in zip(run[1:], ends, ends[1:]):
+            timed = device_seconds(frame)
+            if timed is None:
+                break
+            busy += timed[1]
+            capacity += timed[0] * (end - start)
+        else:
+            if capacity > 0:
+                occupancies.append(busy / capacity)
+    counters: dict[str, float] = {"frames": len(runs[0]) - 1}
+    if occupancies:
+        counters["occupancy"] = statistics.median(occupancies)
+    return [
+        {
+            "name": f"{prefix}/{STEADY}",
+            "tier": "macro",
+            "executable": UMBRA.name,
+            **bench.summary(seconds),
+            "counters": counters,
+        }
+    ]
+
+
 def scenes() -> list[tuple[str, pathlib.Path, list[str]]]:
     """Returns the scenes to render: each one's name in the cases, its file
     and the options it renders with.
@@ -375,10 +467,11 @@ def shown(path: pathlib.Path) -> str:
 
 
 def render(
-    scene: pathlib.Path, options: Sequence[str], devices: str
+    scene: pathlib.Path, options: Sequence[str], devices: str | None
 ) -> list[dict[str, Any]]:
     """Renders `scene` once with --stats into a run directory of its own,
-    and returns its report's lines.
+    on `devices`, or on a cluster of workers on this machine for None
+    (forge/bench_cluster.py), and returns its report's lines.
 
     Raises:
         MacroError: umbra failed, or wrote no report.
@@ -386,17 +479,27 @@ def render(
     TMP_DIR.mkdir(parents=True, exist_ok=True)
     root = pathlib.Path(tempfile.mkdtemp(prefix="macro-", dir=TMP_DIR))
     try:
-        args = [
-            str(UMBRA.relative_to(git.REPO_ROOT)),
-            "-q",
-            "render",
-            shown(scene),
-            f"--devices={devices}",
-            "--stats",
-            f"--root={shown(root)}",
-            *options,
-        ]
-        print(f"+ {shlex.join(args)}", file=sys.stderr)
+        if devices is None:
+            args = [
+                sys.executable,
+                "-m",
+                "forge.bench_cluster",
+                shown(root),
+                shown(scene),
+                *options,
+            ]
+        else:
+            args = [
+                str(UMBRA.relative_to(git.REPO_ROOT)),
+                "-q",
+                "render",
+                shown(scene),
+                f"--devices={devices}",
+                "--stats",
+                f"--root={shown(root)}",
+                *options,
+            ]
+            print(f"+ {shlex.join(args)}", file=sys.stderr)
         sys.stdout.flush()
         status = subprocess.run(args, cwd=git.REPO_ROOT, check=False).returncode
         if status:
@@ -450,19 +553,32 @@ def measure(
         raise MacroError(str(error)) from error
     kind, devices = chosen_devices(label)
 
-    def kept_runs(path: pathlib.Path, options: Sequence[str]) -> list[Run]:
+    def kept_runs(
+        path: pathlib.Path, options: Sequence[str], on: str | None
+    ) -> list[Run]:
         if suite != "smoke":
-            render(path, options, devices)
-        return [render(path, options, devices) for _ in range(RUNS[suite])]
+            render(path, options, on)
+        return [render(path, options, on) for _ in range(RUNS[suite])]
 
+    renders: list[tuple[str, pathlib.Path, list[str], str | None]] = [
+        (f"macro/{name}/{kind}", path, options, devices)
+        for name, path, options in found_scenes
+    ]
+    if label is None:
+        renders += [
+            (f"macro/{name}/{CLUSTER}", path, options, None)
+            for name, path, options in found_scenes
+            if name in CLUSTER_SCENES
+        ]
     cases: list[dict[str, Any]] = []
-    for name, path, options in found_scenes:
-        prefix = f"macro/{name}/{kind}"
-        if not any(matches(f"{prefix}/{phase}") for phase in PHASES):
+    for prefix, path, options, on in renders:
+        if not any(matches(f"{prefix}/{phase}") for phase in (*PHASES, STEADY)):
             continue
-        runs = kept_runs(path, options)
+        runs = kept_runs(path, options, on)
         cases += [
-            found for found in fold(prefix, runs) if matches(found["name"])
+            found
+            for found in fold(prefix, runs) + steady(prefix, runs)
+            if matches(found["name"])
         ]
     for name in DENOISE_SCENES:
         prefix = f"macro/{name}/{kind}/denoise"
@@ -476,7 +592,7 @@ def measure(
             f"--settings={bench_scenes.DENOISE_SETTINGS}",
             f"--frames=1..{DENOISE_FRAMES}",
         ]
-        runs = kept_runs(path, options)
+        runs = kept_runs(path, options, devices)
         cases += [
             found
             for found in fold_denoise(prefix, runs)

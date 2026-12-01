@@ -759,7 +759,10 @@ jobs:
   # where one of the last runs was. It fails only when a test, a case or the
   # build does, never on a slower number, and leaves out the cases that need
   # a GPU. Not a required check: it runs on pushes to develop and on
-  # dispatched runs, not on pull requests.
+  # dispatched runs, not on pull requests. Its macro cases render one scene
+  # on a cluster of workers on the runner, in a network namespace of its
+  # own, so the container has CAP_SYS_ADMIN and CAP_NET_ADMIN, as the
+  # cluster job's does.
   bench:
     needs: [changes, image]
     if: >-
@@ -776,6 +779,7 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -884,6 +884,12 @@ slower number never does.
   window through `TevDisplay::Update` to a TCP sink of its own on the
   loopback, standing in for tev: the time per update, the bytes a second,
   and the `headroom` it leaves of the render's 250 ms display period.
+- `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
+  simulated devices of different speeds, threads that sleep for each
+  batch, take a product's passes from one `PassCounter`, and reports their
+  occupancy: the share of the product's wall time the devices spent on
+  batches, which the tail, the devices waiting for the last batches, lowers.
+  A ratio of times, it stays stable on a shared CI runner.
 
 ```sh
 cmake --build build/release
@@ -951,6 +957,16 @@ The macro cases (`forge/bench_macro.py`) render whole scenes with
   `macro/<scene>/<cpu|gpu>/denoise/cold` is the first frame's denoise,
   which sets the denoiser up, and `.../denoise/warm` the mean of the later
   frames', with the millions of pixels denoised a second.
+- A scene of several frames also has a `steady` case: the seconds a frame
+  takes after the first, from the first frame's end to the last's
+  (`end_seconds` of the report), and the devices' occupancy, the seconds
+  they rendered over the devices times that wall time.
+- Without a label, `animated` also renders on a cluster on this machine,
+  as `macro/animated/cluster/...` (`forge/bench_cluster.py`): a
+  coordinator with no device of its own and four workers, each on a CPU
+  device pinned to a CPU set of its own. Like the cluster test, it runs in
+  a network namespace of its own, which needs unprivileged user namespaces
+  or CAP_SYS_ADMIN and CAP_NET_ADMIN as root.
 
 `python3 -m forge bench-compare BASE NEW` compares two runs, each a results
 file or a commit, whose newest results file it takes, smoke runs left out. It matches the cases

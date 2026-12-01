@@ -265,5 +265,121 @@ class FoldDenoiseTest(unittest.TestCase):
             bench_macro.fold_denoise(DENOISE_PREFIX, runs)
 
 
+def timed_line(
+    end: float | None,
+    devices: dict[str, float],
+    workers: dict[str, list[float] | None] | None = None,
+    seconds: float = 1.0,
+) -> dict:
+    """Returns a report's line of a frame of `seconds` that ended `end`
+    seconds after the load started (no end, as an older umbra wrote),
+    whose one product rendered `devices` seconds on each device, and on
+    each worker each of its devices' seconds (none, as an older umbra
+    wrote)."""
+    render = {
+        "devices": [
+            {"name": name, "passes": 4, "seconds": rendered}
+            for name, rendered in devices.items()
+        ]
+    }
+    if workers is not None:
+        render["workers"] = []
+        for name, rendering in workers.items():
+            worker = {"name": name, "passes": 4, "work_seconds": 9.0}
+            if rendering is not None:
+                worker["devices"] = [
+                    {"name": f"cpu{index}", "seconds": device}
+                    for index, device in enumerate(rendering)
+                ]
+            render["workers"].append(worker)
+    timed = {"seconds": seconds, "products": [{"render": render}]}
+    if end is not None:
+        timed["end_seconds"] = end
+    return timed
+
+
+class SteadyTest(unittest.TestCase):
+    """The steady state of a scene of several frames: its frames after the
+    first."""
+
+    def test_times_a_frame_by_the_ends_of_the_frames_after_the_first(self):
+        # Frames 2 and 3 end 7 s after frame 1: 3.5 s a frame, though the
+        # first took 2 s.
+        runs = [
+            [
+                timed_line(2.0, {"cpu0": 1.0}),
+                timed_line(5.0, {"cpu0": 3.0}),
+                timed_line(9.0, {"cpu0": 4.0}),
+            ]
+        ]
+        (case,) = bench_macro.steady("macro/x/cpu", runs)
+        self.assertEqual(case["name"], "macro/x/cpu/steady")
+        self.assertEqual(case["tier"], "macro")
+        self.assertEqual(case["seconds"], [3.5])
+        self.assertEqual(case["counters"]["frames"], 2)
+
+    def test_occupancy_is_the_devices_render_over_their_wall_time(self):
+        # Frame 2: 3 s of wall, cpu0 renders 3 s and cpu1 1.5 s; frame 3:
+        # 4 s, both render 2 s. 8.5 s rendered of 2 x 7 s.
+        runs = [
+            [
+                timed_line(1.0, {"cpu0": 1.0, "cpu1": 1.0}),
+                timed_line(4.0, {"cpu0": 3.0, "cpu1": 1.5}),
+                timed_line(8.0, {"cpu0": 2.0, "cpu1": 2.0}),
+            ]
+        ]
+        (case,) = bench_macro.steady("macro/x/cpu", runs)
+        self.assertAlmostEqual(case["counters"]["occupancy"], 8.5 / 14)
+
+    def test_counts_each_device_of_a_worker(self):
+        # A coordinator of no device of its own: a's one device renders 1 s,
+        # b's two 0.5 s each, of 3 devices x 2 s.
+        workers = {"a": [1.0], "b": [0.5, 0.5]}
+        runs = [
+            [
+                timed_line(1.0, {}, workers),
+                timed_line(3.0, {}, workers),
+            ]
+        ]
+        (case,) = bench_macro.steady("macro/x/cluster", runs)
+        self.assertAlmostEqual(case["counters"]["occupancy"], 2.0 / 6)
+
+    def test_leaves_out_the_occupancy_of_workers_without_device_times(self):
+        workers = {"a": None}
+        runs = [[timed_line(1.0, {}, workers), timed_line(3.0, {}, workers)]]
+        (case,) = bench_macro.steady("macro/x/cluster", runs)
+        self.assertEqual(case["seconds"], [2.0])
+        self.assertNotIn("occupancy", case["counters"])
+
+    def test_adds_up_the_frames_of_a_report_without_their_ends(self):
+        # An umbra whose frames never overlap: frames 2 and 3 take 2 s and
+        # 4 s, and cpu0 renders 1 s of each.
+        runs = [
+            [
+                timed_line(None, {"cpu0": 1.0}),
+                timed_line(None, {"cpu0": 1.0}, seconds=2.0),
+                timed_line(None, {"cpu0": 1.0}, seconds=4.0),
+            ]
+        ]
+        (case,) = bench_macro.steady("macro/x/cpu", runs)
+        self.assertEqual(case["seconds"], [3.0])
+        self.assertAlmostEqual(case["counters"]["occupancy"], 2.0 / 6)
+
+    def test_gives_the_median_of_the_runs(self):
+        runs = [
+            [timed_line(1.0, {"cpu0": 1.0}), timed_line(3.0, {"cpu0": 2.0})],
+            [timed_line(1.0, {"cpu0": 1.0}), timed_line(5.0, {"cpu0": 2.0})],
+        ]
+        (case,) = bench_macro.steady("macro/x/cpu", runs)
+        self.assertEqual(case["seconds"], [2.0, 4.0])
+        self.assertEqual(case["median"], 3.0)
+        # 2 s rendered of 2, and of 4: 1 and 1/2, median 3/4.
+        self.assertAlmostEqual(case["counters"]["occupancy"], 0.75)
+
+    def test_has_no_case_for_a_scene_of_one_frame(self):
+        runs = [[timed_line(1.0, {"cpu0": 1.0})]]
+        self.assertEqual(bench_macro.steady("macro/x/cpu", runs), [])
+
+
 if __name__ == "__main__":
     unittest.main()
