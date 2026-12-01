@@ -1,18 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The completion scripts of forge for bash and zsh, written from the table
-of commands.
+"""The bash completion script of forge, written from the table of
+commands.
 
 A script completes ``forge``, the alias of ``python3 -m forge`` that the
 devcontainer defines, and ``python3 -m forge`` itself: the commands (and
 ``help``), each command's flavors and options, and the values of the options
 and arguments with a fixed set, such as the presets, the CTest labels, the
-bench suites and the shells. Any other value completes as a file name. Both
-shells share the functions that hold the table's data and pick the
-candidates (``_forge_candidates``); each has its own entry point, which
-reads the words of the command line its own way.
+bench suites and the shells. Any other value completes as a file name.
+Functions hold the table's data, ``_forge_candidates`` picks the candidates
+of a word, and ``_forge_complete`` reads the words of the command line.
 
-Usage: python3 -m forge completion bash|zsh
+Usage: python3 -m forge completion bash
 """
 
 import argparse
@@ -21,7 +20,7 @@ import shlex
 
 from forge import commands
 
-SHELLS = ("bash", "zsh")
+SHELLS = ("bash",)
 
 
 def words(values: Sequence[str]) -> str:
@@ -47,8 +46,8 @@ def case_function(name: str, doc: str, cases: dict[str, Sequence[str]]) -> str:
 
 
 def shared() -> str:
-    """Returns the functions both shells run: the table's data and the
-    choice of the candidates."""
+    """Returns the functions that hold the table's data and choose the
+    candidates."""
     options = {
         command.name: [flag for arg in command.args() for flag in arg.flags]
         + ["-h", "--help"]
@@ -167,62 +166,22 @@ _forge_complete() {
 complete -o bashdefault -o default -F _forge_complete forge python3
 """
 
-ZSH_ENTRY = """\
-# Completes the words of forge, or of python3 -m forge; for python3 with
-# anything else, completes as zsh does for python3.
-_forge_complete() {
-  local -i start=2
-  if [[ "${words[1]}" != forge ]]; then
-    if [[ "${words[2]}" != -m || "${words[3]}" != forge ]]; then
-      if (( ${+functions[_python]} )); then
-        _python
-      else
-        _files
-      fi
-      return
-    fi
-    start=4
-  fi
-  if (( CURRENT < start )); then
-    _files
-    return
-  fi
-  local cur="${words[CURRENT]}"
-  local prev=""
-  local command=""
-  if (( CURRENT > start )); then
-    prev="${words[CURRENT - 1]}"
-    command="${words[start]}"
-  fi
-  local candidates
-  if candidates="$(_forge_candidates "${cur}" "${prev}" "${command}")"; then
-    compadd -- ${=candidates}
-  else
-    _files
-  fi
-}
-
-compdef _forge_complete forge python3
-"""
-
 
 def script(shell: str) -> str:
     """Returns the completion script of a shell of SHELLS."""
     header = (
         f"# The completion of forge for {shell}, written by"
         f" python3 -m forge completion {shell}.\n"
-        "# Completes the alias forge and python3 -m forge; zsh needs"
-        " compinit first.\n"
+        "# Completes the alias forge and python3 -m forge.\n"
     )
-    entry = BASH_ENTRY if shell == "bash" else ZSH_ENTRY
-    return f"{header}\n{shared()}\n\n{entry}"
+    return f"{header}\n{shared()}\n\n{BASH_ENTRY}"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Prints the completion script of a shell.
 
     Args:
-        argv: The shell, bash or zsh.
+        argv: The shell, bash.
 
     Returns:
         The process exit status, 0.

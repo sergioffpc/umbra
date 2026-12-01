@@ -87,8 +87,9 @@ FUZZ_TARGETS = (
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
 
-# The unit tests of forge, in forge/: those of bench's arithmetic and of the
-# command line.
+# The packages whose unit tests check --forge runs, each test file named by
+# FORGE_TESTS beside the module it tests.
+TEST_PACKAGES = ("forge", "checks")
 FORGE_TESTS = "*_test.py"
 
 # The CTest label of the cluster test, which the test presets leave out,
@@ -645,8 +646,9 @@ def bench_baseline(options: Options) -> list[Step]:
 
 
 def forge_tests(options: Options) -> list[Step]:
-    """Returns the step that runs the unit tests of forge."""
-    del options  # Unused: --test takes no options.
+    """Returns the steps that run the unit tests of each package of
+    TEST_PACKAGES that has any, with the standard library's unittest."""
+    del options  # Unused: --forge takes no options.
     return [
         Program(
             [
@@ -655,13 +657,15 @@ def forge_tests(options: Options) -> list[Step]:
                 "unittest",
                 "discover",
                 "--start-directory",
-                "forge",
+                package,
                 "--pattern",
                 FORGE_TESTS,
                 "--top-level-directory",
                 ".",
             ]
         )
+        for package in TEST_PACKAGES
+        if any((git.REPO_ROOT / package).glob(FORGE_TESTS))
     ]
 
 
@@ -1213,6 +1217,20 @@ CHECK = Command(
             args=(VERBOSE,),
             details="Stops at the first that fails.",
         ),
+        Flavor(
+            "Run the unit tests of forge and of the checks, beside their"
+            " modules, without building anything: bench's arithmetic, the"
+            " generated scenes and forge's command line, its help and its"
+            " completion.",
+            forge_tests,
+            "--forge",
+            flag=switch("--forge", "", "run the unit tests of forge"),
+            details=(
+                "The standard-library unittest tests of "
+                + " and ".join(f"{p}/{FORGE_TESTS}" for p in TEST_PACKAGES)
+                + ", each package's that has any."
+            ),
+        ),
     ),
 )
 
@@ -1363,7 +1381,7 @@ LINT = Command(
 
 BENCH = Command(
     "bench",
-    "Run the benchmarks, compare two runs, or test forge.",
+    "Run the benchmarks, or compare two runs.",
     (
         Flavor(
             "Build the release preset, run its benchmarks and file the"
@@ -1458,15 +1476,6 @@ BENCH = Command(
                 " the step output results, empty when no run kept any."
             ),
             ci=True,
-        ),
-        Flavor(
-            "Run the unit tests of forge: the machine key, the comparison,"
-            " the folding of the macro runs, the generated scenes and the"
-            " command line.",
-            forge_tests,
-            "--test",
-            flag=switch("--test", "", "run the unit tests of forge"),
-            details=("The standard-library unittest tests of forge/*_test.py."),
         ),
     ),
 )
@@ -1897,28 +1906,24 @@ IMAGE = Command(
 
 COMPLETION = Command(
     "completion",
-    "Print the completion script of forge's commands for a shell.",
+    "Print the bash completion script of forge's commands.",
     (
         Flavor(
-            "Print the script that completes forge's commands, their flavors"
-            " and options, and the values of the options with a fixed set,"
-            " for python3 -m forge and the alias forge.",
+            "Print the bash script that completes forge's commands, their"
+            " flavors and options, and the values of the options with a fixed"
+            " set, for python3 -m forge and the alias forge.",
             completion,
             "bash",
             args=(
                 Arg(
                     (),
                     "shell",
-                    "the shell: bash or zsh",
+                    "the shell: bash",
                     metavar="SHELL",
-                    choices=("bash", "zsh"),
+                    choices=("bash",),
                 ),
             ),
-            details=(
-                "Source it from the shell's start-up file, from the"
-                " repository root (see CONTRIBUTING.md); zsh needs compinit"
-                " first."
-            ),
+            details=("Source it from ~/.bashrc (see CONTRIBUTING.md)."),
         ),
     ),
 )

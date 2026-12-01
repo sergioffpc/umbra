@@ -72,16 +72,6 @@
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {
       "version": "2.103.3"
-    },
-    // zsh, for forge's zsh completion and its test; nothing else of the
-    // feature's set-up: no Oh My Zsh, no user, no upgrade.
-    "ghcr.io/devcontainers/features/common-utils:2": {
-      "installZsh": true,
-      "configureZshAsDefaultShell": false,
-      "installOhMyZsh": false,
-      "installOhMyZshConfig": false,
-      "upgradePackages": false,
-      "username": "none"
     }
   },
   "postCreateCommand": "python3 .devcontainer/post_create.py",

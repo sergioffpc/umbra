@@ -1006,8 +1006,8 @@ Development and CI run through forge (`python3 -m forge`, `forge/`): one
 command per domain (build, check, bench, image, release, ...), each way to
 run it a flavor that an option selects, such as `check --all` or
 `bench --compare`. One table (`forge/commands.py`) holds the commands, their
-flavors and options; the command line, its help and the bash and zsh
-completion are written from it.
+flavors and options; the command line, its help and the bash completion
+are written from it.
 
 Every CMake preset compiles through ccache, which the toolchain image
 carries, when the build finds it, so a build recompiles only the files
