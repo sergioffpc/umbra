@@ -29,7 +29,11 @@
 //                     "madvise" or "never"): huge pages cut the TLB misses
 //                     of a large BVH or film;
 //   gpu, gpu_driver   the NVIDIA GPUs' models and the kernel driver's
-//                     version, "none" without them.
+//                     version, "none" without them;
+//   tmp_filesystem    the type of the file system of build/bench/tmp, where
+//                     the cases that write files write them ("ext4",
+//                     "tmpfs", "overlay"): a write that ends in fsync is
+//                     timed as much on the disk as on the CPU.
 //
 // Each is read from the build or from procfs and sysfs, never by
 // initializing CUDA, which would leave its threads in a CPU benchmark;
@@ -85,6 +89,7 @@
 #include <iostream>
 #include <iterator>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -247,6 +252,70 @@ std::string GpuModels() {
   return OrUnknown(models);
 }
 
+// `field` of /proc/self/mountinfo, its octal escapes ("\040" for a
+// space) decoded.
+std::string Unescaped(std::string_view field) {
+  std::string text;
+  for (std::size_t index = 0; index < field.size(); ++index) {
+    constexpr std::size_t kEscape = 4;
+    if (field[index] == '\\' && index + kEscape <= field.size()) {
+      constexpr int kOctal = 8;
+      int code = 0;
+      for (std::size_t digit = 1; digit < kEscape; ++digit) {
+        code = code * kOctal + (field[index + digit] - '0');
+      }
+      text += static_cast<char>(code);
+      index += kEscape - 1;
+    } else {
+      text += field[index];
+    }
+  }
+  return text;
+}
+
+// The type of the file system that holds `directory`, made if missing:
+// that of the mount of /proc/self/mountinfo whose mount point is its
+// longest prefix. Each line of mountinfo is "<id> <parent> <device>
+// <root> <mount point> <options> [<optional>...] - <type> <source>
+// <options>"; empty when none can be read.
+std::string FileSystemOf(const std::filesystem::path& directory) {
+  std::error_code error;
+  std::filesystem::create_directories(directory, error);
+  const std::filesystem::path path =
+      std::filesystem::weakly_canonical(directory, error);
+  if (error) {
+    return {};
+  }
+  std::ifstream mounts("/proc/self/mountinfo");
+  std::string line;
+  std::string type;
+  std::size_t longest = 0;
+  while (std::getline(mounts, line)) {
+    std::istringstream fields(line);
+    std::string id;
+    std::string parent;
+    std::string device;
+    std::string root;
+    std::string escaped;
+    fields >> id >> parent >> device >> root >> escaped;
+    const std::filesystem::path point(Unescaped(escaped));
+    const bool holds =
+        std::mismatch(point.begin(), point.end(), path.begin(), path.end())
+            .first == point.end();
+    if (!holds || point.native().size() < longest) {
+      continue;
+    }
+    const std::size_t separator = line.find(" - ");
+    if (separator == std::string::npos) {
+      continue;
+    }
+    std::istringstream rest(line.substr(separator + 3));
+    rest >> type;
+    longest = point.native().size();
+  }
+  return type;
+}
+
 // Adds umbra's context to every run's output (see the file's description).
 void AddUmbraContext() {
   const umbra::core::BuildInfo build = umbra::core::GetBuildInfo();
@@ -287,6 +356,8 @@ void AddUmbraContext() {
       "gpu_driver", gpus == "none"
                         ? std::string("none")
                         : OrUnknown(FirstLine("/sys/module/nvidia/version")));
+  benchmark::AddCustomContext("tmp_filesystem",
+                              OrUnknown(FileSystemOf(UMBRA_BENCH_TMP_DIR)));
 }
 
 }  // namespace

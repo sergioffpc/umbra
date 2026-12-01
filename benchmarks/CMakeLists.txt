@@ -24,6 +24,11 @@ target_include_directories(umbra_benchmark_support
                            PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_benchmark_support PUBLIC benchmark::benchmark
                                                      umbra::core umbra::device)
+# The directory the cases that write files write into, whose file system
+# the context of every run names (main.cc).
+target_compile_definitions(
+  umbra_benchmark_support
+  PUBLIC UMBRA_BENCH_TMP_DIR="${PROJECT_SOURCE_DIR}/build/bench/tmp")
 umbra_apply_settings(umbra_benchmark_support)
 
 add_library(umbra_benchmark_main OBJECT main.cc)

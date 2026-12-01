@@ -860,7 +860,9 @@ slower number never does.
   each default. Its context, the header of the console output and the
   `context` object of `--benchmark_format=json`, records umbra's version,
   commit and build type, the integrator, the CPU, NUMA nodes and frequency
-  governor, the GPUs and their driver, and the transparent huge page mode.
+  governor, the GPUs and their driver, the transparent huge page mode, and
+  the file system of `build/bench/tmp/`, where the cases that write files
+  write them.
   Each case also reports its allocations per iteration (`allocs_per_iter`),
   counted on every thread; `bench::AllocationCount` counts those of one
   piece of a case's work.
@@ -872,6 +874,12 @@ slower number never does.
   cloud, committed once, over windows, passes, vars and a display, in
   samples per second, with a warm-up of 1 s that covers the OptiX JIT.
   `umbra_gpu_benchmarks` skips them without a usable GPU.
+- `benchmarks/umbra/checkpoint_benchmark.cc` times the checkpoint file:
+  `WriteCheckpoint` of a frame in progress at 1080p with 4 vars (full: 3
+  products of different resolutions), in ms, MB/s, its compression ratio
+  and its share of the default interval, against the 5% a run warns about;
+  `ReadCheckpoint` with `CheckSameRun`, as a resume does; and, in the full
+  suite, `DigestLayers` of the generated `forest` scene.
 
 ```sh
 cmake --build build/release
