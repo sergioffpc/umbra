@@ -82,6 +82,15 @@ class WriteUsdaTest(unittest.TestCase):
         self.assertIn("metersPerUnit = 0.001", text.getvalue())
         self.assertIn("int2 resolution = (64, 64)", text.getvalue())
 
+    def test_names_the_cornell_box_relative_to_its_own_directory(self):
+        # A scene written elsewhere than build/bench/scenes still finds it.
+        directory = bench_scenes.CORNELL_BOX.parent / "a" / "b"
+        text = io.StringIO()
+        bench_scenes.write_usda(
+            "cornell_box", SMALL["cornell_box"], text, directory
+        )
+        self.assertIn("subLayers = [@../../cornell_box.usda@]", text.getvalue())
+
     def test_the_animated_scene_spans_its_frames(self):
         text = io.StringIO()
         bench_scenes.write_usda("animated", SMALL["animated"], text)

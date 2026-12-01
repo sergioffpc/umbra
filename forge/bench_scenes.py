@@ -266,11 +266,14 @@ def uv_sphere(
     return points, counts, indices
 
 
-def cloud(params: Mapping[str, Any], out: TextIO) -> None:
+def cloud(
+    params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
+) -> None:
     """Writes the cloud: `triangles` equilateral triangles, centres uniform
     in [-1, 1]^3, each in a random plane at a random angle, of edge
     2 / cbrt(triangles), so that the cloud's opacity does not depend on
     its size."""
+    del directory  # Unused: the scene names no other file.
     count = params["triangles"]
     rng = random.Random(params["seed"])
     radius = 2 / math.cbrt(count) / math.sqrt(3)
@@ -298,10 +301,13 @@ def cloud(params: Mapping[str, Any], out: TextIO) -> None:
     write_render(out)
 
 
-def forest(params: Mapping[str, Any], out: TextIO) -> None:
+def forest(
+    params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
+) -> None:
     """Writes the forest: `instances` trees of three prototypes, a trunk
     and a crown of `segments` sides each, placed, turned and scaled at
     random over a 100 m square."""
+    del directory  # Unused: the scene names no other file.
     count = params["instances"]
     segments = params["segments"]
     rng = random.Random(params["seed"])
@@ -398,9 +404,12 @@ def torus(
     return points, [4] * (rings * sides), indices
 
 
-def subdiv(params: Mapping[str, Any], out: TextIO) -> None:
+def subdiv(
+    params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
+) -> None:
     """Writes the subdivision scene: `rows` x `columns` Catmull-Clark tori,
     a cage of `rings` x `sides` quads each, 3 m apart, facing the camera."""
+    del directory  # Unused: the scene names no other file.
     rows, columns = params["rows"], params["columns"]
     write_header(
         out,
@@ -431,10 +440,13 @@ def subdiv(params: Mapping[str, Any], out: TextIO) -> None:
     write_render(out)
 
 
-def animated(params: Mapping[str, Any], out: TextIO) -> None:
+def animated(
+    params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
+) -> None:
     """Writes the animated scene: frames 1 to `frames` of `spheres` spheres
     orbiting at random speeds over a `grid` x `grid` quad grid whose points
     ripple, a time sample per frame each."""
+    del directory  # Unused: the scene names no other file.
     frames = params["frames"]
     rng = random.Random(params["seed"])
     write_header(
@@ -511,25 +523,32 @@ def animated(params: Mapping[str, Any], out: TextIO) -> None:
     write_render(out)
 
 
-def cornell_box(params: Mapping[str, Any], out: TextIO) -> None:
+def cornell_box(
+    params: Mapping[str, Any], out: TextIO, directory: pathlib.Path
+) -> None:
     """Writes the Cornell box: the example's layer, in millimetres, under
     the benchmarks' settings, its bench images `size` pixels square.
 
-    The example is a sublayer, named relative to SCENES_DIR, so the scene
-    renders the example as it is now and its key does not depend on it."""
+    The example is a sublayer, named relative to `directory`, where the
+    scene is written, so the scene renders the example as it is now and its
+    key does not depend on it."""
     size = params["size"]
     write_header(
         out,
         "The Cornell box of the examples, for umbra's benchmarks.",
         meters_per_unit=0.001,
-        sublayers=[os.path.relpath(CORNELL_BOX, SCENES_DIR)],
+        sublayers=[os.path.relpath(CORNELL_BOX, directory)],
     )
     write_render(out, (size, size))
 
 
 # Each scene's generator and the parameters the benchmarks render it with.
 SCENES: dict[
-    str, tuple[Callable[[Mapping[str, Any], TextIO], None], dict[str, int]]
+    str,
+    tuple[
+        Callable[[Mapping[str, Any], TextIO, pathlib.Path], None],
+        dict[str, int],
+    ],
 ] = {
     "cloud": (cloud, {"triangles": 1_000_000, "seed": 1}),
     "forest": (forest, {"instances": 10_000, "segments": 24, "seed": 1}),
@@ -542,9 +561,16 @@ SCENES: dict[
 }
 
 
-def write_usda(name: str, params: Mapping[str, Any], out: TextIO) -> None:
-    """Writes scene `name`, made with `params`, to `out` as usda text."""
-    SCENES[name][0](params, out)
+def write_usda(
+    name: str,
+    params: Mapping[str, Any],
+    out: TextIO,
+    directory: pathlib.Path = SCENES_DIR,
+) -> None:
+    """Writes scene `name`, made with `params`, to `out` as usda text, for
+    a file in `directory`, which the paths of the files it names are
+    relative to."""
+    SCENES[name][0](params, out, directory)
 
 
 def scene_key(name: str, params: Mapping[str, Any]) -> str:
@@ -593,7 +619,7 @@ def generate(name: str, directory: pathlib.Path = SCENES_DIR) -> pathlib.Path:
     usda = directory / f"{name}.usda"
     print(f"Generating {usdc.relative_to(git.REPO_ROOT)}", file=sys.stderr)
     with usda.open("w", encoding="utf-8") as out:
-        write_usda(name, params, out)
+        write_usda(name, params, out, directory)
     key_file.unlink(missing_ok=True)
     status = subprocess.run(
         [find_usdcat(), str(usda), "-o", str(usdc)], check=False
