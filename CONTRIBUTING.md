@@ -880,6 +880,10 @@ slower number never does.
   and its share of the default interval, against the 5% a run warns about;
   `ReadCheckpoint` with `CheckSameRun`, as a resume does; and, in the full
   suite, `DigestLayers` of the generated `forest` scene.
+- `BM_TevUpdate` (`benchmarks/umbra/tev_benchmark.cc`) sends a whole data
+  window through `TevDisplay::Update` to a TCP sink of its own on the
+  loopback, standing in for tev: the time per update, the bytes a second,
+  and the `headroom` it leaves of the render's 250 ms display period.
 
 ```sh
 cmake --build build/release
