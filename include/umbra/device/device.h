@@ -705,9 +705,10 @@ class FilmHandOff {
 
  private:
   // The ranges it has room for before the first batch, a fixed few: a
-  // device alone on the counter holds one, and one that shares it gains a
-  // range whenever another took passes between two of its batches, so the
-  // rest grow, between batches, as the film gains them.
+  // device alone on a fresh counter holds one, but one that shares it gains
+  // a range whenever another took passes between two of its batches, and
+  // one that renders the gaps a resumed checkpoint left gains one per gap,
+  // so the rest grow, between batches, as the film gains them.
   static constexpr std::size_t kStartRanges = 16;
 
   // What the device renders, and the host's film.

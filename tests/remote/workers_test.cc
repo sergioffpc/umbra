@@ -841,8 +841,11 @@ TEST(WorkerTest, RendersAProductOfTheMostSamplesPerPixelUntilStopped) {
   device::BatchLog log;
   {
     // Stops the product once the worker has rendered a few batches.
-    const std::jthread stopper([&] {
-      while (device.batches() < kBatchesBeforeLeaving) {
+    // Stops waiting too when the render ends first, so a failed render
+    // fails the test rather than hang it.
+    const std::jthread stopper([&](const std::stop_token& ended) {
+      while (!ended.stop_requested() &&
+             device.batches() < kBatchesBeforeLeaving) {
         std::this_thread::sleep_for(kBatchTime);
       }
       passes.Stop();
