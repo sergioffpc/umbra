@@ -324,6 +324,8 @@ struct Workers::Member {
     std::uint64_t passes = 0;
     // The worker's render of the product, on its machine.
     std::chrono::nanoseconds work{0};
+    // Each of its devices' time rendering the product's batches.
+    std::vector<std::chrono::nanoseconds> rendering;
     // The product whose film this is; none before the first.
     std::optional<std::uint32_t> product;
   };
@@ -1463,6 +1465,7 @@ std::expected<void, Error> Workers::ReceiveFilm(
   if (state.role == MemberState::Role::kLost) {
     member.film.passes = 0;
     member.film.work = std::chrono::nanoseconds(0);
+    member.film.rendering.clear();
     return {};
   }
   const std::uint64_t rendered = member.film.passes;
@@ -1523,6 +1526,7 @@ std::expected<void, Error> Workers::ReadFilm(Member& member,
         std::as_writable_bytes(std::span(member.film.means)).begin());
     member.film.passes = (*film)->header.passes;
     member.film.work = (*film)->header.work;
+    member.film.rendering = (*film)->header.rendering;
     member.film.product = number;
     return {};
   }
@@ -1538,6 +1542,7 @@ void Workers::EndWithoutFilm(Member& member) {
   }
   member.film.passes = 0;
   member.film.work = std::chrono::nanoseconds(0);
+  member.film.rendering.clear();
 }
 
 void Workers::EndProduct(std::uint32_t number,
@@ -1626,6 +1631,7 @@ void Workers::RecordRendered(std::span<Member* const> members) {
     SetNetwork(StateOf(*member).product_start, member->Counters(), figures);
     figures.passes = member->film.passes;
     figures.work = member->film.work;
+    figures.rendering = member->film.rendering;
     last_render_workers_.push_back(std::move(figures));
   }
 }

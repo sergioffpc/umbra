@@ -58,6 +58,11 @@ struct WorkerFigures {
   // of its devices' commits, or from the product's start to its devices'
   // films.
   std::chrono::nanoseconds work{0};
+  // Each of its devices' time rendering the product's batches, in the order
+  // of `devices`, on its machine: the time `work` holds less the waits for
+  // blocks of passes, and those of a device that has none left while
+  // another renders the last. Empty for a commit.
+  std::vector<std::chrono::nanoseconds> rendering;
   // The TCP segments the coordinator sent it over its connections during
   // the phase, those sent again included; 0 over a transport in memory.
   std::uint64_t segments_sent = 0;

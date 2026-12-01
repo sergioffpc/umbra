@@ -888,7 +888,9 @@ void Session::EndFrame() {
   State& state = *state_;
   FrameStatistics& statistics = state.statistics;
   statistics.peak_rss_bytes = internal::PeakRssBytes();
-  statistics.time = std::chrono::steady_clock::now() - state.frame_start;
+  const auto end = std::chrono::steady_clock::now();
+  statistics.time = end - state.frame_start;
+  statistics.end = end - state.render_start;
   UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
   state.hints = HintsOf(statistics, HintContextOf(state));
   state.run_hints = KeepFindings(std::move(state.run_hints), state.hints);

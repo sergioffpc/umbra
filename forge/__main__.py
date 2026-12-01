@@ -16,6 +16,7 @@ import argparse
 from collections.abc import Sequence
 import sys
 
+from forge import bench
 from forge import commands
 from forge import layer_image
 from forge import release_assets
@@ -210,7 +211,50 @@ def option_parsers() -> dict[commands.Option, argparse.ArgumentParser]:
         help="analyse only the files changed since the commit BASE, and what"
         " they affect",
     )
+    bench_options = argparse.ArgumentParser(add_help=False)
+    bench_options.add_argument(
+        "--suite",
+        choices=bench.SUITES,
+        default="quick",
+        help="quick (the default): 5 repetitions; full: 10, and the larger"
+        " sizes; smoke: every case once, to catch a crash",
+    )
+    bench_options.add_argument(
+        "--label",
+        dest="bench_label",
+        choices=bench.LABELS,
+        help="run only the cases that need a GPU, which are otherwise left"
+        " out",
+    )
+    bench_options.add_argument(
+        "--tier",
+        choices=bench.TIERS,
+        help="run only the cases of a tier: micro, the Google Benchmark"
+        " cases; macro, whole renders of umbra on scenes, measured by"
+        " --stats",
+    )
+    bench_options.add_argument(
+        "--filter",
+        dest="bench_filter",
+        metavar="REGEX",
+        help="run only the cases whose name matches REGEX",
+    )
+    bench_runs = argparse.ArgumentParser(add_help=False)
+    bench_runs.add_argument(
+        "bench_base", metavar="BASE", help="the base run: a file or a commit"
+    )
+    bench_runs.add_argument(
+        "bench_new", metavar="NEW", help="the new run: a file or a commit"
+    )
+    bench_runs.add_argument(
+        "--markdown",
+        metavar="FILE",
+        help="also append the table to FILE as Markdown, e.g."
+        " $GITHUB_STEP_SUMMARY",
+    )
     return {
+        commands.Option.BENCH: bench_options,
+        commands.Option.BENCH_RUNS: bench_runs,
         commands.Option.PRESET: preset,
         commands.Option.AUDIT_PRESET: audit_preset,
         commands.Option.LABEL: label,
@@ -326,6 +370,25 @@ def fuzz_targets(target: str | None) -> tuple[str, ...]:
     return commands.FUZZ_TARGETS if target is None else (target,)
 
 
+def bench_args(args: argparse.Namespace) -> tuple[str, ...]:
+    """Returns the command line of forge.bench or forge.bench_compare."""
+    if hasattr(args, "bench_base"):
+        markdown = ("--markdown", args.markdown) if args.markdown else ()
+        return (args.bench_base, args.bench_new, *markdown)
+    flags = {
+        "--suite": getattr(args, "suite", None),
+        "--label": getattr(args, "bench_label", None),
+        "--tier": getattr(args, "tier", None),
+        "--filter": getattr(args, "bench_filter", None),
+    }
+    return tuple(
+        part
+        for flag, value in flags.items()
+        if value is not None
+        for part in (flag, value)
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Runs the forge command given on the command line.
 
@@ -372,6 +435,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         fuzz_targets=fuzz_targets(getattr(args, "fuzz_target", None)),
         fuzz_seconds=getattr(args, "fuzz_seconds", commands.FUZZ_SECONDS),
         since=getattr(args, "since", None),
+        bench_args=bench_args(args),
     )
     return commands.execute(args.command.steps(options))
 

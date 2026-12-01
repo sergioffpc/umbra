@@ -637,6 +637,9 @@ worker's figures for the frame statistics
 connections carried, the difference of their counters from the phase's
 start to its end, apart from the worker's own work, which it measures on
 its machine and sends with its answer, the committed message or its film.
+A film also carries each of the worker's devices' time rendering the
+product's batches, which its devices record as they render, since a device
+of a worker that finds no block left waits until the product ends.
 The session reads them from every device once the phase has returned, as
 it reads a device's commit figures, so that a render without workers has
 none. A worker belongs to the run once its join, which it
@@ -1005,7 +1008,18 @@ between runs, and the lint job clang-tidy's results, so that a change to
 one file recompiles and re-analyses little more than that file. A push to
 `develop` also measures the coverage of every source file, for information
 and with no minimum. The jobs and their caches are in
-[CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands).
+[CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands). The debug and release
+presets also build the Google Benchmark executables of `benchmarks/`, one
+per module, which time public seams on seeded synthetic scenes and gate
+nothing. `forge bench` runs them on the release build, renders generated
+scenes, and production scenes from a path the user gives, with
+`umbra render --stats`, reading the report's figures as macro cases
+without a timer of its own, and files the results
+of each run by commit and machine under `build/bench/results/`, and
+`forge bench-compare` compares two runs case by case
+([CONTRIBUTING.md](../CONTRIBUTING.md#benchmarks)). A push to `develop`
+also runs them in CI, for information: the results of each run are kept as
+an artifact of it, and compared with those of the last successful run.
 
 ### Code that teaches
 

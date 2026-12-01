@@ -259,7 +259,10 @@ struct BatchRecord {
 // batch is two reads of the clock and a store into those records, which the
 // host reads once the device has returned
 // (docs/adr/0023-phases-are-timed-and-reported.md); a log of no capacity
-// records nothing and reads no clock, for a render nobody traces.
+// records nothing and reads no clock, for a render nobody traces. A log
+// smaller than that keeps the first batches, and still sums the time of
+// every batch: what a host that needs only the render's time sizes, when the
+// samples per pixel are not its own to trust.
 class BatchLog {
  public:
   // A log that records nothing.
@@ -283,8 +286,9 @@ class BatchLog {
   }
 
   // Keeps `record` after those already kept; drops it once full, or before
-  // Allocate.
+  // Allocate. Its time counts into time() either way.
   void Record(const BatchRecord& record) [[clang::nonblocking]] {
+    time_ += record.time;
     if (count_ < records_.size()) {
       std::span(records_).subspan(count_, 1).front() = record;
       ++count_;
@@ -297,13 +301,20 @@ class BatchLog {
     return std::span(records_).first(count_);
   }
 
+  // The time of every batch recorded, those dropped once full included.
+  [[nodiscard]] std::chrono::steady_clock::duration time() const {
+    return time_;
+  }
+
  private:
-  // The batches it has room for: the product's samples per pixel, or 0.
+  // The batches it has room for: at most the product's samples per pixel.
   std::size_t capacity_ = 0;
   // Every record it has room for, empty until Allocate.
   std::vector<BatchRecord> records_;
   // How many of `records_` are kept.
   std::size_t count_ = 0;
+  // See time().
+  std::chrono::steady_clock::duration time_{};
 };
 
 // Where a counter's devices take passes from other than the counter's own

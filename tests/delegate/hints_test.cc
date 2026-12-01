@@ -63,6 +63,7 @@ device::WorkerFigures HealthyWorker() {
       .received_bytes = 96,
       .network = std::chrono::milliseconds(300),
       .work = std::chrono::seconds(1),
+      .rendering = {},
       .segments_sent = 128'402,
       .segments_retransmitted = 2,
       .buffer_wanted = kWanted,

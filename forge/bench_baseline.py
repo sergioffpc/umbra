@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Fetches the benchmark results of the last successful develop run of CI.
+
+The bench job keeps the results of each run as the ``bench-results``
+artifact, which GitHub keeps for 90 days: the history of the numbers. This
+command finds the base of a run's comparison among them. It reads the new
+run, the newest results file in build/bench/results that is not a smoke
+run, then walks the successful runs of the same workflow on develop, newest
+first, and downloads the artifact of each into build/bench/baseline/<run>/
+until one holds a results file of the new run's machine and suite. GitHub's
+runners are not all one machine, and cases are only compared on the same
+one; when none of the last MAX_RUNS runs ran on it, the newest results
+found are the base, and the comparison says that the machines differ.
+
+The path of the base's results file is the step output ``results``, empty
+when no run has kept results (the first run, or every artifact expired),
+with a notice. The command fails only when the GitHub API does, or the new
+run has no results.
+
+Needs the GitHub Actions variables GITHUB_API_URL, GITHUB_REPOSITORY and
+GITHUB_RUN_ID, and a token with ``actions: read`` in GH_TOKEN.
+
+Usage: python3 -m forge bench-baseline
+"""
+
+import argparse
+from collections.abc import Mapping, Sequence
+import io
+import json
+import pathlib
+import shutil
+from typing import Any
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+from checks import git
+from forge import bench
+from forge import bench_compare
+from forge import github
+
+BASELINE_DIR = git.REPO_ROOT / "build" / "bench" / "baseline"
+# The artifact the bench job uploads its results as.
+ARTIFACT = "bench-results"
+# The branch whose runs are the base.
+BRANCH = "develop"
+# How many successful runs are searched for one of the new run's machine.
+MAX_RUNS = 20
+# Seconds before a request to GitHub gives up.
+TIMEOUT = 60
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Leaves a redirect to the caller instead of following it.
+
+    An artifact's archive redirects to a signed URL of blob storage, which
+    must not receive the GitHub token.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        del req, fp, code, msg, headers, newurl  # The redirect is not taken.
+        return None
+
+
+def request(url: str, token: str | None) -> bytes:
+    """Returns the body of a GET, sending the token when given.
+
+    A redirect is followed once, without the token.
+
+    Raises:
+        github.StepError: The request fails.
+    """
+    headers = {"Accept": "application/vnd.github+json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        try:
+            with opener.open(
+                urllib.request.Request(url, headers=headers), timeout=TIMEOUT
+            ) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            location = error.headers.get("Location")
+            if error.code not in (301, 302, 303, 307, 308) or not location:
+                raise
+        with urllib.request.urlopen(location, timeout=TIMEOUT) as response:
+            return response.read()
+    except (urllib.error.URLError, OSError) as error:
+        raise github.StepError(f"GET {url}: {error}") from error
+
+
+class Api:
+    """The GitHub REST API of the repository of the run."""
+
+    def __init__(self) -> None:
+        self.root = github.variable("GITHUB_API_URL")
+        self.repository = github.variable("GITHUB_REPOSITORY")
+        self.token = github.variable("GH_TOKEN")
+
+    def get(self, path: str, query: Mapping[str, str] | None = None) -> Any:
+        """Returns the JSON of a repository endpoint, e.g. ``actions/runs``."""
+        url = f"{self.root}/repos/{self.repository}/{path}"
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        return json.loads(request(url, self.token))
+
+    def download(self, url: str) -> bytes:
+        """Returns the archive of an artifact."""
+        return request(url, self.token)
+
+
+def successful_runs(api: Api, run_id: str) -> list[int]:
+    """Returns the ids of the last successful develop runs, newest first.
+
+    Args:
+        api: The API.
+        run_id: The current run, whose workflow is searched and which is
+            left out.
+    """
+    workflow = api.get(f"actions/runs/{run_id}")["workflow_id"]
+    runs = api.get(
+        f"actions/workflows/{workflow}/runs",
+        {"branch": BRANCH, "status": "success", "per_page": str(MAX_RUNS)},
+    )["workflow_runs"]
+    return [run["id"] for run in runs if str(run["id"]) != run_id]
+
+
+def results_artifact(api: Api, run: int) -> str | None:
+    """Returns the archive URL of a run's results, None when it kept none."""
+    artifacts = api.get(f"actions/runs/{run}/artifacts", {"name": ARTIFACT})
+    for artifact in artifacts["artifacts"]:
+        if not artifact["expired"]:
+            return artifact["archive_download_url"]
+    return None
+
+
+def extract(archive: bytes, directory: pathlib.Path) -> list[pathlib.Path]:
+    """Extracts the results files of an archive, other entries skipped.
+
+    Returns:
+        The results files, oldest first; only a member named as a results
+        file at the archive's top level is written.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    paths = []
+    with zipfile.ZipFile(io.BytesIO(archive)) as members:
+        for name in sorted(members.namelist()):
+            if not bench_compare.RESULTS_NAME.match(name):
+                continue
+            path = directory / name
+            path.write_bytes(members.read(name))
+            paths.append(path)
+    return paths
+
+
+def newest_run(paths: Sequence[pathlib.Path]) -> pathlib.Path | None:
+    """Returns the newest results file that is not a smoke run, if any."""
+    for path in sorted(paths, key=lambda path: path.name, reverse=True):
+        if bench_compare.load(path).get("suite") != "smoke":
+            return path
+    return None
+
+
+def same_machine(
+    paths: Sequence[pathlib.Path], like: Mapping[str, Any]
+) -> pathlib.Path | None:
+    """Returns the newest results file of a run's machine and suite."""
+    for path in sorted(paths, key=lambda path: path.name, reverse=True):
+        results = bench_compare.load(path)
+        if results["machine"] == like["machine"] and results.get(
+            "suite"
+        ) == like.get("suite"):
+            return path
+    return None
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Fetches the base of the comparison and sets the step output.
+
+    Args:
+        argv: No arguments.
+
+    Returns:
+        The process exit status: 0, or 1 when the new run has no results
+        or a results file cannot be read.
+    """
+    argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
+        argv
+    )
+    try:
+        new_path = newest_run(sorted(bench.RESULTS_DIR.glob("*.json")))
+        if new_path is None:
+            github.error(
+                f"{bench.RESULTS_DIR.relative_to(git.REPO_ROOT)} has no"
+                " results: run forge bench first"
+            )
+            return 1
+        new = bench_compare.load(new_path)
+        api = Api()
+        shutil.rmtree(BASELINE_DIR, ignore_errors=True)
+        fallback = None
+        found = None
+        for run in successful_runs(api, github.variable("GITHUB_RUN_ID")):
+            url = results_artifact(api, run)
+            if url is None:
+                continue
+            paths = extract(api.download(url), BASELINE_DIR / str(run))
+            fallback = fallback or newest_run(paths)
+            found = same_machine(paths, new)
+            if found is not None:
+                break
+    except bench_compare.UnreadableError as error:
+        github.error(str(error))
+        return 1
+    base = found or fallback
+    if base is None:
+        github.notice(
+            f"No successful {BRANCH} run of the last {MAX_RUNS} kept"
+            " benchmark results: nothing to compare with.",
+            title="Benchmarks",
+        )
+        github.set_output("results", "")
+        return 0
+    if found is None:
+        github.notice(
+            f"No successful {BRANCH} run of the last {MAX_RUNS} ran on this"
+            f" machine: the base, {base.name}, is of another one.",
+            title="Benchmarks",
+        )
+    print(f"Base: {base.relative_to(git.REPO_ROOT)}")
+    github.set_output("results", str(base.relative_to(git.REPO_ROOT)))
+    return 0

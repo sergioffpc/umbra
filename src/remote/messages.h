@@ -15,7 +15,8 @@
 //   kProduct       control     coordinator  product, frame parameters
 //   kBlockRequest  control     worker       product, passes wanted, taken
 //   kBlock         control     coordinator  product, first pass, end
-//   kFilm          data        worker       product, passes, work, floats,
+//   kFilm          data        worker       product, passes, work, each
+//                                           device's render time, floats,
 //                                           means
 //   kFailure       control     worker       message
 //   kEnd           control     coordinator  nothing
@@ -122,6 +123,10 @@ struct FilmHeader {
   // The worker's render of the product, on its machine: from its start to
   // its devices' films, before their merge and the send.
   std::chrono::nanoseconds work{0};
+  // Each of its devices' time rendering the product's batches, in the order
+  // of its devices: the time of every batch their BatchLogs recorded. Unlike
+  // `work`, it leaves out the time a device waits for a block or has none.
+  std::vector<std::chrono::nanoseconds> rendering;
   // The floats of its means that follow: the film layout's, or 0 when it
   // rendered no pass.
   std::uint64_t floats = 0;

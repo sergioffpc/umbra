@@ -74,6 +74,9 @@ FUZZ_TARGETS = (
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
 
+# The unit tests of forge bench, in forge/: the one part of forge with tests.
+BENCH_TESTS = "bench*_test.py"
+
 # The CTest label of the cluster test, which the test presets leave out,
 # and its executable, which builds umbra too (tests/umbra/).
 CLUSTER_LABEL = "cluster"
@@ -117,6 +120,8 @@ class Option(enum.Enum):
     RELEASE_IMAGE = enum.auto()
     FUZZ = enum.auto()
     SINCE = enum.auto()
+    BENCH = enum.auto()
+    BENCH_RUNS = enum.auto()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -181,6 +186,8 @@ class Options:
         fuzz_seconds: How long fuzz runs each target, in seconds.
         since: The commit lint compares HEAD with, linting only what
             changed since; None to lint every file.
+        bench_args: The options of bench and the runs of bench-compare,
+            passed on to forge.bench and forge.bench_compare.
     """
 
     preset: Preset = Preset.DEBUG
@@ -217,6 +224,7 @@ class Options:
     fuzz_targets: tuple[str, ...] = FUZZ_TARGETS
     fuzz_seconds: int = FUZZ_SECONDS
     since: str | None = None
+    bench_args: tuple[str, ...] = ()
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -577,7 +585,8 @@ def clean(options: Options) -> list[Step]:
     """Returns the steps that remove what the builds built.
 
     Each configured build tree is cleaned, keeping its configuration; a tree
-    that was never configured has nothing to clean.
+    that was never configured has nothing to clean. The benchmark results,
+    build/bench/results, are no build tree and are kept.
     """
     if not BUILD_DIR.is_dir():
         return []
@@ -852,6 +861,48 @@ def bump_submodules(options: Options) -> list[Step]:
     ]
 
 
+def bench(options: Options) -> list[Step]:
+    """Returns the steps that build the release preset and run its
+    benchmarks, filing the results in build/bench/results."""
+    return [
+        *build(options.with_preset(Preset.RELEASE)),
+        Call("forge.bench", options.bench_args),
+    ]
+
+
+def bench_compare(options: Options) -> list[Step]:
+    """Returns the step that compares two benchmark runs."""
+    return [Call("forge.bench_compare", options.bench_args)]
+
+
+def bench_baseline(options: Options) -> list[Step]:
+    """Returns the step that fetches the results of the last successful
+    develop run."""
+    del options  # Unused: bench-baseline takes no options.
+    return [Call("forge.bench_baseline")]
+
+
+def bench_test(options: Options) -> list[Step]:
+    """Returns the step that runs the unit tests of forge bench."""
+    del options  # Unused: bench-test takes no options.
+    return [
+        Program(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "--start-directory",
+                "forge",
+                "--pattern",
+                BENCH_TESTS,
+                "--top-level-directory",
+                ".",
+            ]
+        )
+    ]
+
+
 def descriptions(options: Options) -> list[Step]:
     """Returns the step that checks every C++ file opens with a description."""
     del options  # Unused: descriptions takes no options.
@@ -1012,14 +1063,72 @@ COMMANDS = (
         ),
     ),
     Command(
+        "bench",
+        "Build the release preset, run its benchmarks and file the results"
+        " in build/bench/results.",
+        bench,
+        (Option.BENCH, Option.VERBOSE),
+        details=(
+            "Informative: a failing case or a crash fails the command, a slower"
+            " number never does. The results file is named"
+            " <date>-<commit>-<machine>.json, the machine a hash of the CPU,"
+            " its cores, the GPUs and the architecture. A build type other"
+            " than Release is refused, and a CPU frequency governor other than"
+            " performance is warned about. The macro tier renders the scenes"
+            " generated in build/bench/scenes, and the production scenes the"
+            " environment variable UMBRA_BENCH_SCENES names (paths separated"
+            " by ':', each a USD file or a directory of them), with"
+            " umbra render --stats."
+        ),
+    ),
+    Command(
+        "bench-compare",
+        "Compare two benchmark runs, each a results file or a commit, case"
+        " by case: faster, slower or within noise.",
+        bench_compare,
+        (Option.BENCH_RUNS,),
+        details=(
+            "Cases are matched by name and machine. A case is within noise"
+            " when the IQR bands of the two runs overlap or the medians differ"
+            " by less than 2 %. A commit names the newest results file of it"
+            " in build/bench/results, smoke runs left out. Exits 0 whatever"
+            " the verdicts, 1 when a run cannot be read."
+        ),
+    ),
+    Command(
+        "bench-test",
+        "Run the unit tests of forge bench: the machine key, the comparison,"
+        " the folding of the macro runs and the generated scenes.",
+        bench_test,
+        details=(
+            "The standard-library unittest tests of forge/bench*_test.py,"
+            " the one part of forge with tests."
+        ),
+    ),
+    Command(
+        "bench-baseline",
+        "Fetch the benchmark results of the last successful develop run, the"
+        " base of the bench job's comparison (CI).",
+        bench_baseline,
+        details=(
+            "Downloads the bench-results artifacts of the successful develop"
+            " runs, newest first, into build/bench/baseline until one holds"
+            " results of the machine and suite of the newest run in"
+            " build/bench/results, else takes the newest; its path is the"
+            " step output results, empty when no run kept any."
+        ),
+    ),
+    Command(
         "clean",
-        "Remove what the builds built, keeping their configuration.",
+        "Remove what the builds built, keeping their configuration and the"
+        " benchmark results.",
         clean,
         (Option.VERBOSE,),
     ),
     Command(
         "distclean",
-        "Remove the build trees, with their configuration.",
+        "Remove the build trees, with their configuration, and the"
+        " benchmark results.",
         distclean,
     ),
     Command(

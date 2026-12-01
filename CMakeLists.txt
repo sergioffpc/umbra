@@ -22,6 +22,11 @@ include(UmbraHardening)
 include(UmbraCoverage)
 include(UmbraBuildInfo)
 
+# The Google Benchmark executables of benchmarks/. The sanitizer, coverage
+# and fuzz presets turn them off, since their numbers mean nothing there;
+# debug and release build them, so that they keep compiling.
+option(UMBRA_BENCHMARKS "Build the benchmarks" ON)
+
 # The fuzz targets of the parsers of bytes from the network build alone, from
 # the parsers' sources, without the dependencies of a render: see
 # fuzz/CMakeLists.txt.
@@ -62,5 +67,8 @@ add_subdirectory(src/delegate)
 add_subdirectory(src/ext/osl)
 add_subdirectory(apps/umbra)
 add_subdirectory(tests)
+if(UMBRA_BENCHMARKS)
+  add_subdirectory(benchmarks)
+endif()
 
 include(UmbraInstall)

@@ -194,8 +194,9 @@ class Session {
       UMBRA_LIFETIMEBOUND;
 
   // Ends the frame rendered last, once its products are written: reads the
-  // host's peak RSS and the frame's whole time into its statistics, from
-  // the start of RenderFrame, and logs its summary at info, the time of each
+  // host's peak RSS, the frame's whole time, from the start of
+  // RenderFrame, and its end, from the start of loading the stage, into its
+  // statistics, and logs its summary at info, the time of each
   // phase with a line summed over its products and the peak RSS. Then
   // evaluates the rules of include/umbra/delegate/hints.h on its figures
   // and the system's since RenderFrame, into hints().

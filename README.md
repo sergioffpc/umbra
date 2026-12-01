@@ -766,7 +766,7 @@ reading:
  "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
           "fileless_layers": 0, "blocked_seconds": 0, "major_faults": 0,
           "read_bytes": 0, "written_bytes": 0},
- "frame": 1, "seconds": 2.61, "peak_rss_bytes": 920674304,
+ "frame": 1, "seconds": 2.61, "end_seconds": 2.63, "peak_rss_bytes": 920674304,
  "sync": {"seconds": 0.014, "prims": 13, "triangles": 30, "host_copy_bytes": 4691,
           "host_copies": {"points_bytes": 576, "indices_bytes": 540, "primvars_bytes": 432,
                           "instances_bytes": 1024, "materials_bytes": 1471,
@@ -822,6 +822,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `load.written_bytes` | The bytes the load wrote to the disk. |
 | `frame` | The frame's time code; null for the default time of a stage without one. |
 | `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
+| `end_seconds` | When the frame ended, the end of its last write, in seconds from the start of the stage's load. The difference of two frames' is the wall time between their ends. |
 | `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
 | `sync.seconds` | The time of syncing the stage's prims into umbra. |
 | `sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
@@ -848,7 +849,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
 | `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, and the `seconds` it spent rendering. |
-| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine. Absent without a cluster. |
+| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine; then its `devices`, each with its `name` and the `seconds` it spent rendering batches, which leave out its waits for passes, as when another device renders the last ones. Absent without a cluster. |
 | `products[].merge.seconds` | The time of merging the devices' images into the product's. |
 | `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
 | `products[].merge.bytes` | The bytes those images hold. |

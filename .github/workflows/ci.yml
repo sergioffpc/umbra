@@ -750,3 +750,83 @@ jobs:
       # that CMake writes.
       - name: Module graph
         run: python3 -m forge modules
+
+  # The benchmarks, for information: the unit tests of forge bench, then
+  # every case once (smoke), which catches a case that crashes, then the
+  # quick suite, whose results are kept as the bench-results artifact of the
+  # run for 90 days, the history of the numbers. The job's summary compares
+  # them with those of the last successful develop run, on the same machine
+  # where one of the last runs was. It fails only when a test, a case or the
+  # build does, never on a slower number, and leaves out the cases that need
+  # a GPU. Not a required check: it runs on pushes to develop and on
+  # dispatched runs, not on pull requests. Its macro cases render one scene
+  # on a cluster of workers on the runner, in a network namespace of its
+  # own, so the container has CAP_SYS_ADMIN and CAP_NET_ADMIN, as the
+  # cluster job's does.
+  bench:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
+          || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The job runs as root on a checkout owned by the runner's user, which
+      # git refuses unless it is trusted: the build records the commit it
+      # built, which names the results file.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Unit tests of forge bench
+        run: python3 -m forge bench-test
+
+      # It starts from build-release's compiler cache, and saves none.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-release-
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+
+      - name: Smoke run
+        run: python3 -m forge bench --suite smoke
+
+      - name: Quick suite
+        run: python3 -m forge bench --suite quick
+
+      - name: Upload the results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: build/bench/results/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Results of the last successful develop run
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge bench-baseline
+
+      - name: Compare with the last successful develop run
+        if: steps.baseline.outputs.results != ''
+        env:
+          BASE: ${{ steps.baseline.outputs.results }}
+        run: >-
+          python3 -m forge bench-compare "$BASE" HEAD
+          --markdown "$GITHUB_STEP_SUMMARY"

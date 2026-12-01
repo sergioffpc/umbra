@@ -122,7 +122,7 @@ of the repository:
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/umbra/` runs the `umbra` executable |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
-| `benchmarks/` | Google Benchmark benchmarks |
+| `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
@@ -355,6 +355,8 @@ python3 -m forge check --label gpu    # the tests that need a GPU
 python3 -m forge build --preset release
 python3 -m forge check-cluster        # workers fail, leave and join a render
 python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
+python3 -m forge bench                # run the benchmarks, file the results
+python3 -m forge bench-compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check-all            # everything to run before a pull request
 ```
@@ -376,7 +378,9 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `check --preset debug`, `check --preset release`, `check-asan`,
 `check-tsan` and `check-rtsan`, then `audit` on their build tree, and the
 `cluster` job runs `check-cluster --preset release`; `coverage` runs
-`coverage`, then `coverage-summary`; `lint` runs `lint`, which checks the
+`coverage`, then `coverage-summary`; `bench` runs `bench-test`,
+`bench --suite smoke`, `bench --suite quick`, `bench-baseline` and
+`bench-compare`; `lint` runs `lint`, which checks the
 formatting too, and `modules`; the other jobs
 run the commands that check what CI checks, such as `pin`, `third-party`,
 `descriptions` and `release-image`.
@@ -408,14 +412,15 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime` and `coverage` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime`, `coverage` and `bench` |
 
 `sanitize-realtime`, the RTSan build, is not a required check: it runs on
 every push to `develop`, not on pull requests. Nor is `coverage`, which runs
 on every push to `develop` and on dispatched runs, never on pull requests,
 and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
-`coverage-report` artifact of the run. A pull request that changes a network parser, its fuzz targets or their build also
+`coverage-report` artifact of the run. Nor is `bench`, which runs on the
+same events (see [Benchmarks](#benchmarks)). A pull request that changes a network parser, its fuzz targets or their build also
 runs the `fuzz` workflow, which fuzzes its targets for two minutes in all
 under ASan and two under UBSan; the daily run on `develop` fuzzes them for an
 hour.
@@ -791,7 +796,12 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has no
-  tests; it is validated by use.
+  tests; it is validated by use. The one exception is the arithmetic of
+  `forge bench`, whose mistakes no use would show: the machine key, the
+  comparison of `forge bench-compare`, the folding of the macro runs'
+  reports and the determinism of the generated scenes have standard-library
+  `unittest` tests beside them, `forge/bench*_test.py`, run with
+  `python3 -m forge bench-test`, as CI's `bench` job does.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
@@ -813,6 +823,197 @@ double focus_distance = 0.0;
   CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
   CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
   host's network is never changed.
+
+#### Benchmarks
+
+The Google Benchmark cases of `benchmarks/` measure umbra's
+performance-critical paths. They are informative only, as coverage is: no
+threshold, no gate and no required check. A crash or an error fails a run; a
+slower number never does.
+
+- One directory per module, mirroring `src/` as `tests/` does, and one
+  executable each, in `bin/` of the build tree: `umbra_cluster_benchmarks`,
+  `umbra_delegate_benchmarks`,
+  `umbra_device_benchmarks`, `umbra_remote_benchmarks`,
+  `umbra_app_benchmarks` (`benchmarks/umbra/`,
+  the program's own parts, whose sources a case compiles in) and, with the
+  GPU module, `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
+- `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
+  so that they keep compiling; the asan, tsan, rtsan, coverage and fuzz
+  presets turn it off. Numbers count only from the release preset.
+- A case times a public seam, as a test does, and leaves the hot path as it
+  is (docs/adr/0003-no-allocations-on-the-hot-path.md): it allocates and
+  commits before its timed loop, and times around `Commit`, `Render` or
+  `MergeFilms`. Its file opens with a description that says what it
+  measures and why that stands for a real render.
+- `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds seeded
+  synthetic scenes, each a change set with a camera: a plane, a cloud of
+  triangles and an instanced cloud. `benchmarks/fixtures/films.h` lays out
+  the films a merge case folds together, 1080p to 8K with 1 or 4 vars, and
+  reports a merge's rate as a share of a memcpy of the same films, its
+  roofline. `benchmarks/micro.h` (`umbra::bench`) gives a case the micro
+  defaults, with `BENCHMARK(BM_Case)->Apply(bench::Micro)`: an `iqr`
+  aggregate beside the mean, median, standard deviation and coefficient of
+  variation.
+- Every run warms each case up for 0.5 s, repeats it 5 times and interleaves
+  the repetitions in a random order; a flag on the command line overrides
+  each default. Its context, the header of the console output and the
+  `context` object of `--benchmark_format=json`, records umbra's version,
+  commit and build type, the integrator, the CPU, NUMA nodes and frequency
+  governor, the GPUs and their driver, the transparent huge page mode, and
+  the file system of `build/bench/tmp/`, where the cases that write files
+  write them.
+  Each case also reports its allocations per iteration (`allocs_per_iter`),
+  counted on every thread; `bench::AllocationCount` counts those of one
+  piece of a case's work.
+- A case whose buffers do not fit in half the available memory, as an 8K
+  merge of dozens of films, is skipped with a message, never failed
+  (`fixtures::Affordable`).
+- `benchmarks/device/render_throughput.h` holds the `BM_Render` cases the
+  CPU and the GPU devices share: `Device::Render` of the plane and the
+  cloud, committed once, over windows, passes, vars and a display, in
+  samples per second, with a warm-up of 1 s that covers the OptiX JIT.
+  `umbra_gpu_benchmarks` skips them without a usable GPU.
+- `benchmarks/umbra/checkpoint_benchmark.cc` times the checkpoint file:
+  `WriteCheckpoint` of a frame in progress at 1080p with 4 vars (full: 3
+  products of different resolutions), in ms, MB/s, its compression ratio
+  and its share of the default interval, against the 5% a run warns about;
+  `ReadCheckpoint` with `CheckSameRun`, as a resume does; and, in the full
+  suite, `DigestLayers` of the generated `forest` scene.
+- `BM_TevUpdate` (`benchmarks/umbra/tev_benchmark.cc`) sends a whole data
+  window through `TevDisplay::Update` to a TCP sink of its own on the
+  loopback, standing in for tev: the time per update, the bytes a second,
+  and the `headroom` it leaves of the render's 250 ms display period.
+- `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
+  simulated devices of different speeds, threads that sleep for each
+  batch, take a product's passes from one `PassCounter`, and reports their
+  occupancy: the share of the product's wall time the devices spent on
+  batches, which the tail, the devices waiting for the last batches, lowers.
+  A ratio of times, it stays stable on a shared CI runner.
+
+```sh
+cmake --build build/release
+build/release/bin/umbra_device_benchmarks --benchmark_format=json
+```
+
+Add a case to the file of its module's source (`cpu_device_benchmark.cc`
+for `src/device/cpu/cpu_device.cc`), or a new file listed in the
+directory's `CMakeLists.txt`.
+
+`python3 -m forge bench` builds the release preset, runs the benchmark
+executables and files every case of the run in
+`build/bench/results/<date>-<commit>-<machine>.json`:
+
+- `--suite quick` (the default) keeps the defaults; `--suite full` repeats
+  each case 10 times and adds the larger sizes, which a case registers only
+  when `bench::FullSuite()` holds; `--suite smoke` runs every quick case
+  once, without warm-up, to catch a case that crashes. The suite reaches the
+  cases as the environment variable `UMBRA_BENCH_SUITE`.
+- `--label gpu` runs only the cases that need a GPU
+  (`umbra_gpu_benchmarks`, and the macro renders on the GPUs), which are
+  otherwise left out; `--tier micro` only the Google Benchmark cases;
+  `--tier macro` only the macro cases, below; `--filter REGEX` only the
+  cases whose name matches.
+- The machine is a hash of the CPU's model, its cores, the GPUs and the
+  architecture the build targets, so that the runs of two machines, or of
+  x86-64 and arm64, never mix. A build type other than Release is refused,
+  and a CPU frequency governor other than `performance` is warned about.
+- A results file keeps, per case, its executable, the time of an iteration
+  in each repetition, their median and quartiles, and the median of each
+  counter, beside the run's suite, label and context.
+
+The macro cases (`forge/bench_macro.py`) render whole scenes with
+`umbra render --stats` and read the phases' figures from its `stats.jsonl`
+(docs/adr/0023-phases-are-timed-and-reported.md); they add no timer.
+
+- The scenes are generated by `forge/bench_scenes.py`, seeded, into
+  `build/bench/scenes/`: `cloud` (a million triangles of one mesh),
+  `forest` (ten thousand instanced trees), `subdiv` (Catmull-Clark tori,
+  diced in the sync), `animated` (8 frames of moving transforms and
+  points) and `cornell_box` (`examples/cornell_box.usda` as a sublayer).
+  Each has the settings `/Render/bench`, which the phases' cases render,
+  `/Render/open` and `/Render/denoise`. Each is written as `.usda` and converted by OpenUSD's `usdcat`
+  to `.usdc`, and made again only when the generator or its parameters
+  change. `BM_SessionOpen` (`benchmarks/delegate/`) opens the same scenes
+  in one process, to time their load and sync without umbra's start-up.
+- Production scenes come only from the paths in `UMBRA_BENCH_SCENES`,
+  separated by `:`, each a USD file or a directory of them, rendered with
+  their own settings and frames. They are never fetched or committed.
+- Each scene renders once, whose figures are dropped, then 3 times (quick)
+  or 7 (full); smoke renders it once. It renders on the CPU devices, or on
+  the GPUs with `--label gpu`, in a run directory under `build/bench/tmp/`
+  deleted after it.
+- A scene's cases are `macro/<scene>/<cpu|gpu>/<phase>`
+  (`macro/external/<scene>/...` for a production scene): `load`, `sync`,
+  `commit`, `render`, `merge`, `denoise` (when a product denoises),
+  `write` and `frame`, each phase's seconds summed over the frames of a
+  run. Their counters are the millions of triangles a second of the sync
+  and the commit, the bytes the devices hold after the last commit, the
+  time blocked on IO and the major faults of the load and the writes, and
+  the peak RSS.
+- The denoise's cases render frames 1 to 5 of `/Render/denoise` of the
+  Cornell box and the forest, 1920 x 1080 (1536 x 1536 for the box) at 1
+  sample per pixel, denoised on the CPU, or on the GPU with `--label gpu`:
+  `macro/<scene>/<cpu|gpu>/denoise/cold` is the first frame's denoise,
+  which sets the denoiser up, and `.../denoise/warm` the mean of the later
+  frames', with the millions of pixels denoised a second.
+- A scene of several frames also has a `steady` case: the seconds a frame
+  takes after the first, from the first frame's end to the last's
+  (`end_seconds` of the report), and the devices' occupancy, the seconds
+  they rendered over the devices times that wall time.
+- Without a label, `animated` also renders on a cluster on this machine,
+  as `macro/animated/cluster/...` (`forge/bench_cluster.py`): a
+  coordinator with no device of its own and four workers, each on a CPU
+  device pinned to a CPU set of its own. Like the cluster test, it runs in
+  a network namespace of its own, which needs unprivileged user namespaces
+  or CAP_SYS_ADMIN and CAP_NET_ADMIN as root.
+
+`python3 -m forge bench-compare BASE NEW` compares two runs, each a results
+file or a commit, whose newest results file it takes, smoke runs left out,
+preferring for the base one of the new run's machine, suite and label. It
+matches the cases by machine, executable and name, since the CPU's and the
+GPU's executables register the same names, and prints the two medians,
+their ratio (none against a median of 0), the two interquartile ranges and
+a verdict: within noise when the IQR bands overlap or the medians differ by
+less than 2 %, faster or slower otherwise.
+`--markdown FILE` also appends the table to FILE, such as a CI job's
+summary. It exits 0 whatever the verdicts, and 1 only when a run cannot be
+read. `forge clean` keeps the results; `forge distclean` removes them with
+the build trees.
+
+CI's `bench` job runs on every push to `develop` and on dispatched runs,
+never on pull requests, and is required by no ruleset. It runs
+`forge bench-test`, then the smoke suite, which catches a case that
+crashes, then the quick suite, and keeps `build/bench/results/` as the
+`bench-results` artifact of the run for 90 days: that is the history.
+`forge bench-baseline` downloads the results of the last successful
+`develop` runs, newest first, until one ran on the same machine (GitHub's
+runners are not all one), else takes the newest, and `forge bench-compare`
+writes the table against it to the job's summary. The job fails only when a
+test, a case or the build does, never on a slower number. The cases that
+need a GPU never run in CI.
+
+The cluster's transfers are timed in one process, in memory and over TCP on
+the loopback: `umbra_cluster_benchmarks` times a connection's throughput and
+round trip for messages of 64 B to 64 MiB (beyond 1 MiB in the full suite
+only), and `umbra_remote_benchmarks` a change set's trip, a late worker's
+catch-up from a snapshot and a film's return, through the coordinator's
+`Workers` and a worker's `Serve`. Their
+loopback cases are named and labelled `loopback`: no packet leaves the
+machine, so they time the kernel's TCP path, not a network. To measure a
+real link, render on two machines with umbra itself:
+
+1. On the coordinator, `umbra render scene.usda --cluster=bench
+   --devices=none --stats`, so that every pass is the worker's and every
+   byte crosses the link.
+2. On the worker, `umbra worker --cluster=bench`, on the same network.
+3. Read `stats.jsonl` in the run directory: `commit.workers` gives the
+   change set's `sent_bytes` and `network_seconds`, and
+   `products[].render.workers` the film's `received_bytes` and
+   `network_seconds`; bytes over seconds is the link's throughput, and
+   `work_seconds` the worker's own part, which a faster link does not
+   shorten. Note both machines and the link (`ethtool <interface>`) beside
+   the numbers.
 
 #### Fuzz targets
 
