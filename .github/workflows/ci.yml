@@ -694,6 +694,36 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The one check the rulesets of develop and main require for the build and
+  # sanitizer jobs of both architectures. A matrix job that its if skips is
+  # reported under its unexpanded name, never as build-debug (amd64), so the
+  # rulesets cannot name those jobs: a pull request that changes no C++ would
+  # wait on them forever. It runs whatever they did, and passes when each
+  # passed or was skipped (see forge/gate.py); it also needs changes and
+  # image, so that their failure, which skips the builds, fails it.
+  gate:
+    needs:
+      - changes
+      - image
+      - build-debug
+      - build-release
+      - sanitize-address
+      - sanitize-thread
+    if: always()
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every build and sanitizer job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m forge gate
+
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
   # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
   # of the Python embedded in the workflows. On a pull request, the static

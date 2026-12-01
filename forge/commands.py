@@ -663,6 +663,12 @@ def changes(options: Options) -> list[Step]:
     return [Call("forge.changes")]
 
 
+def gate(options: Options) -> list[Step]:
+    """Returns the step that checks the build and sanitizer jobs passed."""
+    del options  # Unused: gate takes no options.
+    return [Call("forge.gate")]
+
+
 def image(options: Options) -> list[Step]:
     """Returns the step that resolves the pinned deps image."""
     del options  # Unused: image takes no options.
@@ -1175,6 +1181,12 @@ COMMANDS = (
         "Tell whether the run's pull request changes more than documentation"
         " (CI).",
         changes,
+    ),
+    Command(
+        "gate",
+        "Pass when every build and sanitizer job the run needed passed or"
+        " was skipped (CI).",
+        gate,
     ),
     Command(
         "image",

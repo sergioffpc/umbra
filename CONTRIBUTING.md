@@ -395,6 +395,14 @@ and `build-debug (arm64)`. On arm64, `audit` checks no GPU module, which
 arm64 does not build. `lint`, `conventions` and the other jobs run on amd64
 only.
 
+The rulesets of `develop` and `main` require `gate` in place of those
+jobs: a matrix job that a pull request does not need is reported under its
+unexpanded name, such as `build-debug (${{ matrix.arch }})`, so a ruleset
+that named `build-debug (amd64)` would wait on it forever. `gate` runs on
+every pull request, after `changes`, `image` and the build and sanitizer
+jobs, whatever they did, and `python3 -m forge gate` passes when each passed
+or was skipped and fails when one failed or was cancelled.
+
 Each build job keeps its preset's ccache between runs, with
 `actions/cache`, under its architecture and the image it ran in: a run
 starts from the latest cache of its branch, or else of the branch it merges
