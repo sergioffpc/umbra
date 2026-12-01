@@ -6,9 +6,10 @@
 Runs once, as the devcontainer's postCreateCommand, from the repository root:
 installs the git hooks, enables commit and tag signing in the repository's
 local configuration, configures the debug CMake preset, installs the alias
-forge and its bash completion, and installs Claude Code with the
-project's plugins. Every step runs even when an earlier one
-fails; the script fails at the end if any step did.
+forge and its bash completion, installs the bash completion of the umbra
+the repository builds, and installs Claude Code with the project's plugins.
+Every step runs even when an earlier one fails; the script fails at the end
+if any step did.
 
 Usage: python3 .devcontainer/post_create.py
 """
@@ -38,6 +39,33 @@ COMPLETION_SCRIPT = (
 )
 BASHRC = pathlib.Path.home() / ".bashrc"
 FORGE_ALIAS = "alias forge='python3 -m forge'"
+
+# Where umbra's bash completion loader is written. umbra is not built yet
+# when the container is created, and its options change as it is developed,
+# so the loader asks the umbra being completed (build/debug/bin/umbra, or
+# any other build) for its script the first time a shell completes it.
+UMBRA_COMPLETION_LOADER = (
+    pathlib.Path.home() / ".local" / "share" / "umbra" / "umbra.bash"
+)
+UMBRA_COMPLETION_LOADER_TEXT = """\
+# The bash completion of umbra, loaded from the umbra being completed the
+# first time a shell completes one: its script replaces this function. Only
+# umbra on the PATH or a build's bin/umbra is run, without UMBRA_LOG, which
+# could name a log file to write.
+_umbra_load() {
+  local script
+  case "${COMP_WORDS[0]}" in
+    umbra | */bin/umbra) ;;
+    *) return 0 ;;
+  esac
+  script="$(env -u UMBRA_LOG "${COMP_WORDS[0]}" completion bash 2> /dev/null)" \\
+    || return 0
+  eval "${script}"
+  _umbra "$@"
+}
+
+complete -F _umbra_load umbra
+"""
 
 
 def run(args: Sequence[str], stdin: bytes | None = None) -> str:
@@ -112,14 +140,36 @@ def configure_debug_preset() -> None:
     run(["cmake", "--preset", "debug"])
 
 
-def install_completion() -> None:
-    """Writes forge's bash completion script, and has ~/.bashrc define the
-    alias forge and source it.
+def write_and_source(
+    script: pathlib.Path, text: str, comment: str, lines: Sequence[str] = ()
+) -> None:
+    """Writes a script, and has ~/.bashrc run some lines and source it.
 
     A ~/.bashrc that already sources the script is left as it is.
+
+    Args:
+        script: Where the script is written.
+        text: The script.
+        comment: The comment above the lines ~/.bashrc gets.
+        lines: The lines ~/.bashrc runs before it sources the script.
     """
-    COMPLETION_SCRIPT.parent.mkdir(parents=True, exist_ok=True)
-    COMPLETION_SCRIPT.write_text(
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(text, encoding="utf-8")
+    source = f"source {script}"
+    bashrc = BASHRC.read_text(encoding="utf-8") if BASHRC.is_file() else ""
+    if source in bashrc.splitlines():
+        return
+    with BASHRC.open("a", encoding="utf-8") as file:
+        file.write(f"\n# {comment}\n")
+        file.writelines(f"{line}\n" for line in [*lines, source])
+    print(f"{BASHRC}: sources {script}")
+
+
+def install_completion() -> None:
+    """Writes forge's bash completion script, and has ~/.bashrc define the
+    alias forge and source it."""
+    write_and_source(
+        COMPLETION_SCRIPT,
         subprocess.run(
             [sys.executable, "-m", "forge", "completion", "bash"],
             cwd=REPO_ROOT,
@@ -127,16 +177,19 @@ def install_completion() -> None:
             check=True,
             text=True,
         ).stdout,
-        encoding="utf-8",
+        "forge: the alias and its completion.",
+        [FORGE_ALIAS],
     )
-    source = f"source {COMPLETION_SCRIPT}"
-    text = BASHRC.read_text(encoding="utf-8") if BASHRC.is_file() else ""
-    if source in text.splitlines():
-        return
-    with BASHRC.open("a", encoding="utf-8") as file:
-        file.write("\n# forge: the alias and its completion.\n")
-        file.write(f"{FORGE_ALIAS}\n{source}\n")
-    print(f"{BASHRC}: sources {COMPLETION_SCRIPT}")
+
+
+def install_umbra_completion() -> None:
+    """Writes the loader of umbra's bash completion, and has ~/.bashrc
+    source it."""
+    write_and_source(
+        UMBRA_COMPLETION_LOADER,
+        UMBRA_COMPLETION_LOADER_TEXT,
+        "umbra: its completion, from the umbra being completed.",
+    )
 
 
 def install_claude() -> None:
@@ -163,6 +216,7 @@ STEPS: Sequence[tuple[str, Callable[[], None]]] = (
     ("enable commit and tag signing", enable_signing),
     ("configure the debug preset", configure_debug_preset),
     ("install the forge completion", install_completion),
+    ("install the umbra completion", install_umbra_completion),
     ("install Claude Code", install_claude),
 )
 

@@ -388,6 +388,12 @@ echo 'source ~/.local/share/forge/forge.bash' >> ~/.bashrc
 
 The alias, like `python3 -m forge`, runs from the repository root.
 
+The devcontainer completes umbra in bash too: `~/.bashrc` sources a loader
+that, the first time a shell completes `umbra`, asks the umbra being
+completed (`build/debug/bin/umbra`, or any other build) for its script,
+`umbra completion bash`. A new shell picks up the options of the umbra
+built last.
+
 Every preset compiles through ccache, which the image carries, when the
 build finds it (`cmake/UmbraCompiler.cmake`): a file
 compiled before with the same source, flags and compiler is taken from the
