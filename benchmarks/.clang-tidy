@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# No check: lint covers only umbra's own code, apps/, src/ and include/
+# (checks/affected.py). This keeps clangd's live clang-tidy quiet here too.
+Checks: "-*"

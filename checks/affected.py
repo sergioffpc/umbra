@@ -9,7 +9,9 @@ Project includes are quoted, either relative to the including file or as
 affects every translation unit below its directory.
 
 Only tracked sources of the repository count: generated sources in the build
-tree are not analysed.
+tree are not analysed. Only umbra's own code is linted: the translation units
+of apps/ and src/, and through them the headers of include/; the tests and
+benchmarks are left out.
 
 Usage: python3 -m checks.affected [-p BUILD_DIR] [PATH...]
 """
@@ -26,6 +28,8 @@ from checks import git
 from checks import sources
 
 DEFAULT_BUILD_DIR = git.REPO_ROOT / "build" / "debug"
+# The directories whose translation units are linted.
+LINTED_DIRS = ("apps/", "src/")
 QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 PUBLIC_INCLUDE_DIR = "include"
 TIDY_CONFIG = ".clang-tidy"
@@ -39,8 +43,9 @@ def database_sources(build_dir: pathlib.Path) -> list[str]:
 
     Returns:
         The sources compiled in the build tree that are files of the
-        repository, relative to its root, without duplicates. Device code is
-        left out: nvcc compiles it, and clang-tidy cannot read its commands.
+        repository under LINTED_DIRS, relative to its root, without
+        duplicates. Device code is left out: nvcc compiles it, and clang-tidy
+        cannot read its commands.
     """
     database = json.loads(
         (build_dir / "compile_commands.json").read_text(encoding="utf-8")
@@ -52,7 +57,9 @@ def database_sources(build_dir: pathlib.Path) -> list[str]:
         if not path.is_relative_to(git.REPO_ROOT):
             continue
         relative = path.relative_to(git.REPO_ROOT).as_posix()
-        if sources.is_device_code(relative):
+        if sources.is_device_code(relative) or not relative.startswith(
+            LINTED_DIRS
+        ):
             continue
         if relative in tracked and relative not in found:
             found.append(relative)

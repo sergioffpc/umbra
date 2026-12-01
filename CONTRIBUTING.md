@@ -529,6 +529,10 @@ clang-tidy families and the function limits below), this document wins.
 
 - Formatting is clang-format with Google style; pointers bind to the type
   (`int* p`), as in Google style.
+- clang-tidy and the clang-query rules analyse umbra's own code: the
+  translation units of `apps/` and `src/`, and through them the headers of
+  `include/`. Tests and benchmarks are not linted; they are still formatted
+  and checked by the shared validators.
 - clang-tidy runs the google, bugprone, cert, cppcoreguidelines,
   clang-analyzer, concurrency, misc, modernize, performance, portability and
   readability families, all as errors. It runs through
