@@ -88,6 +88,17 @@ class CompareTest(unittest.TestCase):
         self.assertAlmostEqual(row.base_iqr, 0.003)
         self.assertAlmostEqual(row.new_iqr, 0.003)
 
+    def test_a_base_median_of_0_gives_no_ratio(self):
+        base = case("BM_Commit", 0.0, 0.0, 0.0)
+        new = case("BM_Commit", 0.0009, 0.0010, 0.0011)
+        rows = bench_compare.compare(run(base), run(new))
+        self.assertEqual(rows[0].verdict, "slower")
+        self.assertIsNone(rows[0].ratio)
+
+    def test_two_medians_of_0_are_within_noise(self):
+        base = case("BM_Commit", 0.0, 0.0, 0.0)
+        self.assertEqual(self.verdict(base, dict(base)), "within noise")
+
     def test_matches_cases_by_name(self):
         base = run(
             case("BM_A", 0.99, 1.00, 1.01), case("BM_B", 1.99, 2.00, 2.01)

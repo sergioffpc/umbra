@@ -55,7 +55,8 @@ class Row:
             case is only in the new run.
         new_median: The median of the new run, in seconds; None when the
             case is only in the base.
-        ratio: new_median / base_median, None for a case of one run.
+        ratio: new_median / base_median, None for a case of one run or
+            a base median of 0.
         base_iqr: The base's interquartile range, in seconds, if any.
         new_iqr: The new run's interquartile range, in seconds, if any.
     """
@@ -69,13 +70,24 @@ class Row:
     new_iqr: float | None = None
 
 
+def ratio_of(base: Mapping[str, Any], new: Mapping[str, Any]) -> float | None:
+    """Returns new median / base median; None when the base's is 0, which
+    no ratio measures against."""
+    if base["median"] <= 0:
+        return None
+    return new["median"] / base["median"]
+
+
 def verdict(base: Mapping[str, Any], new: Mapping[str, Any]) -> str:
-    """Returns the verdict on a case from its base and new results."""
-    ratio = new["median"] / base["median"]
+    """Returns the verdict on a case from its base and new results.
+
+    The medians' change is compared with NOISE times the base's, not as a
+    ratio, so that a base median of 0 needs no division."""
+    change = new["median"] - base["median"]
     overlap = new["q1"] <= base["q3"] and base["q1"] <= new["q3"]
-    if overlap or abs(ratio - 1.0) < NOISE:
+    if overlap or abs(change) < NOISE * base["median"]:
         return "within noise"
-    return "faster" if ratio < 1.0 else "slower"
+    return "faster" if change < 0 else "slower"
 
 
 def compare(base: Mapping[str, Any], new: Mapping[str, Any]) -> list[Row]:
@@ -117,7 +129,7 @@ def compare(base: Mapping[str, Any], new: Mapping[str, Any]) -> list[Row]:
                 verdict(case, other),
                 base_median=case["median"],
                 new_median=other["median"],
-                ratio=other["median"] / case["median"],
+                ratio=ratio_of(case, other),
                 base_iqr=case["q3"] - case["q1"],
                 new_iqr=other["q3"] - other["q1"],
             )

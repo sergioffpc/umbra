@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Tests of forge.bench: the machine key that a run's results are filed by.
+"""Tests of forge.bench: the machine key that a run's results are filed by,
+and the cases it files from an executable's output.
 
 Usage: python3 -m unittest forge.bench_test
 """
@@ -70,6 +71,43 @@ class MachineKeyTest(unittest.TestCase):
         one = {**X86_CONTEXT, "cpu_model": "CPU 1", "cpu_cores": "6"}
         other = {**X86_CONTEXT, "cpu_model": "CPU", "cpu_cores": "16"}
         self.assertNotEqual(bench.machine_key(one), bench.machine_key(other))
+
+
+def iteration(name: str, real_time: float, **fields) -> dict:
+    """An iteration run of Google Benchmark's JSON output, in milliseconds."""
+    return {
+        "name": name,
+        "run_name": name,
+        "run_type": "iteration",
+        "real_time": real_time,
+        "cpu_time": real_time,
+        "time_unit": "ms",
+        **fields,
+    }
+
+
+class CasesTest(unittest.TestCase):
+    """The cases filed from an executable's output."""
+
+    def test_files_a_case_per_run_name_with_its_quartiles(self):
+        output = {"benchmarks": [iteration("BM_A", 2.0)]}
+        found = bench.cases(output, "umbra_core_benchmarks")
+        self.assertEqual([case["name"] for case in found], ["BM_A"])
+        self.assertAlmostEqual(found[0]["median"], 0.002)
+
+    def test_leaves_out_a_skipped_case(self):
+        # SkipWithMessage: a case that did not run, its time 0.
+        skipped = iteration("BM_Gpu", 0.0, skipped=True, skip_message="no GPU")
+        output = {"benchmarks": [skipped, iteration("BM_A", 2.0)]}
+        found = bench.cases(output, "umbra_core_benchmarks")
+        self.assertEqual([case["name"] for case in found], ["BM_A"])
+
+    def test_refuses_a_case_that_failed(self):
+        failed = iteration(
+            "BM_A", 0.0, error_occurred=True, error_message="a send failed"
+        )
+        with self.assertRaisesRegex(bench.RunError, "a send failed"):
+            bench.cases({"benchmarks": [failed]}, "umbra_core_benchmarks")
 
 
 if __name__ == "__main__":

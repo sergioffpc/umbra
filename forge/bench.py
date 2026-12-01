@@ -156,7 +156,7 @@ class RunError(Exception):
 
 def cases(output: Mapping[str, Any], executable: str) -> list[dict[str, Any]]:
     """Returns the cases of an executable's JSON output, in the results'
-    layout.
+    layout, those skipped left out.
 
     Args:
         output: The JSON that Google Benchmark wrote.
@@ -171,7 +171,11 @@ def cases(output: Mapping[str, Any], executable: str) -> list[dict[str, Any]]:
             name = run.get("name")
             message = run.get("error_message")
             raise RunError(f"{executable}: {name}: {message}")
-        if run.get("run_type", "iteration") != "iteration":
+        # A case skipped with a message (SkipWithMessage) did not run: its
+        # time is 0 and it has nothing to file.
+        if run.get("run_type", "iteration") != "iteration" or run.get(
+            "skipped"
+        ):
             continue
         runs.setdefault(run["run_name"], []).append(run)
     found = []
