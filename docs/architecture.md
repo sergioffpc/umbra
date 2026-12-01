@@ -774,7 +774,10 @@ coordinator withdraws or expires.
   for two targets, each with one baseline, chosen by the processor of the
   build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
   x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m2`, the ISA and tuning
-  of the Apple M2's cores. Before any library initializes, umbra checks
+  of the Apple M2's cores. The toolchain and deps images are each a
+  manifest list of a `linux/amd64` and a `linux/arm64` image, built on
+  runners of each architecture, and the devcontainer pulls the one of its
+  host. Before any library initializes, umbra checks
   that the CPU has every feature of its target's baseline, from CPUID on
   x86-64 and from the kernel's HWCAP bits on arm64, and stops with a fatal
   line that names what is missing instead of an illegal instruction. On
@@ -915,6 +918,20 @@ explicit conversions, and sanitizers in CI. The parsers of bytes from the
 network, the mDNS records decoder and the framing, handshake and change
 sets of a cluster's connections, are fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
+
+### Builds and CI
+
+Every CMake preset compiles through ccache, which the toolchain image
+carries, when the build finds it, so a build recompiles only the files
+whose source, flags or compiler changed. CI runs in that image, and a pull
+request runs only the jobs the kinds of files it changes need
+(`forge/changes.py`): no build for documentation, the lint job alone for
+Python and the workflows it does not build from, and the builds and
+sanitizers for the rest. Each build job keeps its preset's compiler cache
+between runs, and the lint job clang-tidy's results, so that a change to
+one file recompiles and re-analyses little more than that file. The jobs
+and their caches are in
+[CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands).
 
 ### Code that teaches
 

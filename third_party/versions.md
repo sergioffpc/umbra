@@ -105,7 +105,7 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 
 Prebuilt tools that build a submodule and stay out of what umbra ships,
 downloaded by the `ispc` stage of `docker/toolchain.Dockerfile`, which pins
-the archive by version and SHA-256.
+the archive of each architecture, amd64 and arm64, by version and SHA-256.
 
 | Name | Version | Source | License |
 |---|---|---|---|
@@ -116,6 +116,7 @@ the archive by version and SHA-256.
 Not submodules, and so not on the license allow-list: the NVIDIA development
 stack of the GPU module, downloaded by the `nvidia` stage of
 `docker/toolchain.Dockerfile`, which pins each archive by version and SHA-256.
+They are taken for amd64 only: arm64 has no GPU module.
 They are not redistributable, which is why the `umbra-toolchain` image, and
 the `umbra-deps` image built on it, are private packages. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
 linked into `libumbra-gpu.so` and into OpenSubdiv's osdGPU, is redistributable
@@ -135,10 +136,11 @@ inside an application under the CUDA EULA (Attachment A). The shared
 
 Not submodules, and so not on the license allow-list: programs of the deps
 image that umbra neither links nor loads nor runs, taken prebuilt from their
-releases by `docker/deps.Dockerfile`, which pins each by version and SHA-256
+releases by `docker/deps.Dockerfile`, for the image's architecture, which
+pins each by version and by the SHA-256 of each architecture's download
 (`docs/adr/0018-prebuilt-tools-of-the-deps-image.md`). No release image
 carries them.
 
 | Name | Version | Source | License |
 |---|---|---|---|
-| tev | 2.14.0 | `Tom94/tev` release AppImage, unpacked into `/opt/tev`, with the libraries it bundles | `GPL-3.0-only`, with its source at the `v2.14.0` tag of `Tom94/tev` |
+| tev | 2.14.0 | `Tom94/tev` release AppImage of the architecture, unpacked into `/opt/tev`, with the libraries it bundles | `GPL-3.0-only`, with its source at the `v2.14.0` tag of `Tom94/tev` |

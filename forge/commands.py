@@ -22,6 +22,7 @@ import sys
 
 from checks import git
 from forge import github
+from forge import layer_image as layer_image_module
 from forge import release_assets as release_assets_module
 
 BUILD_DIR = git.REPO_ROOT / "build"
@@ -90,6 +91,7 @@ class Option(enum.Enum):
     TAGS = enum.auto()
     LAYER = enum.auto()
     LAYER_OPTION = enum.auto()
+    ARCH = enum.auto()
     TOUCH = enum.auto()
     PATHS = enum.auto()
     PUBLISHED_REF = enum.auto()
@@ -120,7 +122,8 @@ class Options:
         check: Whether format only checks, failing when it would change a
             file.
         ref: An image: the deps image that the current inputs hash to, for
-            pin and pin-devcontainer; the image looked up, for published.
+            pin and pin-devcontainer; the image looked up, for published; the
+            manifest list to push, for manifest-list.
         branch: The release or hotfix branch, for release, None for that of
             the GitHub Actions run; the branch to pin, for pin-devcontainer.
         image: The release image, in docker or in its registry, for
@@ -142,6 +145,8 @@ class Options:
         tags: The image's references, comma-separated: those to create, for
             tag-image; those to verify, for verify-image.
         layer: The image layer, for layer-image and checkout-submodules.
+        arch: The architecture whose platform image layer-image also
+            writes, if any.
         touch: Whether checkout-submodules gives the files of each
             submodule its commit time.
         paths: The files or directories that no-gcc-runtime and no-libcuda
@@ -176,6 +181,7 @@ class Options:
     pushed: str = ""
     tags: str = ""
     layer: str = ""
+    arch: str | None = None
     touch: bool = False
     paths: tuple[str, ...] = ()
     cache_action: str = ""
@@ -685,7 +691,13 @@ def github_release(options: Options) -> list[Step]:
 
 def layer_image(options: Options) -> list[Step]:
     """Returns the step that computes the reference of a layer image."""
-    return [Call("forge.layer_image", [options.layer])]
+    arch = ["--arch", options.arch] if options.arch else []
+    return [Call("forge.layer_image", [options.layer, *arch])]
+
+
+def manifest_list(options: Options) -> list[Step]:
+    """Returns the step that joins the platform images of a layer image."""
+    return [Call("forge.manifest_list", [options.ref])]
 
 
 def checkout_submodules(options: Options) -> list[Step]:
@@ -1066,11 +1078,24 @@ COMMANDS = (
         "Compute the content-addressed reference of a container image layer"
         " (CI).",
         layer_image,
-        (Option.LAYER,),
+        (Option.LAYER, Option.ARCH),
         details=(
             "The reference is ghcr.io/<owner>/umbra-<layer>:<tag>, the tag a "
             "hash of the layer's inputs at HEAD (and of its parent's "
-            "reference); it is written to the step outputs."
+            "reference); it is written to the step outputs, with --arch also "
+            "the platform image <reference>-<arch>."
+        ),
+    ),
+    Command(
+        "manifest-list",
+        "Join the platform images of a layer image into its manifest list,"
+        " and check that it names every architecture (CI).",
+        manifest_list,
+        (Option.PUBLISHED_REF,),
+        details=(
+            "Pushes REF as the list of "
+            + " and ".join(f"REF-{arch}" for arch in layer_image_module.ARCHES)
+            + ", which must be published."
         ),
     ),
     Command(
