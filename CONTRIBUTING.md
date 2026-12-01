@@ -122,7 +122,7 @@ of the repository:
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree; `tests/umbra/` runs the `umbra` executable |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
-| `benchmarks/` | Google Benchmark benchmarks |
+| `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
 | `cmake/` | CMake modules (compiler, warnings, safety, sanitizers, hardening, build info) |
 | `checks/` | Validators shared by the git hooks and CI, and clang-query rules |
 | `forge/` | Developer and CI commands over the CMake presets and the checks |
@@ -813,6 +813,50 @@ double focus_distance = 0.0;
   CI, it enters only a network namespace, which needs CAP_SYS_ADMIN and
   CAP_NET_ADMIN (`docker run --cap-add SYS_ADMIN --cap-add NET_ADMIN`). The
   host's network is never changed.
+
+#### Benchmarks
+
+The Google Benchmark cases of `benchmarks/` measure umbra's
+performance-critical paths. They are informative only, as coverage is: no
+threshold, no gate and no required check. A crash or an error fails a run; a
+slower number never does.
+
+- One directory per module, mirroring `src/` as `tests/` does, and one
+  executable each, in `bin/` of the build tree: `umbra_device_benchmarks`,
+  `umbra_remote_benchmarks`, `umbra_app_benchmarks` (`benchmarks/umbra/`,
+  the program's own parts, whose sources a case compiles in) and, with the
+  GPU module, `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
+- `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
+  so that they keep compiling; the asan, tsan, rtsan, coverage and fuzz
+  presets turn it off. Numbers count only from the release preset.
+- A case times a public seam, as a test does, and leaves the hot path as it
+  is (docs/adr/0003-no-allocations-on-the-hot-path.md): it allocates and
+  commits before its timed loop, and times around `Commit`, `Render` or
+  `MergeFilms`. Its file opens with a description that says what it
+  measures and why that stands for a real render.
+- `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds seeded
+  synthetic scenes, each a change set with a camera: a plane, a cloud of
+  triangles and an instanced cloud. `benchmarks/micro.h` (`umbra::bench`)
+  gives a case the micro defaults, with
+  `BENCHMARK(BM_Case)->Apply(bench::Micro)`: an `iqr` aggregate beside the
+  mean, median, standard deviation and coefficient of variation.
+- Every run warms each case up for 0.5 s, repeats it 5 times and interleaves
+  the repetitions in a random order; a flag on the command line overrides
+  each default. Its context, the header of the console output and the
+  `context` object of `--benchmark_format=json`, records umbra's version,
+  commit and build type, the integrator, the CPU, NUMA nodes and frequency
+  governor, the GPUs and their driver, and the transparent huge page mode.
+  Each case also reports its allocations per iteration (`allocs_per_iter`),
+  counted on every thread.
+
+```sh
+cmake --build build/release
+build/release/bin/umbra_device_benchmarks --benchmark_format=json
+```
+
+Add a case to the file of its module's source (`cpu_device_benchmark.cc`
+for `src/device/cpu/cpu_device.cc`), or a new file listed in the
+directory's `CMakeLists.txt`.
 
 #### Fuzz targets
 

@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# Google Benchmark benchmarks, informative only: no threshold, no gate. One
+# directory per module, mirroring src/ as tests/ does, and one executable
+# each (umbra_add_benchmark, in cmake/UmbraModules.cmake):
+#
+#   device/      umbra_device_benchmarks  the CPU device;
+#   device/gpu/  umbra_gpu_benchmarks     the GPU device, with the GPU module;
+#   remote/      umbra_remote_benchmarks  the coordinator and its workers;
+#   umbra/       umbra_app_benchmarks     the umbra program's own parts.
+#
+# Every executable links umbra_benchmark_support: the synthetic scenes of
+# fixtures/ and the defaults of a micro benchmark (micro.h).
+
+find_package(benchmark CONFIG REQUIRED)
+
+add_library(umbra_benchmark_support STATIC micro.cc fixtures/scenes.cc)
+target_include_directories(umbra_benchmark_support
+                           PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra_benchmark_support PUBLIC benchmark::benchmark
+                                                     umbra::core umbra::device)
+umbra_apply_settings(umbra_benchmark_support)
+
+add_library(umbra_benchmark_main OBJECT main.cc)
+target_link_libraries(umbra_benchmark_main PRIVATE umbra_benchmark_support)
+umbra_apply_settings(umbra_benchmark_main)
+
+add_subdirectory(device)
+add_subdirectory(remote)
+add_subdirectory(umbra)

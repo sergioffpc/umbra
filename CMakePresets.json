@@ -40,6 +40,7 @@
       "displayName": "ASan + UBSan",
       "inherits": "base",
       "cacheVariables": {
+        "UMBRA_BENCHMARKS": "OFF",
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_SANITIZER": "address"
       }
@@ -49,6 +50,7 @@
       "displayName": "TSan + UBSan integer checks",
       "inherits": "base",
       "cacheVariables": {
+        "UMBRA_BENCHMARKS": "OFF",
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_SANITIZER": "thread"
       }
@@ -58,6 +60,7 @@
       "displayName": "RTSan",
       "inherits": "base",
       "cacheVariables": {
+        "UMBRA_BENCHMARKS": "OFF",
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_SANITIZER": "realtime"
       }
@@ -67,6 +70,7 @@
       "displayName": "Coverage (informative reports)",
       "inherits": "base",
       "cacheVariables": {
+        "UMBRA_BENCHMARKS": "OFF",
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_COVERAGE": "ON"
       }
@@ -76,6 +80,7 @@
       "displayName": "Fuzz targets of the network parsers (libFuzzer, ASan + UBSan)",
       "inherits": "base",
       "cacheVariables": {
+        "UMBRA_BENCHMARKS": "OFF",
         "CMAKE_BUILD_TYPE": "Debug",
         "UMBRA_FUZZ": "ON",
         "UMBRA_SANITIZER": "address"
