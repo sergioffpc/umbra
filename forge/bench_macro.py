@@ -39,6 +39,16 @@ once per run):
 - ``write``: with the bytes written, the time blocked on IO and the major
   faults;
 - ``frame``: the frames' whole time, with the frames and the peak RSS.
+
+The denoise has cases of its own, on the Cornell box and the forest:
+their ``/Render/denoise`` settings render frames 1 to 5 of a 1920 x 1080
+image (1536 x 1536 for the box) whose color is denoised, on the CPU
+without a label and on the GPU with --label gpu, as a render denoises on a
+GPU when it has one. ``macro/<scene>/<devices>/denoise/cold`` holds the
+first frame's denoise, which pays for setting the denoiser up in a new
+process; ``.../denoise/warm``, the mean of the later frames', the cost
+each further frame of a shot pays. Both hold the frames and the pixels
+denoised a second, in millions.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -77,7 +87,11 @@ PHASES = (
     "write",
     "frame",
 )
-# Triangles in a million.
+# The generated scenes whose denoise is measured, and the frames each run
+# renders of them: the first cold, the others warm.
+DENOISE_SCENES = ("cornell_box", "forest")
+DENOISE_FRAMES = 5
+# Triangles or pixels in a million.
 MILLION = 1e6
 
 # A report's lines of one run, one per frame.
@@ -104,9 +118,10 @@ def total(values: Iterator[float | None]) -> float | None:
     return summed
 
 
-def rate(triangles: float, seconds: float) -> float | None:
-    """Returns millions of triangles a second; None for no time."""
-    return triangles / seconds / MILLION if seconds > 0 else None
+def rate(count: float, seconds: float) -> float | None:
+    """Returns millions of triangles or pixels a second; None for no
+    time."""
+    return count / seconds / MILLION if seconds > 0 else None
 
 
 # A phase's seconds in a run and its counters, None for a counter not
@@ -185,6 +200,24 @@ def phase_figures(phase: str, run: Run) -> Figures:
     return product_figures(phase, run)
 
 
+def macro_case(
+    name: str, seconds: Sequence[float], counters: Mapping[str, list[float]]
+) -> dict[str, Any]:
+    """Returns a case of the results file: the seconds of each run, and the
+    median of each counter's values over the runs."""
+    return {
+        "name": name,
+        "tier": "macro",
+        "executable": UMBRA.name,
+        **bench.summary(list(seconds)),
+        "counters": {
+            counter: statistics.median(values)
+            for counter, values in counters.items()
+            if values
+        },
+    }
+
+
 def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     """Returns the cases of a scene's runs, one per phase, in the results'
     layout.
@@ -205,16 +238,68 @@ def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
                 if value is not None:
                     counters.setdefault(name, []).append(value)
         cases.append(
-            {
-                "name": f"{prefix}/{phase}",
-                "tier": "macro",
-                "executable": UMBRA.name,
-                **bench.summary([seconds for seconds, _ in measured]),
-                "counters": {
-                    name: statistics.median(values)
-                    for name, values in counters.items()
+            macro_case(
+                f"{prefix}/{phase}",
+                [seconds for seconds, _ in measured],
+                counters,
+            )
+        )
+    return cases
+
+
+def denoise_figures(frames: Run) -> tuple[float, float | None]:
+    """Returns the mean time a frame of `frames` took to denoise its
+    products, and the pixels it denoised a second, in millions.
+
+    Raises:
+        MacroError: A product of these frames did not denoise.
+    """
+    seconds = 0.0
+    pixels = 0
+    for product in products(frames):
+        if "denoise" not in product:
+            file = product.get("file", "a product")
+            raise MacroError(f"{file} did not denoise")
+        seconds += product["denoise"]["seconds"]
+        pixels += product["pixels"]
+    return seconds / len(frames), rate(pixels, seconds)
+
+
+def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
+    """Returns the denoise's cases of a scene's runs of several frames:
+    ``cold``, the first frame's, and ``warm``, the mean of the later ones'.
+
+    The first denoise of a process pays for what the denoiser makes once
+    and keeps: its device, its filters, the weights of its network and, on
+    a GPU, the kernels its driver compiles and tunes. A later frame reuses
+    them, so it shows the denoise's own cost, what each frame of a shot
+    pays.
+
+    Args:
+        prefix: The cases' name before cold or warm:
+            "macro/forest/gpu/denoise".
+        runs: The report's lines of each run kept, a frame each.
+
+    Raises:
+        MacroError: A frame's product did not denoise.
+    """
+    cases = []
+    for name, part in (("cold", slice(0, 1)), ("warm", slice(1, None))):
+        frames = [run[part] for run in runs if run[part]]
+        if not frames:
+            continue
+        figures = [denoise_figures(run_frames) for run_frames in frames]
+        cases.append(
+            macro_case(
+                f"{prefix}/{name}",
+                [seconds for seconds, _ in figures],
+                {
+                    "frames": [len(run_frames) for run_frames in frames],
+                    "mpixels_per_second": [
+                        mpixels for _, mpixels in figures if mpixels is not None
+                    ],
                 },
-            }
+            )
         )
     return cases
 
@@ -364,13 +449,37 @@ def measure(
     except bench_scenes.SceneError as error:
         raise MacroError(str(error)) from error
     kind, devices = chosen_devices(label)
+
+    def kept_runs(path: pathlib.Path, options: Sequence[str]) -> list[Run]:
+        if suite != "smoke":
+            render(path, options, devices)
+        return [render(path, options, devices) for _ in range(RUNS[suite])]
+
     cases: list[dict[str, Any]] = []
     for name, path, options in found_scenes:
         prefix = f"macro/{name}/{kind}"
         if not any(matches(f"{prefix}/{phase}") for phase in PHASES):
             continue
-        if suite != "smoke":
-            render(path, options, devices)
-        runs = [render(path, options, devices) for _ in range(RUNS[suite])]
-        cases += [case for case in fold(prefix, runs) if matches(case["name"])]
+        runs = kept_runs(path, options)
+        cases += [
+            found for found in fold(prefix, runs) if matches(found["name"])
+        ]
+    for name in DENOISE_SCENES:
+        prefix = f"macro/{name}/{kind}/denoise"
+        if not any(matches(f"{prefix}/{when}") for when in ("cold", "warm")):
+            continue
+        try:
+            path = bench_scenes.generate(name)
+        except bench_scenes.SceneError as error:
+            raise MacroError(str(error)) from error
+        options = [
+            f"--settings={bench_scenes.DENOISE_SETTINGS}",
+            f"--frames=1..{DENOISE_FRAMES}",
+        ]
+        runs = kept_runs(path, options)
+        cases += [
+            found
+            for found in fold_denoise(prefix, runs)
+            if matches(found["name"])
+        ]
     return cases

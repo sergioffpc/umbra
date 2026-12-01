@@ -19,6 +19,7 @@ SMALL = {
     "forest": {"instances": 16, "segments": 6, "seed": 1},
     "subdiv": {"rows": 2, "columns": 2, "rings": 6, "sides": 4},
     "animated": {"frames": 3, "spheres": 4, "grid": 4, "seed": 1},
+    "cornell_box": {"size": 64},
 }
 
 
@@ -57,6 +58,29 @@ class WriteUsdaTest(unittest.TestCase):
                     'renderSettingsPrimPath = "/Render/bench"', text.getvalue()
                 )
                 self.assertIn('def RenderSettings "open"', text.getvalue())
+
+    def test_every_scene_has_denoise_settings_of_a_frame_each(self):
+        for name, params in SMALL.items():
+            text = io.StringIO()
+            bench_scenes.write_usda(name, params, text)
+            with self.subTest(name):
+                self.assertIn('def RenderSettings "denoise"', text.getvalue())
+                self.assertIn('"denoise.$F4.exr"', text.getvalue())
+                for source in ("albedo", "normal", "denoised"):
+                    self.assertIn(
+                        f'uniform string sourceName = "{source}"',
+                        text.getvalue(),
+                    )
+
+    def test_the_cornell_box_is_the_example_in_millimetres(self):
+        text = io.StringIO()
+        bench_scenes.write_usda("cornell_box", SMALL["cornell_box"], text)
+        self.assertIn(
+            "subLayers = [@../../../examples/cornell_box.usda@]",
+            text.getvalue(),
+        )
+        self.assertIn("metersPerUnit = 0.001", text.getvalue())
+        self.assertIn("int2 resolution = (64, 64)", text.getvalue())
 
     def test_the_animated_scene_spans_its_frames(self):
         text = io.StringIO()

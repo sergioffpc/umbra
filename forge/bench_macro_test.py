@@ -182,5 +182,88 @@ class FoldTest(unittest.TestCase):
         )
 
 
+def denoised(frame: int, seconds: float, pixels: int = 2_000_000) -> dict:
+    """Returns a report's line of a frame whose one product denoised in
+    `seconds`, with the fields the denoise's fold reads."""
+    return {
+        "frame": frame,
+        "products": [
+            {
+                "file": f"denoise.{frame:04}.exr",
+                "pixels": pixels,
+                "denoise": {"seconds": seconds, "device": "gpu0"},
+            }
+        ],
+    }
+
+
+# Two runs of four frames: the first frame denoises slowly, as a
+# denoiser's first run loads its weights and tunes its kernels; the later
+# ones at the denoiser's steady pace.
+DENOISE_RUNS = [
+    [denoised(1, 2.0), denoised(2, 0.5), denoised(3, 0.25), denoised(4, 0.75)],
+    [denoised(1, 4.0), denoised(2, 1.0), denoised(3, 1.0), denoised(4, 1.0)],
+]
+DENOISE_PREFIX = "macro/x/gpu/denoise"
+
+
+class FoldDenoiseTest(unittest.TestCase):
+    """The cold and warm cases of a scene's denoised renders."""
+
+    def test_names_a_cold_and_a_warm_case_under_the_prefix(self):
+        names = [
+            case["name"]
+            for case in bench_macro.fold_denoise(DENOISE_PREFIX, DENOISE_RUNS)
+        ]
+        self.assertEqual(
+            names, [f"{DENOISE_PREFIX}/cold", f"{DENOISE_PREFIX}/warm"]
+        )
+
+    def test_is_of_the_macro_tier_run_by_umbra(self):
+        for case in bench_macro.fold_denoise(DENOISE_PREFIX, DENOISE_RUNS):
+            self.assertEqual(case["tier"], "macro")
+            self.assertEqual(case["executable"], "umbra")
+
+    def test_times_the_first_frame_cold(self):
+        cases = by_name(bench_macro.fold_denoise(DENOISE_PREFIX, DENOISE_RUNS))
+        self.assertEqual(cases[f"{DENOISE_PREFIX}/cold"]["seconds"], [2.0, 4.0])
+        self.assertEqual(
+            cases[f"{DENOISE_PREFIX}/cold"]["counters"]["frames"], 1
+        )
+
+    def test_times_the_later_frames_warm_by_their_mean(self):
+        cases = by_name(bench_macro.fold_denoise(DENOISE_PREFIX, DENOISE_RUNS))
+        self.assertEqual(cases[f"{DENOISE_PREFIX}/warm"]["seconds"], [0.5, 1.0])
+        self.assertEqual(
+            cases[f"{DENOISE_PREFIX}/warm"]["counters"]["frames"], 3
+        )
+
+    def test_rates_the_pixels_in_millions_a_second(self):
+        cases = by_name(bench_macro.fold_denoise(DENOISE_PREFIX, DENOISE_RUNS))
+        # 2 M pixels in 2 s and in 4 s: 1 and 0.5, median 0.75.
+        self.assertAlmostEqual(
+            cases[f"{DENOISE_PREFIX}/cold"]["counters"]["mpixels_per_second"],
+            0.75,
+        )
+        # 2 M pixels in 0.5 s and in 1 s: 4 and 2, median 3.
+        self.assertAlmostEqual(
+            cases[f"{DENOISE_PREFIX}/warm"]["counters"]["mpixels_per_second"],
+            3.0,
+        )
+
+    def test_has_no_warm_case_for_a_single_frame(self):
+        runs = [[denoised(1, 2.0)]]
+        names = [
+            case["name"]
+            for case in bench_macro.fold_denoise(DENOISE_PREFIX, runs)
+        ]
+        self.assertEqual(names, [f"{DENOISE_PREFIX}/cold"])
+
+    def test_fails_for_a_frame_that_did_not_denoise(self):
+        runs = [[denoised(1, 2.0), {"frame": 2, "products": [{"pixels": 4}]}]]
+        with self.assertRaises(bench_macro.MacroError):
+            bench_macro.fold_denoise(DENOISE_PREFIX, runs)
+
+
 if __name__ == "__main__":
     unittest.main()

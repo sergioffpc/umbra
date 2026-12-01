@@ -18,11 +18,17 @@ number with six significant digits.
 - ``animated``: spheres orbiting over a rippling grid, frame 1 to 8: each
   later frame syncs and commits only the transforms and points that
   changed, as a shot renders.
+- ``cornell_box``: the Cornell box of examples/, a handful of quads under
+  an area light: a scene whose frame is little but its pixels, so that a
+  denoise of it costs what any image of its size costs.
 
-Every scene has two RenderSettings: ``/Render/bench``, which the macro
-benchmarks render (640 x 360, 16 samples per pixel, the color only), and
+Every scene has three RenderSettings: ``/Render/bench``, which the macro
+benchmarks render (640 x 360, 16 samples per pixel, the color only);
 ``/Render/open``, the same with 1 sample per pixel, for a benchmark that
-times the load and the sync and wants the rest of the frame short.
+times the load and the sync and wants the rest of the frame short; and
+``/Render/denoise``, three times as wide and as high (1920 x 1080), at 1
+sample per pixel, whose product holds the color, the albedo and the normal
+it denoises from, and the denoised color.
 
 A scene is written as ``.usda`` and converted by OpenUSD's ``usdcat`` into
 ``.usdc``, the binary format production scenes come in, under
@@ -50,6 +56,13 @@ SCENES_DIR = git.REPO_ROOT / "build" / "bench" / "scenes"
 # only to time its load and sync.
 BENCH_SETTINGS = "/Render/bench"
 OPEN_SETTINGS = "/Render/open"
+# The settings of the denoise's benchmarks, and how many times the bench
+# settings' width and height their image is: 1920 x 1080 for a 16:9 scene,
+# a frame of the size a shot denoises.
+DENOISE_SETTINGS = "/Render/denoise"
+DENOISE_SCALE = 3
+# The Cornell box of the examples, which the cornell_box scene renders.
+CORNELL_BOX = git.REPO_ROOT / "examples" / "cornell_box.usda"
 
 Vector = tuple[float, float, float]
 
@@ -101,16 +114,26 @@ def gaussian_vector(rng: random.Random) -> Vector:
     return (rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1))
 
 
-def write_header(out: TextIO, doc: str, frames: int = 1) -> None:
-    """Writes the layer's metadata: Y up, meters, frames 1 to `frames`."""
+def write_header(
+    out: TextIO,
+    doc: str,
+    frames: int = 1,
+    meters_per_unit: float = 1,
+    sublayers: Iterable[str] = (),
+) -> None:
+    """Writes the layer's metadata: Y up, frames 1 to `frames`, in units of
+    `meters_per_unit`, over `sublayers`, the paths of the layers below it."""
     out.write("#usda 1.0\n(\n")
     out.write(f'    doc = "{doc}"\n')
     out.write('    defaultPrim = "World"\n')
-    out.write("    metersPerUnit = 1\n")
+    out.write(f"    metersPerUnit = {number(meters_per_unit)}\n")
     out.write('    upAxis = "Y"\n')
     out.write(f'    renderSettingsPrimPath = "{BENCH_SETTINGS}"\n')
     out.write("    startTimeCode = 1\n")
     out.write(f"    endTimeCode = {frames}\n")
+    paths = ", ".join(f"@{path}@" for path in sublayers)
+    if paths:
+        out.write(f"    subLayers = [{paths}]\n")
     out.write(")\n\n")
 
 
@@ -165,25 +188,38 @@ def write_mesh(
     out.write(f"{indent}}}\n")
 
 
-def write_render(out: TextIO) -> None:
-    """Writes /Render: the bench and open settings, one product each, with
-    the color var."""
+def write_render(out: TextIO, resolution: tuple[int, int] = (640, 360)) -> None:
+    """Writes /Render: the bench and open settings at `resolution`, one
+    product each with the color var, and the denoise settings at
+    DENOISE_SCALE times it, whose product denoises its color."""
+    width, height = resolution
+    color = ["color"]
+    denoised = ["color", "albedo", "normal", "denoised"]
     out.write('def Scope "Render"\n{\n')
-    for settings, samples in (("bench", 16), ("open", 1)):
+    for settings, scale, samples, product_vars in (
+        ("bench", 1, 16, color),
+        ("open", 1, 1, color),
+        ("denoise", DENOISE_SCALE, 1, denoised),
+    ):
         out.write(f'    def RenderSettings "{settings}"\n    {{\n')
         out.write("        rel camera = </World/camera>\n")
-        out.write("        int2 resolution = (640, 360)\n")
+        out.write(
+            f"        int2 resolution = ({width * scale}, {height * scale})\n"
+        )
         out.write(f"        int umbra:samplesPerPixel = {samples}\n")
         out.write(f"        rel products = </Render/{settings}_product>\n")
         out.write("    }\n\n")
         out.write(f'    def RenderProduct "{settings}_product"\n    {{\n')
         out.write(f'        token productName = "{settings}.$F4.exr"\n')
-        out.write("        rel orderedVars = [</Render/vars/color>]\n")
+        targets = ", ".join(f"</Render/vars/{var}>" for var in product_vars)
+        out.write(f"        rel orderedVars = [{targets}]\n")
         out.write("    }\n\n")
     out.write('    def Scope "vars"\n    {\n')
-    out.write('        def RenderVar "color"\n        {\n')
-    out.write('            uniform string sourceName = "color"\n')
-    out.write("        }\n    }\n}\n")
+    for var in denoised:
+        out.write(f'        def RenderVar "{var}"\n        {{\n')
+        out.write(f'            uniform string sourceName = "{var}"\n')
+        out.write("        }\n")
+    out.write("    }\n}\n")
 
 
 def uv_sphere(
@@ -475,6 +511,22 @@ def animated(params: Mapping[str, Any], out: TextIO) -> None:
     write_render(out)
 
 
+def cornell_box(params: Mapping[str, Any], out: TextIO) -> None:
+    """Writes the Cornell box: the example's layer, in millimetres, under
+    the benchmarks' settings, its bench images `size` pixels square.
+
+    The example is a sublayer, named relative to SCENES_DIR, so the scene
+    renders the example as it is now and its key does not depend on it."""
+    size = params["size"]
+    write_header(
+        out,
+        "The Cornell box of the examples, for umbra's benchmarks.",
+        meters_per_unit=0.001,
+        sublayers=[os.path.relpath(CORNELL_BOX, SCENES_DIR)],
+    )
+    write_render(out, (size, size))
+
+
 # Each scene's generator and the parameters the benchmarks render it with.
 SCENES: dict[
     str, tuple[Callable[[Mapping[str, Any], TextIO], None], dict[str, int]]
@@ -486,6 +538,7 @@ SCENES: dict[
         animated,
         {"frames": 8, "spheres": 64, "grid": 128, "seed": 1},
     ),
+    "cornell_box": (cornell_box, {"size": 512}),
 }
 
 
