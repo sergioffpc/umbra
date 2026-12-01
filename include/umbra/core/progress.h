@@ -62,13 +62,18 @@ enum class ProgressRate : std::uint8_t {
   kShown,
 };
 
-// Whether a phase writes a line at all.
+// Whether a phase writes a line, and from when.
 enum class ProgressLine : std::uint8_t {
-  // It writes its line, unless progress is hidden.
+  // It writes its line from its construction, unless progress is hidden.
   kWritten,
   // It writes none, whatever the progress, and is only timed: a phase too
   // short for a user to notice.
   kNone,
+  // It counts its work and its time from its construction, but writes its
+  // line only once ShowLine is called: a phase that runs beside the one
+  // whose line is shown, as the render of a product the devices start
+  // while the product before still renders, whose line follows that one's.
+  kLater,
 };
 
 // How a size on a phase's "done." line is written.
@@ -97,9 +102,12 @@ struct PhaseSize {
 void ConfigureProgress(ProgressDisplay display);
 
 // A phase of umbra's work, shown from its construction to its end. One
-// phase runs at a time. A phase destroyed before Finish() fails, so that a
-// phase left on an error ends with "failed." before the caller reports the
-// error.
+// phase shows its line at a time: a phase that runs beside it waits to show
+// its own (ProgressLine::kLater). A phase destroyed before Finish() fails, so
+// that a phase left on an error ends with "failed." before the caller reports
+// the error. Its owner thread, the one that constructs it or the one it is
+// handed to, with a happens-before, calls ShowLine, Finish, FinishAt and
+// Fail; any thread adds work.
 class ProgressPhase {
  public:
   // The total of a phase that does not know it yet.
@@ -138,6 +146,11 @@ class ProgressPhase {
   // else what Add counted.
   [[nodiscard]] std::uint64_t Work() const;
 
+  // Starts showing the line of a phase of ProgressLine::kLater, with the
+  // work counted so far; does nothing for any other phase, once shown, once
+  // ended, or when progress is hidden.
+  void ShowLine();
+
   // Ends the phase with its "done." line: all its work is done, so the line
   // shows the total, whatever Add counted, the time the phase took, then
   // `sizes`, at most two or three, so that the line still reads at a
@@ -145,6 +158,14 @@ class ProgressPhase {
   // caller to keep; once the phase has ended, writes nothing and gives the
   // time it ended with, zero for a failed phase.
   std::chrono::duration<double> Finish(
+      std::initializer_list<PhaseSize> sizes = {});
+
+  // Ends the phase as Finish does, its work having ended at `end`, earlier,
+  // as the thread that did the last of it read the clock: the time it gives
+  // and shows runs from the construction to `end`, not to this call, which
+  // may come once the lines before the phase's are written.
+  std::chrono::duration<double> FinishAt(
+      std::chrono::steady_clock::time_point end,
       std::initializer_list<PhaseSize> sizes = {});
 
   // Ends the phase with its "failed." line, at the work done so far. Does
@@ -197,6 +218,8 @@ class ProgressPhase {
   ProgressRate rate_;
   // Where it is shown, fixed at construction from ConfiguredOutput().
   Output output_;
+  // Whether its line waits for ShowLine; fixed at construction.
+  ProgressLine line_;
   // Read and written by the phase's owner thread only.
   State state_ = State::kRunning;
   // When the phase began, for its rate, time left and duration.
@@ -209,7 +232,8 @@ class ProgressPhase {
   std::atomic<std::uint64_t> total_;
   // The tenths of the total written off a terminal; the timer thread's own.
   std::uint64_t written_tenths_ = 0;
-  // Started at the end of the constructor, once the rest is initialized.
+  // Started at the end of the constructor, once the rest is initialized,
+  // or by ShowLine for a phase of ProgressLine::kLater.
   std::jthread timer_;
 };
 

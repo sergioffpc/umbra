@@ -22,13 +22,16 @@
 // delegate hands every device the change set, the prims added, updated and
 // removed since the last commit (see include/umbra/device/change_set.h),
 // and each device copies it into its own memory and builds or updates its
-// render data (see include/umbra/device/accel_update.h). Then the render
-// pass renders the frame's render products one at a time, giving every
-// device the product's frame parameters: the shutter, the camera, the
-// image, the samples per pixel and the render vars to fill.
+// render data (see include/umbra/device/accel_update.h). Then each device
+// renders the frame's render products in order, given each product's frame
+// parameters: the shutter, the camera, the image, the samples per pixel and
+// the render vars to fill. A device that finds no pass of a product left
+// moves to the next while the others finish theirs
+// (docs/adr/0027-devices-run-one-frame-ahead.md; see
+// src/delegate/frame_render.h).
 //
-// Every device of the render works on the same render product at once, on
-// different samples of every pixel. A sample pass is one sample of every
+// The devices that render the same product work on different samples of
+// every pixel. A sample pass is one sample of every
 // pixel of the data window, and pass s draws sample s of each pixel's
 // sequence (see include/umbra/device/sampler.h), so a pass computes the
 // same whichever device renders it. The devices take passes from one shared
@@ -411,6 +414,18 @@ class PassCounter {
     };
   }
 
+  // Has the counter count the passes its devices render into `progress`,
+  // which outlives it, the passes a resumed product holds already at once:
+  // for a counter made before its product's phase, as when the product
+  // starts on the first device to reach it, while another product's phase
+  // shows its line. Called once, before any device takes a pass, with a
+  // happens-before to every device's first Take, as a std::call_once gives.
+  void SetProgress(
+      core::ProgressPhase& progress UMBRA_LIFETIME_CAPTURE_BY_THIS) {
+    progress_ = &progress;
+    progress.Add(held_);
+  }
+
   // Counts `passes` that a worker rendered into the progress, if any: the
   // coordinator counts a worker's passes as the worker reports them, since
   // its devices take no batch from this counter.
@@ -520,6 +535,9 @@ class PassCounter {
   // What ForEachBatch counts each batch into; null when nothing shows
   // progress. Not owned: it outlives the counter.
   core::ProgressPhase* UMBRA_NULLABLE progress_ = nullptr;
+  // The passes a resumed product's checkpoint holds, which SetProgress
+  // counts; 0 for every other counter.
+  std::uint64_t held_ = 0;
   // Where ForEachBatch takes its batches from on a worker; null on the
   // coordinator, whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
@@ -719,9 +737,9 @@ enum class DeviceKind : std::uint8_t {
 }
 
 // A device: what a render runs on, which renders from its own memory only.
-// The render pass calls Commit, then Render for each render product of the
-// frame, never both at once; Render runs on every device at the same time,
-// each on a host thread of its own.
+// The render calls Commit, then Render for each render product of the
+// frame, in order, never two at once on one device; every device renders on
+// a host thread of its own at the same time, not always the same product.
 class Device {
  public:
   Device() = default;

@@ -17,7 +17,9 @@
 //
 // A phase whose line is ProgressLine::kNone is shown nowhere, as when
 // progress is hidden: it starts no timer thread, and costs its two reads of
-// the clock.
+// the clock. One whose line is ProgressLine::kLater starts its timer thread
+// in ShowLine instead of its constructor, so that its line follows the one
+// shown; it counts its work and its time from its construction all along.
 
 #include "umbra/core/progress.h"
 
@@ -94,9 +96,18 @@ ProgressPhase::ProgressPhase(std::string_view name, std::string_view unit,
       output_(line == ProgressLine::kNone
                   ? Output::kHidden
                   : ConfiguredOutput().load(std::memory_order_relaxed)),
+      line_(line),
       start_(std::chrono::steady_clock::now()),
       total_(total) {
-  if (output_ == Output::kHidden) {
+  if (output_ == Output::kHidden || line_ == ProgressLine::kLater) {
+    return;
+  }
+  timer_ = std::jthread([this](const std::stop_token& stop) { Run(stop); });
+}
+
+void ProgressPhase::ShowLine() {
+  if (output_ == Output::kHidden || line_ != ProgressLine::kLater ||
+      state_ == State::kEnded || timer_.joinable()) {
     return;
   }
   timer_ = std::jthread([this](const std::stop_token& stop) { Run(stop); });
@@ -174,8 +185,12 @@ void ProgressPhase::End(std::string_view line) {
   if (output_ == Output::kHidden) {
     return;
   }
-  timer_.request_stop();
-  timer_.join();
+  // A phase of ProgressLine::kLater that ends before its line was shown has
+  // no timer thread, and writes its last line only.
+  if (timer_.joinable()) {
+    timer_.request_stop();
+    timer_.join();
+  }
   if (output_ == Output::kTerminal) {
     internal::EndProgressLine(line);
   } else {
@@ -190,10 +205,16 @@ std::uint64_t ProgressPhase::Work() const {
 
 std::chrono::duration<double> ProgressPhase::Finish(
     std::initializer_list<PhaseSize> sizes) {
+  return FinishAt(std::chrono::steady_clock::now(), sizes);
+}
+
+std::chrono::duration<double> ProgressPhase::FinishAt(
+    std::chrono::steady_clock::time_point end,
+    std::initializer_list<PhaseSize> sizes) {
   if (state_ == State::kEnded) {
     return elapsed_;
   }
-  elapsed_ = std::chrono::steady_clock::now() - start_;
+  elapsed_ = end - start_;
   if (output_ == Output::kHidden) {
     state_ = State::kEnded;
     return elapsed_;

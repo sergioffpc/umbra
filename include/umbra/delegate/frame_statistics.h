@@ -12,8 +12,9 @@
 // (include/umbra/core/progress.h), and its time and sizes are kept here as
 // the phase ends: the session keeps the load, the sync and the commit, the
 // render pass each product's render, merge and denoise, and the caller that
-// writes the products their write. Nothing here is touched while a device
-// renders: a device's figures are read once its render has returned. The
+// writes the products their write. No device touches anything here: a
+// device's figures of a product are read once its render of the product
+// has returned, while it may render the next. The
 // frame's summary line, the render's, and any report all read these
 // figures, so they cannot disagree.
 //
@@ -309,7 +310,11 @@ struct DeviceRenderStatistics {
 // The render of a product: its sample passes, taken by every device from
 // one counter (include/umbra/device/device.h).
 struct RenderStatistics {
-  // Its time: from the first pass taken to the slowest device's end.
+  // Its time: from the first device's start to the slowest device's end.
+  // The renders of a frame's products overlap, a device moving on to the
+  // next product as it finds no pass left in its own
+  // (src/delegate/frame_render.h), so their times may add up to more than
+  // the frame rendered.
   PhaseTime time{};
   // The sample passes rendered, one sample of every pixel each.
   std::uint64_t samples_per_pixel = 0;

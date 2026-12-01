@@ -325,9 +325,9 @@ class Session {
   //
   // With a run control (SetRunControl), a run asked to stop renders nothing
   // more: RenderFrame gives kStopped at once when it was asked before the
-  // frame, and otherwise once the product rendering has stopped, its
-  // devices having finished their batches, without denoising it nor
-  // rendering the products after it. Its products must not be written: the
+  // frame, and otherwise once the products rendering have stopped, their
+  // devices having finished their batches, without denoising them nor
+  // starting the products after them. Its products must not be written: the
   // frame's progress (Checkpoint) holds what it rendered.
   [[nodiscard]] std::expected<FrameEnd, core::Error> RenderFrame(
       std::optional<double> frame);
@@ -335,7 +335,7 @@ class Session {
   // The checkpoint of frame `frame`, the frame in progress of the run
   // (include/umbra/delegate/checkpoint.h): once its render has
   // started, its products rendered with the passes their render buffers
-  // hold, the product rendering with those its devices' films hold, which
+  // hold, each product rendering with those its devices' films hold, which
   // it asks the devices to copy and waits for, until `stop`, and the others
   // with none; before, every product of the frame before, with none. The
   // products' files are known only once the frame has started. It holds

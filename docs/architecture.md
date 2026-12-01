@@ -269,17 +269,20 @@ umbra render scene.usda                                     apps/umbra
       copies (subdivision surfaces are diced here)
     commit the change set to every device [commit]          delegate
       each device updates its render data in its own memory device::cpu, device::gpu
-    for each render product:
-      the devices take sample passes from [render]          device::cpu, device::gpu
-        one counter and render them into their films
+    each device renders the render products in order,       device::cpu, device::gpu
+      moving to the next as it finds no pass left:
+      it takes sample passes from the     [render]
+        product's counter and renders them into its film
+    on the host, each product in order, once every device   delegate
+      has returned from it, while they render the next:
       the display thread merges copies of the films and     delegate
         shows the whole image (tev)                         apps/umbra
       the films are merged into the       [merge, no line]  delegate
         render buffers
       the denoised color is denoised from [denoise]         delegate
         the whole image
-      the product is written as an        [write]           apps/umbra
-        OpenEXR file in the run directory
+    each product is written as an         [write]           apps/umbra
+      OpenEXR file in the run directory
     the frame's summary line, and its hints' rules          delegate
     the frame's line of the --stats report                  apps/umbra
   completed or cancelled: delete the checkpoint;            apps/umbra
@@ -301,8 +304,8 @@ each has its own time. As a phase ends, its time and sizes go into the
 frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
 session owns: the session fills the load, the sync and the commit, the
 render pass each product's render, merge and denoise, and `apps/umbra` each
-product's write, all after the devices have returned, never from their
-render. The load and each write also keep the time they were blocked on
+product's write, each product's after the devices have returned from it,
+never from their render. The load and each write also keep the time they were blocked on
 IO and the IO umbra caused, from an `IoMeter` of core
 (`include/umbra/core/io_wait.h`) read as the phase starts and as it ends,
 on the thread that times it; no library's IO is wrapped. The sync's figures
@@ -359,9 +362,10 @@ and runs none of the commands a hint suggests.
  signal handler ── SIGTERM, SIGTSTP: suspend ─┐   RunControl, one atomic:
                 └─ SIGINT: cancel ────────────┴─► the first request wins
                                                        │
- session: before each frame and each product ◄─────────┤
- render pass: a thread polls it every 20 ms ◄──────────┘
-                └─► stops the pass counter: no new batch
+ session: before each frame ◄──────────────────────────┤
+ frame's render: a thread polls it every 20 ms ◄───────┘
+                └─► halts the frame: stops every product's pass counter,
+                    no new batch, no product started
  devices ── finish the batch each renders, hand off their films ─► return
 
  checkpoints' thread, every interval:
@@ -375,19 +379,20 @@ A run is running until it completes, is suspended or is cancelled
 signal handlers, installed once the run directory exists, only store the
 request in a `RunControl` (`include/umbra/delegate/checkpoint.h`), an
 atomic the session reads; a second signal calls `_exit`. The session
-checks it before each frame and each product; while a product renders, a
-thread of the render pass polls it and stops the product's pass counter,
-which hands out nothing more, so each device returns after the batch it
-renders and hands off its film as at the end of a product. A product
-stopped is neither denoised nor written, and the frame ends stopped: the
-app writes nothing of it. Suspended, the app writes the checkpoint once
+checks it before each frame; while the products render, a thread of the
+frame's render polls it and stops every product's pass counter, which
+hands out nothing more, so each device returns after the batch it renders
+and hands off its film as at the end of a product, and starts no product
+it has not started. A product stopped is neither denoised nor written,
+and the frame ends stopped: the app writes nothing of it. Suspended, the app writes the checkpoint once
 more, from the films the devices handed off, and exits with 75; cancelled,
 it deletes the checkpoint and exits with 130.
 
 A checkpoint is the frame in progress, kept by the session's
 `FrameProgress` (`src/delegate/frame_progress.h`): the products rendered,
-from their render buffers; the one rendering, from its devices' films; and
-those not started, empty. Every film carries the ranges of passes its means
+from their render buffers; those rendering, from their devices' films,
+a device that has not begun a product holding none of it; and those not
+started, empty. Every film carries the ranges of passes its means
 average (`PassRanges`, `include/umbra/device/device.h`), written with them
 under the film's lock, so a merge of copies taken while the devices render
 knows exactly which passes it holds. A device copies its film when a
@@ -511,6 +516,33 @@ samples per pixel are taken, the last batch cut there, so a faster device
 simply takes more. Each film holds the running mean of its device's samples;
 the merge weighs each by its count of passes, which makes the mean of every
 sample. On one device the image is the same bit for bit from run to run.
+
+The products of a frame overlap on the devices
+([0027](adr/0027-devices-run-one-frame-ahead.md)):
+
+```text
+ cpu0 ── product 0 ─────────┐── product 1 ──────────────────┐── product 2 ── …
+ gpu0 ── product 0 ───────────────┐── product 1 ─────────────────┐── …
+                                  └─► host: merge and denoise product 0,
+                                      while the devices render product 1
+```
+
+Each product has its own counter, and each device its own film of it, so
+a device that finds no pass left in a product moves to the next at once,
+while the devices that hold the product's last batches finish them, rather
+than every device waiting out the product's tail
+(`src/delegate/frame_render.h`). Each device's host thread renders the
+products in order; the render task's thread finishes them in order: once
+every device has returned from a product, it merges and denoises it while
+the devices render the later ones. A product's render phase starts on the
+first device that reaches it, and its line shows once the products before
+it are finished, so one line is drawn at a time; its time runs from that
+start to the last device's return. A checkpoint copies the films of every
+product rendering. A run asked to stop, or a device that fails, halts the
+frame: every product's counter stops, and no device starts a product it
+has not started. `Workers` is one device: it moves to the next product
+once every worker is done with the product, so a cluster's protocol is the
+same.
 
 ### A distributed render
 

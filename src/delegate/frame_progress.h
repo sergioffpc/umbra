@@ -3,18 +3,24 @@
 //
 // What a frame has rendered so far, as a checkpoint reads it from another
 // thread than the render's: the frame in progress, each of its products
-// pending, rendering or rendered, and, for the product rendering, its
-// devices' films. What a checkpoint holds, and why, is in
+// pending, rendering or rendered, and, for each product rendering, its
+// devices' films. Several products render at once when a device that finds
+// no pass left in one moves to the next while the others finish it
+// (src/delegate/frame_render.h). What a checkpoint holds, and why, is in
 // include/umbra/delegate/checkpoint.h.
 //
-// The render's thread tells the progress as the frame goes: its products
-// as it starts, each product as it starts and ends rendering, and the
-// frame as its files are written. The checkpoints' thread takes one: it
-// asks the devices rendering for copies of their films, waits until each
-// device that renders on this machine has made one or is done, then merges
-// the copies, with the ranges of the passes each holds, and copies the
-// render buffers of the products rendered. Neither thread waits for the
-// other but for the short spans under the progress's lock.
+// The render tells the progress as the frame goes: its products as it
+// starts, each product as its first device starts it and as it ends, and
+// the frame as its files are written. The checkpoints' thread takes one: it
+// asks the devices of every product rendering for copies of their films,
+// waits until each device that renders on this machine has made one, is
+// done with the product, or has not started it yet, then merges the
+// copies, with the ranges of the passes each holds, and copies the render
+// buffers of the products rendered. A copy carries the ranges of the
+// passes it holds, so a device that starts the product after the wait adds
+// to the checkpoint exactly the passes its copy holds, if it makes one.
+// Neither thread waits for the other but for the short spans under the
+// progress's lock.
 
 #ifndef UMBRA_DELEGATE_FRAME_PROGRESS_H_
 #define UMBRA_DELEGATE_FRAME_PROGRESS_H_
@@ -70,16 +76,20 @@ enum class DeviceWait : std::uint8_t {
   kAwaited,
 };
 
-// One device of the product rendering, as a checkpoint waits for it.
+// One device of a product rendering, as a checkpoint waits for it.
 struct DeviceWatch {
   // See DeviceWait.
   DeviceWait wait = DeviceWait::kSkipped;
+  // Whether it has started rendering the product, set by its thread before
+  // its first batch: until then its film holds nothing, and a checkpoint
+  // does not wait for it.
+  std::atomic<bool> begun{false};
   // Whether its render has returned, set by its thread: it copies nothing
   // more.
   std::atomic<bool> done{false};
 };
 
-// The product rendering: what a checkpoint reads of its devices. Everything
+// A product rendering: what a checkpoint reads of its devices. Everything
 // it views outlives the render of the product, which ends it
 // (FrameProgress::EndProduct) before any of it is destroyed.
 struct RenderingProduct {
@@ -101,7 +111,8 @@ class FrameProgress {
   void BeginFrame(std::optional<double> frame,
                   std::vector<ProgressProduct> products) UMBRA_EXCLUDES(mutex_);
 
-  // Starts rendering the `index`th product, from `rendering`.
+  // Starts rendering the `index`th product, from `rendering`, while other
+  // products may render too.
   void BeginProduct(std::size_t index, const RenderingProduct& rendering)
       UMBRA_EXCLUDES(mutex_);
 
@@ -123,12 +134,12 @@ class FrameProgress {
   void SetFiles(std::vector<std::string> files) UMBRA_EXCLUDES(mutex_);
 
   // The checkpoint of frame `frame`, the frame in progress of the run: when it
-  // has started, the products rendered with their passes, the product
+  // has started, the products rendered with their passes, each product
   // rendering with the passes its devices' copies hold, the others with
   // none; otherwise, every product of the frame before, with none. It waits,
   // without the lock, for the copies of the devices rendering, until each
-  // device to wait for has made one or returned, or until `stop`. None
-  // before any frame has started.
+  // device to wait for has made one, returned or not begun, or until
+  // `stop`. None before any frame has started.
   [[nodiscard]] std::optional<CheckpointFrame> Checkpoint(
       std::optional<double> frame, const std::stop_token& stop)
       UMBRA_EXCLUDES(mutex_);
@@ -153,22 +164,34 @@ class FrameProgress {
     // Rendered: the passes its buffers hold, and the buffers.
     device::PassRanges ranges;
     std::vector<std::span<const float>> buffers;
+    // Rendering: what its devices give.
+    std::optional<RenderingProduct> rendering;
+    // The serial (serial_) it started rendering with, so a wait can tell it
+    // has ended.
+    std::uint64_t serial = 0;
   };
 
-  // The request a checkpoint raised of the product rendering.
+  // The request a checkpoint raised of a product rendering.
   struct Raised {
-    // The product's serial (serial_), so a wait can tell it has ended.
+    // The product's index and serial.
+    std::size_t index = 0;
     std::uint64_t serial = 0;
     // The request's number.
     std::uint64_t request = 0;
   };
 
-  // Raises a copy request of the product rendering, if any.
-  [[nodiscard]] std::optional<Raised> Raise(std::optional<double> frame)
+  // Raises a copy request of every product rendering, if any.
+  [[nodiscard]] std::vector<Raised> Raise(std::optional<double> frame)
       UMBRA_EXCLUDES(mutex_);
-  // Whether the wait for `raised` is over: the product it was raised of has
-  // ended, or every device to wait for has made its copy or returned.
-  [[nodiscard]] bool IsAnswered(const Raised& raised) UMBRA_EXCLUDES(mutex_);
+  // Whether the wait for every one of `raised` is over: the product it was
+  // raised of has ended, or each device to wait for has made its copy,
+  // returned or not begun.
+  [[nodiscard]] bool IsAnswered(std::span<const Raised> raised)
+      UMBRA_EXCLUDES(mutex_);
+  // Whether each device of `rendering` to wait for has made its copy for
+  // request `request`, returned or not begun.
+  [[nodiscard]] static bool IsAnswered(const RenderingProduct& rendering,
+                                       std::uint64_t request);
   // The checkpoint of frame `frame` as it is now.
   [[nodiscard]] CheckpointFrame Build(std::optional<double> frame)
       UMBRA_EXCLUDES(mutex_);
@@ -182,11 +205,8 @@ class FrameProgress {
   std::optional<double> frame_ UMBRA_GUARDED_BY(mutex_);
   // Its products, in the settings' order; empty before the first frame.
   std::vector<Entry> entries_ UMBRA_GUARDED_BY(mutex_);
-  // The product rendering, by its index, and what its devices give.
-  std::optional<std::size_t> rendering_index_ UMBRA_GUARDED_BY(mutex_);
-  std::optional<RenderingProduct> rendering_ UMBRA_GUARDED_BY(mutex_);
   // Counts the products started, so that a product rendering is told from
-  // the next.
+  // a later one of the same index.
   std::uint64_t serial_ UMBRA_GUARDED_BY(mutex_) = 0;
   // See SetFiles.
   std::vector<std::string> files_ UMBRA_GUARDED_BY(mutex_);

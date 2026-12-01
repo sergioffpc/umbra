@@ -42,9 +42,9 @@ Sources (`src/delegate/`):
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
-  renders each product through its render pass, into the render buffers
-  it creates, which it keeps across frames while their layout does not
-  change.
+  has each product's render pass prepare it, into the render buffers it
+  creates, which it keeps across frames while their layout does not
+  change, and renders them all at once.
 - `buffer_layout.h`: the layout of a product's render buffers, by which the
   render task keeps them.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
@@ -72,9 +72,13 @@ Sources (`src/delegate/`):
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 - `commit_description.h`: the debug description of a commit.
 - `plural.h`: the words of a count in the messages logged.
-- `render_pass.h`: the render pass and the render buffers; it runs the
-  denoise of a product's color once the devices have rendered it, and
-  stops the devices once the run is asked to stop.
+- `render_pass.h`: the render pass and the render buffers; it prepares a
+  product's render, then merges its films and runs the denoise of its
+  color once the devices have rendered it.
+- `frame_render.h`: the render of a frame's products on every device at
+  once, each device moving to the next product as it finds no pass left,
+  each product finished in order on the host; it halts the frame once the
+  run is asked to stop.
 - `frame_progress.h`: the frame in progress, product by product, from
   which a checkpoint is taken while the devices render.
 - `render_vars.h`: what a render var of each source is, in one table: the

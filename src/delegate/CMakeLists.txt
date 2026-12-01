@@ -42,6 +42,7 @@ umbra_add_module(
   device_lines.cc
   dicing.cc
   frame_progress.cc
+  frame_render.cc
   frame_summary.cc
   hints.cc
   host_copy.cc

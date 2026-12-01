@@ -115,7 +115,9 @@ PassCounter::PassCounter(std::uint32_t samples_per_pixel,
 PassCounter::PassCounter(std::uint32_t samples_per_pixel,
                          const PassRanges& held,
                          core::ProgressPhase* UMBRA_NULLABLE progress)
-    : count_(std::max(samples_per_pixel, 1U)), progress_(progress) {
+    : count_(std::max(samples_per_pixel, 1U)),
+      progress_(progress),
+      held_(held.passes()) {
   // The complement of `held` within [0, count_), in order.
   std::uint32_t from = 0;
   for (const PassBatch& range : held.ranges()) {
