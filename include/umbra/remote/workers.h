@@ -244,11 +244,12 @@ enum class OwnDevices : std::uint8_t {
 
 // The workers of a coordinator's cluster, as one device of its render. It
 // accepts the workers that connect, from a thread of its own, and sends
-// each a heartbeat every second, from another. Its name is "workers"; it is
-// not counted in the frame's figures, since it is no device of the
-// coordinator's. It keeps the returned passes of each product it renders,
-// which the coordinator's devices take from once the product's counter has
-// no new pass, and which wake its waits.
+// each a heartbeat every second, from another. Its name is "workers"; the
+// frame's figures never list it by that name, since it is no device of the
+// coordinator's: its figures are its workers', which they list apart. It
+// keeps the returned passes of each product it renders, which the
+// coordinator's devices take from once the product's counter has no new
+// pass, and which wake its waits.
 class Workers final : public device::Device, public device::RemoteWorkers {
  public:
   // Accepts the workers that connect through `listener`, which outlives
@@ -287,8 +288,13 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override;
 
-  // Not counted: see the class.
-  [[nodiscard]] bool IsCounted() const override { return false; }
+  // False: the figures it gives are its workers', one per worker
+  // (last_commit_workers), which a frame lists apart; see the class.
+  [[nodiscard]] bool HasOwnFigures() const override { return false; }
+
+  // False: it hands a product's films from its workers over only at the
+  // end of the product, so a checkpoint waits for no copy of it.
+  [[nodiscard]] bool CanCopyOnRequest() const override { return false; }
 
   // Itself: see the class.
   [[nodiscard]] device::RemoteWorkers* remote_workers() override {

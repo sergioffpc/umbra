@@ -122,6 +122,7 @@
 #include "commit.h"
 #include "commit_products.h"
 #include "denoiser.h"
+#include "device_lines.h"
 #include "frame_summary.h"
 #include "frames_in_progress.h"
 #include "host_copy.h"
@@ -431,19 +432,21 @@ namespace {
 // Builds the change set of `prims` for the devices, as the frame's phase
 // "Committing scene" or "Committing frame <frame>", once the sync's phase
 // has ended; the phase ends once every device has committed it, as the
-// frame in progress counts them, and keeps its time, each counted
-// device's figures (see device::Device::IsCounted) and each remote
-// worker's. Its line counts those devices and ends with the bytes they
-// hold, summed, then the bytes sent to the workers, if any; each device's
-// and each worker's figures then go to the debug log, one line each. While
-// another frame is in progress, its line shows only once it is done.
+// frame in progress counts them, and keeps its time, the figures of each
+// device the frame statistics list by name (see internal::IsListedByName)
+// and each remote worker's. Its line counts those devices and ends with the
+// bytes they hold, summed, then the bytes sent to the workers, if any; each
+// device's and each worker's figures then go to the debug log, one line each.
+// While another frame is in progress, its line shows only once it is done.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
     state.end_sync(prims);
   }
   const auto devices = static_cast<std::uint64_t>(
-      std::ranges::count_if(state.devices, &device::Device::IsCounted));
+      std::ranges::count_if(state.devices, [](const device::Device* device) {
+        return internal::IsListedByName(*device);
+      }));
   // The phase ends, failed, before the error is reported.
   auto phase = std::make_unique<core::ProgressPhase>(
       std::format("Committing {}",

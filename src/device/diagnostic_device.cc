@@ -1733,7 +1733,9 @@ DiagnosticDevice::~DiagnosticDevice() = default;
 
 std::string_view DiagnosticDevice::name() const { return "diagnostic"; }
 
-bool DiagnosticDevice::IsCounted() const { return false; }
+bool DiagnosticDevice::IsRenderer() const { return false; }
+
+bool DiagnosticDevice::CanCopyOnRequest() const { return false; }
 
 std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
   // Step 1: log what it received, removals by the paths held before.

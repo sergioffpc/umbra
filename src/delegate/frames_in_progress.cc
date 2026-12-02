@@ -84,9 +84,9 @@ class CommitTally {
     kLast,
   };
 
-  // The commit on `devices`, which outlive it, timed by `phase`, if any,
-  // which counts the devices counted (device::Device::IsCounted), and whose
-  // change set was built at `built`.
+  // The commit on `devices`, which outlive it, of the change set built at
+  // `built`, timed by `phase`, if any, which counts the devices the frame
+  // statistics list by name (IsListedByName).
   CommitTally(std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND,
               std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase,
               std::chrono::steady_clock::time_point built)
@@ -124,8 +124,8 @@ class CommitTally {
   std::size_t left_ UMBRA_GUARDED_BY(mutex_);
   // The slowest commit so far.
   std::chrono::steady_clock::duration slowest_ UMBRA_GUARDED_BY(mutex_){};
-  // Each counted device's figures, and each device's workers', in the
-  // devices' order, as they commit.
+  // The figures of each device listed by name (IsListedByName), and each
+  // device's workers', in the devices' order, as they commit.
   std::vector<std::optional<DeviceCommitStatistics>> by_device_
       UMBRA_GUARDED_BY(mutex_);
   std::vector<std::vector<device::WorkerFigures>> workers_
@@ -136,9 +136,9 @@ class CommitTally {
 
 namespace {
 
-// Ends the commit's `phase`, as its work ended at `end`, with the bytes its
-// counted devices hold after it, and, when remote workers took part, the
-// bytes sent to them; gives its time.
+// Ends the commit's `phase`, as its work ended at `end`, with the bytes the
+// devices listed by name (IsListedByName) hold after it, and, when remote
+// workers took part, the bytes sent to them; gives its time.
 std::chrono::duration<double> FinishCommit(
     core::ProgressPhase& phase, std::chrono::steady_clock::time_point end,
     std::span<const DeviceCommitStatistics> devices,
@@ -177,7 +177,7 @@ CommitTally::Count CommitTally::Add(const device::Device& device,
   if (index >= by_device_.size() || left_ == 0) {
     return Count::kOthersLeft;
   }
-  if (device.IsCounted()) {
+  if (IsListedByName(device)) {
     by_device_.at(index) = DeviceCommitStatistics{
         .name = std::string(device.name()),
         .figures = device.last_commit(),
