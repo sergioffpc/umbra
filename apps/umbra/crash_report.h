@@ -23,18 +23,9 @@
 // signal(7)); the next, the address it reports and the program counter
 // where the thread stopped; for a signal another process or the thread
 // itself sent (kill, raise, abort), there is no fault address, and the
-// sender's process ID takes its place. Each frame gives its address, the object
-// it lies in with the offset in that object's own addresses, and the symbol and
-// offset when the object exports one (umbra's own symbols are hidden). The
-// offsets are what llvm-symbolizer reads, with each object's build ID to find
-// the matching debug info: CONTRIBUTING.md shows the command. umbra's binaries
-// carry a build ID (cmake/UmbraCompiler.cmake); an object built without one, as
-// the dependencies are, is listed without. Every frame but the first is the
-// call that is still running, one byte before its return address, so that it
-// names the line of the call. The first frame is always the instruction the
-// signal stopped at; when that code has no call frame information, as
-// kernels compiled by ISPC lack, the unwinder cannot step out of it, and the
-// report lists that frame alone and says its callers are unknown.
+// sender's process ID takes its place. The frames and the objects, and how
+// to read them, are described in stack_trace.h, which the thread stacks
+// (thread_stacks.h) share.
 //
 // Then the signal's default action runs, as if no report were installed:
 // the core dump and the exit status (128 + the signal, in a shell) stay

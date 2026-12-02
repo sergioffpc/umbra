@@ -156,7 +156,7 @@ class Lanes {
     });
     Lane& lane = lanes_.emplace_back();
     lane.thread = std::jthread([&lane, render = std::move(render)] {
-      core::ConfigureThread();
+      core::ConfigureThread("frame-lane");
       render();
       lane.done.store(true, std::memory_order_release);
     });
@@ -983,7 +983,7 @@ FramePipeline::Schedule::Revisit FramePipeline::Schedule::FindReturned(
 
 void FramePipeline::Schedule::CommitEach(std::size_t index,
                                          device::Device& device) {
-  core::ConfigureThread();
+  core::ConfigureThread("commit");
   for (std::uint64_t number = 0;; ++number) {
     FrameSchedule* const UMBRA_NULLABLE frame = AwaitFrame(number);
     if (frame == nullptr) {
@@ -1189,6 +1189,7 @@ FramePipeline::FramePipeline(std::span<device::Device* const> devices,
                              const RunControl* UMBRA_NULLABLE control)
     : schedule_(std::make_unique<Schedule>(devices)),
       rendering_([schedule = schedule_.get(), devices] {
+        core::ConfigureThread("frames");
         // Each device's errors are the schedule's to keep, so no device's
         // thread fails; one that did would halt the render all the same.
         if (const auto ran =
@@ -1210,7 +1211,7 @@ FramePipeline::FramePipeline(std::span<device::Device* const> devices,
 
 void FramePipeline::WatchStop(const std::stop_token& stop,
                               const RunControl& control, Schedule& schedule) {
-  core::ConfigureThread();
+  core::ConfigureThread("stop-watch");
   std::mutex mutex;
   std::condition_variable_any wake;
   std::unique_lock lock(mutex);

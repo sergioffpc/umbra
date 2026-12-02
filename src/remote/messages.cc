@@ -133,7 +133,7 @@ void SendHeartbeats(
     const std::stop_token& stop,
     const std::function<std::vector<cluster::Connection*>()>& controls,
     const Clock& clock) {
-  core::ConfigureThread();
+  core::ConfigureThread("heartbeat");
   // An interruptible sleep: it wakes when kPoll passes, or at once when
   // `stop` is requested. The beats follow `clock`, a test's own included.
   std::mutex sleeping;

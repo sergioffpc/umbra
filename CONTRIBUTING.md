@@ -573,6 +573,19 @@ clang-query, the hooks and CI.
   regions using clang floating-point pragmas, **preceded by a `// SAFETY:`
   comment** that justifies the precision trade-off.
 
+#### Interrupted system calls
+
+- A blocking system call that umbra makes itself retries on `EINTR`
+  instead of failing. SIGUSR1 and SIGQUIT, which ask for the threads'
+  stacks, reach every thread of the process, and SIGINT, SIGTERM and SIGTSTP
+  are handled too; `SA_RESTART` resumes `read`, `write`, `send` and `recv`
+  on a blocking socket, but `poll`, `epoll_wait`, `select`, `nanosleep`
+  and a socket with a timeout return `EINTR` regardless
+  (signal(7), "Interruption of system calls and library functions by
+  signal handlers"). A wait with a timeout may wait again for the whole
+  time, so a signal may lengthen it
+  ([0033](docs/adr/0033-diagnostic-signals-are-handled-in-process.md)).
+
 #### Style and lint
 
 C++ follows the
@@ -1452,23 +1465,27 @@ them.
 
 Hotfixes follow the same steps from `main` with `hotfix/X.Y.Z`.
 
-### Symbolizing a crash report
+### Symbolizing a crash report or the thread stacks
 
-A crash report (see [When umbra crashes](README.md#when-umbra-crashes))
-gives each frame as `(<object>+<offset>)`, the offset in the object's own
+A crash report (see [When umbra crashes](README.md#when-umbra-crashes)),
+and the thread stacks of SIGUSR1 and Ctrl+\ (see
+[Where umbra is working](README.md#where-umbra-is-working)), give each
+frame as `(<object>+<offset>)`, the offset in the object's own
 addresses, and umbra's own symbols are hidden, so its frames have no names.
 `llvm-symbolizer` names them from the debug info of the very build that
-crashed, the one whose build ID the report's `objects:` list shows
+wrote the report, the one whose build ID the report's `objects:` list shows
 (`llvm-readelf -n <object>` prints a binary's). Save the report to a file,
-and in the devcontainer, from the build tree that crashed:
+and in the devcontainer, from the build tree that wrote it:
 
 ```sh
 sed -n 's/^ *#[0-9]* [^ ]* (\(.*\)+\(0x[0-9a-f]*\)).*/\1 \2/p' crash.txt |
   llvm-symbolizer --pretty-print
 ```
 
-Each frame comes out with its function, file and line. Every frame but the
-first is the call still running, so its line is the call's. The release
+Each frame comes out with its function, file and line, in the report's
+order; for the thread stacks, the threads' frames one after the other, each
+thread's from `#0`. Every frame but the first of a stack is the call still
+running, so its line is the call's. The release
 image has no `llvm-symbolizer`, and its build has a symbol table but no
 debug info: copy its `umbra` out of the image of the report's version and
 name it in place of `/opt/umbra/bin/umbra`, and its frames get their

@@ -506,7 +506,7 @@ void Service::AwaitLeaveAnswer() const {
 }
 
 void Service::ReceiveChangeSets() {
-  core::ConfigureThread();
+  core::ConfigureThread("receive");
   while (true) {
     const auto received = link_.data->Receive(kPoll);
     if (!received.has_value() ||
@@ -567,7 +567,7 @@ void Service::QueueProduct(std::span<const std::byte> payload) {
 }
 
 void Service::RenderQueued() {
-  core::ConfigureThread();
+  core::ConfigureThread("render");
   while (std::optional<NextWork> work = AwaitWork()) {
     const auto start = std::chrono::steady_clock::now();
     const bool committed = std::ranges::all_of(

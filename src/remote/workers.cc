@@ -815,7 +815,7 @@ void Workers::Disconnect(Member& member) {
 }
 
 void Workers::Accept(const std::stop_token& stop) {
-  core::ConfigureThread();
+  core::ConfigureThread("accept");
   while (!stop.stop_requested()) {
     auto accepted = listener_->Accept(kPoll);
     if (!accepted.has_value()) {
@@ -848,7 +848,7 @@ void Workers::Accept(const std::stop_token& stop) {
 }
 
 void Workers::Serve(Member& member, const std::stop_token& stop) {
-  core::ConfigureThread();
+  core::ConfigureThread("read");
   auto join = AwaitJoin(*member.control, stop);
   if (!join.has_value()) {
     {
@@ -965,7 +965,7 @@ std::optional<Workers::QueuedChangeSet> Workers::TakeQueued(
 }
 
 void Workers::SendQueued(Member& member, const std::stop_token& stop) {
-  core::ConfigureThread();
+  core::ConfigureThread("send-changes");
   while (std::optional<QueuedChangeSet> next = TakeQueued(member, stop)) {
     internal::WireWriter header;
     internal::WriteChangeSetHeader(next->header, header);
@@ -1005,7 +1005,7 @@ void Workers::AwaitRebuild(const std::stop_token& stop) {
 }
 
 void Workers::QueueRebuilds(const std::stop_token& stop) {
-  core::ConfigureThread();
+  core::ConfigureThread("rebuilds");
   while (true) {
     AwaitRebuild(stop);
     if (stop.stop_requested()) {
@@ -1141,7 +1141,6 @@ std::size_t Workers::OpenMembers() const {
 }
 
 void Workers::Read(Member& member, SilenceWatch& silence) {
-  core::ConfigureThread();
   ProgressWatch progress(clock_);
   while (true) {
     const auto received = member.control->Receive(kPoll);
@@ -1190,7 +1189,7 @@ void Workers::EndReading(
 }
 
 void Workers::ReadFilms(Member& member, const std::stop_token& stop) {
-  core::ConfigureThread();
+  core::ConfigureThread("read-films");
   while (!stop.stop_requested()) {
     const auto received = member.data->Receive(kPoll);
     if (!received.has_value() ||

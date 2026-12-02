@@ -207,7 +207,7 @@ std::expected<void, Error> Announcer::Probe(std::string_view cluster) {
 }
 
 void Announcer::Run(const std::stop_token& stop, const std::string& cluster) {
-  core::ConfigureThread();
+  core::ConfigureThread("announcer");
   while (!stop.stop_requested()) {
     auto rivals = Exchange();
     if (!rivals.has_value()) {
