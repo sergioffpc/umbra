@@ -5,7 +5,13 @@ docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
 which every device of a render works on the same frame, and the next frame's
 sync and commit wait until every device has returned from the last one. It
 lets a device that finds no pass left to take in its frame move on to the
-next frame, at most one frame ahead.
+next frame, at most one frame ahead. It also revises
+docs/adr/0012-umbra-is-a-hydra-renderer.md,
+docs/adr/0013-devices-render-from-their-own-memory.md,
+docs/adr/0022-remote-devices-are-reached-over-tcp.md,
+docs/adr/0024-workers-find-their-coordinator-by-mdns.md and
+docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, whose headers say
+how.
 
 A frame ends with a tail: when its counter is exhausted, the devices that
 hold the last batches still render them, and every other device waits. The
@@ -52,12 +58,19 @@ forward.
 
 The coordinator therefore keeps a snapshot of frame N, the change set of the
 whole stage as of N's commit, which it already builds for workers that join
-a run in progress, until frame N is merged. A device on N+1 that finds
-passes of N to take and no device on N rebuilds its render data from N's
-snapshot, renders them, and moves to N+1 again from N+1's snapshot. This
-costs a second copy of the scene in the coordinator's host memory while two
+a run in progress, until frame N is merged, and the change sets of the
+commits after N's. A device on N+1 that finds passes of N to take and no
+device on N rebuilds its render data from N's snapshot, renders them, and
+moves to N+1 again by committing the change sets kept after N once more.
+This costs those change sets in the coordinator's host memory while two
 frames are in progress, and a rebuild only when a worker leaves or fails
 in the tail of a frame.
+
+The passes returned to a product belong to its counter of passes: they
+live as long as the counter, until every device has left the product, and
+are gone with it. The device that stands for the workers keeps nothing of
+a product once it is finished, and a device that looks for returned passes
+looks only at the products it left that are not finished.
 
 ## What else changes
 

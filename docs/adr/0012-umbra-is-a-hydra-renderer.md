@@ -4,7 +4,14 @@ This decision supersedes docs/adr/0006-scenes-enter-through-hydra.md. It
 also revises docs/adr/0004-render-devices.md on where the geometry lives.
 It is revised by docs/adr/0013-devices-render-from-their-own-memory.md:
 every device keeps its own copy of what the prims convert, and the prims
-keep theirs only until the commit. It is revised by
+keep theirs only until the devices have committed them. It is revised by
+docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md: the
+devices take a render product's sample passes from one counter, each into
+a film of its own, which the render pass merges into the render buffers.
+It is revised by docs/adr/0027-devices-run-one-frame-ahead.md: each device
+commits a frame and renders its products on a thread of its own, outside
+the render pass, while `HdEngine::Execute` returns and the next frame
+syncs. It is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md: a product's relative
 name resolves against the run's directory.
 
@@ -45,8 +52,8 @@ stage's:
   uses it;
 - triangles are wound consistently, because `leftHanded` geometry is
   flipped;
-- asset paths (textures, `.oso` shaders) are resolved by Ar inside the
-  bridge, against the layer each one comes from, so devices receive
+- asset paths (textures, `.oso` shaders) are resolved by Ar in the render
+  delegate, against the layer each one comes from, so devices receive
   absolute file paths only.
 
 ## Hydra lives for the whole render
@@ -55,9 +62,12 @@ The stage, the render index and the prims stay alive until the process
 ends. Each device keeps its own copy of what the prims convert, in its own
 memory (docs/adr/0013-devices-render-from-their-own-memory.md).
 
-umbra's `HdRenderPass` runs the integrator. The integrator writes into
-umbra's `HdRenderBuffer`s, one per render var, in host memory, where the
-film of every device is merged.
+umbra's `HdRenderPass` prepares a render product for the devices, which run
+the integrator on the frame pipeline's threads, each into a film of its
+own, not inside the render pass: `HdEngine::Execute` returns while they
+render. Once every device has returned from
+the product, the render pass merges their films into umbra's
+`HdRenderBuffer`s, one per render var, in host memory.
 
 ## The CLI is the only host
 
@@ -69,12 +79,18 @@ draw and present on a GPU. OpenUSD builds `hdx` only with GL support
 (`pxr/imaging/hdx/CMakeLists.txt`), and umbra's build of OpenUSD
 (`third_party/config/OpenUSD.cmake`) leaves GL off.
 
-A process renders a range of frames. For each frame, the CLI:
+A process renders a range of frames, through a session the CLI opens. For
+each frame, the session:
 
 1. sets the time of the stage scene index;
-2. runs `HdEngine::Execute` with umbra's task, which syncs the dirty prims
-   and executes the render pass;
-3. reads the render buffers and writes the render products.
+2. runs `HdEngine::Execute` with umbra's task, which syncs the dirty prims,
+   builds their change set, and has a render pass prepare each render
+   product, then returns while the devices commit the frame and render its
+   products;
+3. finishes the frame once the devices have returned from its products:
+   each is merged, and denoised when it asks for it.
+
+The CLI then reads the render buffers and writes the render products.
 
 Between frames, Hydra's change tracking syncs only the prims that changed.
 The stage, the textures and the static geometry are loaded once. Each

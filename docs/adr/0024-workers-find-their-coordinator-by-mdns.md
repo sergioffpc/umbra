@@ -11,6 +11,12 @@ trusted network. Distributed renders are batch renders, as every umbra
 render is: what matters is the throughput of a run of frames, not the
 latency of an interactive change.
 
+It is revised by docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, under
+which a run whose coordinator fails is resumed from its last checkpoint. It
+is revised by docs/adr/0027-devices-run-one-frame-ahead.md, under which a
+late worker's snapshot is of the oldest frame in progress, and the host
+copies live until every device has committed the frame.
+
 ## A cluster has a name
 
 A cluster is one coordinator and the workers that render for it, named by
@@ -76,7 +82,10 @@ cluster. A render farm starts its workers once, as services, and every
 render after uses them.
 
 The coordinator starts rendering on its own devices as soon as it starts,
-without waiting for workers, which join as they find it. With
+without waiting for workers, which join as they find it. Its first commit
+waits only for the workers whose connections are open and whose join is
+not yet read, each for at most 5 seconds, so that such a worker renders the
+run from its first frame. With
 `--devices=none` the coordinator renders on no device of its own, and a
 frame waits, with a message on stderr, until at least one worker renders
 it; nothing ends the wait but a worker or an interrupt.
@@ -86,9 +95,10 @@ it; nothing ends the wait but a worker or an interrupt.
 Every worker receives a session id from the coordinator when it connects,
 counting up from 1; the coordinator's own devices are 0. A worker that
 connects while a run renders receives a snapshot over its data connection:
-the change set of the whole stage as of the last commit, every prim added.
-The committer's ledger holds only ids, and the host copies are freed after
-each commit, so the snapshot is built from the coordinator's own copy of
+the change set of the whole stage as of the oldest frame in progress, every
+prim added. The committer's ledger holds only ids, and the host copies are
+freed once every device has committed the frame, so the snapshot is
+built from the coordinator's own copy of
 the stage, which the device that stands for the workers keeps, as every
 device keeps its render data, from the change sets it commits. The cost is
 memory: beside the host copies of a commit, a cluster coordinator holds
@@ -171,8 +181,8 @@ The coordinator is the one machine a run cannot lose. It sends the same
 heartbeat to each worker, and a worker that hears nothing for five seconds,
 or whose connections close before the coordinator ends the run, drops what
 it is rendering, frees its render data and goes back to discovery. The run
-is lost: the operator starts it again, with `--frames` from the last
-product written.
+fails, and the operator resumes it from its last checkpoint
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 
 A cache may hold a failed coordinator's announcement until its TTL runs
 out. A worker that cannot connect to it tries again after 1, 2, 4 and up to
@@ -183,14 +193,17 @@ the name at once: a failed one does not answer its probe.
 
 The logic most likely to break, joining, leaving, failing and returning
 ranges of passes, runs over a transport in memory in unit tests, with no
-network. The bridge's encoding and decoding of PTR, SRV and TXT records is
-tested on bytes. One integration test runs a coordinator and workers as
-processes of umbra on a dummy network interface with multicast, made for
-the test (loopback has no multicast), through `--interface`: it kills one
-worker in the middle of a product, interrupts another, starts a third
-during the run, and checks that every pass reaches the merge exactly once
-and that the images match a reference, up to rounding. It needs
-`CAP_NET_ADMIN`, so it runs as its own CI job, not in the default preset.
+network: a worker leaves or fails in the middle of a product, another joins
+during the run, and every pass must reach the merge exactly once. The two
+halves of discovery, the coordinator's claim of its name and the worker's
+search for it, are state machines tested by playing the link: their
+messages are built and read with the bridge's encoders of PTR, SRV and TXT
+records, the time is stepped, and no socket is opened. The handshake runs
+over TCP on the loopback. The tests cover `src/` alone, so no test runs a
+coordinator and its workers as processes of umbra. The macro benchmarks do:
+they render a scene on a cluster of workers on one machine, each on a CPU
+set of its own, in a network namespace of their own with a veth pair, which
+has the multicast that loopback lacks.
 
 ## Considered options
 
@@ -217,8 +230,8 @@ and that the images match a reference, up to rounding. It needs
   them before the run, and to reach every one of them.
 - **Electing a new coordinator when one fails.** It needs the
   coordinator's state, the stage, the counter and the films, replicated on
-  the workers, for a failure a batch render recovers from by starting the
-  run again.
+  the workers, for a failure a batch render recovers from by resuming the
+  run from its checkpoint.
 - **Waiting for a number of workers before the first frame.** The
   coordinator's devices would wait idle; a worker that joins late still
   takes its share of the passes.
@@ -240,7 +253,8 @@ and that the images match a reference, up to rounding. It needs
   0021, and tracks which blocks each worker holds of the current product,
   until their passes are in a film taken in.
 - A worker that fails costs its share of the current product, rendered
-  again by the others; a coordinator that fails costs the run.
+  again by the others; a coordinator that fails costs what the run rendered
+  since its last checkpoint.
 - A cluster in containers runs on the host's network.
 - Nothing in discovery is authenticated, as nothing in ADR 0022 is: any
   machine on the network can announce a cluster's name first, or join it.

@@ -37,21 +37,25 @@ work along those phases:
    every upload has completed.
 3. The render pass reads only the devices' own memory.
 
-The host copy is a staging buffer. The prim is its only owner, from the
-sync to the end of the commit, and then frees it. Devices read it only
-during the commit, and never read the memory of a removed prim: they drop
-what they built from it. Only the devices' copies persist, one in each
-device's memory. A desktop with one NUMA node and no GPU holds the geometry
-once.
+The host copy is a staging buffer. The prim is its only owner, from the sync
+until every device has committed the frame, which under
+docs/adr/0027-devices-run-one-frame-ahead.md each does as it moves to the
+frame. The host copy is freed then, and at the latest before the next frame
+syncs.
+Devices read it only while they commit, and never read the memory of a
+removed prim: they drop what they built from it. Only the devices' copies
+persist, one in each device's memory. A desktop with one NUMA node and no
+GPU holds the geometry once.
 
-A prim is named by an id that the delegate assigns: a dense integer per
-kind (meshes, instancers, lights, materials, cameras, textures), reused once
-freed. The ids are the same on every device. The change set uses them, and
-so do the cross-references of render data, such as an instance's prototype
-and material. Each device keeps its structures in tables indexed by id, and
-gives nothing back.
+A prim is named by an id that the delegate assigns: a dense integer per kind
+(prototypes, lights, materials, cameras, textures), reused once freed. An
+instancer has none: it is flattened into the instances of the prototypes it
+places, as the acceleration structures below say. The ids are the same on
+every device. The change set uses them, and so do the cross-references of
+render data, such as an instance's prototype and material. Each device keeps
+its structures in tables indexed by id, and gives nothing back.
 
-An updated prim carries umbra's change flags, which the bridge maps from
+An updated prim carries umbra's change flags, which the delegate maps from
 Hydra's dirty bits, so dirty bits stay in `src/delegate`. A mesh has six:
 
 - `kPlacement`: its instances, or their transforms, changed;
@@ -113,6 +117,13 @@ compiles each material that changed once for each kind of device the render
 uses: MaterialX's GenOsl, then OSL, into a batched shader group for CPU
 devices and into PTX for GPUs, with the layout of its parameters. The change
 set carries the compiled shader. Two GPUs share one PTX.
+
+This section is decided and not built, since the integrator is a
+placeholder that shades no light (README, "Status"): the host compiles no
+material, and no device reads a texture. The change set carries each
+material's network as the render delegate translated it
+(docs/adr/0008-materials-cross-as-neutral-networks.md), and each texture's
+file and color space, with no texel.
 
 Each CPU device reads textures through its own OpenImageIO `TextureSystem`,
 whose tile cache is in its node's memory. For GPUs, the host reads, at the

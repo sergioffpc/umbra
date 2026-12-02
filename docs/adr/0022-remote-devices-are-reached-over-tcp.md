@@ -2,6 +2,11 @@
 
 Revised by docs/adr/0031-a-cluster-runs-one-build-of-umbra.md, on which
 coordinator and worker pair and on what the protocol's version means.
+Extended by docs/adr/0024-workers-find-their-coordinator-by-mdns.md, on how
+a worker finds its coordinator, joins a render that has started, leaves
+it, or fails. Revised by docs/adr/0027-devices-run-one-frame-ahead.md: a
+worker's devices commit each frame as they move to it, and render the
+products of up to two frames at once.
 
 This decision settles how a render reaches devices on other machines, which
 docs/adr/0004-render-devices.md and
@@ -115,5 +120,7 @@ control connection would stay on TCP.
 - With a display, the coordinator shows the copies its own devices make
   when it asks, and the films workers send as they render. How often a
   worker sends one is a constant of umbra's, so a display costs bandwidth on
-  the data connection.
+  the data connection. The workers' films for a display are decided and not
+  built: a worker sends its film once it is done with a product, and the
+  display shows the workers' passes once every worker's film is in.
 - Nothing in the protocol is encrypted; its security is the network's.

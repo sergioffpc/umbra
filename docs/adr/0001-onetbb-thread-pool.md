@@ -1,5 +1,9 @@
 # oneTBB is the thread pool of the process
 
+Revised by docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md: libaom
+encodes a movie on threads of its own, one per hardware thread, outside the
+oneTBB pool.
+
 All parallel work in the umbra process runs on one oneTBB thread pool: every
 umbra target links `TBB::tbb`, and the dependencies that can run on oneTBB
 are built to do so (Embree's tasking system is TBB), so that no library
