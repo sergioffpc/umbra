@@ -20,18 +20,6 @@ set(OIDN_FILTER_RTLIGHTMAP OFF CACHE BOOL "")
 set(OIDN_INSTALL_DEPENDENCIES OFF CACHE BOOL "")
 
 set(OIDN_DEVICE_CPU ON CACHE BOOL "")
-
-# ISPC tunes the kernels for the CPU it runs on unless --cpu names one, and
-# the layer's -mcpu does not reach it (layers/deps.cmake). On arm64 that CPU
-# is the build runner's, a Neoverse with SVE, and LLVM puts SVE in the
-# kernels' prologues: the Apple M2, which has none, dies with SIGILL as
-# denoising starts. ISPC knows no apple-m2; the A15 has its cores and
-# features. OIDN's ISPC helper extends ISPC_ADDITIONAL_ARGS, so this reaches
-# every kernel. On amd64, OIDN's targets name the ISA of each kernel it
-# dispatches at run time.
-if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
-  set(ISPC_ADDITIONAL_ARGS --cpu=apple-a15 CACHE STRING "")
-endif()
 set(OIDN_DEVICE_SYCL OFF CACHE BOOL "")
 set(OIDN_DEVICE_HIP OFF CACHE BOOL "")
 
@@ -45,4 +33,16 @@ if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
 else()
   set(OIDN_DEVICE_CUDA ON CACHE BOOL "")
   set(OIDN_DEVICE_CUDA_API Driver CACHE STRING "")
+endif()
+
+# ISPC tunes the kernels for the CPU it runs on unless --cpu names one, and
+# the layer's -mcpu does not reach it (layers/deps.cmake). On arm64 that CPU
+# is the build runner's, a Neoverse with SVE, and LLVM puts SVE in the
+# kernels' prologues: the Apple M2, which has none, dies with SIGILL as
+# denoising starts. ISPC knows no apple-m2; the A15 has its cores and
+# features. OIDN's ISPC helper extends ISPC_ADDITIONAL_ARGS, so this reaches
+# every kernel. On amd64, OIDN's targets name the ISA of each kernel it
+# dispatches at run time.
+if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
+  set(ISPC_ADDITIONAL_ARGS --cpu=apple-a15 CACHE STRING "")
 endif()

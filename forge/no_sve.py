@@ -9,16 +9,19 @@ the Apple M2, which has no SVE, and GitHub's arm64 runners, which have it
 (docs/adr/0029-linux-arm64-is-a-native-target.md): code that uses SVE
 unconditionally runs in CI and dies with SIGILL on the M2. Files of other
 machines are skipped. Also fails when there is no ELF file at all (a wrong
-path). Needs llvm-objdump. The deps workflow checks the arm64 deps image
-with it.
+path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1, SME and
+SME2 alike: the instructions of an extension it is not given come out as
+<unknown>. The deps workflow checks the arm64 deps image with it.
 
-A function is selected at run time when its name says so, by a segment
-``_sve``, ``_sve2``, ``_sme`` or ``_sme2``: libaom names its SVE and SVE2
-versions ``*_sve`` and ``*_sve2`` and calls them only when it detects SVE
-(CONFIG_RUNTIME_CPU_DETECT), and FFmpeg reads the vector lengths with
-``ff_aarch64_sve_length`` and ``ff_aarch64_sme_length`` only once its CPU
-flags have SVE or SME. That is a convention, not a proof: a library that
-names or dispatches otherwise needs its own pattern here.
+A function is selected at run time when its name says so, by one of two
+conventions: a suffix ``_sve``, ``_sve2``, ``_sme`` or ``_sme2``, as libaom
+names its SVE and SVE2 versions and calls them only when it detects SVE
+(CONFIG_RUNTIME_CPU_DETECT); or a suffix ``_sve_length`` or
+``_sme_length``, as FFmpeg's ``ff_aarch64_sve_length`` and
+``ff_aarch64_sme_length``, which it calls only once its CPU flags have SVE or
+SME. The compiler's suffixes for a function's parts (.cold, .isra.0) may
+follow either. Those are conventions, not a proof: a library that names or
+dispatches otherwise needs its own pattern here.
 
 Usage: python3 -m forge audit --no-sve PATH...
 """
@@ -32,16 +35,19 @@ import subprocess
 from forge import elf
 from forge import github
 
-# The names of the functions selected only after detecting SVE or SME: a
-# segment of the name, which may end it or precede the suffixes that the
-# compiler gives to a function's parts (.cold, .isra.0).
-RUNTIME_DISPATCHED = re.compile(r"_s(ve|me)2?(_|\.|$)")
-# An SVE instruction: a Z (vector) or P (predicate) register, the vector
+# The names of the functions selected only after detecting SVE or SME: the
+# suffix of the name, before those that the compiler gives to a function's
+# parts (.cold, .isra.0).
+RUNTIME_DISPATCHED = re.compile(r"_s(ve|me)(2|_length)?(\.|$)")
+# An SVE instruction: a Z (vector), P or PN (predicate) register, the vector
 # length scaling of an address (mul vl), or one of the instructions that
 # scale a general register by the vector length or set the first-fault
 # register, which name neither, such as the prologue's addvl sp, sp, #-N.
-# SME's streaming mode and its own vector length count too.
-SVE_OPERAND = re.compile(r"\b[zp][0-9]{1,2}\b|\bmul vl\b")
+# SME's streaming mode, its own vector length, its ZA array and SME2's ZT0
+# register count too.
+SVE_OPERAND = re.compile(
+    r"\b(z|p|pn)[0-9]{1,2}\b|\bmul vl\b|\bza([0-9]|\b)|\bzt0\b"
+)
 SVE_MNEMONIC = re.compile(
     r"^(addvl|addpl|rdvl|cnt[bhwd]|(sq|uq)?(inc|dec)[bhwd]|setffr"
     r"|smstart|smstop|addsvl|addspl|rdsvl)$"
@@ -86,7 +92,7 @@ def disassembled_sve(path: str) -> Counter[str]:
         "llvm-objdump",
         "--disassemble",
         "--no-show-raw-insn",
-        "--mattr=+sve,+sve2,+sme",
+        "--mattr=+sve,+sve2,+sve2p1,+sme,+sme2",
         path,
     ]
     try:
@@ -106,12 +112,15 @@ def disassembled_sve(path: str) -> Counter[str]:
     return counts
 
 
-def file_errors(path: str) -> list[str]:
-    """Returns the error of one ELF file, if it needs SVE.
+def file_errors(path: str) -> list[str] | None:
+    """Returns the error of one ELF file, if it needs SVE, or None when it is
+    not AArch64.
 
     Raises:
         StepError: llvm-objdump cannot start, or fails.
     """
+    if elf.machine(path) != elf.EM_AARCH64:
+        return None
     counts = disassembled_sve(path)
     unconditional = sorted(
         name for name in counts if not RUNTIME_DISPATCHED.search(name)
@@ -140,27 +149,14 @@ def check(paths: Sequence[str]) -> int:
     Raises:
         StepError: llvm-objdump cannot start, or fails.
     """
-    status = 0
-    count = 0
-    checked = 0
-    for path in elf.files(paths):
-        count += 1
-        if elf.machine(path) != elf.EM_AARCH64:
-            continue
-        checked += 1
-        for message in file_errors(path):
-            github.error(message)
-            status = 1
-    shown = " ".join(paths)
-    if not count:
-        github.error(f"no ELF file under {shown}")
-        status = 1
-    print(
-        f"Checked {checked} AArch64 ELF files of {count} under {shown} for"
-        " SVE.",
-        flush=True,
+    return elf.audit(
+        paths,
+        file_errors,
+        lambda checked, count, shown: (
+            f"Checked {checked} AArch64 ELF files of {count} under {shown}"
+            " for SVE."
+        ),
     )
-    return status
 
 
 def main(argv: Sequence[str] | None = None) -> int:

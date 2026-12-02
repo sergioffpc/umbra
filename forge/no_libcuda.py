@@ -20,7 +20,6 @@ import os
 import re
 
 from forge import elf
-from forge import github
 
 # File name patterns of the modules loaded at run time: umbra's GPU module
 # and OIDN's GPU devices.
@@ -39,6 +38,21 @@ def is_runtime_module(path: str) -> bool:
     )
 
 
+def file_errors(path: str) -> list[str]:
+    """Returns the error of one ELF file, if it needs libcuda.so.1 and is not
+    a module loaded at run time; such a module is reported as a note.
+
+    Raises:
+        StepError: llvm-readelf cannot start.
+    """
+    if not any(LIBCUDA.search(line) for line in elf.needed(path)):
+        return []
+    if is_runtime_module(path):
+        print(f"{path} needs libcuda.so.1 (a module loaded at run time)")
+        return []
+    return [f"{path} needs libcuda.so.1; only modules loaded at run time may"]
+
+
 def check(paths: Sequence[str]) -> int:
     """Checks the ELF files under the given paths, reporting each error.
 
@@ -52,26 +66,13 @@ def check(paths: Sequence[str]) -> int:
     Raises:
         StepError: llvm-readelf cannot start.
     """
-    status = 0
-    count = 0
-    for path in elf.files(paths):
-        count += 1
-        if not any(LIBCUDA.search(line) for line in elf.needed(path)):
-            continue
-        if is_runtime_module(path):
-            print(f"{path} needs libcuda.so.1 (a module loaded at run time)")
-        else:
-            github.error(
-                f"{path} needs libcuda.so.1; only modules loaded at run time"
-                " may"
-            )
-            status = 1
-    shown = " ".join(paths)
-    if not count:
-        github.error(f"no ELF file under {shown}")
-        status = 1
-    print(f"Checked {count} ELF files under {shown} for libcuda.so.1.")
-    return status
+    return elf.audit(
+        paths,
+        file_errors,
+        lambda _, count, shown: (
+            f"Checked {count} ELF files under {shown} for libcuda.so.1."
+        ),
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

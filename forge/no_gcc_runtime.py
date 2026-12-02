@@ -20,7 +20,6 @@ from collections.abc import Sequence
 import re
 
 from forge import elf
-from forge import github
 from forge import no_libcuda
 
 # compiler-rt's own atomics library is libclang_rt.atomic.so, which this does
@@ -70,19 +69,11 @@ def check(paths: Sequence[str]) -> int:
     Raises:
         StepError: llvm-readelf or ldd cannot start.
     """
-    status = 0
-    count = 0
-    for path in elf.files(paths):
-        count += 1
-        for message in file_errors(path):
-            github.error(message)
-            status = 1
-    shown = " ".join(paths)
-    if not count:
-        github.error(f"no ELF file under {shown}")
-        status = 1
-    print(f"Checked {count} ELF files under {shown}.", flush=True)
-    return status
+    return elf.audit(
+        paths,
+        file_errors,
+        lambda _, count, shown: f"Checked {count} ELF files under {shown}.",
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
