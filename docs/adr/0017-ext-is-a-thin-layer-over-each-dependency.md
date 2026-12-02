@@ -1,5 +1,10 @@
 # ext/ is a thin layer over each dependency
 
+Revised by docs/adr/0032-a-bridge-is-not-a-gateway.md: its section "Who
+calls what" is superseded, since any module may call a dependency directly.
+ADR 0032 lists the modules there are today; the table below keeps the
+modules this decision drew.
+
 `src/ext/` holds umbra's bridges to third-party libraries. Over time they
 also took in umbra's own logic. The render delegate grew inside the OpenUSD
 bridge, the CPU device inside the Embree bridge, and the denoise inside the

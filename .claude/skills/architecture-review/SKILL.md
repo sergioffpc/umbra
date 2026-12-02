@@ -48,8 +48,9 @@ Find the work in flight: the open issues and pull requests
 
 1. **Module boundaries.** Does each module have one reason to change? Does
    any dependency run the wrong way, for example `device` reaching into
-   `delegate`, or anything outside `ext` touching a third-party library
-   directly, against the ADR that confines them there? Are there shallow
+   `delegate`, a bridge in `ext` holding umbra's logic, or a call to a
+   third-party library that lets an exception, an error or an allocation
+   past umbra's rules, against the ADRs that decide them? Are there shallow
    modules whose interface is nearly as complex as what they hide, or concepts
    split across modules that belong together?
 2. **Documents against code.** Where do `docs/architecture.md` or an ADR

@@ -107,7 +107,7 @@ own, and other operating systems or GPU vendors.
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
 | Lights are physical ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)) | Light linking and artistic controls are ignored, with a warning. |
 | oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
-| Each third-party library has a thin bridge ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)) | Exceptions, RTTI and the library's types stay in `src/ext/`. |
+| A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly, through its bridge where the bridge offers what it needs. |
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Remote devices are reached over TCP ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)) | A coordinator's workers render as one more device of its render: each holds a replica of the render data, built from the change sets it receives, takes blocks of passes from the product's counter, and sends back one merged film; the coordinator merges and denoises. |
@@ -185,7 +185,7 @@ module depends on `device`, never the reverse.
 | `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
-| `ext` | The bridges to third-party libraries, one thin layer per dependency. | [src/ext/README.md](../src/ext/README.md) |
+| `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
 | `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another protocol version; over TCP, or in memory with no network. A coordinator listens for its workers through its `TcpListener`, and announces its port; `remote` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
 
@@ -1038,12 +1038,16 @@ a JSON Lines report, is decided in
 
 ### Bridges to third-party libraries
 
-Each library has one bridge, `umbra::ext::<dependency>`: RAII owners of its
-handles, the translation of its errors and exceptions into `std::expected`
-and the log, and conversions between its types and umbra's. Only the
-bridges and the render delegate are built with exceptions and RTTI. umbra's
-logic stays outside the bridges
-([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)).
+A bridge, `umbra::ext::<dependency>`, makes one dependency ergonomic for
+umbra: it shares among the modules the work of keeping umbra's rules at
+that dependency's calls, such as turning a call that throws into one that
+returns `std::expected`. It is not a gateway: any module may call a
+dependency directly, and uses its bridge when the bridge offers what it
+needs ([0032](adr/0032-a-bridge-is-not-a-gateway.md)). Only the bridges and
+the render delegate are built with exceptions and RTTI. umbra's logic stays
+outside the bridges
+([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). Each bridge
+is described in [src/ext/README.md](../src/ext/README.md).
 
 ### Color
 

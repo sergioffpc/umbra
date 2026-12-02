@@ -1,13 +1,17 @@
 # ext
 
-Bridges to third-party libraries that need RTTI or exceptions. Each bridge is
-the module `umbra::ext::<dependency>`, with its sources in
-`src/ext/<dependency>/` and its public headers in
-`include/umbra/ext/<dependency>/`, defined with `umbra_add_ext_module`.
+The bridges to third-party libraries. A bridge makes one dependency
+ergonomic for umbra, and is not the only way to it: who may call a
+dependency, and when a bridge exists, are decided in
+`docs/adr/0032-a-bridge-is-not-a-gateway.md`. A bridge holds nothing of
+how umbra renders: the algorithms, policies and choice of device are the
+modules' (`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
 
-The OpenUSD bridge, `umbra::ext::usd`, initializes OpenUSD and its plugins,
-routes Tf's diagnostics into the log, and opens stages for the render
-delegate, `umbra::delegate` (`src/delegate/`).
+Each bridge is the module `umbra::ext::<dependency>`, with its sources in
+`src/ext/<dependency>/` and its public headers in
+`include/umbra/ext/<dependency>/`, defined with `umbra_add_ext_module`. A
+bridge whose library holds process-wide state has an `Initialize`, called
+once at startup, after the log is configured.
 
 A bridge owns each of its dependency's handles with core's `HandleOwner`
 (`umbra/core/handle_owner.h`), which releases it with the dependency's
@@ -17,13 +21,33 @@ linked into the GPU module log through core's `LogHook`
 (`umbra/core/log_hook.h`). Both are header-only, so that those bridges need
 not link core.
 
+## Scenes and geometry
+
+The OpenUSD bridge, `umbra::ext::usd`, initializes OpenUSD and its plugins,
+routes Tf's diagnostics into the log (`usd.h`), and opens stages for the
+render delegate, `umbra::delegate` (`src/delegate/`), with OpenUSD's
+errors and exceptions as `std::expected` (`stage.h`). The render
+delegate reads the scene through OpenUSD's and Hydra's own API.
+
+The OpenSubdiv bridge, `umbra::ext::opensubdiv`, routes OpenSubdiv's
+errors and warnings into the log and logs its version (`opensubdiv.h`).
+The render delegate refines and evaluates subdivision surfaces with
+OpenSubdiv's own API.
+
+The OpenVDB bridge, `umbra::ext::openvdb`, initializes OpenVDB: it
+registers its grid types and logs its version, and turns what OpenVDB
+throws into a `core::Error` (`openvdb.h`).
+
+## Devices
+
 The Embree bridge, `umbra::ext::embree`, creates the process's Embree
 device and routes its errors into the log (`embree.h`), owns its scenes and
 geometries (`owners.h`), turns a failed build into a `core::Error`
 (`errors.h`), converts between Embree's types and umbra's
 (`conversions.h`), and redeclares nonblocking the functions the CPU
 device's hot path calls (`nonblocking.h`). The CPU device,
-`umbra::device::cpu` (`src/device/cpu/`), builds its BVHs with them.
+`umbra::device::cpu` (`src/device/cpu/`), builds its BVHs with them and
+traces its rays through Embree's API.
 
 The CUDA and OptiX bridges, `umbra::ext::cuda` and `umbra::ext::optix`, are
 linked only into the GPU module (`src/device/gpu/backend/`), which links no
@@ -35,14 +59,42 @@ hands them (`SetLog`). Each of their calls takes the message of its error
 as a format string and its arguments, core's `LazyFormat`
 (`umbra/core/lazy_format.h`), and formats it only when it fails, so that a
 call on the render's hot path allocates nothing when it succeeds. The CUDA
-bridge owns GPU memory and streams
-(`owners.h`), translates the runtime's errors (`errors.h`), wraps the
-runtime calls the module makes (`runtime.h`) and converts a driver's device
-pointer into the runtime's (`conversions.h`). The OptiX bridge loads the driver's OptiX
-runtime and defines its function table (`optix.h`), translates its errors
+bridge owns GPU memory and streams (`owners.h`), translates the runtime's
+errors (`errors.h`), wraps the runtime calls the module makes
+(`runtime.h`) and converts a driver's device pointer into the runtime's
+(`conversions.h`). The OptiX bridge loads the driver's OptiX runtime and
+defines its function table (`optix.h`), translates its errors
 (`errors.h`), owns its context, modules, program groups and pipelines
 (`owners.h`), routes the context's messages and those of its compiles into
-the log, and wraps the host calls the module makes (`host.h`).
+the log, and wraps the host calls the module makes (`host.h`). The GPU
+module's programs call OptiX's device intrinsics directly.
+
+The OSL bridge, `umbra::ext::osl`, creates the error handler that routes
+the messages of OSL's shading systems into the log, logs OSL's version,
+and measures the widest batch of shading points OSL can shade on the CPU:
+16 or 8 lanes, or 0 where it shades one point at a time, as on arm64
+(`osl.h`). `apps/umbra` lists that width with the CPU's devices.
+
+## Images and color
+
+The OpenColorIO bridge, `umbra::ext::ocio`, routes OpenColorIO's messages
+into the log and loads the process's config, the one `$OCIO` names or the
+built-in ACES CG config, and validates it. It names a config's color
+spaces, converts RGB triples from any of them into ACEScg, umbra's
+reference color space, and converts ACEScg pixels into a display's signal
+through one of its views (`ocio.h`). The render delegate converts the
+colors it syncs with it, and `umbra::movie` (`src/movie/`) the frames it
+encodes.
+
+The OpenImageIO bridge, `umbra::ext::oiio`, sets OpenImageIO to loop on
+oneTBB with OpenEXR's own thread pool off, and logs its version. It writes
+and reads OpenEXR files: a render product as a single-part file of layers,
+with the camera and the frame's attributes, read back by its header and the
+RGB of a layer; and the multipart file of a run's checkpoint, part by part.
+Every file is written to a temporary one renamed over it. It also digests
+bytes and files with OpenImageIO's SHA-1 (`oiio.h`). `apps/umbra` writes
+the products and the checkpoint with it, and `umbra::movie` reads the
+frames it encodes.
 
 The Open Image Denoise bridge, `umbra::ext::oidn`, logs OIDN's version
 (`oidn.h`), owns its devices, buffers and filters, with the calls made
@@ -51,12 +103,27 @@ on the CPU, their threads left to oneTBB, turns the errors a device
 reports into a `core::Error`, and converts umbra's image formats and
 qualities into OIDN's. The render delegate denoises with them.
 
+The FFmpeg bridge, `umbra::ext::ffmpeg`, routes FFmpeg's messages, and
+libaom's through it, into the log and logs its version, license and
+configuration (`ffmpeg.h`), and writes a movie (`movie.h`): it opens an
+MP4 file with one AV1 stream, given a size, a sample aspect ratio, a frame
+rate, the color description and the HDR10 static metadata, encodes the
+10-bit Y′CbCr 4:2:0 pictures appended to it with libaom at constant
+quality, and finishes it, into a temporary file renamed over the movie's.
+`umbra::movie` computes the pictures and the metadata it writes.
+FFmpeg is linked as its shared LGPL libraries, libavcodec, libavformat and
+libavutil, and libaom through libavcodec
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+
+## Formats and network
+
 The nlohmann/json bridge, `umbra::ext::json`, writes JSON (`json.h`): it
 converts umbra's JSON value, a tree of plain types whose objects keep their
 members in order, into nlohmann's, and serializes it to one line of compact
 JSON, with bytes that are not UTF-8 replaced by U+FFFD, never thrown on. It
 writes and never parses. nlohmann/json is header-only, so the bridge is
-compiled into umbra and links no library.
+compiled into umbra and links no library. `apps/umbra` writes the report
+of `--stats` with it.
 
 The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
 DNS-SD for one service instance of `_umbra._tcp.local.`. It encodes the
@@ -67,22 +134,10 @@ records, on bytes (`records.h`). It opens one socket per interface with
 multicast, or on one interface named, on port 5353 shared with
 `SO_REUSEPORT`, and sends, receives and waits on them (`socket.h`).
 mjansson/mdns is a header of C, so the bridge is compiled into umbra and
-links no library.
+links no library. `umbra::discovery` (`src/discovery/`) finds a cluster
+over its sockets, which `apps/umbra` opens.
 
-The FFmpeg bridge, `umbra::ext::ffmpeg`, routes FFmpeg's messages, and
-libaom's through it, into the log and logs its version, license and
-configuration (`ffmpeg.h`), and writes a movie (`movie.h`): it opens an
-MP4 file with one AV1 stream, given a size, a sample aspect ratio, a frame
-rate, the color description and the HDR10 static metadata, encodes the
-10-bit Y′CbCr 4:2:0 pictures appended to it with libaom at constant
-quality, and finishes it, into a temporary file renamed over the movie's.
-`umbra::movie` (`src/movie/`) computes the pictures and the metadata it
-writes.
-FFmpeg is linked as its shared LGPL libraries, libavcodec, libavformat and
-libavutil, and libaom through libavcodec
-(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
-
-Rules:
+## Rules
 
 - Bridges and the render delegate (`src/delegate/`) are the only targets
   built with `-frtti` and `-fexceptions`.
@@ -91,11 +146,6 @@ Rules:
   which hold subclasses outside umbra's LTO unit and the type_info that RTTI
   compares, so LTO must not devirtualize their calls nor umbra keep its own
   copy of their type_info.
-- A bridge is the only code that includes the headers of its library,
-  except OpenUSD's, which the render delegate includes too, and Embree's,
-  which the CPU device includes too. Imath, the math framework, has no
-  bridge: every module includes it
-  (`docs/adr/0019-imath-is-the-math-framework.md`).
 - Its public headers expose only umbra types, never the library's, except
   the OpenUSD bridge's `stage.h`, which hands the render delegate the stage
   it opens, the Embree bridge's `owners.h`, `errors.h`,
