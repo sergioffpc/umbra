@@ -15,8 +15,7 @@
 //    empty, unknown or repeated names; on arm64, a GPU's name is rejected
 //    as one of a device the build cannot have.
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
-//    chosen GPU, loading the GPU module on the first GPU only, and appends
-//    the diagnostic device when the device component logs at debug level.
+//    chosen GPU, loading the GPU module on the first GPU only.
 
 #include "devices.h"
 
@@ -34,11 +33,9 @@
 
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
-#include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
-#include "umbra/device/diagnostic_device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/ext/embree/embree.h"
@@ -221,11 +218,6 @@ std::expected<CreatedDevices, Error> CreateDevices(
       created.gpus.push_back(
           {.cuda_ordinal = device.index, .name = device.name});
     }
-  }
-  // The diagnostic device receives every commit too and checks it; it
-  // renders nothing.
-  if (core::IsLogEnabled(core::LogComponent::kDevice, core::LogLevel::kDebug)) {
-    Own(std::make_unique<device::DiagnosticDevice>(), created);
   }
   return created;
 }

@@ -189,7 +189,7 @@ module depends on `device`, never the reverse.
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
-| `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
+| `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
@@ -220,6 +220,12 @@ module depends on `device`, never the reverse.
 - The **committer** compares the host copies with the **ledger**, a table
   per kind of prim of what the devices hold, and builds the **change set**:
   the prims added, updated and removed, by dense id, with what changed.
+  When the device component logs at debug, it also checks each change set
+  before any device commits it (`ChangeSetCheck`,
+  `include/umbra/device/change_set_check.h`), against what the change sets
+  before it gave: an inconsistency fails the commit, naming it, and what
+  the check holds goes to the log with a digest that does not depend on the
+  ids.
 - The **render task** steers each frame: it has the delegate choose the
   shutter, the dicing view and the lights' placement before the meshes
   sync, and hands each frame's render products, each through a **render
@@ -343,9 +349,6 @@ the device component is traced, in a debug build, each device also records
 every batch it renders into a `BatchLog` of its own, sized before the
 render starts and allocated by the device as its batch loop starts, in its
 own memory, which the render pass lists once the devices have returned. The
-diagnostic device, which only a debug log adds, is left out of every
-figure and of the commit's count of devices, so the figures do not change
-with the log level. The
 GPU's batch loop runs in the loader, on the host, so no record crosses the
 module's boundary. Once the products are written, the session reads the
 host's peak RSS and logs the frame's summary from those figures, and after
@@ -777,7 +780,7 @@ of the worker's own, which its devices commit from as the coordinator's do
 from the host copies. It crosses member by member, each struct in the
 order of the member list it declares beside its definition
 (`include/umbra/device/members.h`), which the wire's encoder and decoder
-walk and the diagnostic device's digest too, so a member added to a prim
+walk and the change set check's digest too, so a member added to a prim
 reaches each of them or fails to compile. Each commit and each product,
 `Workers` keeps every worker's figures for the frame statistics
 (`include/umbra/device/worker_figures.h`): the bytes and time its two

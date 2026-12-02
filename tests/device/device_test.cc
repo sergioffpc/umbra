@@ -50,7 +50,6 @@
 #include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/diagnostic_device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 
@@ -96,24 +95,13 @@ TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
   EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
 }
 
-// A CPU device renders the passes it takes, its figures are its own and it
-// copies its film when a copy request is raised: a frame's figures list it
-// by name, and a checkpoint waits for its copy.
-TEST(DeviceQuestionsTest, ACpuDeviceRendersCountsItsOwnWorkAndAnswersCopies) {
+// A CPU device's figures are its own and it copies its film when a copy
+// request is raised: a frame's figures list it by name, and a checkpoint
+// waits for its copy.
+TEST(DeviceQuestionsTest, ACpuDeviceCountsItsOwnWorkAndAnswersCopies) {
   const cpu::CpuDevice device(0);
-  EXPECT_TRUE(device.IsRenderer());
   EXPECT_TRUE(device.HasOwnFigures());
   EXPECT_TRUE(device.CanCopyOnRequest());
-}
-
-// The diagnostic device renders nothing, so a frame's figures leave it out
-// whatever the log level; its figures, none, are still its own; and it
-// holds no film to copy, so a checkpoint waits for no copy of it.
-TEST(DeviceQuestionsTest, TheDiagnosticDeviceRendersNothingAndAnswersNoCopy) {
-  const DiagnosticDevice device;
-  EXPECT_FALSE(device.IsRenderer());
-  EXPECT_TRUE(device.HasOwnFigures());
-  EXPECT_FALSE(device.CanCopyOnRequest());
 }
 
 // Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10): each pass

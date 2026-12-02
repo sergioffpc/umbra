@@ -128,23 +128,14 @@ class Device {
   // for a device of this machine. It never changes, and is cheap.
   [[nodiscard]] virtual RemoteWorkers* UMBRA_NULLABLE remote_workers();
 
-  // Whether it renders the passes it takes: true by default. False for a
-  // device that only checks the commits, takes no pass and is added only at
-  // some log levels, as the diagnostic device is. A frame's figures leave
-  // it out, so that they do not change with the log level
-  // (docs/adr/0023-phases-are-timed-and-reported.md); the session and the
-  // render pass ask as they keep each device's figures (see
-  // IsListedByName in src/delegate/device_lines.h). It never changes, and
-  // is cheap.
-  [[nodiscard]] virtual bool IsRenderer() const;
-
   // Whether the figures it gives, of its commit (last_commit) and of its
   // part of a product, are those of work it did itself: true by default,
   // for a device of this machine. False for a device that stands for the
   // remote workers of a distributed render, as Workers does, which gives
   // their figures apart, one per worker (last_commit_workers; see
   // include/umbra/device/worker_figures.h). The session and the render pass
-  // ask where they ask IsRenderer. It never changes, and is cheap.
+  // ask as they keep each device's figures (see IsListedByName in
+  // src/delegate/device_lines.h). It never changes, and is cheap.
   [[nodiscard]] virtual bool HasOwnFigures() const;
 
   // Whether it answers a copy request (CopyRequest, in
@@ -152,11 +143,10 @@ class Device {
   // two batches when one is raised: true by default, for a device that
   // hands its film off through a FilmHandOff. False for a device that
   // copies its film only at the end of a product, as Workers does with its
-  // workers' films, or that has no film to copy, as the diagnostic device.
-  // The render pass asks as a product starts: a checkpoint waits for the
-  // copy of each device that answers, once it has begun the product, and
-  // for no other (see DeviceWait in src/delegate/frame_progress.h). It
-  // never changes, and is cheap.
+  // workers' films. The render pass asks as a product starts: a checkpoint
+  // waits for the copy of each device that answers, once it has begun the
+  // product, and for no other (see DeviceWait in
+  // src/delegate/frame_progress.h). It never changes, and is cheap.
   [[nodiscard]] virtual bool CanCopyOnRequest() const;
 
   // Renders the render product `frame` describes, from what it committed:

@@ -32,8 +32,8 @@ Public headers (`include/umbra/device/`):
   prototype, which `Updated` applies an update in part by.
 - `members.h`: member lists, how each struct of `render_data.h` and
   `change_set.h` names its members once, as `Members`, for the walks that
-  visit every member: the wire's encoder and decoder, and the diagnostic
-  device's digest. A list binds its struct with a structured binding, so a
+  visit every member: the wire's encoder and decoder, and the change set
+  check's digest. A list binds its struct with a structured binding, so a
   member added to the struct and not to its list fails to compile, and each
   walk checks, as it compiles, that the list hands on every member it
   binds (`ListsEveryMember`).
@@ -41,8 +41,8 @@ Public headers (`include/umbra/device/`):
   device's own memory and renders a render product from it.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
   `Device::last_commit` hands back the figures a device counted of its last
-  commit. `Device::IsRenderer` and `Device::HasOwnFigures` say whether a
-  frame's figures list the device, and `Device::CanCopyOnRequest`
+  commit. `Device::HasOwnFigures` says whether a frame's figures list the
+  device by its name, and `Device::CanCopyOnRequest`
   whether a checkpoint waits for its copy of its film.
 - `frame_parameters.h`: the frame parameters a device receives for each
   product besides render data: its shutter, its camera, its image, its
@@ -170,11 +170,12 @@ Public headers (`include/umbra/device/`):
   path `[[clang::nonblocking]]` for clang, and nothing for nvcc. `single_source_check.cu` calls them from a
   kernel, for nvcc to compile them whenever the GPU module builds; nothing
   runs it.
-- `diagnostic_device.h`: a device that renders nothing, takes no pass, and checks each
-  change set it receives instead, against what it holds from the commits
-  before: ids in range, an id removed or updated held and an id added free,
-  an update carrying only the members its change flags name,
-  cross-references that resolve, sizes and alignment. It logs what it
-  received as the `device` component, at debug level, with a digest of what
-  it holds that does not depend on the ids, which it computes by walking
-  each prim's member lists.
+- `change_set_check.h`: `ChangeSetCheck`, which the render delegate's
+  committer runs on each change set, before any device commits it, when the
+  device component logs at debug level. It checks the change set against
+  what the change sets before it gave: ids in range, an id removed or
+  updated held and an id added free, an update carrying only the members
+  its change flags name, cross-references that resolve, sizes and
+  alignment. It logs what it checked as the `device` component, at debug
+  level, with a digest of what it holds that does not depend on the ids,
+  which it computes by walking each prim's member lists.

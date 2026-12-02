@@ -688,7 +688,6 @@ bool HasCommittedOnce(const std::function<int()>& commits) {
 TEST(WorkersTest, RendersWithTheWorkersFiguresAndAnswersNoCopy) {
   cluster::InMemoryNetwork network;
   const auto workers = Workers::Start(network, OwnDevices::kSome);
-  EXPECT_TRUE(workers->IsRenderer());
   EXPECT_FALSE(workers->HasOwnFigures());
   EXPECT_FALSE(workers->CanCopyOnRequest());
 }

@@ -96,8 +96,7 @@ struct CreatedDevices {
   // The GPU module, loaded only when a GPU device was chosen. Declared before
   // `owned` so that it is destroyed after the GPU devices made through it.
   std::optional<device::gpu::Module> module;
-  // The devices, owned here for the whole render, the diagnostic device last
-  // when there is one.
+  // The devices, owned here for the whole render.
   std::vector<std::unique_ptr<device::Device>> owned;
   // The devices of `owned`, in its order, which the render commits to.
   std::vector<device::Device*> devices;
@@ -108,10 +107,9 @@ struct CreatedDevices {
 
 // The devices that `chosen` names, in its order, which a render commits to:
 // a CPU device for each CPU node, and a GPU device for each GPU, made
-// through the GPU module, which is loaded only when `chosen` has a GPU. When
-// the device component logs at debug level, a diagnostic device follows
-// them, which checks what every commit gives. Fails with the cause, naming
-// the device, when the module cannot be loaded or a GPU cannot be used.
+// through the GPU module, which is loaded only when `chosen` has a GPU. Fails
+// with the cause, naming the device, when the module cannot be loaded or a
+// GPU cannot be used.
 [[nodiscard]] std::expected<CreatedDevices, core::Error> CreateDevices(
     std::span<const RenderDevice> chosen);
 
