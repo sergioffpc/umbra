@@ -7,18 +7,23 @@
 //
 // How:
 //
-// 1. PrepareFilm, on the arena, initializes the sampler's cache at the
+// 1. MakeRenderState, on the arena, allocates the state every batch reads,
+//    so with the node's memory policy, and logs where it lies.
+// 2. StartProduct, on the arena, initializes the sampler's cache at the
 //    first render and grows the film when the product needs more floats,
-//    each first touched, so placed, on the node, and logs where it lies.
-// 2. RenderBatches takes batches of kPassesPerBatch passes from the
-//    counter; within a batch, oneTBB renders the data window's rows in
-//    parallel on the arena's threads.
-// 3. For each pixel of a row, the placeholder pixel generates the camera
+//    each first touched, so placed, on the node, logs where it lies, and
+//    copies the product's camera model, film layout and data window into
+//    the batch's inputs.
+// 3. RenderBatches takes batches of kPassesPerBatch passes from the
+//    counter and writes each batch's passes and counts into the inputs;
+//    within a batch, oneTBB renders the data window's rows in parallel on
+//    the arena's threads, each reading only the device's state.
+// 4. For each pixel of a row, the placeholder pixel generates the camera
 //    rays of the batch's samples, traces each to its first hit, looks up
 //    the base color of what it meets and averages them, and the average is
 //    taken into each var's plane of the film as a running mean over the
 //    passes the device has rendered.
-// 4. The film and the ranges of the passes it holds are copied into the
+// 5. The film and the ranges of the passes it holds are copied into the
 //    host's film as device::FilmHandOff decides: after every batch when a
 //    display asks for it, after the batch that follows a copy request of a
 //    checkpoint, and once after the last batch when no copy holds it yet.
@@ -31,11 +36,14 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
 
+#include "held.h"
+#include "trace.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
@@ -49,64 +57,58 @@
 namespace umbra::device::cpu::internal {
 namespace {
 
-// The first hit of `ray` in what `device` traces: its distance in meters,
+// The first hit of `ray` in what `held` traces: its distance in meters,
 // since a camera ray's direction is of unit length, its normal in world
 // space and the base color of what it meets; FirstHit's no-hit value on a
 // miss.
-device::FirstHit TraceFirstHit(const CpuDevice& device,
-                               const device::CameraRay& ray)
+device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
     [[clang::nonblocking]] {
-  const std::optional<Hit> hit = device.Intersect({
-      .origin = ray.origin,
-      .direction = ray.direction,
-      .time = ray.time,
-      .t_min = ray.t_min,
-      .t_max = ray.t_max,
-  });
+  const std::optional<Hit> hit = Intersect(held.top.get(), held.placements,
+                                           {
+                                               .origin = ray.origin,
+                                               .direction = ray.direction,
+                                               .time = ray.time,
+                                               .t_min = ray.t_min,
+                                               .t_max = ray.t_max,
+                                           });
   if (!hit.has_value()) {
     return {};
   }
   return {
       .distance = hit->distance,
       .normal = hit->normal,
-      .base_color = device.BaseColorOf(*hit),
+      .base_color = BaseColorOf(held, *hit),
   };
 }
 
-// What every row of a batch reads as it renders.
-struct BatchJob {
-  // The device whose BVHs the camera rays are traced against.
-  const CpuDevice* device;
-  // The camera, the sampler's cache and the batch's passes.
-  device::PixelSampling sampling;
-  // The passes the film holds before the batch, and the batch's.
-  device::PassCounts counts;
-  // The product's data window, which the film covers.
-  device::PixelWindow window;
-  // Where each var's plane lies in `film`.
-  const device::FilmLayout* layout;
-  // The planes.
-  std::span<float> film;
-};
-
 // Renders the batch's samples of every pixel of `row` of the data window,
-// and takes each pixel's mean of them into the film.
-void RenderRow(const BatchJob& job, std::int32_t row) [[clang::nonblocking]] {
+// and takes each pixel's mean of them into `film`, the planes of `state`'s
+// film, reading nothing else.
+void RenderRow(const RenderState& state, std::span<float> film,
+               std::int32_t row) [[clang::nonblocking]] {
+  const BatchInputs& inputs = state.inputs;
+  const device::PixelSampling sampling{
+      .camera = &inputs.camera,
+      .sampler_cache = state.film.sampler_cache.data(),
+      .passes = inputs.passes,
+  };
   const auto trace =
-      [&job](const device::CameraRay& ray)
-          [[clang::nonblocking]] { return TraceFirstHit(*job.device, ray); };
-  for (std::int32_t column = job.window.x_min; column < job.window.x_end;
+      [&held = state.held](const device::CameraRay& ray)
+          [[clang::nonblocking]] { return TraceFirstHit(held, ray); };
+  for (std::int32_t column = inputs.window.x_min; column < inputs.window.x_end;
        ++column) {
     device::AccumulatePixel(
-        device::PlaceholderPixel(job.sampling, column, row, trace), job.counts,
-        device::PixelIndex(job.window, column, row), *job.layout, job.film);
+        device::PlaceholderPixel(sampling, column, row, trace), inputs.counts,
+        device::PixelIndex(inputs.window, column, row), inputs.layout, film);
   }
 }
 
-// Copies the film of `target` into the span it is given.
-auto CopyOf(const FilmTarget& target) {
-  return [&target](std::span<float> into) {
-    std::ranges::copy(target.film.first(into.size()), into.begin());
+// Copies the film of `state` into the span it is given, no larger than the
+// film.
+auto CopyOf(const RenderState& state) {
+  return [&state](std::span<float> into) {
+    std::ranges::copy(std::span(state.film.planes).first(into.size()),
+                      into.begin());
     return std::expected<void, core::Error>();
   };
 }
@@ -126,8 +128,10 @@ void LogNode(std::string_view device, std::string_view what,
                       : std::format("unknown ({})", node.error().message()));
 }
 
-}  // namespace
-
+// Readies `film` to hold a film of `layout`: its sampler's cache, the
+// first time, and planes large enough, each first touched, so placed, by
+// the calling thread of the arena. Logs, as the device `name`, where each
+// lies.
 void PrepareFilm(Film& film, const device::FilmLayout& layout,
                  std::string_view name) {
   if (film.sampler_cache.empty()) {
@@ -141,37 +145,51 @@ void PrepareFilm(Film& film, const device::FilmLayout& layout,
   }
 }
 
+}  // namespace
+
+std::unique_ptr<RenderState> MakeRenderState(std::string_view name) {
+  auto state = std::make_unique<RenderState>();
+  LogNode(name, "render state", state.get());
+  return state;
+}
+
+void StartProduct(RenderState& state, const device::CameraModel& camera,
+                  const device::FilmLayout& layout,
+                  const device::PixelWindow& window, std::string_view name) {
+  PrepareFilm(state.film, layout, name);
+  state.inputs.camera = camera;
+  state.inputs.layout = layout;
+  state.inputs.window = window;
+}
+
 std::expected<void, core::Error> RenderBatches(
-    const RenderInputs& inputs, const device::FrameParameters& frame,
-    const BatchSource& passes, device::HostFilm& host,
-    const FilmTarget& target) {
+    RenderState& state, const device::FrameParameters& frame,
+    const BatchSource& passes, device::HostFilm& host) {
   device::FilmHandOff hand_off(frame, host);
-  const auto copy = CopyOf(target);
+  const auto copy = CopyOf(state);
+  const std::uint64_t floats = state.inputs.layout.floats;
+  const std::span<float> film(state.film.planes);
   auto result = passes.counter->ForEachBatch(
       kPassesPerBatch, *passes.log,
       [&](const device::PassBatch& batch) -> std::expected<void, core::Error> {
-        const BatchJob job{
-            .device = inputs.device,
-            .sampling =
-                {
-                    .camera = inputs.camera,
-                    .sampler_cache = inputs.sampler_cache,
-                    .passes = batch,
-                },
-            .counts = {.before = hand_off.passes(), .batch = batch.size()},
-            .window = frame.image.window,
-            .layout = target.layout,
-            .film = target.film,
+        // Between two batches: the rows read the batch's passes and counts
+        // from the device's render state, not from this thread's stack.
+        state.inputs.passes = batch;
+        state.inputs.counts = {
+            .before = hand_off.passes(),
+            .batch = batch.size(),
         };
-        tbb::parallel_for(job.window.y_min, job.window.y_end,
-                          [&job](std::int32_t row)
-                              [[clang::nonblocking]] { RenderRow(job, row); });
-        return hand_off.AfterBatch(batch, target.layout->floats, copy);
+        const RenderState& read = state;
+        tbb::parallel_for(
+            read.inputs.window.y_min, read.inputs.window.y_end,
+            [&read, film](std::int32_t row)
+                [[clang::nonblocking]] { RenderRow(read, film, row); });
+        return hand_off.AfterBatch(batch, floats, copy);
       });
   if (!result.has_value()) {
     return result;
   }
-  return hand_off.AtTheEnd(target.layout->floats, copy);
+  return hand_off.AtTheEnd(floats, copy);
 }
 
 }  // namespace umbra::device::cpu::internal

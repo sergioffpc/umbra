@@ -969,10 +969,11 @@ coordinator withdraws or expires.
   arm64 the devices are CPUs only: no GPU module is built, `umbra devices`
   lists no GPU, and `--devices=gpu0` is a usage error.
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
-  oneTBB arena's threads to its node, so its copies and BVHs live in the
-  node's memory; Docker's default seccomp profile allows it only with
-  `--cap-add SYS_NICE`, and without it umbra warns and renders with its
-  memory where the kernel places it.
+  oneTBB arena's threads to its node, so its copies, BVHs, film and
+  everything else its batches read live in the node's memory; Docker's
+  default seccomp profile allows it only with `--cap-add SYS_NICE`, and
+  without it umbra warns and renders with its memory where the kernel
+  places it.
 - **GPU devices**: one per usable GPU. umbra links only the loader; the
   loader opens `libumbra-gpu.so`, from `lib/` next to umbra's `bin/`, with
   `dlopen` when it is installed and a usable GPU exists. The module links

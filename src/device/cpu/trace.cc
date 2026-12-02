@@ -22,6 +22,9 @@
 // 6. The geometric normal Embree gives, in the instance's object space, is
 //    carried to world space by the cofactors of the instance's transform at
 //    the ray's time, normalized, and turned to face the ray.
+//
+// BaseColorOf looks the hit up by id in the colors the commit resolved,
+// checking the id against their count.
 
 #include "trace.h"
 
@@ -35,9 +38,12 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "bvh.h"
+#include "held.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/base_color.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/nonblocking.h"
@@ -165,6 +171,23 @@ std::optional<Hit> Intersect(RTCScene UMBRA_NULLABLE top,
       .material =
           prototype ? MaterialOf(placement, ray_hit.hit.primID) : std::nullopt,
   };
+}
+
+Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
+    [[clang::nonblocking]] {
+  if (hit.kind == HitKind::kLight) {
+    return hit.id < held.light_colors.size()
+               ? std::span(held.light_colors).subspan(hit.id, 1).front()
+               : Imath::V3f(0.0F);
+  }
+  const auto fallback = Imath::V3f(device::kFallbackBaseColor);
+  if (!hit.material.has_value()) {
+    return fallback;
+  }
+  const auto material = std::to_underlying(*hit.material);
+  return material < held.base_colors.size()
+             ? std::span(held.base_colors).subspan(material, 1).front()
+             : fallback;
 }
 
 }  // namespace umbra::device::cpu::internal

@@ -34,9 +34,11 @@ Sources (`src/device/cpu/`):
   memory.
 - `bvh.h`: its BVHs: one per prototype, one per light with a shape, and the
   top level that instances them.
-- `trace.h`: the intersection of a ray with its top level, on the hot path.
-- `render.h`: its film and sampler's cache, and the render of the sample
-  passes it takes, `kPassesPerBatch` at a time, each batch spread over the
-  data window's rows and `[[clang::nonblocking]]` within it, and the copy
-  of its film into the host's after each batch for a display, or once at
-  the end.
+- `trace.h`: the intersection of a ray with its top level, and the base
+  color of what it meets, on the hot path.
+- `render.h`: its render state, everything its batches read, made on its
+  arena: its copies and BVHs, its film and sampler's cache, and the inputs
+  of the batch it renders; and the render of the sample passes it takes,
+  `kPassesPerBatch` at a time, each batch spread over the data window's
+  rows and `[[clang::nonblocking]]` within it, and the copy of its film
+  into the host's after each batch for a display, or once at the end.

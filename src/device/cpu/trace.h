@@ -75,12 +75,14 @@
 #ifndef UMBRA_DEVICE_CPU_TRACE_H_
 #define UMBRA_DEVICE_CPU_TRACE_H_
 
+#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <optional>
 #include <span>
 
 #include "bvh.h"
+#include "held.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/cpu/cpu_device.h"
 
@@ -98,6 +100,15 @@ namespace umbra::device::cpu::internal {
 [[nodiscard]] std::optional<Hit> Intersect(
     RTCScene UMBRA_NULLABLE top, std::span<const Placement> placements,
     const Ray& ray) [[clang::nonblocking]];
+
+// The base color of what `hit` met, which Intersect found in the top level
+// of `held` since its last commit, linear RGB in ACEScg: its material's,
+// resolved at the commit; the fallback material's for a prototype with no
+// material or an unknown one; a light's own color, and black for an
+// unknown light (see include/umbra/device/base_color.h). Never allocates or
+// locks.
+[[nodiscard]] Imath::V3f BaseColorOf(const Held& held, const Hit& hit)
+    [[clang::nonblocking]];
 
 }  // namespace umbra::device::cpu::internal
 
