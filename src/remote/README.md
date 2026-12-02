@@ -25,9 +25,11 @@ Public headers (`include/umbra/remote/`):
   every other one has left, rebuilding its render data from the snapshot
   of that frame first when its devices have moved on. One that joins later catches up from a snapshot of
   the stage of the oldest frame in progress, then renders a product with a
-  pass at hand. A worker silent for 5 s, or whose connection closes before
-  it leaves, is lost: every pass of its blocks not in a film taken in goes
-  back, and the render goes on without it.
+  pass at hand. A worker silent for 5 s, from its join on, or whose
+  connection closes before it leaves, is lost: every pass of its blocks not
+  in a film taken in goes back, and the render goes on without it. What
+  goes out on a worker's data connection goes from a queue of its own, so
+  that one that stops reading holds up only itself.
 - `liveness.h`: the heartbeats and the silence after which either end
   holds the other failed, the clock that times them, and `SilenceWatch`.
 - `worker.h`: `Serve`, a worker's service of one coordinator: it keeps

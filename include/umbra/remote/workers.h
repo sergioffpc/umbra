@@ -158,9 +158,11 @@
 //
 // A worker may also fail without a word: fall silent, or lose a
 // connection (include/umbra/remote/liveness.h). The coordinator holds it
-// failed, lost, once it has heard nothing from it for kSilence, or once
-// either of its connections fails or closes before it leaves, and the
-// render goes on without it:
+// failed, lost, once it has heard nothing from it for kSilence, from its
+// join on, or once either of its connections fails or closes before it
+// leaves, and the render goes on without it. What goes out on a worker's
+// data connection goes from a queue of its own, on a thread of its own, so
+// that one that stops reading holds up only itself:
 //
 //   ... the products render          ── silence, or a connection closed
 //   closes its connections; drops what still arrives, its films included
@@ -269,11 +271,13 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // sends it to every worker that renders this run, at the run's first
   // commit every worker connected so far, and to every worker catching up,
   // each to commit as its devices move to the frame, or at once for one
-  // sent no product yet. Waits for no answer. Without devices of its own,
-  // the first commit first waits for a worker, saying so on stderr. A
-  // worker the change set cannot be sent to (liveness.h) is lost, with a
-  // warning. Fails with the first failure, in the order of session ids,
-  // that a worker which renders has reported and no render has yet.
+  // sent no product yet. Waits until it has gone out to each worker that
+  // renders, or that worker is lost, but for no answer, and not for a
+  // worker catching up. Without devices of its own, the first commit first
+  // waits for a worker, saying so on stderr. A worker the change set cannot
+  // be sent to (liveness.h) is lost, with a warning. Fails with the first
+  // failure, in the order of session ids, that a worker which renders has
+  // reported and no render has yet.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override;
 
@@ -352,6 +356,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
  private:
   // A message to send a worker, written; defined in src/remote/workers.cc.
   struct Outgoing;
+  // A change set queued for a worker's data connection, defined there too.
+  struct QueuedChangeSet;
   // One worker, as it joined, defined there too.
   struct Member;
   // A film a worker sent, defined there too.
@@ -365,6 +371,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // A rebuild of a member's render data to an earlier frame, defined there
   // too.
   struct Rebuild;
+
+  // Bytes written once and shared by whatever sends or keeps them: a
+  // change set's payload, a snapshot's, a rebuild's; never null.
+  using SharedBytes = std::shared_ptr<const std::vector<std::byte>>;
 
   // Whether the run's first commit has gone out.
   enum class Run : std::uint8_t {
@@ -451,10 +461,9 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // first commit is still to come, and otherwise as one that catches up,
   // sending it the snapshot.
   void Admit(Member& member) UMBRA_EXCLUDES(mutex_, stage_mutex_);
-  // Admits `member` once the run's first commit has gone out: sends it the
+  // Admits `member` once the run's first commit has gone out: queues it the
   // snapshot of the stage, under stage_mutex_, so that the change sets of
-  // later commits follow it, and the copy of the stage, which the snapshot
-  // views, does not change while it goes out; a commit waits meanwhile.
+  // later commits follow it. Waits for no send.
   void AdmitLate(Member& member) UMBRA_EXCLUDES(mutex_, stage_mutex_);
   // Commits to `device`, a device of the coordinator's that holds frame
   // `held`, the rebuild of its render data to frame `frame`, which the copy
@@ -464,13 +473,15 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       UMBRA_EXCLUDES(mutex_, stage_mutex_);
   // Commits to `device` the change sets kept of the frames after `from`, up
   // to `held`, in order: MoveForward, the copy of the stage held at `from`.
+  // Reads them under stage_mutex_, and the device commits them outside it.
   [[nodiscard]] std::expected<void, core::Error> CommitKept(
       device::Device& device, std::uint32_t from, std::uint32_t held)
       UMBRA_EXCLUDES(mutex_, stage_mutex_);
-  // Sends `member`, admitted late, the snapshot of the stage, of frame
-  // `frame`, and the change sets kept after it, each behind its header.
-  void SendSnapshot(Member& member, std::uint32_t frame)
-      UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
+  // Queues for `member`, admitted late, the snapshot of the stage, of
+  // frame `frame`, and the change sets kept after it, each behind its
+  // header.
+  void QueueSnapshot(Member& member, std::uint32_t frame)
+      UMBRA_REQUIRES(stage_mutex_);
   // Applies to the copy of the stage the change sets kept, up to the frame
   // of the oldest product in progress.
   void AdvanceStage() UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
@@ -483,9 +494,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] std::vector<cluster::Connection*> OpenControls() const
       UMBRA_EXCLUDES(mutex_);
   // Reads `member`'s control connection until it closes, or the member is
-  // silent for kSilence: its commits, its requests for blocks, its
-  // failures and its heartbeats. Either end loses the member (Lose).
-  void Read(Member& member) UMBRA_EXCLUDES(mutex_);
+  // silent for kSilence, as `silence`, started at its join, times it: its
+  // commits, its requests for blocks, its failures and its heartbeats.
+  // Either end loses the member (Lose).
+  void Read(Member& member, SilenceWatch& silence) UMBRA_EXCLUDES(mutex_);
   // Ends the reading of `member`, whose control connection `received`
   // found closed or failed: loses it, unless it left, and marks its link
   // closed.
@@ -571,21 +583,21 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] internal::CommitWhen CommitWhenFor(const MemberState& state,
                                                    std::uint32_t frame) const
       UMBRA_REQUIRES(mutex_);
-  // Sends the change set of `parts` to each of `receivers` at once, behind
-  // its header; one it cannot be sent to is lost.
-  void SendChangeSet(std::span<const Receiver> receivers,
-                     std::span<const std::span<const std::byte>> parts)
-      UMBRA_EXCLUDES(mutex_);
-  // Sends the change set of `parts` to `receiver`, behind its header; loses
-  // it when it cannot be sent.
-  void SendChangeSet(const Receiver& receiver,
-                     std::span<const std::span<const std::byte>> parts)
-      UMBRA_EXCLUDES(mutex_);
-  // Keeps the figures of the send of the change set to `receivers` that
-  // render into last_commit_workers_, and gives the first failure one of
-  // them reported.
+  // Queues the change set `payload` for each of `receivers`, behind its
+  // header, recording its place in the member's queue; under stage_mutex_,
+  // as Queue.
+  static void QueueChangeSet(std::span<Receiver> receivers,
+                             const SharedBytes& payload);
+  // Waits until the change set queued for each of `receivers` that render
+  // has gone out, or it can no longer go out; then keeps the figures of
+  // their sends into last_commit_workers_, and gives the first failure one
+  // of them reported. A member catching up is not waited for.
   [[nodiscard]] std::expected<void, core::Error> RecordSent(
       std::span<const Receiver> receivers) UMBRA_EXCLUDES(mutex_);
+  // Whether the change set queued for one of `receivers` is still to go
+  // out, to a member that renders and is connected.
+  [[nodiscard]] bool IsAnySending(std::span<const Receiver> receivers) const
+      UMBRA_REQUIRES(mutex_);
   // RecordSent for `receiver`, one of them.
   [[nodiscard]] std::expected<void, core::Error> RecordSent(
       const Receiver& receiver) UMBRA_REQUIRES(mutex_);
@@ -663,8 +675,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // data to the product's frame when its devices hold a later one.
   void GoBack(Member& member, MemberState& state, Product& product)
       UMBRA_REQUIRES(mutex_);
-  // Sends each rebuild recorded (MemberState::rebuild), until `stop`.
-  void SendRebuilds(const std::stop_token& stop)
+  // Queues each rebuild recorded (MemberState::rebuild), until `stop`.
+  void QueueRebuilds(const std::stop_token& stop)
       UMBRA_EXCLUDES(mutex_, stage_mutex_);
   // Waits until a rebuild is recorded, or `stop`.
   void AwaitRebuild(const std::stop_token& stop) UMBRA_EXCLUDES(mutex_);
@@ -676,17 +688,31 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       UMBRA_EXCLUDES(mutex_);
   // Whether a rebuild is recorded for a member still connected.
   [[nodiscard]] bool HasRebuildToSend() const UMBRA_REQUIRES(mutex_);
-  // Sends `member` `rebuild`, of its render data from the copy of the
+  // Queues for `member` `rebuild`, of its render data from the copy of the
   // stage, then the change sets kept after the copy's frame, each to commit
   // as its devices move to its frame. Fails the member when the copy holds
   // another frame than the rebuild's, or a change set kept does not read.
-  void SendRebuild(Member& member, const Rebuild& rebuild)
+  void QueueRebuild(Member& member, const Rebuild& rebuild)
       UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
-  // Sends `member` the change sets kept after the copy of the stage, each
-  // behind its header, to commit as its devices move to its frame; gives
-  // the first failure to send.
-  [[nodiscard]] std::expected<void, core::Error> SendKept(Member& member)
-      UMBRA_REQUIRES(stage_mutex_) UMBRA_EXCLUDES(mutex_);
+  // Queues for `member` the change sets kept after the copy of the stage,
+  // each behind its header, to commit as its devices move to its frame.
+  void QueueKept(Member& member) UMBRA_REQUIRES(stage_mutex_);
+  // Queues for `member` the change set `payload` behind `header`, after
+  // everything queued for it before, and gives its place in the queue
+  // (Member::queued). Called under stage_mutex_, so that what every data
+  // connection carries follows the order of the commits.
+  static std::uint64_t Queue(Member& member,
+                             const internal::ChangeSetHeader& header,
+                             SharedBytes payload);
+  // The next change set queued for `member`, once there is one; none once
+  // `stop` is requested.
+  [[nodiscard]] static std::optional<QueuedChangeSet> TakeQueued(
+      Member& member, const std::stop_token& stop);
+  // Sends `member`'s data connection what is queued for it, in order, until
+  // `stop`, under no lock: a member that reads slowly, or not at all, holds
+  // up only this thread. One it cannot be sent to is lost.
+  void SendQueued(Member& member, const std::stop_token& stop)
+      UMBRA_EXCLUDES(mutex_);
   // Whether an open product after product `number` that `state`'s member
   // may move to has a pass at hand.
   [[nodiscard]] bool HasPlaceAfter(const MemberState& state,
@@ -826,10 +852,11 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   OwnDevices own_;
   // What the members' silence is timed by; read from every reader.
   Clock clock_;
-  // Held while the copy of the stage changes, and while a snapshot or a
-  // change set goes out, so that every worker receives its snapshot and
-  // the change sets after it in the order of the commits. Taken before
-  // mutex_, never after.
+  // Held while the copy of the stage changes, and while a snapshot, a
+  // rebuild or a change set is queued for a worker, so that every worker
+  // receives its snapshot and the change sets after it in the order of the
+  // commits; never while one is sent. Taken before a member's send_mutex
+  // and mutex_, never after.
   std::mutex stage_mutex_;
   // The stage as of frame stage_frame_, which a worker that joins late
   // catches up from; never null.
@@ -840,8 +867,9 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   struct KeptChangeSet {
     // Its frame.
     std::uint32_t frame = 0;
-    // Its payload, without a header.
-    std::vector<std::byte> payload;
+    // Its payload, without a header, shared with the queues it was sent
+    // from.
+    SharedBytes payload;
   };
 
   // The change sets committed after stage_frame_, in order: at most the

@@ -26,6 +26,12 @@
 // are alive beat at every step, and the failing one, on a clock of its own
 // that never moves, never does.
 //
+// A worker that joins while the run renders, then reads nothing, holds up
+// only itself: its data connection's writes block, as a TCP send does to a
+// peer that reads nothing, and the coordinator still commits, the other
+// workers still render, and its silence, timed from its join, has it held
+// failed.
+//
 // A product's samples per pixel come to a worker off the network, as any
 // value the protocol carries: a worker that receives the most there are
 // renders until the coordinator stops the product, its device's memory
@@ -794,6 +800,193 @@ TEST(WorkersTest, AClosedConnectionFailsAWorkerAtOnce) {
 
   workers.reset();
   EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
+}
+
+// How long the test waits for what a stalled worker must not hold up, and
+// for the coordinator to hold that worker failed: a few times the two
+// seconds kSilence takes on a clock a ClockStepper steps.
+constexpr std::chrono::seconds kStallWait{10};
+
+// The state of a data connection that stalls, shared with its test: the
+// first write to it blocks, as a TCP send does once the peer reads nothing
+// and the socket's buffer is full, until the connection is closed.
+class Stall {
+ public:
+  // Blocks a write until End; says first that one began.
+  void Block() {
+    std::unique_lock lock(mutex_);
+    state_ = std::max(state_, State::kBlocking);
+    changed_.notify_all();
+    changed_.wait(lock, [this] { return state_ == State::kEnded; });
+  }
+
+  // Ends the stall, as the connection closes: every write blocked returns.
+  void End() {
+    {
+      const std::scoped_lock lock(mutex_);
+      state_ = State::kEnded;
+    }
+    changed_.notify_all();
+  }
+
+  // Waits up to `wait` until it has ended, and says whether it has.
+  bool HasEndedWithin(std::chrono::nanoseconds wait) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, wait,
+                             [this] { return state_ == State::kEnded; });
+  }
+
+  // Waits up to `wait` until a write has blocked, or it has ended, and says
+  // whether a write has blocked.
+  bool HasBlockedWithin(std::chrono::nanoseconds wait) {
+    std::unique_lock lock(mutex_);
+    changed_.wait_for(lock, wait, [this] { return state_ != State::kIdle; });
+    return state_ != State::kIdle;
+  }
+
+ private:
+  // Where the stall stands, in the order it moves.
+  enum class State : std::uint8_t {
+    // No write yet.
+    kIdle,
+    // A write blocks.
+    kBlocking,
+    // The connection closed: writes fail.
+    kEnded,
+  };
+
+  // Guards state_.
+  std::mutex mutex_;
+  // Woken as state_ changes.
+  std::condition_variable changed_;
+  // See State.
+  State state_ = State::kIdle;
+};
+
+// The coordinator's end of a worker's data connection when the worker
+// reads nothing of it: its writes block, its reads find nothing, until it
+// is closed. It keeps the end in memory it stands for open, so that the
+// worker's data connection stays open until then.
+class StallingConnection final : public cluster::Connection {
+ public:
+  // Stands for `kept`, sharing `stall`, which outlives it.
+  StallingConnection(std::unique_ptr<cluster::Connection> kept,
+                     Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : kept_(std::move(kept)), stall_(&stall) {}
+
+ private:
+  // See Connection: blocks until the connection closes, then fails.
+  std::expected<void, Error> Write(std::span<const std::byte> /*bytes*/,
+                                   Flush /*flush*/) override {
+    stall_->Block();
+    return std::unexpected(
+        Error(core::ErrorCode::kUnavailable, "the connection is closed"));
+  }
+
+  // See Connection: nothing ever arrives.
+  std::expected<Chunk, Error> ReadSome(std::span<std::byte> /*into*/,
+                                       std::chrono::nanoseconds wait) override {
+    return Chunk{
+        .stream =
+            stall_->HasEndedWithin(wait) ? Stream::kEnded : Stream::kQuiet,
+        .bytes = 0,
+    };
+  }
+
+  // See Connection: ends the stall, and closes the end it stands for.
+  void Shut() override {
+    stall_->End();
+    kept_->Close();
+  }
+
+  // The end in memory it stands for.
+  std::unique_ptr<cluster::Connection> kept_;
+  // See the constructor; never null.
+  Stall* stall_;
+};
+
+// The coordinator's side of an InMemoryNetwork whose worker of one session
+// reads nothing of its data connection (StallingConnection).
+class StallingListener final : public cluster::Listener {
+ public:
+  // Accepts from `network`, stalling the data connection of session
+  // `session` through `stall`; both outlive it.
+  StallingListener(
+      cluster::InMemoryNetwork& network UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      std::uint32_t session, Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : network_(&network), session_(session), stall_(&stall) {}
+
+  // See Listener.
+  std::expected<std::optional<cluster::Link>, Error> Accept(
+      std::chrono::milliseconds timeout) override {
+    auto accepted = network_->Accept(timeout);
+    if (accepted.has_value() && accepted->has_value() &&
+        (*accepted)->session == session_) {
+      cluster::Link& link = **accepted;
+      link.data =
+          std::make_unique<StallingConnection>(std::move(link.data), *stall_);
+    }
+    return accepted;
+  }
+
+ private:
+  // Where the workers connect; never null.
+  cluster::InMemoryNetwork* network_;
+  // The session whose data connection stalls.
+  std::uint32_t session_;
+  // What its stall shares with the test; never null.
+  Stall* stall_;
+};
+
+// A worker joins while the run renders and reads nothing of its snapshot.
+// While the clock stands still, so that no silence can end the stall, the
+// commit after it goes out and the worker that renders renders that
+// frame's product whole. Once the clock moves, the coordinator holds the
+// stalled one failed, silent for kSilence from its join, closing its
+// connections, which ends the stall.
+TEST(WorkersTest, AWorkerStalledInItsSnapshotHoldsUpOnlyItself) {
+  cluster::InMemoryNetwork network;
+  Stall stall;
+  // The worker that renders is session 1, the late one session 2.
+  StallingListener listener(network, 2, stall);
+  FakeClock clock;
+  PassTally tally;
+  auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
+  TestWorker alive(network, "alive", tally, {}, clock.AsClock());
+  const std::array<TestWorker*, 1> joined = {&alive};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+
+  // It never sends a heartbeat, its clock frozen, and its snapshot never
+  // leaves the coordinator.
+  Gate unused;
+  FailingWorker stalled(network, unused);
+  ASSERT_TRUE(stall.HasBlockedWithin(kStallWait))
+      << "the snapshot never went out";
+
+  auto committed = std::async(std::launch::async, [&workers] {
+    return workers->Commit(device::ChangeSet{});
+  });
+  if (committed.wait_for(kStallWait) == std::future_status::timeout) {
+    ADD_FAILURE() << "the commit waited for the stalled worker";
+    // Lets the commit through, so that the test ends.
+    stall.End();
+  }
+  const auto commit = committed.get();
+  ASSERT_TRUE(commit.has_value()) << commit.error().message();
+
+  Product product;
+  const std::array<device::Device*, 1> devices = {workers.get()};
+  const std::uint64_t merged = RenderOn(devices, product);
+  ExpectEveryPassOnce(product, tally, merged);
+  EXPECT_FALSE(stall.HasEndedWithin(std::chrono::seconds(0)))
+      << "the stall ended before the clock moved";
+
+  const ClockStepper stepper(clock);
+  EXPECT_TRUE(stall.HasEndedWithin(kStallWait))
+      << "the stalled worker was never held failed";
+  EXPECT_EQ(stalled.Join(), ServiceEnd::kCoordinatorLost);
+  workers.reset();
   EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
 }
 

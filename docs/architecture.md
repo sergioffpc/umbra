@@ -698,10 +698,9 @@ no other worker is on or may move to, of a frame its devices hold or of
 the oldest frame in progress, whose snapshot `Workers` keeps until that
 frame is merged ([0027](adr/0027-devices-run-one-frame-ahead.md)). When
 its devices hold a later frame, `Workers` first rebuilds its render data
-to that frame, from a thread of its own under the stage lock: the
-snapshot, with every id the worker's devices hold removed, committed at
-once, then the change sets kept after it, which its devices commit again
-as they move forward. The worker renders the returned passes as a stint,
+to that frame, from a thread of its own: the snapshot, with every id the
+worker's devices hold removed, committed at once, then the change sets
+kept after it, which its devices commit again as they move forward. The worker renders the returned passes as a stint,
 a product of a number of its own that shares the earlier product's
 counter and returned passes, and `Render` combines its films of the
 product into one, weighted by their passes, before the merge.
@@ -771,10 +770,18 @@ storage of its own, and writes the snapshot from it: a cluster coordinator
 holds the stage a second time. It applies a commit's change set to the
 copy once no product of an earlier frame is in progress, keeping it as sent
 until then, so that a worker joining while frames overlap may render the
-older one, and the passes returned to it. A lock orders the snapshot
-against the commits: one that joins during a commit gets its snapshot once
-the commit has gone out, and that commit with it. A commit does not wait
-for a worker catching up. Once the worker has answered the snapshot, and
+older one, and the passes returned to it. Each worker has a queue of
+what goes out on its data connection, which a thread of the worker's own
+sends, so that a worker that reads slowly, or not at all, holds up only
+itself. A lock, the stage lock, orders the queues against the copy of the
+stage: a snapshot, a rebuild and a commit's change set are written and
+queued under it, so one that joins during a commit gets its snapshot
+before or after that commit's change set, never both or neither, and the
+change sets after it in order. The snapshot is a copy of its own, written
+under the lock, so that the copy of the stage may move on while it goes
+out. A commit waits, outside the lock, for its change set to go out to
+the workers that render, whose sends are the commit's figures, but not for
+a worker catching up. Once the worker has answered the snapshot, and
 every change set of a commit since, it renders a product of the
 snapshot's frame or a later one with a pass at hand, returned ranges
 included.
@@ -795,10 +802,11 @@ run, with a warning.
 Each end knows the other is there by its heartbeats
 (`include/umbra/remote/liveness.h`), with TCP keepalive as a backstop
 under both connections. `Workers` holds a worker failed, lost, when its
-reader has heard nothing from it for 5 s, or when either of its
-connections fails or closes before it leaves, a send to it included: the
-lost worker renders nothing more of the run, and `Workers` closes its
-connections, so that nothing more of it is read, its film included. Of
+reader has heard nothing from it for 5 s, counted from its join, or when
+either of its connections fails or closes before it leaves, a send to it
+included: the lost worker renders nothing more of the run, and `Workers`
+closes its connections, so that nothing more of it is read, its film
+included. Of
 its blocks of the product rendering, the passes of a film already taken in
 stay merged, and every other pass goes back: the passes still held as a
 leave's do, and those it had counted as taken, which no film will bring,
@@ -1095,8 +1103,9 @@ parallel on oneTBB, and the sync of a subdivision mesh refines its faces in
 parallel within it. Every device commits and renders
 from a host thread of its own, and the display runs on another, as does a
 coordinator's announcement of its cluster. A coordinator accepts workers on
-a thread of its own, reads each worker's control connection on another, and
-sends heartbeats from a third; a worker reads its control connection on its
+a thread of its own, gives each worker three, which read its control
+and data connections and send what is queued for its data connection, and
+sends heartbeats from another; a worker reads its control connection on its
 main thread, its data connection on a second, sends heartbeats from a third,
 and renders each product from a fourth, which drives its devices' threads.
 Every
