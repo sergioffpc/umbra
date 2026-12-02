@@ -21,6 +21,7 @@ include(UmbraSanitizers)
 include(UmbraHardening)
 include(UmbraCoverage)
 include(UmbraBuildInfo)
+include(UmbraModuleAbi)
 
 # The Google Benchmark executables of benchmarks/. The sanitizer, coverage
 # and fuzz presets turn them off, since their numbers mean nothing there;

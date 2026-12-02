@@ -774,8 +774,12 @@ A change set is written once per commit, from the host copies, into bytes
 that every worker's queue and the copy of the stage below share; it
 crosses the data connection once per worker, and is read into storage
 of the worker's own, which its devices commit from as the coordinator's do
-from the host copies. Each commit and each product, `Workers` keeps every
-worker's figures for the frame statistics
+from the host copies. It crosses member by member, each struct in the
+order of the member list it declares beside its definition
+(`include/umbra/device/members.h`), which the wire's encoder and decoder
+walk and the diagnostic device's digest too, so a member added to a prim
+reaches each of them or fails to compile. Each commit and each product,
+`Workers` keeps every worker's figures for the frame statistics
 (`include/umbra/device/worker_figures.h`): the bytes and time its two
 connections carried, the difference of their counters from the phase's
 start to its end, apart from the worker's own work, which it measures on
@@ -1033,7 +1037,12 @@ expires or another takes its place.
   places it.
 - **GPU devices**: one per usable GPU. umbra links only the loader; the
   loader opens `libumbra-gpu.so`, from `lib/` next to umbra's `bin/`, with
-  `dlopen` when it is installed and a usable GPU exists. The module links
+  `dlopen` when it is installed and a usable GPU exists, and refuses one
+  whose ABI version is not its own: a hash of the headers that define the
+  ABI, `module_abi.h` and every header of umbra's it includes, which the
+  build computes (`cmake/UmbraModuleAbi.cmake`), so a module left over
+  from another build, or from before a change to one of those headers, is
+  not loaded. The module links
   the CUDA runtime statically and calls the driver's OptiX, which compiles
   the module's embedded PTX when a device first renders. No other binary
   needs the CUDA driver.

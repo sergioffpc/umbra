@@ -42,6 +42,10 @@
 // that Embree takes it as a shared buffer and OptiX as a vertex or index
 // buffer with no conversion (see src/delegate/host_copy.h for how the host
 // copies guarantee it).
+//
+// Each struct lists its members beside its definition, for the code that
+// walks every member of a prim, the wire and the diagnostic digest among them
+// (see include/umbra/device/members.h).
 
 #ifndef UMBRA_DEVICE_RENDER_DATA_H_
 #define UMBRA_DEVICE_RENDER_DATA_H_
@@ -50,11 +54,13 @@
 #include <Imath/ImathVec.h>
 
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <variant>
 
 #include "umbra/core/safety.h"
@@ -84,6 +90,14 @@ enum class CameraId : std::uint32_t {};
 // The id of a Texture.
 enum class TextureId : std::uint32_t {};
 
+// Any of the ids above: what names a prim, rather than a value of one. What
+// walks the members of a prim (include/umbra/device/members.h) tells by it
+// a reference to another prim from a number.
+template <typename T>
+concept PrimId = std::same_as<T, PrototypeId> || std::same_as<T, LightId> ||
+                 std::same_as<T, MaterialId> || std::same_as<T, CameraId> ||
+                 std::same_as<T, TextureId>;
+
 // A point or a vector, at a 16-byte stride, as Embree and OptiX read it:
 // its value, then a float of padding.
 struct alignas(16) Float3 {
@@ -95,6 +109,12 @@ struct alignas(16) Float3 {
 static_assert(sizeof(Float3) == 16);
 static_assert(offsetof(Float3, value) == 0);
 static_assert(offsetof(Float3, padding) == 3 * sizeof(float));
+
+// The members of a point, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Float3& point) {
+  const auto& [value, padding] = point;
+  return std::tie(value, padding);
+}
 
 // A triangle, as the indices of its three points into its mesh's points,
 // in counterclockwise order seen from its front.
@@ -150,6 +170,12 @@ struct Primvar {
   [[nodiscard]] std::size_t Count() const;
 };
 
+// The members of a primvar, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Primvar& primvar) {
+  const auto& [name, rate, components, floats, integers, indices] = primvar;
+  return std::tie(name, rate, components, floats, integers, indices);
+}
+
 // A placement of a prototype or of a light. Every light lights it, and it
 // casts shadows from every light (docs/adr/0009-lights-light-everything.md).
 struct Instance {
@@ -160,6 +186,12 @@ struct Instance {
   // prototype's of the same name.
   std::span<const Primvar> primvars;
 };
+
+// The members of an instance, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Instance& instance) {
+  const auto& [object_to_world, primvars] = instance;
+  return std::tie(object_to_world, primvars);
+}
 
 // Whether the back of a mesh's triangles is seen.
 enum class Sidedness : std::uint8_t {
@@ -177,6 +209,12 @@ struct Color {
   // Its linear red, green and blue on ACEScg's AP1 primaries, unbounded.
   std::array<float, 3> rgb{};
 };
+
+// The members of a color, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Color& color) {
+  const auto& [rgb] = color;
+  return std::tie(rgb);
+}
 
 // Whether a light's emission is divided by its size, so that its power does
 // not change with it: by the world-space area of an area light or of
@@ -208,6 +246,13 @@ struct Emission {
   // It is never turned into RGB.
   std::optional<float> color_temperature;
 };
+
+// The members of an emission, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Emission& emission) {
+  const auto& [intensity, exposure, normalization, color, color_temperature] =
+      emission;
+  return std::tie(intensity, exposure, normalization, color, color_temperature);
+}
 
 // A triangle mesh, held once, in its object space, with the instances that
 // place it: one for a mesh that is not instanced, and one for each instance
@@ -248,6 +293,17 @@ struct Prototype {
   std::optional<Emission> emission;
 };
 
+// The members of a prototype, in order (see include/umbra/device/members.h).
+// NOLINTNEXTLINE(readability-function-size): a name per member, thirteen.
+[[nodiscard]] inline auto Members(const Prototype& prototype) {
+  const auto& [id, path, points, triangles, source_faces, face_vertex_counts,
+               normals, primvars, sidedness, materials, triangle_materials,
+               instances, emission] = prototype;
+  return std::tie(id, path, points, triangles, source_faces, face_vertex_counts,
+                  normals, primvars, sidedness, materials, triangle_materials,
+                  instances, emission);
+}
+
 // A texture, read by materials and lights, which the renderer converts to
 // ACEScg as it reads its texels.
 struct Texture {
@@ -261,6 +317,12 @@ struct Texture {
   std::string_view color_space;
 };
 
+// The members of a texture, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Texture& texture) {
+  const auto& [id, file, color_space] = texture;
+  return std::tie(id, file, color_space);
+}
+
 // A color with an alpha, which is not converted.
 struct ColorAlpha {
   // Its linear red, green and blue, in ACEScg.
@@ -268,6 +330,13 @@ struct ColorAlpha {
   // Its coverage, from 0, transparent, to 1, opaque.
   float alpha = 1.0F;
 };
+
+// The members of a color with an alpha, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const ColorAlpha& color) {
+  const auto& [rgb, alpha] = color;
+  return std::tie(rgb, alpha);
+}
 
 // The value of a parameter: a vector or a point of N components is an
 // std::array of N, a 3x3 or 4x4 matrix one of 9 or 16, row-major.
@@ -286,6 +355,12 @@ struct Parameter {
   ParameterValue value;
 };
 
+// The members of a parameter, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Parameter& parameter) {
+  const auto& [name, value] = parameter;
+  return std::tie(name, value);
+}
+
 // An input of a node connected to the output of another node.
 struct Connection {
   // The input it feeds.
@@ -295,6 +370,12 @@ struct Connection {
   // The output of that node ("out", "rgb").
   std::string_view output;
 };
+
+// The members of a connection, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Connection& connection) {
+  const auto& [input, node, output] = connection;
+  return std::tie(input, node, output);
+}
 
 // What a node of a material network runs.
 enum class ShaderKind : std::uint8_t {
@@ -320,6 +401,12 @@ struct MaterialNode {
   std::span<const Connection> connections;
 };
 
+// The members of a node, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const MaterialNode& node) {
+  const auto& [name, kind, shader, parameters, connections] = node;
+  return std::tie(name, kind, shader, parameters, connections);
+}
+
 // The output of a node.
 struct NodeOutput {
   // An index into MaterialNetwork::nodes.
@@ -327,6 +414,13 @@ struct NodeOutput {
   // Its name ("out", "surface").
   std::string_view name;
 };
+
+// The members of a node's output, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const NodeOutput& output) {
+  const auto& [node, name] = output;
+  return std::tie(node, name);
+}
 
 // A material, as a network of nodes, with no shader code
 // (docs/adr/0008-materials-cross-as-neutral-networks.md).
@@ -341,6 +435,12 @@ struct MaterialNetwork {
   // The output its surface is.
   NodeOutput surface;
 };
+
+// The members of a material, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const MaterialNetwork& material) {
+  const auto& [id, path, nodes, surface] = material;
+  return std::tie(id, path, nodes, surface);
+}
 
 // How the texture of a dome light maps onto the directions around it.
 enum class DomeTextureFormat : std::uint8_t {
@@ -376,6 +476,14 @@ struct IesProfile {
   // candelas are held as measured either way.
   Normalization normalization = Normalization::kUnnormalized;
 };
+
+// The members of an IES profile, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const IesProfile& profile) {
+  const auto& [vertical_angles, horizontal_angles, candelas, power,
+               normalization] = profile;
+  return std::tie(vertical_angles, horizontal_angles, candelas, power,
+                  normalization);
+}
 
 // A light, an emitter of one of six shapes or a portal, placed by its
 // instances. Every light lights every instance and is seen by camera rays
@@ -486,6 +594,65 @@ struct Light {
   std::span<const float> tilt_factors;
 };
 
+// The members of a sphere light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Sphere& sphere) {
+  const auto& [radius] = sphere;
+  return std::tie(radius);
+}
+
+// The members of a rect light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Rect& rect) {
+  const auto& [width, height, texture] = rect;
+  return std::tie(width, height, texture);
+}
+
+// The members of a disk light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Disk& disk) {
+  const auto& [radius] = disk;
+  return std::tie(radius);
+}
+
+// The members of a cylinder light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Cylinder& cylinder) {
+  const auto& [length, radius] = cylinder;
+  return std::tie(length, radius);
+}
+
+// The members of a distant light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Distant& distant) {
+  const auto& [angle] = distant;
+  return std::tie(angle);
+}
+
+// The members of a dome light's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Dome& dome) {
+  const auto& [texture, format, orientation, portals] = dome;
+  return std::tie(texture, format, orientation, portals);
+}
+
+// The members of a portal's shape, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light::Portal& portal) {
+  const auto& [width, height] = portal;
+  return std::tie(width, height);
+}
+
+// The members of a light, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Light& light) {
+  const auto& [id, path, shape, intensity, exposure, normalization, color,
+               color_temperature, cone_angle, ies_profile, instances,
+               tilt_factors] = light;
+  return std::tie(id, path, shape, intensity, exposure, normalization, color,
+                  color_temperature, cone_angle, ies_profile, instances,
+                  tilt_factors);
+}
+
 // The name of each shape of a light, in the order of Light::Shape.
 inline constexpr std::array<std::string_view, 7> kLightShapeNames = {
     "sphere", "rect", "disk", "cylinder", "distant", "dome", "portal",
@@ -531,6 +698,16 @@ struct Camera {
   // exposure f-stop is not f_stop, so a pinhole is still exposed.
   float exposure_scale = 1.0F;
 };
+
+// The members of a camera, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const Camera& camera) {
+  const auto& [id, path, projection, camera_to_world, focal_length, aperture,
+               aperture_offset, clipping_range, f_stop, focus_distance,
+               exposure_scale] = camera;
+  return std::tie(id, path, projection, camera_to_world, focal_length, aperture,
+                  aperture_offset, clipping_range, f_stop, focus_distance,
+                  exposure_scale);
+}
 
 }  // namespace umbra::device
 

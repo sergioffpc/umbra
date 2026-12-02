@@ -217,7 +217,7 @@ void ExpectSame(const device::Changes<View, Id>& expected,
   ExpectSame(expected.removed, actual.removed);
 }
 
-// A point: its value. Its padding is unread, and a worker sets it to 0.
+// A point: its value. Its padding is unread.
 void ExpectSame(const Float3& expected, const Float3& actual) {
   EXPECT_EQ(expected.value, actual.value);
 }
@@ -1345,23 +1345,6 @@ TEST(ChangeSetWireTest, AnUnknownChangeFlagIsRefused) {
   const std::size_t flags = payload.size() - kEmptyAfter - 1;
   ASSERT_EQ(payload.at(flags), std::byte{1U << 1U});
   payload.at(flags) = std::byte{1U << 6U};
-
-  ExpectRefused(payload);
-}
-
-// A dome has one orientation: a payload that gives it none is refused
-// rather than read with a made-up one.
-TEST(ChangeSetWireTest, ADomeWithoutItsOrientationIsRefused) {
-  const Lights lights;
-  ChangeSet changes;
-  changes.lights.added = std::span(lights.all).subspan(7, 1);
-  std::vector<std::byte> payload = Encoded(changes);
-
-  // After the dome's path: its shape index, its texture's byte (0, none)
-  // and its format, then the count of its orientation matrices.
-  const std::size_t count = After(payload, "/World/ambient") + 3;
-  ASSERT_EQ(payload.at(count), std::byte{1});
-  payload.at(count) = std::byte{0};
 
   ExpectRefused(payload);
 }

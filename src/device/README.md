@@ -24,9 +24,19 @@ Public headers (`include/umbra/device/`):
   textures, each named by a dense id per kind. Each attribute is one array:
   points are `Float3`, an Imath `V3f` padded to a 16-byte stride, one array
   per motion sample, transforms are Imath's `M44d`, for row vectors, and
-  every numeric array is aligned to 16 bytes.
+  every numeric array is aligned to 16 bytes. Each struct lists its
+  members beside its definition.
 - `change_set.h`: the change set of a commit, the prims added, updated and
-  removed by id, with the change flags of an updated prototype.
+  removed by id, with the change flags of an updated prototype, and
+  `kPrototypeMemberChanges`, the flags that give each member of a
+  prototype, which `Updated` applies an update in part by.
+- `members.h`: member lists, how each struct of `render_data.h` and
+  `change_set.h` names its members once, as `Members`, for the walks that
+  visit every member: the wire's encoder and decoder, and the diagnostic
+  device's digest. A list binds its struct with a structured binding, so a
+  member added to the struct and not to its list fails to compile, and each
+  walk checks, as it compiles, that the list hands on every member it
+  binds (`ListsEveryMember`).
 - `device.h`: the `Device` interface, which commits a change set into the
   device's own memory and renders a render product from it.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
@@ -166,4 +176,5 @@ Public headers (`include/umbra/device/`):
   an update carrying only the members its change flags name,
   cross-references that resolve, sizes and alignment. It logs what it
   received as the `device` component, at debug level, with a digest of what
-  it holds that does not depend on the ids.
+  it holds that does not depend on the ids, which it computes by walking
+  each prim's member lists.

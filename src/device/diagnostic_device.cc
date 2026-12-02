@@ -8,9 +8,10 @@
 // include/umbra/device/id_table.h.
 //
 // The device keeps no value of a prim, only a record of it: its path, the
-// sizes a later partial update is checked against, its references to other
-// prims by id, and a 64-bit FNV-1a digest of each part an update may
-// replace. A commit runs in five steps:
+// sizes a later partial update is checked against, the ids it refers to
+// that its checks need, and a 64-bit FNV-1a digest of it, one per member
+// for a prototype, whose updates replace some of its members. A commit runs
+// in five steps:
 //
 // 1. Log what the change set holds: a summary at debug level, each prim
 //    added at trace level, and each prim updated or removed at debug level,
@@ -32,14 +33,21 @@
 //    it holds with its digest; otherwise drop the copy and fail, holding
 //    what it held before.
 //
+// A prim is digested member by member, through the member lists of its
+// structs (include/umbra/device/members.h), each member by its type alone:
+// no member is named here, so a member added to a prim reaches the digest
+// as soon as its list has it. An id met on the way, the prim's own or one
+// it refers to, is hashed as its place among the ids met, and kept.
+//
 // The digest of the state hashes each prim under its path (a texture under
-// its file and color space), with its references resolved to the paths of
+// its file and color space), with the ids it kept resolved to the paths of
 // the prims they name, and sorts the prims by path first: the ids, which
 // the render delegate assigns and reuses as it sees fit, never reach it.
 
 #include "umbra/device/diagnostic_device.h"
 
 #include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 
 #include <algorithm>
 #include <array>
@@ -54,6 +62,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -69,6 +78,7 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/id_table.h"
+#include "umbra/device/members.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/device/transforms.h"
@@ -100,26 +110,6 @@ class Hasher {
     static_assert(std::is_trivially_copyable_v<T>);
     Value(values.size());
     Raw(std::as_bytes(values));
-  }
-
-  // Hashes the number of `points`, then their components and their
-  // padding, which is always zero.
-  void Span(std::span<const Float3> points) {
-    Value(points.size());
-    for (const Float3& point : points) {
-      Value(point.value.x);
-      Value(point.value.y);
-      Value(point.value.z);
-      Value(point.padding);
-    }
-  }
-
-  // Hashes the number of `matrices`, then their elements.
-  void Span(std::span<const Imath::M44d> matrices) {
-    Value(matrices.size());
-    for (const Imath::M44d& matrix : matrices) {
-      Value(matrix);
-    }
   }
 
   // Hashes the bytes of `value`, of a type with no padding: padding bytes
@@ -159,9 +149,124 @@ class Hasher {
   Digest digest_ = kOffset;
 };
 
+// An id met in a value digested: the id of the prim the value belongs to,
+// or of a prim it refers to.
+using Reference =
+    std::variant<PrototypeId, LightId, MaterialId, CameraId, TextureId>;
+
+// What the device keeps of a value: its digest, each id in it hashed as its
+// place in `references`, and those ids, which the state's digest resolves
+// to the keys of the prims they name whatever their ids (see StateDigest).
+struct Digested {
+  // The digest of the value, its ids as their places in `references`.
+  Digest digest = 0;
+  // The ids met, in the order the digest met them.
+  std::vector<Reference> references;
+};
+
+// Digests a value of the change set, member by member through the member
+// lists of its structs, each member by its type alone: a number or an enum
+// as its bytes, an id as its place among the ids met, a string, an array,
+// an optional and a variant with their count, presence or index first, a
+// fixed array element by element, a matrix row by row, and a struct
+// member by member. The counts, presences and indices keep two values from
+// running into each other and hashing alike.
+class Digester {
+ public:
+  // A number, a boolean or an enum, as its bytes.
+  template <typename T>
+    requires(std::is_arithmetic_v<T> || (std::is_enum_v<T> && !PrimId<T>))
+  void Hash(T value) {
+    hasher_.Value(value);
+  }
+
+  // An id, as its place among the ids met, which keeps it.
+  template <PrimId T>
+  void Hash(T prim) {
+    hasher_.Value(references_.size());
+    references_.emplace_back(prim);
+  }
+
+  // A string: its length, then its characters.
+  void Hash(std::string_view text) { hasher_.Text(text); }
+
+  // An array: its count, then its elements; numbers as their bytes.
+  template <typename T>
+  void Hash(std::span<const T> items) {
+    if constexpr (std::is_arithmetic_v<T> ||
+                  (std::is_enum_v<T> && !PrimId<T>)) {
+      hasher_.Span(items);
+    } else {
+      hasher_.Value(items.size());
+      for (const T& item : items) {
+        Hash(item);
+      }
+    }
+  }
+
+  // An optional value: whether it is there, then the value.
+  template <typename T>
+  void Hash(const std::optional<T>& value) {
+    hasher_.Value(value.has_value());
+    if (value.has_value()) {
+      Hash(*value);
+    }
+  }
+
+  // A variant: the index of its alternative, then the value, so that values
+  // of two types with the same bytes hash apart.
+  template <typename... T>
+  void Hash(const std::variant<T...>& value) {
+    hasher_.Value(value.index());
+    std::visit([this](const auto& held) { this->Hash(held); }, value);
+  }
+
+  // A fixed array, element by element.
+  template <typename T, std::size_t N>
+  void Hash(const std::array<T, N>& values) {
+    for (const T& value : values) {
+      Hash(value);
+    }
+  }
+
+  // A matrix, row by row.
+  void Hash(const Imath::M44d& matrix) { hasher_.Value(matrix); }
+
+  // A vector: its x, y and z.
+  void Hash(const Imath::V3f& vector) {
+    hasher_.Value(vector.x);
+    hasher_.Value(vector.y);
+    hasher_.Value(vector.z);
+  }
+
+  // A struct, member by member in the order of its member list.
+  template <HasMembers T>
+  void Hash(const T& value) {
+    ForEachMember(value, [this](const auto& member) { this->Hash(member); });
+  }
+
+  // What it digested, and the ids it met; it is left empty.
+  [[nodiscard]] Digested Take() {
+    return {.digest = hasher_.digest(), .references = std::move(references_)};
+  }
+
+ private:
+  // The digest so far.
+  Hasher hasher_;
+  // The ids met so far.
+  std::vector<Reference> references_;
+};
+
+// The digest of `value`, a prim or a member of one, with the ids it holds.
+template <typename T>
+Digested DigestOf(const T& value) {
+  Digester digester;
+  digester.Hash(value);
+  return digester.Take();
+}
+
 // What the device keeps of a prototype: its path, the sizes its updates are
-// checked against, its materials, and a digest of each part an update
-// replaces.
+// checked against, its materials, and a digest of each of its members.
 struct PrototypeRecord {
   // Its prim's path, which an update must repeat.
   std::string path;
@@ -175,71 +280,55 @@ struct PrototypeRecord {
   std::size_t triangles = 0;
   // The ids of its materials, its own first, which must stay held.
   std::vector<MaterialId> materials;
-  // The digest of its instances: their transforms and primvars (kPlacement).
-  Digest placement = 0;
-  // The digest of its points at every motion sample (kPoints, kTopology).
-  Digest point_values = 0;
-  // The digest of its triangles, source faces, face vertex counts and
-  // sidedness (kTopology).
-  Digest topology = 0;
-  // The digest of its normals and other primvars (kPrimvars).
-  Digest primvars = 0;
-  // The digest of the material index of each triangle (kMaterials); the
-  // materials themselves are resolved by path in the state's digest.
-  Digest triangle_materials = 0;
-  // The digest of its emission, or of its having none (kEmission).
-  Digest emission = 0;
+  // The digest of each of its members, in the order of Prototype's member
+  // list: an update replaces those its flags name
+  // (kPrototypeMemberChanges).
+  std::array<Digested, kMemberCount<Prototype>> members{};
 };
 
-// What the device keeps of a light: its path, the index of its shape, its
-// texture, a dome's portals, and a digest of the rest.
+// What the device keeps of a light: its path, the index of its shape, a
+// dome's portals, and its digest.
 struct LightRecord {
   // Its prim's path.
   std::string path;
   // The index of its shape's alternative in Light::Shape, which tells a
   // portal from the other shapes.
   std::size_t shape = 0;
-  // The texture of a rect or dome light, if it has one.
-  std::optional<TextureId> texture;
   // The portals of a dome light, by id; empty for every other light.
   std::vector<LightId> portals;
-  // The digest of its instances, shape, emission, IES profile and tilt
-  // factors, without its texture and portals, which are references.
-  Digest digest = 0;
+  // The digest of the light.
+  Digested digest;
 };
 
 // The index of a portal in Light::Shape: what a dome's portal must hold.
 constexpr std::size_t kPortalShape =
     Light::Shape(std::in_place_type<Light::Portal>).index();
 
-// What the device keeps of a material: its path, the textures its
-// parameters read in order, and a digest of the rest.
+// What the device keeps of a material: its path and its digest.
 struct MaterialRecord {
   // Its prim's path.
   std::string path;
-  // Each texture parameter of its nodes, by id, in the order the digest
-  // met them; the digest holds each one's place in this list.
-  std::vector<TextureId> textures;
-  // The digest of its nodes, parameters, connections and surface output,
-  // each texture as its place in `textures`.
-  Digest digest = 0;
+  // The digest of the material network.
+  Digested digest;
 };
 
-// What the device keeps of a camera: its path, and a digest of the rest.
+// What the device keeps of a camera: its path and its digest.
 struct CameraRecord {
   // Its prim's path.
   std::string path;
-  // The digest of its projection, transforms, lens and exposure.
-  Digest digest = 0;
+  // The digest of the camera.
+  Digested digest;
 };
 
 // What the device keeps of a texture: what names it whatever its id, and
-// all a texture has besides its id.
+// its digest.
 struct TextureRecord {
   // The absolute path of its file.
   std::string file;
   // The color space of its texels, by its OpenColorIO name.
   std::string color_space;
+  // The digest of the texture.
+  Digested digest;
 };
 
 // The prims of each kind the device holds, by id.
@@ -959,230 +1048,33 @@ Checked CheckTexture(const Texture& texture) {
   return {};
 }
 
-// Hashes a primvar into `hasher`: its name, rate, components and arrays.
-void HashPrimvar(const Primvar& primvar, Hasher& hasher) {
-  hasher.Text(primvar.name);
-  hasher.Value(primvar.rate);
-  hasher.Value(primvar.components);
-  hasher.Span(primvar.floats);
-  hasher.Span(primvar.integers);
-  hasher.Span(primvar.indices);
-}
-
-// The digest of `instances`: each one's transforms and primvars, in order.
-Digest PlacementDigest(std::span<const Instance> instances) {
-  Hasher hasher;
-  hasher.Value(instances.size());
-  for (const Instance& instance : instances) {
-    hasher.Span(instance.object_to_world);
-    hasher.Value(instance.primvars.size());
-    for (const Primvar& primvar : instance.primvars) {
-      HashPrimvar(primvar, hasher);
-    }
-  }
-  return hasher.digest();
-}
-
-// The digest of a prototype's points, every motion sample in order.
-Digest PointsDigest(const Prototype& prototype) {
-  Hasher hasher;
-  hasher.Value(prototype.points.size());
-  for (const std::span<const Float3> sample : prototype.points) {
-    hasher.Span(sample);
-  }
-  return hasher.digest();
-}
-
-// The digest of a prototype's topology: its triangles, source faces, face
-// vertex counts and sidedness, the members kTopology gives besides points.
-Digest TopologyDigest(const Prototype& prototype) {
-  Hasher hasher;
-  hasher.Span(prototype.triangles);
-  hasher.Span(prototype.source_faces);
-  hasher.Span(prototype.face_vertex_counts);
-  hasher.Value(prototype.sidedness);
-  return hasher.digest();
-}
-
-// The digest of a prototype's normals and other primvars, the members
-// kPrimvars gives.
-Digest PrimvarsDigest(const Prototype& prototype) {
-  Hasher hasher;
-  HashPrimvar(prototype.normals, hasher);
-  hasher.Value(prototype.primvars.size());
-  for (const Primvar& primvar : prototype.primvars) {
-    HashPrimvar(primvar, hasher);
-  }
-  return hasher.digest();
-}
-
-// The digest of the material index of each triangle of a prototype.
-Digest TriangleMaterialsDigest(const Prototype& prototype) {
-  Hasher hasher;
-  hasher.Span(prototype.triangle_materials);
-  return hasher.digest();
-}
-
-// The digest of a prototype's emission: whether it emits, and if it does,
-// its intensity, exposure, normalization, color and color temperature.
-Digest EmissionDigest(const std::optional<Emission>& emission) {
-  Hasher hasher;
-  hasher.Value(emission.has_value());
-  if (emission.has_value()) {
-    hasher.Value(emission->intensity);
-    hasher.Value(emission->exposure);
-    hasher.Value(emission->normalization);
-    hasher.Value(emission->color.rgb);
-    hasher.Value(emission->color_temperature.has_value());
-    hasher.Value(emission->color_temperature.value_or(0.0F));
-  }
-  return hasher.digest();
-}
-
-// Applies to `record` the members of `prototype` that `changes` names:
-// their sizes and digests, and its materials; the rest of the record is
-// kept, as a device keeps the rest of its copy.
+// Applies to `record` the members of `prototype` that `changes` names
+// (kPrototypeMemberChanges): their digests, and the sizes and materials its
+// checks read; the rest of the record is kept, as a device keeps the rest
+// of its copy.
 void Record(const Prototype& prototype, ChangeFlags changes,
             PrototypeRecord& record) {
   record.path = prototype.path;
-  if (HasAny(changes, ChangeFlags::kPlacement)) {
-    record.placement = PlacementDigest(prototype.instances);
-  }
   if (HasAny(changes, ChangeFlags::kPoints | ChangeFlags::kTopology)) {
     record.points = prototype.points.front().size();
-    record.point_values = PointsDigest(prototype);
   }
   if (HasAny(changes, ChangeFlags::kTopology)) {
     record.faces = prototype.face_vertex_counts.size();
     record.triangles = prototype.triangles.size();
-    record.topology = TopologyDigest(prototype);
-  }
-  if (HasAny(changes, ChangeFlags::kPrimvars)) {
-    record.primvars = PrimvarsDigest(prototype);
   }
   if (HasAny(changes, ChangeFlags::kMaterials)) {
     record.materials.assign(prototype.materials.begin(),
                             prototype.materials.end());
-    record.triangle_materials = TriangleMaterialsDigest(prototype);
   }
-  if (HasAny(changes, ChangeFlags::kEmission)) {
-    record.emission = EmissionDigest(prototype.emission);
-  }
-}
-
-// The flags that name every member of a prototype: what a prototype added
-// gives. kPoints is left out, since kTopology gives the points.
-constexpr ChangeFlags kWhole = ChangeFlags::kPlacement |
-                               ChangeFlags::kTopology | ChangeFlags::kPrimvars |
-                               ChangeFlags::kMaterials | ChangeFlags::kEmission;
-
-// Hashes `texts`, their count first.
-void HashTexts(std::span<const std::string_view> texts, Hasher& hasher) {
-  hasher.Value(texts.size());
-  for (const std::string_view text : texts) {
-    hasher.Text(text);
-  }
-}
-
-// Hashes a parameter's value, a texture as its place in `textures`, which it
-// is appended to. Its alternative's index comes first, so that values of
-// two types with the same bytes hash apart. A texture's id is not hashed,
-// since ids differ between renders; the state's digest resolves it to its
-// file through `textures`.
-void HashValue(const ParameterValue& value, std::vector<TextureId>& textures,
-               Hasher& hasher) {
-  hasher.Value(value.index());
-  std::visit(
-      [&]<typename T>(const T& held) {
-        if constexpr (std::is_same_v<T, TextureId>) {
-          hasher.Value(textures.size());
-          textures.push_back(held);
-        } else if constexpr (std::is_same_v<T, std::string_view>) {
-          hasher.Text(held);
-        } else if constexpr (std::is_same_v<T, std::span<const std::int32_t>> ||
-                             std::is_same_v<T, std::span<const float>>) {
-          hasher.Span(held);
-        } else if constexpr (std::is_same_v<
-                                 T, std::span<const std::string_view>>) {
-          HashTexts(held, hasher);
-        } else {
-          hasher.Value(held);
-        }
-      },
-      value);
-}
-
-// The record of a material: its path, its textures in the order its
-// parameters name them, and the digest of its network.
-MaterialRecord RecordOf(const MaterialNetwork& material) {
-  MaterialRecord record{
-      .path = std::string(material.path),
-      .textures = {},
-      .digest = 0,
-  };
-  Hasher hasher;
-  hasher.Value(material.nodes.size());
-  for (const MaterialNode& node : material.nodes) {
-    hasher.Text(node.name);
-    hasher.Value(node.kind);
-    hasher.Text(node.shader);
-    hasher.Value(node.parameters.size());
-    for (const Parameter& parameter : node.parameters) {
-      hasher.Text(parameter.name);
-      HashValue(parameter.value, record.textures, hasher);
-    }
-    hasher.Value(node.connections.size());
-    for (const Connection& connection : node.connections) {
-      hasher.Text(connection.input);
-      hasher.Value(connection.node);
-      hasher.Text(connection.output);
+  auto digests = std::apply(
+      [](const auto&... members) { return std::array{DigestOf(members)...}; },
+      Members(prototype));
+  for (auto&& [held, given, flags] :
+       std::views::zip(record.members, digests, kPrototypeMemberChanges)) {
+    if (HasAny(changes, flags)) {
+      held = std::move(given);
     }
   }
-  hasher.Value(material.surface.node);
-  hasher.Text(material.surface.name);
-  record.digest = hasher.digest();
-  return record;
-}
-
-// Hashes the IES profile of a light, if any: its angles, candelas, power
-// and normalization.
-void HashIesProfile(const std::optional<IesProfile>& profile, Hasher& hasher) {
-  hasher.Value(profile.has_value());
-  if (!profile.has_value()) {
-    return;
-  }
-  hasher.Span(profile->vertical_angles);
-  hasher.Span(profile->horizontal_angles);
-  hasher.Span(profile->candelas);
-  hasher.Value(profile->power);
-  hasher.Value(profile->normalization);
-}
-
-// Hashes a light's shape into `hasher`, but its texture and its portals,
-// which are references.
-void HashShape(const Light::Shape& light_shape, Hasher& hasher) {
-  hasher.Value(light_shape.index());
-  std::visit(
-      [&]<typename T>(const T& shape) {
-        if constexpr (std::is_same_v<T, Light::Sphere> ||
-                      std::is_same_v<T, Light::Disk>) {
-          hasher.Value(shape.radius);
-        } else if constexpr (std::is_same_v<T, Light::Rect> ||
-                             std::is_same_v<T, Light::Portal>) {
-          hasher.Value(shape.width);
-          hasher.Value(shape.height);
-        } else if constexpr (std::is_same_v<T, Light::Cylinder>) {
-          hasher.Value(shape.length);
-          hasher.Value(shape.radius);
-        } else if constexpr (std::is_same_v<T, Light::Distant>) {
-          hasher.Value(shape.angle);
-        } else {
-          static_assert(std::is_same_v<T, Light::Dome>);
-          hasher.Value(shape.format);
-          hasher.Value(shape.orientation);
-        }
-      },
-      light_shape);
 }
 
 // The portals of a light's shape: a dome's.
@@ -1193,58 +1085,33 @@ std::vector<LightId> PortalsOf(const Light::Shape& shape) {
              : std::vector<LightId>(dome->portals.begin(), dome->portals.end());
 }
 
-// The record of a light: its path, shape, references, and the digest of
-// its instances combined with that of the rest.
+// The record of a light: its path, shape, portals and digest.
 LightRecord RecordOf(const Light& light) {
-  LightRecord record{
+  return {
       .path = std::string(light.path),
       .shape = light.shape.index(),
-      .texture = TextureOf(light.shape),
       .portals = PortalsOf(light.shape),
-      .digest = 0,
+      .digest = DigestOf(light),
   };
-  Hasher hasher;
-  HashShape(light.shape, hasher);
-  hasher.Value(light.intensity);
-  hasher.Value(light.exposure);
-  hasher.Value(light.normalization);
-  hasher.Value(light.color.rgb);
-  hasher.Value(light.color_temperature.has_value());
-  hasher.Value(light.color_temperature.value_or(0.0F));
-  hasher.Value(light.cone_angle);
-  HashIesProfile(light.ies_profile, hasher);
-  // Factors of 1 leave the emission as it is: only others are hashed.
-  if (std::ranges::any_of(light.tilt_factors,
-                          [](float factor) { return factor != 1.0F; })) {
-    hasher.Span(light.tilt_factors);
-  }
-  // Xor joins the digest of its instances, shared with prototypes, to that
-  // of the rest.
-  record.digest = PlacementDigest(light.instances) ^ hasher.digest();
-  return record;
 }
 
-// The record of a camera: its path, and the digest of its projection,
-// transforms, lens and exposure.
+// The record of a material: its path and digest.
+MaterialRecord RecordOf(const MaterialNetwork& material) {
+  return {.path = std::string(material.path), .digest = DigestOf(material)};
+}
+
+// The record of a camera: its path and digest.
 CameraRecord RecordOf(const Camera& camera) {
-  Hasher hasher;
-  hasher.Value(camera.projection);
-  hasher.Span(camera.camera_to_world);
-  hasher.Value(camera.focal_length);
-  hasher.Value(camera.aperture);
-  hasher.Value(camera.aperture_offset);
-  hasher.Value(camera.clipping_range);
-  hasher.Value(camera.f_stop);
-  hasher.Value(camera.focus_distance);
-  hasher.Value(camera.exposure_scale);
-  return {.path = std::string(camera.path), .digest = hasher.digest()};
+  return {.path = std::string(camera.path), .digest = DigestOf(camera)};
 }
 
-// The record of a texture: its file and color space, copied.
+// The record of a texture: its file and color space, copied, and its
+// digest.
 TextureRecord RecordOf(const Texture& texture) {
   return {
       .file = std::string(texture.file),
       .color_space = std::string(texture.color_space),
+      .digest = DigestOf(texture),
   };
 }
 
@@ -1402,7 +1269,7 @@ Checked CheckPrototypes(const PrototypeChanges& changes, State& state) {
     if (!record.has_value()) {
       return std::unexpected(std::move(record.error()));
     }
-    Record(prototype, kWhole, **record);
+    Record(prototype, kEveryChange, **record);
   }
   for (const UpdatedPrototype& updated : changes.updated) {
     auto held = RecordFor(updated.prototype, state);
@@ -1500,30 +1367,77 @@ Checked CheckAll(const ChangeSet& changes, State& state) {
       .and_then([&] { return CheckHeldPortals(state); });
 }
 
-// The key of a texture held, which names it whatever its id: its file and
-// color space, joined by a newline; empty when the texture is not held.
-std::string TextureKey(const State& state, TextureId texture) {
-  const TextureRecord* record = state.textures.Find(texture);
-  return record == nullptr ? std::string()
-                           : record->file + '\n' + record->color_space;
+// The key of a texture's record, which names it whatever its id: its file
+// and color space, joined by a newline.
+std::string KeyOf(const TextureRecord& record) {
+  return record.file + '\n' + record.color_space;
 }
 
-// The path of the material `material` in `state`, which names it whatever
-// its id; empty when it is not held.
-std::string_view MaterialPath(const State& state, MaterialId material) {
-  const MaterialRecord* record = state.materials.Find(material);
-  return record == nullptr ? std::string_view() : record->path;
+// The key of the record of any other prim, which names it whatever its id:
+// its path.
+template <typename Record>
+std::string KeyOf(const Record& record) {
+  return record.path;
 }
 
-// Each prim of `table`, by `key`, with its digest, the references to
-// other prims resolved by `resolve`, sorted by key. Sorting by key, a path
-// or a texture's file, puts the prims in an order no id affects.
-template <typename Record, typename Id, typename Resolve>
+// The key of the prim `prim` names in `state`, as KeyOf gives it; empty
+// when it is not held.
+template <PrimId Id>
+std::string KeyOf(const State& state, Id prim) {
+  const auto find = [prim](const auto& table) -> std::string {
+    const auto* record = table.Find(prim);
+    return record == nullptr ? std::string() : KeyOf(*record);
+  };
+  if constexpr (std::is_same_v<Id, PrototypeId>) {
+    return find(state.prototypes);
+  } else if constexpr (std::is_same_v<Id, LightId>) {
+    return find(state.lights);
+  } else if constexpr (std::is_same_v<Id, MaterialId>) {
+    return find(state.materials);
+  } else if constexpr (std::is_same_v<Id, CameraId>) {
+    return find(state.cameras);
+  } else {
+    return find(state.textures);
+  }
+}
+
+// `digested`, its ids resolved by `state` to the keys of the prims they
+// name: its digest with those keys hashed in, in the order it met them.
+Digest Resolved(const Digested& digested, const State& state) {
+  Hasher resolved;
+  resolved.Value(digested.digest);
+  for (const Reference& reference : digested.references) {
+    resolved.Text(std::visit([&state](auto prim) { return KeyOf(state, prim); },
+                             reference));
+  }
+  return resolved.digest();
+}
+
+// The resolved digest of a prototype's record: those of its members, in
+// order.
+Digest Resolved(const PrototypeRecord& record, const State& state) {
+  Hasher resolved;
+  for (const Digested& member : record.members) {
+    resolved.Value(Resolved(member, state));
+  }
+  return resolved.digest();
+}
+
+// The resolved digest of the record of any other prim.
+template <typename Record>
+Digest Resolved(const Record& record, const State& state) {
+  return Resolved(record.digest, state);
+}
+
+// Each prim of `table`, by its key, with its resolved digest, sorted by
+// key. Sorting by key, a path or a texture's file, puts the prims in an
+// order no id affects.
+template <typename Record, typename Id>
 std::vector<std::pair<std::string, Digest>> Entries(
-    const IdTable<Record, Id>& table, const Resolve& resolve) {
+    const IdTable<Record, Id>& table, const State& state) {
   std::vector<std::pair<std::string, Digest>> entries;
   table.ForEach([&](Id /*id*/, const Record& record) {
-    entries.push_back(resolve(record));
+    entries.emplace_back(KeyOf(record), Resolved(record, state));
   });
   std::ranges::sort(entries);
   return entries;
@@ -1539,79 +1453,17 @@ void HashEntries(std::span<const std::pair<std::string, Digest>> entries,
   }
 }
 
-// The entry of `record`, its textures resolved by `state` to their keys:
-// its path, and its digest with those keys hashed in, in the order of its
-// parameters.
-std::pair<std::string, Digest> EntryOf(const MaterialRecord& record,
-                                       const State& state) {
-  Hasher resolved;
-  resolved.Value(record.digest);
-  for (const TextureId texture : record.textures) {
-    resolved.Text(TextureKey(state, texture));
-  }
-  return {record.path, resolved.digest()};
-}
-
-// The entry of a light: its path, and its digest with its texture's key
-// and its portals' paths hashed in.
-std::pair<std::string, Digest> EntryOf(const LightRecord& record,
-                                       const State& state) {
-  Hasher resolved;
-  resolved.Value(record.digest);
-  if (record.texture.has_value()) {
-    resolved.Text(TextureKey(state, *record.texture));
-  }
-  for (const LightId portal : record.portals) {
-    const LightRecord* held = state.lights.Find(portal);
-    resolved.Text(held == nullptr ? std::string_view() : held->path);
-  }
-  return {record.path, resolved.digest()};
-}
-
-// The entry of a prototype: its path, and the digests of its parts with
-// its materials' paths hashed in, in order. Its sizes are already in the
-// digests, which hash each array's length.
-std::pair<std::string, Digest> EntryOf(const PrototypeRecord& record,
-                                       const State& state) {
-  Hasher resolved;
-  resolved.Value(record.placement);
-  resolved.Value(record.point_values);
-  resolved.Value(record.topology);
-  resolved.Value(record.primvars);
-  resolved.Value(record.triangle_materials);
-  resolved.Value(record.emission);
-  for (const MaterialId material : record.materials) {
-    resolved.Text(MaterialPath(state, material));
-  }
-  return {record.path, resolved.digest()};
-}
-
 // A digest of the prims `state` holds, by their paths and texture files,
 // whatever their ids: the entries of each kind in turn, each kind sorted by
 // key, and each count hashed first so that kinds cannot run into each
 // other.
 Digest StateDigest(const State& state) {
   Hasher hasher;
-  const auto resolve = [&state](const auto& record) {
-    return EntryOf(record, state);
-  };
-  // A texture is all key: its digest adds nothing.
-  HashEntries(Entries(state.textures,
-                      [](const TextureRecord& record) {
-                        return std::pair{
-                            record.file + '\n' + record.color_space,
-                            Digest{0},
-                        };
-                      }),
-              hasher);
-  HashEntries(Entries(state.cameras,
-                      [](const CameraRecord& record) {
-                        return std::pair{record.path, record.digest};
-                      }),
-              hasher);
-  HashEntries(Entries(state.materials, resolve), hasher);
-  HashEntries(Entries(state.lights, resolve), hasher);
-  HashEntries(Entries(state.prototypes, resolve), hasher);
+  HashEntries(Entries(state.textures, state), hasher);
+  HashEntries(Entries(state.cameras, state), hasher);
+  HashEntries(Entries(state.materials, state), hasher);
+  HashEntries(Entries(state.lights, state), hasher);
+  HashEntries(Entries(state.prototypes, state), hasher);
   return hasher.digest();
 }
 

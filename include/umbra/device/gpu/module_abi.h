@@ -5,7 +5,10 @@
 // loads at run time with dlopen (see module.h). The module exports one C
 // symbol, kModuleEntryPoint, a function that returns its ModuleApi. Both sides
 // come from the same build, so the table may use C++ types; abi_version only
-// guards against a module left over from another build.
+// guards against a module left over from another build, whose types may be
+// laid out otherwise: it is a hash of this header and of every header of
+// umbra's it includes, directly or not, which the build computes
+// (cmake/UmbraModuleAbi.cmake), so a change to any of them changes it.
 //
 // Every call is synchronous and reads what it is given only during the
 // call, so the change set and the frame parameters cross as the views of
@@ -35,16 +38,18 @@
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/gpu/module_abi_version.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::gpu {
 
-// The version of ModuleApi. Bump it whenever ModuleApi or ModuleStatus
-// changes, or a type of the change set (umbra/device/change_set.h), of the
-// frame parameters (umbra/device/frame_parameters.h) or of the commit's
-// figures (umbra/device/commit_figures.h) does.
-inline constexpr std::uint32_t kModuleAbiVersion = 7;
+// The version of the ABI: the first 32 bits of a SHA-256 hash of the
+// headers that define it, this one and those it includes, computed by the
+// build. It changes whenever one of them does, a type of the change set,
+// of the frame parameters or of the commit's figures among them, and is
+// the same for the loader and the module of one build.
+inline constexpr std::uint32_t kModuleAbiVersion = UMBRA_MODULE_ABI_VERSION;
 
 // The name of the exported entry point, of type ModuleEntryPoint.
 inline constexpr const char* kModuleEntryPoint = "umbra_gpu_module";

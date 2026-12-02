@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The template of the GPU module's ABI version:
+// cmake/GenerateModuleAbiVersion.cmake replaces @UMBRA_MODULE_ABI_VERSION@
+// on every build with a hash of the headers that define the ABI, and writes
+// the result to the build tree as umbra/device/gpu/module_abi_version.h; do
+// not edit that output. include/umbra/device/gpu/module_abi.h includes it,
+// and says what the version guards against.
+
+#ifndef UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_
+#define UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_
+
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+// The hash of the headers that define the module's ABI, as an unsigned
+// 32-bit literal: see kModuleAbiVersion. The placeholder is not C++, which
+// clang-format would split.
+// clang-format off
+#define UMBRA_MODULE_ABI_VERSION @UMBRA_MODULE_ABI_VERSION@
+// clang-format on
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_

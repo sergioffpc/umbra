@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-umbra_add_test(umbra_device_tests SOURCES accel_update_test.cc base_color_test.cc camera_rays_test.cc cpu_device_test.cc device_test.cc device_threads_test.cc film_test.cc id_fault_test.cc id_table_test.cc image_test.cc light_shapes_test.cc pixel_filter_test.cc DEPENDS device device::cpu ext::embree)
+umbra_add_test(umbra_device_tests SOURCES accel_update_test.cc base_color_test.cc camera_rays_test.cc change_set_test.cc cpu_device_test.cc device_test.cc device_threads_test.cc film_test.cc id_fault_test.cc id_table_test.cc image_test.cc light_shapes_test.cc pixel_filter_test.cc DEPENDS device device::cpu ext::embree)
 
 if(UMBRA_GPU_ENABLED)
   add_subdirectory(gpu)

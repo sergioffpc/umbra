@@ -19,7 +19,8 @@
 // list of prims as its count and the prims one after another, each
 // optional as a byte, 1 when a value follows, and each alternative of a
 // variant as a byte, its index, then its value; every struct crosses
-// member by member (src/remote/wire.h). Points, triangles and transforms
+// member by member (src/remote/wire.h), in the order of its member list
+// (include/umbra/device/members.h). Points, triangles and transforms
 // cross as their numbers, the Float3s with their padding, which are the
 // bytes of their arrays: the coordinator writes the host copies' arrays
 // where they lie, joins them once into the bytes it sends every worker and
