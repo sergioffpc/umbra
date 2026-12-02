@@ -31,7 +31,9 @@ Public headers (`include/umbra/device/`):
   device's own memory and renders a render product from it.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
   `Device::last_commit` hands back the figures a device counted of its last
-  commit.
+  commit. `Device::IsRenderer` and `Device::HasOwnFigures` say whether a
+  frame's figures list the device, and `Device::CanCopyOnRequest`
+  whether a checkpoint waits for its copy of its film.
 - `frame_parameters.h`: the frame parameters a device receives for each
   product besides render data: its shutter, its camera, its image, its
   samples per pixel, the vars it renders and when it copies its film to the

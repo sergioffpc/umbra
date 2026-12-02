@@ -32,6 +32,10 @@
 // workers still render, and its silence, timed from its join, has it held
 // failed.
 //
+// Workers answers the render that drives it as the device it is: it
+// renders, through its workers, whose figures it gives apart, and copies
+// nothing when a checkpoint asks.
+//
 // A product's samples per pixel come to a worker off the network, as any
 // value the protocol carries: a worker that receives the most there are
 // renders until the coordinator stops the product, its device's memory
@@ -675,6 +679,18 @@ bool HasCommittedOnce(const std::function<int()>& commits) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
   return commits() == 1;
+}
+
+// Workers renders, through its workers, but the figures it gives are theirs,
+// one per worker, so a frame lists them apart and never under its name; and
+// it hands the workers' films over only at the end of a product, so a
+// checkpoint waits for no copy of it.
+TEST(WorkersTest, RendersWithTheWorkersFiguresAndAnswersNoCopy) {
+  cluster::InMemoryNetwork network;
+  const auto workers = Workers::Start(network, OwnDevices::kSome);
+  EXPECT_TRUE(workers->IsRenderer());
+  EXPECT_FALSE(workers->HasOwnFigures());
+  EXPECT_FALSE(workers->CanCopyOnRequest());
 }
 
 TEST(WorkersTest, AWorkerThatLeavesMidProductLeavesEveryPassOnceInTheMerge) {

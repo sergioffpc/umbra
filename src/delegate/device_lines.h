@@ -3,8 +3,9 @@
 //
 // The debug lines that break a phase down by device, read from the frame
 // statistics (include/umbra/delegate/frame_statistics.h), as
-// docs/adr/0023-phases-are-timed-and-reported.md words them. The session
-// logs them as the device component, once the phase's info line is done.
+// docs/adr/0023-phases-are-timed-and-reported.md words them, and which
+// devices those statistics list by name. The session logs them as the
+// device component, once the phase's info line is done.
 //
 // The commit has one line per device:
 //
@@ -37,11 +38,23 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/delegate/frame_statistics.h"
+#include "umbra/device/device.h"
 #include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
+
+// Whether the frame statistics list `device` by its name, among the devices
+// of a commit, counted in its line, and of a product's render: when it
+// renders and its figures are its own (device::Device::IsRenderer,
+// device::Device::HasOwnFigures). A device that renders nothing is left
+// out, so that the figures, a property of umbra's work alone, do not change
+// with the log level that adds it; a device that stands for remote workers
+// is too, its workers' figures listed apart, one per worker.
+[[nodiscard]] inline bool IsListedByName(const device::Device& device) {
+  return device.IsRenderer() && device.HasOwnFigures();
+}
 
 // The debug line of `commit`, one device's commit.
 [[nodiscard]] std::string DeviceCommitLine(

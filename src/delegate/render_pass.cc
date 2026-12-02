@@ -278,8 +278,8 @@ std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
   return percentages;
 }
 
-// Each counted device's part of `render`'s product, rendered on `devices`
-// (see device::Device::IsCounted), from its film and its run, in the
+// The part of `render`'s product of each of `devices` the frame statistics
+// list by name (see IsListedByName), from its film and its run, in the
 // devices' order; logs each at debug, with its share of the product's
 // passes, then each batch it recorded at trace.
 std::vector<DeviceRenderStatistics> DevicesOf(
@@ -292,7 +292,7 @@ std::vector<DeviceRenderStatistics> DevicesOf(
   std::vector<std::size_t> indices;
   indices.reserve(devices.size());
   for (std::size_t index = 0; index < devices.size(); ++index) {
-    if (!At(devices, index)->IsCounted()) {
+    if (!IsListedByName(*At(devices, index))) {
       continue;
     }
     indices.push_back(index);
@@ -393,12 +393,13 @@ MergeStatistics Merge(const DisplayFeed& feed, device::PassRanges& ranges) {
 }
 
 // Sets each of `watches` to whether a checkpoint waits for the copy of the
-// device of `devices` in its place.
+// device of `devices` in its place: whether that device answers a copy
+// request (device::Device::CanCopyOnRequest).
 void WatchDevices(std::span<device::Device* const> devices,
                   std::span<DeviceWatch> watches) {
   for (const auto& [watch, device] : std::views::zip(watches, devices)) {
-    watch.wait =
-        device->IsCounted() ? DeviceWait::kAwaited : DeviceWait::kSkipped;
+    watch.wait = device->CanCopyOnRequest() ? DeviceWait::kAwaited
+                                            : DeviceWait::kSkipped;
   }
 }
 

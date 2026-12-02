@@ -68,7 +68,11 @@ class DiagnosticDevice final : public Device {
 
   // False: it checks the commits and renders nothing, and only a debug
   // log has it, so a frame's figures leave it out.
-  [[nodiscard]] bool IsCounted() const override;
+  [[nodiscard]] bool IsRenderer() const override;
+
+  // False: it takes no pass, so it has no film to copy, and a checkpoint
+  // waits for no copy of it.
+  [[nodiscard]] bool CanCopyOnRequest() const override;
 
   // Fails with kInternal, naming the first inconsistency, and then holds
   // what it held before.

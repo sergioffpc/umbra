@@ -63,6 +63,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/wrapping.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/frame_parameters.h"
@@ -150,7 +151,7 @@ class Hasher {
   // wrapping modulo 2⁶⁴.
   void Raw(std::span<const std::byte> bytes) {
     for (const std::byte byte : bytes) {
-      digest_ = (digest_ ^ static_cast<Digest>(byte)) * kPrime;
+      digest_ = core::WrappingMul(digest_ ^ static_cast<Digest>(byte), kPrime);
     }
   }
 
@@ -1733,7 +1734,9 @@ DiagnosticDevice::~DiagnosticDevice() = default;
 
 std::string_view DiagnosticDevice::name() const { return "diagnostic"; }
 
-bool DiagnosticDevice::IsCounted() const { return false; }
+bool DiagnosticDevice::IsRenderer() const { return false; }
+
+bool DiagnosticDevice::CanCopyOnRequest() const { return false; }
 
 std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
   // Step 1: log what it received, removals by the paths held before.

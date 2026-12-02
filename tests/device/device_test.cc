@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of device names, of the pass counter devices share and of the merge
-// of their films (see include/umbra/device/device.h,
-// include/umbra/device/pass_counter.h and
-// include/umbra/device/host_film.h). The counter balances
+// Tests of device names, of what each device answers the render that drives
+// it, of the pass counter devices share and of the merge of their films (see
+// include/umbra/device/device.h, include/umbra/device/pass_counter.h and
+// include/umbra/device/host_film.h). A device's answers are right when the
+// render counts only work it did and waits only for copies it makes: a
+// device renders unless it only checks the commits, its figures are its own
+// unless it stands for remote workers, and it answers a copy request when
+// it hands its film off between batches. The counter balances
 // devices only if every pass is taken exactly once, in batches, whatever the
 // batch size, and a product renders exactly its samples per pixel only if
 // the last batch is cut there; the render stops at the first failure. The
@@ -42,6 +46,8 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/diagnostic_device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 
@@ -85,6 +91,26 @@ TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {
 
 TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
   EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
+}
+
+// A CPU device renders the passes it takes, its figures are its own and it
+// copies its film when a copy request is raised: a frame's figures list it
+// by name, and a checkpoint waits for its copy.
+TEST(DeviceQuestionsTest, ACpuDeviceRendersCountsItsOwnWorkAndAnswersCopies) {
+  const cpu::CpuDevice device(0);
+  EXPECT_TRUE(device.IsRenderer());
+  EXPECT_TRUE(device.HasOwnFigures());
+  EXPECT_TRUE(device.CanCopyOnRequest());
+}
+
+// The diagnostic device renders nothing, so a frame's figures leave it out
+// whatever the log level; its figures, none, are still its own; and it
+// holds no film to copy, so a checkpoint waits for no copy of it.
+TEST(DeviceQuestionsTest, TheDiagnosticDeviceRendersNothingAndAnswersNoCopy) {
+  const DiagnosticDevice device;
+  EXPECT_FALSE(device.IsRenderer());
+  EXPECT_TRUE(device.HasOwnFigures());
+  EXPECT_FALSE(device.CanCopyOnRequest());
 }
 
 // Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10): each pass

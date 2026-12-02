@@ -18,6 +18,10 @@
 // looks like, for each kind of edit (a light moved, a material's parameter
 // changed, a mesh's transform changed, a prim added and one removed).
 //
+// A frame's figures count only the work of the devices that render: one
+// rendered beside the diagnostic device, which renders nothing, lists the
+// same devices as one rendered without it.
+//
 // What a pixel holds today is what the CPU device's integrator gives it
 // (include/umbra/device/film.h): each sample's camera ray is traced to its
 // first hit, and the pixel keeps the mean, over its samples, of the base
@@ -65,6 +69,10 @@
 
 #include "stage_render.h"
 #include "umbra/delegate/checkpoint.h"
+#include "umbra/delegate/frame_statistics.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/device.h"
+#include "umbra/device/diagnostic_device.h"
 
 namespace umbra::delegate {
 namespace {
@@ -276,6 +284,32 @@ TEST(SessionTest, EmptyViewIsBlackAndInfinitelyFar) {
     EXPECT_EQ(color.at((pixel * kColorChannels) + 3), 1.0F);
     EXPECT_EQ(depth.at(pixel), std::numeric_limits<float>::infinity());
   }
+}
+
+// The diagnostic device, which only a debug log adds, renders nothing: a
+// frame rendered with it beside cpu0 lists cpu0 alone among the devices of
+// its commit and of its product's render, so that a frame's figures do not
+// change with the log level
+// (docs/adr/0023-phases-are-timed-and-reported.md).
+TEST(SessionTest, FiguresLeaveOutTheDiagnosticDevice) {
+  ASSERT_TRUE(StageRender::Initialize().has_value());
+  device::cpu::CpuDevice cpu(0);
+  device::DiagnosticDevice diagnostic;
+  const std::array<device::Device*, 2> devices = {&cpu, &diagnostic};
+  auto render = StageRender::Open(
+      StageText(Projection::kOrthographic, -1000.0, 4), devices);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const auto frame = (*render)->RenderFrame();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  const FrameStatistics& statistics = (*render)->session().statistics();
+  EXPECT_EQ(statistics.commit.devices, 1U);
+  ASSERT_EQ(statistics.commit.by_device.size(), 1U);
+  EXPECT_EQ(statistics.commit.by_device.front().name, "cpu0");
+  ASSERT_EQ(statistics.products.size(), 1U);
+  const std::vector<DeviceRenderStatistics>& rendered =
+      statistics.products.front().render.devices;
+  ASSERT_EQ(rendered.size(), 1U);
+  EXPECT_EQ(rendered.front().name, "cpu0");
 }
 
 // A plane whose edge runs down the camera's axis, x = 0, through the
