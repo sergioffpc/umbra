@@ -22,29 +22,29 @@
 //    chain, and the render task. Every later frame only applies the edits
 //    made to the stage since the last, which usdImaging queued, and moves
 //    the chain to its time, which dirties what varies over time.
-// 3. StartFrame first waits until every device has committed the frame
-//    started before, if any, and frees the host copies its change set
-//    viewed. Then it queues one collection of every rprim and runs
-//    HdEngine::Execute once: the prims sync, the delegate builds the change
-//    set, and the task hands the products and the change set to the
-//    devices, which commit it as each moves to the frame, while the frame
-//    before may still render (see src/delegate/frame_render.h).
+// 3. StartFrame begins the frame in progress
+//    (src/delegate/frames_in_progress.h), which owns everything of the
+//    frame from here to its write; beginning
+//    it first waits until every device has committed the frame started
+//    before, if any, and has its host copies freed, if they are not yet.
+//    Then it queues one collection of every rprim and runs HdEngine::Execute
+//    once: the prims sync, the delegate builds the change set, and the task
+//    gives the frame what the commit gave and hands it to the devices,
+//    which commit it as each moves to the frame, while the frame before may
+//    still render (see src/delegate/frame_render.h).
 //    The sync's progress phase counts the prims' syncs and ends as the
-//    commit starts, in the committer, which then starts the commit's phase;
-//    the last device to commit ends it, on its own thread, through the
-//    frame's CommitTally. Each keeps its time in the frame's statistics
+//    commit starts, in the committer, which then starts the commit's phase
+//    in the frame; the last device to commit ends it, on its own thread.
+//    Each keeps its time in the frame's statistics
 //    (include/umbra/delegate/frame_statistics.h), and the render task its
 //    products'. As the sync ends, the session reads the prims' work and
 //    dicings from the counter, and counts the triangles and bytes of the
 //    host copies the commit is about to take. A frame started while another
 //    is in progress commits with no running line, only its "done." line,
 //    since the other frame's products show theirs.
-// 4. The commit's result, then the task's, decide the start: either
-//    failing fails it, and frees the host copies; otherwise the session
-//    keeps the settings and frame parameters committed, in the frame's
-//    slot. Every exception from OpenUSD is caught here and becomes an
-//    error, as no exception leaves the render delegate. Two slots
-//    alternate, one per frame in progress.
+// 4. The task's result, which carries the commit's, decides the start:
+//    failing fails it. Every exception from OpenUSD is caught here and
+//    becomes an error, as no exception leaves the render delegate.
 // 5. FinishFrame finishes the oldest frame started: the render task merges
 //    and denoises its products as the devices return from them. A frame
 //    stopped or failed also finishes the frame after it, if any, so that
@@ -56,13 +56,15 @@
 //    scene and of the products' files, and evaluates the hints' rules on
 //    them with the frame's statistics (include/umbra/delegate/hints.h);
 //    EndRender logs each finding once, after the render's summary.
-// 7. The session keeps the frames' progress for a checkpoint
-//    (src/delegate/frame_progress.h): the render task tells it the products
-//    and the render passes their renders, each commit the textures the
-//    devices hold, and EndFrame that the oldest frame is written. A run
-//    asked to stop (include/umbra/delegate/checkpoint.h) starts no frame
-//    from then on, nor any product of the frames rendering it has not
-//    started.
+//    EndFrame then ends the frame in progress, which destroys it; the
+//    session keeps its render settings, frame parameters and statistics, as
+//    those of the frame ended last.
+// 7. A checkpoint is taken from the frames in progress, whose progress
+//    (src/delegate/frame_progress.h) the render task begins with their
+//    products and the render passes tell of their renders; each commit
+//    tells them the textures the devices hold. A run asked to stop
+//    (include/umbra/delegate/checkpoint.h) starts no frame from then on, nor
+//    any product of the frames rendering it has not started.
 
 #include "umbra/delegate/session.h"
 
@@ -97,7 +99,6 @@
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -108,7 +109,6 @@
 #include <functional>
 #include <iterator>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -122,10 +122,8 @@
 #include "commit.h"
 #include "commit_products.h"
 #include "denoiser.h"
-#include "device_lines.h"
-#include "frame_progress.h"
-#include "frame_render.h"
 #include "frame_summary.h"
+#include "frames_in_progress.h"
 #include "host_copy.h"
 #include "hydra.h"
 #include "ies_tilt.h"
@@ -147,7 +145,6 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
-#include "umbra/device/worker_figures.h"
 #include "umbra/ext/usd/stage.h"
 
 namespace umbra::delegate {
@@ -156,97 +153,28 @@ namespace pxr = PXR_NS;
 
 namespace {
 
-// The commit of one frame on the devices, each committing as it moves to
-// the frame: its phase, which the last device to commit ends, on its own
-// thread, and the figures it keeps. A device moves to the frame once it
-// finds no pass left in the frame before, so the devices commit at
-// different times, and the phase's time is not the span from the build of
-// the change set to the last device's commit, which holds the frame
-// before's render: it is the build's time, then the slowest device's
-// commit, as if every device had committed at once, as with one frame at a
-// time. Thread-safe.
-class CommitTally {
- public:
-  // The commit on `devices`, which outlive it, timed by `phase`, which
-  // counts the devices counted (device::Device::IsCounted) and whose change
-  // set was built at `built`.
-  CommitTally(std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND,
-              std::unique_ptr<core::ProgressPhase> phase,
-              std::chrono::steady_clock::time_point built)
-      : devices_(devices),
-        built_(built),
-        phase_(std::move(phase)),
-        left_(devices.size()),
-        by_device_(devices.size()),
-        workers_(devices.size()) {}
-
-  // `device` has committed the frame, in `time`: counts it into the phase,
-  // and keeps its figures and its workers'; the last device ends the
-  // phase, keeps the commit's statistics and logs each device's and each
-  // worker's line. On the device's thread.
-  void Add(const device::Device& device,
-           std::chrono::steady_clock::duration time) UMBRA_EXCLUDES(mutex_);
-
-  // The commit's statistics, once every device has committed; empty
-  // otherwise, as when a commit failed.
-  [[nodiscard]] CommitStatistics Take() UMBRA_EXCLUDES(mutex_);
-
- private:
-  // Ends the phase, once every device has committed.
-  void End() UMBRA_REQUIRES(mutex_);
-
-  // What the constructor gave.
-  std::span<device::Device* const> devices_;
-  std::chrono::steady_clock::time_point built_;
-  // Guards everything below.
-  std::mutex mutex_;
-  std::unique_ptr<core::ProgressPhase> phase_ UMBRA_GUARDED_BY(mutex_);
-  // The devices that have not committed yet.
-  std::size_t left_ UMBRA_GUARDED_BY(mutex_);
-  // The slowest commit so far.
-  std::chrono::steady_clock::duration slowest_ UMBRA_GUARDED_BY(mutex_){};
-  // Each counted device's figures, and each device's workers', in the
-  // devices' order, as they commit.
-  std::vector<std::optional<DeviceCommitStatistics>> by_device_
-      UMBRA_GUARDED_BY(mutex_);
-  std::vector<std::vector<device::WorkerFigures>> workers_
-      UMBRA_GUARDED_BY(mutex_);
-  // The commit's statistics, once every device has committed.
-  CommitStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
-};
-
-// One frame in progress, from its start to its end: what the session
-// keeps of it while the next one starts.
-struct FrameSlot {
-  // Whether the frame synced, or the run was asked to stop first.
-  enum class Begun : std::uint8_t { kStopped, kSynced };
-
-  // Its time code; none for the default time.
-  std::optional<double> frame;
-  // Its figures; see Session::statistics.
-  FrameStatistics statistics;
-  // The render settings and frame parameters it committed.
+// What the session keeps of the frame ended last, once the frame in
+// progress is destroyed: what the report of its line reads.
+struct EndedFrame {
+  // See Session::settings and Session::frame.
   RenderSettings settings;
   device::FrameParameters parameters;
-  // When it started, and the state of the system since then.
-  std::chrono::steady_clock::time_point start;
-  std::optional<core::SystemMeter> system;
-  // See Begun.
-  Begun begun = Begun::kStopped;
-  // Its commit on the devices; null until its change set is built.
-  std::unique_ptr<CommitTally> commit;
+  // See Session::statistics.
+  FrameStatistics statistics;
 };
 
 }  // namespace
 
 struct Session::State {
-  // The frames in progress: frame n takes slot n mod kFramesInProgress.
-  // Destroyed after the render task, whose devices' threads report their
-  // commits into them.
-  std::array<FrameSlot, internal::kFramesInProgress> slots;
-  // The frames started, and those finished.
-  std::uint64_t started = 0;
-  std::uint64_t finished = 0;
+  // The state of a session rendering on `rendering_on`, which outlive it,
+  // with its stage not open yet.
+  explicit State(std::span<device::Device* const> rendering_on)
+      : devices(rendering_on), in_progress(rendering_on, [this] {
+          if (delegate != nullptr) {
+            delegate->FreeHostCopies();
+          }
+        }) {}
+
   // The stage, open for the whole session.
   pxr::UsdStageRefPtr stage;
   // The scene indices from the stage to the render index, and those of
@@ -290,6 +218,13 @@ struct Session::State {
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
   std::unique_ptr<pxr::HdRenderIndex> index;
+  // The frames in progress, which free the delegate's host copies.
+  // Destroyed after the render task, whose devices' threads report into
+  // them, and before the render index and the delegate, whose render passes
+  // and host copies they hold.
+  internal::FramesInProgress in_progress;
+  // What the session keeps of the frame ended last.
+  EndedFrame ended_frame;
   // What runs a frame's sync, commit and tasks.
   pxr::HdEngine engine;
   // The task, the only one Execute runs.
@@ -298,25 +233,9 @@ struct Session::State {
   pxr::HdTaskSharedPtrVector tasks;
   // What asks the run to stop, if anything; it outlives the session.
   const RunControl* UMBRA_NULLABLE control = nullptr;
-  // How far the frames in progress are, for a checkpoint.
-  internal::FrameProgress progress;
   // The frames in progress of the checkpoint the run resumes from, each
   // until it starts. See Session::Resume.
   std::vector<CheckpointFrame> resumed;
-
-  // The slot of frame `number`, as `self` is const or not.
-  template <typename Self>
-  [[nodiscard]] auto& SlotOf(this Self& self, std::uint64_t number) {
-    return self.slots.at(number % internal::kFramesInProgress);
-  }
-  // The slot of the frame started last.
-  [[nodiscard]] FrameSlot& Newest() { return SlotOf(started - 1); }
-  // The slot of the frame finished last, as `self` is const or not; an
-  // empty slot before any.
-  template <typename Self>
-  [[nodiscard]] auto& Finished(this Self& self) {
-    return self.SlotOf(self.finished + internal::kFramesInProgress - 1);
-  }
 };
 
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -326,11 +245,17 @@ Session::~Session() = default;
 Display::~Display() = default;
 
 const RenderSettings& Session::settings() const {
-  return state_->Finished().settings;
+  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state_->in_progress.Finished();
+  return finished != nullptr ? finished->settings()
+                             : state_->ended_frame.settings;
 }
 
 const device::FrameParameters& Session::frame() const {
-  return state_->Finished().parameters;
+  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state_->in_progress.Finished();
+  return finished != nullptr ? finished->parameters()
+                             : state_->ended_frame.parameters;
 }
 
 namespace {
@@ -499,99 +424,14 @@ std::vector<std::string> TextureFilesOf(const internal::Ledger& ledger) {
   return files;
 }
 
-// Ends the commit's `phase`, as its work ended at `end`, with the bytes its
-// counted devices hold after it, and, when remote workers took part, the
-// bytes sent to them; gives its time.
-std::chrono::duration<double> FinishCommit(
-    core::ProgressPhase& phase, std::chrono::steady_clock::time_point end,
-    std::span<const DeviceCommitStatistics> devices,
-    std::span<const device::WorkerFigures> workers) {
-  std::uint64_t held_bytes = 0;
-  for (const DeviceCommitStatistics& commit : devices) {
-    held_bytes += commit.figures.held_bytes;
-  }
-  const core::PhaseSize held{
-      .value = held_bytes,
-      .noun = {},
-      .unit = core::SizeUnit::kBytes,
-  };
-  if (workers.empty()) {
-    return phase.FinishAt(end, {held});
-  }
-  std::uint64_t sent_bytes = 0;
-  for (const device::WorkerFigures& worker : workers) {
-    sent_bytes += worker.sent_bytes;
-  }
-  const core::PhaseSize sent{
-      .value = sent_bytes,
-      .noun = "sent",
-      .unit = core::SizeUnit::kBytes,
-  };
-  return phase.FinishAt(end, {held, sent});
-}
-
 }  // namespace
-
-void CommitTally::Add(const device::Device& device,
-                      std::chrono::steady_clock::duration time) {
-  const auto index = static_cast<std::size_t>(std::ranges::distance(
-      devices_.begin(), std::ranges::find(devices_, &device)));
-  const std::scoped_lock lock(mutex_);
-  if (index >= by_device_.size() || left_ == 0) {
-    return;
-  }
-  if (device.IsCounted()) {
-    by_device_.at(index) = DeviceCommitStatistics{
-        .name = std::string(device.name()),
-        .figures = device.last_commit(),
-    };
-    if (phase_ != nullptr) {
-      phase_->Add(1);
-    }
-  }
-  workers_.at(index) = device.last_commit_workers();
-  slowest_ = std::max(slowest_, time);
-  --left_;
-  if (left_ == 0) {
-    End();
-  }
-}
-
-void CommitTally::End() {
-  CommitStatistics statistics;
-  for (std::optional<DeviceCommitStatistics>& commit : by_device_) {
-    if (commit.has_value()) {
-      statistics.by_device.push_back(*std::move(commit));
-    }
-  }
-  for (std::vector<device::WorkerFigures>& workers : workers_) {
-    std::ranges::move(workers, std::back_inserter(statistics.workers));
-  }
-  statistics.devices = statistics.by_device.size();
-  if (phase_ != nullptr) {
-    statistics.time = FinishCommit(*phase_, built_ + slowest_,
-                                   statistics.by_device, statistics.workers);
-  }
-  for (const DeviceCommitStatistics& commit : statistics.by_device) {
-    UMBRA_LOG_DEBUG(kDevice, "{}", internal::DeviceCommitLine(commit));
-  }
-  for (const device::WorkerFigures& worker : statistics.workers) {
-    UMBRA_LOG_DEBUG(kDevice, "{}", internal::WorkerCommitLine(worker));
-  }
-  statistics_ = std::move(statistics);
-}
-
-CommitStatistics CommitTally::Take() {
-  const std::scoped_lock lock(mutex_);
-  return std::exchange(statistics_, {});
-}
 
 namespace {
 
 // Builds the change set of `prims` for the devices, as the frame's phase
 // "Committing scene" or "Committing frame <frame>", once the sync's phase
 // has ended; the phase ends once every device has committed it, as the
-// frame's CommitTally counts them, and keeps its time, each counted
+// frame in progress counts them, and keeps its time, each counted
 // device's figures (see device::Device::IsCounted) and each remote
 // worker's. Its line counts those devices and ends with the bytes they
 // hold, summed, then the bytes sent to the workers, if any; each device's
@@ -609,15 +449,18 @@ std::expected<internal::Committed, Error> CommitPhase(
       std::format("Committing {}",
                   FrameName(state.frames, TimeOf(state.inputs.frame))),
       "devices", devices, core::ProgressRate::kHidden,
-      state.started > state.finished + 1 ? core::ProgressLine::kLater
+      state.in_progress.Unfinished() > 1 ? core::ProgressLine::kLater
                                          : core::ProgressLine::kWritten);
   auto committed = internal::Commit(state.inputs, prims, state.ledger);
   if (!committed.has_value()) {
     return committed;
   }
-  state.Newest().commit = std::make_unique<CommitTally>(
-      state.devices, std::move(phase), std::chrono::steady_clock::now());
-  state.progress.SetFiles(TextureFilesOf(state.ledger));
+  if (internal::FrameInProgress* const UMBRA_NULLABLE frame =
+          state.in_progress.Newest();
+      frame != nullptr) {
+    frame->StartCommit(std::move(phase));
+  }
+  state.in_progress.SetFiles(TextureFilesOf(state.ledger));
   return committed;
 }
 
@@ -651,7 +494,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   state.task = std::make_shared<internal::RenderTask>(
       *state.delegate, state.inputs.settings, state.denoise_device,
       state.display);
-  state.task->SetTracking(&state.progress, state.control);
+  state.task->SetRunControl(state.control);
   state.tasks = {state.task};
   return {};
 }
@@ -679,29 +522,16 @@ std::expected<std::string, Error> Execute(Session::State& state) {
   state.index->EnqueueCollectionToSync(pxr::HdRprimCollection(
       pxr::HdTokens->geometry, pxr::HdReprSelector(pxr::HdReprTokens->hull)));
   state.engine.Execute(state.index.get(), &state.tasks);
-  std::optional<std::expected<internal::Committed, Error>> committed =
-      state.delegate->TakeCommitted();
-  if (!committed.has_value()) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal, "Hydra did not commit the prims"));
-  }
-  if (!committed->has_value()) {
-    return std::unexpected(std::move(committed->error()));
-  }
-  std::optional<std::expected<void, Error>> handed = state.task->TakeResult();
+  // The task takes what the commit gave into the frame, and its error.
+  std::optional<std::expected<std::string, Error>> handed =
+      state.task->TakeResult();
   if (!handed.has_value()) {
+    // Nothing is left for the next frame's task to take.
+    static_cast<void>(state.delegate->TakeCommitted());
     return std::unexpected(
         Error(ErrorCode::kInternal, "Hydra did not render the products"));
   }
-  if (!handed->has_value()) {
-    return std::unexpected(std::move(handed->error()));
-  }
-  // Moved, not copied: the render passes view the products, which the
-  // vector's move leaves where they are.
-  FrameSlot& slot = state.Newest();
-  slot.settings = std::move((*committed)->settings);
-  slot.parameters = (*committed)->frame;
-  return std::move((*committed)->description);
+  return *std::move(handed);
 }
 
 // Syncs the stage at `frame` through Hydra, in `phase`, builds the change
@@ -718,14 +548,13 @@ std::expected<std::string, Error> Sync(Session::State& state,
   } else {
     SetTime(state, time);
   }
-  FrameSlot& slot = state.Newest();
-  state.task->SetFrame(frame, slot.statistics,
-                       [&slot](const device::Device& device,
-                               std::chrono::steady_clock::duration time) {
-                         if (slot.commit != nullptr) {
-                           slot.commit->Add(device, time);
-                         }
-                       });
+  internal::FrameInProgress* const UMBRA_NULLABLE newest =
+      state.in_progress.Newest();
+  if (newest == nullptr) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal, "no frame is in progress to sync"));
+  }
+  state.task->SetFrame(*newest);
   // A frame a resumed run takes up starts from its checkpoint, once.
   const auto resumed =
       std::ranges::find(state.resumed, frame, &CheckpointFrame::frame);
@@ -893,44 +722,41 @@ double Session::time_codes_per_second() const {
 std::vector<RenderedProduct> Session::Rendered() const {
   const State& state = *state_;
   std::vector<RenderedProduct> rendered;
-  if (state.task == nullptr) {
+  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state.in_progress.Finished();
+  if (finished == nullptr) {
     return rendered;
   }
-  const std::span<const internal::ProductBuffers> buffers =
-      state.task->buffers();
-  for (const auto& [product, product_buffers] :
-       std::views::zip(state.Finished().settings.products, buffers)) {
+  for (const auto& [product, frame_product] :
+       std::views::zip(finished->settings().products, finished->products())) {
     RenderedProduct& out = rendered.emplace_back(&product);
     for (const auto& [var, buffer] :
-         std::views::zip(product.vars, product_buffers)) {
+         std::views::zip(product.vars, frame_product.buffers)) {
       out.vars.push_back({.var = &var, .pixels = buffer->pixels()});
     }
   }
   return rendered;
 }
 
-FrameStatistics& Session::statistics() { return state_->Finished().statistics; }
+FrameStatistics& Session::statistics() {
+  internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state_->in_progress.Finished();
+  return finished != nullptr ? finished->statistics()
+                             : state_->ended_frame.statistics;
+}
 
 const FrameStatistics& Session::statistics() const {
-  return state_->Finished().statistics;
+  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state_->in_progress.Finished();
+  return finished != nullptr ? finished->statistics()
+                             : state_->ended_frame.statistics;
 }
 
 const LoadStatistics& Session::load_statistics() const { return state_->load; }
 
 namespace {
 
-// Waits until every device has committed the frame `state` started last, if
-// any, and frees the host copies its change set views.
-void FreeCommitted(Session::State& state) {
-  if (state.task != nullptr) {
-    state.task->AwaitCommitted();
-  }
-  if (state.delegate != nullptr) {
-    state.delegate->FreeHostCopies();
-  }
-}
-
-// Syncs the stage at `frame`, the frame of `state`'s newest slot, as the
+// Syncs the stage at `frame`, the frame `state` began last, as the
 // phase "Syncing scene" or "Syncing frame <frame>", builds its change set
 // and hands it and the products to the devices. Gives what the debug line
 // says was committed.
@@ -945,7 +771,11 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
   std::optional<CountingInto> counting(std::in_place, state.counter, phase);
   state.end_sync = [&](const internal::SyncedPrims& prims) {
     counting.reset();
-    EndSync(state, state.Newest().statistics.sync, prims, phase);
+    internal::FrameInProgress* const UMBRA_NULLABLE newest =
+        state.in_progress.Newest();
+    if (newest != nullptr) {
+      EndSync(state, newest->statistics().sync, prims, phase);
+    }
   };
   try {
     committed = Sync(state, frame, phase);
@@ -964,26 +794,17 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
 
 std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
   State& state = *state_;
-  // The frame before's change set views the host copies the sync rewrites.
-  FreeCommitted(state);
-  ++state.started;
-  FrameSlot& slot = state.Newest();
-  slot = FrameSlot();
-  slot.frame = frame;
-  slot.start = std::chrono::steady_clock::now();
-  slot.statistics.frame = frame;
+  const auto begun = state.in_progress.Begin(frame);
+  if (!begun.has_value()) {
+    return std::unexpected(begun.error());
+  }
   if (state.control != nullptr &&
       state.control->requested() != RunStop::kNone) {
     return {};
   }
-  slot.system.emplace();
-  slot.begun = FrameSlot::Begun::kSynced;
+  (*begun)->BeginSync();
   const std::expected<std::string, Error> committed = SyncPhase(state, frame);
   if (!committed.has_value()) {
-    // No device commits a change set that failed.
-    if (state.delegate != nullptr) {
-      state.delegate->FreeHostCopies();
-    }
     return std::unexpected(committed.error());
   }
   UMBRA_LOG_DEBUG(kUsd, "{} committed: {}",
@@ -999,16 +820,15 @@ namespace {
 // so that their products hold what they rendered for the checkpoint, and
 // none is left half-rendered. Their ends follow from that frame's.
 void FinishLater(Session::State& state) {
-  while (state.finished < state.started) {
-    const bool synced =
-        state.SlotOf(state.finished).begun == FrameSlot::Begun::kSynced;
-    ++state.finished;
-    if (!synced) {
+  while (internal::FrameInProgress* const UMBRA_NULLABLE later =
+             state.in_progress.FinishNext()) {
+    if (!later->IsSynced()) {
       continue;
     }
-    if (const auto later = state.task->FinishOldest(); !later.has_value()) {
+    if (const auto ended = state.task->FinishOldest(*later);
+        !ended.has_value()) {
       UMBRA_LOG_DEBUG(kDevice, "a later frame ended: {}",
-                      later.error().message());
+                      ended.error().message());
     }
   }
 }
@@ -1017,24 +837,17 @@ void FinishLater(Session::State& state) {
 
 std::expected<FrameEnd, Error> Session::FinishFrame() {
   State& state = *state_;
-  if (state.finished == state.started) {
+  internal::FrameInProgress* const UMBRA_NULLABLE finished =
+      state.in_progress.FinishNext();
+  if (finished == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kInternal, "no frame is left to finish"));
   }
-  // The frame started last keeps its host copies only until every device
-  // has committed it; one before it would wait out this frame's render.
-  if (state.started == state.finished + 1) {
-    FreeCommitted(state);
-  }
-  FrameSlot& slot = state.SlotOf(state.finished);
-  ++state.finished;
   std::expected<FrameEnd, Error> ended = FrameEnd::kStopped;
-  if (slot.begun == FrameSlot::Begun::kSynced) {
-    ended = state.task->FinishOldest();
+  if (finished->IsSynced()) {
+    ended = state.task->FinishOldest(*finished);
   }
-  if (slot.commit != nullptr) {
-    slot.statistics.commit = slot.commit->Take();
-  }
+  finished->statistics().commit = finished->TakeCommitStatistics();
   if (!ended.has_value() || *ended == FrameEnd::kStopped) {
     FinishLater(state);
   }
@@ -1043,7 +856,7 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
 
 std::vector<CheckpointFrame> Session::Checkpoint(std::optional<double> frame,
                                                  const std::stop_token& stop) {
-  return state_->progress.Checkpoint(frame, stop);
+  return state_->in_progress.Checkpoint(frame, stop);
 }
 
 void Session::Resume(std::vector<CheckpointFrame> resumed) {
@@ -1073,21 +886,21 @@ std::vector<LayerSource> Session::Layers() const {
 
 namespace {
 
-// What the hint rules read of the frame `state` is ending, besides its
+// What the hint rules read of `frame`, which `state` is ending, besides its
 // statistics: the system since the frame started, the load for the first
 // frame, and the file systems of the scene's file and the products'.
-HintContext HintContextOf(const Session::State& state) {
+HintContext HintContextOf(const Session::State& state,
+                          const internal::FrameInProgress& frame) {
   HintContext context;
-  const FrameSlot& slot = state.Finished();
-  if (slot.system.has_value()) {
-    context.system = slot.system->Read();
+  if (frame.system().has_value()) {
+    context.system = frame.system()->Read();
   }
   if (state.ended == 0) {
     context.load = state.load;
     context.scene_file_system =
         core::NetworkFileSystemOf(state.inputs.scene_path);
   }
-  for (const ProductStatistics& product : slot.statistics.products) {
+  for (const ProductStatistics& product : frame.statistics().products) {
     context.product_file_systems.emplace_back(
         core::NetworkFileSystemOf(product.file));
   }
@@ -1118,17 +931,27 @@ const std::vector<Hint>& Session::hints() const { return state_->hints; }
 
 void Session::EndFrame() {
   State& state = *state_;
-  FrameStatistics& statistics = state.Finished().statistics;
+  internal::FrameInProgress* const UMBRA_NULLABLE frame =
+      state.in_progress.Finished();
+  if (frame == nullptr) {
+    return;
+  }
+  FrameStatistics& statistics = frame->statistics();
   statistics.peak_rss_bytes = internal::PeakRssBytes();
   const auto end = std::chrono::steady_clock::now();
-  statistics.time = end - state.Finished().start;
+  statistics.time = end - frame->start();
   statistics.end = end - state.render_start;
   UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
-  state.hints = HintsOf(statistics, HintContextOf(state));
+  state.hints = HintsOf(statistics, HintContextOf(state, *frame));
   state.run_hints = KeepFindings(std::move(state.run_hints), state.hints);
   internal::Accumulate(state.sums, internal::SumsOf(statistics));
   ++state.ended;
-  state.progress.EndFrame();
+  state.ended_frame = {
+      .settings = frame->settings(),
+      .parameters = frame->parameters(),
+      .statistics = statistics,
+  };
+  state.in_progress.End();
 }
 
 void Session::EndRender() const {
@@ -1139,7 +962,7 @@ void Session::EndRender() const {
     UMBRA_LOG_INFO(
         kUsd, "{}",
         internal::RenderSummary(state.ended, total, state.load, state.sums,
-                                state.Finished().statistics.peak_rss_bytes));
+                                statistics().peak_rss_bytes));
   }
   for (const Hint& hint : state.run_hints) {
     UMBRA_LOG_INFO(kCore, "{}", HintLine(hint));
@@ -1188,9 +1011,8 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
-  auto state = std::make_unique<Session::State>();
+  auto state = std::make_unique<Session::State>(devices);
   state->stage = std::move(*stage);
-  state->devices = devices;
   state->denoise_device = internal::DenoiseDeviceOf(gpus);
   state->display = display;
   state->load = load;

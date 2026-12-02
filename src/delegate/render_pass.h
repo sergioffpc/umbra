@@ -144,12 +144,10 @@ struct DenoiseBuffers {
 // How the render of a product is followed from outside the render pass: a
 // checkpoint reads its progress (include/umbra/delegate/checkpoint.h).
 struct ProductTracking {
-  // What a checkpoint reads the product's progress from; null when nothing
-  // does. It outlives the render.
+  // What a checkpoint reads the progress of the product's frame from; null
+  // when nothing does. It outlives the render.
   FrameProgress* UMBRA_NULLABLE progress = nullptr;
-  // The number of the product's frame, and its index among the frame's, in
-  // `progress`.
-  std::uint64_t frame = 0;
+  // The product's index among the frame's, in `progress`.
   std::size_t index = 0;
   // The product as the checkpoint of a resumed run holds it, whose film the
   // render starts from: it renders only the passes the film does not hold,

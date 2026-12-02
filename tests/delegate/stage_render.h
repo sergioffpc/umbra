@@ -67,7 +67,8 @@ class StageRender {
   [[nodiscard]] static std::expected<void, core::Error> Initialize();
 
   // Renders frame `frame`, or the default time for none, with no other
-  // frame in progress: Session::StartFrame, then Session::FinishFrame.
+  // frame in progress: ends the frame RenderFrame finished before, if any
+  // (Session::EndFrame), then Session::StartFrame and Session::FinishFrame.
   [[nodiscard]] std::expected<FrameEnd, core::Error> RenderFrame(
       std::optional<double> frame = std::nullopt);
 
@@ -103,6 +104,8 @@ class StageRender {
   std::vector<device::Device*> devices_{&device_};
   // Null until Open has opened it.
   std::unique_ptr<Session> UMBRA_NULLABLE session_;
+  // Whether a frame RenderFrame finished has yet to end.
+  bool finished_ = false;
 };
 
 }  // namespace umbra::delegate

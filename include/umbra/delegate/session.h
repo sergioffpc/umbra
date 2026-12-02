@@ -207,8 +207,11 @@ class Session {
   // statistics, and logs its summary at info, the time of each phase with a
   // line summed over its products and the peak RSS. Then
   // evaluates the rules of include/umbra/delegate/hints.h on its figures
-  // and the system's since its StartFrame, into hints(). The next frame may
-  // start only once it has.
+  // and the system's since its StartFrame, into hints(). The frame is then
+  // no longer in progress: its render buffers go, and Rendered is empty
+  // until the next frame is finished, while settings(), frame() and
+  // statistics() keep its own. A third frame may start only once the
+  // oldest has ended.
   void EndFrame();
 
   // The hints the frame ended last fired, for its line of the report; empty
@@ -224,17 +227,18 @@ class Session {
   void EndRender() const;
 
   // The products of the frame finished last, with their pixels, valid until
-  // the second StartFrame after it.
+  // it ends (EndFrame); empty once it has.
   [[nodiscard]] std::vector<RenderedProduct> Rendered() const
       UMBRA_LIFETIMEBOUND;
 
   // Starts the stage at `frame`, or at the default time for none: syncs it
   // through Hydra and hands it to the devices, which commit it, then render
   // each of its products, once each has found no pass left in the frame
-  // before, if any; returns while they render. At most one frame started
-  // and not finished may be in progress: the next frame waits until the
-  // oldest has ended (EndFrame). It first waits until every device has
-  // committed the frame started before, if any.
+  // before, if any; returns while they render. At most two frames are in
+  // progress, from their StartFrame to their EndFrame: with two, it fails
+  // with kInternal, and the next frame waits until the oldest has ended.
+  // It first waits until every device has committed the frame started
+  // before, if any.
   //
   // Hydra syncs the stage into the host copies of the delegate's prims, as
   // a phase of the render: "Syncing scene" for the first frame, which adds

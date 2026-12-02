@@ -7,7 +7,9 @@
 // their host copies. Hydra syncs rprims in parallel, each into its own prim.
 // The delegate's CommitResources builds the change set the devices commit
 // from the host copies, which are freed once every device has committed it
-// (docs/adr/0013-devices-render-from-their-own-memory.md).
+// (docs/adr/0013-devices-render-from-their-own-memory.md); the frame in
+// progress that owns the change set frees them
+// (src/delegate/frames_in_progress.h).
 //
 // Hydra. Hydra is OpenUSD's rendering framework: it stands between a scene
 // (a USD stage, read through a chain of scene indices) and a renderer, so
@@ -47,9 +49,11 @@
 //    frame before render from their own memory (see
 //    src/delegate/frame_render.h): it copies what it needs
 //    into its own memory and builds or updates its render data from it.
-//    Once every device has, or once the commit failed, the session has the
-//    delegate free every host copy (FreeHostCopies): from there on only
-//    the devices' copies exist, and the next frame may sync.
+//    Once every device has, the frame in progress has the delegate free
+//    every host copy (FreeHostCopies), as it does, at the latest, before
+//    the next frame syncs when some device never commits it: from there on
+//    only the devices' copies exist, and the next frame may sync (see
+//    src/delegate/frames_in_progress.h).
 // 3. Render. The render task's Execute hands the frame's render products
 //    to the devices, each through a render pass, which render them from
 //    their own memory only (see src/delegate/frame_render.h).
@@ -164,7 +168,8 @@ struct Committed {
   // The debug line's counts, or empty when the debug log is off.
   std::string description;
   // The change set every device commits as it moves to the frame: views of
-  // the host copies, valid until RenderDelegate::FreeHostCopies.
+  // the host copies, valid until RenderDelegate::FreeHostCopies, which the
+  // frame in progress that takes it calls.
   std::shared_ptr<const device::ChangeSet> changes;
 };
 
@@ -249,13 +254,10 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
     return devices_;
   }
 
-  // What CommitResources committed, or its error; none before.
+  // What CommitResources committed, or its error; none before, or once
+  // taken. The render task takes it into the frame in progress.
   [[nodiscard]] std::optional<std::expected<Committed, core::Error>>
   TakeCommitted();
-  // What CommitResources committed, if it did and did not fail, which
-  // TakeCommitted has not taken.
-  [[nodiscard]] const Committed* UMBRA_NULLABLE
-  PeekCommitted() const UMBRA_LIFETIMEBOUND;
 
   // Meshes, and the curves, points and volumes it only counts.
   [[nodiscard]] const pxr::TfTokenVector& GetSupportedRprimTypes()
@@ -307,8 +309,9 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
   void CommitResources(pxr::HdChangeTracker* tracker) override;
 
   // Frees the host copies of every prim, once every device has committed
-  // the change set that views them, or the commit failed; before the next
-  // sync.
+  // the change set that views them, or none will; before the next sync. The
+  // frames in progress call it, on the thread of the last device to commit,
+  // or on the calling thread (src/delegate/frames_in_progress.h).
   void FreeHostCopies();
 
  private:

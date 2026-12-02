@@ -21,8 +21,8 @@
 //    being so, are read again.
 // 5. CommitResources: on the first frame, every rprim Hydra did not sync is
 //    counted, so the phase's count reaches its total; the committer runs.
-//    The host copies are freed only when the session asks, once every
-//    device has committed their change set.
+//    The host copies are freed only when the frame in progress that owns
+//    their change set asks, once every device has committed it.
 
 #include "hydra.h"
 
@@ -281,11 +281,6 @@ pxr::TfTokenVector RenderDelegate::RenderTags(
 std::optional<std::expected<Committed, core::Error>>
 RenderDelegate::TakeCommitted() {
   return std::exchange(committed_, std::nullopt);
-}
-
-const Committed* UMBRA_NULLABLE RenderDelegate::PeekCommitted() const {
-  return committed_.has_value() && committed_->has_value() ? &**committed_
-                                                           : nullptr;
 }
 
 const pxr::TfTokenVector& RenderDelegate::GetSupportedRprimTypes() const {

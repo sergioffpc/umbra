@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the checkpoint of a frame in progress is taken; what it holds is in
+// How the checkpoint of the frames in progress is taken; what it holds is in
 // include/umbra/delegate/checkpoint.h.
 //
-// 1. Under the lock, it raises a copy request of every product rendering,
-//    of every frame in progress.
-// 2. Without the lock, it waits, polling every few milliseconds, until each
+// 1. Under each frame's lock in turn, it raises a copy request of every
+//    product rendering, of every frame in progress.
+// 2. Holding no lock, it waits, polling every few milliseconds, until each
 //    device to wait for has a copy that answers the request, or its render
-//    has returned, or the product has ended. A device copies its film after
-//    the batch it is rendering, so the wait lasts about one batch.
-// 3. Under the lock again, it builds the checkpoint: a product rendered
-//    copies its render buffers and the passes they hold; the product still
-//    rendering merges its devices' copies into new means, each read under
-//    its film's lock with the ranges of its passes, so that the ranges are
-//    exactly the passes the means average (device::MergeFilms); any other
-//    product has means of 0 and no pass. With no frame in progress, it is
-//    the frame asked for, with the products of the frame begun last, none
-//    started.
-// 4. Without the lock, it reads the size and modification time of every
+//    has returned, or the product, or its frame, has ended. A device copies
+//    its film after the batch it is rendering, so the wait lasts about one
+//    batch.
+// 3. Under each frame's lock in turn, it builds the checkpoint: a product
+//    rendered copies its render buffers and the passes they hold; the
+//    product still rendering merges its devices' copies into new means,
+//    each read under its film's lock with the ranges of its passes, so that
+//    the ranges are exactly the passes the means average
+//    (device::MergeFilms); any other product has means of 0 and no pass. A
+//    frame that ended meanwhile is left out: its buffers may be gone. With
+//    no frame in progress, it is the frame asked for, with the products of
+//    the frame begun last, none started.
+// 4. Holding no lock, it reads the size and modification time of every
 //    file the devices hold.
 
 #include "frame_progress.h"
@@ -31,7 +33,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <ranges>
@@ -132,16 +134,13 @@ FileStamp StampOf(const std::string& path) {
 
 }  // namespace
 
-std::uint64_t FrameProgress::BeginFrame(std::optional<double> frame,
-                                        std::vector<ProgressProduct> products) {
-  const std::scoped_lock lock(mutex_);
-  InProgress& begun = frames_.emplace_back();
-  begun.number = begun_++;
-  begun.frame = frame;
-  begun.entries.reserve(products.size());
-  for (const ProgressProduct& product : products) {
-    begun.entries.push_back({
-        .product = product,
+FrameProgress::FrameProgress(std::optional<double> frame,
+                             std::vector<ProgressProduct> products)
+    : frame_(frame) {
+  entries_.reserve(products.size());
+  for (ProgressProduct& product : products) {
+    entries_.push_back({
+        .product = std::move(product),
         .stage = Stage::kPending,
         .ranges = {},
         .buffers = {},
@@ -149,24 +148,19 @@ std::uint64_t FrameProgress::BeginFrame(std::optional<double> frame,
         .serial = 0,
     });
   }
-  last_ = std::move(products);
-  return begun.number;
 }
 
-FrameProgress::Entry* UMBRA_NULLABLE FrameProgress::Find(std::uint64_t frame,
-                                                         std::size_t index) {
-  for (InProgress& in_progress : frames_) {
-    if (in_progress.number == frame && index < in_progress.entries.size()) {
-      return &in_progress.entries.at(index);
-    }
+FrameProgress::Entry* UMBRA_NULLABLE FrameProgress::Find(std::size_t index) {
+  if (frame_stage_ == FrameStage::kEnded || index >= entries_.size()) {
+    return nullptr;
   }
-  return nullptr;
+  return &entries_.at(index);
 }
 
-void FrameProgress::BeginProduct(std::uint64_t frame, std::size_t index,
+void FrameProgress::BeginProduct(std::size_t index,
                                  const RenderingProduct& rendering) {
   const std::scoped_lock lock(mutex_);
-  Entry* const UMBRA_NULLABLE entry = Find(frame, index);
+  Entry* const UMBRA_NULLABLE entry = Find(index);
   if (entry == nullptr) {
     return;
   }
@@ -175,11 +169,11 @@ void FrameProgress::BeginProduct(std::uint64_t frame, std::size_t index,
   entry->serial = ++serial_;
 }
 
-void FrameProgress::EndProduct(std::uint64_t frame, std::size_t index,
+void FrameProgress::EndProduct(std::size_t index,
                                std::optional<device::PassRanges> ranges,
                                std::vector<std::span<const float>> buffers) {
   const std::scoped_lock lock(mutex_);
-  Entry* const UMBRA_NULLABLE entry = Find(frame, index);
+  Entry* const UMBRA_NULLABLE entry = Find(index);
   if (entry == nullptr) {
     return;
   }
@@ -193,66 +187,23 @@ void FrameProgress::EndProduct(std::uint64_t frame, std::size_t index,
   entry->buffers = std::move(buffers);
 }
 
-void FrameProgress::EndFrame() {
+void FrameProgress::End() {
   const std::scoped_lock lock(mutex_);
-  if (!frames_.empty()) {
-    frames_.pop_front();
-  }
-}
-
-void FrameProgress::SetFiles(std::vector<std::string> files) {
-  const std::scoped_lock lock(mutex_);
-  files_ = std::move(files);
-}
-
-std::vector<CheckpointFrame> FrameProgress::Checkpoint(
-    std::optional<double> frame, const std::stop_token& stop) {
-  {
-    const std::scoped_lock lock(mutex_);
-    if (begun_ == 0) {
-      return {};
-    }
-  }
-  if (const std::vector<Raised> raised = Raise(); !raised.empty()) {
-    while (!stop.stop_requested() && !IsAnswered(raised)) {
-      std::this_thread::sleep_for(kPoll);
-    }
-  }
-  std::vector<CheckpointFrame> checkpoint = Build(frame);
-  std::vector<std::string> files;
-  {
-    const std::scoped_lock lock(mutex_);
-    files = files_;
-  }
-  std::vector<FileStamp> stamps;
-  stamps.reserve(files.size());
-  for (const std::string& file : files) {
-    stamps.push_back(StampOf(file));
-  }
-  for (CheckpointFrame& in_progress : checkpoint) {
-    in_progress.files = stamps;
-  }
-  return checkpoint;
+  frame_stage_ = FrameStage::kEnded;
+  // What the entries view goes with the frame.
+  entries_.clear();
 }
 
 std::vector<FrameProgress::Raised> FrameProgress::Raise() {
   const std::scoped_lock lock(mutex_);
   std::vector<Raised> raised;
-  for (const InProgress& in_progress : frames_) {
-    const std::vector<Raised> in_frame = RaiseIn(in_progress);
-    raised.insert(raised.end(), in_frame.begin(), in_frame.end());
+  if (frame_stage_ == FrameStage::kEnded) {
+    return raised;
   }
-  return raised;
-}
-
-std::vector<FrameProgress::Raised> FrameProgress::RaiseIn(
-    const InProgress& in_progress) {
-  std::vector<Raised> raised;
   std::size_t index = 0;
-  for (const Entry& entry : in_progress.entries) {
+  for (const Entry& entry : entries_) {
     if (entry.rendering.has_value()) {
       raised.push_back({
-          .frame = in_progress.number,
           .index = index,
           .serial = entry.serial,
           .request = entry.rendering->copies->Raise(),
@@ -265,20 +216,19 @@ std::vector<FrameProgress::Raised> FrameProgress::RaiseIn(
 
 bool FrameProgress::IsAnswered(std::span<const Raised> raised) {
   const std::scoped_lock lock(mutex_);
-  // Each product still rendering of those raised, with its request: one
-  // that has ended copies nothing more.
-  std::vector<std::pair<const RenderingProduct*, std::uint64_t>> rendering;
-  rendering.reserve(raised.size());
+  // Find requires mutex_, which the thread-safety analysis does not see held
+  // inside a lambda.
+  // NOLINTNEXTLINE(readability-use-anyofallof): needs mutex_, see above.
   for (const Raised& one : raised) {
-    const Entry* const UMBRA_NULLABLE entry = Find(one.frame, one.index);
+    // A product that has ended copies nothing more.
+    const Entry* const UMBRA_NULLABLE entry = Find(one.index);
     if (entry != nullptr && entry->rendering.has_value() &&
-        entry->serial == one.serial) {
-      rendering.emplace_back(&*entry->rendering, one.request);
+        entry->serial == one.serial &&
+        !IsAnswered(*entry->rendering, one.request)) {
+      return false;
     }
   }
-  return std::ranges::all_of(rendering, [](const auto& product) {
-    return IsAnswered(*product.first, product.second);
-  });
+  return true;
 }
 
 bool FrameProgress::IsAnswered(const RenderingProduct& rendering,
@@ -296,35 +246,18 @@ bool FrameProgress::IsAnswered(const RenderingProduct& rendering,
       });
 }
 
-std::vector<CheckpointFrame> FrameProgress::Build(std::optional<double> frame) {
+std::optional<CheckpointFrame> FrameProgress::Checkpoint() const {
   const std::scoped_lock lock(mutex_);
-  std::vector<CheckpointFrame> checkpoint;
-  if (frames_.empty()) {
-    CheckpointFrame& next = checkpoint.emplace_back(CheckpointFrame{
-        .frame = frame,
-        .products = {},
-        .files = {},
-    });
-    next.products.reserve(last_.size());
-    for (const ProgressProduct& product : last_) {
-      next.products.push_back(Empty(product));
-    }
-    return checkpoint;
+  if (frame_stage_ == FrameStage::kEnded) {
+    return std::nullopt;
   }
-  for (const InProgress& in_progress : frames_) {
-    checkpoint.push_back(CheckpointOf(in_progress));
-  }
-  return checkpoint;
-}
-
-CheckpointFrame FrameProgress::CheckpointOf(const InProgress& in_progress) {
   CheckpointFrame out{
-      .frame = in_progress.frame,
+      .frame = frame_,
       .products = {},
       .files = {},
   };
-  out.products.reserve(in_progress.entries.size());
-  for (const Entry& entry : in_progress.entries) {
+  out.products.reserve(entries_.size());
+  for (const Entry& entry : entries_) {
     CheckpointProduct& product =
         out.products.emplace_back(Empty(entry.product));
     product.file = entry.product.file;
@@ -336,6 +269,61 @@ CheckpointFrame FrameProgress::CheckpointOf(const InProgress& in_progress) {
     }
   }
   return out;
+}
+
+void AwaitCopies(std::span<const std::shared_ptr<FrameProgress>> frames,
+                 const std::stop_token& stop) {
+  std::vector<std::vector<FrameProgress::Raised>> raised;
+  raised.reserve(frames.size());
+  for (const std::shared_ptr<FrameProgress>& progress : frames) {
+    raised.push_back(progress->Raise());
+  }
+  const auto answered = [&frames, &raised] {
+    return std::ranges::all_of(
+        std::views::zip(frames, raised), [](const auto& pair) {
+          const auto& [progress, requests] = pair;
+          return requests.empty() || progress->IsAnswered(requests);
+        });
+  };
+  while (!stop.stop_requested() && !answered()) {
+    std::this_thread::sleep_for(kPoll);
+  }
+}
+
+std::vector<CheckpointFrame> CheckpointOf(
+    std::span<const std::shared_ptr<FrameProgress>> frames,
+    const std::vector<ProgressProduct>* UMBRA_NULLABLE last,
+    std::span<const std::string> files, std::optional<double> frame) {
+  if (last == nullptr) {
+    return {};
+  }
+  std::vector<CheckpointFrame> checkpoint;
+  for (const std::shared_ptr<FrameProgress>& progress : frames) {
+    if (std::optional<CheckpointFrame> in_progress = progress->Checkpoint();
+        in_progress.has_value()) {
+      checkpoint.push_back(*std::move(in_progress));
+    }
+  }
+  if (checkpoint.empty()) {
+    CheckpointFrame& next = checkpoint.emplace_back(CheckpointFrame{
+        .frame = frame,
+        .products = {},
+        .files = {},
+    });
+    next.products.reserve(last->size());
+    for (const ProgressProduct& product : *last) {
+      next.products.push_back(Empty(product));
+    }
+  }
+  std::vector<FileStamp> stamps;
+  stamps.reserve(files.size());
+  for (const std::string& file : files) {
+    stamps.push_back(StampOf(file));
+  }
+  for (CheckpointFrame& in_progress : checkpoint) {
+    in_progress.files = stamps;
+  }
+  return checkpoint;
 }
 
 }  // namespace umbra::delegate::internal

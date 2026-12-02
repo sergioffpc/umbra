@@ -42,11 +42,17 @@ Sources (`src/delegate/`):
 - `hydra.h`: the render delegate, which creates the prims, chooses the
   shutter and the dicing view, places the lights, and commits.
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
-  has each product's render pass prepare it, into the render buffers it
-  creates, which it keeps across frames while their layout does not
-  change, and renders them all at once.
-- `buffer_layout.h`: the layout of a product's render buffers, by which the
-  render task keeps them.
+  gives the frame in progress what the commit gave, has each product's
+  render pass prepare it, into the render buffers it creates for the
+  frame, and hands the frame to the devices.
+- `frames_in_progress.h`: the frames in progress, two at most, and the one
+  owner of each from its sync to its write: its change set and the host
+  copies it views, which it frees once every device has committed it, its
+  render settings, its render passes and render buffers, its statistics
+  and its progress for a checkpoint. The session, the render task and the
+  checkpoint reach a frame only through it.
+- `buffer_layout.h`: the layout of a product's render buffers, from which
+  the render task creates them.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
@@ -81,8 +87,9 @@ Sources (`src/delegate/`):
   each product finished in order on the host; it owns the theory of the
   devices running one frame ahead, and halts the render once the run is
   asked to stop.
-- `frame_progress.h`: each frame in progress, product by product, from
-  which a checkpoint is taken while the devices render.
+- `frame_progress.h`: the progress of a frame in progress, product by
+  product, and the checkpoint taken from those of the frames in progress
+  while the devices render.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and
   whether the denoise reads it; and the image a render product renders.
