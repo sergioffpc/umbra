@@ -18,9 +18,11 @@
 // 4. Report the warnings of the content, then fail on the first fatal
 //    error, a material's before a light's; warn of light linking last.
 // 5. Build the change set as views of the host copies, kept with the
-//    committer whose arrays it views, and describe it in the debug log when
-//    that is enabled. Each device commits it later, as it moves to the
-//    frame (src/delegate/frame_render.h).
+//    committer whose arrays it views; check it, when the ledger has a
+//    change set check (include/umbra/device/change_set_check.h), and
+//    describe it in the debug log when that is enabled. Each device
+//    commits it later, as it moves to the frame
+//    (src/delegate/frame_render.h).
 // 6. Recycle the ids this commit freed, for the next commit, which builds
 //    its change set only once every device has committed this one, and
 //    record the shutter the prims were sampled over.
@@ -50,6 +52,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/change_set_check.h"
 #include "views.h"
 
 namespace umbra::delegate::internal {
@@ -271,6 +274,14 @@ std::expected<Committed, Error> Commit(const CommitInputs& inputs,
     return std::unexpected(std::move(content.error()));
   }
   held->changes = commit.Build();
+  // Before any device commits it: an inconsistency stops the render here,
+  // rather than a device rendering the wrong prim.
+  if (ledger.check != nullptr) {
+    if (auto checked = ledger.check->Check(held->changes);
+        !checked.has_value()) {
+      return std::unexpected(std::move(checked.error()));
+    }
+  }
   // Only the debug log gives the description, which walks every prim added.
   if (core::IsLogEnabled(core::LogComponent::kUsd, core::LogLevel::kDebug)) {
     committed->description =

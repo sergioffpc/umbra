@@ -67,9 +67,11 @@ Sources (`src/delegate/`):
 - `scene_index.h`: a prim's data source in the terminal scene index, for
   what the scene delegate API does not give.
 - `commit.h`, `views.h`: the commit of the host copies to the devices, as
-  the change set.
+  the change set, checked before any device commits it when the device
+  component logs at debug level (`include/umbra/device/change_set_check.h`).
 - `ledger.h`: what the devices hold after a commit, which the next one
-  starts from: a held table per kind of prim, by key, with dense ids.
+  starts from: a held table per kind of prim, by key, with dense ids, and
+  the change set check when the device component logs at debug level.
 - `commit_cameras.h`, `commit_textures.h`, `commit_materials.h`,
   `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
   of each kind, from the synced prims and the ledger.

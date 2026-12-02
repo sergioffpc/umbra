@@ -5,9 +5,9 @@
 // hold, and find and tabulate them by id: the CPU devices and the GPU
 // module both call it, so that a change set whose ids do not apply fails
 // both with the same message, and both lay out their tables by id alike.
-// The diagnostic device, which checks change sets rather than renders,
-// words what it finds in its own messages
-// (include/umbra/device/diagnostic_device.h). The rules by which a change
+// The change set check, which the committer runs on a change set before
+// any device commits it, words what it finds in its own messages
+// (include/umbra/device/change_set_check.h). The rules by which a change
 // set's ids apply, and the faults that break them, are in
 // include/umbra/device/id_table.h. The GPU module, which links no umbra
 // module, builds held_prims.cc in.

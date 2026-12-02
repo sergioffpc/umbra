@@ -32,8 +32,6 @@ std::vector<WorkerFigures> Device::last_commit_workers() const { return {}; }
 
 RemoteWorkers* UMBRA_NULLABLE Device::remote_workers() { return nullptr; }
 
-bool Device::IsRenderer() const { return true; }
-
 bool Device::HasOwnFigures() const { return true; }
 
 bool Device::CanCopyOnRequest() const { return true; }

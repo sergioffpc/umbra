@@ -12,9 +12,9 @@ umbra_add_module(
   accel_update.cc
   base_color.cc
   camera_rays.cc
+  change_set_check.cc
   device.cc
   device_threads.cc
-  diagnostic_device.cc
   film.cc
   held_prims.cc
   host_film.cc

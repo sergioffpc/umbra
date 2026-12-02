@@ -763,6 +763,17 @@ debug: device: merge renders/cornell_box/settings/cornell_box.exr: 2 films, 22.0
 debug: oiio: write renders/cornell_box/settings/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
 ```
 
+At `debug`, the `device` component also checks each change set before any
+device commits it, against the change sets before it: an inconsistency
+stops the render with an internal error that names it. Each commit then
+logs what the devices hold, with a digest of it that does not depend on the
+ids umbra gave the prims, so two renders of one stage can be compared:
+
+```text
+debug: device: change set check: change set 1: 7 prototypes (7 instances, 30 triangles, 0 emissive), 1 light, 3 materials, 1 camera, 0 textures added, 0 updated, 0 removed
+debug: device: change set check: change set 1 is consistent; it holds 7 prototypes, 1 light, 3 materials, 1 camera, 0 textures (state d33c103d7089f303)
+```
+
 On a coordinator rendering with `--devices=none` and one worker, render02,
 the commit's line ends with the bytes sent to the workers:
 

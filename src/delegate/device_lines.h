@@ -46,14 +46,12 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 // Whether the frame statistics list `device` by its name, among the devices
-// of a commit, counted in its line, and of a product's render: when it
-// renders and its figures are its own (device::Device::IsRenderer,
-// device::Device::HasOwnFigures). A device that renders nothing is left
-// out, so that the figures, a property of umbra's work alone, do not change
-// with the log level that adds it; a device that stands for remote workers
-// is too, its workers' figures listed apart, one per worker.
+// of a commit, counted in its line, and of a product's render: when its
+// figures are its own (device::Device::HasOwnFigures). A device that stands
+// for remote workers is left out, its workers' figures listed apart, one
+// per worker.
 [[nodiscard]] inline bool IsListedByName(const device::Device& device) {
-  return device.IsRenderer() && device.HasOwnFigures();
+  return device.HasOwnFigures();
 }
 
 // The debug line of `commit`, one device's commit.

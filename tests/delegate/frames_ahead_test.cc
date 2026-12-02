@@ -24,10 +24,9 @@
 //
 // The overlap must happen whatever the scheduling: a gate, a device of the
 // render that renders no pass and answers no copy request
-// (device::Device::IsRenderer, device::Device::CanCopyOnRequest),
-// holds the first frame's product open until a CPU device has started the
-// second frame's, so the first frame is finished only after the CPU devices
-// have moved ahead.
+// (device::Device::CanCopyOnRequest), holds the first frame's product open
+// until a CPU device has started the second frame's, so the first frame is
+// finished only after the CPU devices have moved ahead.
 
 #include <gtest/gtest.h>
 
@@ -142,11 +141,10 @@ class NamedCpu final : public device::Device {
   Signal* UMBRA_NULLABLE started_ = nullptr;
 };
 
-// A device that renders no pass, so that a frame's figures leave it out,
-// and answers no copy request, so that a checkpoint waits for no copy of
-// its film, and that holds its first render until `release` is raised: the
-// first frame's product stays unfinished until then, whatever the other
-// devices do.
+// A device that renders no pass, and answers no copy request, so that a
+// checkpoint waits for no copy of its film, and that holds its first render
+// until `release` is raised: the first frame's product stays unfinished
+// until then, whatever the other devices do.
 class Gate final : public device::Device {
  public:
   explicit Gate(Signal& release) : release_(&release) {}
@@ -156,7 +154,6 @@ class Gate final : public device::Device {
       const device::ChangeSet& /*changes*/) override {
     return {};
   }
-  [[nodiscard]] bool IsRenderer() const override { return false; }
   [[nodiscard]] bool CanCopyOnRequest() const override { return false; }
   [[nodiscard]] std::expected<void, Error> Render(
       const device::FrameParameters& /*frame*/, device::PassCounter& /*passes*/,

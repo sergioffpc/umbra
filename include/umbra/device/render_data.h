@@ -44,8 +44,8 @@
 // copies guarantee it).
 //
 // Each struct lists its members beside its definition, for the code that
-// walks every member of a prim, the wire and the diagnostic digest among them
-// (see include/umbra/device/members.h).
+// walks every member of a prim, the wire and the change set check's digest
+// among them (see include/umbra/device/members.h).
 
 #ifndef UMBRA_DEVICE_RENDER_DATA_H_
 #define UMBRA_DEVICE_RENDER_DATA_H_

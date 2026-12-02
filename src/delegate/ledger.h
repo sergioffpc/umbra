@@ -25,6 +25,11 @@
 // its readers, and the commit removes it when the count falls to 0. A
 // texture is held once by its file and color space however many materials
 // and lights read it.
+//
+// When the device component logs at debug level as it is made, the ledger
+// also keeps a change set check (include/umbra/device/change_set_check.h):
+// a record of what the devices hold made from the change sets alone, which
+// each change set built against the ledger must agree with.
 
 #ifndef UMBRA_DELEGATE_LEDGER_H_
 #define UMBRA_DELEGATE_LEDGER_H_
@@ -35,6 +40,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -42,8 +48,10 @@
 #include <vector>
 
 #include "host_copy.h"
+#include "umbra/core/log.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/change_set_check.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -250,6 +258,14 @@ struct Ledger {
   std::optional<host::Shutter> shutter;
   // The warnings logged: a later commit does not log them again.
   std::set<std::string> warnings;
+  // The check of every change set built against the ledger, which records
+  // what the devices hold apart from it, when the device component logs at
+  // debug level as the ledger is made; null otherwise. Made with the
+  // ledger, so that it sees every change set from the first.
+  std::unique_ptr<device::ChangeSetCheck> check =
+      core::IsLogEnabled(core::LogComponent::kDevice, core::LogLevel::kDebug)
+          ? std::make_unique<device::ChangeSetCheck>()
+          : nullptr;
 
   // The number of ids of each kind, which sizes each device's tables.
   [[nodiscard]] device::IdCounts id_counts() const {

@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the diagnostic device checks each change set against what it holds
-// from the commits before, and digests what it holds. A change set gives
+// How the change set check checks each change set against what it holds
+// from the change sets before, and digests what it holds. A change set gives
 // the prims added, updated and removed by id, and applies removals, then
 // updates, then additions; see include/umbra/device/change_set.h and
 // include/umbra/device/id_table.h.
 //
-// The device keeps no value of a prim, only a record of it: its path, the
+// The check keeps no value of a prim, only a record of it: its path, the
 // sizes a later partial update is checked against, the ids it refers to
 // that its checks need, and a 64-bit FNV-1a digest of it, one per member
-// for a prototype, whose updates replace some of its members. A commit runs
+// for a prototype, whose updates replace some of its members. A check runs
 // in five steps:
 //
 // 1. Log what the change set holds: a summary at debug level, each prim
 //    added at trace level, and each prim updated or removed at debug level,
-//    a removed one by the path the device held for it before the commit.
+//    a removed one by the path the check held for it before the change set.
 // 2. Copy the state, and apply the ids of every kind to the copy: removals,
 //    updates and additions by ApplyIds, then a shrink of each table to its
 //    kind's id count. Ids are applied before any content is checked, since
@@ -25,9 +25,9 @@
 //    refer to nothing; cameras; materials and lights, which refer to
 //    textures; then prototypes, which refer to materials. An updated
 //    prototype is checked against its record: its flags, the members they
-//    name, and the sizes it keeps from earlier commits.
+//    name, and the sizes it keeps from earlier change sets.
 // 4. Check every reference the kept prims make: a prototype not updated may
-//    read a material this commit removed, and a dome light a portal it
+//    read a material this change set removed, and a dome light a portal it
 //    removed.
 // 5. When every check passes, replace the state with the copy, and log what
 //    it holds with its digest; otherwise drop the copy and fail, holding
@@ -44,7 +44,7 @@
 // the prims they name, and sorts the prims by path first: the ids, which
 // the render delegate assigns and reuses as it sees fit, never reach it.
 
-#include "umbra/device/diagnostic_device.h"
+#include "umbra/device/change_set_check.h"
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -73,13 +73,9 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/wrapping.h"
-#include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
-#include "umbra/device/frame_parameters.h"
-#include "umbra/device/host_film.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/members.h"
-#include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 #include "umbra/device/transforms.h"
 
@@ -154,7 +150,7 @@ class Hasher {
 using Reference =
     std::variant<PrototypeId, LightId, MaterialId, CameraId, TextureId>;
 
-// What the device keeps of a value: its digest, each id in it hashed as its
+// What the check keeps of a value: its digest, each id in it hashed as its
 // place in `references`, and those ids, which the state's digest resolves
 // to the keys of the prims they name whatever their ids (see StateDigest).
 struct Digested {
@@ -265,7 +261,7 @@ Digested DigestOf(const T& value) {
   return digester.Take();
 }
 
-// What the device keeps of a prototype: its path, the sizes its updates are
+// What the check keeps of a prototype: its path, the sizes its updates are
 // checked against, its materials, and a digest of each of its members.
 struct PrototypeRecord {
   // Its prim's path, which an update must repeat.
@@ -286,7 +282,7 @@ struct PrototypeRecord {
   std::array<Digested, kMemberCount<Prototype>> members{};
 };
 
-// What the device keeps of a light: its path, the index of its shape, a
+// What the check keeps of a light: its path, the index of its shape, a
 // dome's portals, and its digest.
 struct LightRecord {
   // Its prim's path.
@@ -304,7 +300,7 @@ struct LightRecord {
 constexpr std::size_t kPortalShape =
     Light::Shape(std::in_place_type<Light::Portal>).index();
 
-// What the device keeps of a material: its path and its digest.
+// What the check keeps of a material: its path and its digest.
 struct MaterialRecord {
   // Its prim's path.
   std::string path;
@@ -312,7 +308,7 @@ struct MaterialRecord {
   Digested digest;
 };
 
-// What the device keeps of a camera: its path and its digest.
+// What the check keeps of a camera: its path and its digest.
 struct CameraRecord {
   // Its prim's path.
   std::string path;
@@ -320,7 +316,7 @@ struct CameraRecord {
   Digested digest;
 };
 
-// What the device keeps of a texture: what names it whatever its id, and
+// What the check keeps of a texture: what names it whatever its id, and
 // its digest.
 struct TextureRecord {
   // The absolute path of its file.
@@ -331,7 +327,7 @@ struct TextureRecord {
   Digested digest;
 };
 
-// The prims of each kind the device holds, by id.
+// The prims of each kind the check holds, by id.
 using Prototypes = IdTable<PrototypeRecord, PrototypeId>;
 using Lights = IdTable<LightRecord, LightId>;
 using Materials = IdTable<MaterialRecord, MaterialId>;
@@ -680,7 +676,7 @@ MeshShape ShapeOf(const Prototype& prototype) {
 }
 
 // Checks a prototype added, whole, against the materials held once the
-// commit's ids are applied: its points first, which the rest is counted
+// change set's ids are applied: its points first, which the rest is counted
 // against, then its triangles, normals, primvars, materials and instances.
 Checked CheckPrototype(const Prototype& prototype, const Materials& materials) {
   const std::string owner = PrototypeName(prototype);
@@ -822,9 +818,9 @@ std::expected<MeshShape, Error> CheckShape(const UpdatedPrototype& updated,
 }
 
 // Checks the primvars, materials and instances of a prototype updated,
-// `shape` once updated, against what the device holds of it. Only the
+// `shape` once updated, against what the check holds of it. Only the
 // members its flags name are checked; the others it keeps, and they were
-// checked at an earlier commit.
+// checked with an earlier change set.
 Checked CheckUpdatedValues(const UpdatedPrototype& updated,
                            const MeshShape& shape, const PrototypeRecord& held,
                            const Materials& materials, std::string_view owner) {
@@ -855,7 +851,7 @@ Checked CheckUpdatedValues(const UpdatedPrototype& updated,
   return {};
 }
 
-// Checks a prototype updated, against what the device holds of it: the
+// Checks a prototype updated, against what the check holds of it: the
 // same path, valid flags, only the members they name, then its shape and
 // the values it gives.
 Checked CheckUpdate(const UpdatedPrototype& updated,
@@ -1169,10 +1165,10 @@ std::size_t CountHeld(const IdTable<Record, Id>& table) {
 
 }  // namespace
 
-// What the device holds of every kind: one table per kind, each named as
+// What the check holds of every kind: one table per kind, each named as
 // the member of ChangeSet that holds the kind's changes, of the records of
-// the prims held, by id. Copyable, so that a commit applies to a copy.
-struct DiagnosticDevice::State {
+// the prims held, by id. Copyable, so that a change set applies to a copy.
+struct ChangeSetCheck::State {
   Prototypes prototypes;
   Lights lights;
   Materials materials;
@@ -1183,10 +1179,10 @@ struct DiagnosticDevice::State {
 namespace {
 
 // The state, by a shorter name for the helpers below.
-using State = DiagnosticDevice::State;
+using State = ChangeSetCheck::State;
 
 // Applies the ids of `changes` to `state`, kind by kind, each against its
-// id count; step 2 of a commit. It stops at the first id that does not
+// id count; step 2 of a check. It stops at the first id that does not
 // apply.
 Checked ApplyAll(const ChangeSet& changes, State& state) {
   return Apply("prototype", changes.ids.prototypes, changes.prototypes,
@@ -1338,7 +1334,7 @@ Checked CheckHeldReferences(const State& state) {
 }
 
 // Checks the content of every view of `changes` against `state`, the ids
-// held once they are applied, and records it; steps 3 and 4 of a commit.
+// held once they are applied, and records it; steps 3 and 4 of a check.
 // Kinds are checked in the order their references point, so that what a
 // view refers to is recorded before it.
 Checked CheckAll(const ChangeSet& changes, State& state) {
@@ -1533,8 +1529,8 @@ void TraceAdded(const ChangeSet& changes) {
 template <typename View, typename Id>
 void LogUpdated(const Changes<View, Id>& changes) {
   for (const View& view : changes.updated) {
-    UMBRA_LOG_DEBUG(kDevice, "diagnostic: updated {} {} ({})", KindName<View>(),
-                    std::to_underlying(view.id), view.path);
+    UMBRA_LOG_DEBUG(kDevice, "change set check: updated {} {} ({})",
+                    KindName<View>(), std::to_underlying(view.id), view.path);
   }
 }
 
@@ -1554,17 +1550,17 @@ void LogRemoved(std::string_view kind, std::span<const Id> removed,
                 const IdTable<Record, Id>& held) {
   for (const Id removed_id : removed) {
     const Record* record = held.Find(removed_id);
-    UMBRA_LOG_DEBUG(kDevice, "diagnostic: removed {} {} ({})", kind,
+    UMBRA_LOG_DEBUG(kDevice, "change set check: removed {} {} ({})", kind,
                     std::to_underlying(removed_id),
                     record == nullptr ? std::string_view() : NameOf(*record));
   }
 }
 
 // Logs at debug each prim `changes` updates or removes; `held` is the state
-// before the commit.
+// before the change set.
 void LogChanges(const ChangeSet& changes, const State& held) {
   for (const UpdatedPrototype& updated : changes.prototypes.updated) {
-    UMBRA_LOG_DEBUG(kDevice, "diagnostic: updated prototype {} ({}): {}",
+    UMBRA_LOG_DEBUG(kDevice, "change set check: updated prototype {} ({}): {}",
                     std::to_underlying(updated.prototype.id),
                     updated.prototype.path, FlagNames(updated.changes));
   }
@@ -1580,22 +1576,17 @@ void LogChanges(const ChangeSet& changes, const State& held) {
 
 }  // namespace
 
-DiagnosticDevice::DiagnosticDevice() : state_(std::make_unique<State>()) {}
+ChangeSetCheck::ChangeSetCheck() : state_(std::make_unique<State>()) {}
 
-DiagnosticDevice::~DiagnosticDevice() = default;
+ChangeSetCheck::~ChangeSetCheck() = default;
 
-std::string_view DiagnosticDevice::name() const { return "diagnostic"; }
-
-bool DiagnosticDevice::IsRenderer() const { return false; }
-
-bool DiagnosticDevice::CanCopyOnRequest() const { return false; }
-
-std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
-  // Step 1: log what it received, removals by the paths held before.
-  ++commits_;
+std::expected<void, Error> ChangeSetCheck::Check(const ChangeSet& changes) {
+  // Step 1: log the change set, removals by the paths held before.
+  ++checked_;
   UMBRA_LOG_DEBUG(kDevice,
-                  "diagnostic: commit {}: {} added, {} updated, {} removed",
-                  commits_, DescribeAdded(changes), CountUpdated(changes),
+                  "change set check: change set {}: {} added, {} updated, {} "
+                  "removed",
+                  checked_, DescribeAdded(changes), CountUpdated(changes),
                   CountRemoved(changes));
   TraceAdded(changes);
   LogChanges(changes, *state_);
@@ -1611,20 +1602,18 @@ std::expected<void, Error> DiagnosticDevice::Commit(const ChangeSet& changes) {
   state_ = std::move(state);
   UMBRA_LOG_DEBUG(
       kDevice,
-      "diagnostic: commit {} is consistent; it holds {}, {}, {}, {}, {} "
-      "(state {:016x})",
-      commits_, Counted(CountHeld(state_->prototypes), "prototype"),
+      "change set check: change set {} is consistent; it holds {}, {}, {}, {}, "
+      "{} (state {:016x})",
+      checked_, Counted(CountHeld(state_->prototypes), "prototype"),
       Counted(CountHeld(state_->lights), "light"),
       Counted(CountHeld(state_->materials), "material"),
       Counted(CountHeld(state_->cameras), "camera"),
-      Counted(CountHeld(state_->textures), "texture"), StateDigest(*state_));
+      Counted(CountHeld(state_->textures), "texture"), HeldDigest());
   return {};
 }
 
-std::expected<void, Error> DiagnosticDevice::Render(
-    const FrameParameters& /*frame*/, PassCounter& /*passes*/,
-    HostFilm& /*film*/, BatchLog& /*batches*/) {
-  return {};
+std::uint64_t ChangeSetCheck::HeldDigest() const {
+  return StateDigest(*state_);
 }
 
 }  // namespace umbra::device
