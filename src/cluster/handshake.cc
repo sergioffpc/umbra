@@ -4,11 +4,18 @@
 // How the greetings are written, read and checked.
 //
 // 1. A greeting's payload is the magic "UMBR", then the version, the role
-//    and the session, each a little-endian 32-bit number.
+//    and the session, each a little-endian 32-bit number, then the build:
+//    its version and its commit, each a little-endian 32-bit length and
+//    that many bytes of printable ASCII.
 // 2. Reading one, the magic is checked first, so that a peer that is not
-//    umbra is refused before its bytes are read as a version; then the
-//    version, so that two versions refuse each other naming both; then the
-//    role and the session, which only an umbra of the same version sends.
+//    umbra is refused before its bytes are read as a version. Each length
+//    is checked against kMaxBuildFieldBytes before the bytes it counts are
+//    read, each byte is printable, so that a peer's build reaches the log
+//    as text, and nothing may follow the commit.
+// 3. Then the version and the build are compared with this end's, the
+//    version first, so that two versions or two builds refuse each other
+//    naming both; then the role and the session, which only the same build
+//    sends.
 
 #include "handshake.h"
 
@@ -19,8 +26,11 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "bytes.h"
 #include "umbra/cluster/connection.h"
@@ -43,14 +53,19 @@ constexpr std::array<std::byte, 4> kMagic = {
     std::byte{'R'},
 };
 
-// Where each field of a greeting's payload starts, in bytes.
+// Where each fixed field of a greeting's payload starts, in bytes.
 constexpr std::size_t kVersionOffset = 4;
 // See kVersionOffset.
 constexpr std::size_t kRoleOffset = 8;
 // See kVersionOffset.
 constexpr std::size_t kSessionOffset = 12;
+// Where the build starts, after the fixed fields.
+constexpr std::size_t kBuildOffset = 16;
 
-static_assert(kSessionOffset + sizeof(std::uint32_t) == kGreetingBytes);
+static_assert(kSessionOffset + sizeof(std::uint32_t) == kBuildOffset);
+static_assert(kBuildOffset +
+                  (2 * (sizeof(std::uint32_t) + kMaxBuildFieldBytes)) ==
+              kMaxGreetingBytes);
 
 // The kUnavailable error of a handshake that failed for `reason`.
 Error Failed(std::string_view reason) {
@@ -58,14 +73,84 @@ Error Failed(std::string_view reason) {
           std::format("the handshake failed: {}", reason)};
 }
 
-// The error of a peer, `peer_name` ("the coordinator"), that speaks
-// protocol version `peer` to an umbra of version `own`.
-Error VersionMismatch(std::string_view peer_name, std::uint32_t peer,
-                      std::uint32_t own) {
-  return {ErrorCode::kUnavailable,
-          std::format("{} speaks protocol version {} and this umbra version "
-                      "{}; both must be the same",
-                      peer_name, peer, own)};
+// The refusal of a peer, `peer_name` ("the coordinator"), whose greeting
+// `peer` is of another protocol version or build than this umbra's,
+// `version` and `build`; none when it is of both. The version is compared
+// first: a peer of another protocol is refused for it, whatever its build.
+std::optional<Error> Mismatch(std::string_view peer_name, const Greeting& peer,
+                              std::uint32_t version, const Build& build) {
+  if (peer.version != version) {
+    return Error(ErrorCode::kFailedPrecondition,
+                 std::format("{} speaks protocol version {} and this umbra "
+                             "version {}; both must be the same",
+                             peer_name, peer.version, version));
+  }
+  if (peer.build != build) {
+    return Error(
+        ErrorCode::kFailedPrecondition,
+        std::format("{} is {} and this one is {}; every machine of "
+                    "a cluster runs the same build of umbra",
+                    peer_name, FormatBuild(peer.build), FormatBuild(build)));
+  }
+  return std::nullopt;
+}
+
+// Takes a little-endian 32-bit number off the front of `rest`; none when it
+// holds fewer bytes.
+std::optional<std::uint32_t> TakeNumber(std::span<const std::byte>& rest) {
+  if (rest.size() < sizeof(std::uint32_t)) {
+    return std::nullopt;
+  }
+  const auto number =
+      GetBytes<std::uint32_t>(rest.first<sizeof(std::uint32_t)>());
+  rest = rest.subspan(sizeof(std::uint32_t));
+  return number;
+}
+
+// Whether `character` is printable ASCII, from the space to the tilde.
+bool IsPrintable(char character) {
+  return character >= ' ' && character <= '~';
+}
+
+// Whether `field` may be a string of a greeting's build: printable ASCII,
+// at most kMaxBuildFieldBytes.
+bool IsGreetingField(std::string_view field) {
+  return field.size() <= kMaxBuildFieldBytes &&
+         std::ranges::all_of(field, IsPrintable);
+}
+
+// Takes a string of the build off the front of `rest`, its length then its
+// bytes; none when it is longer than kMaxBuildFieldBytes, longer than
+// `rest`, or holds a byte that is not printable ASCII.
+std::optional<std::string> TakeBuildField(std::span<const std::byte>& rest) {
+  const auto length = TakeNumber(rest);
+  if (!length.has_value() || *length > kMaxBuildFieldBytes ||
+      *length > rest.size()) {
+    return std::nullopt;
+  }
+  const std::span<const std::byte> bytes = rest.first(*length);
+  rest = rest.subspan(*length);
+  std::string field(bytes.size(), '\0');
+  std::ranges::transform(bytes, field.begin(), [](std::byte byte) {
+    return static_cast<char>(byte);
+  });
+  if (!std::ranges::all_of(field, IsPrintable)) {
+    return std::nullopt;
+  }
+  return field;
+}
+
+// Writes `field`, a string of the build, at the front of `out`, its length
+// then its bytes, and returns what of `out` follows it. `out` has room.
+std::span<std::byte> PutBuildField(std::string_view field,
+                                   std::span<std::byte> out) {
+  PutBytes(static_cast<std::uint32_t>(field.size()),
+           out.first<sizeof(std::uint32_t)>());
+  out = out.subspan(sizeof(std::uint32_t));
+  std::ranges::transform(field, out.begin(), [](char character) {
+    return static_cast<std::byte>(character);
+  });
+  return out.subspan(field.size());
 }
 
 // Whether `role` is a role, rather than another number off the wire.
@@ -73,8 +158,39 @@ bool IsRole(ConnectionRole role) {
   return role == ConnectionRole::kControl || role == ConnectionRole::kData;
 }
 
+// The greeting whose payload is `payload`; none when it is not a
+// greeting's: too short, without the magic, with a string of the build
+// that TakeBuildField refuses, or with bytes after the commit.
+std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
+  if (payload.size() < kBuildOffset ||
+      !std::ranges::equal(payload.first<kMagic.size()>(), kMagic)) {
+    return std::nullopt;
+  }
+  std::span<const std::byte> rest = payload.subspan(kBuildOffset);
+  auto build_version = TakeBuildField(rest);
+  auto build_commit = TakeBuildField(rest);
+  if (!build_version.has_value() || !build_commit.has_value() ||
+      !rest.empty()) {
+    return std::nullopt;
+  }
+  const auto field = [&](std::size_t offset) {
+    return GetBytes<std::uint32_t>(
+        payload.subspan(offset).first<sizeof(std::uint32_t)>());
+  };
+  return Greeting{
+      .version = field(kVersionOffset),
+      .role = static_cast<ConnectionRole>(field(kRoleOffset)),
+      .session = field(kSessionOffset),
+      .build =
+          {
+              .version = std::move(*build_version),
+              .commit = std::move(*build_commit),
+          },
+  };
+}
+
 // Waits at most `timeout` for a greeting of `kind` and decodes it, having
-// checked its kind, its size and its magic.
+// checked its kind.
 std::expected<Greeting, Error> AwaitGreeting(
     Connection& connection, MessageKind kind,
     std::chrono::milliseconds timeout) {
@@ -90,21 +206,13 @@ std::expected<Greeting, Error> AwaitGreeting(
     return std::unexpected(Failed(std::format(
         "the connection closed before the {}", MessageKindName(kind))));
   }
-  const std::span<const std::byte> payload = received->payload;
-  if (received->kind != kind || payload.size() != kGreetingBytes ||
-      !std::ranges::equal(payload.first<kMagic.size()>(), kMagic)) {
+  auto greeting =
+      received->kind == kind ? DecodeGreeting(received->payload) : std::nullopt;
+  if (!greeting.has_value()) {
     return std::unexpected(Failed(
         std::format("the peer sent no umbra {}", MessageKindName(kind))));
   }
-  const auto field = [&](std::size_t offset) {
-    return GetBytes<std::uint32_t>(
-        payload.subspan(offset).first<sizeof(std::uint32_t)>());
-  };
-  return Greeting{
-      .version = field(kVersionOffset),
-      .role = static_cast<ConnectionRole>(field(kRoleOffset)),
-      .session = field(kSessionOffset),
-  };
+  return std::move(*greeting);
 }
 
 }  // namespace
@@ -112,13 +220,25 @@ std::expected<Greeting, Error> AwaitGreeting(
 std::expected<void, Error> SendGreeting(Connection& connection,
                                         MessageKind kind,
                                         const Greeting& greeting) {
-  std::array<std::byte, kGreetingBytes> payload{};
+  const Build& build = greeting.build;
+  if (!IsGreetingField(build.version) || !IsGreetingField(build.commit)) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("a greeting's build, {}, is not printable ASCII of at "
+                    "most {} bytes a string",
+                    FormatBuild(build), kMaxBuildFieldBytes)));
+  }
+  std::array<std::byte, kMaxGreetingBytes> payload{};
   const auto out = std::span(payload);
   std::ranges::copy(kMagic, out.begin());
   PutBytes(greeting.version, out.subspan<kVersionOffset, 4>());
   PutBytes(greeting.role, out.subspan<kRoleOffset, 4>());
   PutBytes(greeting.session, out.subspan<kSessionOffset, 4>());
-  return connection.Send(kind, payload);
+  const std::span<std::byte> after_version =
+      PutBuildField(build.version, out.subspan(kBuildOffset));
+  const std::span<std::byte> after_commit =
+      PutBuildField(build.commit, after_version);
+  return connection.Send(kind, out.first(out.size() - after_commit.size()));
 }
 
 std::expected<std::uint32_t, Error> AwaitWelcome(
@@ -129,9 +249,9 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
   if (!welcome.has_value()) {
     return std::unexpected(welcome.error());
   }
-  if (welcome->version != hello.version) {
-    return std::unexpected(
-        VersionMismatch("the coordinator", welcome->version, hello.version));
+  if (auto mismatch =
+          Mismatch("the coordinator", *welcome, hello.version, hello.build)) {
+    return std::unexpected(std::move(*mismatch));
   }
   const bool is_answer =
       welcome->role == hello.role && welcome->session != 0 &&
@@ -148,15 +268,22 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
 
 std::expected<Greeting, Error> AwaitHello(Connection& connection,
                                           std::uint32_t version,
+                                          const Build& build,
                                           std::chrono::milliseconds timeout) {
-  const auto hello = AwaitGreeting(connection, MessageKind::kHello, timeout);
+  auto hello = AwaitGreeting(connection, MessageKind::kHello, timeout);
   if (!hello.has_value()) {
     return std::unexpected(hello.error());
   }
-  if (hello->version != version) {
-    // The welcome tells the worker this end's version, so that its own
-    // error names both; the refusal stands whether or not it arrives.
-    const Greeting refusal{.version = version, .role = hello->role};
+  if (auto mismatch = Mismatch("the worker", *hello, version, build)) {
+    // The welcome tells the worker this end's version and build, so that
+    // its own error names both; the refusal stands whether or not it
+    // arrives.
+    const Greeting refusal{
+        .version = version,
+        .role = hello->role,
+        .session = 0,
+        .build = build,
+    };
     if (const auto told =
             SendGreeting(connection, MessageKind::kWelcome, refusal);
         !told.has_value()) {
@@ -164,15 +291,14 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
                       told.error().message());
     }
     connection.Close();
-    return std::unexpected(
-        VersionMismatch("the worker", hello->version, version));
+    return std::unexpected(std::move(*mismatch));
   }
   if (!IsRole(hello->role)) {
     return std::unexpected(
         Failed(std::format("a hello for a connection of role {}",
                            static_cast<std::uint32_t>(hello->role))));
   }
-  return *hello;
+  return hello;
 }
 
 void WarnRefused(const Endpoint& peer, const Error& reason) {

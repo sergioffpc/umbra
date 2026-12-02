@@ -18,26 +18,33 @@
 // only listens, so it needs to know no worker in advance. Each connection
 // opens with two greetings, the worker's hello and the coordinator's
 // welcome, each the magic "UMBR", the protocol version of the end that
-// sends it (include/umbra/cluster/message.h), the connection's role and a
-// session id:
+// sends it (include/umbra/cluster/message.h), the connection's role, a
+// session id and the Build of umbra that sends it:
 //
 //   worker                                 coordinator
 //   ── control connection ─────────────────────────────
-//   hello   (version, control, 0)    ───►  checks the version, gives the
-//                                          next session id, counting up
-//                                          from 1
-//           ◄───  welcome (version, control, id)
-//   checks the version
+//   hello   (version, control, 0,        ───►  checks the version and the
+//            build)                            build, gives the next
+//                                              session id, counting up
+//                                              from 1
+//           ◄───  welcome (version, control, id, build)
+//   checks the version and the build
 //   ── data connection ────────────────────────────────
-//   hello   (version, data, id)      ───►  checks the version and pairs
-//                                          the connection with control id
-//           ◄───  welcome (version, data, id)
+//   hello   (version, data, id, build)   ───►  checks them and pairs the
+//                                              connection with control id
+//           ◄───  welcome (version, data, id, build)
 //
-// Both ends check the version. A coordinator that finds the worker's
-// differs answers with its own version and a session id of 0, and closes the
-// connection; each end then fails with an error that names both versions.
-// The frame's header and the greetings never change from one version to the
-// next, so any two versions get that far. The magic refuses a peer that is
+// Both ends check the version and the build. A cluster runs one build of
+// umbra, the same version built from the same commit, since two builds may
+// compute a sample pass differently and a film of passes from two builds
+// is an image of neither
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the protocol
+// version stays 1, and only the build tells two builds apart. A
+// coordinator that finds the worker's version or build differs answers
+// with its own and a session id of 0, and closes the connection; each end
+// then fails with an error that names both versions, or both builds. The
+// frame's header and the greetings are laid out alike in every build, so
+// any two builds get that far. The magic refuses a peer that is
 // not umbra before its bytes are read as a version. A coordinator holds a
 // control connection without its data connection for kHandshakeTimeout at
 // most.
@@ -90,6 +97,28 @@ struct Endpoint {
 // `endpoint` as people write it, "10.0.0.5:7300".
 [[nodiscard]] std::string FormatEndpoint(const Endpoint& endpoint);
 
+// A build of umbra (GLOSSARY.md, "Build"): one version of umbra built from
+// one commit, which a greeting carries so that two builds refuse each
+// other. The commit is all it knows of the sources: two builds of one
+// commit with uncommitted changes, each "-dirty", or two built outside a
+// git checkout, each "unknown", are the same build to it.
+struct Build {
+  // The version of umbra, "MAJOR.MINOR.PATCH" (include/umbra/core/version.h).
+  std::string version;
+  // The commit it was built from, as include/umbra/core/build_info.h gives
+  // it: a full hash, "-dirty" after it when tracked files had changes.
+  std::string commit;
+
+  // Whether both the version and the commit are equal: the same build.
+  [[nodiscard]] bool operator==(const Build&) const = default;
+};
+
+// The build of this umbra, from core::Version and core::GetBuildInfo.
+[[nodiscard]] Build ThisBuild();
+
+// `build` as people read it, "umbra 0.4.0 built from 1a2b3c...".
+[[nodiscard]] std::string FormatBuild(const Build& build);
+
 // A worker's two connections to its coordinator, once both have opened, as
 // either end holds them. Destroying it closes them.
 struct Link {
@@ -119,8 +148,8 @@ class Listener {
   // none when no worker finished within `timeout`. A handshake under way
   // when the timeout passes may finish first, so over TCP a call may last up
   // to kHandshakeTimeout longer. A worker whose
-  // handshake fails, such as one of another protocol version, is refused
-  // with a warning, and the wait goes on. Fails with kUnavailable only when
+  // handshake fails, such as one of another build, is refused with a
+  // warning, and the wait goes on. Fails with kUnavailable only when
   // the listener itself fails. Called from one thread at a time.
   [[nodiscard]] virtual std::expected<std::optional<Link>, core::Error> Accept(
       std::chrono::milliseconds timeout) = 0;
@@ -141,9 +170,11 @@ class Dialer {
 
   // Opens the control connection to the coordinator at `coordinator`, then
   // the data connection, each with its greetings, and gives the Link. Fails
-  // with kUnavailable when the coordinator cannot be reached, does not
-  // answer within kHandshakeTimeout, or refuses the worker, as when their
-  // protocol versions differ, which the error names.
+  // with kFailedPrecondition when the coordinator is of another build or
+  // protocol version, which the error names, both its and this umbra's:
+  // the worker would be refused on every try. Fails with kUnavailable when
+  // the coordinator cannot be reached, does not answer within
+  // kHandshakeTimeout, or refuses the worker otherwise.
   [[nodiscard]] virtual std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) = 0;
 

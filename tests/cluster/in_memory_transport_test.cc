@@ -12,6 +12,13 @@
 // both ends with an error that names both versions, so that a person
 // knows which machine to upgrade.
 //
+// The protocol is internal to a build of umbra, and two builds may compute
+// a sample pass differently, so a cluster runs one build
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md): each greeting also
+// carries its sender's build, its version and its commit, and two builds
+// refuse each other alike, naming both, even when their protocol versions
+// agree.
+//
 // The transport in memory runs both ends' handshake in one call, from one
 // thread, so these tests are deterministic. The failures of a peer that
 // closes or sends garbage need a socket, and are in tcp_transport_test.cc.
@@ -48,6 +55,25 @@ constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
 // newer release. Far from kProtocolVersion, so that neither number's
 // digits are part of the other's in an error's text.
 constexpr std::uint32_t kOtherVersion = kProtocolVersion + 41;
+
+// A build other than this umbra's that speaks its protocol: the same
+// version, built from another commit, as of a machine left on a branch's
+// earlier commit.
+Build OtherCommit() {
+  return {.version = ThisBuild().version,
+          .commit = "0123456789abcdef0123456789abcdef01234567"};
+}
+
+// A build other than this umbra's, built from the same commit and of
+// another version, as of a release tagged on it after the fact.
+Build OtherVersion() {
+  return {.version = "99.98.97", .commit = ThisBuild().commit};
+}
+
+// Whether `text` names both the version and the commit of `build`.
+bool NamesBuild(std::string_view text, const Build& build) {
+  return text.contains(build.version) && text.contains(build.commit);
+}
 
 // A Receive's timeout; the transport in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
@@ -110,7 +136,8 @@ TEST(InMemoryTransportTest, GivesEachWorkerItsOwnSession) {
 }
 
 // A worker of another version is refused on both ends. The worker's
-// Connect fails with kUnavailable, naming its version and the
+// Connect fails with kFailedPrecondition, since trying again changes
+// nothing, naming its version and the
 // coordinator's, which the coordinator's welcome told it. The coordinator
 // gives no Link for it, and warns, naming both versions too.
 TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherVersion) {
@@ -120,7 +147,7 @@ TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherVersion) {
   const std::string warning = testing::internal::GetCapturedStderr();
 
   ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
   const std::string_view error = worker.error().message();
   EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
   EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;
@@ -141,7 +168,7 @@ TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherVersion) {
   const std::string warning = testing::internal::GetCapturedStderr();
 
   ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
   const std::string_view error = worker.error().message();
   EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
   EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;
@@ -170,6 +197,66 @@ TEST(InMemoryTransportTest, AcceptsAWorkerAfterRefusingOne) {
     FAIL() << "the worker's connections were not accepted";
   }
   EXPECT_EQ((*accepted)->session, worker->session);
+}
+
+// A worker of this umbra's build pairs with a coordinator of the same
+// build, which is what every other test of this file connects; here both
+// builds are named, so that the check compares them rather than finding
+// one end's missing.
+TEST(InMemoryTransportTest, PairsAWorkerOfItsBuild) {
+  InMemoryNetwork network(kProtocolVersion, ThisBuild());
+  const auto worker =
+      network.ConnectSpeaking(kCoordinator, kProtocolVersion, ThisBuild());
+  ASSERT_TRUE(worker.has_value()) << worker.error().message();
+  const auto accepted = network.Accept(kNow);
+  ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
+  EXPECT_TRUE(accepted->has_value());
+}
+
+// A worker of another build, built from another commit, is refused on both
+// ends, though its protocol version is the coordinator's: its passes might
+// not be the coordinator's passes. Its Connect fails with
+// kFailedPrecondition, naming both builds, the coordinator's from its
+// welcome; the coordinator gives no Link for it, and warns, naming both.
+TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherBuild) {
+  InMemoryNetwork network;
+  testing::internal::CaptureStderr();
+  const auto worker =
+      network.ConnectSpeaking(kCoordinator, kProtocolVersion, OtherCommit());
+  const std::string warning = testing::internal::GetCapturedStderr();
+
+  ASSERT_FALSE(worker.has_value());
+  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = worker.error().message();
+  EXPECT_TRUE(NamesBuild(error, OtherCommit())) << error;
+  EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
+
+  EXPECT_TRUE(NamesBuild(warning, OtherCommit())) << warning;
+  EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
+  const auto accepted = network.Accept(kNow);
+  ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
+  EXPECT_FALSE(accepted->has_value());
+}
+
+// A coordinator of another build, of another version from the same commit,
+// refuses a worker of this one alike: a build is its version and its
+// commit, and either differing makes another build.
+TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
+  InMemoryNetwork network(kProtocolVersion, OtherVersion());
+  testing::internal::CaptureStderr();
+  const auto worker = network.Connect(kCoordinator);
+  const std::string warning = testing::internal::GetCapturedStderr();
+
+  ASSERT_FALSE(worker.has_value());
+  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = worker.error().message();
+  EXPECT_TRUE(NamesBuild(error, OtherVersion())) << error;
+  EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
+  EXPECT_TRUE(NamesBuild(warning, OtherVersion())) << warning;
+  EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
+  const auto accepted = network.Accept(kNow);
+  ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
+  EXPECT_FALSE(accepted->has_value());
 }
 
 }  // namespace

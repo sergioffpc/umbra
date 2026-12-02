@@ -5,13 +5,16 @@ The transport between a coordinator and its workers
 `docs/adr/0024-workers-find-their-coordinator-by-mdns.md`): the two
 connections a worker opens to its coordinator, the framing of every message
 on them, and the handshake that opens them and refuses a peer of another
-protocol version. It runs over TCP between machines, or in memory, in one
-process, with no network. It depends only on `core`.
+build of umbra or another protocol version
+(`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`). It runs over TCP
+between machines, or in memory, in one process, with no network. It
+depends only on `core`.
 
 Public headers (`include/umbra/cluster/`):
 
 - `message.h`: the protocol version, the kinds of message and the largest
-  payload of each, checked before a payload is read.
+  payload of each, checked before a payload is read; the largest greeting
+  and the longest string of its build.
 - `frame.h`: the frame of a message, its payload's length and its kind,
   little-endian, and the reader that rebuilds messages from a stream of
   bytes.
@@ -20,9 +23,9 @@ Public headers (`include/umbra/cluster/`):
   that cross it; over TCP, it also gives the state of its link: the
   segments sent and sent again, the round trip, and how far this machine
   lets a data connection's buffers grow.
-- `transport.h`: the handshake, a worker's `Link` of two connections, and
-  the interfaces of each end: the coordinator's `Listener`, the worker's
-  `Dialer`.
+- `transport.h`: the handshake, the `Build` of umbra each greeting
+  carries, a worker's `Link` of two connections, and the interfaces of each
+  end: the coordinator's `Listener`, the worker's `Dialer`.
 - `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY` on the
   control connection, socket buffers sized for the bandwidth times the
   round trip on the data connection.

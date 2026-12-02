@@ -32,15 +32,25 @@ namespace umbra::cluster {
 // versions refuse each other when their connections open
 // (include/umbra/cluster/transport.h). It stays 1: the protocol is internal
 // to a build of umbra, every machine of a cluster running the same one, so
-// it changes without a new version
+// it changes without a new version, and the handshake refuses a peer of
+// another build by the build its greeting carries
 // (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 inline constexpr std::uint32_t kProtocolVersion = 1;
 
-// The bytes of a greeting's payload: four little-endian 32-bit fields, the
-// magic, the protocol version, the connection's role and the session id
-// (src/cluster/handshake.h). Its layout never changes from one version to
-// the next, so that two versions can always tell each other theirs.
-inline constexpr std::uint64_t kGreetingBytes = 16;
+// The most bytes of each of the two strings of a build in a greeting, its
+// version and its commit: far above a version's "MAJOR.MINOR.PATCH" and a
+// commit's hash of 64 hexadecimal digits, "-dirty" after it, or "unknown".
+inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
+
+// The largest payload of a greeting: four little-endian 32-bit fields, the
+// magic, the protocol version, the connection's role and the session id,
+// then the build of umbra that sends it, its version and its commit, each a
+// little-endian 32-bit length and at most kMaxBuildFieldBytes bytes
+// (src/cluster/handshake.h). Every build lays it out alike, the fixed
+// fields first and the build after them, so that two builds can tell each
+// other theirs.
+inline constexpr std::uint64_t kMaxGreetingBytes =
+    16 + (2 * (4 + kMaxBuildFieldBytes));
 
 // The largest payload of a small message, those of the control connection
 // but the greetings: a worker's devices, a render product's frame
@@ -63,12 +73,13 @@ enum class MessageKind : std::uint32_t {
   // refused, so that a frame of zeros is.
   kNone = 0,
   // The first message of a connection, from the worker that opened it: who
-  // it is and what the connection is for. A greeting of kGreetingBytes.
+  // it is and what the connection is for. A greeting, of at most
+  // kMaxGreetingBytes.
   kHello = 1,
-  // The coordinator's answer to a hello: its own protocol version and the
-  // worker's session id. A greeting of kGreetingBytes; when the versions
-  // differ, the session id is 0 and the coordinator closes the connection
-  // after it.
+  // The coordinator's answer to a hello: its own protocol version and
+  // build, and the worker's session id. A greeting, of at most
+  // kMaxGreetingBytes; when the versions or the builds differ, the session
+  // id is 0 and the coordinator closes the connection after it.
   kWelcome = 2,
   // A worker's first message once its connections are open, on its
   // control connection: its machine and the devices it renders on.

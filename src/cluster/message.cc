@@ -19,7 +19,7 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
       return std::nullopt;
     case MessageKind::kHello:
     case MessageKind::kWelcome:
-      return kGreetingBytes;
+      return kMaxGreetingBytes;
     case MessageKind::kHeartbeat:
     case MessageKind::kEnd:
       return 0;

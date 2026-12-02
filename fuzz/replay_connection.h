@@ -23,12 +23,21 @@
 #include <vector>
 
 #include "umbra/cluster/connection.h"
+#include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::fuzz {
+
+// The build of umbra of every recorded stream: the seeds' greetings carry
+// it, and the fuzz target reads them as an end of it. Fixed rather than
+// cluster::ThisBuild, so that the corpus does not change with each commit
+// and its greetings get past the check of the build to what follows.
+[[nodiscard]] inline cluster::Build RecordedBuild() {
+  return {.version = "0.0.0", .commit = "recorded"};
+}
 
 // One end of a connection, whose peer sent `stream`. Used from one thread.
 class ReplayConnection final : public cluster::Connection {

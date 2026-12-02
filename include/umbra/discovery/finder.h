@@ -10,8 +10,9 @@
 // What a cluster is is in include/umbra/discovery/cluster.h.
 //
 // A worker's life is a loop around Next: it finds a coordinator, connects
-// to it and joins it, or fails and backs off; when it leaves, it searches
-// again, for the next coordinator of its cluster
+// to it and joins it, or fails and backs off, or is refused, as of another
+// build, and ignores it; when it leaves, it searches again, for the next
+// coordinator of its cluster
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
 #ifndef UMBRA_DISCOVERY_FINDER_H_
@@ -61,6 +62,12 @@ class Finder {
   // next Next returns it again after a wait of 1 s, doubling to 30 s, unless
   // a new coordinator is announced first.
   void Failed();
+
+  // Records that the coordinator Next returned refused the worker at the
+  // handshake, as one of another build of umbra: Next does not return it
+  // again until it withdraws its announcement or its records expire, or
+  // another coordinator of the cluster is announced.
+  void Refused();
 
   // Records that the worker joined `coordinator`, which Next returned:
   // Next returns it no more until the worker leaves it.

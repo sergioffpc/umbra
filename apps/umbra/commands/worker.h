@@ -8,8 +8,9 @@
 // until SIGINT or SIGTERM stops it: in a run, it first leaves it cleanly,
 // returning the passes it did not render, and a second signal ends it at
 // once. --interface limits the search and the connection to one network
-// interface. It says on stderr when it finds a coordinator, joins it, and
-// when the run ends or the coordinator is gone.
+// interface. It says on stderr when it finds a coordinator, joins it or
+// ignores it, as one of another build, and when the run ends or the
+// coordinator is gone.
 //
 // 1. Check its options, initialize the libraries, resolve its devices
 //    (apps/umbra/devices.h) and open the mDNS sockets.

@@ -36,8 +36,8 @@
 // while nobody reads it (tcp(7)). The heartbeats notice a silent peer
 // sooner; keepalive notices a dead one whose connection nothing reads.
 //
-// Neither end checks who it talks to beyond the handshake's magic and
-// version: a cluster runs on a network its machines trust.
+// Neither end checks who it talks to beyond the handshake's magic, version
+// and build: a cluster runs on a network its machines trust.
 //
 // Sources: J. Nagle, "Congestion Control in IP/TCP Internetworks", RFC 896,
 // IETF, 1984, https://www.rfc-editor.org/rfc/rfc896. W. Eddy (ed.),
@@ -159,6 +159,9 @@ class TcpListener final : public Listener {
   // The protocol version it speaks, kProtocolVersion but in a check of the
   // refusal of another.
   std::uint32_t version_ = kProtocolVersion;
+  // The build it is, which its welcomes carry and each hello is checked
+  // against.
+  Build build_ = ThisBuild();
   // The session id the next worker gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ = 1;
   // The workers whose control connection is open and data connection is
@@ -182,6 +185,8 @@ class TcpDialer final : public Dialer {
  private:
   // See the constructor.
   std::uint32_t version_ = kProtocolVersion;
+  // The build it is, which its hellos carry.
+  Build build_ = ThisBuild();
 };
 
 }  // namespace umbra::cluster

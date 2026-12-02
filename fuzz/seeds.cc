@@ -13,8 +13,8 @@
 // 2. cluster_connection_fuzzer: what a connection carries from its first
 //    byte, recorded through a connection in memory
 //    (fuzz/replay_connection.h): each end's greetings, a refusal of
-//    another protocol version, and a control connection's hello followed
-//    by the first messages of a run.
+//    another protocol version and one of another build, and a control
+//    connection's hello followed by the first messages of a run.
 // 3. remote_change_set_fuzzer: an empty change set, and one that adds,
 //    updates and removes prims of every kind: a mesh with primvars,
 //    instances and emission, a light of each shape, a material with a
@@ -125,6 +125,7 @@ void WriteStream(const std::filesystem::path& dir, std::string_view name,
 // Writes the streams of a connection into `dir`.
 void WriteClusterSeeds(const std::filesystem::path& dir) {
   constexpr std::uint32_t kVersion = cluster::kProtocolVersion;
+  const cluster::Build build = RecordedBuild();
   const std::array<std::byte, 8> small{};
   struct Stream {
     std::string_view name;
@@ -136,27 +137,38 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
                   MessageKind::kHello,
                   {.version = kVersion,
                    .role = ConnectionRole::kControl,
-                   .session = 0}},
+                   .session = 0,
+                   .build = build}},
            Stream{"hello-data",
                   MessageKind::kHello,
                   {.version = kVersion,
                    .role = ConnectionRole::kData,
-                   .session = 1}},
+                   .session = 1,
+                   .build = build}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
                   {.version = kVersion,
                    .role = ConnectionRole::kControl,
-                   .session = 1}},
+                   .session = 1,
+                   .build = build}},
            Stream{"welcome-data",
                   MessageKind::kWelcome,
                   {.version = kVersion,
                    .role = ConnectionRole::kData,
-                   .session = 1}},
+                   .session = 1,
+                   .build = build}},
            Stream{"refusal",
                   MessageKind::kWelcome,
                   {.version = kVersion + 1,
                    .role = ConnectionRole::kControl,
-                   .session = 0}},
+                   .session = 0,
+                   .build = build}},
+           Stream{"refusal-build",
+                  MessageKind::kWelcome,
+                  {.version = kVersion,
+                   .role = ConnectionRole::kControl,
+                   .session = 0,
+                   .build = {.version = build.version, .commit = "another"}}},
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
@@ -164,7 +176,10 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.version = kVersion, .role = ConnectionRole::kControl, .session = 0});
+        {.version = kVersion,
+         .role = ConnectionRole::kControl,
+         .session = 0,
+         .build = build});
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);

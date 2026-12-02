@@ -290,6 +290,7 @@ std::optional<Coordinator> Browser::Forget() {
   if (joined_.has_value() && joined_ == known_->coordinator) {
     joined_.reset();
   }
+  refused_.reset();
   known_.reset();
   return forgotten;
 }
@@ -305,7 +306,8 @@ Clock::time_point Browser::RefreshDue() const {
 }
 
 std::optional<Coordinator> Browser::UsableCoordinator() const {
-  if (!known_.has_value() || known_->protocol != protocol_) {
+  if (!known_.has_value() || known_->protocol != protocol_ ||
+      (refused_.has_value() && refused_ == known_->coordinator)) {
     return std::nullopt;
   }
   return known_->coordinator;
@@ -322,6 +324,12 @@ std::optional<Coordinator> Browser::Ready(Clock::time_point now) const {
 void Browser::Failed(Clock::time_point now) {
   next_try_ = now + backoff_;
   backoff_ = std::min<Clock::duration>(2 * backoff_, kMaxBackoff);
+}
+
+void Browser::Refused() {
+  if (known_.has_value()) {
+    refused_ = known_->coordinator;
+  }
 }
 
 void Browser::Joined(const Coordinator& coordinator) {

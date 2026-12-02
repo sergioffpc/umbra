@@ -624,10 +624,21 @@ it asks for.
 If a worker fails, or its connection drops without leaving, during a
 render, the render fails with an error that names it.
 
-A worker ignores a coordinator of another version of umbra's protocol, with
-a warning, once per coordinator. Run the same release of umbra on every
-machine of a cluster: its machines render the passes of one image, and two
-releases may compute a pass differently.
+Every machine of a cluster runs the same build of umbra: the same
+version, built from the same commit, which `umbra version --build-options`
+shows. Its machines render the passes of one image, and two builds may
+compute a pass differently, so a coordinator and a worker of two builds
+refuse each other when the worker connects, each naming both builds. The
+worker then ignores that coordinator, with one warning, until it says
+goodbye, its announcement expires or another takes its place; the coordinator warns of each worker
+it refuses:
+
+```text
+warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator is umbra 0.4.0 built from 8bf805a4c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6 and this one is umbra 0.4.0 built from b3b881c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6; every machine of a cluster runs the same build of umbra
+```
+
+A worker also ignores a coordinator of another version of umbra's
+protocol, with a warning, once per coordinator.
 
 `--interface=<name>`, on either, limits the announcement, the search and
 the socket the coordinator listens on to one network interface, for a
