@@ -54,38 +54,38 @@ using Unsigned = std::common_type_t<std::make_unsigned_t<T>, unsigned>;
 
 }  // namespace internal_wrapping
 
-// Returns a + b modulo 2ᴺ, where N is the width of T.
+// Returns lhs + rhs modulo 2ᴺ, where N is the width of T.
 template <WrappingInteger T>
-UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingAdd(T a, T b) {
+UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingAdd(T lhs, T rhs) {
   using U = internal_wrapping::Unsigned<T>;
-  return static_cast<T>(static_cast<U>(a) + static_cast<U>(b));
+  return static_cast<T>(static_cast<U>(lhs) + static_cast<U>(rhs));
 }
 
-// Returns a − b modulo 2ᴺ, where N is the width of T.
+// Returns lhs − rhs modulo 2ᴺ, where N is the width of T.
 template <WrappingInteger T>
-UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingSub(T a, T b) {
+UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingSub(T lhs, T rhs) {
   using U = internal_wrapping::Unsigned<T>;
-  return static_cast<T>(static_cast<U>(a) - static_cast<U>(b));
+  return static_cast<T>(static_cast<U>(lhs) - static_cast<U>(rhs));
 }
 
-// Returns a · b modulo 2ᴺ, where N is the width of T.
+// Returns lhs · rhs modulo 2ᴺ, where N is the width of T.
 template <WrappingInteger T>
-UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingMul(T a, T b) {
+UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingMul(T lhs, T rhs) {
   using U = internal_wrapping::Unsigned<T>;
-  return static_cast<T>(static_cast<U>(a) * static_cast<U>(b));
+  return static_cast<T>(static_cast<U>(lhs) * static_cast<U>(rhs));
 }
 
-// Returns a shifted left by (shift modulo N) bits, where N is the width of T;
-// the bits shifted out are discarded. A count of N or more is defined: a
-// shift by N leaves a unchanged.
+// Returns `value` shifted left by (shift modulo N) bits, where N is the width
+// of T; the bits shifted out are discarded. A count of N or more is defined: a
+// shift by N leaves `value` unchanged.
 template <WrappingInteger T>
-UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingShl(T a,
+UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingShl(T value,
                                                             unsigned shift) {
   using U = internal_wrapping::Unsigned<T>;
   // N − 1, all ones since N is a power of two: shift & kMask is shift mod N.
   constexpr unsigned kMask =
       std::numeric_limits<std::make_unsigned_t<T>>::digits - 1U;
-  return static_cast<T>(static_cast<U>(a) << (shift & kMask));
+  return static_cast<T>(static_cast<U>(value) << (shift & kMask));
 }
 
 }  // namespace umbra::core
