@@ -112,7 +112,8 @@ control connection would stay on TCP.
 - How evenly the machines finish depends on the size of a block: a larger
   block costs fewer round trips, and leaves a slower machine more work to
   finish once the counter is exhausted.
-- With a display, the coordinator shows its own devices' mirrors and the
-  films workers send as they render. How often a worker sends one is a
-  constant of umbra's, so a display costs bandwidth on the data connection.
+- With a display, the coordinator shows the copies its own devices make
+  when it asks, and the films workers send as they render. How often a
+  worker sends one is a constant of umbra's, so a display costs bandwidth on
+  the data connection.
 - Nothing in the protocol is encrypted; its security is the network's.

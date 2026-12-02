@@ -89,15 +89,18 @@ merge is done; the denoiser then runs on the merged buffers, as before.
 
 A display, when the render has one, shows the product from a host thread of
 its own, which the render pass starts as the product starts and stops once
-the merge is done. Only when a display is present, each device copies its
-film and its count of passes into a mirror in host memory after every
-batch, from its own thread: a GPU through a device-to-host copy. Every few
-hundred milliseconds the display's thread merges the mirrors as the merge
-above does and hands the whole data window to the display, which shows the
-mean of the samples rendered so far: a noisy image that clears as the
-passes go. Nothing the devices run waits for the display: a slow or lost
-display delays only its own thread. A render without a display copies no
-film until the merge.
+the merge is done. Every few hundred milliseconds the display's thread
+asks the devices for copies of their films, as a periodic checkpoint does
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), and each device,
+after the batch it is rendering, copies its film and its count of passes
+into host memory, from its own thread: a GPU through a device-to-host copy.
+The display's thread then merges the copies as the merge above does and
+hands the whole data window to the display, which shows the mean of the
+samples rendered so far: a noisy image that clears as the passes go.
+Nothing the devices run waits for the display: a slow or lost display
+delays only its own thread, and costs each device one copy of its film per
+request, never one per batch. A device that nothing asks copies no film
+until the merge.
 
 ## Progress
 
@@ -155,8 +158,9 @@ weighted merge work unchanged with counts per pixel.
   image is identical up to rounding.
 - Each device's film is as large as the data window, so host memory holds
   the window once per CPU device, and each GPU holds it once; with a
-  display, host memory also holds a mirror of every device's film, and every
-  batch copies a film across the PCIe bus or between nodes.
+  display, host memory also holds a copy of every device's film, and every
+  request of the display copies each film across the PCIe bus or between
+  nodes.
 - The render buffers are written once per product, by the merge.
 - Since every sample weighs 1, the pixel filter must be non-negative: a
   filter with negative lobes would need signed weights.

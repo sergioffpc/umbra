@@ -23,8 +23,8 @@
 // 4. That device renders a product by preparing it once, then taking
 //    batches of up to kPassesPerLaunch passes from the counter, rendering
 //    each in one launch over the whole data window, and having the module
-//    copy its film into the host's after every batch for a display, or
-//    once after the last.
+//    copy its film into the host's after a batch when a copy request
+//    asks, and once after the last.
 
 #include "umbra/device/gpu/module.h"
 
@@ -181,9 +181,9 @@ class ModuleBackedDevice final : public device::Device {
 
   // Takes batches of kPassesPerLaunch passes, renders each in one launch
   // and waits for it before it takes the next, then has the module copy
-  // the film into `film`, as a FilmHandOff decides: after every batch when
-  // `frame` asks for it or a copy is requested, and once after the last
-  // when no copy holds it yet. The loop runs here, on the host thread
+  // the film into `film`, as a FilmHandOff decides: after the batch that
+  // follows a copy request, and once after the last when no copy holds it
+  // yet. The loop runs here, on the host thread
   // that drives the GPU, so each batch is recorded into `batches` on this
   // side of the module, and no record crosses it.
   [[nodiscard]] std::expected<void, Error> Render(

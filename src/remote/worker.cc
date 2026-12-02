@@ -670,7 +670,6 @@ void Service::RenderProduct(const internal::ProductMessage& message,
                             std::chrono::steady_clock::time_point start) {
   device::FrameParameters frame = message.frame;
   frame.vars = message.vars;
-  frame.mirroring = device::FilmMirroring::kAtTheEnd;
   const std::optional<device::FilmLayout> layout = device::PlanFilm(frame);
   if (!layout.has_value()) {
     Fail(std::format("product {} has more vars than a film holds",

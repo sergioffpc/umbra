@@ -41,4 +41,5 @@ Sources (`src/device/cpu/`):
   of the batch it renders; and the render of the sample passes it takes,
   `kPassesPerBatch` at a time, each batch spread over the data window's
   rows and `[[clang::nonblocking]]` within it, and the copy of its film
-  into the host's after each batch for a display, or once at the end.
+  into the host's after a batch when a `CopyRequest` asks, and once at the
+  end.

@@ -24,9 +24,9 @@
 //    taken into each var's plane of the film as a running mean over the
 //    passes the device has rendered.
 // 5. The film and the ranges of the passes it holds are copied into the
-//    host's film as device::FilmHandOff decides: after every batch when a
-//    display asks for it, after the batch that follows a copy request of a
-//    checkpoint, and once after the last batch when no copy holds it yet.
+//    host's film as device::FilmHandOff decides: after the batch that
+//    follows a copy request, and once after the last batch when no copy
+//    holds it yet.
 
 #include "render.h"
 

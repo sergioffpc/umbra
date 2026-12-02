@@ -30,7 +30,7 @@ namespace umbra::device {
 namespace {
 
 // The arguments of a case, in the order RenderThroughputCases names them.
-enum Argument : std::uint8_t { kWindow, kPasses, kVars, kDisplay };
+enum Argument : std::uint8_t { kWindow, kPasses, kVars };
 
 // What a configuration's first case measured once, outside its timed loop:
 // it is the same for every repetition.
@@ -107,9 +107,9 @@ std::expected<RenderFigures, core::Error> MeasureOnce(
     HostFilm& film) {
   // Never destroyed, as the devices are not: the figures last the process.
   static auto* const figures = new std::map<std::string, RenderFigures>();
-  const std::string key = std::format(
-      "{}/{}/{}/{}/{}", state.name(), state.range(kWindow),
-      state.range(kPasses), state.range(kVars), state.range(kDisplay));
+  const std::string key =
+      std::format("{}/{}/{}/{}", state.name(), state.range(kWindow),
+                  state.range(kPasses), state.range(kVars));
   if (const auto found = figures->find(key); found != figures->end()) {
     return found->second;
   }
@@ -169,7 +169,6 @@ void RenderThroughput(benchmark::State& state, Device& device) {
   const Image image = WindowImage(state.range(kWindow));
   const auto pixels = static_cast<std::size_t>(image.window.width()) *
                       static_cast<std::size_t>(image.window.height());
-  const bool display = state.range(kDisplay) != 0;
   RenderBuffers buffers(pixels);
   const std::array all_vars = {
       FilmVar{
@@ -183,7 +182,7 @@ void RenderThroughput(benchmark::State& state, Device& device) {
       FilmVar{
           .source = VarSource::kDepth, .pixels = buffers.depth, .channels = 1},
   };
-  const FrameParameters plain{
+  const FrameParameters frame{
       .shutter = {},
       .camera = CameraId{0},
       .image = image,
@@ -191,9 +190,6 @@ void RenderThroughput(benchmark::State& state, Device& device) {
       .vars = std::span(all_vars).first(
           static_cast<std::size_t>(state.range(kVars))),
   };
-  FrameParameters shown = plain;
-  shown.mirroring = FilmMirroring::kEveryBatch;
-  const FrameParameters& frame = display ? shown : plain;
   // One film for every render, grown by the first: a render pass makes
   // one per product, which its first copy grows, outside Render's time.
   HostFilm film;
@@ -205,23 +201,12 @@ void RenderThroughput(benchmark::State& state, Device& device) {
     state.SkipWithError(std::string(figures.error().message()));
     return;
   }
-  std::chrono::steady_clock::duration shown_time{};
-  std::chrono::steady_clock::duration plain_time{};
   for (auto _ : state) {
-    if (display) {
-      const auto time = TimeRender(device, plain, film, unrecorded);
-      if (!time.has_value()) {
-        state.SkipWithError(std::string(time.error().message()));
-        return;
-      }
-      plain_time += *time;
-    }
     const auto time = TimeRender(device, frame, film, unrecorded);
     if (!time.has_value()) {
       state.SkipWithError(std::string(time.error().message()));
       return;
     }
-    shown_time += *time;
     state.SetIterationTime(Seconds(*time));
   }
 
@@ -237,27 +222,19 @@ void RenderThroughput(benchmark::State& state, Device& device) {
       figures->batches > 0 ? static_cast<double>(figures->allocations) /
                                  static_cast<double>(figures->batches)
                            : 0.0);
-  if (display && plain_time.count() > 0) {
-    state.counters["display_overhead"] = benchmark::Counter(
-        100.0 * ((Seconds(shown_time) / Seconds(plain_time)) - 1.0));
-  }
 }
 
 void RenderThroughputCases(benchmark::Benchmark* benchmark) {
   // The quick suite renders the preview, 512 × 512 at 16 passes; the full
-  // one adds the 1080p frame and 256 passes. A display at 16 passes only:
-  // what it costs is one copy of the film per batch, whose share of a
-  // batch's time does not depend on how many batches follow, while each of
-  // its cases renders twice per iteration.
+  // one adds the 1080p frame and 256 passes.
   const bool full = bench::FullSuite();
   const std::vector<std::int64_t> windows =
       full ? std::vector<std::int64_t>{512, 1080}
            : std::vector<std::int64_t>{512};
   const std::vector<std::int64_t> passes =
       full ? std::vector<std::int64_t>{16, 256} : std::vector<std::int64_t>{16};
-  benchmark->ArgNames({"window", "passes", "vars", "display"})
-      ->ArgsProduct({windows, passes, {1, 4}, {0}})
-      ->ArgsProduct({windows, {16}, {1, 4}, {1}})
+  benchmark->ArgNames({"window", "passes", "vars"})
+      ->ArgsProduct({windows, passes, {1, 4}})
       ->UseManualTime()
       ->Unit(benchmark::kMillisecond)
       ->Apply(bench::Micro);

@@ -27,11 +27,7 @@
 //                 frame's, in the full suite only: the batches the device
 //                 takes;
 //   vars          1, color alone, or 4, color, albedo, normal and depth,
-//                 a denoiser's inputs: the floats each sample writes;
-//   display       0, the film copied to the host once, at the end, or 1,
-//                 after every batch, as a display shows the passes as they
-//                 go; 1 at 16 passes only, since a copy per batch costs
-//                 the same share of a batch whatever the batches.
+//                 a denoiser's inputs: the floats each sample writes.
 //
 // and report, beside the time:
 //
@@ -45,10 +41,7 @@
 //                     (docs/adr/0003-no-allocations-on-the-hot-path.md),
 //                     so a figure that holds as the passes grow from 16
 //                     to 256, and the batches with them, points at the
-//                     loop over the batches;
-//   display_overhead  with display 1, how much slower the render is than
-//                     the same render without a display, in percent, both
-//                     timed in each iteration, one after the other.
+//                     loop over the batches.
 //
 // A device's first render JIT-compiles or loads what it renders with, as
 // OptiX does its pipeline, so every case renders for 1 s before its first
@@ -89,14 +82,14 @@ inline constexpr std::uint32_t kCloudTriangles = 1'000'000;
 [[nodiscard]] std::expected<void, core::Error> CommitScene(Device& device,
                                                            RenderedScene scene);
 
-// Times the render throughput case `state` names, its window, passes, vars
-// and display read from its arguments, on `device`, which holds the
+// Times the render throughput case `state` names, its window, passes and
+// vars read from its arguments, on `device`, which holds the
 // case's scene committed (see the file's description).
 void RenderThroughput(benchmark::State& state, Device& device);
 
-// Registers `benchmark`'s cases over the windows, passes, vars and
-// displays of the run's suite (bench::FullSuite), timed by
-// RenderThroughput, with the micro defaults.
+// Registers `benchmark`'s cases over the windows, passes and vars of the
+// run's suite (bench::FullSuite), timed by RenderThroughput, with the micro
+// defaults.
 void RenderThroughputCases(benchmark::Benchmark* benchmark);
 
 }  // namespace umbra::device

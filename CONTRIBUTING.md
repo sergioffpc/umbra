@@ -891,8 +891,8 @@ slower number never does.
   (`fixtures::Affordable`).
 - `benchmarks/device/render_throughput.h` holds the `BM_Render` cases the
   CPU and the GPU devices share: `Device::Render` of the plane and the
-  cloud, committed once, over windows, passes, vars and a display, in
-  samples per second, with a warm-up of 1 s that covers the OptiX JIT.
+  cloud, committed once, over windows, passes and vars, in samples per
+  second, with a warm-up of 1 s that covers the OptiX JIT.
   `umbra_gpu_benchmarks` skips them without a usable GPU.
 - `BM_PassTail` (`benchmarks/device/device_benchmark.cc`) has 2 to 64
   simulated devices of different speeds, threads that sleep for each

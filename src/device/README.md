@@ -62,8 +62,9 @@ Public headers (`include/umbra/device/`):
   of a product, each batch's first pass, passes and time, for the trace the
   render pass writes after the render.
 - `host_film.h`: a device hands its film and the ranges of passes it
-  holds to a `HostFilm` through a `FilmHandOff`, after its last batch or,
-  for a display or a raised `CopyRequest`, after a batch, and `MergeFilms`
+  holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
+  after a batch when a display or a checkpoint raises a `CopyRequest`, and
+  `MergeFilms`
   merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged

@@ -15,17 +15,18 @@
 //    frame's shutter, the film's layout, a pass counter of the product's
 //    samples per pixel, the counter every device takes its passes from, one
 //    host film per device, which the device hands its film to, and one run
-//    and one watch per device. With a display, the devices copy their films
-//    into the host films after every batch; with a progress, between two
-//    batches when a checkpoint asks. A resumed product also gets its
-//    checkpoint's film, as one more device's that is done.
+//    and one watch per device, and the copy request through which a display
+//    or a checkpoint asks the devices for copies of their films: each copies
+//    its film into its host film between two batches when asked, and after
+//    its last batch. A resumed product also gets its checkpoint's film, as
+//    one more device's that is done.
 // 3. Start, on the thread of the first device to reach the product, begins
 //    its phase, whose line waits, and has the counter count into it; with
 //    a progress, tells it the product renders, from its films.
 // 4. Show, once the products before it are finished, shows the phase's
 //    line and, with a display, starts a host thread of the display's own
-//    that merges the films into the render buffers every 250 ms and shows
-//    the whole window.
+//    that asks the devices for copies of their films every 250 ms, merges
+//    the copies into the render buffers and shows the whole window.
 // 5. Finish, once every device has returned from the product: a product
 //    never started is left as it is; a failed one fails its phase and its
 //    progress. Otherwise a counter left with passes never taken, unless
@@ -117,13 +118,13 @@ using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
 // The frame parameters of `product`, with the shutter of `frame`, rendering
-// `vars` and handing their films to the host as `mirroring` says: the
-// frame's are per settings, and the product's own camera, image, motion
-// blur, depth of field and samples replace them.
+// `vars` and asking for copies of their films through `copies`: the frame's
+// are per settings, and the product's own camera, image, motion blur, depth
+// of field and samples replace them.
 device::FrameParameters FrameOf(const RenderProduct& product,
                                 const device::FrameParameters& frame,
                                 std::span<const device::FilmVar> vars,
-                                device::FilmMirroring mirroring) {
+                                const device::CopyRequest& copies) {
   return {
       .shutter = frame.shutter,
       .camera = product.camera,
@@ -132,13 +133,14 @@ device::FrameParameters FrameOf(const RenderProduct& product,
       .depth_of_field = product.depth_of_field,
       .samples_per_pixel = product.samples_per_pixel,
       .vars = vars,
-      .mirroring = mirroring,
+      .copies = &copies,
   };
 }
 
-// How often a display's thread merges the devices' films and shows the
-// whole window: often enough to watch the noise clear, rarely enough that
-// merging every pixel of every film costs little beside the render.
+// How often a display's thread asks for copies of the devices' films,
+// merges them and shows the whole window: often enough to watch the noise
+// clear, rarely enough that copying and merging every pixel of every film
+// costs little beside the render.
 constexpr std::chrono::milliseconds kDisplayInterval{250};
 
 // What a merge reads and writes: the devices' films, in their order, and
@@ -160,15 +162,20 @@ struct DisplayFeed {
   // The product, and every one of its vars, in its order.
   const RenderProduct* product;
   std::span<const RenderedVar> vars;
-  // The devices' films, which they copy after every batch for the display.
+  // The devices' films, which they copy when the display asks.
   FilmMerge merge;
+  // What the display asks the devices for copies of their films with.
+  device::CopyRequest* copies;
 };
 
 // Shows `feed`'s product on `display` while the devices render, until `stop`
-// is requested: every kDisplayInterval it merges the devices' films into
-// the render buffers and shows the whole window, once any pass is
-// rendered. The render pass merges and shows the last films, and ends the
-// display.
+// is requested: it asks the devices for copies of their films, and every
+// kDisplayInterval merges the copies into the render buffers, shows the
+// whole window, once any pass is rendered, and asks again. A device answers
+// after the batch it is rendering, so a device whose batches are shorter
+// than the interval copies while the thread sleeps, rather than wait on the
+// lock of a film it merges. The render pass
+// merges and shows the last films, and ends the display.
 void Feed(const std::stop_token& stop, Display& display,
           const DisplayFeed& feed) {
   // Every host thread of the render computes with the same floating point
@@ -182,10 +189,14 @@ void Feed(const std::stop_token& stop, Display& display,
   std::condition_variable_any wake;
   std::unique_lock lock(mutex);
   while (!stop.stop_requested()) {
+    feed.copies->Raise();
+    wake.wait_for(lock, stop, kDisplayInterval, [] { return false; });
+    if (stop.stop_requested()) {
+      break;
+    }
     if (device::MergeFilms(merge.films, *merge.layout, merge.vars) > 0) {
       display.Update(feed.product->window);
     }
-    wake.wait_for(lock, stop, kDisplayInterval, [] { return false; });
   }
 }
 
@@ -622,18 +633,6 @@ std::size_t FilmCount(std::size_t devices,
   return devices + (resumed != nullptr ? 1 : 0);
 }
 
-// The frame parameters of `product`, with the frame's `settings`, rendering
-// `vars`: copied after every batch for a `display`, if any, and only at the
-// end otherwise.
-device::FrameParameters ParametersOf(const RenderProduct& product,
-                                     const device::FrameParameters& settings,
-                                     std::span<const device::FilmVar> vars,
-                                     Display* UMBRA_NULLABLE display) {
-  return FrameOf(product, settings, vars,
-                 display != nullptr ? device::FilmMirroring::kEveryBatch
-                                    : device::FilmMirroring::kAtTheEnd);
-}
-
 }  // namespace
 
 // A product's render, from Execute to Finish: what the devices read and
@@ -647,8 +646,7 @@ struct RenderPass::Prepared {
            const pxr::HdRenderPassAovBindingVector& bindings)
       : bound(BoundVarsOf(*pass.product_, bindings)),
         denoise(DenoiseBuffersOf(bindings)),
-        frame(ParametersOf(*pass.product_, *pass.frame_, bound.rendered,
-                           pass.display_)),
+        frame(FrameOf(*pass.product_, *pass.frame_, bound.rendered, copies)),
         // The devices plan the same layout; without one, for too many vars,
         // they all fail, and nothing is merged.
         layout(device::PlanFilm(frame).value_or(device::FilmLayout())),
@@ -669,6 +667,7 @@ struct RenderPass::Prepared {
                     .layout = &layout,
                     .vars = bound.rendered,
                 },
+            .copies = &copies,
         },
         render{
             .frame = &frame,
@@ -676,17 +675,15 @@ struct RenderPass::Prepared {
             .films = std::span(films).first(pass.devices_.size()),
             .runs = runs,
             .watches = std::span(watches).first(pass.devices_.size()),
-        } {
-    if (pass.tracking_.progress != nullptr) {
-      frame.copies = &copies;
-    }
-  }
+        } {}
 
   // The vars the devices render and those a display shows, and the
   // buffers the denoise reads and writes.
   BoundVars bound;
   DenoiseBuffers denoise;
-  // What a checkpoint asks the devices for copies of their films with.
+  // What the display and a checkpoint ask the devices for copies of their
+  // films with: no device copies its film between two batches unless one
+  // of them raises it.
   device::CopyRequest copies;
   // The product's frame parameters, and how its films lay out its vars.
   device::FrameParameters frame;

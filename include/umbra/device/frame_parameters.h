@@ -5,8 +5,8 @@
 // besides its render data. They are everything that may change from one
 // product to the next while the render data stays committed: the shutter,
 // the camera, the image, whether motion blur and depth of field are on, the
-// samples per pixel, the render vars to fill and when the device copies its
-// film to the host. See
+// samples per pixel, the render vars to fill and what asks the device for
+// copies of its film. See
 // include/umbra/device/device.h for devices and frames, and
 // include/umbra/device/pass_counter.h for the sample passes a product
 // renders in.
@@ -66,16 +66,6 @@ struct FilmVar {
   std::uint32_t channels = 1;
 };
 
-// When a device copies its film to the host while it renders a product.
-enum class FilmMirroring : std::uint8_t {
-  // Once, after its last batch, for the merge: a render without a display
-  // copies no film before it.
-  kAtTheEnd,
-  // After every batch, for a display to show the passes rendered so far;
-  // the copy after the last batch is the one the merge reads.
-  kEveryBatch,
-};
-
 // What a device renders a render product with, besides its render data:
 // everything that may change from one product to the next while the
 // render data stays committed. It is valid during Device::Render only.
@@ -99,10 +89,9 @@ struct FrameParameters {
   std::uint32_t samples_per_pixel = 1;
   // The render vars it renders, each a plane of its film.
   std::span<const FilmVar> vars;
-  // When it copies its film to the host.
-  FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
-  // What asks it for a copy of its film between two batches, besides
-  // `mirroring`; null when nothing does. It outlives the render.
+  // What asks it for a copy of its film between two batches, a display or
+  // a checkpoint; null when nothing does, and it copies its film once,
+  // after its last batch, for the merge. It outlives the render.
   const CopyRequest* UMBRA_NULLABLE copies = nullptr;
 };
 

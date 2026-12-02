@@ -57,9 +57,11 @@ class StageRender {
   [[nodiscard]] static std::expected<std::unique_ptr<StageRender>, core::Error>
   Open(std::string_view usda);
   // Opens it as Open does, on `devices`, which outlive it, instead of cpu0
-  // unless empty. Devices of the test's own are made after Initialize.
+  // unless empty, its products shown on `display`, if any, which outlives
+  // it too. Devices of the test's own are made after Initialize.
   [[nodiscard]] static std::expected<std::unique_ptr<StageRender>, core::Error>
-  Open(std::string_view usda, std::span<device::Device* const> devices);
+  Open(std::string_view usda, std::span<device::Device* const> devices,
+       Display* UMBRA_NULLABLE display = nullptr);
 
   // Initializes, once per process, the libraries a render needs, as Open
   // does: a CPU device made before holds no Embree device, and fails to

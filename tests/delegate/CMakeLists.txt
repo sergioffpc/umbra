@@ -72,3 +72,18 @@ umbra_add_test(
   ext::ocio
   ext::usd)
 target_link_libraries(umbra_delegate_frames_tests PRIVATE work)
+
+# A render shown on a display, on a device of the test's own: built without
+# RTTI, as the device it derives from, as the frames' tests are.
+umbra_add_test(
+  umbra_delegate_display_tests
+  SOURCES
+  display_test.cc
+  stage_render.cc
+  DEPENDS
+  delegate
+  device::cpu
+  ext::embree
+  ext::ocio
+  ext::usd)
+target_link_libraries(umbra_delegate_display_tests PRIVATE work)

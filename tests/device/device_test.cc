@@ -315,7 +315,6 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
 TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   FrameParameters frame;
   frame.samples_per_pixel = 0xFFFFFFFFU;
-  frame.mirroring = FilmMirroring::kEveryBatch;
   HostFilm host;
   FilmHandOff hand_off(frame, host);
   const auto copy = [](std::span<float> into) {

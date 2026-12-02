@@ -15,7 +15,8 @@
 // 2. A scratch directory of its own, under GoogleTest's temporary
 //    directory, gets the stage's text as scene.usda.
 // 3. OpenSession opens it on cpu0, or on the devices given, its products'
-//    relative files resolved against the scratch directory.
+//    relative files resolved against the scratch directory, and shown on
+//    the display given, if any.
 
 #include "stage_render.h"
 
@@ -115,7 +116,8 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 }
 
 std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
-    std::string_view usda, std::span<device::Device* const> devices) {
+    std::string_view usda, std::span<device::Device* const> devices,
+    Display* UMBRA_NULLABLE display) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
@@ -140,7 +142,7 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
   auto session =
       OpenSession(render->scene_.string(),
                   LoadOptions{.settings = {}, .directory = directory->string()},
-                  render->devices_, {});
+                  render->devices_, {}, display);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }

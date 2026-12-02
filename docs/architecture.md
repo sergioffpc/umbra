@@ -237,10 +237,11 @@ module depends on `device`, never the reverse.
  (views of     (ids      (in the       (per prototype, per       │
   host copies)  applied)  device's      light shape, one top     │
                           memory)       level)                   ▼
- pass counter ─► render a batch of passes ─► after the last batch (or
-                 into the film's running       every batch, for a display):
-                 means (camera rays,           copy the film and its count
-                 sampler, trace, integrator)   of passes to the host
+ pass counter ─► render a batch of passes ─► after the last batch (or a
+                 into the film's running       batch after a display or a
+                 means (camera rays,           checkpoint asks): copy the
+                 sampler, trace, integrator)   film and its count of passes
+                                               to the host
 ```
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
@@ -416,10 +417,13 @@ of the frame after it carry the prefix `next/` and the header attribute
 average (`PassRanges`, `include/umbra/device/pass_ranges.h`), written with them
 under the film's lock, so a merge of copies taken while the devices render
 knows exactly which passes it holds. A device copies its film when a
-`CopyRequest` has been raised since its last copy, between two batches, the
-check one atomic read, so the devices never wait for the checkpoint and the
-hot path allocates nothing for it
-([0003](adr/0003-no-allocations-on-the-hot-path.md)). The checkpoints'
+`CopyRequest` (`include/umbra/device/host_film.h`) has been raised since its
+last copy, between two batches, the check one atomic read, so the devices
+never wait for the checkpoint and the hot path allocates nothing for it
+([0003](adr/0003-no-allocations-on-the-hot-path.md)). The display asks
+through the same request, every 250 ms; a copy answers every request
+raised before it, the display's and a checkpoint's alike, and a device that
+nothing asks copies its film once, after its last batch. The checkpoints'
 thread (`apps/umbra/checkpoint_thread.h`) raises the request, waits until every
 device has copied or returned, merges, and has `resume`
 (`include/umbra/resume/checkpoint_file.h`) write the parts through
@@ -531,9 +535,11 @@ the debug log, one line per device.
  cpu0 ── take batch (a few passes) ─► render into its film ─► take batch ─► …
  cpu1 ── take batch (a few passes) ─► render into its film ─► …
  gpu0 ── take batch (one launch) ─► render into its film ─► …
-              │ with a display: copy each film to the host after every batch
+              │ with a display: after the batch rendering when the display
+              │ asks, copy each film to the host
               ▼
- display thread: every 250 ms, merge the copies, send the whole image to tev
+ display thread: every 250 ms, ask for copies, merge those it holds, send the
+                 whole image to tev
 
  counter exhausted ─► each device hands its film and count of passes to the
                       host ─► render pass merges them, weighted by count,

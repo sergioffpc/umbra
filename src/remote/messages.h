@@ -108,8 +108,9 @@ struct ProductMessage {
   std::uint32_t product = 0;
   // The number of the frame it belongs to.
   std::uint32_t frame_number = 0;
-  // Its frame parameters, but its vars, which `vars` holds, and its
-  // mirroring, which is kAtTheEnd: a worker copies its films once.
+  // Its frame parameters, but its vars, which `vars` holds, and its copy
+  // request, which is null: a worker copies its films once, after their
+  // last batch.
   device::FrameParameters frame;
   // Its vars, the source and channels of each, in order; their pixels are
   // empty, for the worker to point at buffers of its own.

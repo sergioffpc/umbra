@@ -32,7 +32,8 @@ struct BatchRecord {
   // Its passes.
   std::uint32_t passes = 0;
   // Its time on the device's thread: from taking it to the end of its
-  // render, its film's copy for a display included.
+  // render, the copy of its film a copy request asked for after it
+  // included.
   std::chrono::steady_clock::duration time{};
 };
 
