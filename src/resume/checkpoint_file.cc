@@ -32,8 +32,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/session.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 
 namespace umbra::resume {

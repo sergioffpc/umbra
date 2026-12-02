@@ -55,6 +55,7 @@
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
+#include "umbra/device/remote_workers.h"
 
 namespace umbra::delegate::internal {
 namespace {

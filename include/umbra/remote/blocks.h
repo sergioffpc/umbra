@@ -5,7 +5,7 @@
 // devices of a worker, on another machine than the counter they are taken
 // from (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file
 // owns the theory of blocks; the counter and its batches are in
-// include/umbra/device/device.h.
+// include/umbra/device/pass_counter.h.
 //
 // On one machine, every device takes batches of passes from one atomic
 // counter, a fetch_add of tens of nanoseconds per batch. Across a network,
@@ -61,8 +61,8 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/pass_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

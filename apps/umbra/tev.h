@@ -12,7 +12,7 @@
 // host thread of its own each time it has merged the devices' films into
 // the render buffers
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-// Sample passes are described in include/umbra/device/device.h, the data
+// Sample passes are described in include/umbra/device/pass_counter.h, the data
 // window in include/umbra/device/image.h, render vars in
 // src/delegate/render_vars.h.
 

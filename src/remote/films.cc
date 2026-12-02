@@ -20,8 +20,9 @@
 #include <span>
 #include <vector>
 
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 
 namespace umbra::remote {
 

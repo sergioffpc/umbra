@@ -42,8 +42,9 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

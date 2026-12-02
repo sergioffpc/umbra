@@ -18,7 +18,7 @@
 #include <cstdint>
 #include <optional>
 
-#include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
 
 namespace umbra::device {

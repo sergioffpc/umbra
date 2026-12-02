@@ -46,7 +46,7 @@
 // The render itself belongs to the render delegate, which syncs the stage
 // into host copies and commits them to every device (see
 // src/delegate/hydra.h); the devices render each product in sample passes
-// (see include/umbra/device/device.h), the render vars it holds are
+// (see include/umbra/device/pass_counter.h), the render vars it holds are
 // described in src/delegate/render_vars.h and the denoise in
 // src/delegate/denoiser.h.
 //

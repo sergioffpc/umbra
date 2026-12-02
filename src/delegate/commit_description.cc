@@ -35,7 +35,7 @@
 #include "umbra/core/number_format.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
-#include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {

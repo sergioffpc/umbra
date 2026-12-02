@@ -10,7 +10,7 @@
 // copies the film into host memory when the host asks
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). See
 // include/umbra/device/film.h for the film and its planes,
-// include/umbra/device/device.h for sample passes, and pipeline.h for the
+// include/umbra/device/pass_counter.h for sample passes, and pipeline.h for the
 // launch.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_RENDER_H_
@@ -28,8 +28,8 @@
 #include "support.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/ext/cuda/owners.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

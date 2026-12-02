@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The frame parameters: what a device renders a render product with,
+// besides its render data. They are everything that may change from one
+// product to the next while the render data stays committed: the shutter,
+// the camera, the image, whether motion blur and depth of field are on, the
+// samples per pixel, the render vars to fill and when the device copies its
+// film to the host. See
+// include/umbra/device/device.h for devices and frames, and
+// include/umbra/device/pass_counter.h for the sample passes a product
+// renders in.
+//
+// A device reads them only during its render of the product, so they
+// cross the boundary of the GPU module as views
+// (include/umbra/device/gpu/module_abi.h); this header holds them apart from
+// the Device interface so that the module's ABI includes them alone.
+
+#ifndef UMBRA_DEVICE_FRAME_PARAMETERS_H_
+#define UMBRA_DEVICE_FRAME_PARAMETERS_H_
+
+#include <cstdint>
+#include <span>
+
+#include "umbra/core/safety.h"
+#include "umbra/device/image.h"
+#include "umbra/device/render_data.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::device {
+
+// How the host asks the devices for copies of their films while they
+// render; see include/umbra/device/host_film.h, which includes this header
+// and so cannot be included by it.
+class CopyRequest;
+
+// The interval a frame integrates, in frames relative to the frame: when the
+// shutter opens and when it closes. Both are 0 when there is no motion blur.
+// The motion samples of a prim that moves are equally spaced over it, the
+// first when it opens and the last when it closes; a prim that does not move
+// has one sample, at the frame. Each camera ray samples a time within it,
+// which is what blurs what moves (see src/delegate/motion.h).
+struct Shutter {
+  // When the shutter opens, in frames relative to the frame: -0.25 opens a
+  // quarter of a frame before it.
+  double open = 0.0;
+  // When the shutter closes, in frames relative to the frame.
+  double close = 0.0;
+
+  friend bool operator==(const Shutter&, const Shutter&) = default;
+};
+
+// A render var a device renders, and the render buffer it fills. The
+// render buffer is host memory the render pass owns, which no device
+// writes: the render pass merges the devices' films into it (MergeFilms).
+struct FilmVar {
+  // The quantity the var holds (see include/umbra/device/image.h).
+  VarSource source = VarSource::kColor;
+  // The render buffer's pixels, float32: `channels` values per pixel of the
+  // data window, the pixels row by row from its top left.
+  std::span<float> pixels;
+  // The values per pixel of the render buffer, at least 1: its channels in
+  // the render product's file, which may be fewer or more than the var's
+  // quantity has (see include/umbra/device/film.h).
+  std::uint32_t channels = 1;
+};
+
+// When a device copies its film to the host while it renders a product.
+enum class FilmMirroring : std::uint8_t {
+  // Once, after its last batch, for the merge: a render without a display
+  // copies no film before it.
+  kAtTheEnd,
+  // After every batch, for a display to show the passes rendered so far;
+  // the copy after the last batch is the one the merge reads.
+  kEveryBatch,
+};
+
+// What a device renders a render product with, besides its render data:
+// everything that may change from one product to the next while the
+// render data stays committed. It is valid during Device::Render only.
+struct FrameParameters {
+  // The interval the product integrates.
+  Shutter shutter;
+  // The camera it sees through: a camera the devices hold from the commits
+  // (see include/umbra/device/camera_rays.h).
+  CameraId camera{};
+  // Its resolution, data window and how the aperture conforms to it (see
+  // include/umbra/device/image.h).
+  Image image;
+  // Whether camera rays sample times within the shutter, or all take the
+  // frame's instant.
+  MotionBlur motion_blur = MotionBlur::kEnabled;
+  // Whether camera rays sample the lens, or all leave from a pinhole.
+  DepthOfField depth_of_field = DepthOfField::kEnabled;
+  // The samples each pixel takes, at least 1: the number of camera rays
+  // whose Monte Carlo estimate is the pixel's value (see
+  // include/umbra/device/sampler.h).
+  std::uint32_t samples_per_pixel = 1;
+  // The render vars it renders, each a plane of its film.
+  std::span<const FilmVar> vars;
+  // When it copies its film to the host.
+  FilmMirroring mirroring = FilmMirroring::kAtTheEnd;
+  // What asks it for a copy of its film between two batches, besides
+  // `mirroring`; null when nothing does. It outlives the render.
+  const CopyRequest* UMBRA_NULLABLE copies = nullptr;
+};
+
+}  // namespace umbra::device
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_DEVICE_FRAME_PARAMETERS_H_

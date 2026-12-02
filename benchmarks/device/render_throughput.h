@@ -4,7 +4,8 @@
 // The render throughput cases every kind of device runs: Device::Render of
 // one render product over a PassCounter, the device alone taking every
 // pass, in samples per second (see include/umbra/device/device.h for
-// devices, products and sample passes). A sample is one camera ray traced
+// devices and products, and include/umbra/device/pass_counter.h for sample
+// passes). A sample is one camera ray traced
 // for one pixel, so samples per second is the rate a frame's noise falls
 // at: a pixel's error shrinks as 1/√n with its n samples, and a frame of
 // w·h pixels at s samples per pixel takes w·h·s / rate seconds.

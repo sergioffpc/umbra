@@ -19,7 +19,7 @@
 // channels start at that index times c. The planes follow one another, so
 // the whole film is one array of floats. The render buffers are laid out the
 // same way, plane for plane, so the merge of the devices' films into them
-// (include/umbra/device/device.h) reads and writes the same index in both,
+// (include/umbra/device/host_film.h) reads and writes the same index in both,
 // with no conversion.
 //
 // Accumulation. A pixel's value is the Monte Carlo estimate of the image
@@ -71,7 +71,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// device.h: host code only.
+// The frame parameters of a render product; see
+// include/umbra/device/frame_parameters.h, host code only.
 struct FrameParameters;
 
 // The most render vars a film holds a plane for: FilmLayout is plain data

@@ -17,7 +17,7 @@
 // passes, which they take from one shared counter and render into their
 // films as running means; once every device is done, the pass merges the
 // films into the render buffers, each pixel the mean of the devices' means
-// weighted by their passes (see include/umbra/device/device.h and
+// weighted by their passes (see include/umbra/device/host_film.h and
 // include/umbra/device/film.h). The denoise needs the final image, so it
 // runs on the merged buffers (see src/delegate/denoiser.h).
 
@@ -54,6 +54,8 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

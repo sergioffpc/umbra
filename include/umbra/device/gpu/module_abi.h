@@ -10,12 +10,13 @@
 // Every call is synchronous and reads what it is given only during the
 // call, so the change set and the frame parameters cross as the views of
 // plain data that include/umbra/device/change_set.h and
-// include/umbra/device/device.h describe. What the module hands back, a
-// status or a commit's figures (include/umbra/device/commit_figures.h), is
-// plain data of a fixed size, which the loader's memory holds: nothing is
-// allocated across the boundary. The GPU renders a batch of
+// include/umbra/device/frame_parameters.h describe. What the module hands
+// back, a status or a commit's figures
+// (include/umbra/device/commit_figures.h), is plain data of a fixed size,
+// which the loader's memory holds: nothing is allocated across the
+// boundary. The GPU renders a batch of
 // sample passes in one launch over the whole data window; see
-// include/umbra/device/device.h for sample passes and
+// include/umbra/device/pass_counter.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
 #ifndef UMBRA_DEVICE_GPU_MODULE_ABI_H_
@@ -32,8 +33,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -41,8 +42,8 @@ namespace umbra::device::gpu {
 
 // The version of ModuleApi. Bump it whenever ModuleApi or ModuleStatus
 // changes, or a type of the change set (umbra/device/change_set.h), of the
-// frame parameters (umbra/device/device.h) or of the commit's figures
-// (umbra/device/commit_figures.h) does.
+// frame parameters (umbra/device/frame_parameters.h) or of the commit's
+// figures (umbra/device/commit_figures.h) does.
 inline constexpr std::uint32_t kModuleAbiVersion = 7;
 
 // The name of the exported entry point, of type ModuleEntryPoint.

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Benchmarks of two things include/umbra/device/device.h gives every
-// device of a render: the merge of their films (MergeFilms), and the
-// counter they take their passes from (PassCounter).
+// Benchmarks of two things every device of a render shares: the merge of
+// their films (MergeFilms, include/umbra/device/host_film.h), and the
+// counter they take their passes from (PassCounter,
+// include/umbra/device/pass_counter.h).
 //
 // The merge: at the end of every product the render
 // pass folds the film of each device that rendered it into the render

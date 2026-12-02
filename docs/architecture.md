@@ -189,7 +189,7 @@ module depends on `device`, never the reverse.
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps and the backoff of its tries, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
-| `device` | The `Device` interface, the views of render data and change sets it is handed, the pass counter and the merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
+| `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
@@ -413,7 +413,7 @@ has not begun a product holding none of it; and those not started, empty.
 The parts of the oldest frame are named after the product and the var; those
 of the frame after it carry the prefix `next/` and the header attribute
 `umbra:frameInProgress`. Every film carries the ranges of passes its means
-average (`PassRanges`, `include/umbra/device/device.h`), written with them
+average (`PassRanges`, `include/umbra/device/pass_ranges.h`), written with them
 under the film's lock, so a merge of copies taken while the devices render
 knows exactly which passes it holds. A device copies its film when a
 `CopyRequest` has been raised since its last copy, between two batches, the
@@ -468,7 +468,7 @@ from the product's checkpoint: the means go into one more `HostFilm`, after the
 devices', with the ranges of passes they average, and its `DeviceWatch`
 starts done, so the display, the checkpoints and the final merge take it
 as any device's film. The product's `PassCounter` is built from those
-ranges (`include/umbra/device/device.h`): when the passes missing are one
+ranges (`include/umbra/device/pass_counter.h`): when the passes missing are one
 range up to the samples per pixel, as after a suspend, it starts there and
 takes batches with one `fetch_add`, as any counter; when they have gaps,
 as a crash's periodic checkpoint leaves them, a compare-and-swap loop cuts

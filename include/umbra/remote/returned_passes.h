@@ -5,7 +5,7 @@
 // workers returned unrendered as they left, kept beside the product's
 // counter (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This
 // file owns the theory of returned ranges; the counter is in
-// include/umbra/device/device.h, and blocks in
+// include/umbra/device/pass_counter.h, and blocks in
 // include/umbra/remote/blocks.h.
 //
 // A worker that leaves in the middle of a product has rendered the first
@@ -60,8 +60,8 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/pass_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

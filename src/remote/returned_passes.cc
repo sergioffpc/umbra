@@ -31,8 +31,8 @@
 #include <string_view>
 
 #include "umbra/core/log.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/pass_counter.h"
 
 namespace umbra::remote {
 

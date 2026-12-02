@@ -8,7 +8,7 @@
 // (docs/adr/0027-devices-run-one-frame-ahead.md).
 //
 // A product's sample passes come from a counter of its own (see
-// include/umbra/device/device.h), and each device takes batches from it
+// include/umbra/device/pass_counter.h), and each device takes batches from it
 // until none is left. The batches of the last devices to return are the
 // product's tail: if every device waited for them before starting the next
 // product, each would sit idle for up to a batch, and a render with more
@@ -82,7 +82,11 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
+#include "umbra/device/batch_log.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
 #include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

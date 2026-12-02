@@ -28,42 +28,53 @@ Public headers (`include/umbra/device/`):
 - `change_set.h`: the change set of a commit, the prims added, updated and
   removed by id, with the change flags of an updated prototype.
 - `device.h`: the `Device` interface, which commits a change set into the
-  device's own memory and renders a render product from it, and the frame
-  parameters a device receives for each product besides render data: its
-  image, its samples per pixel, the vars it renders and when it copies its
-  film to the host. `PassCounter` is the counter every device takes the
+  device's own memory and renders a render product from it.
+  `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
+  `Device::last_commit` hands back the figures a device counted of its last
+  commit.
+- `frame_parameters.h`: the frame parameters a device receives for each
+  product besides render data: its shutter, its camera, its image, its
+  samples per pixel, the vars it renders and when it copies its film to the
+  host. The GPU module's ABI includes this header alone.
+- `pass_counter.h`: `PassCounter`, the counter every device takes the
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
   `PassCounter::ForEachBatch` is the loop every device takes its batches
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
-  there, for the trace the render pass writes after the render. The
-  counter takes no lock: a device that finds every pass taken is done.
-  `Stop` ends the product early, as a run suspends or is cancelled. A
-  device
-  hands its film and the ranges of passes it holds, `PassRanges`, to a
-  `HostFilm` through a `FilmHandOff`, after its last batch or, for a
-  display or a raised `CopyRequest`, after a batch, and `MergeFilms`
+  there. The counter takes no lock: a device that finds every pass taken
+  is done. `Stop` ends the product early, as a run suspends or is
+  cancelled. A `PassFeed` can stand between the counter and the devices: a
+  counter made over one hands out the feed's passes instead of its own,
+  which is how a worker of a distributed render feeds its devices the
+  blocks of passes it receives (`include/umbra/remote/blocks.h`). A
+  `PassFeed` can also follow the counter, `ContinueWith`, for the devices
+  to take from once every pass is taken: on a coordinator, the returned
+  ranges of the workers that left, which live in the `remote` module's
+  `ReturnedPasses` (`include/umbra/remote/returned_passes.h`), not in the
+  counter. The counter keeps the feed that follows it until it is
+  destroyed, since a device may take from it until it has left the
+  product. A counter made from the passes a checkpoint holds hands out
+  only the others.
+- `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
+  disjoint ranges, which a checkpoint keeps with each film.
+- `batch_log.h`: `BatchLog`, a device's record of the batches it renders
+  of a product, each batch's first pass, passes and time, for the trace the
+  render pass writes after the render.
+- `host_film.h`: a device hands its film and the ranges of passes it
+  holds to a `HostFilm` through a `FilmHandOff`, after its last batch or,
+  for a display or a raised `CopyRequest`, after a batch, and `MergeFilms`
   merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
-  A `PassFeed` can stand between the counter and the devices: a counter
-  made over one hands out the feed's passes instead of its own, which is
-  how a worker of a distributed render feeds its devices the blocks of
-  passes it receives (`include/umbra/remote/blocks.h`). A `PassFeed` can
-  also follow the counter, `ContinueWith`, for the devices to take from once
-  every pass is taken: on a coordinator, the returned ranges of the
-  workers that left, which live in the `remote` module's `ReturnedPasses`
-  (`include/umbra/remote/returned_passes.h`), not in the counter. The
-  counter keeps the feed that follows it until it is destroyed, since a
-  device may take from it until it has left the product.
   `MergeFilm` merges one film into render buffers already holding a merge
   of others, the step `MergeFilms` repeats, and which the coordinator of a
   distributed render folds its workers' films with.
-  `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
-  `Device::last_commit` hands back the figures a device counted of its last
-  commit.
+- `remote_workers.h`: `RemoteWorkers`, what a render needs, besides a
+  `Device`, of the device that drives the workers of a distributed render
+  (`include/umbra/remote/workers.h`), which renders several products at
+  once.
 - `device_threads.h`: `OnEachDevice`, how every device commits and
   renders at the same time, each on a host thread of its own, with the
   first failure in the devices' order reported after every device has

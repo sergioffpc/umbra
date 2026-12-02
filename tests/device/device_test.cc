@@ -2,7 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Tests of device names, of the pass counter devices share and of the merge
-// of their films (see include/umbra/device/device.h). The counter balances
+// of their films (see include/umbra/device/device.h,
+// include/umbra/device/pass_counter.h and
+// include/umbra/device/host_film.h). The counter balances
 // devices only if every pass is taken exactly once, in batches, whatever the
 // batch size, and a product renders exactly its samples per pixel only if
 // the last batch is cut there; the render stops at the first failure. The
