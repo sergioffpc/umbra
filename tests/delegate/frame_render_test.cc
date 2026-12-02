@@ -1130,6 +1130,177 @@ TEST(FramePipelineTest, AStoppedRunStopsTheProductsOfBothFrames) {
   EXPECT_EQ(merged.passes, merged.ranges.passes());
 }
 
+// The workers of a distributed render, as one device that renders several
+// products at once: of the product whose counter is `held`, a worker takes
+// `size` passes before any device, raising `took`, and stays on the product,
+// rendering nothing, until `released` is raised. Whether a product has
+// passes returned is what `returned` answers, on the thread of the device
+// that asks and under the pipeline's lock, as the pipeline asks it.
+class StayingWorkers final : public device::Device,
+                             public device::RemoteWorkers {
+ public:
+  // What answers HasReturnedPasses.
+  using ReturnedHook = std::function<bool(const device::PassCounter&)>;
+
+  StayingWorkers(device::PassCounter& held, std::uint32_t size, Signal& took,
+                 Signal& released, ReturnedHook returned)
+      : held_(&held),
+        size_(size),
+        took_(&took),
+        released_(&released),
+        returned_(std::move(returned)) {}
+
+  [[nodiscard]] std::string_view name() const override { return "workers"; }
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    return {};
+  }
+  [[nodiscard]] device::RemoteWorkers* UMBRA_NULLABLE
+  remote_workers() override {
+    return this;
+  }
+  void AwaitRoomFor(const device::PassCounter& passes,
+                    std::uint32_t /*frame*/) override {
+    if (&passes == held_) {
+      taken_ = held_->Take(size_);
+      took_->Raise();
+    }
+  }
+  [[nodiscard]] std::vector<device::WorkerFigures> TakeRenderWorkers(
+      const device::PassCounter& /*passes*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& /*frame*/, device::PassCounter& passes,
+      device::HostFilm& /*film*/, device::BatchLog& /*batches*/) override {
+    if (&passes == held_) {
+      EXPECT_TRUE(released_->IsRaisedInTime());
+    }
+    return {};
+  }
+  [[nodiscard]] bool HasReturnedPasses(
+      const device::PassCounter& passes) override {
+    return returned_(passes);
+  }
+  [[nodiscard]] std::expected<void, Error> RebuildTo(
+      const device::PassCounter& /*passes*/, device::Device& /*device*/,
+      std::uint32_t /*held*/) override {
+    return {};
+  }
+  [[nodiscard]] std::expected<void, Error> MoveForward(
+      device::Device& /*device*/, std::uint32_t /*held*/) override {
+    return {};
+  }
+
+  // The passes its worker took, once `took` is raised.
+  [[nodiscard]] device::PassBatch taken() const { return taken_; }
+
+ private:
+  // What the constructor gave.
+  device::PassCounter* held_;
+  std::uint32_t size_;
+  Signal* took_;
+  Signal* released_;
+  ReturnedHook returned_;
+  // See taken().
+  device::PassBatch taken_{.first = 0, .end = 0};
+};
+
+// A device that moves to the next frame as the run is asked to stop may find
+// the render halted before the halt has reached that frame: it commits
+// nothing of the frame and leaves it, and it must leave every product of it,
+// not the first alone, or the frame is never finished.
+//
+// The halt sets its flag, then waits for the pipeline's lock, then halts
+// each frame. The test holds it at the lock. The device, with frame 0 left
+// and frame 1 not added yet, comes back to frame 0 for the passes a worker
+// returned, and frame 1 is added while it renders them. It then asks the
+// workers again, under the pipeline's lock, and the workers hold their
+// answer while the run is asked to stop: the halt's flag is set, and the
+// halt waits for the lock. Once answered, the device releases the lock and
+// takes it again at once to find frame 1, ahead of the halt, which first has
+// to wake.
+TEST(FramePipelineTest, ADeviceThatFindsTheRenderHaltedLeavesTheWholeFrame) {
+  Frames frames({{8}, {4, 4}}, 2);
+  Product& first = frames.products.at(0).at(0);
+  Returned& returned = first.counter.ContinueWith(std::make_unique<Returned>());
+  RunControl control;
+  Signal took;
+  Signal released;
+  Signal revisiting;
+  Signal goes_on;
+  Signal asked;
+  Signal answered;
+  std::atomic<bool> holds_the_answer{false};
+  PassDevice cpu0("cpu0", 2);
+  StayingWorkers workers(first.counter, 2, took, released,
+                         [&](const device::PassCounter& passes) {
+                           if (&passes != &first.counter) {
+                             return false;
+                           }
+                           if (!holds_the_answer) {
+                             return returned.HasAny();
+                           }
+                           asked.Raise();
+                           static_cast<void>(answered.IsRaisedInTime());
+                           return false;
+                         });
+  std::atomic<int> renders_of_the_first{0};
+  cpu0.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame != &frames.Of(0, 0)) {
+          return;
+        }
+        if (renders_of_the_first.fetch_add(1) == 0) {
+          EXPECT_TRUE(took.IsRaisedInTime());
+          return;
+        }
+        // Back for the passes returned: it holds no lock here.
+        revisiting.Raise();
+        static_cast<void>(goes_on.IsRaisedInTime());
+      });
+  // Whether `holds` came to hold within kPatience.
+  const auto in_time = [](const std::function<bool()>& holds) {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (!holds() && std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::yield();
+    }
+    return holds();
+  };
+  const std::array<device::Device*, 2> devices{&cpu0, &workers};
+  FramePipeline pipeline(devices, &control);
+  frames.Add(pipeline, 0);
+  // The device has taken every pass the worker left it: what the worker
+  // returns from now on, it comes back for.
+  ASSERT_TRUE(in_time([&] { return first.watches.at(0).done.load(); }));
+  returned.Return(workers.taken());
+  ASSERT_TRUE(revisiting.IsRaisedInTime());
+  frames.Add(pipeline, 1);
+  // The workers commit frame 1 before the run is asked to stop.
+  ASSERT_TRUE(
+      in_time([&] { return !frames.events.at(1).committed().empty(); }));
+  holds_the_answer = true;
+  goes_on.Raise();
+  ASSERT_TRUE(asked.IsRaisedInTime());
+
+  control.Request(RunStop::kSuspend);
+  // Several polls of the watch that halts the render: the halt has set its
+  // flag and waits for the lock the device holds.
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  answered.Raise();
+  released.Raise();
+  Signal finished;
+  const std::jthread finishing([&] {
+    static_cast<void>(pipeline.FinishOldest());
+    static_cast<void>(pipeline.FinishOldest());
+    finished.Raise();
+  });
+
+  EXPECT_TRUE(finished.IsRaisedInTime());
+  EXPECT_EQ(frames.events.at(1).finished(), (std::vector<std::size_t>{0, 1}));
+  ExpectEveryPassOnce(first, 8);
+}
+
 TEST(FramePipelineTest,
      AFailedCommitHaltsTheRenderWithItsErrorNamingTheDevice) {
   PassDevice cpu0("cpu0", 2);
