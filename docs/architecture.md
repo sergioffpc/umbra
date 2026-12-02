@@ -1237,8 +1237,9 @@ configuration (flush-to-zero, denormals-are-zero) and the alternate signal
 stack (`signal_stack.h`) the crash report of `apps/umbra` runs on. Each
 thread umbra starts names itself then, after what it does (`progress`,
 `accept`, `device-0`), and the oneTBB workers are named `tbb-worker-<n>` as
-they first enter the default arena or a device's, by an observer of that
-arena; the main thread keeps the program's name. `top -H`, a debugger and
+they first enter the main thread's implicit arena or a device's, by an
+observer of that arena (one that only ever serves another thread's arena,
+or a library's, keeps `umbra`); the main thread keeps the program's name. `top -H`, a debugger and
 the thread stacks show these names.
 
 ### Safety

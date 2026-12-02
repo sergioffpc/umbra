@@ -28,8 +28,7 @@
 //
 // 1. Configure the main thread as every umbra thread is: its
 //    floating-point state (subnormals flushed to zero) and its crash stack
-//    (include/umbra/core/thread_setup.h), before it computes; and have
-//    oneTBB's workers named as they start.
+//    (include/umbra/core/thread_setup.h), before it computes.
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h); a malformed one is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
@@ -41,7 +40,8 @@
 //    umbra carries on, and SIGQUIT (Ctrl+\) writes the same and ends it.
 // 5. Answer --help, --version, `help`, `version`, `completion` and a
 //    command's -h without touching the hardware or the libraries.
-// 6. Run the command, which initializes the libraries it needs once its
+// 6. Have oneTBB's workers named as they start, which starts oneTBB, then
+//    run the command, which initializes the libraries it needs once its
 //    options are checked, and exit with its status.
 
 #include <algorithm>
@@ -159,6 +159,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     umbra::commands::PrintVersion(command);
     return umbra::commands::kExitSuccess;
   }
+  // The commands that do work: the names of oneTBB's workers first, before
+  // any starts.
+  umbra::core::NameThreadPoolWorkers();
   if (command.name() == "worker") {
     return umbra::commands::Worker(command);
   }
@@ -175,9 +178,8 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 
 int main(int argc, char** argv) {
   // The main thread's floating point and crash stack, before it computes
-  // anything, and the names of oneTBB's workers, before any starts.
+  // anything.
   umbra::core::ConfigureThread();
-  umbra::core::NameThreadPoolWorkers();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN

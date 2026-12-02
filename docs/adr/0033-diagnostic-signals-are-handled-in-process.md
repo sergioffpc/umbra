@@ -52,8 +52,9 @@ walks the same way.
 umbra names each thread it starts after what it does (`accept`,
 `progress`, `device-0`), through `core::ConfigureThread(name)`, which every
 thread calls first, and oneTBB's workers `tbb-worker-<n>`, through a
-`tbb::task_scheduler_observer` of the default arena and of each CPU
-device's. The main thread keeps the program's name, which is the process's
+`tbb::task_scheduler_observer` of the main thread's implicit arena and of
+each CPU device's. A worker that only ever serves the implicit arena of
+another thread, or a library's own arena, keeps the name `umbra`. The main thread keeps the program's name, which is the process's
 and the one `pkill -x umbra` matches. `top -H`, a debugger and the report
 show the names.
 

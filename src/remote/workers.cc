@@ -848,7 +848,7 @@ void Workers::Accept(const std::stop_token& stop) {
 }
 
 void Workers::Serve(Member& member, const std::stop_token& stop) {
-  core::ConfigureThread("serve");
+  core::ConfigureThread("read");
   auto join = AwaitJoin(*member.control, stop);
   if (!join.has_value()) {
     {
@@ -1141,7 +1141,6 @@ std::size_t Workers::OpenMembers() const {
 }
 
 void Workers::Read(Member& member, SilenceWatch& silence) {
-  core::ConfigureThread("read");
   ProgressWatch progress(clock_);
   while (true) {
     const auto received = member.control->Receive(kPoll);

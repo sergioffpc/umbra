@@ -50,9 +50,12 @@ void NameThreadPoolWorker();
 
 // Names every oneTBB worker as it enters the arena of the calling thread
 // (NameThreadPoolWorker), for the rest of the process: called once, from
-// main, before any work, so that it observes the default arena, the one
-// that tbb::parallel_for runs in outside a device's own. A CPU device's
-// arena names the workers that enter it itself.
+// main, before any work, so that it observes the main thread's implicit
+// arena, the one its tbb::parallel_for runs in. A CPU device's arena names
+// the workers that enter it itself. oneTBB gives every other thread that
+// starts work an implicit arena of its own, which nothing observes: a
+// worker that only ever serves those, or a library's own arenas, keeps the
+// name "umbra".
 void NameThreadPoolWorkers();
 
 }  // namespace umbra::core

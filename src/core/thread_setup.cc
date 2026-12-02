@@ -7,12 +7,12 @@
 // pthread_setname_np(3), which writes /proc/self/task/<tid>/comm.
 //
 // The oneTBB workers are named by an observer (tbb::task_scheduler_observer)
-// of the default arena, which oneTBB calls on each thread as it enters the
-// arena: the first time a worker enters it, the observer names it.
+// of the main thread's implicit arena, which oneTBB calls on each thread as
+// it enters the arena: the first time a worker enters it, the observer
+// names it.
 
 #include "umbra/core/thread_setup.h"
 
-// NOLINTNEXTLINE(modernize-deprecated-headers): pthread_setname_np is glibc's.
 #include <oneapi/tbb/task_scheduler_observer.h>
 #include <pthread.h>
 

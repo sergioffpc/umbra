@@ -203,8 +203,10 @@ bool HasUnwindInfo(unw_cursor_t& cursor) {
 // `walk`, which holds that frame already.
 void StepFrames(unw_cursor_t& cursor, Walk& walk) {
   // The interrupted frame's callers are unknown when the unwinder cannot
-  // step out of it for want of call frame information; at a later frame,
-  // a step that ends is the end of the stack.
+  // step out of it for want of call frame information. At a later frame,
+  // libunwind tells the two apart no better: the outermost frames, _start
+  // and the start of a thread, often have none, so a step that ends there
+  // is the end of the stack, and only a step that fails loses the callers.
   if (unw_step(&cursor) <= 0) {
     walk.end = HasUnwindInfo(cursor) ? WalkEnd::kComplete : WalkEnd::kLost;
     return;
@@ -224,7 +226,8 @@ void StepFrames(unw_cursor_t& cursor, Walk& walk) {
         .kind = FrameKind::kReturn,
     };
     ++walk.count;
-    if (unw_step(&cursor) <= 0) {
+    if (const int stepped = unw_step(&cursor); stepped <= 0) {
+      walk.end = stepped < 0 ? WalkEnd::kLost : WalkEnd::kComplete;
       return;
     }
   }
