@@ -76,7 +76,8 @@ Public headers (`include/umbra/device/`):
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
   after a batch when a display or a checkpoint raises a `CopyRequest`,
-  ringing the request's bell as it answers it, and `MergeFilms`
+  which says who raised it (`CopyAsker`), ringing the request's bell as
+  it answers it, and `MergeFilms`
   merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged

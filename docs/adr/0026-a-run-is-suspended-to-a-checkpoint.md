@@ -72,10 +72,16 @@ already receives and one option, not a control channel of their own:
 
 A worker of a distributed render
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md) holds nothing a
-checkpoint needs. When its coordinator suspends or cancels, the coordinator
-tells every worker the run ends; a worker sends its film and its count, as
-when it leaves, and goes back to discovery. When it suspends, the
-coordinator merges them into the checkpoint.
+checkpoint needs once its coordinator has its film. When its coordinator
+suspends or cancels, the coordinator tells every worker the run ends; a
+worker sends its film and its count, as when it leaves, and goes back to
+discovery. When it suspends, the coordinator merges them into the
+checkpoint. A periodic checkpoint asks each worker for its film so far, as
+it asks the coordinator's devices for copies of theirs: the worker sends
+it, with the ranges of passes it holds, between two of its batches
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md), so a crash of the
+coordinator loses no more of what the workers rendered than of what its
+own devices did.
 
 ## A checkpoint is one file
 

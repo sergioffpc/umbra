@@ -69,9 +69,19 @@
 //    kept after it again, each with its frame. Its devices hold the product's
 //    frame before they take its blocks, and move forward again with the
 //    products after it.
-// 8. Render then waits, on changed_ alone, until every member the product
-//    and its stints went to has its film in, or was lost, and the passes
-//    are spent or no worker can render one of them any more. Then it closes
+// 8. Render then waits, on changed_, looking again every kPoll, until every
+//    member the product and its stints went to has its film in, or was
+//    lost, and the passes are spent or no worker can render one of them any
+//    more. Meanwhile, at each look, a checkpoint's copy request newer than
+//    the last it answered is recorded in the outboxes, as a film request to
+//    every member on the product or a stint of it whose film is not in, with
+//    the time and the bytes its data connection had received; the reader of
+//    each data connection keeps the copy that answers as the member's last;
+//    once every member asked has answered, sent its film, or can no longer
+//    render, the films taken in and the last copies of the others, but the
+//    lost, are gathered under the lock, and merged outside it into Render's
+//    film with their ranges, stamped with the request; a member asked whose
+//    data connection has received nothing for kSilence is lost. Then it closes
 //    the product and its stints, so a late request gets an empty block,
 //    takes the films in, holding their passes no more, combines each member's
 //    films of the product into one, merges them in the order of session ids
@@ -121,11 +131,13 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -417,6 +429,12 @@ bool IsAnyInWithout(std::span<const std::uint32_t> numbers, const In& within,
   });
 }
 
+// Writes no float into the film it is given: the copier of a film that
+// holds no pass.
+std::expected<void, Error> CopyNothing(std::span<float> /*means*/) {
+  return {};
+}
+
 }  // namespace
 
 // A message for a member's control connection, written: its kind and its
@@ -539,6 +557,17 @@ struct Workers::Film {
   std::vector<std::chrono::nanoseconds> rendering;
 };
 
+struct Workers::Copy {
+  // The copy request it answers (internal::FilmRequest::request).
+  std::uint64_t request = 0;
+  // The passes its means average, as the copies of the worker's devices
+  // held them: not the first passes of its blocks.
+  device::PassRanges ranges;
+  // The means, laid out as the product's FilmLayout; empty when it holds no
+  // pass.
+  std::vector<float> means;
+};
+
 struct Workers::Part {
   // What its connections had carried as it moved to the product.
   LinkCounters start;
@@ -559,6 +588,17 @@ struct Workers::Part {
   enum class Asked : std::uint8_t { kNo, kYes };
   // See Asked.
   Asked asked = Asked::kNo;
+  // The last copy request it was asked for its film by; 0 for none.
+  std::uint64_t copy_asked = 0;
+  // When, by the coordinator's clock, its data connection last carried a
+  // byte since it was asked, or it was asked: it answers within kSilence
+  // of the request, or carries something towards its answer.
+  std::chrono::steady_clock::time_point copy_heard;
+  // The bytes its data connection had received by then.
+  std::uint64_t copy_bytes = 0;
+  // Its last copy of its film; null before the first. Shared with the
+  // merge that writes it into Render's film, outside the lock.
+  std::shared_ptr<const Copy> copy;
 
   // The passes of the blocks handed to it.
   [[nodiscard]] std::uint64_t Handed() const {
@@ -705,6 +745,17 @@ struct Workers::Product {
   std::optional<std::uint32_t> stint_of;
   // The numbers of its stints, in the order they began.
   std::vector<std::uint32_t> stints;
+  // Of a product the render pass opened, the films its Render has taken
+  // in, of it and of its stints, by session id and number, with those that
+  // will never come; kept from one of its waits to the next.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, TakenFilm> taken;
+  // Of a product the render pass opened, its Render's film, which the
+  // answers to copy requests go into, valid while Render runs; null for a
+  // stint.
+  device::HostFilm* UMBRA_NULLABLE film = nullptr;
+  // The session ids of the members whose copies, not films, the film
+  // holds.
+  std::set<std::uint32_t> copied;
 };
 
 std::unique_ptr<Workers> Workers::Start(cluster::Listener& listener,
@@ -1200,6 +1251,10 @@ void Workers::ReadFilms(Member& member, const std::stop_token& stop) {
     if (received->status == cluster::ReceiveStatus::kTimedOut) {
       continue;
     }
+    if (received->kind == MessageKind::kFilmCopy) {
+      ReadCopy(member, received->payload);
+      continue;
+    }
     if (received->kind != MessageKind::kFilm) {
       Fail(member, std::format("it sent a {} message on its data connection",
                                cluster::MessageKindName(received->kind)));
@@ -1237,6 +1292,84 @@ void Workers::KeepFilm(const Member& member,
     state.films.insert_or_assign(film.header.product, std::move(kept));
   }
   changed_.notify_all();
+}
+
+void Workers::ReadCopy(const Member& member,
+                       std::span<const std::byte> payload) {
+  const auto copy = internal::ReadFilmCopy(payload);
+  if (!copy.has_value()) {
+    Fail(member, std::string(copy.error().message()));
+    return;
+  }
+  KeepCopy(member, *copy);
+}
+
+void Workers::KeepCopy(const Member& member,
+                       const internal::FilmCopyMessage& copy) {
+  // Copied before the lock is taken: it may be large.
+  auto kept = std::make_shared<Copy>();
+  kept->request = copy.header.request;
+  for (const device::PassBatch& range : copy.header.ranges) {
+    if (range.first >= range.end) {
+      Fail(member, "it sent a copy of its film with an empty range of passes");
+      return;
+    }
+    kept->ranges.Add(range);
+  }
+  kept->means.resize(static_cast<std::size_t>(copy.header.floats));
+  std::ranges::copy(copy.means,
+                    std::as_writable_bytes(std::span(kept->means)).begin());
+  std::optional<std::string> wrong;
+  {
+    const std::scoped_lock lock(mutex_);
+    MemberState& state = StateOf(member);
+    const Product* const UMBRA_NULLABLE product = Find(copy.header.product);
+    const auto part = state.parts.find(copy.header.product);
+    // A copy of a member lost, of a product closed, or once the film it
+    // copies is in, which holds every pass the copy holds, is dropped.
+    if (state.role == MemberState::Role::kLost || product == nullptr ||
+        part == state.parts.end() ||
+        state.films.contains(copy.header.product)) {
+      return;
+    }
+    wrong = CheckCopy(*kept, product->layout, part->second);
+    if (!wrong.has_value()) {
+      part->second.copy = std::move(kept);
+    }
+  }
+  if (wrong.has_value()) {
+    Fail(member, *std::move(wrong));
+    return;
+  }
+  changed_.notify_all();
+}
+
+std::optional<std::string> Workers::CheckCopy(const Copy& copy,
+                                              const device::FilmLayout& layout,
+                                              const Part& part) {
+  if (copy.ranges.passes() > 0 && copy.means.size() != layout.floats) {
+    return std::format(
+        "its copy of its film holds {} floats, not the "
+        "product's {}",
+        copy.means.size(), layout.floats);
+  }
+  // A pass not handed to it would reach a checkpoint twice, or without
+  // being rendered.
+  device::PassRanges handed;
+  for (const device::PassBatch& block : part.blocks) {
+    handed.Add(block);
+  }
+  const bool within = std::ranges::all_of(
+      copy.ranges.ranges(), [&handed](const device::PassBatch& range) {
+        return std::ranges::any_of(
+            handed.ranges(), [&range](const device::PassBatch& block) {
+              return block.first <= range.first && range.end <= block.end;
+            });
+      });
+  if (!within) {
+    return std::string("its copy of its film holds passes not handed to it");
+  }
+  return std::nullopt;
 }
 
 void Workers::EndOfData(const Member& member) {
@@ -1311,6 +1444,7 @@ std::uint64_t Workers::ReturnLost(const Member& member, MemberState& state) {
       continue;
     }
     part.kept.reset();
+    DropCopyOf(member.session, number);
     const std::uint64_t part_returned =
         ReturnLost(part, *product->second->returns);
     product->second->returned += part_returned;
@@ -1623,6 +1757,9 @@ void Workers::GoBack(Member& member, MemberState& state, Product& product) {
                                .joining = Product::Joining::kClosed,
                                .stint_of = product.number,
                                .stints = {},
+                               .taken = {},
+                               .film = nullptr,
+                               .copied = {},
                            }));
   product.stints.push_back(stint);
   if (product.frame_number < state.base_frame) {
@@ -2154,24 +2291,26 @@ std::expected<void, Error> Workers::Render(const device::FrameParameters& frame,
     reserved_.erase(&passes);
     return {};
   }
-  const std::uint32_t number = OpenProduct(frame, *layout, passes);
+  const std::uint32_t number = OpenProduct(frame, *layout, passes, film);
   changed_.notify_all();
   FlushOutboxes();
-  auto received = AwaitFilms(number);
+  CopyRound round;
+  auto received = AwaitFilms(number, frame.copies, round);
   const std::vector<std::uint32_t> numbers =
       EndProduct(number, received.transform([](const auto& /*films*/) {}));
   if (!received.has_value()) {
     Forget(numbers);
     return std::unexpected(received.error());
   }
-  auto merged = MergeFilms(*received, passes, *layout, film);
+  auto merged = MergeFilms(*received, passes, *layout, film, round.written);
   Forget(numbers);
   return merged;
 }
 
 std::uint32_t Workers::OpenProduct(const device::FrameParameters& frame,
                                    const device::FilmLayout& layout,
-                                   device::PassCounter& passes) {
+                                   device::PassCounter& passes,
+                                   device::HostFilm& film) {
   const std::scoped_lock lock(mutex_);
   Reservation reservation{
       .number = 0,
@@ -2199,44 +2338,324 @@ std::uint32_t Workers::OpenProduct(const device::FrameParameters& frame,
                                             .joining = Product::Joining::kOpen,
                                             .stint_of = std::nullopt,
                                             .stints = {},
+                                            .taken = {},
+                                            .film = &film,
+                                            .copied = {},
                                         }));
   Reassign();
   return reservation.number;
 }
 
 std::expected<std::vector<Workers::TakenFilm>, Error> Workers::AwaitFilms(
-    std::uint32_t number) {
+    std::uint32_t number, const device::CopyRequest* UMBRA_NULLABLE copies,
+    CopyRound& round) {
+  while (true) {
+    auto wait = AwaitChange(number, copies, round);
+    if (!wait.has_value()) {
+      return std::unexpected(std::move(wait.error()));
+    }
+    if (wait->next == FilmsWait::Next::kSettled) {
+      return std::move(wait->films);
+    }
+    Answer(*wait);
+  }
+}
+
+void Workers::Answer(const FilmsWait& wait) {
+  switch (wait.next) {
+    case FilmsWait::Next::kSettled:
+      return;
+    case FilmsWait::Next::kAsk:
+      FlushOutboxes();
+      return;
+    case FilmsWait::Next::kLose:
+      LoseSilent(wait.silent);
+      return;
+  }
+}
+
+void Workers::LoseSilent(std::span<const Member* const> silent) {
+  for (const Member* const member : silent) {
+    Lose(*member, std::format("it sent nothing towards the copy of its film a "
+                              "checkpoint asked for, for {}",
+                              core::FormatDuration(kSilence)));
+  }
+}
+
+std::expected<Workers::FilmsWait, Error> Workers::AwaitChange(
+    std::uint32_t number, const device::CopyRequest* UMBRA_NULLABLE copies,
+    CopyRound& round) {
   const std::scoped_lock lock(mutex_);
   Product& product = *products_.at(number);
-  std::map<std::pair<std::uint32_t, std::uint32_t>, TakenFilm> taken;
-  // One wait for every way the product ends, with no timeout: each change
-  // of what it looks at wakes changed_. The counter's last pass is seen
-  // through a device of the coordinator's, which wakes it once it has
-  // taken from the returned passes.
+  // One wait for every way the product ends: each change of what it looks
+  // at wakes changed_. The counter's last pass is seen through a device of
+  // the coordinator's, which wakes it once it has taken from the returned
+  // passes. A copy request wakes nothing, nor does a member's silence: the
+  // wait looks at them every kPoll.
   while (true) {
-    auto pending = TakeStintFilms(product, taken);
+    auto pending = TakeStintFilms(product, product.taken);
     if (!pending.has_value()) {
       return std::unexpected(std::move(pending.error()));
     }
-    // Every film is in. A member that still holds passes of it may yet
-    // return them, with a leave on its way, and one that catches up may
-    // yet move to it while the passes are not spent; spent, they stay so.
-    // With devices of its own, passes returned that no worker will render
-    // wait for a device of the coordinator's to come back for them.
-    if (!*pending &&
-        (product.returns->IsSpent() ||
-         (!HasWorkerToWaitFor(product) &&
-          (own_ == OwnDevices::kNone || !product.returns->HasReturned())))) {
+    if (!*pending && IsSettled(product)) {
       product.joining = Product::Joining::kClosed;
-      break;
+      FilmsWait settled;
+      settled.films = std::ranges::to<std::vector<TakenFilm>>(
+          std::views::values(product.taken));
+      return settled;
     }
-    changed_.wait(mutex_);
+    if (std::optional<FilmsWait> wait = LookAtCopies(product, copies, round)) {
+      return *std::move(wait);
+    }
+    changed_.wait_for(mutex_, kPoll);
   }
-  std::vector<TakenFilm> films;
-  for (const TakenFilm& film : std::views::values(taken)) {
-    films.push_back(film);
+}
+
+bool Workers::IsSettled(const Product& product) const {
+  // Every film is in. A member that still holds passes of it may yet
+  // return them, with a leave on its way, and one that catches up may yet
+  // move to it while the passes are not spent; spent, they stay so. With
+  // devices of its own, passes returned that no worker will render wait
+  // for a device of the coordinator's to come back for them.
+  return product.returns->IsSpent() ||
+         (!HasWorkerToWaitFor(product) &&
+          (own_ == OwnDevices::kNone || !product.returns->HasReturned()));
+}
+
+std::optional<Workers::FilmsWait> Workers::LookAtCopies(
+    Product& product, const device::CopyRequest* UMBRA_NULLABLE copies,
+    CopyRound& round) {
+  if (copies == nullptr) {
+    return std::nullopt;
   }
-  return films;
+  // Only a checkpoint's requests are answered: a display's, every few
+  // hundred milliseconds, would have every worker send its whole film as
+  // often.
+  const std::uint64_t raised = copies->checkpoint_generation();
+  if (round.asked == 0 && raised > round.answered) {
+    round.asked = raised;
+    AskCopies(product, round.asked);
+    FilmsWait ask;
+    ask.next = FilmsWait::Next::kAsk;
+    return ask;
+  }
+  if (round.asked == 0) {
+    return std::nullopt;
+  }
+  if (IsCopyAnswered(product, round.asked) && product.film != nullptr) {
+    WriteAnswer(product, round);
+    return std::nullopt;
+  }
+  if (std::vector<const Member*> silent = SilentOnCopy(product, round.asked);
+      !silent.empty()) {
+    FilmsWait lose;
+    lose.next = FilmsWait::Next::kLose;
+    lose.silent = std::move(silent);
+    return lose;
+  }
+  return std::nullopt;
+}
+
+void Workers::WriteAnswer(Product& product, CopyRound& round) {
+  // Under the lock, though the merge takes a while once per checkpoint: a
+  // member whose copy it holds and which is lost meanwhile would give back
+  // passes its copy holds to the others, and the film hold them twice;
+  // once it is written, DropCopyOf empties it first.
+  const GatheredCopy copy = GatherCopy(product);
+  WriteCopy(copy, product.layout, *product.film, round.asked);
+  product.copied = copy.copied;
+  round.answered = round.asked;
+  round.asked = 0;
+  round.written = CopyRound::Written::kYes;
+  // A checkpoint that waits for the copy waits no more.
+  if (product.frame->copies != nullptr) {
+    product.frame->copies->Answered();
+  }
+}
+
+std::vector<Workers::Product*> Workers::WithStints(
+    const Product& product) const {
+  std::vector<Product*> all = {products_.at(product.number).get()};
+  for (const std::uint32_t stint : product.stints) {
+    all.push_back(products_.at(stint).get());
+  }
+  return all;
+}
+
+std::vector<Workers::AskedPart> Workers::PartsToAsk(const Product& product) {
+  std::vector<AskedPart> parts;
+  for (const Product* const rendered : WithStints(product)) {
+    parts.append_range(PartsToAskIn(product, *rendered));
+  }
+  return parts;
+}
+
+std::vector<Workers::AskedPart> Workers::PartsToAskIn(const Product& product,
+                                                      const Product& rendered) {
+  std::vector<AskedPart> parts;
+  for (const auto& [session, member] : rendered.members) {
+    MemberState& state = *states_.at(session);
+    const auto part = state.parts.find(rendered.number);
+    // A member lost, left, or failed is waited for no more, one whose film
+    // is in answers with it, and one handed no block of it holds nothing
+    // to copy.
+    if (product.taken.contains({session, rendered.number}) ||
+        !state.CanRender() || part == state.parts.end() ||
+        part->second.blocks.empty()) {
+      continue;
+    }
+    parts.push_back({
+        .member = member,
+        .number = rendered.number,
+        .part = &part->second,
+    });
+  }
+  return parts;
+}
+
+void Workers::AskCopies(const Product& product, std::uint64_t request) {
+  const auto now = clock_();
+  for (const AskedPart& asked : PartsToAsk(product)) {
+    Part& part = *asked.part;
+    part.copy_asked = request;
+    part.copy_heard = now;
+    part.copy_bytes = asked.member->data->figures().received_bytes;
+    internal::WireWriter out;
+    internal::WriteFilmRequest({.product = asked.number, .request = request},
+                               out);
+    StateOf(*asked.member)
+        .outbox.push_back(Outgoing::Of(MessageKind::kFilmRequest, out));
+  }
+}
+
+bool Workers::IsCopyAnswered(const Product& product, std::uint64_t request) {
+  // A member that moved to the product after the request was not asked.
+  return std::ranges::all_of(PartsToAsk(product),
+                             [request](const AskedPart& asked) {
+                               return IsPartAnswered(*asked.part, request);
+                             });
+}
+
+bool Workers::IsPartAnswered(const Part& part, std::uint64_t request) {
+  // A part that moved to the product after the request was not asked.
+  return part.copy_asked < request ||
+         (part.copy != nullptr && part.copy->request >= request);
+}
+
+std::vector<const Workers::Member*> Workers::SilentOnCopy(
+    const Product& product, std::uint64_t request) {
+  const auto now = clock_();
+  std::vector<const Member*> silent;
+  for (const AskedPart& asked : PartsToAsk(product)) {
+    Part& part = *asked.part;
+    if (IsPartAnswered(part, request)) {
+      continue;
+    }
+    // A film on a slow link may take longer than kSilence to arrive: each
+    // byte it carries is heard, as a message is (liveness.h).
+    const std::uint64_t bytes = asked.member->data->figures().received_bytes;
+    if (bytes != part.copy_bytes) {
+      part.copy_bytes = bytes;
+      part.copy_heard = now;
+    } else if (now - part.copy_heard > kSilence) {
+      silent.push_back(asked.member);
+    }
+  }
+  return silent;
+}
+
+Workers::GatheredCopy Workers::GatherCopy(const Product& product) const {
+  // In the order of session ids, and of a member's stints after its first
+  // render of the product, as the merge at the product's end takes them.
+  std::map<std::pair<std::uint32_t, std::uint32_t>, const MemberState*> keys;
+  for (const Product* const rendered : WithStints(product)) {
+    for (const std::uint32_t session : std::views::keys(rendered->members)) {
+      keys.emplace(std::pair{session, rendered->number},
+                   states_.at(session).get());
+    }
+  }
+  GatheredCopy gathered;
+  for (const auto& [key, state] : keys) {
+    GatherPart(product, key, *state, gathered);
+  }
+  return gathered;
+}
+
+void Workers::GatherPart(const Product& product,
+                         const std::pair<std::uint32_t, std::uint32_t>& key,
+                         const MemberState& state, GatheredCopy& gathered) {
+  const auto& [session, number] = key;
+  const auto part = state.parts.find(number);
+  if (part == state.parts.end()) {
+    return;
+  }
+  // A film taken in holds the first passes of the member's blocks, as at
+  // the product's end; one that will never come holds nothing, its passes
+  // gone back.
+  if (const auto taken = product.taken.find(key);
+      taken != product.taken.end()) {
+    const Film* const UMBRA_NULLABLE film = taken->second.film;
+    if (film == nullptr || film->passes == 0) {
+      return;
+    }
+    AddFirstPasses(part->second.blocks, film->passes, gathered.ranges);
+    gathered.films.push_back({
+        .session = session,
+        .film = {.means = film->means, .passes = film->passes},
+    });
+    return;
+  }
+  // A member lost has given its passes back: its copy would hold them
+  // twice.
+  const std::shared_ptr<const Copy>& copy = part->second.copy;
+  if (state.role == MemberState::Role::kLost || copy == nullptr ||
+      copy->ranges.passes() == 0) {
+    return;
+  }
+  gathered.ranges.Add(copy->ranges);
+  gathered.films.push_back({
+      .session = session,
+      .film = {.means = copy->means, .passes = copy->ranges.passes()},
+  });
+  gathered.copied.insert(session);
+}
+
+void Workers::WriteCopy(const GatheredCopy& copy,
+                        const device::FilmLayout& layout,
+                        device::HostFilm& film, std::uint64_t request) {
+  // A member's films of its stints fold into one, as at the product's end.
+  GatheredFilms folded;
+  for (const SessionFilm& one : copy.films) {
+    AddFilm(one.session, one.film, folded);
+  }
+  const bool held = copy.ranges.passes() > 0;
+  // The merge never fails.
+  std::ignore = film.Write(
+      held ? layout.floats : 0, copy.ranges,
+      [&](std::span<float> into) {
+        if (held) {
+          MergeInSessionOrder(folded.films, layout, into);
+        }
+        return std::expected<void, Error>();
+      },
+      request);
+}
+
+void Workers::DropCopyOf(std::uint32_t session, std::uint32_t number) {
+  const Product* const UMBRA_NULLABLE rendered = Find(number);
+  if (rendered == nullptr) {
+    return;
+  }
+  Product* const UMBRA_NULLABLE product =
+      Find(rendered->stint_of.value_or(number));
+  if (product == nullptr || product->film == nullptr ||
+      !product->copied.contains(session)) {
+    return;
+  }
+  // The answer it was is answered: the checkpoint that waits for it holds
+  // none of the workers' passes, rather than some twice.
+  std::ignore = product->film->Write(0, device::PassRanges(), CopyNothing);
+  product->copied.clear();
 }
 
 std::expected<bool, Error> Workers::TakeStintFilms(
@@ -2278,7 +2697,7 @@ std::expected<bool, Error> Workers::TakeFilms(
     if (state.role == MemberState::Role::kLost ||
         (film == state.films.end() &&
          state.data == MemberState::Link::kClosed)) {
-      product.returned += ReturnUnfilmed(state, product);
+      product.returned += ReturnUnfilmed(session, state, product);
       taken.emplace(key, taken_film);
       continue;
     }
@@ -2327,11 +2746,12 @@ std::expected<void, Error> Workers::TakeIn(const Member& member,
   return {};
 }
 
-std::uint64_t Workers::ReturnUnfilmed(MemberState& state,
+std::uint64_t Workers::ReturnUnfilmed(std::uint32_t session, MemberState& state,
                                       const Product& product) {
   // A member that left sent every film it owes before its leave, and one
   // lost has given its passes back already, so this gives back none but
   // when a film went missing: the passes it held go back as a lost one's.
+  DropCopyOf(session, product.number);
   const auto part = state.parts.find(product.number);
   return part == state.parts.end() ? 0
                                    : ReturnLost(part->second, *product.returns);
@@ -2464,9 +2884,15 @@ void Workers::AddFilm(std::uint32_t session, const device::FilmView& film,
 
 std::expected<void, Error> Workers::MergeFilms(
     std::span<const TakenFilm> films, const device::PassCounter& passes,
-    const device::FilmLayout& layout, device::HostFilm& film) {
+    const device::FilmLayout& layout, device::HostFilm& film,
+    CopyRound::Written written) {
   const GatheredFilms gathered = GatherFilms(films, passes);
   if (gathered.passes == 0) {
+    // A copy written while the product rendered may hold passes that went
+    // back since, and that another device merges.
+    if (written == CopyRound::Written::kYes) {
+      return film.Write(0, device::PassRanges(), CopyNothing);
+    }
     return {};
   }
   // Outside the lock: the films stay put until Forget.

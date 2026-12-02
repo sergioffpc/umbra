@@ -30,9 +30,11 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kBlock:
     case MessageKind::kFailure:
     case MessageKind::kLeave:
+    case MessageKind::kFilmRequest:
       return kSmallPayloadBytes;
     case MessageKind::kChangeSet:
     case MessageKind::kFilm:
+    case MessageKind::kFilmCopy:
       return kTransferPayloadBytes;
   }
   return std::nullopt;
@@ -68,6 +70,10 @@ std::string_view MessageKindName(MessageKind kind) {
       return "end";
     case MessageKind::kLeave:
       return "leave";
+    case MessageKind::kFilmRequest:
+      return "film request";
+    case MessageKind::kFilmCopy:
+      return "film copy";
   }
   return "unknown";
 }

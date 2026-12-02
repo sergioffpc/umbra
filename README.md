@@ -471,9 +471,12 @@ about; a longer interval costs the render less. The run directory holds the
 checkpoint after a suspend or a failure, so the next render into it needs
 `--resume` or `--overwrite`.
 
-On a cluster, the coordinator's workers finish the samples they hold, send
-the coordinator what they rendered, which goes into its checkpoint, and look
-for the next coordinator, as at the end of any render.
+On a cluster, each checkpoint written while the products render holds what
+the workers have rendered of them too: each worker sends the coordinator a
+copy of its image between two batches of samples. When the render
+suspends, the workers finish the samples they hold, send the coordinator
+what they rendered, which goes into its checkpoint, and look for the next
+coordinator, as at the end of any render.
 
 ### Resuming a render
 

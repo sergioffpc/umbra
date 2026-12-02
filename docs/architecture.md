@@ -441,9 +441,10 @@ knows exactly which passes it holds. A device copies its film when a
 last copy, between two batches, the check one atomic read, so the devices
 never wait for the checkpoint and the hot path allocates nothing for it
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). The display asks
-through the same request, every 250 ms; a copy answers every request
-raised before it, the display's and a checkpoint's alike, and a device that
-nothing asks copies its film once, after its last batch. The checkpoints'
+through the same request, every 250 ms; a request says who raised it, a
+copy answers every request raised before it, the display's and a
+checkpoint's alike, and a device that nothing asks copies its film once,
+after its last batch. The checkpoints'
 thread (`apps/umbra/checkpoint_thread.h`) raises the request, waits until every
 device has copied or returned, woken by a bell each rings as it does
 (`include/umbra/core/bell.h`), merges, and has `resume`
@@ -454,13 +455,30 @@ modification time of every texture. Each write is a phase with no line,
 whose time and bytes go into the frame statistics, and is warned about
 past 5% of its interval.
 
-On a cluster, the coordinator's devices include `Workers`: stopping the
-counter stops its feed, so each worker finishes the blocks it holds and
-sends its film, as when a product ends, and `Workers` merges it with the
-ranges of the blocks the worker rendered. The checkpoint merges what the
-workers sent; their blocks in flight are not in it. As the render returns,
-`Workers` tells them the run is over, and they look for the next
-coordinator.
+On a cluster, the coordinator's devices include `Workers`, which answers a
+checkpoint's request as any device does, and a display's not at all, since
+each answer crosses the network. It asks each worker that renders the
+product for its film so far (`kFilmRequest`, on the control connection);
+the worker raises a copy request of its own, its devices copy their films
+after the batch each renders, and it sends their merge with the ranges of
+passes it holds (`kFilmCopy`, on the data connection), while its devices
+render on; a device that has not copied within a second, waiting for a
+block in the product's tail or rendering a long batch, answers with its
+last copy. Once every worker asked has answered, sent its film or is lost,
+`Workers` merges the films it has taken in and the copies of the others
+into its own film, with their ranges, so a periodic checkpoint holds the
+passes the workers have rendered, as it holds those of the coordinator's
+own devices; a worker whose data connection carries nothing for 5 s after
+the request is lost, and the copy is written without it. A copy is no film
+of the product: it holds back none of the worker's passes, and the
+product's end merges the films alone. A worker lost once its copy is in
+`Workers`' film gives its passes back to the others: the film is emptied
+first, so that no pass reaches a checkpoint twice. Stopping the counter stops
+`Workers`' feed, so each worker finishes the blocks it holds and sends its
+film, as when a product ends, and `Workers` merges it with the ranges of
+the blocks the worker rendered, which the checkpoint of a suspend holds.
+As the render returns, `Workers` tells them the run is over, and they look
+for the next coordinator.
 
 ### Resuming a run
 
@@ -659,6 +677,11 @@ no pass left in N.
                                                  or N+1, while others finish N
    Workers merges the workers' films in session order, the render pass merges
      them after its own devices', denoises and writes
+ a periodic checkpoint while a product renders:
+   Workers asks each worker on it  ─film────────► its devices copy their films
+                                     request     after the batch each renders
+   merges their copies, with their ◄─film copy── their merge, with the ranges
+     ranges, into its film                       of passes it holds (data)
  a worker that joins while the run renders ◄─join── its host and its devices' names
    snapshot of the oldest frame in ─────────────► its devices commit it at once
      progress (data), then the      ◄─committed──
@@ -1230,7 +1253,9 @@ workers' render data from a third, and gives each worker three, which read
 its control and data connections and send what is queued for its data
 connection; a worker reads its control connection on its main thread, its
 data connection on a second, sends heartbeats from a third, and renders
-each product from a fourth, which drives its devices' threads. Every
+each product from a fourth, which drives its devices' threads, while a
+fifth, as long as the product renders, answers the coordinator's requests
+for its film. Every
 thread, and every oneTBB worker as it enters a device's arena, first
 configures itself (`core`'s `thread_setup.h`): its floating-point
 configuration (flush-to-zero, denormals-are-zero) and the alternate signal

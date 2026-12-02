@@ -57,6 +57,18 @@ ADR 0021 merges them, and sends one film and one count over its data
 connection. The coordinator merges the workers' films with its own devices',
 weighted by their counts, in a fixed order of the workers.
 
+A periodic checkpoint
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) asks the devices for
+copies of their films while they render. The coordinator asks each worker
+that renders a product for its film so far, a small message on the control
+connection. The worker's devices copy their films between two batches, a
+device that has not within a second answering with its last copy, and
+the worker sends their merge, with the ranges of the passes it holds, on
+the data connection, while its devices render on. The coordinator merges
+those films into the checkpoint as it merges its own devices' copies. A
+display's requests, every few hundred milliseconds, are not passed on to
+the workers: a checkpoint's come once per interval.
+
 The denoiser runs on the coordinator, once per product, on the render
 buffers this final merge fills, as it does on one machine. No worker
 denoises its own film. A worker's film holds only part of the samples, so
@@ -122,5 +134,8 @@ control connection would stay on TCP.
   worker sends one is a constant of umbra's, so a display costs bandwidth on
   the data connection. The workers' films for a display are decided and not
   built: a worker sends its film once it is done with a product, and the
-  display shows the workers' passes once every worker's film is in.
+  display shows the workers' passes once every worker's film is in, or as
+  a periodic checkpoint's copy holds them.
+- A periodic checkpoint costs one film per worker and per product
+  rendering on each data connection, once per checkpoint interval.
 - Nothing in the protocol is encrypted; its security is the network's.

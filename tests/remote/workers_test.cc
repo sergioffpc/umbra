@@ -43,8 +43,8 @@
 // connections follow a script, which fixes the order of the events.
 //
 // Workers answers the render that drives it as the device it is: it
-// renders, through its workers, whose figures it gives apart, and copies
-// nothing when a checkpoint asks.
+// renders, through its workers, whose figures it gives apart, and answers a
+// copy request (tests/remote/checkpoint_copies_test.cc tests its answers).
 //
 // A product's samples per pixel come to a worker off the network, as any
 // value the protocol carries: a worker that receives the most there are
@@ -708,13 +708,13 @@ bool HasCommittedOnce(const std::function<int()>& commits) {
 
 // Workers renders, through its workers, but the figures it gives are theirs,
 // one per worker, so a frame lists them apart and never under its name; and
-// it hands the workers' films over only at the end of a product, so a
-// checkpoint waits for no copy of it.
-TEST(WorkersTest, RendersWithTheWorkersFiguresAndAnswersNoCopy) {
+// it answers a checkpoint's copy request with the workers' films so far, so
+// a checkpoint waits for its copy.
+TEST(WorkersTest, RendersWithTheWorkersFiguresAndAnswersCopies) {
   cluster::InMemoryNetwork network;
   const auto workers = Workers::Start(network, OwnDevices::kSome);
   EXPECT_FALSE(workers->HasOwnFigures());
-  EXPECT_FALSE(workers->CanCopyOnRequest());
+  EXPECT_TRUE(workers->CanCopyOnRequest());
 }
 
 TEST(WorkersTest, AWorkerThatLeavesMidProductLeavesEveryPassOnceInTheMerge) {

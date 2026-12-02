@@ -313,6 +313,54 @@ std::expected<FilmMessage, Error> ReadFilm(std::span<const std::byte> payload) {
   return film;
 }
 
+void WriteFilmRequest(const FilmRequest& request, WireWriter& out) {
+  out.Put(request.product);
+  out.Put(request.request);
+}
+
+std::expected<FilmRequest, Error> ReadFilmRequest(
+    std::span<const std::byte> payload) {
+  WireReader reader(payload);
+  FilmRequest request;
+  request.product = reader.Get<std::uint32_t>();
+  request.request = reader.Get<std::uint64_t>();
+  return Checked(reader, cluster::MessageKind::kFilmRequest, request);
+}
+
+void WriteFilmCopy(const FilmCopyHeader& header, std::span<const float> means,
+                   WireWriter& out) {
+  out.Put(header.product);
+  out.Put(header.request);
+  out.Put<std::uint64_t>(header.ranges.size());
+  for (const device::PassBatch& range : header.ranges) {
+    WriteBatch(range, out);
+  }
+  out.Put(header.floats);
+  out.PutBytes(std::as_bytes(means));
+}
+
+std::expected<FilmCopyMessage, Error> ReadFilmCopy(
+    std::span<const std::byte> payload) {
+  WireReader reader(payload);
+  FilmCopyMessage copy;
+  copy.header.product = reader.Get<std::uint32_t>();
+  copy.header.request = reader.Get<std::uint64_t>();
+  const std::uint64_t count = reader.GetCount(kBatchBytes);
+  for (std::uint64_t index = 0; index < count && !reader.HasFailed(); ++index) {
+    copy.header.ranges.push_back(ReadBatch(reader));
+  }
+  copy.header.floats = reader.Get<std::uint64_t>();
+  // The means are the rest of the payload, read in place.
+  copy.means = reader.rest();
+  if (reader.HasFailed() ||
+      copy.means.size() / sizeof(float) != copy.header.floats ||
+      copy.means.size() % sizeof(float) != 0) {
+    return std::unexpected(Error(ErrorCode::kOutOfRange,
+                                 "a film copy message does not read as one"));
+  }
+  return copy;
+}
+
 void WriteLeave(const LeaveMessage& leave, WireWriter& out) {
   out.Put(leave.product);
   out.Put(leave.taken);

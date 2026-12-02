@@ -114,6 +114,13 @@ enum class MessageKind : std::uint32_t {
   // A worker leaves the run, on its control connection, once it has sent
   // the film of the passes it rendered: the passes it returns.
   kLeave = 13,
+  // The coordinator asks a worker for its film of a product so far, for a
+  // checkpoint, on the control connection.
+  kFilmRequest = 14,
+  // A worker's film of a product so far, the answer to a film request: the
+  // merge of its devices' copies, with the ranges of passes it holds, on
+  // its data connection.
+  kFilmCopy = 15,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

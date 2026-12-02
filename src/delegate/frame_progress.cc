@@ -225,7 +225,8 @@ std::vector<FrameProgress::Raised> FrameProgress::Raise() {
       raised.push_back({
           .index = index,
           .serial = entry.serial,
-          .request = entry.rendering->copies->Raise(),
+          .request =
+              entry.rendering->copies->Raise(device::CopyAsker::kCheckpoint),
       });
     }
     ++index;
