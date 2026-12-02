@@ -60,31 +60,44 @@ std::string CacheName(const CacheLevel& cache) {
   return std::format("L{}", cache.level);
 }
 
+// A cache's name and size, "L2 512.0 KiB", or its name alone when its size
+// is unknown (CacheLevel::size_bytes), so that it never reads as empty.
+std::string NamedCache(const CacheLevel& cache) {
+  if (cache.size_bytes == 0) {
+    return CacheName(cache);
+  }
+  return std::format("{} {}", CacheName(cache),
+                     core::FormatBytes(cache.size_bytes));
+}
+
 // The caches each core has to itself: "L1d 32.0 KiB, L2 512.0 KiB per core",
 // or empty when there are none.
 std::string PerCoreCaches(const CoreGroup& group) {
   std::string text;
   for (const CacheLevel& cache : group.caches) {
     if (cache.cores_per_instance == 1) {
-      std::format_to(std::back_inserter(text), "{}{} {}",
-                     text.empty() ? "" : ", ", CacheName(cache),
-                     core::FormatBytes(cache.size_bytes));
+      std::format_to(std::back_inserter(text), "{}{}", text.empty() ? "" : ", ",
+                     NamedCache(cache));
     }
   }
   return text.empty() ? text : text + " per core";
 }
 
 // A cache shared by several cores: "L3 16.0 MiB per 4 cores, 128.0 MiB in 8
-// slices", or "L3 32.0 MiB shared by 8 cores" when there is one.
+// slices", or "L3 32.0 MiB shared by 8 cores" when there is one. Without its
+// size: "L3 per 4 cores, 8 slices".
 std::string SharedCache(const CacheLevel& cache) {
   if (cache.instances == 1) {
-    return std::format("{} {} shared by {} cores", CacheName(cache),
-                       core::FormatBytes(cache.size_bytes),
+    return std::format("{} shared by {} cores", NamedCache(cache),
                        cache.cores_per_instance);
   }
+  if (cache.size_bytes == 0) {
+    return std::format("{} per {} cores, {} slices", CacheName(cache),
+                       cache.cores_per_instance, cache.instances);
+  }
   return std::format(
-      "{} {} per {} cores, {} in {} slices", CacheName(cache),
-      core::FormatBytes(cache.size_bytes), cache.cores_per_instance,
+      "{} per {} cores, {} in {} slices", NamedCache(cache),
+      cache.cores_per_instance,
       core::FormatBytes(cache.size_bytes *
                         static_cast<std::uint64_t>(cache.instances)),
       cache.instances);

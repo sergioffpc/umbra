@@ -73,7 +73,9 @@ struct CacheLevel {
   // Whether it holds data, instructions or both; a level split in two (L1d
   // and L1i) is two CacheLevels.
   CacheType type = CacheType::kUnified;
-  // The size of one instance, in bytes.
+  // The size of one instance, in bytes, or 0 when unknown: a virtual machine
+  // may describe its caches to the guest without their sizes, as Apple's
+  // Virtualization framework does.
   std::uint64_t size_bytes = 0;
   // How many cores share one instance of it: 1 for a per-core cache.
   int cores_per_instance = 1;
@@ -96,7 +98,11 @@ struct CoreGroup {
 struct CpuNode {
   // The node's number in sysfs.
   int node = 0;
-  // The model name ("AMD Ryzen Threadripper PRO 3975WX"), or "unknown CPU".
+  // The model name ("AMD Ryzen Threadripper PRO 3975WX"). On arm64, whose
+  // kernel gives no model name, the one its implementer and part numbers
+  // stand for ("ARM Neoverse-V2"), or the implementer and the part number
+  // when the part is not a known one ("Apple CPU, part 0x000"). "unknown
+  // CPU" when procfs says neither.
   std::string model;
   // The physical cores of the node.
   int cores = 0;
