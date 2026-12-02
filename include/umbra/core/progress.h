@@ -142,6 +142,13 @@ class ProgressPhase {
     done_.fetch_add(count, std::memory_order_relaxed);
   }
 
+  // Takes `count`, at most what Add counted, back off the work done: work
+  // that is to be done again. Callable from any thread: it neither
+  // allocates nor locks.
+  void Remove(std::uint64_t count) [[clang::nonblocking]] {
+    done_.fetch_sub(count, std::memory_order_relaxed);
+  }
+
   // The work a finished phase shows done: its total once it knows one,
   // else what Add counted.
   [[nodiscard]] std::uint64_t Work() const;

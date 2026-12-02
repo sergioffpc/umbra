@@ -150,7 +150,12 @@ of its connections fails or closes before it leaves; TCP keepalive catches
 a peer that vanished with its connections open. A failed worker has sent
 no film for the product it was rendering, so every block it took of that
 product returns to the list of returned ranges, for the other devices to
-render. What it sent for earlier products stays merged. Whatever else
+render. What it sent for earlier products stays merged. So the
+coordinator holds the passes of a block it hands out until a film that
+holds them has been taken in, not until the worker reports them taken: a
+worker that fails after its last request, its film still on its way, has
+its passes rendered again, at any moment of the product, and a product
+ends only once every film of it is in. Whatever else
 arrives from it is dropped, and a worker that comes back joins as a new
 one, with a snapshot and a new session id.
 
@@ -232,7 +237,8 @@ and that the images match a reference, up to rounding. It needs
   snapshot of the whole stage for every worker that joins after the first
   commit; a large stage makes a late worker wait before it renders.
 - The coordinator holds returned ranges beside the atomic counter of ADR
-  0021, and tracks which blocks each worker holds of the current product.
+  0021, and tracks which blocks each worker holds of the current product,
+  until their passes are in a film taken in.
 - A worker that fails costs its share of the current product, rendered
   again by the others; a coordinator that fails costs the run.
 - A cluster in containers runs on the host's network.

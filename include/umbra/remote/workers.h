@@ -75,10 +75,12 @@
 // its way when the worker left, as returned ranges, which it keeps beside
 // the product's counter (include/umbra/remote/returned_passes.h); the films
 // of the products before, sent before the leave, hold every pass of their
-// blocks. A request no pass is at hand for waits until a range is returned
-// or no pass is held anywhere (include/umbra/remote/blocks.h), unless a
-// later product the worker may render has a pass at hand; then an empty
-// block ends the product for the worker. A worker that left renders nothing
+// blocks. The passes of a block stay held until a film that holds them is
+// taken in, or they are returned. A request no pass is at hand for waits
+// until a range is returned or every pass held is reported taken
+// (include/umbra/remote/blocks.h), unless a later product the worker may
+// render has a pass at hand; then an empty block ends the product for the
+// worker. A worker that left renders nothing
 // more of the run.
 //
 // The passes a worker returns need a device that holds their frame. With
@@ -166,9 +168,8 @@
 //
 //   ... the products render          ── silence, or a connection closed
 //   closes its connections; drops what still arrives, its films included
-//   gives back, in each product in progress, every pass of its blocks not in
-//   a film already taken in: those held, as a leave's; those it counted as
-//   taken, recalled
+//   gives back, as a leave's, in each product in progress, every pass of
+//   its blocks not in a film already taken in, which is still held
 //
 // Those passes go to the others still on that product, workers and the
 // coordinator's devices alike, so each pass of the product still reaches
@@ -297,11 +298,11 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   }
 
   // Waits until a worker that renders has no pass at hand in the products
-  // it renders, or none is in progress, or none renders, or every product
-  // in progress is spent, stopped ones included, or the render is halted;
-  // then reserves for the product of `passes` the next number, and
-  // `frame`, which it has committed, and may have committed the frame
-  // after.
+  // it renders, or none is in progress, or none renders, or every pass of
+  // every product in progress is reported taken, stopped ones included, or
+  // the render is halted; then reserves for the product of `passes` the
+  // next number, and `frame`, which it has committed, and may have
+  // committed the frame after.
   void AwaitRoomFor(const device::PassCounter& passes,
                     std::uint32_t frame) override UMBRA_EXCLUDES(mutex_);
 
@@ -453,15 +454,6 @@ class Workers final : public device::Device, public device::RemoteWorkers {
     std::uint64_t passes = 0;
   };
 
-  // The passes of a lost member's blocks, once accounted for.
-  struct LostPasses {
-    // Given back to the product's counter, held or recalled, for the
-    // others.
-    std::uint64_t returned = 0;
-    // Counted by it, in no film, and come too late for anyone to render.
-    std::uint64_t lost = 0;
-  };
-
   // Whether a member catching up has caught up.
   enum class CaughtUp : std::uint8_t {
     // It has not: it is not catching up, or has a change set to answer.
@@ -548,17 +540,21 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // read. Reassigns the others, and warns.
   void Lose(const Member& member, std::string_view why) UMBRA_EXCLUDES(mutex_);
   // Gives back the passes of `state`'s parts, a lost `member`'s, in each
-  // product open, as ReturnLost of one part.
-  [[nodiscard]] LostPasses ReturnLost(const Member& member, MemberState& state)
+  // product open, as ReturnLost of one part; gives how many.
+  [[nodiscard]] std::uint64_t ReturnLost(const Member& member,
+                                         MemberState& state)
       UMBRA_REQUIRES(mutex_);
   // Gives back to `returns` the passes of the blocks recorded in `part`, a
-  // lost member's, but the first `filmed`: recalled when counted, returned
-  // when held. The record keeps those its film holds.
-  [[nodiscard]] static LostPasses ReturnLost(Part& part,
-                                             ReturnedPasses& returns);
-  // Warns that `member` was lost, as `why` says, with `passes`.
+  // lost member's or one with no film of it to come, but the first
+  // `filmed`, all still held, as a leave's, those it reported taken taken
+  // off the progress first; gives how many. The record keeps those its
+  // film holds.
+  [[nodiscard]] static std::uint64_t ReturnLost(Part& part,
+                                                ReturnedPasses& returns);
+  // Warns that `member` was lost, as `why` says, its `returned` passes
+  // going to the others.
   static void WarnLost(const Member& member, std::string_view why,
-                       const LostPasses& passes);
+                       std::uint64_t returned);
   // Handles one message of `member`'s control connection.
   void Handle(Member& member, const cluster::Received& received)
       UMBRA_EXCLUDES(mutex_);
@@ -650,18 +646,19 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       const Member& member, const internal::BlockRequest& request)
       UMBRA_REQUIRES(mutex_);
   // A block of `wanted` passes of `product` for `state`'s member, recorded
-  // in its `part`: empty once the product is spent, or has no pass at hand
-  // and a later product the member may render has one; none while it has
-  // no pass at hand but may get one back.
+  // in its `part`: empty once every pass of the product is reported taken
+  // (ReturnedPasses::IsAllReported), or it has no pass at hand and a later
+  // product the member may render has one; none while it has no pass at
+  // hand but may get one back from a leave.
   [[nodiscard]] std::optional<device::PassBatch> TakeFor(MemberState& state,
                                                          Part& part,
                                                          const Product& product,
                                                          std::uint32_t wanted)
       UMBRA_REQUIRES(mutex_);
   // Counts the passes of a product `state`'s member says it has taken,
-  // `taken` in all, into `returns`, each once, as `part` records them;
-  // records a failure of the member when it says it took more than it was
-  // handed.
+  // `taken` in all, into `returns`, each once, as `part` records them,
+  // still held until its film is taken in; records a failure of the member
+  // when it says it took more than it was handed.
   static void CountTaken(MemberState& state, Part& part,
                          ReturnedPasses& returns, std::uint64_t taken);
   // The open product numbered `number`; null when there is none.
@@ -815,11 +812,16 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       std::map<std::pair<std::uint32_t, std::uint32_t>, TakenFilm>& taken)
       UMBRA_REQUIRES(mutex_);
   // Takes in `film`, `member`'s of `product`: counts its passes into the
-  // progress. Fails when it is not laid out as the product's, or holds more
-  // passes than were handed to the member.
+  // progress, those not reported taken yet, and holds them no more. Fails
+  // when it is not laid out as the product's, or holds more passes than
+  // were handed to the member.
   [[nodiscard]] static std::expected<void, core::Error> TakeIn(
       const Member& member, MemberState& state, const Product& product,
       const Film& film);
+  // Gives back, as ReturnLost, the passes `state`'s member still holds of
+  // `product`, whose film will never come; gives how many.
+  [[nodiscard]] static std::uint64_t ReturnUnfilmed(MemberState& state,
+                                                    const Product& product);
   // Whether a worker may still render a pass of `product`: one on it, one
   // still on an earlier product that may move to it, one with passes of it
   // held, which may return them as it leaves, one that may go back to it,
@@ -827,7 +829,7 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] bool HasWorkerToWaitFor(const Product& product) const
       UMBRA_REQUIRES(mutex_);
   // Whether `state`'s member holds passes of `product`, handed to it in the
-  // product or a stint of it and not counted in a film.
+  // product or a stint of it and not reported taken.
   [[nodiscard]] static bool IsHoldingPassesOf(const MemberState& state,
                                               const Product& product);
   // Closes product `number`, and its stints: a late request gets an empty

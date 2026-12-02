@@ -3,9 +3,10 @@
 //
 // Tests of the returned passes a coordinator keeps beside a product's
 // counter (see include/umbra/remote/returned_passes.h). Blocks taken for
-// workers may come back as returned ranges: they are handed out again
-// before new passes, and the coordinator's own devices take from them once
-// the counter has no new pass. A device that finds none returned takes
+// workers may come back as returned ranges, until a film holding their
+// passes is taken in: they are handed out again before new passes, and the
+// coordinator's own devices take from them once the counter has no new
+// pass. A device that finds none returned takes
 // nothing and leaves the product without waiting for the blocks the workers
 // hold, and takes what they return when it comes back. So a pass handed
 // back is neither lost nor rendered twice, which is what a distributed
@@ -90,20 +91,63 @@ TEST(ReturnedPassesTest, HandsOutAReturnedRangeBeforeNewPasses) {
   EXPECT_EQ(std::pair(third.first, third.end), std::pair(4U, 9U));
 }
 
-// The passes are spent only when every pass of the counter is taken, none
-// is returned and no block is held: a block held may still come back.
-TEST(ReturnedPassesTest, IsSpentOnlyOnceNoBlockCanComeBack) {
+// Every pass is taken once every pass of the counter is taken, none is
+// returned and every pass held is reported taken; the passes are spent only
+// once, besides, the films holding them are taken in: a pass reported
+// taken may still come back, with a worker that fails before its film
+// arrives.
+TEST(ReturnedPassesTest, IsSpentOnlyOnceEveryFilmIsIn) {
   Coordinator coordinator(4);
   ReturnedPasses& passes = *coordinator.returned;
   static_cast<void>(passes.TakeBlock(4));
+  EXPECT_FALSE(passes.IsAllReported());
   EXPECT_FALSE(passes.IsSpent());
 
   passes.Count(2);
   passes.Return({.first = 2, .end = 4});
-  EXPECT_FALSE(passes.IsSpent());
+  EXPECT_FALSE(passes.IsAllReported());
 
   static_cast<void>(passes.TakeBlock(4));
   passes.Count(2);
+  EXPECT_TRUE(passes.IsAllReported());
+  EXPECT_FALSE(passes.IsSpent());
+
+  passes.Release(2);
+  EXPECT_FALSE(passes.IsSpent());
+  passes.Release(2);
+  EXPECT_TRUE(passes.IsSpent());
+}
+
+// A stopped counter hands out nothing more, so its passes are spent at
+// once, whatever blocks are held: a suspend does not wait for the films.
+TEST(ReturnedPassesTest, IsSpentOnceStoppedWhateverIsHeld) {
+  Coordinator coordinator(8);
+  ReturnedPasses& passes = *coordinator.returned;
+  static_cast<void>(passes.TakeBlock(4));
+  passes.Count(2);
+
+  coordinator.passes.Stop();
+
+  EXPECT_TRUE(passes.IsAllReported());
+  EXPECT_TRUE(passes.IsSpent());
+  EXPECT_TRUE(passes.TakeBlock(4).IsEmpty());
+}
+
+// A worker that reported its block taken fails before its film arrives:
+// the passes are not spent, so they come back, for a device of the
+// coordinator to render once more.
+TEST(ReturnedPassesTest, PassesReportedTakenComeBackWithoutTheirFilm) {
+  Coordinator coordinator(6);
+  ReturnedPasses& passes = *coordinator.returned;
+  static_cast<void>(passes.TakeBlock(6));
+  passes.Count(6);
+  ASSERT_TRUE(passes.IsAllReported());
+
+  passes.Uncount(6);
+  passes.Return({.first = 0, .end = 6});
+  const Batches again = TakeAll(coordinator.passes, 4);
+
+  EXPECT_EQ(again, (Batches{{0, 4}, {4, 6}}));
   EXPECT_TRUE(passes.IsSpent());
 }
 
@@ -118,6 +162,7 @@ TEST(ReturnedPassesTest, ADeviceRendersWhatAWorkerReturnsAfterTheLastPass) {
   const Batches while_held = TakeAll(coordinator.passes, 2);
   passes.Count(3);
   passes.Return({.first = 3, .end = 8});
+  passes.Release(3);
   const Batches once_returned = TakeAll(coordinator.passes, 2);
 
   EXPECT_TRUE(while_held.empty());
@@ -162,10 +207,12 @@ TEST(ReturnedPassesTest, LosesNoReturnedPassAndRendersNoneTwice) {
         passes.Count(done);
         passes.Return({.first = block.first + done, .end = block.end});
         passes.Return(next);
+        passes.Release(done);
         return;
       }
       render(block);
       passes.Count(block.size());
+      passes.Release(block.size());
     }
   };
   const auto device = [&](std::uint32_t size) {

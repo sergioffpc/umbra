@@ -748,8 +748,10 @@ nothing it still needs. `Workers` records the blocks it hands each worker
 in the order it sends them, and returns the passes of that record after
 those the worker took, blocks on their way included, as returned ranges.
 They live in `ReturnedPasses` (`include/umbra/remote/returned_passes.h`),
-beside the product's counter, with the passes of the blocks still held,
-under a lock of its own. `Workers` makes it as it opens the product, and
+beside the product's counter, with the passes held, under a lock of its
+own: those of the blocks handed out that are neither returned nor in a
+film taken in. A worker reporting passes taken counts them into the
+progress; only its film, once taken in, stops holding them. `Workers` makes it as it opens the product, and
 the counter keeps it, so that it lasts until every device has left the
 product and is gone with it. A block takes a returned range
 before new passes. The counter itself stays the lock-free atomic of
@@ -760,10 +762,10 @@ new pass, and leaves the product when there is none, coming back for the
 ranges returned after, as above, while a local render,
 or a worker's devices, end the product on the first empty batch, taking no
 lock. A request no pass is at hand for is kept until a range is returned
-or no block is held, and a feed that holds nothing while its
-request waits asks again with the passes it took, so the coordinator knows
-when no pass can come back and the product ends: every pass reaches the
-merge exactly once. A second signal ends the worker at once, as the
+or every pass held is reported taken, and a feed that holds nothing while
+its request waits asks again with the passes it took, so the coordinator
+knows when no pass can come back but through a worker's failure, and
+answers with an empty block: every pass reaches the merge exactly once. A second signal ends the worker at once, as the
 signal's default action, as a failure.
 
 A change set is written once per commit, from the host copies, into bytes
@@ -829,8 +831,9 @@ or a later one with a pass at hand, returned ranges included.
 
 `Workers::Render` therefore ends a product with one wait, on a condition
 variable, until the passes are spent: nothing left to hand out, by the
-counter or as a returned range, and no block held that can come back. It
-is woken when a film arrives, a block is handed out or counted, a worker
+counter or as a returned range, and no pass held, every film of the
+product in. It is woken when a film arrives, a block is handed out or
+counted, a worker
 catches up, leaves, fails or closes, and when one of the coordinator's
 devices, the counter exhausted, has taken from `ReturnedPasses` or found
 nothing there. It stops waiting sooner only once no worker can take part in
@@ -847,13 +850,11 @@ reader has heard nothing from it for 5 s, counted from its join, or when
 either of its connections fails or closes before it leaves, a send to it
 included: the lost worker renders nothing more of the run, and `Workers`
 closes its connections, so that nothing more of it is read, its film
-included. Of
-its blocks of the product rendering, the passes of a film already taken in
-stay merged, and every other pass goes back: the passes still held as a
-leave's do, and those it had counted as taken, which no film will bring,
-recalled into the returned ranges. A recall that comes once the passes
-are spent, every other device done, is too late for anyone to take, and
-the product has fewer samples, with a warning. The render goes on without
+included. Of its blocks of each product open, the passes of a film already
+taken in stay merged, and every other pass is still held, so it goes back
+as a leave's do, into the returned ranges, whenever in the product the
+worker is lost: the passes it had reported taken are taken off the
+progress, which counts them again as they render again. The render goes on without
 the worker, which, should it come back, joins as a new one. A worker that
 hears nothing from its coordinator for 5 s, or whose connections close
 before the run ends, drops its product, destroys its devices and searches
