@@ -39,8 +39,8 @@
 #include <thread>
 
 #include "stderr_output.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/number_format.h"
+#include "umbra/core/thread_setup.h"
 
 namespace umbra::core {
 namespace {
@@ -150,7 +150,7 @@ std::string ProgressPhase::RunningLine(ProgressRate rate) const {
 
 void ProgressPhase::Run(const std::stop_token& stop) {
   // A thread of umbra's own, so it sets the state every thread runs with.
-  ConfigureThreadFloatingPoint();
+  ConfigureThread();
   // A condition variable that nothing notifies: its wait sleeps kInterval,
   // and ends early when the stop token is triggered.
   std::mutex mutex;

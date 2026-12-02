@@ -38,7 +38,7 @@ namespace {
 
 // FPCR's bit 24, FZ: alone it does on arm64 what MXCSR's FTZ and DAZ do
 // together, for inputs and results both.
-constexpr std::uint64_t kFpcrFlushToZero = std::uint64_t{1} << 24;
+constexpr std::uint64_t kFpcrFlushToZero = std::uint64_t{1} << 24U;
 
 }  // namespace
 #endif

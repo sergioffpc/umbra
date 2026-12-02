@@ -92,11 +92,11 @@
 #include "frame_render.h"
 #include "render_vars.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
@@ -178,9 +178,9 @@ struct DisplayFeed {
 // merges and shows the last films, and ends the display.
 void Feed(const std::stop_token& stop, Display& display,
           const DisplayFeed& feed) {
-  // Every host thread of the render computes with the same floating point
-  // modes (see include/umbra/core/floating_point.h).
-  core::ConfigureThreadFloatingPoint();
+  // Every host thread of the render is configured the same (see
+  // include/umbra/core/thread_setup.h).
+  core::ConfigureThread();
   display.Begin(*feed.product, feed.vars);
   const FilmMerge& merge = feed.merge;
   // An interruptible sleep: it wakes when the interval passes, or at once

@@ -33,9 +33,9 @@
 
 #include "embree_memory.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/memory_policy.h"
+#include "umbra/core/thread_setup.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
@@ -72,7 +72,7 @@ ArenaObserver::~ArenaObserver() { observe(false); }
 
 // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
 void ArenaObserver::on_scheduler_entry(bool /*is_worker*/) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   ChargeThreadTo(embree_);
   auto bound = core::BindThreadMemory(node_);
   if (bound.has_value()) {

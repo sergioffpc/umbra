@@ -11,9 +11,9 @@
 // own; what the host adds is one thread per device that drives it, so that
 // all devices commit, or render a product's sample passes, at once, and the
 // call returns when the slowest is done (see
-// include/umbra/device/device.h). Each thread first sets the
-// floating point modes every thread of the render shares, denormals
-// flushed to zero (see include/umbra/core/floating_point.h).
+// include/umbra/device/device.h). Each thread is first configured as
+// every umbra thread is (include/umbra/core/thread_setup.h): the floating
+// point modes every thread of the render shares, and its crash stack.
 
 #ifndef UMBRA_DEVICE_DEVICE_THREADS_H_
 #define UMBRA_DEVICE_DEVICE_THREADS_H_

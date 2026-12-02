@@ -31,7 +31,7 @@
 #include <thread>
 #include <vector>
 
-#include "umbra/core/floating_point.h"
+#include "umbra/core/thread_setup.h"
 
 namespace {
 
@@ -96,8 +96,9 @@ void PrintStacksOnTimeout() {
   // Detached: it waits for as long as the process runs, and a normal exit
   // ends it.
   std::thread([signals] {
-    // Every thread first, though this one computes nothing in floating point.
-    umbra::core::ConfigureThreadFloatingPoint();
+    // Every thread first, though this one computes nothing in floating
+    // point and has no crash report to run.
+    umbra::core::ConfigureThread();
     int signal = 0;
     if (sigwait(&signals, &signal) != 0) {
       return;
@@ -117,7 +118,7 @@ int main(int argc, char** argv) {
   PrintStacksOnTimeout();
   // Before any test runs: a value that underflows must flush to zero here as
   // it does in a render, or a test could pass on results a render never gets.
-  umbra::core::ConfigureThreadFloatingPoint();
+  umbra::core::ConfigureThread();
   testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();
 }

@@ -86,9 +86,9 @@
 
 #include "frame_progress.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/device.h"
@@ -154,7 +154,7 @@ class Lanes {
     });
     Lane& lane = lanes_.emplace_back();
     lane.thread = std::jthread([&lane, render = std::move(render)] {
-      core::ConfigureThreadFloatingPoint();
+      core::ConfigureThread();
       render();
       lane.done.store(true, std::memory_order_release);
     });
@@ -960,7 +960,7 @@ FramePipeline::Schedule::Revisit FramePipeline::Schedule::FindReturned(
 
 void FramePipeline::Schedule::CommitEach(std::size_t index,
                                          device::Device& device) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   for (std::uint64_t number = 0;; ++number) {
     FrameSchedule* const UMBRA_NULLABLE frame = AwaitFrame(number);
     if (frame == nullptr) {
@@ -1163,7 +1163,7 @@ FramePipeline::FramePipeline(std::span<device::Device* const> devices,
 
 void FramePipeline::WatchStop(const std::stop_token& stop,
                               const RunControl& control, Schedule& schedule) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   std::mutex mutex;
   std::condition_variable_any wake;
   std::unique_lock lock(mutex);

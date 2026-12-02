@@ -26,15 +26,19 @@
 // umbra exits with 0 on success, 1 on failure and 2 on a usage error; a
 // render also with 75 when suspended and 130 when cancelled.
 //
-// 1. Set the main thread's floating-point state (subnormals flushed to
-//    zero; see include/umbra/core/floating_point.h) before it computes.
+// 1. Configure the main thread as every umbra thread is: its
+//    floating-point state (subnormals flushed to zero) and its crash stack
+//    (include/umbra/core/thread_setup.h), before it computes.
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h); a malformed one is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
 //    every later message, the libraries' included, is filtered.
-// 4. Answer --help, --version, `help`, `version`, `completion` and a
+// 4. Install the crash report (crash_report.h), so that
+//    a fatal signal in any command writes the signal and the stack on
+//    stderr before it ends umbra as it would have.
+// 5. Answer --help, --version, `help`, `version`, `completion` and a
 //    command's -h without touching the hardware or the libraries.
-// 5. Run the command, which initializes the libraries it needs once its
+// 6. Run the command, which initializes the libraries it needs once its
 //    options are checked, and exit with its status.
 
 #include <algorithm>
@@ -54,12 +58,13 @@
 #include "commands/render.h"
 #include "commands/version.h"
 #include "commands/worker.h"
+#include "crash_report.h"
 #include "program.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 
 namespace {
 
@@ -119,6 +124,15 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   return {};
 }
 
+// Installs the crash report before any command runs, so that a crash in
+// any of them is reported; warns when it cannot.
+void ReportCrashes() {
+  if (auto installed = umbra::InstallCrashReport(); !installed.has_value()) {
+    UMBRA_LOG_WARNING(kCore, "{}; a crash will not be reported",
+                      installed.error().message());
+  }
+}
+
 // Runs the command, or shows its help when -h is given.
 int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.Count("help") > 0) {
@@ -152,8 +166,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  // FTZ and DAZ on the main thread, before it computes anything.
-  umbra::core::ConfigureThreadFloatingPoint();
+  // The main thread's floating point and crash stack, before it computes
+  // anything.
+  umbra::core::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN
@@ -170,6 +185,7 @@ int main(int argc, char** argv) {
     // opened is a failure.
     return umbra::commands::Refused(configured.error());
   }
+  ReportCrashes();
   if (global.Count("help") > 0) {
     std::print("{}", umbra::commands::ProgramHelp(kProgram, kCommands));
     return umbra::commands::kExitSuccess;

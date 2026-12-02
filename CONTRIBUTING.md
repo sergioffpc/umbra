@@ -1446,6 +1446,36 @@ them.
 
 Hotfixes follow the same steps from `main` with `hotfix/X.Y.Z`.
 
+### Symbolizing a crash report
+
+A crash report (see [When umbra crashes](README.md#when-umbra-crashes))
+gives each frame as `(<object>+<offset>)`, the offset in the object's own
+addresses, and umbra's own symbols are hidden, so its frames have no names.
+`llvm-symbolizer` names them from the debug info of the very build that
+crashed, the one whose build ID the report's `objects:` list shows
+(`llvm-readelf -n <object>` prints a binary's). Save the report to a file,
+and in the devcontainer, from the build tree that crashed:
+
+```sh
+sed -n 's/^ *#[0-9]* [^ ]* (\(.*\)+\(0x[0-9a-f]*\)).*/\1 \2/p' crash.txt |
+  llvm-symbolizer --pretty-print
+```
+
+Each frame comes out with its function, file and line. Every frame but the
+first is the call still running, so its line is the call's. The release
+image has no `llvm-symbolizer`, and its build has a symbol table but no
+debug info: copy its `umbra` out of the image of the report's version and
+name it in place of `/opt/umbra/bin/umbra`, and its frames get their
+functions, without lines:
+
+```sh
+podman create --name crashed ghcr.io/sergioffpc/umbra:X.Y.Z
+podman cp crashed:/opt/umbra/bin/umbra umbra-X.Y.Z
+podman rm crashed
+sed -n 's/^ *#[0-9]* [^ ]* (\(.*\)+\(0x[0-9a-f]*\)).*/\1 \2/p' crash.txt |
+  sed 's#^/opt/umbra/bin/umbra #umbra-X.Y.Z #' | llvm-symbolizer
+```
+
 ## Reporting issues
 
 Use the issue forms for bugs and feature requests. Report security
