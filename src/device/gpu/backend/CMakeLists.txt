@@ -16,12 +16,14 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           pipeline.cc prototype.cc render.cc support.cc
           # The decision to refit or rebuild a prototype's GAS, the base
           # color of each material, resolved as it is committed, the camera
-          # model, which the host makes for each render product, and the
-          # film's layout, which it plans for it.
+          # model, which the host makes for each render product, the film's
+          # layout, which it plans for it, and the words of the messages
+          # every device fails a commit with.
           "${PROJECT_SOURCE_DIR}/src/device/accel_update.cc"
           "${PROJECT_SOURCE_DIR}/src/device/base_color.cc"
           "${PROJECT_SOURCE_DIR}/src/device/camera_rays.cc"
           "${PROJECT_SOURCE_DIR}/src/device/film.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/held_prims.cc"
           "${PROJECT_SOURCE_DIR}/src/device/image.cc"
   HEADERS core device
   LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC)

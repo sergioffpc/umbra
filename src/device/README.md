@@ -81,9 +81,18 @@ Public headers (`include/umbra/device/`):
   ids of a change set to it: it drops the ids removed, checks that it
   holds each id updated, once, and holds each id added, which must be
   free, with a value made anew for the device to fill, every id below
-  the count of its kind. It returns an `IdFault` with the id, of which
-  each device writes its own message. `FrameCameraModel` makes a render
-  product's camera model from the cameras a device holds.
+  the count of its kind. It returns an `IdFault` with the id.
+  `FrameCameraModel` makes a render product's camera model from the
+  cameras a device holds.
+- `held_prims.h`: how the CPU and GPU devices word what goes wrong with
+  the prims they hold, and find and tabulate them by id: `MessageOf`
+  words an `IdFault` as the prim's kind, its id and the rule it breaks
+  ("prototype 7 is updated twice"), `ApplyKindIds` applies a kind's ids
+  with that message, `HeldIn` finds a prim held or says it is not, and
+  `ValuesById` lays out a value per id, such as each light's color, with
+  a fallback for an id nothing holds. A change set whose ids do not apply
+  fails the CPU and GPU devices with the same message; the GPU module
+  builds `held_prims.cc` in.
 - `accel_update.h`: `PlanAccelUpdate`, how every device decides, at an
   update, to keep, refit or rebuild a prototype's acceleration structure,
   and why: it rebuilds it when the topology changes, when it was built for

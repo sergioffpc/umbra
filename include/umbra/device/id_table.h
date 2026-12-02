@@ -4,11 +4,12 @@
 // What a device holds of the prims committed to it, by id, and how the ids
 // of a change set apply to it
 // (docs/adr/0013-devices-render-from-their-own-memory.md). Every device
-// applies a change set's ids by the same rules, and writes its own message
-// from the status they return. Header-only: the GPU module, which links no
-// umbra module, uses it too. The change set and why prims are named by
-// dense ids are in include/umbra/device/change_set.h; this file owns how a
-// change set's ids apply to what a device holds.
+// applies a change set's ids by the same rules; the CPU and GPU devices
+// word the status they return as include/umbra/device/held_prims.h does.
+// Header-only: the GPU module, which links no umbra module, uses it too. The
+// change set and why prims are named by dense ids are in
+// include/umbra/device/change_set.h; this file owns how a change set's ids
+// apply to what a device holds.
 //
 // A device keeps the prims of each kind in a table indexed by id: since ids
 // are dense, a vector of slots, one per id below the kind's count, finds a
@@ -30,8 +31,9 @@
 //
 // Any id that breaks these rules means the render delegate and the device
 // disagree on what the device holds, which would make it render the wrong
-// prim. The first such id is returned as an IdError, and each device turns
-// it into its own message.
+// prim. The first such id is returned as an IdError, which a device fails
+// its commit with; the CPU and GPU devices word it alike
+// (include/umbra/device/held_prims.h).
 
 #ifndef UMBRA_DEVICE_ID_TABLE_H_
 #define UMBRA_DEVICE_ID_TABLE_H_
@@ -78,7 +80,7 @@ enum class IdFault : std::uint8_t {
 // The id that does not apply, and why.
 struct IdError {
   // Which rule of the change set the id breaks; a device names it in the
-  // kInternal error it fails the commit with (src/device/cpu/commit.cc).
+  // error it fails the commit with (include/umbra/device/held_prims.h).
   IdFault fault = IdFault::kOutOfRange;
   // The id, as its integer; the kind is the caller's to name.
   std::uint32_t id = 0;

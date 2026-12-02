@@ -8,8 +8,10 @@
 //    and make the device's stream and OptiX context.
 // 2. Commit: apply the prototypes (removals, updates that refit or rebuild
 //    their GAS, additions that build it), then the lights and cameras,
-//    each uploaded whole, and the materials, each held as its base color
-//    (include/umbra/device/base_color.h); rebuild the IAS from every
+//    each uploaded whole, the materials, each held as its base color
+//    (include/umbra/device/base_color.h), and the ids of the textures;
+//    each kind's ids applied first, worded as a CPU device words them
+//    (include/umbra/device/held_prims.h). Rebuild the IAS from every
 //    instance record; upload the lights' shapes by id, and what the
 //    closest-hit programs color a hit with: each light's color, each
 //    prototype's materials and each material's base color, by id; wait for
@@ -41,12 +43,10 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "accel.h"
-#include "held.h"
 #include "launch.h"
 #include "light.h"
 #include "prototype.h"
@@ -59,6 +59,7 @@
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/held_prims.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
@@ -73,6 +74,7 @@ namespace {
 using backend::kMinComputeCapabilityMajor;
 using backend::Log;
 using backend::Result;
+using device::PrimKind;
 using ext::cuda::DeviceBuffer;
 
 // Fails when the GPU of CUDA ordinal `ordinal` is older than sm_120, or the
@@ -102,19 +104,15 @@ Result<void> ApplyEach(const Range& items, const Apply& apply) {
   return {};
 }
 
-// What UploadColors uploads, each indexed by id, so that an id nothing
-// holds keeps a fallback. The color of each light, black for none.
+// What UploadColors uploads, each a table by id (device::ValuesById), so
+// that an id nothing holds keeps a fallback. The color of each light, black
+// for none.
 std::vector<Imath::V3f> LightColorsOf(
     const device::IdTable<backend::GpuLight, device::LightId>& lights,
     const device::IdCounts& ids) {
-  std::vector<Imath::V3f> colors(ids.lights, Imath::V3f(0.0F));
-  lights.ForEach([&](device::LightId key, const backend::GpuLight& held) {
-    const auto light = std::to_underlying(key);
-    if (light < colors.size()) {
-      colors.at(light) = held.color;
-    }
-  });
-  return colors;
+  return device::ValuesById(
+      lights, ids.lights, Imath::V3f(0.0F),
+      [](const backend::GpuLight& held) { return held.color; });
 }
 
 // Where the materials of each prototype lie; none for an id no prototype
@@ -123,38 +121,29 @@ std::vector<backend::PrototypeMaterials> PrototypeMaterialsOf(
     const device::IdTable<backend::GpuPrototype, device::PrototypeId>&
         prototypes,
     const device::IdCounts& ids) {
-  std::vector<backend::PrototypeMaterials> held_materials(ids.prototypes);
-  prototypes.ForEach(
-      [&](device::PrototypeId key, const backend::GpuPrototype& held) {
-        const auto prototype = std::to_underlying(key);
-        if (prototype < held_materials.size()) {
-          held_materials.at(prototype) = {
-              .materials = held.materials.address(),
-              .material_count = static_cast<std::uint32_t>(
-                  held.materials.size() / sizeof(device::MaterialId)),
-              .triangle_materials = held.triangle_materials.address(),
-              .triangle_count = static_cast<std::uint32_t>(
-                  held.triangle_materials.size() / sizeof(std::uint32_t)),
-          };
-        }
+  return device::ValuesById(
+      prototypes, ids.prototypes, backend::PrototypeMaterials(),
+      [](const backend::GpuPrototype& held) {
+        return backend::PrototypeMaterials{
+            .materials = held.materials.address(),
+            .material_count = static_cast<std::uint32_t>(
+                held.materials.size() / sizeof(device::MaterialId)),
+            .triangle_materials = held.triangle_materials.address(),
+            .triangle_count = static_cast<std::uint32_t>(
+                held.triangle_materials.size() / sizeof(std::uint32_t)),
+        };
       });
-  return held_materials;
 }
 
 // The base color of each material, the fallback material's for none.
 std::vector<Imath::V3f> BaseColorsOf(
     const device::IdTable<std::array<float, 3>, device::MaterialId>& materials,
     const device::IdCounts& ids) {
-  std::vector<Imath::V3f> colors(ids.materials,
-                                 Imath::V3f(device::kFallbackBaseColor));
-  materials.ForEach([&](device::MaterialId key,
-                        const std::array<float, 3>& color) {
-    const auto material = std::to_underlying(key);
-    if (material < colors.size()) {
-      colors.at(material) = Imath::V3f(color.at(0), color.at(1), color.at(2));
-    }
-  });
-  return colors;
+  return device::ValuesById(
+      materials, ids.materials, Imath::V3f(device::kFallbackBaseColor),
+      [](const std::array<float, 3>& color) {
+        return Imath::V3f(color.at(0), color.at(1), color.at(2));
+      });
 }
 
 // Replaces `held` with what `upload` makes of `view`; leaves it as it was
@@ -171,13 +160,13 @@ Result<void> UploadInto(T& held, const View& view, const Upload& upload) {
 template <typename T, typename View, typename Id, typename Upload>
 Result<void> ApplyWhole(const device::Changes<View, Id>& changes,
                         std::uint32_t count, device::IdTable<T, Id>& table,
-                        std::string_view kind, const Upload& upload) {
+                        PrimKind kind, const Upload& upload) {
   const auto upload_into = [&](const View& view) {
-    return backend::HeldIn(table, view.id, kind).and_then([&](T* held) {
+    return device::HeldIn(table, view.id, kind).and_then([&](T* held) {
       return UploadInto(*held, view, upload);
     });
   };
-  return backend::ApplyIds(changes, count, table, kind)
+  return device::ApplyKindIds(changes, count, table, kind)
       .and_then([&] { return ApplyEach(changes.updated, upload_into); })
       .and_then([&] { return ApplyEach(changes.added, upload_into); });
 }
@@ -204,12 +193,6 @@ OptixAccelBuildOptions StaticBuild() {
 // The device's tables of lights and of prototypes.
 using Lights = device::IdTable<backend::GpuLight, device::LightId>;
 using Prototypes = device::IdTable<backend::GpuPrototype, device::PrototypeId>;
-
-// The names of the prims of each table in messages.
-constexpr std::string_view kPrototype = "prototype";
-constexpr std::string_view kLight = "light";
-constexpr std::string_view kCamera = "camera";
-constexpr std::string_view kMaterial = "material";
 
 // The records the prims of `table` add to the IAS, and how many of them
 // move: a prim without a GAS adds none.
@@ -328,6 +311,7 @@ ModuleDevice::~ModuleDevice() {
   lights_.Clear();
   cameras_.Clear();
   materials_.Clear();
+  textures_.Clear();
   ias_ = {};
   light_shapes_ = {};
   light_colors_ = {};
@@ -377,32 +361,8 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
 }
 
 Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
-  if (auto current = MakeCurrent(); !current.has_value()) {
-    return current;
-  }
-  const auto upload_light = [&](const device::Light& light) {
-    return backend::UploadLight(light, gpu());
-  };
-  const auto upload_camera = [&](const device::Camera& camera) {
-    return backend::UploadCamera(camera, stream_.get());
-  };
-  const auto resolve_material = [](const device::MaterialNetwork& material) {
-    const Imath::V3f color = device::BaseColorOf(material);
-    return Result<std::array<float, 3>>(std::array{color.x, color.y, color.z});
-  };
-  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
-      .and_then([&] {
-        return ApplyWhole(changes.lights, changes.ids.lights, lights_, kLight,
-                          upload_light);
-      })
-      .and_then([&] {
-        return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
-                          kCamera, upload_camera);
-      })
-      .and_then([&] {
-        return ApplyWhole(changes.materials, changes.ids.materials, materials_,
-                          kMaterial, resolve_material);
-      })
+  return MakeCurrent()
+      .and_then([&] { return ApplyPrims(changes); })
       .and_then([&] {
         const auto start = std::chrono::steady_clock::now();
         Result<void> built = BuildIas();
@@ -416,17 +376,44 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
       });
 }
 
+Result<void> ModuleDevice::ApplyPrims(const device::ChangeSet& changes) {
+  const auto upload_light = [&](const device::Light& light) {
+    return backend::UploadLight(light, gpu());
+  };
+  const auto upload_camera = [&](const device::Camera& camera) {
+    return backend::UploadCamera(camera, stream_.get());
+  };
+  const auto resolve_material = [](const device::MaterialNetwork& material) {
+    const Imath::V3f color = device::BaseColorOf(material);
+    return Result<std::array<float, 3>>(std::array{color.x, color.y, color.z});
+  };
+  return ApplyPrototypes(changes.prototypes, changes.ids.prototypes)
+      .and_then([&] {
+        return ApplyWhole(changes.lights, changes.ids.lights, lights_,
+                          PrimKind::kLight, upload_light);
+      })
+      .and_then([&] {
+        return ApplyWhole(changes.cameras, changes.ids.cameras, cameras_,
+                          PrimKind::kCamera, upload_camera);
+      })
+      .and_then([&] {
+        return ApplyWhole(changes.materials, changes.ids.materials, materials_,
+                          PrimKind::kMaterial, resolve_material);
+      })
+      .and_then([&] {
+        return device::ApplyKindIds(changes.textures, changes.ids.textures,
+                                    textures_, PrimKind::kTexture);
+      });
+}
+
 Result<void> ModuleDevice::UploadLightShapes(std::uint32_t lights) {
   // Indexed by light id, so a light without a shape, or an id no light
   // holds, keeps zeros; rays never reach those, as no instance points
   // there.
-  std::vector<device::LightShape> shapes(lights);
-  lights_.ForEach([&](device::LightId key, const backend::GpuLight& held) {
-    const auto light = std::to_underlying(key);
-    if (held.shape.has_value() && light < shapes.size()) {
-      shapes.at(light) = *held.shape;
-    }
-  });
+  const std::vector<device::LightShape> shapes = device::ValuesById(
+      lights_, lights, device::LightShape(), [](const backend::GpuLight& held) {
+        return held.shape.value_or(device::LightShape());
+      });
   return ext::cuda::Replace(light_shapes_,
                             std::span<const device::LightShape>(shapes),
                             stream_.get())
@@ -469,8 +456,8 @@ Result<void> ModuleDevice::PrepareRender(const device::FrameParameters& frame) {
         cameras_, frame,
         [](const backend::GpuCamera& held) { return backend::ViewOf(held); });
     if (!camera.has_value()) {
-      return std::unexpected(std::format("{} {} is not held", kCamera,
-                                         std::to_underlying(frame.camera)));
+      return std::unexpected(device::NotHeldMessage(
+          PrimKind::kCamera, std::to_underlying(frame.camera)));
     }
     const backend::Scene scene{
         .camera = *camera,
@@ -500,7 +487,8 @@ Result<void> ModuleDevice::CopyFilm(std::span<float> film) {
 Result<void> ModuleDevice::ApplyPrototypes(
     const device::PrototypeChanges& changes, std::uint32_t count) {
   const auto update = [&](const device::UpdatedPrototype& updated) {
-    return backend::HeldIn(prototypes_, updated.prototype.id, kPrototype)
+    return device::HeldIn(prototypes_, updated.prototype.id,
+                          PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return backend::UpdatePrototype(updated, *held, gpu());
         });
@@ -509,12 +497,12 @@ Result<void> ModuleDevice::ApplyPrototypes(
     return backend::AddPrototype(added, gpu());
   };
   const auto add = [&](const device::Prototype& added) {
-    return backend::HeldIn(prototypes_, added.id, kPrototype)
+    return device::HeldIn(prototypes_, added.id, PrimKind::kPrototype)
         .and_then([&](backend::GpuPrototype* held) {
           return UploadInto(*held, added, upload);
         });
   };
-  return backend::ApplyIds(changes, count, prototypes_, kPrototype)
+  return device::ApplyKindIds(changes, count, prototypes_, PrimKind::kPrototype)
       .and_then([&] { return ApplyEach(changes.updated, update); })
       .and_then([&] { return ApplyEach(changes.added, add); });
 }

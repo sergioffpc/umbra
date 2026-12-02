@@ -9,7 +9,9 @@
 // 1. It logs the BVHs of the prototypes removed, while it still holds them.
 // 2. It applies the ids of every kind to its tables (device::ApplyIds):
 //    removes the ids removed, checks the ids updated, and makes a fresh
-//    value for each id added.
+//    value for each id added; the first that does not apply fails it with
+//    the message a GPU device gives it too
+//    (include/umbra/device/held_prims.h).
 // 3. It copies each prototype added, and applies each update to its copy,
 //    planning to keep, refit or rebuild its BVH as device::PlanAccelUpdate
 //    decides: each prototype in parallel on the arena, so each copy is
@@ -21,7 +23,8 @@
 // 6. It rebuilds the top level from every prototype's and shaped light's
 //    instances, each placement with the prototype's materials.
 // 7. It resolves the base color of every material network held, and takes
-//    every light's color, by id (include/umbra/device/base_color.h).
+//    every light's color, into tables by id (device::ValuesById), as the
+//    base color is resolved by include/umbra/device/base_color.h.
 // 8. It counts what it copied and built, and logs it at trace.
 //
 // The copies all come before the builds, so that the commit's figures time
@@ -40,9 +43,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -59,6 +62,7 @@
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/held_prims.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/light_shapes.h"
 #include "umbra/device/render_data.h"
@@ -69,12 +73,7 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
-// The names of the prims of each kind in messages.
-constexpr std::string_view kPrototype = "prototype";
-constexpr std::string_view kLight = "light";
-constexpr std::string_view kCamera = "camera";
-constexpr std::string_view kMaterial = "material";
-constexpr std::string_view kTexture = "texture";
+using ::umbra::device::PrimKind;
 
 // The element of `values` at `index`, checked: the hardened span aborts
 // when it is out of range.
@@ -83,58 +82,41 @@ const T& ElementAt(std::span<const T> values, std::size_t index) {
   return values.subspan(index, 1).front();
 }
 
-// Why an id does not apply, after its kind and its id.
-std::string_view ReasonOf(device::IdFault fault) {
-  switch (fault) {
-    case device::IdFault::kOutOfRange:
-      return "is not below the number of their ids";
-    case device::IdFault::kRemovedNotHeld:
-      return "is removed, but not held";
-    case device::IdFault::kUpdatedNotHeld:
-      return "is updated, but not held";
-    case device::IdFault::kUpdatedTwice:
-      return "is updated twice";
-    case device::IdFault::kAddedHeld:
-      return "is added, but already held";
-    case device::IdFault::kHeldOutOfRange:
-      return "is held, but not below the number of their ids";
-  }
-  return "does not apply";
+// A kInternal error of `message`, as a commit fails when the render
+// delegate and the device disagree on what the device holds.
+Error InternalError(std::string message) {
+  return {ErrorCode::kInternal, std::move(message)};
 }
 
-// Applies the ids of `changes` to `table`, of `count` ids of the prims
-// `kind`. Fails with kInternal, naming the kind, the id and why, when an id
-// does not apply.
+// Applies the ids of `changes`, of `count` ids of the prims `kind`, to
+// `table`, failing with the message a GPU device gives the first id that
+// does not apply too (include/umbra/device/held_prims.h).
 template <typename Changes, typename T, typename Id>
-Status ApplyKind(std::string_view kind, std::uint32_t count,
-                 const Changes& changes, device::IdTable<T, Id>& table) {
-  return device::ApplyIds(changes, count, table)
-      .transform_error([&](const device::IdError& error) {
-        return Error(
-            ErrorCode::kInternal,
-            std::format("{} {} {}", kind, error.id, ReasonOf(error.fault)));
-      });
+Status ApplyKind(PrimKind kind, std::uint32_t count, const Changes& changes,
+                 device::IdTable<T, Id>& table) {
+  return device::ApplyKindIds(changes, count, table, kind)
+      .transform_error(InternalError);
 }
 
 // Applies the ids of `changes` to every table of `held`.
 Status ApplyAllIds(Held& held, const device::ChangeSet& changes) {
-  return ApplyKind(kPrototype, changes.ids.prototypes, changes.prototypes,
-                   held.prototypes)
+  return ApplyKind(PrimKind::kPrototype, changes.ids.prototypes,
+                   changes.prototypes, held.prototypes)
       .and_then([&] {
-        return ApplyKind(kLight, changes.ids.lights, changes.lights,
+        return ApplyKind(PrimKind::kLight, changes.ids.lights, changes.lights,
                          held.lights);
       })
       .and_then([&] {
-        return ApplyKind(kCamera, changes.ids.cameras, changes.cameras,
-                         held.cameras);
+        return ApplyKind(PrimKind::kCamera, changes.ids.cameras,
+                         changes.cameras, held.cameras);
       })
       .and_then([&] {
-        return ApplyKind(kMaterial, changes.ids.materials, changes.materials,
-                         held.materials);
+        return ApplyKind(PrimKind::kMaterial, changes.ids.materials,
+                         changes.materials, held.materials);
       })
       .and_then([&] {
-        return ApplyKind(kTexture, changes.ids.textures, changes.textures,
-                         held.textures);
+        return ApplyKind(PrimKind::kTexture, changes.ids.textures,
+                         changes.textures, held.textures);
       });
 }
 
@@ -142,15 +124,9 @@ Status ApplyAllIds(Held& held, const device::ChangeSet& changes) {
 // applied hold. Fails with kInternal when it holds nothing there, which
 // ApplyIds rules out.
 template <typename T, typename Id>
-std::expected<T*, Error> HeldIn(device::IdTable<T, Id>& table, Id key,
-                                std::string_view kind) {
-  T* UMBRA_NULLABLE const held = table.Find(key);
-  if (held == nullptr) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal,
-              std::format("{} {} is not held", kind, std::to_underlying(key))));
-  }
-  return held;
+std::expected<T*, Error> HeldValue(
+    device::IdTable<T, Id>& table UMBRA_LIFETIMEBOUND, Id key, PrimKind kind) {
+  return device::HeldIn(table, key, kind).transform_error(InternalError);
 }
 
 // Builds `record`'s BVH anew, as `event` says why: none when it builds it
@@ -244,8 +220,9 @@ Status ForEachRecord(Held& held, const Prototypes& prototypes, const Run& run) {
   std::vector<Status> statuses(prototypes.size());
   tbb::parallel_for(std::size_t{0}, prototypes.size(), [&](std::size_t index) {
     statuses.at(index) =
-        HeldIn(held.prototypes, PrototypeIdOf()(ElementAt(prototypes, index)),
-               kPrototype)
+        HeldValue(held.prototypes,
+                  PrototypeIdOf()(ElementAt(prototypes, index)),
+                  PrimKind::kPrototype)
             .and_then(
                 [&](PrototypeRecord* record) { return run(*record, index); });
   });
@@ -299,7 +276,7 @@ Status BuildPrototypes(Held& held, const device::PrototypeChanges& changes,
 Status CopyLights(Held& held, std::span<const device::Light> lights,
                   std::uint64_t& copied) {
   for (const device::Light& light : lights) {
-    if (auto done = HeldIn(held.lights, light.id, kLight)
+    if (auto done = HeldValue(held.lights, light.id, PrimKind::kLight)
                         .transform([&](LightRecord* record) {
                           // A fresh record: the old BVH, which reads the
                           // old shape, goes first.
@@ -334,7 +311,7 @@ Status BuildShape(LightRecord& record, RTCDevice device) {
 Status BuildLights(Held& held, std::span<const device::Light> lights,
                    RTCDevice device) {
   for (const device::Light& light : lights) {
-    if (auto done = HeldIn(held.lights, light.id, kLight)
+    if (auto done = HeldValue(held.lights, light.id, PrimKind::kLight)
                         .and_then([&](LightRecord* record) {
                           return BuildShape(*record, device);
                         });
@@ -349,8 +326,8 @@ Status BuildLights(Held& held, std::span<const device::Light> lights,
 // whole, adding the bytes copied to `copied`.
 template <typename View, typename Id>
 Status CommitCopy(device::IdTable<Copy<View>, Id>& table, const View& view,
-                  std::string_view kind, std::uint64_t& copied) {
-  return HeldIn(table, view.id, kind).transform([&](Copy<View>* copy) {
+                  PrimKind kind, std::uint64_t& copied) {
+  return HeldValue(table, view.id, kind).transform([&](Copy<View>* copy) {
     *copy = Copy<View>();
     copy->view = CopyOf(view, copy->storage);
     copied += copy->storage.bytes();
@@ -361,7 +338,7 @@ Status CommitCopy(device::IdTable<Copy<View>, Id>& table, const View& view,
 // under its id, whole, counting the bytes copied into `copied`.
 template <typename View, typename Id>
 Status CommitEachCopy(device::IdTable<Copy<View>, Id>& table,
-                      std::span<const View> views, std::string_view kind,
+                      std::span<const View> views, PrimKind kind,
                       std::uint64_t& copied) {
   for (const View& view : views) {
     if (auto done = CommitCopy(table, view, kind, copied); !done.has_value()) {
@@ -375,8 +352,8 @@ Status CommitEachCopy(device::IdTable<Copy<View>, Id>& table,
 // bytes copied into `copied`.
 template <typename View, typename Id>
 Status CommitCopies(device::IdTable<Copy<View>, Id>& table,
-                    const device::Changes<View, Id>& changes,
-                    std::string_view kind, std::uint64_t& copied) {
+                    const device::Changes<View, Id>& changes, PrimKind kind,
+                    std::uint64_t& copied) {
   return CommitEachCopy(table, changes.added, kind, copied).and_then([&] {
     return CommitEachCopy(table, changes.updated, kind, copied);
   });
@@ -415,21 +392,20 @@ void PlaceAll(const device::IdTable<Record, Id>& table, HitKind kind,
 }
 
 // Resolves the base color of every material network held, and takes the
-// color of every light held, each by its id, for the renders to look up.
-void ResolveColors(Held& held) {
-  held.base_colors.assign(held.materials.size(),
-                          Imath::V3f(device::kFallbackBaseColor));
-  held.materials.ForEach([&](device::MaterialId key,
-                             const Copy<device::MaterialNetwork>& material) {
-    held.base_colors.at(std::to_underlying(key)) =
-        device::BaseColorOf(material.view);
-  });
-  held.light_colors.assign(held.lights.size(), Imath::V3f(0.0F));
-  held.lights.ForEach([&](device::LightId key, const LightRecord& light) {
-    const std::array<float, 3>& rgb = light.copy.view.color.rgb;
-    held.light_colors.at(std::to_underlying(key)) =
-        Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
-  });
+// color of every light held, each by its id below the counts of `ids`, for
+// the renders to look up: the fallback material's for a material id no
+// network holds, black for a light id no light holds.
+void ResolveColors(Held& held, const device::IdCounts& ids) {
+  held.base_colors = device::ValuesById(
+      held.materials, ids.materials, Imath::V3f(device::kFallbackBaseColor),
+      [](const Copy<device::MaterialNetwork>& material) {
+        return device::BaseColorOf(material.view);
+      });
+  held.light_colors = device::ValuesById(
+      held.lights, ids.lights, Imath::V3f(0.0F), [](const LightRecord& light) {
+        const std::array<float, 3>& rgb = light.copy.view.color.rgb;
+        return Imath::V3f(rgb.at(0), rgb.at(1), rgb.at(2));
+      });
 }
 
 // Builds a new top level of every instance of every prototype and shaped
@@ -524,14 +500,16 @@ Status CopyAll(Held& held, const device::ChangeSet& changes,
       .and_then(
           [&] { return CopyLights(held, changes.lights.updated, copied); })
       .and_then([&] {
-        return CommitCopies(held.cameras, changes.cameras, kCamera, copied);
-      })
-      .and_then([&] {
-        return CommitCopies(held.materials, changes.materials, kMaterial,
+        return CommitCopies(held.cameras, changes.cameras, PrimKind::kCamera,
                             copied);
       })
       .and_then([&] {
-        return CommitCopies(held.textures, changes.textures, kTexture, copied);
+        return CommitCopies(held.materials, changes.materials,
+                            PrimKind::kMaterial, copied);
+      })
+      .and_then([&] {
+        return CommitCopies(held.textures, changes.textures, PrimKind::kTexture,
+                            copied);
       });
 }
 
@@ -566,7 +544,7 @@ Status Commit(Held& held, const device::ChangeSet& changes, RTCDevice device,
       !done.has_value()) {
     return done;
   }
-  ResolveColors(held);
+  ResolveColors(held, changes.ids);
   const Clock::time_point end = Clock::now();
   figures.top_level_time = end - built;
   figures.SetTotalTime(end - start);

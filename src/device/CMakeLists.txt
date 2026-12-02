@@ -16,6 +16,7 @@ umbra_add_module(
   device_threads.cc
   diagnostic_device.cc
   film.cc
+  held_prims.cc
   image.cc
   DEPENDS
   core
