@@ -241,8 +241,13 @@ std::expected<void, Error> Socket::Send(
               std::format("mdns: a message of {} bytes is longer than {}",
                           message.size(), kMaxMessageSize)));
   }
-  if (mdns_multicast_send(descriptor_, message.data(), message.size()) != 0) {
-    return std::unexpected(SystemError("send", interface_));
+  // A send interrupted by a signal, before it sent anything, is sent again
+  // (CONTRIBUTING.md, "Interrupted system calls").
+  while (mdns_multicast_send(descriptor_, message.data(), message.size()) !=
+         0) {
+    if (errno != EINTR) {
+      return std::unexpected(SystemError("send", interface_));
+    }
   }
   return {};
 }

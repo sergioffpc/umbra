@@ -988,7 +988,7 @@ carries the hints that frame fired, under `hints`.
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
-| 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)). |
+| 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
 
 ### When umbra crashes
 
@@ -1016,6 +1016,47 @@ developers to name them. Copy the whole report into a bug report. Then umbra die
 report: the shell says so (`Illegal instruction (core dumped)`), the exit
 status is 128 + the signal, and a render's run is left failed and
 resumable with `--resume`.
+
+### Where umbra is working
+
+To see where a running umbra is working, a render that seems stuck or
+slower than it should be, say, send it SIGUSR1. It writes the stacks of all
+its threads on stderr, and only there, then carries on as if nothing had
+happened:
+
+```sh
+kill -USR1 <pid>
+pkill -USR1 -x umbra    # every umbra of the machine, a container's included
+```
+
+```text
+umbra 0.1.0 (Release, apple-m2): stacks of 14 threads on SIGUSR1, pid 4242, 12:03:41 UTC
+thread 4242 (umbra):
+  #0 0xffff8a1b2c3c (/usr/lib/aarch64-linux-gnu/libc.so.6+0x95aac)
+  #1 0xffff8a1b5f1f (/usr/lib/aarch64-linux-gnu/libc.so.6+0xeb81f) poll+0x7f
+  #2 0xaaaab1c2d3e3 (/opt/umbra/bin/umbra+0x1d3e3)
+  ...
+thread 4250 (tbb-worker-3):
+  #0 0xffff7e123456 (/opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1+0x24448)
+  ...
+thread 4261 (accept): no answer
+objects:
+  /usr/lib/aarch64-linux-gnu/libc.so.6 build ID a2f2...
+  /opt/umbra/bin/umbra build ID 3f9a...
+```
+
+The first line gives umbra's version and build, the number of threads, the
+process and the time, in UTC. Then comes each thread, with its ID, its
+name, after what it does (`accept`, `progress`, `tbb-worker-3`, as `top -H`
+shows them too), and its stack, innermost first, as in a crash report. A
+thread that does not answer within three seconds is listed with
+`no answer`. A snapshot is one moment: send SIGUSR1 again a little later
+to see whether the threads have moved.
+
+In the terminal, Ctrl+\ (SIGQUIT) writes the same report, then ends umbra:
+it dies of SIGQUIT, with a core dump, and the shell's exit status is 131.
+Ctrl+\ is the way to end a umbra that no longer answers Ctrl+C, and its
+report tells where it hung; copy it into a bug report.
 
 ## Preparing a scene
 

@@ -3,9 +3,10 @@
 //
 // How OnEachDevice runs work on every device.
 //
-// 1. One std::jthread per device, each configuring its floating point,
-//    then writing the work's result into that device's slot of a vector
-//    sized beforehand, so that no thread touches another's result.
+// 1. One std::jthread per device, each configuring its floating point
+//    and taking the name "device-<n>", n the device's index, then writing the
+//    work's result into that device's slot of a vector sized beforehand, so
+//    that no thread touches another's result.
 // 2. The threads are joined, all of them, before any result is read: a
 //    device that fails does not cut short the others.
 // 3. The results are read in the devices' order, and the first error is
@@ -36,9 +37,10 @@ std::vector<std::expected<void, core::Error>> RunOnThreads(
   std::vector<std::expected<void, core::Error>> results(devices.size());
   std::vector<std::jthread> threads;
   threads.reserve(devices.size());
-  for (const auto& [device, result] : std::views::zip(devices, results)) {
-    threads.emplace_back([&work, device, &result] {
-      core::ConfigureThread();
+  for (const auto& [index, device, result] :
+       std::views::zip(std::views::iota(0UZ), devices, results)) {
+    threads.emplace_back([&work, index, device, &result] {
+      core::ConfigureThread(std::format("device-{}", index));
       result = work(*device);
     });
   }

@@ -180,7 +180,7 @@ void Feed(const std::stop_token& stop, Display& display,
           const DisplayFeed& feed) {
   // Every host thread of the render is configured the same (see
   // include/umbra/core/thread_setup.h).
-  core::ConfigureThread();
+  core::ConfigureThread("display");
   display.Begin(*feed.product, feed.vars);
   const FilmMerge& merge = feed.merge;
   // An interruptible sleep: it wakes when the interval passes, or at once

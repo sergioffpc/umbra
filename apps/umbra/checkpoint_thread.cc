@@ -42,6 +42,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
@@ -85,6 +86,7 @@ delegate::CheckpointStatistics Checkpoints::TakeStatistics() {
 }
 
 void Checkpoints::Run(const std::stop_token& stop) {
+  core::ConfigureThread("checkpoint");
   std::mutex sleeping;
   std::unique_lock lock(sleeping);
   while (!wake_.wait_for(lock, stop, interval_, [] { return false; }) &&

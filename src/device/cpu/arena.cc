@@ -10,9 +10,10 @@
 // 1. The arena's constraints bind it to the node when oneTBB lists the node
 //    among those it knows; otherwise the arena spans every core.
 // 2. The observer, made on the arena, sees every thread enter it: it sets
-//    the thread's floating-point state, binds its memory policy to the
-//    node, keeping the policy it had in a thread-local slot, and charges its
-//    Embree allocations to the device.
+//    the thread's floating-point state, names a oneTBB worker the first
+//    time it enters (include/umbra/core/thread_setup.h), binds its memory
+//    policy to the node, keeping the policy it had in a thread-local slot, and
+//    charges its Embree allocations to the device.
 // 3. As the thread leaves the arena, the observer restores that policy and
 //    charges its Embree allocations to no device, so a thread that serves
 //    another device next binds and charges afresh.
@@ -71,8 +72,11 @@ ArenaObserver::ArenaObserver(tbb::task_arena& arena, int node,
 ArenaObserver::~ArenaObserver() { observe(false); }
 
 // NOLINTNEXTLINE(umbra-bool-parameter): oneTBB's interface.
-void ArenaObserver::on_scheduler_entry(bool /*is_worker*/) {
+void ArenaObserver::on_scheduler_entry(bool is_worker) {
   core::ConfigureThread();
+  if (is_worker) {
+    core::NameThreadPoolWorker();
+  }
   ChargeThreadTo(embree_);
   auto bound = core::BindThreadMemory(node_);
   if (bound.has_value()) {

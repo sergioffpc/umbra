@@ -28,14 +28,17 @@
 //
 // 1. Configure the main thread as every umbra thread is: its
 //    floating-point state (subnormals flushed to zero) and its crash stack
-//    (include/umbra/core/thread_setup.h), before it computes.
+//    (include/umbra/core/thread_setup.h), before it computes; and have
+//    oneTBB's workers named as they start.
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h); a malformed one is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
 //    every later message, the libraries' included, is filtered.
-// 4. Install the crash report (crash_report.h), so that
-//    a fatal signal in any command writes the signal and the stack on
-//    stderr before it ends umbra as it would have.
+// 4. Install the diagnostic signals: the crash report (crash_report.h), so
+//    that a fatal signal in any command writes the signal and the stack on
+//    stderr before it ends umbra as it would have; and the thread stacks
+//    (thread_stacks.h), so that SIGUSR1 writes where every thread is and
+//    umbra carries on, and SIGQUIT (Ctrl+\) writes the same and ends it.
 // 5. Answer --help, --version, `help`, `version`, `completion` and a
 //    command's -h without touching the hardware or the libraries.
 // 6. Run the command, which initializes the libraries it needs once its
@@ -60,6 +63,7 @@
 #include "commands/worker.h"
 #include "crash_report.h"
 #include "program.h"
+#include "thread_stacks.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
@@ -124,11 +128,15 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   return {};
 }
 
-// Installs the crash report before any command runs, so that a crash in
-// any of them is reported; warns when it cannot.
-void ReportCrashes() {
+// Installs the crash report and the thread stacks before any command
+// runs, so that they cover all of them; warns when it cannot.
+void InstallDiagnosticSignals() {
   if (auto installed = umbra::InstallCrashReport(); !installed.has_value()) {
     UMBRA_LOG_WARNING(kCore, "{}; a crash will not be reported",
+                      installed.error().message());
+  }
+  if (auto installed = umbra::InstallThreadStacks(); !installed.has_value()) {
+    UMBRA_LOG_WARNING(kCore, "{}; SIGUSR1 and SIGQUIT will not show them",
                       installed.error().message());
   }
 }
@@ -167,8 +175,9 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
 
 int main(int argc, char** argv) {
   // The main thread's floating point and crash stack, before it computes
-  // anything.
+  // anything, and the names of oneTBB's workers, before any starts.
   umbra::core::ConfigureThread();
+  umbra::core::NameThreadPoolWorkers();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN
@@ -185,7 +194,7 @@ int main(int argc, char** argv) {
     // opened is a failure.
     return umbra::commands::Refused(configured.error());
   }
-  ReportCrashes();
+  InstallDiagnosticSignals();
   if (global.Count("help") > 0) {
     std::print("{}", umbra::commands::ProgramHelp(kProgram, kCommands));
     return umbra::commands::kExitSuccess;

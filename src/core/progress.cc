@@ -150,7 +150,7 @@ std::string ProgressPhase::RunningLine(ProgressRate rate) const {
 
 void ProgressPhase::Run(const std::stop_token& stop) {
   // A thread of umbra's own, so it sets the state every thread runs with.
-  ConfigureThread();
+  ConfigureThread("progress");
   // A condition variable that nothing notifies: its wait sleeps kInterval,
   // and ends early when the stop token is triggered.
   std::mutex mutex;

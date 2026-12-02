@@ -106,10 +106,14 @@ std::expected<HostPort, Error> SplitHostPort(std::string_view text) {
 }
 
 // Waits until `descriptor` can be written to, for at most kTevTimeoutMs: 0,
-// or the errno of why it cannot.
+// or the errno of why it cannot. A wait interrupted by a signal is waited
+// again, for the whole time, so a signal may lengthen it.
 int AwaitWritable(int descriptor) {
   pollfd writable{.fd = descriptor, .events = POLLOUT, .revents = 0};
-  const int ready = poll(&writable, 1, kTevTimeoutMs);
+  int ready = poll(&writable, 1, kTevTimeoutMs);
+  while (ready < 0 && errno == EINTR) {
+    ready = poll(&writable, 1, kTevTimeoutMs);
+  }
   if (ready == 0) {
     return ETIMEDOUT;
   }

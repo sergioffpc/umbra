@@ -109,6 +109,7 @@ own, and other operating systems or GPU vendors.
 | oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly, through its bridge where the bridge offers what it needs. |
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
+| Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Remote devices are reached over TCP ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)) | A coordinator's workers render as one more device of its render: each holds a replica of the render data, built from the change sets it receives, takes blocks of passes from the product's counter, and sends back one merged film; the coordinator merges and denoises. |
 | A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
@@ -189,7 +190,7 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings and has `resume` find the run directory it writes into and refuse one that holds files unless `--overwrite` empties it or `--resume` continues the run whose checkpoint is there, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and its thread of checkpoints has `resume` write the checkpoint of the frames in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, has `resume` refuse a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, and installs the crash report on the fatal signals (`crash_report.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
+| `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings and has `resume` find the run directory it writes into and refuse one that holds files unless `--overwrite` empties it or `--resume` continues the run whose checkpoint is there, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and its thread of checkpoints has `resume` write the checkpoint of the frames in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, has `resume` refuse a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's workers named, and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `delegate`'s; `resume` owns the file. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
@@ -1134,11 +1135,29 @@ command. It runs on the thread's alternate signal stack, so a stack overflow
 is reported too, and it uses only calls that are safe in a signal handler.
 It formats into a fixed buffer, unwinds with LLVM's libunwind, which reads
 the call frame information and so walks through code without frame
-pointers, and finds the objects with `_dl_find_object`; only `dladdr`, for
+pointers, starting from the registers the signal interrupted rather than
+through the handler and the kernel's sigreturn trampoline, and finds the
+objects with `_dl_find_object`; only `dladdr`, for
 the exported symbols, may wait on the loader's lock, and a ten-second
 watchdog bounds the report. Then it restores the
 signal's default action and raises the signal again, so the core dump, the
 exit status and the run's checkpoint state stay what they would be.
+
+SIGUSR1 writes the stacks of every thread on stderr, and umbra carries on;
+SIGQUIT (Ctrl+\) writes the same, then dies of the signal, as a Go program
+does ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)). `main`
+installs this handler beside the crash report's, and both write their
+frames and objects alike (`stack_trace.h`). A thread can unwind only its
+own stack, so the thread that receives the signal asks each other thread,
+listed from `/proc/self/task`, with a signal of its own
+(`rt_tgsigqueueinfo`); each walks its stack into a slot of its own, and the
+first thread writes them all once they have answered, or after three
+seconds, listing a thread that has not with `no answer`. No lock is taken,
+and the request carries the report's generation, so that a late answer
+never overwrites a later report's slot. The signals interrupt blocking
+calls, which return `EINTR` even with `SA_RESTART`: umbra's own calls retry
+it, so asking for the stacks never breaks a connection
+([CONTRIBUTING.md](../CONTRIBUTING.md#interrupted-system-calls)).
 
 ### Bridges to third-party libraries
 
@@ -1215,7 +1234,12 @@ each product from a fourth, which drives its devices' threads. Every
 thread, and every oneTBB worker as it enters a device's arena, first
 configures itself (`core`'s `thread_setup.h`): its floating-point
 configuration (flush-to-zero, denormals-are-zero) and the alternate signal
-stack (`signal_stack.h`) the crash report of `apps/umbra` runs on.
+stack (`signal_stack.h`) the crash report of `apps/umbra` runs on. Each
+thread umbra starts names itself then, after what it does (`progress`,
+`accept`, `device-0`), and the oneTBB workers are named `tbb-worker-<n>` as
+they first enter the default arena or a device's, by an observer of that
+arena; the main thread keeps the program's name. `top -H`, a debugger and
+the thread stacks show these names.
 
 ### Safety
 
