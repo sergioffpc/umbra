@@ -150,9 +150,13 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 
 std::expected<FrameEnd, Error> StageRender::RenderFrame(
     std::optional<double> frame) {
+  if (std::exchange(finished_, false)) {
+    session().EndFrame();
+  }
   if (auto started = session().StartFrame(frame); !started.has_value()) {
     return std::unexpected(started.error());
   }
+  finished_ = true;
   return session().FinishFrame();
 }
 

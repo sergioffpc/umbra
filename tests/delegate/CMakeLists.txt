@@ -34,13 +34,15 @@ target_include_directories(umbra_delegate_tests PRIVATE
 umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
 target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU)
 
-# The render end to end, through the public Session on a CPU device: it links
-# the delegate whole, with OpenUSD, and so stands apart from the tests above,
+# The render end to end, through the public Session on a CPU device, and the
+# frames in progress, which hold OpenUSD's render passes: they link the
+# delegate whole, with OpenUSD, and so stand apart from the tests above,
 # which build some of the delegate's sources themselves. stage_render.h is
 # the harness other tests of a whole render share.
 umbra_add_test(
   umbra_delegate_session_tests
   SOURCES
+  frames_in_progress_test.cc
   session_test.cc
   stage_render.cc
   DEPENDS
@@ -56,6 +58,8 @@ target_link_libraries(umbra_delegate_session_tests PRIVATE work)
 # and whose headers need RTTI: the tests are built as the delegate is.
 target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
 umbra_enable_exceptions(umbra_delegate_session_tests)
+target_include_directories(umbra_delegate_session_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/src/delegate")
 
 # Several frames rendered end to end on devices that move ahead, some of them
 # the tests' own: built without RTTI, as the devices they derive from, so it

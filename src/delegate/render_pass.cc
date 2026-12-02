@@ -786,7 +786,7 @@ void RenderPass::Start() {
                          core::ProgressLine::kLater);
   prepared.passes.SetProgress(*prepared.phase);
   if (tracking_.progress != nullptr) {
-    tracking_.progress->BeginProduct(tracking_.frame, tracking_.index,
+    tracking_.progress->BeginProduct(tracking_.index,
                                      {
                                          .films = prepared.films,
                                          .layout = &prepared.layout,
@@ -900,7 +900,7 @@ void RenderPass::EndTracking(
     buffers.emplace_back(var.pixels);
   }
   tracking_.progress->EndProduct(
-      tracking_.frame, tracking_.index,
+      tracking_.index,
       merged.has_value() ? std::optional(*merged) : std::nullopt,
       std::move(buffers));
 }

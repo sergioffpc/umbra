@@ -7,30 +7,32 @@
 //    delegate choose the shutter, then the dicing view over it, then place
 //    the lights over it.
 // 2. Prepare keeps the render index.
-// 3. Execute, after the commit, returns at once if the commit failed (the
-//    session reports its error); otherwise it begins the frame.
-// 4. Begin takes the frame's set of passes and buffers, the other set's
-//    frame possibly still rendering; it creates a render pass for each
-//    product index the set has not seen; then, for each product in turn,
-//    Bind compares the product's buffer layout with the one the set's
-//    buffers were made for, and makes new buffers, set to 0, and a new pass
-//    state binding them only when it differs; the denoiser is created on
-//    the first product that needs it; and the product's pass prepares its
-//    render into the bound buffers. The first product that fails to prepare
-//    fails the frame before any renders, and a run asked to stop hands the
-//    devices nothing.
+// 3. Execute, after the commit, takes what it committed from the delegate:
+//    it returns at once if the commit failed, keeping its error, which the
+//    session reports; otherwise it gives the frame in progress the render
+//    settings, the frame parameters and the change set, and begins the
+//    frame. The render passes read the settings and the parameters the
+//    frame owns.
+// 4. Begin creates a render pass for each of the frame's products, the
+//    frame before possibly still rendering; then, for each product in turn,
+//    Bind makes its buffers, set to 0, and the pass state binding them; the
+//    denoiser is created on the first product that needs it; and the
+//    product's pass prepares its render into the bound buffers. The first
+//    product that fails to prepare fails the frame before any renders, and
+//    a run asked to stop hands the devices nothing.
 // 5. The frame pipeline, created with the first frame, has each device
 //    commit the frame's change set as it moves to the frame, then render its
-//    products, telling each product's pass as it starts, becomes the oldest
-//    and is finished, which keeps its figures in the product's statistics;
-//    with a run control, it halts the render once the run is asked to stop.
-//    Begin returns while the devices render.
+//    products, telling the frame as each product starts, becomes the oldest
+//    and is finished, which tells the product's pass, which keeps its
+//    figures in the product's statistics; with a run control, it halts the
+//    render once the run is asked to stop. Begin returns while the devices
+//    render.
 // 6. FinishOldest finishes the oldest frame handed on, on the calling
 //    thread: each product, in order, once every device has returned from
 //    it. A device's error fails the frame; otherwise the first product that
 //    failed does. A frame with a product stopped or never started, the run
 //    being asked to stop, ends stopped.
-// 7. With a progress, Begin first tells it the frame's products, each with
+// 7. Begin first begins the frame's progress with its products, each with
 //    the vars its devices render: those of its buffer layout whose AOV a
 //    device renders, named after the product's var, or after their AOV for
 //    the inputs of the denoise it has no var of, in the order the render
@@ -53,7 +55,6 @@
 #include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -62,6 +63,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -70,6 +72,7 @@
 #include "denoiser.h"
 #include "frame_progress.h"
 #include "frame_render.h"
+#include "frames_in_progress.h"
 #include "hydra.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
@@ -78,8 +81,6 @@
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
-#include "umbra/device/change_set.h"
-#include "umbra/device/device.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -191,20 +192,6 @@ RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
       denoise_device_(std::move(denoise_device)),
       display_(display) {}
 
-void RenderTask::SetTracking(FrameProgress* UMBRA_NULLABLE progress,
-                             const RunControl* UMBRA_NULLABLE control) {
-  progress_ = progress;
-  control_ = control;
-}
-
-void RenderTask::SetFrame(std::optional<double> frame,
-                          FrameStatistics& statistics,
-                          DeviceCommitted committed) {
-  frame_ = frame;
-  statistics_ = &statistics;
-  committed_ = std::move(committed);
-}
-
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
                       pxr::HdDirtyBits* dirty_bits) {
@@ -224,28 +211,36 @@ void RenderTask::Prepare(pxr::HdTaskContext* /*context*/,
 
 void RenderTask::Execute(pxr::HdTaskContext* /*context*/) {
   // CommitResources ran between the syncs and the execution of the tasks.
-  const Committed* const UMBRA_NULLABLE committed = delegate_->PeekCommitted();
-  if (committed == nullptr) {
-    result_ = std::nullopt;
+  std::optional<std::expected<Committed, core::Error>> committed =
+      delegate_->TakeCommitted();
+  if (!committed.has_value()) {
+    result_ = std::unexpected(core::Error(core::ErrorCode::kInternal,
+                                          "Hydra did not commit the prims"));
     return;
   }
-  result_ = Begin(*committed);
+  if (!committed->has_value()) {
+    result_ = std::unexpected(std::move(committed->error()));
+    return;
+  }
+  if (frame_ == nullptr) {
+    result_ = std::unexpected(core::Error(core::ErrorCode::kInternal,
+                                          "the render task has no frame"));
+    return;
+  }
+  Committed& taken = **committed;
+  frame_->Adopt(std::move(taken.settings), taken.frame,
+                std::move(taken.changes));
+  result_ = Begin(*frame_).transform(
+      [&taken] { return std::move(taken.description); });
 }
 
 const pxr::TfTokenVector& RenderTask::GetRenderTags() const {
   return render_tags_;
 }
 
-std::optional<std::expected<void, core::Error>> RenderTask::TakeResult() {
+std::optional<std::expected<std::string, core::Error>>
+RenderTask::TakeResult() {
   return std::exchange(result_, std::nullopt);
-}
-
-std::span<const ProductBuffers> RenderTask::buffers() const {
-  if (finished_ == 0) {
-    return {};
-  }
-  const FrameSet& set = sets_.at((finished_ - 1) % sets_.size());
-  return std::span(set.buffers).first(set.products);
 }
 
 std::expected<Denoiser * UMBRA_NULLABLE, core::Error> RenderTask::DenoiserOf(
@@ -267,136 +262,52 @@ bool RenderTask::IsStopRequested() const {
   return control_ != nullptr && control_->requested() != RunStop::kNone;
 }
 
-std::uint64_t RenderTask::BeginFrame(const Committed& committed) {
-  if (progress_ == nullptr) {
-    return 0;
+void RenderTask::BeginProgress(FrameInProgress& frame) {
+  const std::vector<RenderProduct>& products = frame.settings().products;
+  std::vector<ProgressProduct> progress;
+  progress.reserve(products.size());
+  for (const RenderProduct& product : products) {
+    progress.push_back(ProgressProductOf(product));
   }
-  std::vector<ProgressProduct> products;
-  products.reserve(committed.settings.products.size());
-  for (const RenderProduct& product : committed.settings.products) {
-    products.push_back(ProgressProductOf(product));
-  }
-  return progress_->BeginFrame(frame_, std::move(products));
+  frame.BeginProgress(std::move(progress));
 }
 
-namespace {
-
-// What a frame's render tells the render passes of its products, each by
-// its index, and how each device commits the frame.
-class FrameEvents final : public ProductEvents {
- public:
-  // Tells `passes`, which outlive it, keeps how each product ended in
-  // `ends`, one per pass, has each device commit `changes`, and tells
-  // `committed` as each has.
-  FrameEvents(std::span<const std::shared_ptr<RenderPass>> passes
-                  UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::span<ProductEnd> ends UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::shared_ptr<const device::ChangeSet> changes,
-              DeviceCommitted committed)
-      : passes_(passes),
-        ends_(ends),
-        changes_(std::move(changes)),
-        committed_(std::move(committed)) {}
-
-  [[nodiscard]] std::expected<void, core::Error> Commit(
-      device::Device& device) override {
-    if (changes_ == nullptr) {
-      return std::unexpected(core::Error(core::ErrorCode::kInternal,
-                                         "the frame has no change set"));
-    }
-    const auto start = std::chrono::steady_clock::now();
-    auto committed = device.Commit(*changes_);
-    const auto time = std::chrono::steady_clock::now() - start;
-    if (committed.has_value() && committed_) {
-      committed_(device, time);
-    }
-    return committed;
-  }
-  void Started(std::size_t index) override { PassAt(index).Start(); }
-  void Oldest(std::size_t index) override { PassAt(index).Show(); }
-  void Finished(std::size_t index, ProductEnd end,
-                std::chrono::steady_clock::time_point returned) override {
-    ends_.subspan(index, 1).front() = end;
-    PassAt(index).Finish(end, returned);
-  }
-
- private:
-  // The pass of the `index`th product.
-  RenderPass& PassAt(std::size_t index) {
-    return *passes_.subspan(index, 1).front();
-  }
-
-  // One per product, in the settings' order.
-  std::span<const std::shared_ptr<RenderPass>> passes_;
-  std::span<ProductEnd> ends_;
-  // What every device commits as it moves to the frame.
-  std::shared_ptr<const device::ChangeSet> changes_;
-  DeviceCommitted committed_;
-};
-
-}  // namespace
-
-std::expected<void, core::Error> RenderTask::Begin(const Committed& committed) {
-  if (index_ == nullptr || statistics_ == nullptr) {
+std::expected<void, core::Error> RenderTask::Begin(FrameInProgress& frame) {
+  if (index_ == nullptr) {
     return std::unexpected(core::Error(core::ErrorCode::kInternal,
                                        "the render task was not prepared"));
   }
-  FrameSet& set = sets_.at(begun_ % sets_.size());
-  ++begun_;
-  const std::vector<RenderProduct>& products = committed.settings.products;
-  set.handed = Handed::kNo;
-  set.products = products.size();
-  set.renders.clear();
-  set.events.reset();
-  MakeRoom(set, products, *index_);
-  set.number = BeginFrame(committed);
+  MakeRoom(frame, *index_);
+  BeginProgress(frame);
   if (IsStopRequested()) {
     return {};
   }
-  auto renders = PrepareAll(set, committed);
+  auto renders = PrepareAll(frame);
   if (!renders.has_value()) {
     return std::unexpected(std::move(renders.error()));
   }
-  set.renders = *std::move(renders);
-  set.ends.assign(products.size(), ProductEnd::kNotStarted);
-  set.events = std::make_unique<FrameEvents>(
-      std::span(set.passes).first(products.size()), set.ends, committed.changes,
-      committed_);
   if (!pipeline_.has_value()) {
     pipeline_.emplace(delegate_->devices(), control_);
   }
-  // A frame with no product is handed on too: the devices still commit it,
-  // so that the next frame's change set finds them holding it.
-  pipeline_->Add(set.renders, *set.events);
-  set.handed = Handed::kToDevices;
+  frame.HandTo(*pipeline_, *std::move(renders));
   return {};
 }
 
-void RenderTask::AwaitCommitted() {
-  if (pipeline_.has_value()) {
-    pipeline_->AwaitCommitted();
-  }
-}
-
-std::expected<FrameEnd, core::Error> RenderTask::FinishOldest() {
-  if (finished_ == begun_) {
-    return std::unexpected(
-        core::Error(core::ErrorCode::kInternal, "no frame is left to finish"));
-  }
-  FrameSet& set = sets_.at(finished_ % sets_.size());
-  ++finished_;
-  if (set.handed == Handed::kNo || !pipeline_.has_value()) {
+std::expected<FrameEnd, core::Error> RenderTask::FinishOldest(
+    FrameInProgress& frame) {
+  if (!frame.IsHanded() || !pipeline_.has_value()) {
     return FrameEnd::kStopped;
   }
   const auto rendered = pipeline_->FinishOldest();
   // A device's error comes first; the passes' results are taken either
-  // way, so that none is left for the set's next frame.
-  auto finished = FirstResultOf(std::span(set.passes).first(set.products));
+  // way, so that none is left behind.
+  auto finished = FirstResultOf(frame.products());
   // A product stopped, or never started, leaves the frame cut short.
-  const bool cut_short = std::ranges::any_of(set.ends, [](ProductEnd end) {
-    return end == ProductEnd::kStopped || end == ProductEnd::kNotStarted;
-  });
-  set.renders.clear();
+  const bool cut_short =
+      std::ranges::any_of(frame.products(), [](const FrameProduct& product) {
+        return product.end == ProductEnd::kStopped ||
+               product.end == ProductEnd::kNotStarted;
+      });
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
@@ -409,42 +320,38 @@ std::expected<FrameEnd, core::Error> RenderTask::FinishOldest() {
                                         : FrameEnd::kRendered;
 }
 
-void RenderTask::MakeRoom(FrameSet& set,
-                          std::span<const RenderProduct> products,
+void RenderTask::MakeRoom(FrameInProgress& frame,
                           pxr::HdRenderIndex& render_index) {
-  set.buffers.resize(std::max(set.buffers.size(), products.size()));
-  set.layouts.resize(std::max(set.layouts.size(), products.size()));
-  set.states.resize(std::max(set.states.size(), products.size()));
-  if (statistics_ != nullptr) {
-    statistics_->products.assign(products.size(), ProductStatistics());
-    for (const auto& [product, statistics] :
-         std::views::zip(products, statistics_->products)) {
-      statistics.file = product.file;
-    }
+  const std::vector<RenderProduct>& products = frame.settings().products;
+  std::vector<ProductStatistics>& statistics = frame.statistics().products;
+  statistics.assign(products.size(), ProductStatistics());
+  for (const auto& [product, figures] : std::views::zip(products, statistics)) {
+    figures.file = product.file;
   }
-  // The passes of earlier frames are kept; only a product index not seen
-  // before gets a new one. Its collection is Hydra's formality: the devices
-  // render what the commit gave them.
-  while (set.passes.size() < products.size()) {
-    set.passes.push_back(
+  // Its collection is Hydra's formality: the devices render what the commit
+  // gave them.
+  std::vector<FrameProduct> made(products.size());
+  for (FrameProduct& product : made) {
+    product.pass =
         std::static_pointer_cast<RenderPass>(delegate_->CreateRenderPass(
             &render_index, pxr::HdRprimCollection(
                                pxr::HdTokens->geometry,
-                               pxr::HdReprSelector(pxr::HdReprTokens->hull)))));
+                               pxr::HdReprSelector(pxr::HdReprTokens->hull))));
   }
+  frame.products() = std::move(made);
 }
 
 std::expected<std::vector<ProductRender>, core::Error> RenderTask::PrepareAll(
-    FrameSet& set, const Committed& committed) {
-  const std::size_t products = committed.settings.products.size();
+    FrameInProgress& frame) {
+  const std::size_t products = frame.products().size();
   std::vector<ProductRender> renders;
   renders.reserve(products);
   for (std::size_t index = 0; index < products; ++index) {
-    if (auto prepared = Prepare(set, committed, index); !prepared.has_value()) {
+    if (auto prepared = Prepare(frame, index); !prepared.has_value()) {
       return std::unexpected(std::move(prepared.error()));
     }
     const ProductRender* UMBRA_NULLABLE const render =
-        set.passes.at(index)->render();
+        frame.products().at(index).pass->render();
     if (render == nullptr) {
       return std::unexpected(core::Error(core::ErrorCode::kInternal,
                                          "the render pass prepared nothing"));
@@ -455,10 +362,10 @@ std::expected<std::vector<ProductRender>, core::Error> RenderTask::PrepareAll(
 }
 
 std::expected<void, core::Error> RenderTask::FirstResultOf(
-    std::span<const std::shared_ptr<RenderPass>> passes) {
+    std::span<const FrameProduct> products) {
   std::expected<void, core::Error> first;
-  for (const std::shared_ptr<RenderPass>& pass : passes) {
-    auto result = pass->TakeResult();
+  for (const FrameProduct& product : products) {
+    auto result = product.pass->TakeResult();
     if (first.has_value() && !result.has_value()) {
       first = std::move(result);
     }
@@ -466,51 +373,42 @@ std::expected<void, core::Error> RenderTask::FirstResultOf(
   return first;
 }
 
-std::expected<void, core::Error> RenderTask::Bind(FrameSet& set,
+std::expected<void, core::Error> RenderTask::Bind(FrameProduct& into,
                                                   const RenderProduct& product,
                                                   std::size_t index) {
-  BufferLayout layout = LayoutOf(product);
-  std::shared_ptr<pxr::HdRenderPassState>& state = set.states.at(index);
-  // Same layout: the buffers fit, and keep the set's last frame's pixels
-  // until the devices render over them.
-  if (state != nullptr && layout == set.layouts.at(index)) {
-    return {};
-  }
+  const BufferLayout layout = LayoutOf(product);
   auto buffers = CreateBuffers(product, layout, index);
   if (!buffers.has_value()) {
     return std::unexpected(std::move(buffers.error()));
   }
-  set.buffers.at(index) = *std::move(buffers);
-  set.layouts.at(index) = std::move(layout);
-  state = std::make_shared<pxr::HdRenderPassState>();
-  state->SetAovBindings(
-      BindingsOf(set.layouts.at(index), set.buffers.at(index)));
+  into.buffers = *std::move(buffers);
+  into.state = std::make_shared<pxr::HdRenderPassState>();
+  into.state->SetAovBindings(BindingsOf(layout, into.buffers));
   return {};
 }
 
-std::expected<void, core::Error> RenderTask::Prepare(FrameSet& set,
-                                                     const Committed& committed,
+std::expected<void, core::Error> RenderTask::Prepare(FrameInProgress& frame,
                                                      std::size_t index) {
-  const RenderProduct& product = committed.settings.products.at(index);
-  if (auto bound = Bind(set, product, index); !bound.has_value()) {
+  const RenderProduct& product = frame.settings().products.at(index);
+  FrameProduct& into = frame.products().at(index);
+  if (auto bound = Bind(into, product, index); !bound.has_value()) {
     return bound;
   }
   const auto denoiser = DenoiserOf(product);
   if (!denoiser.has_value()) {
     return std::unexpected(denoiser.error());
   }
-  RenderPass& pass = *set.passes.at(index);
-  pass.SetProduct(product, committed.frame, statistics_->products.at(index),
-                  *denoiser, display_);
+  RenderPass& pass = *into.pass;
+  pass.SetProduct(product, frame.parameters(),
+                  frame.statistics().products.at(index), *denoiser, display_);
   pass.SetTracking({
-      .progress = progress_,
-      .frame = set.number,
+      .progress = frame.progress(),
       .index = index,
       .resumed = resumed_ != nullptr && index < resumed_->products.size()
                      ? &resumed_->products.at(index)
                      : nullptr,
   });
-  pass.Execute(set.states.at(index), render_tags_);
+  pass.Execute(into.state, render_tags_);
   if (pass.render() != nullptr) {
     return {};
   }

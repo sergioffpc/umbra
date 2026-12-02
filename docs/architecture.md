@@ -225,6 +225,13 @@ module depends on `device`, never the reverse.
   sync, and hands each frame's render products, each through a **render
   pass**, to the devices, which commit the frame as each moves to it, at
   most one frame ahead of the oldest frame not written.
+- A **frame in progress** (`FrameInProgress`,
+  `src/delegate/frames_in_progress.h`) owns everything of one frame from its
+  sync to its write: its change set and the host copies it views, its
+  render settings, its render passes and render buffers, its statistics and
+  its progress for a checkpoint. The session, the render task and the
+  checkpoint reach a frame only through `FramesInProgress`, which holds two
+  at most.
 - The **render pass** creates the render buffers of the product's render
   vars, hands every device the frame parameters and a fresh pass counter,
   merges the devices' films into the render buffers once they have
@@ -405,9 +412,10 @@ product of which had rendered whole is still written. Suspended, the app writes 
 more, from the films the devices handed off, and exits with 75; cancelled,
 it deletes the checkpoint and exits with 130.
 
-A checkpoint holds the frames in progress, at most two, kept by the
-session's `FrameProgress` (`src/delegate/frame_progress.h`) from the sync
-of each until it is written; of each, the products rendered, from their
+A checkpoint holds the frames in progress, at most two, each from its own
+`FrameProgress` (`src/delegate/frame_progress.h`), which the frames in
+progress hold (`src/delegate/frames_in_progress.h`) from the frame's commit
+until it is written; of each, the products rendered, from their
 render buffers; those rendering, from their devices' films, a device that
 has not begun a product holding none of it; and those not started, empty.
 The parts of the oldest frame are named after the product and the var; those
@@ -488,17 +496,19 @@ a resumed coordinator hands its workers only the missing passes.
  build the change set
    from host copies and ledger
  update the ledger
- hand the frame, with the views ─► apply the ids: drop removed, check
-   of its change set, to the         updated, add new
-   devices' frames                 copy what changed into its own memory
+ the frame in progress takes the
+   change set, and is handed to ─► apply the ids: drop removed, check
+   the devices' frames               updated, add new
+                                   copy what changed into its own memory
                                    keep, refit or rebuild each
                                      acceleration structure
                                    rebuild the top level
                                    count its figures; the last device
-                                     ends the commit's phase
- before the next sync: wait ◄─────  done
-   for every device, release
-   the host copies
+                                     ends the commit's phase and has the
+                                     frame release the host copies
+ before the next sync, a frame ◄── done (or the render halted)
+   no device will commit
+   releases them
 ```
 
 Every device commits on a host thread of its own, as it moves to the
@@ -507,8 +517,12 @@ may still render that frame from their own render data. The change set is
 read only during the commit: after it, a device holds everything it
 renders from, and reads nothing else while it renders. The change set
 views the host copies, so they live until every device has committed the
-frame; the next frame's sync waits for that, then releases them, since the
-sync writes them.
+frame. The frame in progress that owns the change set
+(`src/delegate/frames_in_progress.h`) releases them: the last device to
+commit has it do so on its own thread; when some device never will, as when
+the frame was not handed to the devices or the render halted, the next
+frame releases them as it begins, once no device can still read them, and
+before its sync writes them.
 
 As it commits, each device counts its own figures
 (`include/umbra/device/commit_figures.h`): the bytes its allocations hold
@@ -518,8 +532,8 @@ counts what Embree allocates for it through Embree's memory monitor, which
 charges each allocation to the device whose arena makes it; a GPU device
 counts the CUDA memory umbra allocates on its GPU, and hands its figures
 back across the module's ABI as plain data. As each device commits, the
-session keeps its figures, and the last device to commit reads them into
-the frame statistics, on its own thread: the commit's info line ends with
+frame in progress keeps its figures, and the last device to commit reads
+them into the frame statistics, on its own thread: the commit's info line ends with
 the bytes held, summed over the devices, and each device's figures go to
 the debug log, one line per device.
 
@@ -590,8 +604,10 @@ render N, and hands it to the frames' render (`FramePipeline`,
 frames. A device that finds no pass left in N's last product commits N+1
 on its own thread and renders its products, while the devices that hold
 N's last batches finish them; frame N+2 is synced only once N is written.
-Each frame has its own passes, films and render buffers, two sets of them
-alternating, and the host finishes the frames in order. Since a pass
+Each frame in progress owns its own passes, films and render buffers,
+created for it and destroyed once it is written
+(`src/delegate/frames_in_progress.h`), and the host finishes the frames in
+order. Since a pass
 computes the same on any device, which frame a device is on changes when a
 pass renders, not what it computes, and the frames are the images of
 frames rendered one at a time, up to the rounding of the merge. A

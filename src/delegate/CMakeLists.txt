@@ -44,6 +44,7 @@ umbra_add_module(
   frame_progress.cc
   frame_render.cc
   frame_summary.cc
+  frames_in_progress.cc
   hints.cc
   host_copy.cc
   hydra.cc

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The layout of the render buffers a product renders into: what the render
-// task keeps them across frames by, as long as it does not change.
+// The layout of the render buffers a product renders into: which buffers
+// the render task creates for it, in each frame, and in which order.
 //
 // A product renders one render buffer per render var (see
 // src/delegate/render_vars.h). Its denoised var is computed from the
@@ -10,8 +10,7 @@
 // src/delegate/denoiser.h), so a product with one renders those three too,
 // into buffers of their own when it has no var of them: no file holds
 // them, but the denoise reads them. The layout says which buffers that
-// makes, with their channels and size; while it stays the same from one
-// frame to the next, the buffers are reused rather than reallocated.
+// makes, with their channels and size.
 
 #ifndef UMBRA_DELEGATE_BUFFER_LAYOUT_H_
 #define UMBRA_DELEGATE_BUFFER_LAYOUT_H_
