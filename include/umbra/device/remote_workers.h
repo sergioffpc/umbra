@@ -4,8 +4,9 @@
 // What a render needs, besides a Device, of the device that drives the
 // workers of a distributed render (include/umbra/remote/workers.h): room for
 // each product on the workers, what each worker did, the passes they return
-// unrendered, and the rebuild of a device of this machine to the frame of
-// those passes (docs/adr/0022-remote-devices-are-reached-over-tcp.md,
+// unrendered, the rebuild of a device of this machine to the frame of
+// those passes, and the halt that ends its waits once the render is halted
+// (docs/adr/0022-remote-devices-are-reached-over-tcp.md,
 // docs/adr/0027-devices-run-one-frame-ahead.md). See
 // include/umbra/device/device.h for devices and frames, and
 // include/umbra/device/pass_counter.h for the counter each product's
@@ -82,6 +83,14 @@ class RemoteWorkers {
   // device's commit fails.
   [[nodiscard]] virtual std::expected<void, core::Error> MoveForward(
       Device& device, std::uint32_t held) = 0;
+
+  // Called from any thread once the render is halted, as a run asked to
+  // stop or a device that fails halts it (src/delegate/frame_render.h),
+  // every counter of the products in progress stopped: ends every wait of
+  // the device that no counter's stop ends, such as a commit's wait for a
+  // worker, so that the render it halts can return. A halt is for the rest
+  // of the render.
+  virtual void Halt() = 0;
 };
 
 }  // namespace umbra::device

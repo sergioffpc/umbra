@@ -120,6 +120,10 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
 
   [[nodiscard]] std::expected<void, Error> Commit(
       const device::ChangeSet& /*changes*/) override {
+    if (committing_ != nullptr) {
+      committing_->Raise();
+      EXPECT_TRUE(halted_.IsRaisedInTime()) << "the device was not halted";
+    }
     return {};
   }
 
@@ -166,6 +170,10 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
   // Renders several products at once, as the workers of a distributed
   // render, calling `hook` as it waits for room for each.
   void RenderSeveral(RoomHook hook) { room_ = std::move(hook); }
+  // Has each commit raise `committing`, then wait until the device is
+  // halted, at most kPatience, as the workers' first commit waits for a
+  // worker that never comes.
+  void CommitOnceHalted(Signal& committing) { committing_ = &committing; }
 
   [[nodiscard]] device::RemoteWorkers* UMBRA_NULLABLE
   remote_workers() override {
@@ -192,6 +200,7 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
       device::Device& /*device*/, std::uint32_t /*held*/) override {
     return {};
   }
+  void Halt() override { halted_.Raise(); }
 
  private:
   std::string name_;
@@ -199,6 +208,10 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
   BatchHook before_;
   BatchHook after_;
   RoomHook room_;
+  // See CommitOnceHalted; null for a commit that waits for nothing.
+  Signal* UMBRA_NULLABLE committing_ = nullptr;
+  // Raised by Halt.
+  Signal halted_;
   const device::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
 };
 
@@ -300,10 +313,15 @@ class RecordedEvents final : public ProductEvents {
   explicit RecordedEvents(std::size_t products)
       : ends_(products, std::nullopt) {}
 
+  // Commits an empty change set to `device`, as the frame's would be.
   [[nodiscard]] std::expected<void, Error> Commit(
       device::Device& device) override {
     if (held_ != nullptr && device.name() == holds_) {
       static_cast<void>(held_->IsRaisedInTime());
+    }
+    if (auto committed = device.Commit(device::ChangeSet{});
+        !committed.has_value()) {
+      return committed;
     }
     const std::scoped_lock lock(mutex_);
     committed_.emplace_back(device.name());
@@ -502,6 +520,37 @@ TEST(FramePipelineTest, AStoppedRunStopsTheProductRenderingAndStartsNoOther) {
   EXPECT_GE(merged.passes, 1U);
   EXPECT_LT(merged.passes, 1000U);
   EXPECT_EQ(merged.passes, merged.ranges.passes());
+}
+
+// The workers' commit waits for what no counter's stop ends, as their first
+// commit waits for a worker with no device of the coordinator's: a run
+// asked to stop halts the workers too, which ends the wait, so that every
+// commit is counted and the frame ends with no product started.
+TEST(FramePipelineTest, AStoppedRunEndsTheWorkersWaitInTheirCommit) {
+  PassDevice workers("workers", 1);
+  workers.RenderSeveral(
+      [](const device::PassCounter& /*passes*/, std::uint32_t /*frame*/) {});
+  Signal committing;
+  workers.CommitOnceHalted(committing);
+  const std::array<device::Device*, 1> devices{&workers};
+  std::deque<Product> products = ProductsOf({8}, devices.size());
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+  RunControl control;
+  FramePipeline pipeline(devices, &control);
+  pipeline.Add(renders, events);
+  ASSERT_TRUE(committing.IsRaisedInTime());
+
+  control.Request(RunStop::kCancel);
+
+  Signal committed;
+  const std::jthread awaiting([&] {
+    pipeline.AwaitCommitted();
+    committed.Raise();
+  });
+  EXPECT_TRUE(committed.IsRaisedInTime());
+  EXPECT_TRUE(pipeline.FinishOldest().has_value());
+  EXPECT_EQ(events.end(0), ProductEnd::kNotStarted);
 }
 
 // gpu0 fails product 1 once cpu0 has left product 0 too, which is then
@@ -893,6 +942,7 @@ class ReturningWorkers final : public device::Device,
         std::format("forward {} to frame {}", device.name(), held));
     return {};
   }
+  void Halt() override {}
 
   // What it was asked, in order.
   [[nodiscard]] std::vector<std::string> asked() {
@@ -1000,6 +1050,7 @@ class AskedWorkers final : public device::Device, public device::RemoteWorkers {
       device::Device& /*device*/, std::uint32_t /*held*/) override {
     return {};
   }
+  void Halt() override {}
 
   // The product whose counter is `passes` is finished: its counter may be
   // gone from now on.
@@ -1204,6 +1255,7 @@ class StayingWorkers final : public device::Device,
       device::Device& /*device*/, std::uint32_t /*held*/) override {
     return {};
   }
+  void Halt() override {}
 
   // The passes its worker took, once `took` is raised.
   [[nodiscard]] device::PassBatch taken() const { return taken_; }

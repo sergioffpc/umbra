@@ -380,7 +380,8 @@ and runs none of the commands a hint suggests.
  session: before each frame ◄──────────────────────────┤
  frames' render: a thread polls it every 20 ms ◄───────┘
                 └─► halts both frames: stops every product's pass counter,
-                    no new batch, no product or frame started
+                    no new batch, no product or frame started; ends the
+                    workers' waits for a worker and for a send
  devices ── finish the batch each renders, hand off their films ─► return
 
  checkpoints' thread, every interval:
@@ -570,8 +571,9 @@ first device that reaches it, and its line shows once the products before
 it are finished, so one line is drawn at a time; its time runs from that
 start to the last device's return. A checkpoint copies the films of every
 product rendering. A run asked to stop, or a device that fails, halts the
-frames: every product's counter stops, and no device starts a product it
-has not started. `Workers` is one device that renders several products at
+frames: every product's counter stops, no device starts a product it has
+not started, and `Workers` stops waiting for its workers' joins and
+sends. `Workers` is one device that renders several products at
 once: each worker moves to the next product on its own (see A distributed
 render).
 
@@ -762,8 +764,11 @@ none. A worker belongs to the run once its join, which it
 sends first, has arrived, each read on a thread of the worker's own. The
 workers that render a run are those joined, and still connected, at its
 first commit, which waits for the joins on their way; a coordinator with
-`--devices=none` waits there for one, saying so. One that left renders
-nothing more of the run.
+`--devices=none` waits there for one, saying so. A halt of the frames, as
+the run is asked to stop, ends these waits, and a commit's wait for its
+change set to go out, which no counter's stop ends
+(`RemoteWorkers::Halt`): the run then stops with the exit status of the
+request. One that left renders nothing more of the run.
 
 A worker that joins later catches up from a snapshot
 ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change

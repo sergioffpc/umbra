@@ -280,7 +280,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // sent no product yet. Waits until it has gone out to each worker that
   // renders, or that worker is lost, but for no answer, and not for a
   // worker catching up. Without devices of its own, the first commit first
-  // waits for a worker, saying so on stderr. A worker the change set cannot
+  // waits for a worker, saying so on stderr. A halt (Halt) ends both
+  // waits. A worker the change set cannot
   // be sent to (liveness.h) is lost, with a warning. Fails with the first
   // failure, in the order of session ids, that a worker which renders has
   // reported and no render has yet.
@@ -297,9 +298,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
 
   // Waits until a worker that renders has no pass at hand in the products
   // it renders, or none is in progress, or none renders, or every product
-  // in progress is spent, stopped ones included; then reserves for the product
-  // of `passes` the next number, and `frame`, which it has committed, and
-  // may have committed the frame after.
+  // in progress is spent, stopped ones included, or the render is halted;
+  // then reserves for the product of `passes` the next number, and
+  // `frame`, which it has committed, and may have committed the frame
+  // after.
   void AwaitRoomFor(const device::PassCounter& passes,
                     std::uint32_t frame) override UMBRA_EXCLUDES(mutex_);
 
@@ -359,6 +361,14 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       device::Device& device, std::uint32_t held) override
       UMBRA_EXCLUDES(mutex_, stage_mutex_);
 
+  // Ends the waits of a commit, for a worker to join and for its change set
+  // to go out, and of AwaitRoomFor, for the rest of the run: a commit then
+  // returns with the workers it has, and a worker's change set that has not
+  // gone out yet goes out after it, or not at all. The film of a product a
+  // worker renders is still waited for, so that the passes it rendered
+  // reach the merge, and the checkpoint of a run suspended.
+  void Halt() override UMBRA_EXCLUDES(mutex_);
+
  private:
   // A message to send a worker, written; defined in src/remote/workers.cc.
   struct Outgoing;
@@ -392,6 +402,15 @@ class Workers final : public device::Device, public device::RemoteWorkers {
     // The run is over: a worker's connections closing is its goodbye, no
     // failure.
     kEnded,
+  };
+
+  // Whether the render the workers take part in is halted, for good.
+  enum class Course : std::uint8_t {
+    // Commits wait for a worker and for their sends, and AwaitRoomFor for
+    // room.
+    kRendering,
+    // Halted (Halt): none of those waits.
+    kHalted,
   };
 
   // The number and frame AwaitRoomFor reserved for a product.
@@ -595,14 +614,19 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   static void QueueChangeSet(std::span<Receiver> receivers,
                              const SharedBytes& payload);
   // Waits until the change set queued for each of `receivers` that render
-  // has gone out, or it can no longer go out; then keeps the figures of
-  // their sends into last_commit_workers_, and gives the first failure one
-  // of them reported. A member catching up is not waited for.
+  // has gone out, or it can no longer go out, or the render is halted;
+  // then keeps the figures of the sends done into last_commit_workers_, and
+  // gives the first failure one of them reported. A member catching up is
+  // not waited for.
   [[nodiscard]] std::expected<void, core::Error> RecordSent(
       std::span<const Receiver> receivers) UMBRA_EXCLUDES(mutex_);
   // Whether the change set queued for one of `receivers` is still to go
   // out, to a member that renders and is connected.
   [[nodiscard]] bool IsAnySending(std::span<const Receiver> receivers) const
+      UMBRA_REQUIRES(mutex_);
+  // Whether the change set queued for `receiver`, a member that renders and
+  // is connected, is still to go out.
+  [[nodiscard]] bool IsSending(const Receiver& receiver) const
       UMBRA_REQUIRES(mutex_);
   // RecordSent for `receiver`, one of them.
   [[nodiscard]] std::expected<void, core::Error> RecordSent(
@@ -754,8 +778,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
                                                   ReturnedPasses& returns,
                                                   std::uint64_t taken);
   // Starts the run at its first commit: waits for the joins on their way,
-  // and for a worker without devices of its own, then has every member
-  // still connected render it.
+  // and for a worker without devices of its own, unless the render is
+  // halted, then has every member still connected render it.
   void StartRun() UMBRA_REQUIRES(mutex_);
   // Whether AwaitRoomFor may reserve: see there.
   [[nodiscard]] bool HasRoom() const UMBRA_REQUIRES(mutex_);
@@ -906,6 +930,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       UMBRA_GUARDED_BY(mutex_);
   // See Run.
   Run run_ UMBRA_GUARDED_BY(mutex_) = Run::kBeforeFirstCommit;
+  // See Course.
+  Course course_ UMBRA_GUARDED_BY(mutex_) = Course::kRendering;
   // stage_frame_ as of its last change, for what decides under mutex_
   // alone whether a member can rebuild its render data to a frame.
   std::uint32_t staged_frame_ UMBRA_GUARDED_BY(mutex_) = 0;

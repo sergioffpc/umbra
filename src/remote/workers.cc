@@ -89,7 +89,9 @@
 //     in: recalled when it counted them, returned when held. Its
 //     connections are closed, so that its readers end, and a send blocked
 //     on them returns. A film of a member lost is dropped.
-// 11. The destructor stops its threads, sends every member the end of the
+// 11. Halt marks the render halted, under the lock, and wakes the waits on
+//     changed_ that look at it: StartRun's, RecordSent's and AwaitRoomFor's.
+// 12. The destructor stops its threads, sends every member the end of the
 //     run, waits up to kGoodbyeWait for each to close its connections,
 //     then closes them and joins its readers and its sender.
 
@@ -1836,6 +1838,14 @@ bool Workers::HasLeft(const Member& member) {
   return StateOf(member).role == MemberState::Role::kLeft;
 }
 
+void Workers::Halt() {
+  {
+    const std::scoped_lock lock(mutex_);
+    course_ = Course::kHalted;
+  }
+  changed_.notify_all();
+}
+
 void Workers::StartRun() {
   if (own_ == OwnDevices::kNone && OpenMembers() == 0 && awaited_joins_ == 0) {
     UMBRA_LOG_INFO(kCluster,
@@ -1843,9 +1853,11 @@ void Workers::StartRun() {
                    "on no device of its own");
   }
   // A worker whose join is on its way renders the run too; each such wait
-  // ends within kJoinWait.
-  while (awaited_joins_ > 0 ||
-         (own_ == OwnDevices::kNone && OpenMembers() == 0)) {
+  // ends within kJoinWait. A halted render starts with the workers it has,
+  // none perhaps: it renders nothing more.
+  while (course_ == Course::kRendering &&
+         (awaited_joins_ > 0 ||
+          (own_ == OwnDevices::kNone && OpenMembers() == 0))) {
     changed_.wait(mutex_);
   }
   for (const std::unique_ptr<MemberState>& state :
@@ -1961,8 +1973,8 @@ std::expected<void, Error> Workers::RecordSent(
   // The figures of a commit are those of its sends, so it waits for them:
   // for a member that renders, connected, until its sender has sent it, or
   // it is lost, which closes its connections and ends a send blocked on
-  // them.
-  while (IsAnySending(receivers)) {
+  // them; or until the render is halted, which needs no figures more.
+  while (course_ == Course::kRendering && IsAnySending(receivers)) {
     changed_.wait(mutex_);
   }
   for (const Receiver& receiver : receivers) {
@@ -1980,16 +1992,20 @@ bool Workers::IsAnySending(std::span<const Receiver> receivers) const {
   // thread-safety analysis does not see mutex_ held.
   // NOLINTNEXTLINE(readability-use-anyofallof): see above.
   for (const Receiver& receiver : receivers) {
-    const MemberState& state = *states_.at(receiver.member->session);
-    if (receiver.renders == Renders::kYes &&
-        state.role == MemberState::Role::kRendering &&
-        state.link == MemberState::Link::kOpen &&
-        state.data == MemberState::Link::kOpen &&
-        state.dequeued < receiver.queued) {
+    if (IsSending(receiver)) {
       return true;
     }
   }
   return false;
+}
+
+bool Workers::IsSending(const Receiver& receiver) const {
+  const MemberState& state = *states_.at(receiver.member->session);
+  return receiver.renders == Renders::kYes &&
+         state.role == MemberState::Role::kRendering &&
+         state.link == MemberState::Link::kOpen &&
+         state.data == MemberState::Link::kOpen &&
+         state.dequeued < receiver.queued;
 }
 
 std::expected<void, Error> Workers::RecordSent(const Receiver& receiver) {
@@ -2002,6 +2018,10 @@ std::expected<void, Error> Workers::RecordSent(const Receiver& receiver) {
     return std::unexpected(Error(
         ErrorCode::kUnavailable,
         std::format("{}: {}", receiver.member->Describe(), *state.failure)));
+  }
+  // A halted render's figures leave out a send still on its way.
+  if (IsSending(receiver)) {
+    return {};
   }
   // Its devices commit the change set as they move to its frame: the
   // commit's figures are the send's, and its work is in its render of the
@@ -2022,7 +2042,9 @@ void Workers::AwaitRoomFor(const device::PassCounter& passes,
   std::erase_if(reserved_, [](const auto& reserved) {
     return reserved.first->IsStopped();
   });
-  while (!reserved_.empty() || !HasRoom()) {
+  // A halted render opens no product: the reservation is erased as its
+  // counter, stopped, is.
+  while (course_ == Course::kRendering && (!reserved_.empty() || !HasRoom())) {
     changed_.wait(mutex_);
     std::erase_if(reserved_, [](const auto& reserved) {
       return reserved.first->IsStopped();
