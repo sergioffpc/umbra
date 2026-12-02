@@ -1900,6 +1900,9 @@ std::vector<Workers::Receiver> Workers::OweChangeSet() {
     StartRun();
   }
   const std::uint32_t frame = frames_++;
+  // A device of the coordinator's may wait for the frame in RebuildTo, and
+  // a commit with no receiver wakes nothing else.
+  changed_.notify_all();
   std::vector<Receiver> receivers;
   for (const auto& [session, member] : members_) {
     MemberState& state = *states_.at(session);

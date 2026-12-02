@@ -885,9 +885,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // Guards the members, their states, the run and the products.
   mutable std::mutex mutex_;
   // Woken when a worker connects, commits, catches up, takes or counts
-  // passes, sends a film, leaves, fails or closes, as a product opens or
-  // closes, and by the returned passes when a device of the coordinator's
-  // has taken from them; waits on mutex_ itself.
+  // passes, sends a film, leaves, fails or closes, at each commit of the
+  // coordinator's, as a product opens or closes, and by the returned passes
+  // when a device of the coordinator's has taken from them; waits on mutex_
+  // itself.
   std::condition_variable_any changed_;
   // Every worker that joined, by session id; none is removed before the
   // destructor, so a Member* stays valid.

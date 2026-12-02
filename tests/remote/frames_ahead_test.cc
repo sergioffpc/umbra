@@ -717,6 +717,66 @@ TEST(FramesAheadTest, AWorkerThatLeavesHoldingTwoFramesReturnsItsPasses) {
   EXPECT_EQ(staying.Join(), ServiceEnd::kRunEnded);
 }
 
+// The only worker leaves frame 0's product, returning passes of it, and the
+// coordinator's device, which already holds frame 1, comes back for them
+// before Workers has committed frame 1: its rebuild to frame 0 waits for
+// that commit, which goes to no worker, and goes on once it is made. The
+// render of frame 1's product, which wakes the rebuild's wait too, starts
+// only once the rebuild is checked.
+TEST(FramesAheadTest, ARebuildGoesOnOnceACommitToNoWorkerIsMade) {
+  cluster::InMemoryNetwork network;
+  Tally tally;
+  auto workers = Workers::Start(network, OwnDevices::kSome);
+  FrameDevice local("cpu0", tally);
+  std::optional<TestWorker> leaving;
+  leaving.emplace(network, "leaving", tally,
+                  [&](std::uint32_t camera, int batches) {
+                    if (camera == 0 && batches == 1) {
+                      leaving->Leave();
+                    }
+                  });
+  AwaitAccepted();
+  auto products = MakeFrames(2, 1, 1);
+  TestProduct& first = *products.at(0);
+  TestProduct& second = *products.at(1);
+  ASSERT_TRUE(workers->Commit(ChangesOf(0)).has_value());
+  workers->AwaitRoomFor(*first.passes, 0);
+  std::jthread lane([&] {
+    device::BatchLog log;
+    first.rendered =
+        workers->Render(first.frame, *first.passes, first.films.at(1), log);
+  });
+  const auto deadline = std::chrono::steady_clock::now() + kGateWait;
+  while (!workers->HasReturnedPasses(*first.passes) &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_TRUE(workers->HasReturnedPasses(*first.passes));
+  EXPECT_EQ(leaving->Join(), ServiceEnd::kLeft);
+  ASSERT_TRUE(local.Commit(ChangesOf(1)).has_value());
+  Gate rebuilt;
+  std::jthread back([&] {
+    GoBack(*workers, local, 0, 1, first);
+    rebuilt.Open();
+  });
+  // Long enough for the rebuild to be waiting for frame 1.
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+  ASSERT_TRUE(workers->Commit(ChangesOf(1)).has_value());
+
+  EXPECT_TRUE(rebuilt.IsOpenWithin(kGateWait))
+      << "the rebuild still waits for a commit made";
+  workers->AwaitRoomFor(*second.passes, 1);
+  device::BatchLog log;
+  EXPECT_TRUE(
+      workers->Render(second.frame, *second.passes, second.films.at(1), log)
+          .has_value());
+  back.join();
+  lane.join();
+  ExpectEveryPassOnce(first, tally);
+  workers.reset();
+}
+
 // A worker fails, its control connection closed, holding a batch of frame 0
 // and frame 1's change set: every pass of its blocks reaches the merge
 // through the others, and every pass of both frames is merged once.
