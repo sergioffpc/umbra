@@ -31,10 +31,12 @@
 // only that. A view is therefore cheap to make, crosses the GPU module's
 // ABI as plain data, and cannot let a device keep or free the delegate's
 // memory. The price is a lifetime rule: a prim owns its host copy alone
-// from its sync to the end of the commit, the views are valid only until
-// the commit returns, and no device reads a host copy outside it. Nothing
-// keeps a host copy beside the devices' copies once they are made, so a
-// machine with one NUMA node and no GPU holds its geometry once. How Hydra's
+// from its sync until every device has committed the frame, when the frame
+// in progress frees it (src/delegate/frames_in_progress.h); the views are
+// valid only until then, and no device reads a host copy outside its own
+// commit. Nothing keeps a host copy beside the devices' copies once every
+// device has made its own, so a machine with one NUMA node and no GPU holds
+// its geometry once while it renders. How Hydra's
 // sync and the delegate's commit split that work is in src/delegate/hydra.h;
 // how a host copy becomes its views is in src/delegate/views.h. The bytes a
 // host copy holds, by kind, go in the frame's statistics

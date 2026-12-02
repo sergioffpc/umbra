@@ -23,10 +23,16 @@ product through a render pass of its own
 (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
+**Session**:
+A stage opened for rendering: the render delegate rendering it frame by
+frame on the devices, from the stage's load to its last frame written
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+_Avoid:_ session for a worker's place in a cluster (its session id)
+
 **Host copy**:
 What a prim of the render delegate converts its sync into, in umbra's
-types, and holds until the end of the commit
-(docs/adr/0013-devices-render-from-their-own-memory.md).
+types, and holds until every device has committed the frame it was synced
+for (docs/adr/0013-devices-render-from-their-own-memory.md).
 _Avoid:_ scene, render data
 
 **Change set**:
@@ -38,6 +44,17 @@ The hand-off of a frame's change set to a device, which applies it to its
 render data when it moves to that frame
 (docs/adr/0013-devices-render-from-their-own-memory.md,
 docs/adr/0027-devices-run-one-frame-ahead.md).
+
+**Ledger**:
+The render delegate's record of what the devices hold after the last
+commit: every prim, by kind, under its dense id. The next change set is the
+difference between the host copies and it
+(docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Committer**:
+The part of the render delegate that builds each frame's change set, by
+comparing the host copies with the ledger, and updates the ledger to match
+(docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Frame parameters**:
 What a device receives for each render product of a frame besides render
@@ -53,6 +70,13 @@ sample s of each pixel's sequence. The unit of work devices take, in
 batches, from the counter they share while the product renders, until the
 product's samples per pixel are taken
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+
+**Batch**:
+Consecutive sample passes a device takes at once and renders over the whole
+data window before it takes more; between two batches, off the hot path, it
+may copy its film or stop
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+_Avoid:_ tile
 
 **Hot path**:
 The integrator: what a device repeats for every sample, from generating a
@@ -110,8 +134,15 @@ _Avoid:_ node, render node, server
 
 **Block of passes**:
 A range of sample passes a worker takes from the coordinator's counter at
-once, large enough to keep its devices busy for a few hundred milliseconds,
-which its devices then take in batches from a counter of its own
+once, large enough to keep its devices busy for about half a second. Its
+devices take their batches from its blocks, and it asks for the next block
+before they run out
+(docs/adr/0022-remote-devices-are-reached-over-tcp.md).
+
+**Session id**:
+A worker's number in its coordinator's run, given as it connects, from 1
+up; 0 stands for the coordinator's own devices. The films of a product
+merge in its order
 (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
 
 **Snapshot**:
@@ -134,6 +165,12 @@ product for it when it has already left it, its render data rebuilt to the
 product's frame when no device holds that frame any more
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
 docs/adr/0027-devices-run-one-frame-ahead.md).
+
+**Stint**:
+A worker's return to a product it has left, to render passes returned to
+that product: a product of a number of its own that shares the earlier one's
+passes, whose film joins the worker's earlier film of that product before
+the merge (docs/adr/0027-devices-run-one-frame-ahead.md).
 
 ## What umbra renders
 
@@ -268,10 +305,12 @@ nothing of its frames in progress is written, and its checkpoint is deleted
 _Avoid:_ abort, kill
 
 **Phase**:
-One part of a render that umbra times and reports: loading the stage, the
-sync, the commit, and for each render product its render, merge, denoise
-and write. Loading the stage happens once; the others happen once per
-frame (docs/adr/0023-phases-are-timed-and-reported.md).
+One part of umbra's work that it times and reports: loading the stage, the
+sync, the commit, for each render product its render, merge, denoise and
+write, and the write of each checkpoint; and, in `umbra encode`, measuring
+a product's frames and encoding them. Loading the stage happens once; the
+sync, the commit and the products' phases once per frame
+(docs/adr/0023-phases-are-timed-and-reported.md).
 _Avoid:_ stage or step for a phase
 
 **Hint**:

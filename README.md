@@ -621,8 +621,12 @@ leaves in the middle of an image, the samples handed back are not
 rendered, and the coordinator warns that the image has fewer samples than
 it asks for.
 
-If a worker fails, or its connection drops without leaving, during a
-render, the render fails with an error that names it.
+A worker whose own devices fail, as they take in the scene or render it,
+reports it to the coordinator, and the render fails with an error that
+names the worker. One that fails so while it receives the scene on joining
+renders nothing of the run instead, with a warning, and the render goes on
+without it. A worker that goes silent, or whose connection drops, does not
+fail the render, as above.
 
 Every machine of a cluster runs the same build of umbra: the same
 version, built from the same commit, which `umbra version --build-options`
