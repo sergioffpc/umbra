@@ -1181,13 +1181,4 @@ std::expected<void, Error> FramePipeline::FinishOldest() {
   return schedule_->FinishOldest();
 }
 
-std::expected<void, Error> RenderProducts(
-    std::span<device::Device* const> devices,
-    std::span<const ProductRender> products,
-    const RunControl* UMBRA_NULLABLE control, ProductEvents& events) {
-  FramePipeline pipeline(devices, control);
-  pipeline.Add(products, events);
-  return pipeline.FinishOldest();
-}
-
 }  // namespace umbra::delegate::internal
