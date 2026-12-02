@@ -24,9 +24,10 @@ compile_commands.json
 __pycache__/
 *.py[cod]
 
-# Claude Code: only the project settings are shared
+# Claude Code: only the project settings and skills are shared
 .claude/*
 !.claude/settings.json
+!.claude/skills/
 
 # Editors and OS (of VS Code, only the shared workspace configuration)
 .vscode/*

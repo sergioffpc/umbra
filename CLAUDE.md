@@ -16,6 +16,10 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the architecture in `docs/architecture.md` (arc42). Read them before exploring. See `docs/agents/domain.md`.
 
+### Architecture review
+
+`/architecture-review` reviews umbra as a whole against its documents and writes `docs/reviews/architecture-review.md`. It is run by hand; its brief is `.claude/skills/architecture-review/SKILL.md`.
+
 ## Documents by audience
 
 `README.md` is for users (how to use umbra), `CONTRIBUTING.md` for developers (how to develop it), `docs/architecture.md` for how umbra works and is built. A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.
