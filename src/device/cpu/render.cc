@@ -49,8 +49,8 @@
 #include "umbra/core/memory_policy.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/sampler.h"
 

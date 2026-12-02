@@ -131,8 +131,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// The frame parameters of a render product, declared in device.h, which is
-// host code only and which this single-source header cannot include.
+// The frame parameters of a render product, declared in
+// include/umbra/device/frame_parameters.h, which is host code only and
+// which this single-source header cannot include.
 struct FrameParameters;
 
 // The most motion samples of a camera's transform a camera model holds: it

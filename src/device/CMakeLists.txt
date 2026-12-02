@@ -17,7 +17,10 @@ umbra_add_module(
   diagnostic_device.cc
   film.cc
   held_prims.cc
+  host_film.cc
   image.cc
+  pass_counter.cc
+  pass_ranges.cc
   DEPENDS
   core
   LINK

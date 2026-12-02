@@ -48,8 +48,8 @@
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/remote/liveness.h"
 #include "wire.h"
 

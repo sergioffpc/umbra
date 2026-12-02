@@ -44,8 +44,10 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
+#include "umbra/device/pass_ranges.h"
 
 namespace umbra::delegate::internal {
 namespace {

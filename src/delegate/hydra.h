@@ -109,6 +109,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 #include "unsupported_prim.h"  // IWYU pragma: export
 
 UMBRA_ASSUME_NONNULL_BEGIN

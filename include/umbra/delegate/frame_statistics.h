@@ -296,7 +296,7 @@ struct CommitStatistics {
 
 // One device's part of a product's render: the passes it took from the
 // counter every device shares, which balances the load by having a faster
-// device come back for more (include/umbra/device/device.h).
+// device come back for more (include/umbra/device/pass_counter.h).
 struct DeviceRenderStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;
@@ -311,7 +311,7 @@ struct DeviceRenderStatistics {
 };
 
 // The render of a product: its sample passes, taken by every device from
-// one counter (include/umbra/device/device.h).
+// one counter (include/umbra/device/pass_counter.h).
 struct RenderStatistics {
   // Its time: from the first device's start to the slowest device's end.
   // The renders of a frame's products overlap, a device moving on to the

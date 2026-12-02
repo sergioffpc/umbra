@@ -146,6 +146,7 @@
 #include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/device/worker_figures.h"
 #include "umbra/ext/usd/stage.h"
 

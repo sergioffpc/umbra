@@ -36,6 +36,7 @@
 #include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

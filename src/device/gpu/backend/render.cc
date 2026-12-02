@@ -34,7 +34,6 @@
 #include "launch.h"
 #include "pipeline.h"
 #include "support.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/sampler.h"

@@ -7,9 +7,9 @@
 //
 // A GPU is a device of its own, gpu<ordinal>, which commits into the GPU's
 // memory and renders the sample passes it takes from the counter every
-// device shares; see include/umbra/device/device.h for devices, frames and
-// sample passes,
-// and src/device/gpu/backend/pipeline.h for how a GPU traces rays with
+// device shares; see include/umbra/device/device.h for devices and frames,
+// include/umbra/device/pass_counter.h for sample passes, and
+// src/device/gpu/backend/pipeline.h for how a GPU traces rays with
 // OptiX. Each GPU is attached to a NUMA node, which the loader reads from
 // sysfs; see include/umbra/core/cpu_topology.h.
 

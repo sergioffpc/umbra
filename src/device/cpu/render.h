@@ -9,7 +9,7 @@
 // The integrator is a placeholder: each sample of a pixel is one camera
 // ray, traced to its first hit, and each batch's mean is taken into the
 // pixel's running mean, as include/umbra/device/film.h gives it. See
-// include/umbra/device/device.h for sample passes and the counter devices
+// include/umbra/device/pass_counter.h for sample passes and the counter devices
 // share, include/umbra/device/camera_rays.h for the camera rays,
 // include/umbra/device/sampler.h for the sampler and src/device/cpu/trace.h
 // for how a ray is traced. A batch is a few passes spread over every pixel,
@@ -33,11 +33,14 @@
 #include "held.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/batch_log.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
+#include "umbra/device/pass_counter.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

@@ -10,7 +10,7 @@
 // A film holds the running mean of the samples a device rendered, with its
 // count of passes, and films merge as batches of a running mean, each
 // weighted by its passes (see include/umbra/device/film.h and
-// include/umbra/device/device.h). A worker's film is the merge of its
+// include/umbra/device/host_film.h). A worker's film is the merge of its
 // devices', so it holds the mean of every sample it rendered, weighted by
 // its passes like a device's: to the coordinator, a worker is one film.
 //
@@ -30,8 +30,9 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

@@ -51,7 +51,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/device/device.h"
+#include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/resume/checkpoint_file.h"
 

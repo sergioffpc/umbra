@@ -12,9 +12,10 @@
 // image. A pixel's value is then the time average of the radiance
 // (the flux a ray carries per unit projected area and solid angle, in
 // W/(m²·sr); see src/delegate/light.h) reaching it, I = (1 / (t₁ − t₀)) ∫ L(t)
-// dt over [t₀, t₁], the shutter (see include/umbra/device/device.h), with t in
-// frames relative to the frame and L the radiance the pixel would see were the
-// stage frozen at t. A renderer estimates the integral by Monte Carlo (see
+// dt over [t₀, t₁], the shutter (see
+// include/umbra/device/frame_parameters.h), with t in frames relative to
+// the frame and L the radiance the pixel would see were the stage frozen
+// at t. A renderer estimates the integral by Monte Carlo (see
 // include/umbra/device/sampler.h): each camera ray carries a time drawn
 // within the shutter, and traces the render data as it stands at that
 // time (see include/umbra/device/camera_rays.h). The render data must

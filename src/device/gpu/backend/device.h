@@ -7,8 +7,9 @@
 // what each entry point of the module (module.cc) calls into: a commit
 // uploads the change set and builds the acceleration structures, and a
 // render traces the sample passes of a render product. See
-// include/umbra/device/device.h for devices, frames and sample passes, and
-// pipeline.h for how a GPU traces a ray.
+// include/umbra/device/device.h for devices and frames,
+// include/umbra/device/pass_counter.h for sample passes, and pipeline.h for
+// how a GPU traces a ray.
 
 #ifndef UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
 #define UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
@@ -31,8 +32,8 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
-#include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/device/gpu/module_abi.h"
 #include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"

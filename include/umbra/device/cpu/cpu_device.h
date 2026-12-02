@@ -9,9 +9,10 @@
 // A ray is traced through two levels of BVH: one per prototype and per
 // shaped light, in object space, and a top level that instances them in
 // world space, with one transform per motion sample. See
-// src/device/cpu/trace.h for how Embree traces a ray, and
-// include/umbra/device/device.h for devices, frames and sample passes. A device
-// is one NUMA node so that its threads read only memory attached to their node;
+// src/device/cpu/trace.h for how Embree traces a ray,
+// include/umbra/device/device.h for devices and frames, and
+// include/umbra/device/pass_counter.h for sample passes. A device is one
+// NUMA node so that its threads read only memory attached to their node;
 // see include/umbra/core/cpu_topology.h.
 
 #ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
@@ -27,9 +28,13 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

@@ -59,7 +59,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/change_set.h"
-#include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
