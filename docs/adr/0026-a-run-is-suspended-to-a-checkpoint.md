@@ -4,7 +4,9 @@ This decision is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md, under which the
 checkpoint is the file `checkpoint` in the run's directory,
 `--checkpoint=<file>` and `--resume=<file>` are gone, and
-`--checkpoint=none` is `--no-checkpoint`.
+`--checkpoint=none` is `--no-checkpoint`. It is revised by
+docs/adr/0027-devices-run-one-frame-ahead.md, under which a checkpoint
+holds up to two frames in progress.
 
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred

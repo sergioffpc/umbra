@@ -97,7 +97,11 @@ report's schema version.
 
 A worker reads its own machine: its cgroup, its kernel's limits, its side
 of each connection. It sends its hints with the figures of its render
-product, and the coordinator writes them naming the worker.
+product, and the coordinator writes them naming the worker. A worker's
+hints are decided and not built: no message carries a hint, and a worker
+evaluates no rule. The coordinator evaluates the network rules from its own
+side of each worker's connections, its kernel's buffers and `TCP_INFO`, and
+names the worker in the hints they fire.
 
 ## Considered options
 

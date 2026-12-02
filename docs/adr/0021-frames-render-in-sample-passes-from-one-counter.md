@@ -10,7 +10,12 @@ docs/adr/0013-devices-render-from-their-own-memory.md restricts to the
 commit and the merge of their films: besides those, they share one counter
 while a render product renders. It is revised by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which a device that
-runs out of passes of a frame starts the next one.
+runs out of passes of a frame starts the next one, and each render product
+has a counter of its own. It is revised by
+docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, under which a product
+resumed from a checkpoint has a counter that hands out only the passes the
+checkpoint does not hold, rather than starting at zero, and a device hands
+the host its film with the ranges of the passes it holds, besides its count.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until
@@ -88,19 +93,20 @@ merge is done; the denoiser then runs on the merged buffers, as before.
 ## The display
 
 A display, when the render has one, shows the product from a host thread of
-its own, which the render pass starts as the product starts and stops once
-the merge is done. Every few hundred milliseconds the display's thread
-asks the devices for copies of their films, as a periodic checkpoint does
+its own, which the render pass starts once the product is the oldest product
+not finished and stops once the merge is done. Every few hundred milliseconds
+the display's thread asks the devices for copies of their films, as a
+periodic checkpoint does
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md), and each device,
 after the batch it is rendering, copies its film and its count of passes
 into host memory, from its own thread: a GPU through a device-to-host copy.
 The display's thread then merges the copies as the merge above does and
 hands the whole data window to the display, which shows the mean of the
-samples rendered so far: a noisy image that clears as the passes go.
-Nothing the devices run waits for the display: a slow or lost display
-delays only its own thread, and costs each device one copy of its film per
-request, never one per batch. A device that nothing asks copies no film
-until the merge.
+samples rendered so far: a noisy image that clears as the passes go. Nothing
+the devices run waits for the display: a slow or lost display delays only
+its own thread, and costs each device one copy of its film per request,
+never one per batch. A device that nothing asks copies no film until the
+merge.
 
 ## Progress
 

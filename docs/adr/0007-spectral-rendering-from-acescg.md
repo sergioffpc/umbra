@@ -1,5 +1,15 @@
 # umbra renders spectrally from ACEScg inputs
 
+The reference color space of this decision is built: every color value is
+converted to ACEScg through OpenColorIO as the render delegate syncs it, and
+a texture keeps its file and the name of its color space. The rest is
+decided and not built, since the integrator is a placeholder that shades no
+light (README, "Status"): nothing transports spectra, no uplift
+table exists, the film holds ACEScg RGB rather than CIE XYZ, the images
+carry no `chromaticities`, and nothing reads a texel. A color is held with
+no spectral kind of its own: the field that holds it names its kind, as an
+emission's color is of the illuminant kind.
+
 umbra transports light as spectra, sampled per wavelength, rather than as
 three RGB channels, so that light sources and surfaces interact through
 their spectra. Scenes, however, are authored in RGB, in many color spaces.

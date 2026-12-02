@@ -1,6 +1,7 @@
 # Movies are encoded by FFmpeg with libaom, as HDR10 AV1 in MP4
 
-This decision is revised by
+This decision revises docs/adr/0001-onetbb-thread-pool.md on the threads a
+movie is encoded on. It is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md, under which
 `umbra encode` reads the stage's render settings to find each product's
 frames in the run's directory, and writes `<product>.mp4` there, with no
@@ -105,7 +106,10 @@ per second make a movie of 12 frames per second.
 
 libaom encodes at constant quality (`end-usage=q`), with a fixed
 `cq-level` and `cpu-used` documented in the README, `row-mt`, and every
-hardware thread. A movie of umbra's is for watching renders, at a quality
+hardware thread. Those threads are libaom's own, an exception to the single
+oneTBB pool of docs/adr/0001-onetbb-thread-pool.md: `umbra encode` renders
+nothing, so no pool of umbra's competes with them for the CPU. A movie of
+umbra's is for watching renders, at a quality
 where artifacts do not show. A quality setting would add a choice whose
 right answer is the same for every render.
 
