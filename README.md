@@ -231,7 +231,7 @@ stage's render settings say (see [Preparing a scene](#preparing-a-scene)),
 and shows on stderr the devices it renders on and the progress of each phase.
 The repository's reference scene, the Cornell box, renders a 512×512 image
 with its color, albedo, normal, depth and denoised color into
-`renders/cornell_box/settings/cornell_box.exr`:
+`renders/cornell_box/final/cornell_box.exr`:
 
 ```sh
 umbra render examples/cornell_box.usda
@@ -691,9 +691,9 @@ each frame with a summary of its phases and the peak memory umbra held:
 Loading stage: 100% (1/1 layers), 3 ms, 27 prims, done.
 Syncing scene: 100% (13/13 prims), 15 ms, 30 triangles, 4.6 KiB, done.
 Committing scene: 100% (2/2 devices), 4 ms, 62.7 KiB, done.
-Rendering renders/cornell_box/settings/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
-Denoising renders/cornell_box/settings/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
-Writing renders/cornell_box/settings/cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
+Rendering renders/cornell_box/final/cornell_box.exr: 100% (256/256 spp), 1.70 s, 262,144 pixels, done.
+Denoising renders/cornell_box/final/cornell_box.exr: 100% (262,144/262,144 pixels), 104 ms, done.
+Writing renders/cornell_box/final/cornell_box.exr: 100% (1/1 files), 267 ms, 411.1 KiB, done.
 Frame default: 2.62 s (sync 15 ms, commit 4 ms, render 1.70 s, denoise 104 ms, write 267 ms), peak RSS 668.7 MiB
 ```
 
@@ -761,10 +761,10 @@ machine, which a faster link would not shorten:
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
 debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
-debug: device: render renders/cornell_box/settings/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
-debug: device: render renders/cornell_box/settings/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
-debug: device: merge renders/cornell_box/settings/cornell_box.exr: 2 films, 22.0 MiB, 38 ms
-debug: oiio: write renders/cornell_box/settings/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
+debug: device: render renders/cornell_box/final/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
+debug: device: render renders/cornell_box/final/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
+debug: device: merge renders/cornell_box/final/cornell_box.exr: 2 films, 22.0 MiB, 38 ms
+debug: oiio: write renders/cornell_box/final/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
 ```
 
 At `debug`, the `device` component also checks each change set before any
@@ -784,7 +784,7 @@ the commit's line ends with the bytes sent to the workers:
 ```text
 Committing scene: 100% (0/0 devices), 8 ms, 0 B, 4.8 KiB sent, done.
 debug: device: commit render02: sent 4.8 KiB in 0 ms; worker 6 ms
-debug: device: render renders/cornell_box/settings/cornell_box.exr render02: 256 passes, worker 4.71 s; sent 423 B, received 11.0 MiB in 89 ms
+debug: device: render renders/cornell_box/final/cornell_box.exr render02: 256 passes, worker 4.71 s; sent 423 B, received 11.0 MiB in 89 ms
 ```
 
 At `trace`, each device's line is followed by each batch of passes it
@@ -818,7 +818,7 @@ reading:
 ```json
 {"schema": 1,
  "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "examples/cornell_box.usda",
-         "settings": "/Render/settings",
+         "settings": "/Render/final",
          "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
                      {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
  "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
@@ -844,7 +844,7 @@ reading:
                          "structures_kept": 0, "structures_refit": 0,
                          "structures_rebuilt": 8, "structures_seconds": 0.0013,
                          "top_level_instances": 8, "top_level_seconds": 0.0008}]},
- "products": [{"file": "renders/cornell_box/settings/cornell_box.exr", "pixels": 262144,
+ "products": [{"file": "renders/cornell_box/final/cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
                           "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
                                       {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
