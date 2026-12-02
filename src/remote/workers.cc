@@ -565,7 +565,13 @@ struct Workers::Product {
   device::FilmLayout layout;
   // Its frame parameters, valid while Render runs; never null.
   const device::FrameParameters* frame;
-  // Its returned passes, in returns_; never null.
+  // Its counter, by which the render names it; never null.
+  const device::PassCounter* passes;
+  // Its returned passes, which its counter keeps
+  // (device::PassCounter::ContinueWith), so that they outlive the product
+  // here, for the coordinator's devices that take from them until they
+  // have left it; never null. Their members take a lock of their own, after
+  // mutex_ when both are held.
   ReturnedPasses* returns;
   // The passes that workers which left or were lost gave back.
   std::uint64_t returned = 0;
@@ -1453,6 +1459,7 @@ void Workers::GoBack(Member& member, MemberState& state, Product& product) {
                                .frame_number = product.frame_number,
                                .layout = product.layout,
                                .frame = product.frame,
+                               .passes = product.passes,
                                .returns = product.returns,
                                .returned = 0,
                                .members = {{member.session, &member}},
@@ -1980,17 +1987,17 @@ std::uint32_t Workers::OpenProduct(const device::FrameParameters& frame,
     reservation.number = next_product_++;
   }
   // Before any block is taken: the coordinator's devices go on to the
-  // returned passes once the counter has none. The returned passes of the
-  // product the counter served before are no longer read, its devices done.
-  std::unique_ptr<ReturnedPasses>& returns = returns_[&passes];
-  returns = std::make_unique<ReturnedPasses>(passes, mutex_, changed_);
-  passes.ContinueWith(*returns);
+  // returned passes once the counter has none. The counter keeps them, so
+  // that they are gone with it, once the product is finished.
+  ReturnedPasses* const returns = &passes.ContinueWith(
+      std::make_unique<ReturnedPasses>(passes, mutex_, changed_));
   products_.emplace(reservation.number, std::make_unique<Product>(Product{
                                             .number = reservation.number,
                                             .frame_number = reservation.frame,
                                             .layout = layout,
                                             .frame = &frame,
-                                            .returns = returns.get(),
+                                            .passes = &passes,
+                                            .returns = returns,
                                             .returned = 0,
                                             .members = {},
                                             .joining = Product::Joining::kOpen,
@@ -2272,8 +2279,16 @@ device::WorkerFigures Workers::FiguresOf(const TakenFilm& taken,
 
 bool Workers::HasReturnedPasses(const device::PassCounter& passes) {
   const std::scoped_lock lock(mutex_);
-  const auto found = returns_.find(&passes);
-  return found != returns_.end() && found->second->HasReturned();
+  const Product* const UMBRA_NULLABLE product = FindOpened(passes);
+  return product != nullptr && product->returns->HasReturned();
+}
+
+const Workers::Product* UMBRA_NULLABLE
+Workers::FindOpened(const device::PassCounter& passes) const {
+  const auto found = std::ranges::find_if(products_, [&](const auto& open) {
+    return open.second->passes == &passes && !open.second->stint_of.has_value();
+  });
+  return found == products_.end() ? nullptr : found->second.get();
 }
 
 std::expected<void, Error> Workers::RebuildTo(const device::PassCounter& passes,
@@ -2287,21 +2302,14 @@ std::expected<void, Error> Workers::RebuildTo(const device::PassCounter& passes,
     while (frames_ <= held && !passes.IsStopped()) {
       changed_.wait(mutex_);
     }
-    const auto returns = returns_.find(&passes);
-    const auto product =
-        returns == returns_.end()
-            ? products_.end()
-            : std::ranges::find_if(products_, [&](const auto& open) {
-                return open.second->returns == returns->second.get() &&
-                       !open.second->stint_of.has_value();
-              });
-    if (frames_ <= held || product == products_.end()) {
+    const Product* const UMBRA_NULLABLE product = FindOpened(passes);
+    if (frames_ <= held || product == nullptr) {
       return std::unexpected(
           Error(ErrorCode::kUnavailable,
                 std::format("{}: no frame to rebuild its render data to",
                             device.name())));
     }
-    frame = product->second->frame_number;
+    frame = product->frame_number;
     rewound_.insert_or_assign(&device, frame);
   }
   auto rebuilt = CommitRebuild(device, frame, held);

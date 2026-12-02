@@ -4,11 +4,12 @@
 // Tests of the returned passes a coordinator keeps beside a product's
 // counter (see include/umbra/remote/returned_passes.h). Blocks taken for
 // workers may come back as returned ranges: they are handed out again
-// before new passes, and the coordinator's own devices, which take from
-// them once the counter has no new pass, wait at the end of a product until
-// no block can come back. So a pass handed back is neither lost nor
-// rendered twice, which is what a distributed render needs to merge every
-// pass exactly once.
+// before new passes, and the coordinator's own devices take from them once
+// the counter has no new pass. A device that finds none returned takes
+// nothing and leaves the product without waiting for the blocks the workers
+// hold, and takes what they return when it comes back. So a pass handed
+// back is neither lost nor rendered twice, which is what a distributed
+// render needs to merge every pass exactly once.
 
 #include "umbra/remote/returned_passes.h"
 
@@ -18,6 +19,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -55,9 +57,7 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
 // waits on: the coordinator's side as the tests play it.
 struct Coordinator {
   // The counter of `samples` passes, which the returned passes follow.
-  explicit Coordinator(std::uint32_t samples) : passes(samples) {
-    passes.ContinueWith(returned);
-  }
+  explicit Coordinator(std::uint32_t samples) : passes(samples) {}
 
   // The product's counter.
   PassCounter passes;
@@ -65,15 +65,16 @@ struct Coordinator {
   std::mutex woken_mutex;
   // The wait the devices wake.
   std::condition_variable_any woken;
-  // The returned passes of `passes`.
-  ReturnedPasses returned{passes, woken_mutex, woken};
+  // The returned passes of `passes`, which keeps them; never null.
+  ReturnedPasses* returned = &passes.ContinueWith(
+      std::make_unique<ReturnedPasses>(passes, woken_mutex, woken));
 };
 
 // A block taken for a worker and partly returned: the next block is the
 // returned range, before any new pass, cut at the size asked for.
 TEST(ReturnedPassesTest, HandsOutAReturnedRangeBeforeNewPasses) {
   Coordinator coordinator(10);
-  ReturnedPasses& passes = coordinator.returned;
+  ReturnedPasses& passes = *coordinator.returned;
   const PassBatch block = passes.TakeBlock(4);
   ASSERT_EQ(block.first, 0U);
   ASSERT_EQ(block.end, 4U);
@@ -93,7 +94,7 @@ TEST(ReturnedPassesTest, HandsOutAReturnedRangeBeforeNewPasses) {
 // is returned and no block is held: a block held may still come back.
 TEST(ReturnedPassesTest, IsSpentOnlyOnceNoBlockCanComeBack) {
   Coordinator coordinator(4);
-  ReturnedPasses& passes = coordinator.returned;
+  ReturnedPasses& passes = *coordinator.returned;
   static_cast<void>(passes.TakeBlock(4));
   EXPECT_FALSE(passes.IsSpent());
 
@@ -107,21 +108,20 @@ TEST(ReturnedPassesTest, IsSpentOnlyOnceNoBlockCanComeBack) {
 }
 
 // A device of the coordinator that finds every pass of the counter taken
-// waits while a worker holds a block, and renders what the worker returns
-// of it.
+// takes none while a worker holds a block, without waiting for it, and
+// renders what the worker returns of it when it comes back.
 TEST(ReturnedPassesTest, ADeviceRendersWhatAWorkerReturnsAfterTheLastPass) {
   Coordinator coordinator(8);
-  ReturnedPasses& passes = coordinator.returned;
+  ReturnedPasses& passes = *coordinator.returned;
   static_cast<void>(passes.TakeBlock(8));
-  Batches local;
 
-  {
-    const std::jthread device([&] { local = TakeAll(coordinator.passes, 2); });
-    passes.Count(3);
-    passes.Return({.first = 3, .end = 8});
-  }
+  const Batches while_held = TakeAll(coordinator.passes, 2);
+  passes.Count(3);
+  passes.Return({.first = 3, .end = 8});
+  const Batches once_returned = TakeAll(coordinator.passes, 2);
 
-  EXPECT_EQ(local, (Batches{{3, 5}, {5, 7}, {7, 8}}));
+  EXPECT_TRUE(while_held.empty());
+  EXPECT_EQ(once_returned, (Batches{{3, 5}, {5, 7}, {7, 8}}));
   EXPECT_TRUE(passes.IsSpent());
 }
 
@@ -131,7 +131,7 @@ TEST(ReturnedPassesTest, ADeviceRendersWhatAWorkerReturnsAfterTheLastPass) {
 TEST(ReturnedPassesTest, LosesNoReturnedPassAndRendersNoneTwice) {
   constexpr std::uint32_t kSamples = 997;
   Coordinator coordinator(kSamples);
-  ReturnedPasses& passes = coordinator.returned;
+  ReturnedPasses& passes = *coordinator.returned;
   std::vector<int> rendered(kSamples);
   std::mutex mutex;
   const auto render = [&](PassBatch batch) {

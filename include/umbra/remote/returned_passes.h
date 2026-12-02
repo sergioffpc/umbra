@@ -68,8 +68,10 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::remote {
 
 // The returned ranges and held passes of one render product, over its
-// counter, which the coordinator's Workers keeps for the product it renders
-// (include/umbra/remote/workers.h). Workers takes its workers' blocks from
+// counter, which the coordinator's Workers makes for the product it renders
+// (include/umbra/remote/workers.h) and the counter keeps
+// (device::PassCounter::ContinueWith), so that they last until every device
+// has left the product. Workers takes its workers' blocks from
 // it and returns and counts their passes; the coordinator's devices take
 // from it, as a PassFeed, once the counter has no new pass. Every call takes
 // its lock, outside the hot path.
@@ -78,8 +80,9 @@ class ReturnedPasses final : public device::PassFeed {
   // The returned passes of `passes`' product, none at first, whose devices
   // wake `woken`, under `woken_mutex`, once they have taken a batch here or
   // found none. `woken_mutex` and `woken` outlive it; `passes` outlives
-  // every call made to it, which ends with the product. The waits on
-  // `woken` thus see the passes spent with no polling.
+  // every call made to it, as a counter that keeps it does
+  // (device::PassCounter::ContinueWith). The waits on `woken` thus see the
+  // passes spent with no polling.
   ReturnedPasses(device::PassCounter& passes UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::mutex& woken_mutex UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::condition_variable_any& woken

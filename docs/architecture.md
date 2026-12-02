@@ -717,8 +717,10 @@ nothing it still needs. `Workers` records the blocks it hands each worker
 in the order it sends them, and returns the passes of that record after
 those the worker took, blocks on their way included, as returned ranges.
 They live in `ReturnedPasses` (`include/umbra/remote/returned_passes.h`),
-which `Workers` keeps beside the product's counter, with the passes of the
-blocks still held, under a lock of its own. A block takes a returned range
+beside the product's counter, with the passes of the blocks still held,
+under a lock of its own. `Workers` makes it as it opens the product, and
+the counter keeps it, so that it lasts until every device has left the
+product and is gone with it. A block takes a returned range
 before new passes. The counter itself stays the lock-free atomic of
 [0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md):
 `Workers` has it continue into `ReturnedPasses` once it is exhausted, so a

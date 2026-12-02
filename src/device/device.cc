@@ -37,8 +37,10 @@
 #include <expected>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
@@ -150,9 +152,10 @@ PassCounter::PassCounter(std::uint32_t samples_per_pixel,
 PassCounter::PassCounter(std::uint32_t samples_per_pixel, PassFeed& feed)
     : count_(std::max(samples_per_pixel, 1U)), feed_(&feed) {}
 
-void PassCounter::ContinueWith(PassFeed& rest) {
+void PassCounter::Keep(std::unique_ptr<PassFeed> rest) {
+  kept_rest_ = std::move(rest);
   // Release, so that a device that sees `rest` sees it whole.
-  rest_.store(&rest, std::memory_order_release);
+  rest_.store(kept_rest_.get(), std::memory_order_release);
   // Between the store and whatever takes a pass after the call: with the
   // fence of TakeRest, either a device that took its batch before that pass
   // sees the store, or that pass is taken after the device's last Take, which
@@ -172,7 +175,7 @@ void PassCounter::Stop() {
 }
 
 PassBatch PassCounter::TakeRest(std::uint32_t size) {
-  // Between the device's last Take and its look at rest_: see ContinueWith.
+  // Between the device's last Take and its look at rest_: see Keep.
   std::atomic_thread_fence(std::memory_order_seq_cst);
   PassFeed* UMBRA_NULLABLE const rest = rest_.load(std::memory_order_acquire);
   if (rest == nullptr) {

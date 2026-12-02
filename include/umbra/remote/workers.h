@@ -625,6 +625,11 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // The open product numbered `number`; null when there is none.
   [[nodiscard]] Product* UMBRA_NULLABLE Find(std::uint32_t number) const
       UMBRA_REQUIRES(mutex_);
+  // The open product the render pass opened over the counter `passes`, not
+  // a stint of it; null when there is none, as once its Render has ended.
+  // `passes` is only compared, by its address.
+  [[nodiscard]] const Product* UMBRA_NULLABLE
+  FindOpened(const device::PassCounter& passes) const UMBRA_REQUIRES(mutex_);
   // Whether `state`'s member may move to `product`: open to members, after
   // the last product sent to it, of a frame it holds or the change set of
   // which it has.
@@ -881,13 +886,6 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // The frame each device of the coordinator's that RebuildTo rebuilt holds
   // until MoveForward, by device: the copy of the stage stays there.
   std::map<const device::Device*, std::uint32_t> rewound_
-      UMBRA_GUARDED_BY(mutex_);
-  // The returned passes of each counter a product was rendered from, kept
-  // until a product of the same counter opens: the coordinator's devices
-  // may still take from them after Render has returned, until the render
-  // pass's own render returns. Their members take a lock of their own,
-  // after mutex_ when both are held.
-  std::map<const device::PassCounter*, std::unique_ptr<ReturnedPasses>> returns_
       UMBRA_GUARDED_BY(mutex_);
   // What AwaitRoomFor reserved, by the product's counter, until its Render.
   std::map<const device::PassCounter*, Reservation> reserved_

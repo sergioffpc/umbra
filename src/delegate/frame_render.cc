@@ -494,14 +494,14 @@ std::optional<std::size_t> FrameSchedule::ReenterReturned(
     std::size_t end, device::RemoteWorkers& remote) {
   for (std::size_t product = 0; product < std::min(end, products_.size());
        ++product) {
-    // Looked at outside the frame's lock: the workers' device takes its
-    // own.
-    if (!remote.HasReturnedPasses(*At(products_, product).passes)) {
-      continue;
-    }
+    // Under the frame's lock, and only of a product another device has not
+    // left: once every device has left it, it is finished, and its counter
+    // may be gone. The workers' device takes its own lock after this one,
+    // as it does when Halt stops a counter.
     const std::scoped_lock lock(mutex_);
     Slot& slot = slots_.at(product);
-    if (slot.left > 0 && slot.stage == Stage::kStarted) {
+    if (slot.left > 0 && slot.stage == Stage::kStarted &&
+        remote.HasReturnedPasses(*At(products_, product).passes)) {
       ++slot.left;
       return product;
     }

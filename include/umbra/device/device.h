@@ -68,11 +68,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <span>
@@ -461,12 +463,21 @@ class PassCounter {
   }
 
   // Has ForEachBatch take its batches, once every pass of the counter is
-  // taken, from `rest`, which outlives the counter: on a coordinator, the
-  // passes its workers return. Callable once, from any thread, while the
+  // taken, from `rest`, never null, which the counter keeps for as long as
+  // it lives, and gives it back to whoever made it: on a coordinator, the
+  // passes its workers return. A device may take from `rest` until it has
+  // left the product, which may be after whoever made `rest` is done with
+  // it; kept by the counter, `rest` is there for every device's last look
+  // and gone with the product. Callable once, from any thread, while the
   // devices take their batches, as long as only devices have taken passes
   // so far: a device that then finds every pass taken without seeing `rest`
   // found them all rendered by devices, and none can come back to `rest`.
-  void ContinueWith(PassFeed& rest UMBRA_LIFETIME_CAPTURE_BY_THIS);
+  template <std::derived_from<PassFeed> Feed>
+  Feed& ContinueWith(std::unique_ptr<Feed> rest) UMBRA_LIFETIMEBOUND {
+    Feed* const feed = rest.release();
+    Keep(std::unique_ptr<PassFeed>(feed));
+    return *feed;
+  }
 
   // Allocates `log`'s records, then takes batches of `size` passes until
   // none is left, from its feed when it has one, and has `render` render
@@ -502,6 +513,9 @@ class PassCounter {
   }
 
  private:
+  // Keeps `rest`, and has the devices see it: see ContinueWith.
+  void Keep(std::unique_ptr<PassFeed> rest);
+
   // The next batch of `size` passes, from the feed when there is one, else
   // from the counter itself, then from what follows it, if anything.
   [[nodiscard]] PassBatch Next(std::uint32_t size) {
@@ -535,7 +549,7 @@ class PassCounter {
   // reaches count_; null until ContinueWith, and for good on a local
   // render. Written once, and read only for the batches taken once the
   // counter is exhausted, so it sits on next_'s line, which the devices
-  // write anyway. Not owned.
+  // write anyway. It views kept_rest_.
   std::atomic<PassFeed * UMBRA_NULLABLE> rest_{nullptr};
   // The passes of the product; with progress_ and feed_, only read once
   // the counter is made, so their cache line stays in every device's
@@ -554,6 +568,9 @@ class PassCounter {
   // Where ForEachBatch takes its batches from on a worker; null on the
   // coordinator, whose devices take them from next_. Not owned.
   PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  // What rest_ views, kept from ContinueWith until the counter is
+  // destroyed; null until then. Written once, before rest_ is.
+  std::unique_ptr<PassFeed> kept_rest_;
   // See Stop. Written once, when the run stops, so its line stays in every
   // device's cache until then.
   std::atomic<bool> stopped_{false};
