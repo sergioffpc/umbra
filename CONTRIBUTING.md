@@ -129,7 +129,7 @@ of the repository:
 | `sanitizers/` | Sanitizer suppressions and default options |
 | `third_party/` | Submodules, dependency build, patches and the versions manifest |
 | `docker/` | Container image definitions |
-| `docs/` | The architecture, the ADRs (`docs/adr/`), the rendering references and the agents' instructions (`docs/agents/`) |
+| `docs/` | The architecture, the ADRs (`docs/adr/`), the security requirements and assurance case (`docs/security.md`), the rendering references and the agents' instructions (`docs/agents/`) |
 | `.devcontainer/` | Devcontainer configuration |
 | `.githooks/` | Python git hooks |
 | `.clusterfuzzlite/` | The ClusterFuzzLite build of the fuzz targets |

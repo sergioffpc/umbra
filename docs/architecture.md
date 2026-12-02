@@ -1225,7 +1225,9 @@ comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
 explicit conversions, and sanitizers in CI. The parsers of bytes from the
 network, the mDNS records decoder and the framing, handshake and change
 sets of a cluster's connections, are fuzzed by ClusterFuzzLite. The rules
-are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules).
+are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
+requirements they serve, the threat model and the assurance case are in
+[docs/security.md](security.md).
 
 ### Builds and CI
 
