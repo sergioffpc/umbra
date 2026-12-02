@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // How a checkpoint is read back, and a resumed run compared with it. See
-// resume.h for why, and checkpoint.h for the file.
+// include/umbra/resume/resume.h for why, and
+// include/umbra/resume/checkpoint_file.h for the file.
 //
 // 1. Read every part of the file. Each part is one var of one product: the
 //    product's index, file, resolution, samples per pixel and ranges of
@@ -21,8 +22,11 @@
 //    again from the disk. Both scenes are canonical paths
 //    (CanonicalScenePath), so that any path to the same file matches; a
 //    checkpoint written before they were holds the path as it was typed.
+// 4. Find the oldest frame in progress among the frames to render, one
+//    index after the other, then check that the frame after it is the
+//    second frame in progress, when there is one.
 
-#include "resume.h"
+#include "umbra/resume/resume.h"
 
 // stat and its struct are POSIX's.
 #include <sys/stat.h>
@@ -45,13 +49,13 @@
 #include <variant>
 #include <vector>
 
-#include "checkpoint.h"
 #include "umbra/core/error.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/resume/checkpoint_file.h"
 
-namespace umbra {
+namespace umbra::resume {
 namespace {
 
 using ::umbra::core::Error;
@@ -395,4 +399,27 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
       [&stored] { return CheckFiles(stored.frames.front().files); });
 }
 
-}  // namespace umbra
+std::expected<std::uint64_t, Error> FirstFrameToRender(
+    const StoredCheckpoint& stored, std::uint64_t count,
+    const FrameAt& frame_at) {
+  const std::optional<double> oldest = stored.frames.front().frame;
+  std::optional<std::uint64_t> first;
+  for (std::uint64_t index = 0; index < count && !first.has_value(); ++index) {
+    if (frame_at(index) == oldest) {
+      first = index;
+    }
+  }
+  // A second frame in progress is the next frame to render.
+  const bool follows = stored.frames.size() < 2 ||
+                       (first.has_value() && *first + 1 < count &&
+                        frame_at(*first + 1) == stored.frames.at(1).frame);
+  if (!first.has_value() || !follows) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              "the frames of its checkpoint are not among the frames to "
+              "render: --frames or --step changed"));
+  }
+  return *first;
+}
+
+}  // namespace umbra::resume

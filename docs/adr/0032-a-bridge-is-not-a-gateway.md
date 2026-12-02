@@ -62,6 +62,7 @@ Each module's namespace follows its path.
 | `src/device/gpu` | `umbra::device::gpu` | the loader of the GPU module, linked into umbra, and the device it makes of each GPU, whose every call goes through the module |
 | `src/device/gpu/backend` | `umbra::device::gpu::backend` | the GPU module, `libumbra-gpu.so`, loaded at run time: it describes the GPUs and renders on them over CUDA and OptiX, and links no umbra module |
 | `src/movie` | `umbra::movie` | the encoding of a product's frames into an HDR10 AV1 movie |
+| `src/resume` | `umbra::resume` | the run directory and the checkpoint file: whether a run continues or starts over, and which files `--overwrite` deletes |
 | `src/ext/<dep>` | `umbra::ext::<dep>` | the bridge over `<dep>`, one each for OpenUSD (`usd`), OpenSubdiv, OpenVDB, Embree, CUDA, OptiX, OSL, OpenColorIO (`ocio`), OpenImageIO (`oiio`), Open Image Denoise (`oidn`), FFmpeg, nlohmann/json (`json`) and mjansson/mdns (`mdns`), described in `src/ext/README.md` |
 
 The devices depend on the interface, never the reverse.

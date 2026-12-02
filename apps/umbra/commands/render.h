@@ -8,9 +8,9 @@
 // [--port=<port>]] <scene>` chooses among the devices (apps/umbra/devices.h),
 // shows them on stderr, and renders each frame of the scene
 // (apps/umbra/frames.h) through Hydra, into its run directory
-// (apps/umbra/run_directory.h): it commits what changed since the last to
-// the devices, which build their acceleration structures from it, has them
-// render each render product, denoises the color of the products that ask
+// (include/umbra/resume/run_directory.h): it commits what changed since the
+// last to the devices, which build their acceleration structures from it, has
+// them render each render product, denoises the color of the products that ask
 // for it through Open Image Denoise, on the chosen GPU of the lowest CUDA
 // ordinal or else on the CPU, and writes the products as OpenEXR files
 // (apps/umbra/product_file.h); with --stats, it writes each frame's figures
@@ -20,7 +20,8 @@
 //
 // While it renders, it writes a checkpoint of the frame in progress in the
 // run directory every 10 minutes, or every --checkpoint-interval, unless
-// --no-checkpoint (apps/umbra/checkpoint.h), and deletes it once every
+// --no-checkpoint (apps/umbra/checkpoint_thread.h,
+// include/umbra/resume/checkpoint_file.h), and deletes it once every
 // frame is written. SIGTERM and SIGTSTP suspend the render: its devices
 // finish their batches, the checkpoint is written, and umbra exits with 75.
 // SIGINT cancels it: its devices finish their batches, nothing of the
@@ -28,8 +29,8 @@
 // with 130. A second signal ends umbra at once, with 1, leaving the last
 // periodic checkpoint (include/umbra/delegate/checkpoint.h). --resume
 // continues the run whose checkpoint is in the run directory, once it is
-// known to be the same run (apps/umbra/resume.h): it skips the frames
-// written before the checkpoint, renders only the samples the
+// known to be the same run (include/umbra/resume/resume.h): it skips the
+// frames written before the checkpoint, renders only the samples the
 // checkpoint's frame in progress does not hold, and appends to the report.
 //
 // With --cluster=<name>, it is also the coordinator of that cluster: it

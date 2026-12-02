@@ -1,0 +1,39 @@
+# resume
+
+What decides whether a run continues or starts over, and which files are
+deleted: the run directory a run writes into
+(`docs/adr/0030-a-run-writes-into-its-own-directory.md`) and the checkpoint
+file in it (`docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md`). It finds
+the run directory, refuses one that holds files unless `--overwrite` empties
+it, and tells a run that has not completed by its checkpoint; it writes the
+checkpoint of the frames in progress as one multipart OpenEXR file, reads it
+back, and refuses a resume whose run changed, naming what changed. What a
+checkpoint holds is the render delegate's
+(`include/umbra/delegate/checkpoint.h`); this module owns the file. It
+writes and reads the file through `ext::oiio`, and depends on `core`,
+`device`, `delegate` and that bridge. The `umbra` program calls it from
+`umbra render` and `umbra encode`, and keeps the thread that writes a
+checkpoint every interval while the run renders
+(`apps/umbra/checkpoint_thread.h`).
+
+Public headers (`include/umbra/resume/`):
+
+- `run_directory.h`: `RunDirectory`, `<root>/<scene>/<settings>/`; the
+  checks before anything slow, that a new run can start there
+  (`CheckRunDirectory`), that `--resume` finds a checkpoint there
+  (`CheckResumable`) and that `umbra encode` finds a completed run there
+  (`CheckCompletedRun`); `PrepareRunDirectory`, which creates it or, for
+  `--overwrite`, deletes every entry in it and nothing outside it; and
+  `CheckFrameTokens`, which refuses a run of several frames whose products
+  would write each frame over the last.
+- `checkpoint_file.h`: the file's layout, one part per render var of each
+  product of each frame in progress, with the run's identity in every
+  header; `WriteCheckpoint`, beside the old file and renamed over it;
+  `RemoveCheckpoint`; and the parts of the identity the program gathers,
+  `CanonicalScenePath` and `DigestLayers`.
+- `resume.h`: `ReadCheckpoint`; `CheckSameRun`, which compares the
+  identity with the run's now, part by part, and the textures' sizes and
+  times on the disk; and `FirstFrameToRender`, where the resumed run starts
+  among the frames to render.
+
+Its tests are in `tests/resume/`.

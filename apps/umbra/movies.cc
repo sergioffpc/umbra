@@ -3,17 +3,15 @@
 //
 // How the movies of a run are found.
 //
-// 1. CheckCompletedRun looks for the run directory, then for its
-//    checkpoint.
-// 2. For each product, PlanMovies splits its productName where it stops
+// 1. For each product, PlanMovies splits its productName where it stops
 //    being fixed: the directories before the first frame token, resolved
 //    against the run directory, are where its frames and its movie are; the
 //    rest is a pattern, literal text and frame tokens.
-// 3. It lists that directory, recursively only when the pattern has
+// 2. It lists that directory, recursively only when the pattern has
 //    directories of its own, and keeps the files the pattern matches: a
 //    frame token matches an optional minus sign and digits, and $FF a
 //    fraction after them.
-// 4. It names the movie after the pattern's file name, without its
+// 3. It names the movie after the pattern's file name, without its
 //    extension, its tokens and the separators around them, and checks that
 //    no two products share one and that none exists without --overwrite.
 
@@ -33,11 +31,11 @@
 #include <utility>
 #include <vector>
 
-#include "run_directory.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
+#include "umbra/resume/run_directory.h"
 
 namespace umbra {
 namespace {
@@ -345,7 +343,7 @@ std::expected<PlannedMovie, Error> PlanMovie(const Product& product,
 // replaces a file unless `overwrite` says so.
 std::expected<void, Error> CheckMovieFile(
     const PlannedMovie& movie, const std::vector<PlannedMovie>& planned,
-    Overwrite overwrite) {
+    resume::Overwrite overwrite) {
   for (const PlannedMovie& other : planned) {
     if (other.file == movie.file) {
       return std::unexpected(Error(
@@ -356,7 +354,7 @@ std::expected<void, Error> CheckMovieFile(
     }
   }
   std::error_code error;
-  if (overwrite == Overwrite::kNo &&
+  if (overwrite == resume::Overwrite::kNo &&
       std::filesystem::exists(movie.file, error)) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -369,42 +367,9 @@ std::expected<void, Error> CheckMovieFile(
 
 }  // namespace
 
-std::expected<void, Error> CheckCompletedRun(
-    const std::filesystem::path& directory, std::string_view root) {
-  std::error_code error;
-  const std::filesystem::file_status status =
-      std::filesystem::status(directory, error);
-  if (status.type() == std::filesystem::file_type::not_found) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("encode: there is no run directory '{}'; render the scene "
-                    "first, or give the --root it was rendered under (now "
-                    "'{}')",
-                    directory.string(), root)));
-  }
-  if (error != std::error_code() ||
-      status.type() != std::filesystem::file_type::directory) {
-    return std::unexpected(Error(
-        ErrorCode::kUnavailable,
-        std::format("encode: cannot use the run directory '{}': {}",
-                    directory.string(),
-                    error != std::error_code() ? error.message()
-                                               : "it is not a directory")));
-  }
-  if (std::filesystem::exists(directory / kCheckpointFile, error)) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("encode: the run in '{}' has not completed: it holds a "
-                    "checkpoint, so it is suspended, failed or still "
-                    "rendering; continue it with 'umbra render --resume'",
-                    directory.string())));
-  }
-  return {};
-}
-
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     const delegate::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& directory, Overwrite overwrite) {
+    const std::filesystem::path& directory, resume::Overwrite overwrite) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(

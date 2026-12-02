@@ -4,7 +4,7 @@
 // A run's lifecycle and what its checkpoint holds
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md). This file owns the
 // theory of a run's states and of its checkpoint; the file the checkpoint
-// is written to is apps/umbra/checkpoint.h's.
+// is written to is include/umbra/resume/checkpoint_file.h's.
 //
 // A run is one `umbra render` over its frames. It is pending while it loads
 // the stage, running from its first commit, and ends completed, every frame

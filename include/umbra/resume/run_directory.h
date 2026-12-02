@@ -7,24 +7,28 @@
 // `renders/` or the directory of --root, `<scene>` the scene file's name
 // without its extension, and `<settings>` the name of the RenderSettings
 // prim the render uses. A render product's relative productName is resolved
-// against it, the report of --stats is its `stats.jsonl`, and the movie of
-// each product, of `umbra encode`, its `<product>.mp4` (movies.h).
+// against it, its checkpoint is `checkpoint`
+// (include/umbra/resume/checkpoint_file.h), the report of --stats is its
+// `stats.jsonl`, and the movie of each product, of `umbra encode`, its
+// `<product>.mp4`.
 //
 // A run directory belongs to umbra: a run starts only in an empty or
 // missing one, and --overwrite deletes everything in it first, only once
 // the run has nothing left to fail but its frames, so that a run that
 // cannot start leaves the previous one's files as they were. --resume
-// continues the run whose checkpoint is there instead, keeping its files. umbra
-// keeps no list of the files a run wrote, so any file there, a user's included,
-// means a run was there.
+// continues the run whose checkpoint is there instead, keeping its files.
+// umbra keeps no list of the files a run wrote, so any file there, a user's
+// included, means a run was there. A run directory with a checkpoint holds a
+// run that has not completed: it is suspended, failed or still rendering,
+// and `umbra encode` makes no movie of its frames.
 //
 // A product's productName may hold a frame token ($F, $F4 or $FF), which
 // the render expands for each frame: see ExpandFrame in
 // src/delegate/outputs.h. A run of several frames needs one in every
 // product's name, or each frame would write over the last.
 
-#ifndef UMBRA_APPS_UMBRA_RUN_DIRECTORY_H_
-#define UMBRA_APPS_UMBRA_RUN_DIRECTORY_H_
+#ifndef UMBRA_RESUME_RUN_DIRECTORY_H_
+#define UMBRA_RESUME_RUN_DIRECTORY_H_
 
 #include <cstdint>
 #include <expected>
@@ -39,19 +43,15 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra {
+namespace umbra::resume {
 
 // The root of the run directories when --root is not given, relative to
 // the directory umbra runs in.
 inline constexpr std::string_view kDefaultRoot = "renders";
 
-// The name of the report of --stats in the run directory.
-inline constexpr std::string_view kStatsFile = "stats.jsonl";
-
-// The name of the checkpoint in the run directory
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): an OpenEXR file
-// without the .exr suffix, so that a glob of the run's images never takes it
-// for a frame. Its presence means the run has not completed.
+// The name of the checkpoint in the run directory, whose file
+// include/umbra/resume/checkpoint_file.h describes. Its presence means the
+// run has not completed.
 inline constexpr std::string_view kCheckpointFile = "checkpoint";
 
 // The run directory of a run of the scene at `scene` with the
@@ -99,8 +99,16 @@ enum class Overwrite : std::uint8_t {
 [[nodiscard]] std::expected<void, core::Error> PrepareRunDirectory(
     const std::filesystem::path& directory, Overwrite overwrite);
 
-}  // namespace umbra
+// Checks that `directory`, the run directory under `root`, holds a run that
+// completed, whose frames `umbra encode` may make a movie of: it exists, and
+// holds no checkpoint. Fails with kInvalidArgument naming the directory and
+// the root when it does not exist, and suggesting `umbra render --resume`
+// when it holds a checkpoint; with kUnavailable when it cannot be read.
+[[nodiscard]] std::expected<void, core::Error> CheckCompletedRun(
+    const std::filesystem::path& directory, std::string_view root);
+
+}  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_RUN_DIRECTORY_H_
+#endif  // UMBRA_RESUME_RUN_DIRECTORY_H_

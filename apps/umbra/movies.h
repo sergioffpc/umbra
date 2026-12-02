@@ -4,8 +4,9 @@
 // The movies `umbra encode` makes of a run
 // (docs/adr/0030-a-run-writes-into-its-own-directory.md): one per render
 // product whose productName holds a frame token, of the frames it finds in
-// the run directory (run_directory.h), written beside them as
-// `<product>.mp4`. How a movie is encoded is include/umbra/movie/encode.h.
+// the run directory (include/umbra/resume/run_directory.h), written beside
+// them as `<product>.mp4`. How a movie is encoded is
+// include/umbra/movie/encode.h.
 //
 // The stage names the products, so a product renamed since the run, or never
 // rendered, is told apart from one whose frames are missing: its frames are
@@ -21,9 +22,6 @@
 // var whose source is the denoised color (sourceName denoised), else
 // its first var of the color, whatever their prims are named. The implicit
 // product's one var is color.
-//
-// A run directory with a checkpoint holds a run that has not completed: it
-// is suspended, failed or still rendering, and its frames are no movie yet.
 
 #ifndef UMBRA_APPS_UMBRA_MOVIES_H_
 #define UMBRA_APPS_UMBRA_MOVIES_H_
@@ -34,22 +32,14 @@
 #include <string_view>
 #include <vector>
 
-#include "run_directory.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/session.h"
+#include "umbra/resume/run_directory.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
-
-// Checks that `directory`, the run directory under `root`, holds a run that
-// completed: it exists, and holds no checkpoint. Fails with kInvalidArgument
-// naming the directory and the root when it does not exist, and suggesting
-// `umbra render --resume` when it holds a checkpoint; with kUnavailable
-// when it cannot be read.
-[[nodiscard]] std::expected<void, core::Error> CheckCompletedRun(
-    const std::filesystem::path& directory, std::string_view root);
 
 // A movie to encode: a product's frames and the file of its movie.
 struct PlannedMovie {
@@ -75,7 +65,7 @@ struct PlannedMovie {
 // kUnavailable when a directory cannot be read.
 [[nodiscard]] std::expected<std::vector<PlannedMovie>, core::Error> PlanMovies(
     const delegate::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& directory, Overwrite overwrite);
+    const std::filesystem::path& directory, resume::Overwrite overwrite);
 
 }  // namespace umbra
 

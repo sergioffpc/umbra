@@ -121,6 +121,9 @@ its product's, and its product's resolution is an attribute too. A checkpoint ca
 be opened in tev or read with `oiiotool --info` to see how far a suspended
 run had come, and umbra adds no file format of its own.
 
+The module `resume` (`src/resume/`) owns the file: its writing, its reading
+back, and the comparison of the run's identity below.
+
 ## Where it is written, and when
 
 The checkpoint is on by default: a user who does not know of it is the one
