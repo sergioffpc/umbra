@@ -4,11 +4,12 @@
 // Tests of the returned passes a coordinator keeps beside a product's
 // counter (see include/umbra/remote/returned_passes.h). Blocks taken for
 // workers may come back as returned ranges: they are handed out again
-// before new passes, and the coordinator's own devices, which take from
-// them once the counter has no new pass, wait at the end of a product until
-// no block can come back. So a pass handed back is neither lost nor
-// rendered twice, which is what a distributed render needs to merge every
-// pass exactly once.
+// before new passes, and the coordinator's own devices take from them once
+// the counter has no new pass. A device that finds none returned takes
+// nothing and leaves the product without waiting for the blocks the workers
+// hold, and takes what they return when it comes back. So a pass handed
+// back is neither lost nor rendered twice, which is what a distributed
+// render needs to merge every pass exactly once.
 
 #include "umbra/remote/returned_passes.h"
 
@@ -107,21 +108,20 @@ TEST(ReturnedPassesTest, IsSpentOnlyOnceNoBlockCanComeBack) {
 }
 
 // A device of the coordinator that finds every pass of the counter taken
-// waits while a worker holds a block, and renders what the worker returns
-// of it.
+// takes none while a worker holds a block, without waiting for it, and
+// renders what the worker returns of it when it comes back.
 TEST(ReturnedPassesTest, ADeviceRendersWhatAWorkerReturnsAfterTheLastPass) {
   Coordinator coordinator(8);
   ReturnedPasses& passes = *coordinator.returned;
   static_cast<void>(passes.TakeBlock(8));
-  Batches local;
 
-  {
-    const std::jthread device([&] { local = TakeAll(coordinator.passes, 2); });
-    passes.Count(3);
-    passes.Return({.first = 3, .end = 8});
-  }
+  const Batches while_held = TakeAll(coordinator.passes, 2);
+  passes.Count(3);
+  passes.Return({.first = 3, .end = 8});
+  const Batches once_returned = TakeAll(coordinator.passes, 2);
 
-  EXPECT_EQ(local, (Batches{{3, 5}, {5, 7}, {7, 8}}));
+  EXPECT_TRUE(while_held.empty());
+  EXPECT_EQ(once_returned, (Batches{{3, 5}, {5, 7}, {7, 8}}));
   EXPECT_TRUE(passes.IsSpent());
 }
 
