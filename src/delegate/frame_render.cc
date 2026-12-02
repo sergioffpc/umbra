@@ -13,7 +13,10 @@
 //    committed, with what it does in the frame: render its products, leave
 //    them unstarted, once halted or its commit failed, or nothing, for a
 //    frame with none. It then enters the frame, taking what it does there,
-//    and does it, so that no wait for its commit lasts.
+//    and does it, so that no wait for its commit lasts. One that leaves the
+//    products unstarted leaves them all without looking at the frame: it
+//    may have read that the render is halted before the halt, which marks
+//    the frames one by one, has reached this one.
 // 2. In a frame, before a product, a device looks whether the frame is
 //    halted, or the product's counter stopped, and leaves the product
 //    unstarted if so. Otherwise the first device to reach the product tells
@@ -246,8 +249,10 @@ class FrameSchedule {
   // failed, before it rendered anything of it.
   void LeaveFailed(std::size_t index) UMBRA_EXCLUDES(mutex_);
 
-  // One device leaves every product it has not started: the render is
-  // halted, or its commit failed.
+  // One device, which has started no product of the frame, leaves every
+  // one: the render is halted, or its commit failed. It asks nothing of the
+  // frame: the device may have read that the render is halted before the
+  // halt has reached this frame.
   void LeaveAll() UMBRA_EXCLUDES(mutex_);
 
   // Halts the frame: no device starts another product, and the counter of
@@ -312,13 +317,17 @@ class FrameSchedule {
     // The product alone: a lane's, whose device's thread leaves the later
     // ones itself.
     kThisProduct,
+    // The product and every one after it, whatever the frame says: those of
+    // a device that renders none of the frame.
+    kToTheLastProduct,
   };
 
   // What a device left.
   enum class Left : std::uint8_t {
     // The product it rendered: it takes the next.
     kOneProduct,
-    // The product and every one after it: the frame is halted.
+    // The product and every one after it: the frame is halted, or the
+    // device renders none of it.
     kEveryProductLeft,
   };
 
@@ -356,8 +365,7 @@ class FrameSchedule {
   // returns once it has started.
   void Start(std::size_t index) UMBRA_EXCLUDES(mutex_);
   // One device leaves the `index`th product, its render having gone as
-  // `outcome`, and, as `reach` says, every product after it when it failed
-  // or the frame is halted.
+  // `outcome`, and the products after it that `reach` says.
   [[nodiscard]] Left LeaveFrom(std::size_t index, Outcome outcome,
                                Reach reach = Reach::kAsTheFrameGoes)
       UMBRA_EXCLUDES(mutex_);
@@ -540,7 +548,8 @@ void FrameSchedule::LeaveFailed(std::size_t index) {
 
 void FrameSchedule::LeaveAll() {
   if (!products_.empty()) {
-    static_cast<void>(LeaveFrom(0, Outcome::kRendered));
+    static_cast<void>(
+        LeaveFrom(0, Outcome::kRendered, Reach::kToTheLastProduct));
   }
 }
 
@@ -557,7 +566,11 @@ FrameSchedule::Left FrameSchedule::WhatLeaves(std::size_t index,
                                               Outcome outcome,
                                               Reach reach) const {
   // A device that renders the product leaves it alone; one that stops
-  // leaves it and every product after it, but on a lane.
+  // leaves it and every product after it, but on a lane; one that renders
+  // none of the frame leaves them all.
+  if (reach == Reach::kToTheLastProduct) {
+    return Left::kEveryProductLeft;
+  }
   return reach == Reach::kAsTheFrameGoes &&
                  (outcome == Outcome::kFailed ||
                   halted_.load(std::memory_order_acquire) ||
