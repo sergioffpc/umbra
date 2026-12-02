@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of RenderProducts, which renders every product of a frame on every
-// device at once, and of FramePipeline, which does so for frames one after
-// another, each device moving to the next product, or the next frame, as
-// soon as it finds no pass left in its own (docs/adr/0027-devices-run-one-
-// frame-ahead.md). Its correctness is that of the merge: every pass of every
-// product reaches the product's merge exactly once, whichever device
-// renders it and whenever, so that the image is the mean of every sample,
-// as with every device on one product. Beyond that: a device does move on
-// while another still renders the product before, so that the tail of a
-// product no longer idles the devices; the products are finished in their
-// order; a device commits the next frame on its own and renders it while
-// another finishes the frame before, and the host can wait for every
-// commit; and a run asked to stop, or a device that fails, halts both
-// frames, starting no product no device has started.
+// Tests of FramePipeline, which renders every product of a frame on every
+// device at once, for frames one after another, each device moving to the
+// next product, or the next frame, as soon as it finds no pass left in its
+// own (docs/adr/0027-devices-run-one-frame-ahead.md). Its correctness is
+// that of the merge: every pass of every product reaches the product's
+// merge exactly once, whichever device renders it and whenever, so that
+// the image is the mean of every sample, as with every device on one
+// product. Beyond that: a device does move on while another still renders
+// the product before, so that the tail of a product no longer idles the
+// devices; the products are finished in their order; a device commits the
+// next frame on its own and renders it while another finishes the frame
+// before, and the host can wait for every commit; and a run asked to stop,
+// or a device that fails, halts both frames, starting no product no device
+// has started.
 //
 // The devices here render no image: pass s of a product writes s into the
 // film's one value, so a film holds the mean of the pass numbers it
@@ -248,7 +248,7 @@ struct Product {
   std::size_t devices;
   device::FrameParameters frame;
 
-  // What RenderProducts reads.
+  // What the pipeline reads of it.
   [[nodiscard]] ProductRender Render() {
     return {
         .frame = &frame,
@@ -271,7 +271,7 @@ std::deque<Product> ProductsOf(std::initializer_list<std::uint32_t> passes,
   return products;
 }
 
-// The renders of `products`, for RenderProducts.
+// The renders of `products`, for FramePipeline::Add.
 std::vector<ProductRender> RendersOf(std::deque<Product>& products) {
   std::vector<ProductRender> renders;
   renders.reserve(products.size());
@@ -279,6 +279,18 @@ std::vector<ProductRender> RendersOf(std::deque<Product>& products) {
     renders.push_back(product.Render());
   }
   return renders;
+}
+
+// Renders `products` on `devices` as the only frame of a pipeline, under
+// `control`, if any, telling `events`: returns once every product is
+// finished, with what FramePipeline::FinishOldest returns.
+[[nodiscard]] std::expected<void, Error> RenderFrame(
+    std::span<device::Device* const> devices,
+    std::span<const ProductRender> products,
+    const RunControl* UMBRA_NULLABLE control, ProductEvents& events) {
+  FramePipeline pipeline(devices, control);
+  pipeline.Add(products, events);
+  return pipeline.FinishOldest();
 }
 
 // What the events said, in the order said.
@@ -392,7 +404,7 @@ void ExpectEveryPassOnce(const Product& product, std::uint32_t passes) {
   EXPECT_NEAR(merged.value, (static_cast<float>(passes) - 1.0F) / 2.0F, 1e-4F);
 }
 
-TEST(RenderProductsTest, MergesEveryPassOfEveryProductExactlyOnce) {
+TEST(FramePipelineTest, MergesEveryPassOfEveryProductExactlyOnce) {
   PassDevice cpu0("cpu0", 1);
   PassDevice cpu1("cpu1", 2);
   PassDevice gpu0("gpu0", 5);
@@ -401,7 +413,7 @@ TEST(RenderProductsTest, MergesEveryPassOfEveryProductExactlyOnce) {
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_TRUE(rendered.has_value());
   ExpectEveryPassOnce(products.at(0), 7);
@@ -418,7 +430,7 @@ TEST(RenderProductsTest, MergesEveryPassOfEveryProductExactlyOnce) {
 // The slow device holds a batch of product 0 until the fast one has
 // started product 1: with every device on one product at a time, the fast
 // one would wait for it, and neither would ever go on.
-TEST(RenderProductsTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
+TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   PassDevice slow("cpu0", 1);
   PassDevice fast("gpu0", 1);
   const std::array<device::Device*, 2> devices{&slow, &fast};
@@ -447,7 +459,7 @@ TEST(RenderProductsTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
         }
       });
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_TRUE(rendered.has_value());
   EXPECT_TRUE(overlapped);
@@ -455,7 +467,7 @@ TEST(RenderProductsTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   ExpectEveryPassOnce(products.at(1), 8);
 }
 
-TEST(RenderProductsTest, AStoppedRunStopsTheProductRenderingAndStartsNoOther) {
+TEST(FramePipelineTest, AStoppedRunStopsTheProductRenderingAndStartsNoOther) {
   PassDevice cpu0("cpu0", 1);
   const std::array<device::Device*, 1> devices{&cpu0};
   std::deque<Product> products = ProductsOf({1000, 8, 8}, devices.size());
@@ -476,7 +488,7 @@ TEST(RenderProductsTest, AStoppedRunStopsTheProductRenderingAndStartsNoOther) {
         }
       });
 
-  const auto rendered = RenderProducts(devices, renders, &control, events);
+  const auto rendered = RenderFrame(devices, renders, &control, events);
 
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(events.end(0), ProductEnd::kStopped);
@@ -494,7 +506,7 @@ TEST(RenderProductsTest, AStoppedRunStopsTheProductRenderingAndStartsNoOther) {
 // gpu0 fails product 1 once cpu0 has left product 0 too, which is then
 // whole; cpu0 waits in product 1 until the failure has stopped its counter,
 // so that it cannot reach product 2 first.
-TEST(RenderProductsTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
+TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
   PassDevice cpu0("cpu0", 2);
   PassDevice gpu0("gpu0", 4);
   const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
@@ -523,7 +535,7 @@ TEST(RenderProductsTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
         }
       });
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_FALSE(rendered.has_value());
   EXPECT_EQ(rendered.error().code(), ErrorCode::kInternal);
@@ -541,7 +553,7 @@ TEST(RenderProductsTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
 // A run resumed from a checkpoint taken while two products rendered: each
 // holds some passes in its checkpoint's film, with gaps where the devices'
 // batches were in flight, and the devices render only the others.
-TEST(RenderProductsTest, ResumesProductsFromTheirCheckpointsFilms) {
+TEST(FramePipelineTest, ResumesProductsFromTheirCheckpointsFilms) {
   PassDevice cpu0("cpu0", 3);
   PassDevice gpu0("gpu0", 4);
   const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
@@ -556,7 +568,7 @@ TEST(RenderProductsTest, ResumesProductsFromTheirCheckpointsFilms) {
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_TRUE(rendered.has_value());
   ExpectEveryPassOnce(products.at(0), 32);
@@ -1057,7 +1069,7 @@ TEST(FramePipelineTest, ADeviceAsksNothingOfAProductOnceItIsFinished) {
       });
   const std::array<device::Device*, 2> devices{&cpu0, &workers};
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_TRUE(rendered.has_value());
   EXPECT_FALSE(workers.WasAskedOfAFinishedProduct());
@@ -1368,13 +1380,13 @@ TEST(FramePipelineDeathTest, AThirdFrameAddedBeforeTheOldestIsFinishedAborts) {
       "frame 2 added while 2 frames are not finished");
 }
 
-TEST(RenderProductsTest, FinishesEveryProductWithNoDevice) {
+TEST(FramePipelineTest, FinishesEveryProductWithNoDevice) {
   const std::array<device::Device*, 0> devices{};
   std::deque<Product> products = ProductsOf({4, 4}, devices.size());
   const std::vector<ProductRender> renders = RendersOf(products);
   RecordedEvents events(products.size());
 
-  const auto rendered = RenderProducts(devices, renders, nullptr, events);
+  const auto rendered = RenderFrame(devices, renders, nullptr, events);
 
   ASSERT_TRUE(rendered.has_value());
   EXPECT_EQ(events.end(0), ProductEnd::kNotStarted);

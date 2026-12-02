@@ -242,16 +242,6 @@ class FramePipeline {
   std::optional<std::jthread> stop_watch_;
 };
 
-// Renders `products`, the frame's, on every device of `devices` at once,
-// as the only frame of a FramePipeline: tells `events` as each product
-// starts, becomes the oldest and is finished, the last two on the calling
-// thread, which returns once every product is finished. Fails as
-// FramePipeline::FinishOldest does.
-[[nodiscard]] std::expected<void, core::Error> RenderProducts(
-    std::span<device::Device* const> devices,
-    std::span<const ProductRender> products,
-    const RunControl* UMBRA_NULLABLE control, ProductEvents& events);
-
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
