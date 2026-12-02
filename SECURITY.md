@@ -1,5 +1,8 @@
 # Security Policy
 
+What umbra does and does not protect against, and why, is in
+[docs/security.md](docs/security.md).
+
 ## Supported versions
 
 Umbra is pre-1.0. Only the latest release and the `develop` branch receive

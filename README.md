@@ -1112,8 +1112,11 @@ What umbra renders:
 
 To develop umbra, read [CONTRIBUTING.md](CONTRIBUTING.md) and
 [docs/architecture.md](docs/architecture.md), and follow the
-[Code of Conduct](CODE_OF_CONDUCT.md). Report security vulnerabilities as
-described in [SECURITY.md](SECURITY.md). Notable changes are listed in
+[Code of Conduct](CODE_OF_CONDUCT.md). How umbra is run and who decides is
+in [GOVERNANCE.md](GOVERNANCE.md), and where it is going in
+[ROADMAP.md](ROADMAP.md). What you can and cannot expect of umbra's security
+is in [docs/security.md](docs/security.md); report security vulnerabilities
+as described in [SECURITY.md](SECURITY.md). Notable changes are listed in
 [CHANGELOG.md](CHANGELOG.md).
 
 ## License
