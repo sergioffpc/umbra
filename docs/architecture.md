@@ -659,7 +659,8 @@ no pass left in N.
                                                  their render data; searches again
  both ends: a heartbeat every second on the control connection; either
  holds the other failed after 5 s of silence, or a connection that closes
- before the run ends
+ before the run ends; the coordinator also holds a worker failed once no
+ byte of a send to it has left for 5 s
 
  SIGINT or SIGTERM on the worker, at any time:
                                                  asks for no block; its devices
@@ -831,9 +832,11 @@ prims is written into bytes of its own under the lock, one more copy of the
 stage for as long as it goes out, so that the copy of the stage may move on
 meanwhile. A commit waits, outside the lock, for its change set to go out to
 the workers that render, whose sends are the commit's figures, but not for a
-worker catching up. Once the worker has answered the snapshot, and every
-change set of a commit since, it renders a product of the snapshot's frame
-or a later one with a pass at hand, returned ranges included.
+worker catching up, nor for one lost meanwhile, as one whose send makes no
+progress for 5 s is; a lost worker's queue is dropped. Once the worker has
+answered the snapshot, and every change set of a commit since, it renders a
+product of the snapshot's frame or a later one with a pass at hand, returned
+ranges included.
 
 `Workers::Render` therefore ends a product with one wait, on a condition
 variable, until the passes are spent: nothing left to hand out, by the
@@ -852,12 +855,16 @@ run, with a warning.
 Each end knows the other is there by its heartbeats
 (`include/umbra/remote/liveness.h`), with TCP keepalive as a backstop
 under both connections. `Workers` holds a worker failed, lost, when its
-reader has heard nothing from it for 5 s, counted from its join, or when
-either of its connections fails or closes before it leaves, a send to it
-included: the lost worker renders nothing more of the run, and `Workers`
-closes its connections, so that nothing more of it is read, its film
-included; a leave its reader read before the loss changes nothing. Of
-its blocks of each product open, the passes of a film already
+reader has heard nothing from it for 5 s, counted from its join, when
+something is to go out on its data connection and no byte of it has for
+5 s, as of a worker whose heartbeat runs while nothing reads that
+connection, or when either of its connections fails or closes before it
+leaves, a send to it included. Progress counts, not completion: a
+connection counts its bytes sent as each leaves, and a slow send that
+keeps moving fails no one. The lost worker renders nothing more of the run,
+and `Workers` closes its connections, so that nothing more of it is read,
+its film included; a leave its reader read before the loss changes
+nothing. Of its blocks of each product open, the passes of a film already
 taken in stay merged, and every other pass is still held, so it goes back
 as a leave's do, into the returned ranges, whenever in the product the
 worker is lost: the passes it had reported taken are taken off the

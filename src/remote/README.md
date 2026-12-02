@@ -30,9 +30,12 @@ Public headers (`include/umbra/remote/`):
   connection closes before it leaves, is lost: every pass of its blocks not
   in a film taken in goes back, and the render goes on without it. What
   goes out on a worker's data connection goes from a queue of its own, so
-  that one that stops reading holds up only itself.
+  that one that stops reading holds up only itself; once no byte of a send
+  to it has left for 5 s, it is lost too, as a silent one, and its queue
+  dropped.
 - `liveness.h`: the heartbeats and the silence after which either end
-  holds the other failed, the clock that times them, and `SilenceWatch`.
+  holds the other failed, the clock that times them, `SilenceWatch`, and
+  `ProgressWatch`, which times a send that makes no progress.
 - `worker.h`: `Serve`, a worker's service of one coordinator: it keeps
   each change set until its devices move to that frame, then they commit
   it and render each product of the frame from the blocks it asks for, and

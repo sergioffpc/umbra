@@ -14,7 +14,10 @@
 // spent reading a message from its first byte to its last. The time Receive
 // waits for a message to begin is idle, not transfer, and is not counted.
 // The counts are relaxed atomics, read at any time from any thread, and cost
-// a few additions and two reads of the clock per message. A transport with a
+// a few additions and two reads of the clock per message. The bytes sent are
+// counted as each leaves, in the middle of a message too, so that a send
+// that blocks shows whether it still moves: one whose count stands still
+// has a peer that reads nothing. A transport with a
 // link under it also gives the link's state, as its kernel keeps it, which
 // a run's hints read once per phase
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
@@ -88,7 +91,9 @@ struct Received {
 struct ConnectionFigures {
   // Messages Send wrote whole.
   std::uint64_t sent_messages = 0;
-  // Bytes Send wrote, headers included.
+  // Bytes Send has written, headers included, each counted as it leaves:
+  // those of a message still on its way, or of a Send that failed, among
+  // them. Over TCP, a byte leaves once the socket's buffer takes it.
   std::uint64_t sent_bytes = 0;
   // Time spent in Send, from its first byte to its last, a Send that failed
   // included: over TCP, mostly waiting for room in the socket's buffer once
@@ -167,7 +172,7 @@ class Connection {
  protected:
   Connection() = default;
 
-  // Whether the next Write is the last of its message, so that a transport
+  // Whether the next WriteSome is the last of its message, so that a transport
   // that gathers bytes knows when to send them.
   enum class Flush : std::uint8_t {
     // More bytes of the message follow.
@@ -195,18 +200,24 @@ class Connection {
   };
 
  private:
-  // Writes every byte of `bytes`, waiting for room as long as it takes.
-  // Fails with kUnavailable when the stream is closed or fails.
-  [[nodiscard]] virtual std::expected<void, core::Error> Write(
+  // Writes the first bytes of `bytes`, at least one, waiting for room as
+  // long as it takes, and gives how many; `bytes` is never empty. Fails
+  // with kUnavailable when the stream is closed or fails.
+  [[nodiscard]] virtual std::expected<std::size_t, core::Error> WriteSome(
       std::span<const std::byte> bytes, Flush flush) = 0;
   // Reads what has arrived into `into`, at least one byte, waiting at most
   // `wait` for the first. Fails with kUnavailable when the stream fails.
   [[nodiscard]] virtual std::expected<Chunk, core::Error> ReadSome(
       std::span<std::byte> into, std::chrono::nanoseconds wait) = 0;
-  // Closes the stream at both ends, waking a Write or ReadSome blocked on
+  // Closes the stream at both ends, waking a WriteSome or ReadSome blocked on
   // it; called once, from any thread.
   virtual void Shut() = 0;
 
+  // Writes every byte of `bytes`, one WriteSome after another, counting
+  // each as it leaves, under send_mutex_.
+  [[nodiscard]] std::expected<void, core::Error> WriteAll(
+      std::span<const std::byte> bytes, Flush flush)
+      UMBRA_REQUIRES(send_mutex_);
   // Writes a message's header and parts, under send_mutex_.
   [[nodiscard]] std::expected<void, core::Error> WriteMessage(
       MessageKind kind, std::uint64_t length,

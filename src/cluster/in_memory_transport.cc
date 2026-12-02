@@ -7,7 +7,7 @@
 // A connection is two pipes, one each way, each a queue of bytes under a
 // lock, shared by the two ends. An end writes to one pipe and reads from
 // the other:
-// 1. Write appends to its outgoing pipe, unless it is closed.
+// 1. WriteSome appends every byte to its outgoing pipe, unless it is closed.
 // 2. ReadSome takes what its incoming pipe holds; when it holds nothing, the
 //    stream has ended if the pipe is closed, and is quiet otherwise. It
 //    never waits.
@@ -79,16 +79,16 @@ class InMemoryConnection final : public Connection {
   ~InMemoryConnection() override { ClosePipes(); }
 
  private:
-  // See Connection; every write is flushed at once.
-  std::expected<void, Error> Write(std::span<const std::byte> bytes,
-                                   Flush /*flush*/) override {
+  // See Connection; it writes every byte, flushed at once.
+  std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
+                                              Flush /*flush*/) override {
     const std::scoped_lock lock(outgoing_->mutex);
     if (outgoing_->state == PipeState::kClosed) {
       return std::unexpected(
           Error(ErrorCode::kUnavailable, "the connection is closed"));
     }
     outgoing_->bytes.insert(outgoing_->bytes.end(), bytes.begin(), bytes.end());
-    return {};
+    return bytes.size();
   }
 
   // See Connection; it never waits.

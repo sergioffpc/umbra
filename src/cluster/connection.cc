@@ -8,8 +8,11 @@
 // 1. Check the kind and the payload's length against MaxPayload.
 // 2. Under the send lock, write the header and each part, flushing only
 //    after the last, so a small message leaves in one segment.
-// 3. Count the time from the first write to the end of the last, and, once
-//    the message is sent whole, the message and its bytes. A failed write
+// 3. Write each part one WriteSome after another, counting its bytes as
+//    each call writes them, so that a send blocked on a peer that reads
+//    nothing shows as a count that stands still.
+// 4. Count the time from the first write to the end of the last, and, once
+//    the message is sent whole, the message. A failed write
 //    leaves part of a message on the stream, which no reader could follow,
 //    so it closes the connection.
 //
@@ -140,7 +143,19 @@ std::expected<void, Error> Connection::SendParts(
     return written;
   }
   Count(sent_messages_, std::uint64_t{1});
-  Count(sent_bytes_, kFrameHeaderBytes + length);
+  return {};
+}
+
+std::expected<void, Error> Connection::WriteAll(
+    std::span<const std::byte> bytes, Flush flush) {
+  while (!bytes.empty()) {
+    const auto written = WriteSome(bytes, flush);
+    if (!written.has_value()) {
+      return std::unexpected(written.error());
+    }
+    Count(sent_bytes_, std::uint64_t{*written});
+    bytes = bytes.subspan(*written);
+  }
   return {};
 }
 
@@ -152,7 +167,7 @@ std::expected<void, Error> Connection::WriteMessage(
         Error(ErrorCode::kUnavailable, "the connection is closed"));
   }
   const FrameHeader header = EncodeFrameHeader(kind, length);
-  if (auto written = Write(header, length == 0 ? Flush::kNow : Flush::kMore);
+  if (auto written = WriteAll(header, length == 0 ? Flush::kNow : Flush::kMore);
       !written.has_value()) {
     return written;
   }
@@ -162,7 +177,7 @@ std::expected<void, Error> Connection::WriteMessage(
       continue;
     }
     left -= part.size();
-    if (auto written = Write(part, left == 0 ? Flush::kNow : Flush::kMore);
+    if (auto written = WriteAll(part, left == 0 ? Flush::kNow : Flush::kMore);
         !written.has_value()) {
       return written;
     }

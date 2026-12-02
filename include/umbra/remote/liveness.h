@@ -28,6 +28,17 @@
 // test, which steps one of its own, so that a silence of seconds takes no
 // seconds to test.
 //
+// A peer may also be heard and yet read nothing: its heartbeat runs on a
+// thread of its own, while whatever should read its data connection has
+// stopped. What is sent to it then fills the socket's buffers and stops,
+// and a send blocks until TCP gives up, which, with the peer's
+// acknowledgements still coming, it never does. So the coordinator also
+// watches what it sends a worker: once something is to go out on the
+// worker's data connection and no byte of it has left for kSilence, the
+// worker is held failed, as a silent one is. Progress counts, not
+// completion: a change set of gigabytes on a slow link that keeps moving
+// fails no one, however long it takes.
+//
 // TCP keepalive is on as a backstop under both connections
 // (include/umbra/cluster/tcp_transport.h): it ends a connection whose peer
 // has gone even while nothing reads it.
@@ -41,6 +52,7 @@
 #define UMBRA_REMOTE_LIVENESS_H_
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 
 #include "umbra/core/safety.h"
@@ -85,6 +97,52 @@ class SilenceWatch {
   const Clock* clock_;
   // When the peer was last heard from.
   std::chrono::steady_clock::time_point heard_;
+};
+
+// Whether something is to go out to the other end, as a ProgressWatch
+// looks at it.
+enum class Backlog : std::uint8_t {
+  // Nothing: every send has ended.
+  kEmpty,
+  // Something waits to go out, or is going out.
+  kPending,
+};
+
+// How long a send to the other end has made no progress, as the one thread
+// that watches it sees it, from time to time, while another sends.
+class ProgressWatch {
+ public:
+  // A watch that reads `clock`, which outlives it, with nothing to send.
+  explicit ProgressWatch(const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : still_(clock) {}
+
+  // Looks at the send: whether something is to go out, `backlog`, and how
+  // many bytes the connection has `written` so far. The
+  // time without progress runs from the first look that finds something
+  // pending, and again from each that finds more written; so a watcher that
+  // looks late mistakes no time of its own for the send's.
+  void Look(Backlog backlog, std::uint64_t written) {
+    if (backlog == Backlog::kEmpty || backlog_ == Backlog::kEmpty ||
+        written != written_) {
+      still_.Heard();
+    }
+    backlog_ = backlog;
+    written_ = written;
+  }
+
+  // Whether something has been pending, with no byte written, for longer
+  // than kSilence, as of the last look.
+  [[nodiscard]] bool IsLong() const {
+    return backlog_ == Backlog::kPending && still_.IsLong();
+  }
+
+ private:
+  // Times the stillness as a silence: "heard" whenever the send moves.
+  SilenceWatch still_;
+  // The backlog at the last look.
+  Backlog backlog_ = Backlog::kEmpty;
+  // The bytes written as of the last look.
+  std::uint64_t written_ = 0;
 };
 
 }  // namespace umbra::remote
