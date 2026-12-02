@@ -3,11 +3,12 @@
 The hot path is the integrator: the work a render repeats for every sample,
 from generating a pixel's camera ray, through traversing the scene, shading
 and sampling lights, to returning the pixel's color into the film, on the CPU
-and on the GPU. A device runs it over a batch of sample passes, from the
-batch's first pixel to its last; what a device does between two batches is
-not on it. Nothing on the hot path allocates memory: no `malloc`, no `new`, no container that grows,
-no `std::string` or `std::format`, and on the GPU no device-side `malloc` and
-no `cudaMalloc` between frames.
+and on the GPU. A device runs it for every sample of a batch of sample
+passes. How a device divides a batch among its threads, and what it does
+between two batches, is not on it. Nothing on the hot path allocates memory:
+no `malloc`, no `new`, no container that grows, no `std::string` or
+`std::format`, and on the GPU no device-side `malloc` and no `cudaMalloc`
+between frames.
 
 Memory is allocated before the hot path starts: when a scene is loaded or
 changes (geometry, BVHs, materials, lights), and when a render starts
@@ -36,10 +37,14 @@ library's.
   and has no such exception.
 - A device renders a render product in batches of sample passes
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
-  hot path is a batch, from its first pixel to its last. Taking a batch from
-  the counter the devices share, recording the passes a film holds and
-  copying a film to the host, under a lock a display's thread may hold,
-  happen between batches, outside it, and may allocate.
+  hot path is what the device does for each sample of a batch. On the CPU
+  that is the render of a row of pixels, the function the effect is
+  declared on. oneTBB's hand-out of a batch's rows to the device's threads
+  is the scheduler's work, not repeated per sample: it is outside the hot
+  path, and may allocate or wait. Taking a batch from the counter the
+  devices share, recording the passes a film holds and copying a film to
+  the host, under a lock a display's thread may hold, happen between
+  batches, outside it too, and may allocate.
 - Memory whose size follows a value that can be huge, such as the samples
   per pixel a product asks for, is not reserved for its worst case before
   the render starts: that would exhaust the machine's memory for passes

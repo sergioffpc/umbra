@@ -56,9 +56,9 @@ product's samples per pixel are taken
 
 **Hot path**:
 The integrator: what a device repeats for every sample, from generating a
-pixel's camera ray to returning its color into the film, over a batch of
-sample passes, from the batch's first pixel to its last. Nothing on it
-allocates; what a device does between two batches is not on it
+pixel's camera ray to returning its color into the film. Nothing on it
+allocates. How a device divides a batch of sample passes among its threads,
+and what it does between two batches, is not on it
 (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 **Film**:
