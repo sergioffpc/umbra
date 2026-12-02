@@ -20,6 +20,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <variant>
 
 #include "accel.h"
 #include "held.h"
@@ -69,12 +70,13 @@ class ModuleDevice {
   // shape it uploads, rebuilds the IAS at every commit, and waits for all of
   // it, so that `changes`, a view of the render delegate's host copies, may
   // end when it returns. Of each material it holds the base color
-  // (include/umbra/device/base_color.h), and of textures the ids that
-  // prototypes and lights refer to. Fails at the first id that does not
-  // apply or the first upload or build that fails. Counts the commit's
-  // figures as it goes (include/umbra/device/commit_figures.h): the bytes
-  // the CUDA memory it allocated holds and those it uploaded, as the CUDA
-  // bridge counts them for its GPU, and its builds and refits.
+  // (include/umbra/device/base_color.h), and of each texture its id alone.
+  // Fails at the first id that does not apply, with the message a CPU
+  // device gives it (include/umbra/device/held_prims.h), or the first
+  // upload or build that fails. Counts the commit's figures as it goes
+  // (include/umbra/device/commit_figures.h): the bytes the CUDA memory it
+  // allocated holds and those it uploaded, as the CUDA bridge counts them
+  // for its GPU, and its builds and refits.
   [[nodiscard]] backend::Result<void> Commit(const device::ChangeSet& changes);
 
   // The figures of its last commit, as far as it went when it failed.
@@ -110,6 +112,12 @@ class ModuleDevice {
   // include/umbra/device/accel_update.h decides), then additions.
   [[nodiscard]] backend::Result<void> ApplyPrototypes(
       const device::PrototypeChanges& changes, std::uint32_t count);
+  // Applies the prims of `changes`, kind after kind: the prototypes, then
+  // the lights and cameras, uploaded whole, the materials, held as their
+  // base colors, and the ids of the textures. Fails at the first id that
+  // does not apply or the first upload or build that fails.
+  [[nodiscard]] backend::Result<void> ApplyPrims(
+      const device::ChangeSet& changes);
   // Rebuilds the IAS from the instance records of every prototype, then of
   // every light with a shape; empties it when there are none. Counts its
   // instances into the last commit's figures, and not into the tally of
@@ -147,6 +155,12 @@ class ModuleDevice {
   // The base color of each material, by id, resolved as it is committed:
   // linear RGB in ACEScg.
   device::IdTable<std::array<float, 3>, device::MaterialId> materials_;
+  // The ids of the textures, each holding nothing: the placeholder
+  // integrator reads no texture, and a light's record names its texture by
+  // id (src/device/gpu/backend/light.h). They are applied as every device
+  // applies them, so that a texture id that does not apply fails the commit
+  // here as it fails it on a CPU.
+  device::IdTable<std::monostate, device::TextureId> textures_;
   // The root of the traversable graph, rebuilt at every commit; its handle
   // is 0 when there is nothing to trace.
   backend::AccelStructure ias_;

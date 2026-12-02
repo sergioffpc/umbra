@@ -88,8 +88,9 @@ rebuilt, and the IAS, at trace.
 Motion keys span the shutter as times 0 to 1. Each call makes the device's
 GPU current on the calling thread, so that every device commits on a host
 thread of its own. Of each material, a device holds its base color
-(`umbra/device/base_color.h`), and of textures the ids that prototypes and
-lights refer to.
+(`umbra/device/base_color.h`), and of each texture its id alone, applied as
+every device applies the ids, so that a texture id that does not apply
+fails its commit as it fails a CPU device's.
 
 A device renders with the placeholder integrator's OptiX pipeline
 (`placeholder.cu`): a ray generation program that runs the single-source

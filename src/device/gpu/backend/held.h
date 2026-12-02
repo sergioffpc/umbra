@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a GPU holds of the prims committed to it, in the tables by id of
-// include/umbra/device/id_table.h, whose statuses it turns into messages
+// What a GPU holds of the prims committed to it, in its own memory
 // (docs/adr/0013-devices-render-from-their-own-memory.md): primvars and
 // placements uploaded to the GPU's memory, and the transforms in the
 // layout OptiX takes. Transforms cross from umbra's row-vector convention
@@ -16,16 +15,11 @@
 
 #include <array>
 #include <cstdint>
-#include <expected>
-#include <format>
 #include <span>
 #include <string>
-#include <string_view>
-#include <utility>
 
 #include "support.h"
 #include "umbra/core/safety.h"
-#include "umbra/device/id_table.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/cuda/owners.h"
 
@@ -89,39 +83,6 @@ struct KeyRange {
 // queued, so the caller waits for the stream before `instances` ends.
 [[nodiscard]] Result<HeldPlacements> UploadPlacements(
     std::span<const device::Instance> instances, cudaStream_t stream);
-
-// The message of `error`, an id of the prims `kind` ("prototype"): the
-// kind, the id and why the id does not apply, as "prototype 7 is updated
-// twice".
-[[nodiscard]] std::string MessageOf(const device::IdError& error,
-                                    std::string_view kind);
-
-// Applies the ids of `changes` to `table`, of `count` ids of the prims
-// `kind`, as device::ApplyIds does: fails with the message of the first id
-// that does not apply.
-template <typename Changes, typename T, typename Id>
-[[nodiscard]] Result<void> ApplyIds(const Changes& changes, std::uint32_t count,
-                                    device::IdTable<T, Id>& table,
-                                    std::string_view kind) {
-  return device::ApplyIds(changes, count, table)
-      .transform_error(
-          [&](const device::IdError& error) { return MessageOf(error, kind); });
-}
-
-// What `table`, of the prims `kind`, holds under `key`, or a message when it
-// holds nothing there: the pointer lives as long as the entry in `table`.
-template <typename T, typename Id>
-[[nodiscard]] Result<T*> HeldIn(device::IdTable<T, Id>& table
-                                    UMBRA_LIFETIMEBOUND,
-                                Id key, std::string_view kind) {
-  T* UMBRA_NULLABLE const held = table.Find(key);
-  if (held == nullptr) {
-    return std::unexpected(
-        std::format("{} {} is not held", kind, std::to_underlying(key)));
-  }
-  T& value = *held;
-  return &value;
-}
 
 }  // namespace umbra::device::gpu::backend
 
