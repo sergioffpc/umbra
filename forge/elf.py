@@ -2,13 +2,14 @@
 # Copyright The Umbra Authors
 """The ELF files under some paths, and the libraries they need.
 
-The helpers of the ELF rules ``no_gcc_runtime`` and ``no_libcuda``. An ELF
-file is a regular file, not a symbolic link, that starts with the ELF magic
-number. Its NEEDED entries are read with llvm-readelf, and the libraries it
-loads, through its dependencies too, with ldd.
+The helpers of the ELF rules ``no_gcc_runtime``, ``no_libcuda`` and
+``no_sve``, and the driver they share (audit). An ELF file is a regular file,
+not a symbolic link, that starts with the ELF magic number. Its machine is
+read from its header, its NEEDED entries with llvm-readelf, and the libraries
+it loads, through its dependencies too, with ldd.
 """
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 import os
 import subprocess
 import sys
@@ -16,6 +17,14 @@ import sys
 from forge import github
 
 MAGIC = b"\x7fELF"
+# The offset of e_ident[EI_DATA], the header's byte order, and its values.
+EI_DATA = 5
+ELFDATA2LSB = 1
+ELFDATA2MSB = 2
+# The offset of e_machine, the header's 16-bit machine field.
+E_MACHINE = 18
+# The e_machine of arm64 (AArch64).
+EM_AARCH64 = 183
 
 
 def files(paths: Sequence[str]) -> Iterator[str]:
@@ -53,6 +62,67 @@ def is_elf(path: str) -> bool:
             return file.read(len(MAGIC)) == MAGIC
     except OSError:
         return False
+
+
+def machine(path: str) -> int | None:
+    """Returns the e_machine of an ELF file's header, or None when the
+    header cannot be read.
+
+    e_machine is in the byte order that e_ident[EI_DATA] gives.
+    """
+    end = E_MACHINE + 2
+    try:
+        with open(path, "rb") as file:
+            header = file.read(end)
+    except OSError:
+        return None
+    if len(header) < end or header[EI_DATA] not in (ELFDATA2LSB, ELFDATA2MSB):
+        return None
+    order = "little" if header[EI_DATA] == ELFDATA2LSB else "big"
+    return int.from_bytes(header[E_MACHINE:end], order)
+
+
+def audit(
+    paths: Sequence[str],
+    file_errors: Callable[[str], list[str] | None],
+    summary: Callable[[int, int, str], str],
+) -> int:
+    """Checks the ELF files under the given paths with one rule, reporting
+    each error.
+
+    Also fails when there is no ELF file at all (a wrong path).
+
+    Args:
+        paths: Files or directories.
+        file_errors: The rule: the errors of one ELF file, or None when the
+            rule skips it.
+        summary: The closing line, from the number of files the rule
+            checked, the number of ELF files and the paths as shown.
+
+    Returns:
+        0 when no file has an error and there is an ELF file; 1 otherwise.
+
+    Raises:
+        StepError: What file_errors raises.
+    """
+    status = 0
+    count = 0
+    checked = 0
+    for path in files(paths):
+        count += 1
+        errors = file_errors(path)
+        if errors is None:
+            continue
+        checked += 1
+        for message in errors:
+            github.error(message)
+            status = 1
+    shown = " ".join(paths)
+    if not count:
+        github.error(f"no ELF file under {shown}")
+        status = 1
+    print(summary(checked, count, shown), flush=True)
+    return status
 
 
 def run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:

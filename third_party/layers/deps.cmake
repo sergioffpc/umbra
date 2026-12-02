@@ -25,6 +25,11 @@
 # The target CPU of every dependency, umbra's own (cmake/UmbraCompiler.cmake,
 # docs/adr/0029-linux-arm64-is-a-native-target.md), by the processor the
 # layer is built on: -march=x86-64-v3 on amd64, -mcpu=apple-m2 on arm64.
+# The flag reaches the C, C++ and CUDA host compilers only: ISPC, which
+# compiles Open Image Denoise's CPU kernels, tunes for the build machine
+# unless it gets its own --cpu (config/oidn.cmake), and
+# python3 -m forge audit --no-sve checks that the arm64 image holds no SVE
+# that the M2 would trip on.
 # The layer also hands the processor to config/<dependency>.cmake, as
 # UMBRA_DEPS_PROCESSOR, for the options that differ: an initial cache runs
 # before its project knows CMAKE_SYSTEM_PROCESSOR.

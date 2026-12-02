@@ -228,6 +228,7 @@ class Options:
     markdown: str | None = None
     no_gcc_runtime: tuple[str, ...] = ()
     no_libcuda: tuple[str, ...] = ()
+    no_sve: tuple[str, ...] = ()
     pin: str = ""
     pin_devcontainer: str = ""
     pin_tag: str = ""
@@ -789,6 +790,11 @@ def no_gcc_runtime(options: Options) -> list[Step]:
 def no_libcuda(options: Options) -> list[Step]:
     """Returns the step that checks ELF files for the CUDA driver."""
     return [Call("forge.no_libcuda", options.no_libcuda)]
+
+
+def no_sve(options: Options) -> list[Step]:
+    """Returns the step that checks arm64 ELF files for SVE."""
+    return [Call("forge.no_sve", options.no_sve)]
 
 
 def pull_request(options: Options) -> list[Step]:
@@ -1605,6 +1611,25 @@ AUDIT = Command(
                 "check the ELF files under each PATH, a file or directory",
                 metavar="PATH",
                 nargs="+",
+            ),
+        ),
+        Flavor(
+            "Check that no arm64 ELF file under the paths needs SVE, except"
+            " in the functions selected at run time after detecting it.",
+            no_sve,
+            "--no-sve /opt/umbra",
+            flag=Arg(
+                ("--no-sve",),
+                "no_sve",
+                "check the arm64 ELF files under each PATH, a file or"
+                " directory",
+                metavar="PATH",
+                nargs="+",
+            ),
+            details=(
+                "The arm64 image runs on the Apple M2, which has no SVE. A"
+                " function named *_sve or *_sve2 may use it: libaom selects"
+                " those only after detecting SVE."
             ),
         ),
     ),

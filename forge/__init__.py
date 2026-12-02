@@ -18,8 +18,9 @@ of a release branch), ``changes`` (which jobs a pull request needs), ``image``
 (the pinned image), ``gpu_module`` (the GPU module of a build tree),
 ``no_gcc_runtime`` and ``no_libcuda`` (the libraries that ELF files need, read
 by ``elf``) and ``modules`` (an acyclic target graph). Those of the deps and
-submodules workflows: ``layer_image`` (the reference of a layer image),
-``published`` (whether an image is published), ``checkout_submodules``,
+submodules workflows: ``no_sve`` (the SVE instructions of arm64 ELF files),
+``layer_image`` (the reference of a layer image), ``published`` (whether an
+image is published), ``checkout_submodules``,
 ``buildkit_cache`` (BuildKit cache mounts), ``verify_toolchain`` (the toolchain
 image), ``pin_devcontainer`` (the pin commit) and ``bump_submodules`` (the
 submodule bump pull requests). Those of the release workflow: ``release_tag``
