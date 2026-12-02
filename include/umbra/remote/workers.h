@@ -926,9 +926,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // when a device of the coordinator's has taken from them; waits on mutex_
   // itself.
   std::condition_variable_any changed_;
-  // Rung as a worker's leave or loss returns passes, which a device of the
-  // coordinator's comes back for (device::RemoteWorkers::return_bell); it
-  // takes no lock.
+  // Rung by each product's returned passes as passes come back to it
+  // (ReturnedPasses::Return), on a worker's leave, its loss or a film that
+  // never came, which a device of the coordinator's comes back for
+  // (device::RemoteWorkers::return_bell); it takes no lock.
   core::Bell return_bell_;
   // Every worker that joined, by session id; none is removed before the
   // destructor, so a Member* stays valid.

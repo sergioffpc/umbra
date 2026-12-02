@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 
@@ -66,9 +67,12 @@ struct Coordinator {
   std::mutex woken_mutex;
   // The wait the devices wake.
   std::condition_variable_any woken;
+  // What a return rings, which a device of the coordinator's waiting for
+  // its next frame waits on.
+  core::Bell returns;
   // The returned passes of `passes`, which keeps them; never null.
   ReturnedPasses* returned = &passes.ContinueWith(
-      std::make_unique<ReturnedPasses>(passes, woken_mutex, woken));
+      std::make_unique<ReturnedPasses>(passes, woken_mutex, woken, returns));
 };
 
 // A block taken for a worker and partly returned: the next block is the
@@ -89,6 +93,25 @@ TEST(ReturnedPassesTest, HandsOutAReturnedRangeBeforeNewPasses) {
   EXPECT_EQ(std::pair(first.first, first.end), std::pair(1U, 3U));
   EXPECT_EQ(std::pair(second.first, second.end), std::pair(3U, 4U));
   EXPECT_EQ(std::pair(third.first, third.end), std::pair(4U, 9U));
+}
+
+// A device of the coordinator's that has left the product waits for its
+// next frame on a bell, which must ring whatever path returns passes: a
+// leave, a loss, or a film that never came. A return of passes rings it, a
+// return of none does not.
+TEST(ReturnedPassesTest, ARangeReturnedRingsTheBell) {
+  Coordinator coordinator(10);
+  ReturnedPasses& passes = *coordinator.returned;
+  static_cast<void>(passes.TakeBlock(4));
+  const std::uint32_t before = coordinator.returns.rings();
+
+  passes.Return({.first = 4, .end = 4});
+  const std::uint32_t after_none = coordinator.returns.rings();
+  passes.Return({.first = 1, .end = 4});
+
+  EXPECT_EQ(after_none, before);
+  EXPECT_NE(coordinator.returns.rings(), after_none);
+  EXPECT_TRUE(passes.HasReturned());
 }
 
 // Every pass is taken once every pass of the counter is taken, none is
