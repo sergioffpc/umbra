@@ -62,6 +62,7 @@
 #include <string_view>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/film.h"
 #include "umbra/device/pass_counter.h"
@@ -82,14 +83,17 @@ class ReturnedPasses final : public device::PassFeed {
  public:
   // The returned passes of `passes`' product, none at first, whose devices
   // wake `woken`, under `woken_mutex`, once they have taken a batch here or
-  // found none. `woken_mutex` and `woken` outlive it; `passes` outlives
-  // every call made to it, as a counter that keeps it does
-  // (device::PassCounter::ContinueWith). The waits on `woken` thus see the
-  // passes spent with no polling.
+  // found none, and whose returns ring `returns` once a range is returned
+  // (device::RemoteWorkers::return_bell). `woken_mutex`, `woken` and
+  // `returns` outlive it; `passes` outlives every call made to it, as a
+  // counter that keeps it does (device::PassCounter::ContinueWith). The
+  // waits on `woken` thus see the passes spent, and those on `returns` the
+  // passes returned, with no polling.
   ReturnedPasses(device::PassCounter& passes UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::mutex& woken_mutex UMBRA_LIFETIME_CAPTURE_BY_THIS,
                  std::condition_variable_any& woken
-                     UMBRA_LIFETIME_CAPTURE_BY_THIS);
+                     UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                 core::Bell& returns UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // Takes a block of `size` passes, at least 1, for a worker: the first
   // passes of a returned range when there is one, else new passes from the
@@ -102,8 +106,9 @@ class ReturnedPasses final : public device::PassFeed {
 
   // Gives back `range`, held passes not reported taken, which a worker that
   // left did not render or a worker lost did not send in a film, for the
-  // next block or device to take. They are held no more. It allocates,
-  // outside the hot path.
+  // next block or device to take, and rings the bell of returns when
+  // `range` holds a pass: every path that gives passes back comes here.
+  // They are held no more. It allocates, outside the hot path.
   void Return(device::PassBatch range) UMBRA_EXCLUDES(mutex_);
 
   // Counts `passes` that a worker reported taken into the counter's
@@ -183,6 +188,9 @@ class ReturnedPasses final : public device::PassFeed {
   std::mutex* woken_mutex_;
   // What a device wakes once it has taken its batch here; never null.
   std::condition_variable_any* woken_;
+  // What a return of passes rings, which a device of the coordinator's
+  // that has left the product waits on for its next frame; never null.
+  core::Bell* returns_;
   // Guards the returned ranges and the passes held.
   mutable std::mutex mutex_;
   // The ranges returned and not yet taken again, in no order.

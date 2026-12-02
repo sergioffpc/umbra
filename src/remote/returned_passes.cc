@@ -33,6 +33,7 @@
 #include <mutex>
 #include <string_view>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/log.h"
 #include "umbra/device/film.h"
 #include "umbra/device/pass_counter.h"
@@ -41,8 +42,12 @@ namespace umbra::remote {
 
 ReturnedPasses::ReturnedPasses(device::PassCounter& passes,
                                std::mutex& woken_mutex,
-                               std::condition_variable_any& woken)
-    : passes_(&passes), woken_mutex_(&woken_mutex), woken_(&woken) {}
+                               std::condition_variable_any& woken,
+                               core::Bell& returns)
+    : passes_(&passes),
+      woken_mutex_(&woken_mutex),
+      woken_(&woken),
+      returns_(&returns) {}
 
 device::PassBatch ReturnedPasses::TakeBlock(std::uint32_t size) {
   const std::scoped_lock lock(mutex_);
@@ -60,9 +65,14 @@ void ReturnedPasses::Return(device::PassBatch range) {
   if (range.IsEmpty()) {
     return;
   }
-  const std::scoped_lock lock(mutex_);
-  TakeOff(unreported_, range.size(), "returned");
-  returned_.push_back(range);
+  {
+    const std::scoped_lock lock(mutex_);
+    TakeOff(unreported_, range.size(), "returned");
+    returned_.push_back(range);
+  }
+  // Once the range can be taken: a device that comes back on the ring
+  // finds it.
+  returns_->Ring();
 }
 
 void ReturnedPasses::Count(std::uint64_t passes) {

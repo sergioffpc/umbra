@@ -56,6 +56,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
@@ -522,9 +523,16 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
         EXPECT_TRUE(rendered.has_value())
             << (rendered.has_value() ? "" : rendered.error().message());
       }
-      while (held.has_value() && !rendered_on_workers.load()) {
+      // Between products, as the frame pipeline does, it comes back when
+      // Workers rings that passes came back, and once it is done.
+      const core::Bell& returns = workers.return_bell();
+      while (held.has_value()) {
+        const std::uint32_t seen = returns.rings();
+        if (rendered_on_workers.load()) {
+          break;
+        }
         go_back(products.size());
-        std::this_thread::sleep_for(kBatchTime);
+        returns.AwaitRingAfter(seen);
       }
     });
   }
@@ -570,6 +578,7 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
   }
   lanes.clear();
   rendered_on_workers.store(true);
+  workers.return_bell().Ring();
   threads.clear();
 }
 
