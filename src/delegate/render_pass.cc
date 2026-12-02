@@ -647,6 +647,9 @@ struct RenderPass::Prepared {
            const pxr::HdRenderPassAovBindingVector& bindings)
       : bound(BoundVarsOf(*pass.product_, bindings)),
         denoise(DenoiseBuffersOf(bindings)),
+        copies(pass.tracking_.progress != nullptr
+                   ? &pass.tracking_.progress->answers()
+                   : nullptr),
         frame(FrameOf(*pass.product_, *pass.frame_, bound.rendered, copies)),
         // The devices plan the same layout; without one, for too many vars,
         // they all fail, and nothing is merged.
@@ -684,7 +687,8 @@ struct RenderPass::Prepared {
   DenoiseBuffers denoise;
   // What the display and a checkpoint ask the devices for copies of their
   // films with: no device copies its film between two batches unless one
-  // of them raises it.
+  // of them raises it. The answers ring the bell of the progress of the
+  // product's frame, which a checkpoint waits on.
   device::CopyRequest copies;
   // The product's frame parameters, and how its films lay out its vars.
   device::FrameParameters frame;

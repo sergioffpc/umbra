@@ -6,9 +6,12 @@
 //
 // 1. Under each frame's lock in turn, it raises a copy request of every
 //    product rendering, of every frame in progress.
-// 2. Holding no lock, it waits, polling every few milliseconds, until each
+// 2. Holding no lock, it waits on each frame's bell in turn, until each
 //    device to wait for has a copy that answers the request, or its render
-//    has returned, or the product, or its frame, has ended. A device copies
+//    has returned, or the product, or its frame, has ended: each of those
+//    rings the bell. A frame found answered is not looked at again while
+//    the next is waited for: a device that begins a product meanwhile adds
+//    only the passes its copy holds (step 3). A device copies
 //    its film after the batch it is rendering, so the wait lasts about one
 //    batch.
 // 3. Under each frame's lock in turn, it builds the checkpoint: a product
@@ -30,7 +33,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -40,10 +42,10 @@
 #include <span>
 #include <stop_token>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/frame_parameters.h"
@@ -53,10 +55,6 @@
 
 namespace umbra::delegate::internal {
 namespace {
-
-// How often a checkpoint looks whether the devices have copied their films:
-// short beside a batch, long beside a look.
-constexpr std::chrono::milliseconds kPoll{5};
 
 // The values of `product`'s var `var` over its data window.
 std::size_t ValuesOf(const ProgressProduct& product, const ProgressVar& var) {
@@ -132,6 +130,24 @@ FileStamp StampOf(const std::string& path) {
   };
 }
 
+// Waits on `progress`'s bell until the wait for every one of `raised` is
+// over (FrameProgress::IsAnswered), or until `stop`, which rings the bell.
+void AwaitAnswered(FrameProgress& progress,
+                   std::span<const FrameProgress::Raised> raised,
+                   const std::stop_token& stop) {
+  core::Bell& answers = progress.answers();
+  const std::stop_callback woken(stop, [&answers] { answers.Ring(); });
+  for (;;) {
+    // Read before the look, so that an answer the look misses ends the
+    // wait at once.
+    const std::uint32_t seen = answers.rings();
+    if (stop.stop_requested() || progress.IsAnswered(raised)) {
+      return;
+    }
+    answers.AwaitRingAfter(seen);
+  }
+}
+
 }  // namespace
 
 FrameProgress::FrameProgress(std::optional<double> frame,
@@ -178,6 +194,8 @@ void FrameProgress::EndProduct(std::size_t index,
     return;
   }
   entry->rendering.reset();
+  // A checkpoint waits for the product no more.
+  answers_.Ring();
   if (!ranges.has_value()) {
     entry->stage = Stage::kPending;
     return;
@@ -192,6 +210,7 @@ void FrameProgress::End() {
   frame_stage_ = FrameStage::kEnded;
   // What the entries view goes with the frame.
   entries_.clear();
+  answers_.Ring();
 }
 
 std::vector<FrameProgress::Raised> FrameProgress::Raise() {
@@ -278,15 +297,10 @@ void AwaitCopies(std::span<const std::shared_ptr<FrameProgress>> frames,
   for (const std::shared_ptr<FrameProgress>& progress : frames) {
     raised.push_back(progress->Raise());
   }
-  const auto answered = [&frames, &raised] {
-    return std::ranges::all_of(
-        std::views::zip(frames, raised), [](const auto& pair) {
-          const auto& [progress, requests] = pair;
-          return requests.empty() || progress->IsAnswered(requests);
-        });
-  };
-  while (!stop.stop_requested() && !answered()) {
-    std::this_thread::sleep_for(kPoll);
+  for (const auto& [progress, requests] : std::views::zip(frames, raised)) {
+    if (!requests.empty()) {
+      AwaitAnswered(*progress, requests, stop);
+    }
   }
 }
 

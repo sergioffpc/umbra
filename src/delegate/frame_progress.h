@@ -22,7 +22,9 @@
 // holds, so a device that starts the product after the wait adds to the
 // checkpoint exactly the passes its copy holds, if it makes one. Neither
 // thread waits for the other but for the short spans under a progress's
-// lock.
+// lock. The checkpoints' thread waits on the progress's bell
+// (include/umbra/core/bell.h), which a device rings as it answers the
+// request or returns, and the progress as a product or the frame ends.
 
 #ifndef UMBRA_DELEGATE_FRAME_PROGRESS_H_
 #define UMBRA_DELEGATE_FRAME_PROGRESS_H_
@@ -39,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/device/film.h"
@@ -143,6 +146,9 @@ class FrameProgress {
   // nothing from then on, and a checkpoint leaves it out.
   void End() UMBRA_EXCLUDES(mutex_);
 
+  // See answers_; it lasts as long as the progress.
+  [[nodiscard]] core::Bell& answers() UMBRA_LIFETIMEBOUND { return answers_; }
+
   // Raises a copy request of every product rendering, for a checkpoint;
   // none once the frame has ended.
   [[nodiscard]] std::vector<Raised> Raise() UMBRA_EXCLUDES(mutex_);
@@ -197,6 +203,10 @@ class FrameProgress {
 
   // The frame's time code.
   std::optional<double> frame_;
+  // What every copy request of the frame's products rings as a device
+  // answers it (device::CopyRequest), and the progress as a product or the
+  // frame ends: what a checkpoint waits on.
+  core::Bell answers_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // Its products, in the settings' order.
@@ -210,11 +220,11 @@ class FrameProgress {
   FrameStage frame_stage_ UMBRA_GUARDED_BY(mutex_) = FrameStage::kInProgress;
 };
 
-// Waits, holding no frame's lock, for the copies of the films of every
-// product rendering of `frames`, the progress of each frame in progress:
-// raises a copy request of each, then waits until each device to wait for
-// has made one, returned or not begun, or its product or frame has ended,
-// or until `stop`.
+// Waits, holding no lock, for the copies of the films of every product
+// rendering of `frames`, the progress of each frame in progress: raises a
+// copy request of each, then waits until each device to wait for has made
+// one, returned or not begun, or its product or frame has ended, or until
+// `stop`; woken by each frame's bell (FrameProgress::answers).
 void AwaitCopies(std::span<const std::shared_ptr<FrameProgress>> frames,
                  const std::stop_token& stop);
 

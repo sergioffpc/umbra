@@ -434,7 +434,8 @@ through the same request, every 250 ms; a copy answers every request
 raised before it, the display's and a checkpoint's alike, and a device that
 nothing asks copies its film once, after its last batch. The checkpoints'
 thread (`apps/umbra/checkpoint_thread.h`) raises the request, waits until every
-device has copied or returned, merges, and has `resume`
+device has copied or returned, woken by a bell each rings as it does
+(`include/umbra/core/bell.h`), merges, and has `resume`
 (`include/umbra/resume/checkpoint_file.h`) write the parts through
 `ext::oiio`, with the run's identity in every header: umbra's version and
 commit, the scene and settings, the SHA-1 of every layer, and the size and
@@ -712,9 +713,10 @@ finds a worker with nothing left to render, and each `Render` waits for
 the films of its own product while the workers that left it render the
 next. The passes a worker returns as it leaves, or fails, need a device
 that holds their frame. With devices of its own, the coordinator's devices
-come back for them: before each product it starts, and while it waits for
-the next frame, a device of the frame pipeline looks at the products it
-has left, of its frame and of the one before, and renders the passes
+come back for them: before each product it starts, and, while it waits
+for the next frame, whenever `Workers` rings the bell of passes returned
+(`RemoteWorkers::return_bell`), a device of the frame pipeline looks at the
+products it has left, of its frame and of the one before, and renders the passes
 returned to one into a film of its own, which it combines with its first
 film of the product. When it holds a later frame and no other device of
 the coordinator's still holds the product's, `RemoteWorkers::RebuildTo`

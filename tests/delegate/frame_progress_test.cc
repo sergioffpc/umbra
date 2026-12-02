@@ -9,7 +9,8 @@
 // every product rendering, each with exactly the passes its devices' films
 // hold, and waits for no device that has not begun a product: that device
 // may still be on the product before, and its film of this one holds
-// nothing yet.
+// nothing yet. It waits for the others on a bell, woken as each answers
+// its request or returns.
 
 #include "frame_progress.h"
 
@@ -17,14 +18,17 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <stop_token>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -65,9 +69,10 @@ std::vector<CheckpointFrame> Taken(
   return internal::CheckpointOf(frames, &last, {}, frame);
 }
 
-// A product rendering on two devices: what its devices hand the host.
+// A product rendering on two devices, of a frame whose progress is
+// `progress`: what its devices hand the host.
 struct Rendering {
-  Rendering() {
+  explicit Rendering(FrameProgress& progress) : copies(&progress.answers()) {
     layout.count = 1;
     layout.floats = 1;
     for (DeviceWatch& watch : watches) {
@@ -75,19 +80,30 @@ struct Rendering {
     }
   }
 
+  // Has the `index`th device, begun, copy its film holding the passes of
+  // `ranges`, whose mean is `mean`, as the answer to request `request`.
+  void Copied(std::size_t index, const device::PassRanges& ranges, float mean,
+              std::uint64_t request) {
+    watches.at(index).begun.store(true);
+    ASSERT_TRUE(films.at(index)
+                    .Write(
+                        1, ranges,
+                        [mean](std::span<float> into) {
+                          into.front() = mean;
+                          return std::expected<void, core::Error>();
+                        },
+                        request)
+                    .has_value());
+    copies.Answered();
+  }
+
   // Has the `index`th device hold the passes of `ranges`, whose mean is
   // `mean`, and return: it copies nothing more.
   void Returned(std::size_t index, const device::PassRanges& ranges,
                 float mean) {
-    ASSERT_TRUE(films.at(index)
-                    .Write(1, ranges,
-                           [mean](std::span<float> into) {
-                             into.front() = mean;
-                             return std::expected<void, core::Error>();
-                           })
-                    .has_value());
-    watches.at(index).begun.store(true);
+    Copied(index, ranges, mean, 0);
     watches.at(index).done.store(true);
+    copies.Answered();
   }
 
   // What FrameProgress::BeginProduct reads.
@@ -106,12 +122,23 @@ struct Rendering {
   device::CopyRequest copies;
 };
 
+// Whether `holds` came to hold within a few seconds, which a wait that
+// misses its wake never does.
+bool InTime(const std::function<bool()>& holds) {
+  constexpr std::chrono::seconds kPatience{10};
+  const auto deadline = std::chrono::steady_clock::now() + kPatience;
+  while (!holds() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  return holds();
+}
+
 TEST(FrameProgressTest, ACheckpointHoldsEveryProductRendering) {
   const std::vector<ProgressProduct> products{OnePixel(8), OnePixel(8)};
   const std::array frames{FrameOf(1.0, products)};
   FrameProgress& progress = *frames.front();
-  Rendering first;
-  Rendering second;
+  Rendering first(progress);
+  Rendering second(progress);
   progress.BeginProduct(0, first.View());
   progress.BeginProduct(1, second.View());
   // The first device moved on to product 1; the second still renders
@@ -137,7 +164,7 @@ TEST(FrameProgressTest, ACheckpointHoldsEveryProductRendering) {
 TEST(FrameProgressTest, ACheckpointWaitsForNoDeviceThatHasNotBegun) {
   const std::vector<ProgressProduct> products{OnePixel(8)};
   const std::array frames{FrameOf(1.0, products)};
-  Rendering rendering;
+  Rendering rendering(*frames.front());
   frames.front()->BeginProduct(0, rendering.View());
   // The first device has returned. The second, awaited, has neither begun
   // nor copied anything for the request the checkpoint raises: were a
@@ -152,12 +179,49 @@ TEST(FrameProgressTest, ACheckpointWaitsForNoDeviceThatHasNotBegun) {
             (device::PassRanges{{.first = 0, .end = 3}}));
 }
 
+// A checkpoint taken while both devices render waits for their answers on
+// the frame's bell: it wakes as the first copies its film for the request,
+// and as the second returns without a copy, and holds both films' passes.
+TEST(FrameProgressTest, ACheckpointWakesAsEachDeviceAnswers) {
+  const std::vector<ProgressProduct> products{OnePixel(8)};
+  const std::array frames{FrameOf(1.0, products)};
+  Rendering rendering(*frames.front());
+  frames.front()->BeginProduct(0, rendering.View());
+  for (DeviceWatch& watch : rendering.watches) {
+    watch.begun.store(true);
+  }
+  std::atomic<bool> taken{false};
+  std::vector<CheckpointFrame> checkpoint;
+  {
+    // Stopped, and so woken, as it is destroyed, should a wake be missed.
+    const std::jthread checkpoints([&](const std::stop_token& stop) {
+      AwaitCopies(frames, stop);
+      checkpoint = CheckpointOf(frames, &products, {}, 1.0);
+      taken.store(true);
+    });
+    ASSERT_TRUE(InTime([&] { return rendering.copies.generation() > 0; }));
+
+    rendering.Copied(0, {{.first = 0, .end = 3}}, 1.0F,
+                     rendering.copies.generation());
+    rendering.Returned(1, {{.first = 3, .end = 5}}, 3.5F);
+
+    EXPECT_TRUE(InTime([&] { return taken.load(); }));
+  }
+
+  ASSERT_EQ(checkpoint.size(), 1U);
+  EXPECT_EQ(checkpoint.front().products.at(0).ranges,
+            (device::PassRanges{{.first = 0, .end = 5}}));
+  // (3 · 1 + 2 · 3.5) / 5: the mean of passes 0 to 4.
+  EXPECT_FLOAT_EQ(checkpoint.front().products.at(0).vars.at(0).means.at(0),
+                  2.0F);
+}
+
 TEST(FrameProgressTest, AnEndedProductHoldsItsBuffersAndLeavesTheOthers) {
   const std::vector<ProgressProduct> products{OnePixel(4), OnePixel(4)};
   const std::array frames{FrameOf(1.0, products)};
   FrameProgress& progress = *frames.front();
-  Rendering first;
-  Rendering second;
+  Rendering first(progress);
+  Rendering second(progress);
   progress.BeginProduct(0, first.View());
   progress.BeginProduct(1, second.View());
   second.Returned(0, {{.first = 0, .end = 1}}, 0.0F);
@@ -181,8 +245,8 @@ TEST(FrameProgressTest, AnEndedProductHoldsItsBuffersAndLeavesTheOthers) {
 TEST(FrameProgressTest, ACheckpointHoldsBothFramesInProgress) {
   const std::vector<ProgressProduct> products{OnePixel(8)};
   const std::array frames{FrameOf(1.0, products), FrameOf(2.0, products)};
-  Rendering older;
-  Rendering newer;
+  Rendering older(*frames.at(0));
+  Rendering newer(*frames.at(1));
   frames.at(0)->BeginProduct(0, older.View());
   frames.at(1)->BeginProduct(0, newer.View());
   older.Returned(0, {{.first = 0, .end = 8}}, 3.5F);

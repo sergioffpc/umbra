@@ -53,14 +53,15 @@
 // A worker that leaves, or fails, returns the passes it did not render
 // (include/umbra/remote/returned_passes.h), maybe after every device of this
 // machine has left their product. Such a device comes back for them: before
-// each product it starts, and while it waits for the next frame, it looks
-// at the products it has left, of its frame and of the one before, and
-// renders the passes returned to one into a film of its own, which it then
-// combines with its first film of the product, as one film of both their
-// passes. A device that holds a later frame than the product's, when no
-// other device of this machine still holds the product's, has its render
-// data rebuilt to that frame first, from the snapshot the workers' device
-// keeps of it, and moved forward again after
+// each product it starts, and, while it waits for the next frame, whenever
+// the workers' device rings that passes came back
+// (device::RemoteWorkers::return_bell), it looks at the products it has left,
+// of its frame and of the one before, and renders the passes returned to
+// one into a film of its own, which it then combines with its first film
+// of the product, as one film of both their passes. A device that holds a later
+// frame than the product's, when no other device of this machine still holds
+// the product's, has its render data rebuilt to that frame first, from the
+// snapshot the workers' device keeps of it, and moved forward again after
 // (device::RemoteWorkers::RebuildTo): so a returned pass is always
 // rendered, and from the frame's own scene.
 

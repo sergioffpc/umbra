@@ -130,6 +130,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
@@ -1234,6 +1235,9 @@ void Workers::Lose(const Member& member, std::string_view why) {
     Reassign();
   }
   changed_.notify_all();
+  if (passes.returned > 0) {
+    return_bell().Ring();
+  }
   // Its readers find its connections closed: nothing more of it is taken
   // in.
   member.control->Close();
@@ -1715,6 +1719,9 @@ void Workers::Leave(Member& member, std::span<const std::byte> payload) {
     Reassign();
   }
   changed_.notify_all();
+  if (returned > 0) {
+    return_bell().Ring();
+  }
   FlushOutboxes();
   UMBRA_LOG_INFO(kCluster, "{} left the run{}", member.Describe(),
                  returned > 0 ? std::format(", returning {} passes",
