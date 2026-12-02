@@ -50,6 +50,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/device/change_set.h"
+#include "umbra/device/film.h"
 #include "umbra/device/render_data.h"
 #include "wire.h"
 
@@ -1309,6 +1310,56 @@ TEST(ChangeSetWireTest, ALengthPastTheEndIsRefused) {
 
   ExpectRefused(payload);
 }
+
+// --- Layout ----------------------------------------------------------------
+
+// A coordinator and its workers may be of two architectures whose
+// compilers lay out one struct differently, so no struct crosses as the
+// bytes of the object (src/remote/wire.h): a struct put whole, or an array
+// of structs, does not compile. These checks fail the build, not a test.
+
+// Whether `WireWriter::Put` takes a T.
+template <typename T>
+concept Puttable =
+    requires(WireWriter& writer, const T& value) { writer.Put(value); };
+
+// Whether `WireReader::Get` gives a T.
+template <typename T>
+concept Gettable = requires(WireReader& reader) { reader.Get<T>(); };
+
+// Whether `WireWriter::PutArray` takes an array of T.
+template <typename T>
+concept ArrayPuttable = requires(WireWriter& writer, std::span<const T> items) {
+  writer.PutArray(items);
+};
+
+// Whether `WireReader::GetArray` gives an array of T.
+template <typename T>
+concept ArrayGettable = requires(WireReader& reader) { reader.GetArray<T>(); };
+
+static_assert(Puttable<std::uint8_t> && Puttable<std::int32_t> &&
+              Puttable<std::uint64_t> && Puttable<float> && Puttable<double> &&
+              Puttable<device::Projection> && Puttable<TextureId>);
+static_assert(Gettable<std::uint32_t> && Gettable<double> &&
+              Gettable<device::Sidedness>);
+static_assert(ArrayPuttable<float> && ArrayPuttable<std::uint32_t> &&
+              ArrayPuttable<LightId>);
+static_assert(ArrayGettable<std::int32_t> && ArrayGettable<MaterialId>);
+
+// A bool's width is the compiler's to choose: it crosses as a byte.
+static_assert(!Puttable<bool> && !Gettable<bool>);
+// A char is signed on amd64 and unsigned on arm64: one byte, two values.
+static_assert(!Puttable<char> && !Gettable<char>);
+static_assert(!Puttable<device::Color> && !Gettable<device::Color>);
+static_assert(!Puttable<device::IdCounts> && !Gettable<device::IdCounts>);
+static_assert(!Puttable<Light::Sphere> && !Gettable<Light::Portal>);
+static_assert(!Puttable<std::array<float, 3>> &&
+              !Gettable<std::array<double, 2>>);
+static_assert(!ArrayPuttable<Float3> && !ArrayGettable<Float3>);
+static_assert(!ArrayPuttable<device::Triangle> &&
+              !ArrayGettable<device::Triangle>);
+static_assert(!ArrayPuttable<device::PassBatch> &&
+              !ArrayGettable<device::PassBatch>);
 
 }  // namespace
 }  // namespace umbra::remote::internal

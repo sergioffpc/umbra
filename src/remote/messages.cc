@@ -4,15 +4,15 @@
 // How the messages of src/remote/messages.h are written and read.
 //
 // 1. Each writer puts its fields in the order the table of the header
-//    gives; durations cross as nanoseconds, enums as their underlying
-//    numbers, a var as its source and its channels.
+//    gives, every struct member by member (src/remote/wire.h); durations
+//    cross as nanoseconds, enums as their underlying numbers, a var as its
+//    source and its channels, a batch of passes as its first and its end.
 // 2. Each reader takes them in the same order, checks each enum against its
 //    last enumerator, and refuses a payload that fails a read or holds
 //    bytes after the message.
 
 #include "messages.h"
 
-#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -62,7 +62,8 @@ std::expected<T, Error> Checked(const WireReader& reader,
 }
 
 void WriteImage(const device::Image& image, WireWriter& out) {
-  out.Put(image.resolution);
+  out.Put(image.resolution.at(0));
+  out.Put(image.resolution.at(1));
   out.Put(image.window.x_min);
   out.Put(image.window.y_min);
   out.Put(image.window.x_end);
@@ -71,9 +72,26 @@ void WriteImage(const device::Image& image, WireWriter& out) {
   out.Put(image.aspect_ratio_conform_policy);
 }
 
+// Writes `batch`: its first pass, then its end.
+void WriteBatch(const device::PassBatch& batch, WireWriter& out) {
+  out.Put(batch.first);
+  out.Put(batch.end);
+}
+
+// The bytes WriteBatch writes for a batch.
+constexpr std::uint64_t kBatchBytes = 2 * sizeof(std::uint32_t);
+
+// The next batch, as WriteBatch wrote it.
+device::PassBatch ReadBatch(WireReader& reader) {
+  return {
+      .first = reader.Get<std::uint32_t>(),
+      .end = reader.Get<std::uint32_t>(),
+  };
+}
+
 device::Image ReadImage(WireReader& reader) {
   device::Image image;
-  image.resolution = reader.Get<std::array<std::int32_t, 2>>();
+  image.resolution = {reader.Get<std::int32_t>(), reader.Get<std::int32_t>()};
   image.window.x_min = reader.Get<std::int32_t>();
   image.window.y_min = reader.Get<std::int32_t>();
   image.window.x_end = reader.Get<std::int32_t>();
@@ -247,8 +265,7 @@ std::expected<BlockRequest, Error> ReadBlockRequest(
 
 void WriteBlock(const BlockMessage& block, WireWriter& out) {
   out.Put(block.product);
-  out.Put(block.block.first);
-  out.Put(block.block.end);
+  WriteBatch(block.block, out);
 }
 
 std::expected<BlockMessage, Error> ReadBlock(
@@ -256,8 +273,7 @@ std::expected<BlockMessage, Error> ReadBlock(
   WireReader reader(payload);
   BlockMessage block;
   block.product = reader.Get<std::uint32_t>();
-  block.block.first = reader.Get<std::uint32_t>();
-  block.block.end = reader.Get<std::uint32_t>();
+  block.block = ReadBatch(reader);
   return Checked(reader, cluster::MessageKind::kBlock, block);
 }
 
@@ -266,7 +282,10 @@ void WriteFilm(const FilmHeader& header, std::span<const float> means,
   out.Put(header.product);
   out.Put(header.passes);
   out.Put(static_cast<std::int64_t>(header.work.count()));
-  out.PutArray(std::span<const std::chrono::nanoseconds>(header.rendering));
+  out.Put<std::uint64_t>(header.rendering.size());
+  for (const std::chrono::nanoseconds rendering : header.rendering) {
+    out.Put<std::int64_t>(rendering.count());
+  }
   out.Put(header.floats);
   out.PutBytes(std::as_bytes(means));
 }
@@ -277,7 +296,11 @@ std::expected<FilmMessage, Error> ReadFilm(std::span<const std::byte> payload) {
   film.header.product = reader.Get<std::uint32_t>();
   film.header.passes = reader.Get<std::uint64_t>();
   film.header.work = std::chrono::nanoseconds(reader.Get<std::int64_t>());
-  film.header.rendering = reader.GetArray<std::chrono::nanoseconds>();
+  const std::uint64_t devices = reader.GetCount(sizeof(std::int64_t));
+  for (std::uint64_t index = 0; index < devices && !reader.HasFailed();
+       ++index) {
+    film.header.rendering.emplace_back(reader.Get<std::int64_t>());
+  }
   film.header.floats = reader.Get<std::uint64_t>();
   // The means are the rest of the payload, read in place.
   film.means = reader.rest();
@@ -293,7 +316,10 @@ std::expected<FilmMessage, Error> ReadFilm(std::span<const std::byte> payload) {
 void WriteLeave(const LeaveMessage& leave, WireWriter& out) {
   out.Put(leave.product);
   out.Put(leave.taken);
-  out.PutArray(std::span<const device::PassBatch>(leave.returned));
+  out.Put<std::uint64_t>(leave.returned.size());
+  for (const device::PassBatch& batch : leave.returned) {
+    WriteBatch(batch, out);
+  }
 }
 
 std::expected<LeaveMessage, Error> ReadLeave(
@@ -302,7 +328,10 @@ std::expected<LeaveMessage, Error> ReadLeave(
   LeaveMessage leave;
   leave.product = reader.Get<std::uint32_t>();
   leave.taken = reader.Get<std::uint64_t>();
-  leave.returned = reader.GetArray<device::PassBatch>();
+  const std::uint64_t count = reader.GetCount(kBatchBytes);
+  for (std::uint64_t index = 0; index < count && !reader.HasFailed(); ++index) {
+    leave.returned.push_back(ReadBatch(reader));
+  }
   return Checked(reader, cluster::MessageKind::kLeave, std::move(leave));
 }
 

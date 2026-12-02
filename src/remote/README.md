@@ -64,3 +64,11 @@ written to and read from the network, read into a view over storage of its
 own;
 `wire.h`, the little-endian writer and reader the payloads are built with,
 which views large arrays in place instead of copying them.
+
+The encoding does not depend on how a compiler lays out a struct, so a
+coordinator and its workers may be of different architectures, amd64 and
+arm64: the writer and the reader take numbers of fixed width and enums
+only, and every struct crosses member by member. The arrays of points,
+triangles and matrices cross where they lie, as their bytes, and a check
+as umbra compiles makes those bytes the ones member by member writing
+would give: their numbers one after another, with no padding.

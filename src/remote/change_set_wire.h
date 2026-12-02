@@ -18,11 +18,12 @@
 // and its elements' bytes, each string as its length and its bytes, each
 // list of prims as its count and the prims one after another, each
 // optional as a byte, 1 when a value follows, and each alternative of a
-// variant as a byte, its index, then its value. Points and transforms cross
-// as their bytes, the Float3s with their padding, so the coordinator sends
-// the host copies' arrays where they lie, and only the worker copies them,
-// once, into arrays of its own that hold what the views of the change set
-// it reads point into.
+// variant as a byte, its index, then its value; every struct crosses
+// member by member (src/remote/wire.h). Points, triangles and transforms
+// cross as their numbers, the Float3s with their padding, which are the
+// bytes of their arrays: the coordinator sends the host copies' arrays
+// where they lie, and only the worker copies them, once, into arrays of its
+// own that hold what the views of the change set it reads point into.
 
 #ifndef UMBRA_REMOTE_CHANGE_SET_WIRE_H_
 #define UMBRA_REMOTE_CHANGE_SET_WIRE_H_

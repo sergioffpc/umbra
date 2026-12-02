@@ -9,6 +9,18 @@
 // umbra builds for (include/umbra/cluster/frame.h), so neither end swaps
 // bytes.
 //
+// A coordinator and its workers may be of different architectures, amd64
+// and arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md), whose
+// compilers are free to lay one struct out differently: padding, alignment,
+// the width of a bool. So a field is a number of fixed width or an enum,
+// never a struct: a struct crosses member by member, in the order its
+// encoder puts them, and its bytes on the wire do not depend on its layout
+// in memory. The writer and the reader take numbers and enums alone, so a
+// struct put whole does not compile. An array of structs too large to copy
+// crosses as its bytes only where its encoder checks, as umbra compiles,
+// that they are the bytes member by member writing would give: its numbers
+// one after another, with no padding.
+//
 // A string is its length in bytes, a 64-bit count, then its bytes; an
 // array is its count of elements, then their bytes, one after another. A
 // reader checks every count against the bytes left before it allocates, so
@@ -27,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -44,15 +57,24 @@ namespace umbra::remote::internal {
 
 static_assert(std::endian::native == std::endian::little);
 
+// A type a field holds: an integer, a float or a double, each of one width
+// and one meaning on every host umbra builds for, or an enum, as its
+// underlying integer. A bool, whose width is the compiler's to choose,
+// crosses as a byte; a char and a wchar_t, signed on amd64 and unsigned on
+// arm64, and a long double, whose width differs between them, do not cross.
+template <typename T>
+concept WireNumber =
+    std::is_enum_v<T> || std::same_as<T, float> || std::same_as<T, double> ||
+    (std::integral<T> && !std::same_as<T, bool> && !std::same_as<T, char> &&
+     !std::same_as<T, wchar_t>);
+
 // The payload of a message as it is written: parts to send one after
 // another. Its parts view the arrays it was given, which must outlive the
 // send.
 class WireWriter {
  public:
-  // Writes `value`, a number, an enum or a struct of numbers with no
-  // padding, as its bytes.
-  template <typename T>
-    requires std::is_trivially_copyable_v<T>
+  // Writes `value` as its bytes.
+  template <WireNumber T>
   void Put(const T& value) {
     Copy(std::as_bytes(std::span(&value, 1)));
   }
@@ -64,16 +86,17 @@ class WireWriter {
   }
 
   // Writes `items`: their count, then their bytes, viewed in place when
-  // they are many. Their type must have no padding the bytes would carry
-  // unset: numbers, and structs and arrays of numbers that fill them.
-  template <typename T>
+  // they are many.
+  template <WireNumber T>
   void PutArray(std::span<const T> items UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     Put<std::uint64_t>(items.size());
     View(std::as_bytes(items));
   }
 
   // Writes `bytes` as they are, with no count, viewed in place when they
-  // are many: the elements of an array whose count was written apart.
+  // are many: the elements of an array whose count was written apart, or
+  // an array of structs whose encoder checks, as it compiles, that their
+  // bytes are their members' one after another with no padding.
   void PutBytes(
       std::span<const std::byte> bytes UMBRA_LIFETIME_CAPTURE_BY_THIS) {
     View(bytes);
@@ -146,9 +169,7 @@ class WireReader {
       : rest_(bytes) {}
 
   // The next value of type T, as Put wrote it; T() once failed.
-  template <typename T>
-    requires std::is_trivially_copyable_v<T> &&
-             std::is_default_constructible_v<T>
+  template <WireNumber T>
   [[nodiscard]] T Get() {
     const std::span<const std::byte> bytes = Take(sizeof(T));
     if (bytes.size() != sizeof(T)) {
@@ -183,18 +204,14 @@ class WireReader {
   }
 
   // The next array of T, as PutArray wrote it.
-  template <typename T>
-    requires std::is_trivially_copyable_v<T> &&
-             std::is_default_constructible_v<T>
+  template <WireNumber T>
   [[nodiscard]] std::vector<T> GetArray() {
     return GetElements<T>(Get<std::uint64_t>());
   }
 
   // The next `count` elements of T, written by PutBytes with their count
   // apart.
-  template <typename T>
-    requires std::is_trivially_copyable_v<T> &&
-             std::is_default_constructible_v<T>
+  template <WireNumber T>
   [[nodiscard]] std::vector<T> GetElements(std::uint64_t count) {
     if (count > rest_.size() / sizeof(T)) {
       Fail();
