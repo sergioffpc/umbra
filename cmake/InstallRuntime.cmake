@@ -136,6 +136,7 @@ component("^libtiff" libtiff)
 component("^libusd_" OpenUSD)
 component("^libav(codec|format|util)\\." FFmpeg)
 component("^libaom\\." libaom)
+component("^libabsl_" abseil-cpp)
 
 # nlohmann/json and mjansson/mdns are components without a library:
 # header-only, they are compiled into umbra itself.

@@ -122,6 +122,7 @@ LAYERS = {
                     "robin-map",
                     "json",
                     "mdns",
+                    "abseil-cpp",
                     "libtiff",
                     "pugixml",
                     "ptex",

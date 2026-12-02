@@ -17,7 +17,7 @@
   // fails when it differs from the hash of the current deps inputs. The tag
   // is a manifest list of a linux/amd64 and a linux/arm64 image, and podman
   // pulls the one of the host's architecture.
-  "image": "ghcr.io/sergioffpc/umbra-deps:a083a56655e0ed44",
+  "image": "ghcr.io/sergioffpc/umbra-deps:b57fed899a1f3a21",
 
   // No "hostRequirements.gpu": its probe runs `podman info -f
   // {{.Runtimes.nvidia}}`, a Docker-only field, and podman fails the start.
