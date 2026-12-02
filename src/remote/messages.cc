@@ -31,8 +31,8 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
@@ -133,7 +133,7 @@ void SendHeartbeats(
     const std::stop_token& stop,
     const std::function<std::vector<cluster::Connection*>()>& controls,
     const Clock& clock) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   // An interruptible sleep: it wakes when kPoll passes, or at once when
   // `stop` is requested. The beats follow `clock`, a test's own included.
   std::mutex sleeping;

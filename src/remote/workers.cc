@@ -131,10 +131,10 @@
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
@@ -791,7 +791,7 @@ void Workers::Disconnect(Member& member) {
 }
 
 void Workers::Accept(const std::stop_token& stop) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (!stop.stop_requested()) {
     auto accepted = listener_->Accept(kPoll);
     if (!accepted.has_value()) {
@@ -824,7 +824,7 @@ void Workers::Accept(const std::stop_token& stop) {
 }
 
 void Workers::Serve(Member& member, const std::stop_token& stop) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   auto join = AwaitJoin(*member.control, stop);
   if (!join.has_value()) {
     {
@@ -939,7 +939,7 @@ std::optional<Workers::QueuedChangeSet> Workers::TakeQueued(
 }
 
 void Workers::SendQueued(Member& member, const std::stop_token& stop) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (std::optional<QueuedChangeSet> next = TakeQueued(member, stop)) {
     internal::WireWriter header;
     internal::WriteChangeSetHeader(next->header, header);
@@ -968,7 +968,7 @@ void Workers::AwaitRebuild(const std::stop_token& stop) {
 }
 
 void Workers::QueueRebuilds(const std::stop_token& stop) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (true) {
     AwaitRebuild(stop);
     if (stop.stop_requested()) {
@@ -1104,7 +1104,7 @@ std::size_t Workers::OpenMembers() const {
 }
 
 void Workers::Read(Member& member, SilenceWatch& silence) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (true) {
     const auto received = member.control->Receive(kPoll);
     if (!received.has_value() ||
@@ -1142,7 +1142,7 @@ void Workers::EndReading(
 }
 
 void Workers::ReadFilms(Member& member, const std::stop_token& stop) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (!stop.stop_requested()) {
     const auto received = member.data->Receive(kPoll);
     if (!received.has_value() ||

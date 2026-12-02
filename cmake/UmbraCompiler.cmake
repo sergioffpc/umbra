@@ -128,10 +128,15 @@ function(umbra_apply_compiler_settings target)
       -fvisibility=hidden -fvisibility-inlines-hidden
       -fno-semantic-interposition -fno-plt
       -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer>)
+  # A build ID in every binary, which lld leaves out unless asked: the crash
+  # report names each object's (apps/umbra/crash_report.h), so that
+  # a report is symbolized with the debug info of the very build it came
+  # from.
   target_link_options(${target} PRIVATE
     -stdlib=libc++
     -rtlib=compiler-rt
     -unwindlib=libunwind
     -fuse-ld=lld
+    -Wl,--build-id
     $<$<CONFIG:Release>:-flto=full -fwhole-program-vtables>)
 endfunction()

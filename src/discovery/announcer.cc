@@ -35,8 +35,8 @@
 
 #include "exchange.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
 #include "umbra/discovery/cluster.h"
 #include "umbra/discovery/responder.h"
@@ -207,7 +207,7 @@ std::expected<void, Error> Announcer::Probe(std::string_view cluster) {
 }
 
 void Announcer::Run(const std::stop_token& stop, const std::string& cluster) {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (!stop.stop_requested()) {
     auto rivals = Exchange();
     if (!rivals.has_value()) {

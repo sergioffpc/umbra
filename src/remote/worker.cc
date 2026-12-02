@@ -82,10 +82,10 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
@@ -506,7 +506,7 @@ void Service::AwaitLeaveAnswer() const {
 }
 
 void Service::ReceiveChangeSets() {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (true) {
     const auto received = link_.data->Receive(kPoll);
     if (!received.has_value() ||
@@ -567,7 +567,7 @@ void Service::QueueProduct(std::span<const std::byte> payload) {
 }
 
 void Service::RenderQueued() {
-  core::ConfigureThreadFloatingPoint();
+  core::ConfigureThread();
   while (std::optional<NextWork> work = AwaitWork()) {
     const auto start = std::chrono::steady_clock::now();
     const bool committed = std::ranges::all_of(

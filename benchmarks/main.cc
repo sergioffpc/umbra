@@ -99,8 +99,8 @@
 #include "umbra/core/build_info.h"
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
 
 // glibc's allocator, under the names it exports for an allocator that
@@ -447,7 +447,7 @@ extern "C" {
 int main(int argc, char** argv) {
   // Before any case runs: with subnormals not flushed, a case would time
   // microcode assists a render never pays.
-  umbra::core::ConfigureThreadFloatingPoint();
+  umbra::core::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN

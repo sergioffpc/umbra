@@ -50,7 +50,11 @@ Public headers (`include/umbra/core/`):
   `docs/adr/0013-devices-render-from-their-own-memory.md`).
 - `wrapping.h`: wrapping add, sub, mul and shl, the only intentional
   overflow.
-- `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration, called first on
-  every thread.
+- `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
+- `signal_stack.h`: each thread's alternate signal stack, on which the
+  crash report of `apps/umbra` runs, so that a stack overflow is reported.
+- `thread_setup.h`: what every thread umbra starts, and every oneTBB worker
+  entering an arena of umbra's, does first: its floating point and its
+  alternate signal stack.
 - `safety.h`: the `UMBRA_` annotation macros for lifetimes, nullability,
   thread safety and unsafe buffer regions.

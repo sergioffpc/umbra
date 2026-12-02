@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/device/device.h"
 
 namespace umbra::device {
@@ -38,7 +38,7 @@ std::vector<std::expected<void, core::Error>> RunOnThreads(
   threads.reserve(devices.size());
   for (const auto& [device, result] : std::views::zip(devices, results)) {
     threads.emplace_back([&work, device, &result] {
-      core::ConfigureThreadFloatingPoint();
+      core::ConfigureThread();
       result = work(*device);
     });
   }
