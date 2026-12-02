@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "frame_progress.h"
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
@@ -191,6 +192,7 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
       const device::PassCounter& /*passes*/) override {
     return false;
   }
+  [[nodiscard]] core::Bell& return_bell() override { return bell_; }
   [[nodiscard]] std::expected<void, Error> RebuildTo(
       const device::PassCounter& /*passes*/, device::Device& /*device*/,
       std::uint32_t /*held*/) override {
@@ -205,6 +207,8 @@ class PassDevice final : public device::Device, public device::RemoteWorkers {
  private:
   std::string name_;
   std::uint32_t batch_;
+  // See device::RemoteWorkers::return_bell.
+  core::Bell bell_;
   BatchHook before_;
   BatchHook after_;
   RoomHook room_;
@@ -876,8 +880,9 @@ class Returned final : public device::PassFeed {
 // The workers of a distributed render, as one device that renders several
 // products at once: of the product whose counter is `held`, a worker takes
 // `size` passes before any device, then, once `moved` is raised, returns
-// them, unrendered, and waits until they are taken again, rendering none of
-// the run. It records each rebuild and move forward it is asked for.
+// them, unrendered, ringing its bell as Workers does, and waits until they
+// are taken again, rendering none of the run. It records each rebuild and move
+// forward it is asked for.
 class ReturningWorkers final : public device::Device,
                                public device::RemoteWorkers {
  public:
@@ -917,6 +922,7 @@ class ReturningWorkers final : public device::Device,
     }
     EXPECT_TRUE(moved_->IsRaisedInTime());
     returned_->Return(taken_);
+    return_bell().Ring();
     const auto deadline = std::chrono::steady_clock::now() + kPatience;
     while (returned_->HasAny() && std::chrono::steady_clock::now() < deadline) {
       std::this_thread::yield();
@@ -927,6 +933,7 @@ class ReturningWorkers final : public device::Device,
       const device::PassCounter& passes) override {
     return &passes == held_ && returned_->HasAny();
   }
+  [[nodiscard]] core::Bell& return_bell() override { return bell_; }
   [[nodiscard]] std::expected<void, Error> RebuildTo(
       const device::PassCounter& passes, device::Device& device,
       std::uint32_t held) override {
@@ -953,6 +960,8 @@ class ReturningWorkers final : public device::Device,
  private:
   device::PassCounter* held_;
   Returned* returned_;
+  // See device::RemoteWorkers::return_bell.
+  core::Bell bell_;
   std::uint32_t size_;
   Signal* took_;
   Signal* moved_;
@@ -1041,6 +1050,7 @@ class AskedWorkers final : public device::Device, public device::RemoteWorkers {
     }
     return false;
   }
+  [[nodiscard]] core::Bell& return_bell() override { return bell_; }
   [[nodiscard]] std::expected<void, Error> RebuildTo(
       const device::PassCounter& /*passes*/, device::Device& /*device*/,
       std::uint32_t /*held*/) override {
@@ -1070,6 +1080,8 @@ class AskedWorkers final : public device::Device, public device::RemoteWorkers {
   // What the devices asked of.
   enum class Asked : std::uint8_t { kOfProductsRendering, kOfAFinishedProduct };
 
+  // See device::RemoteWorkers::return_bell.
+  core::Bell bell_;
   std::mutex mutex_;
   // The counters of the products finished, by address: never read.
   std::vector<const device::PassCounter*> finished_;
@@ -1246,6 +1258,7 @@ class StayingWorkers final : public device::Device,
       const device::PassCounter& passes) override {
     return returned_(passes);
   }
+  [[nodiscard]] core::Bell& return_bell() override { return bell_; }
   [[nodiscard]] std::expected<void, Error> RebuildTo(
       const device::PassCounter& /*passes*/, device::Device& /*device*/,
       std::uint32_t /*held*/) override {
@@ -1266,6 +1279,8 @@ class StayingWorkers final : public device::Device,
   std::uint32_t size_;
   Signal* took_;
   Signal* released_;
+  // See device::RemoteWorkers::return_bell.
+  core::Bell bell_;
   ReturnedHook returned_;
   // See taken().
   device::PassBatch taken_{.first = 0, .end = 0};
@@ -1339,6 +1354,8 @@ TEST(FramePipelineTest, ADeviceThatFindsTheRenderHaltedLeavesTheWholeFrame) {
   // returns from now on, it comes back for.
   ASSERT_TRUE(in_time([&] { return first.watches.at(0).done.load(); }));
   returned.Return(workers.taken());
+  // As Workers does once passes come back: the waiting device looks then.
+  workers.return_bell().Ring();
   ASSERT_TRUE(revisiting.IsRaisedInTime());
   frames.Add(pipeline, 1);
   // The workers commit frame 1 before the run is asked to stop.

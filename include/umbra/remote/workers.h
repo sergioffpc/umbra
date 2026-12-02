@@ -82,9 +82,10 @@
 // more of the run.
 //
 // The passes a worker returns need a device that holds their frame. With
-// devices of its own, the coordinator's devices come back for them,
-// rebuilt to the product's frame when they hold a later one, from the
-// snapshot of the copy of the stage (RebuildTo, MoveForward; see
+// devices of its own, the coordinator's devices come back for them, woken
+// by the bell it rings as they come back (return_bell), rebuilt to the
+// product's frame when they hold a later one, from the snapshot of the
+// copy of the stage (RebuildTo, MoveForward; see
 // src/delegate/frame_render.h); Render waits for its product's films until
 // none of the passes returned is left for them. With no device of its own, the
 // coordinator sends a worker that finds nothing left of its product back to an
@@ -198,6 +199,7 @@
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
@@ -337,6 +339,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // the counter not stopped.
   [[nodiscard]] bool HasReturnedPasses(
       const device::PassCounter& passes) override UMBRA_EXCLUDES(mutex_);
+  // See return_bell_.
+  [[nodiscard]] core::Bell& return_bell() override { return return_bell_; }
 
   // Rebuilds `device`, which holds frame `held`, to the frame of the open
   // product of `passes`, as a worker's devices are rebuilt: the snapshot of
@@ -914,6 +918,10 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // when a device of the coordinator's has taken from them; waits on mutex_
   // itself.
   std::condition_variable_any changed_;
+  // Rung as a worker's leave or loss returns passes, which a device of the
+  // coordinator's comes back for (device::RemoteWorkers::return_bell); it
+  // takes no lock.
+  core::Bell return_bell_;
   // Every worker that joined, by session id; none is removed before the
   // destructor, so a Member* stays valid.
   std::map<std::uint32_t, std::unique_ptr<Member>> members_

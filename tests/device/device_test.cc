@@ -21,7 +21,9 @@
 // mean of every sample, as a run that never stopped gives it, up to the
 // rounding of the merge. A device's hand-off of its film is right when its
 // memory follows the ranges of passes its film gains, never the samples
-// per pixel asked for, which may be more than a machine holds.
+// per pixel asked for, which may be more than a machine holds, and when it
+// rings the bell of each copy request it answers, once, which is what a
+// checkpoint waits on.
 
 #include "umbra/device/device.h"
 
@@ -41,6 +43,7 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
@@ -438,6 +441,36 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   PassRanges all;
   static_cast<void>(MergeFilms(films, layout, {}, &all));
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
+}
+
+// A checkpoint waits for the devices' copies on a bell: a device rings the
+// bell of the request it answers, once per request, so that the
+// checkpoint wakes as the copy is made, and a batch with no new request
+// rings nothing.
+TEST(FilmHandOffTest, RingsTheBellOfEachRequestItAnswers) {
+  core::Bell answers;
+  CopyRequest copies(&answers);
+  FrameParameters frame;
+  frame.copies = &copies;
+  HostFilm host;
+  FilmHandOff hand_off(frame, host);
+  const auto copy = [](std::span<float> into) {
+    std::ranges::fill(into, 1.0F);
+    return std::expected<void, core::Error>();
+  };
+  const std::uint32_t before = answers.rings();
+
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, 1, copy).has_value());
+  const std::uint32_t unasked = answers.rings();
+  const std::uint64_t request = copies.Raise();
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, 1, copy).has_value());
+  const std::uint32_t answered = answers.rings();
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, 1, copy).has_value());
+
+  EXPECT_EQ(unasked, before);
+  EXPECT_NE(answered, unasked);
+  EXPECT_EQ(answers.rings(), answered);
+  EXPECT_EQ(host.request(), request);
 }
 
 // A product of 10 passes whose checkpoint holds the first 6 takes the 4

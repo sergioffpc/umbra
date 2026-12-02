@@ -17,6 +17,12 @@
 //    products unstarted leaves them all without looking at the frame: it
 //    may have read that the render is halted before the halt, which marks
 //    the frames one by one, has reached this one.
+// 1a. With remote workers, a device that renders one product at a time
+//    waits for the next frame on their bell
+//    (device::RemoteWorkers::return_bell), which they ring as passes come
+//    back, and the pipeline as a frame is added, a device leaves a frame
+//    and the schedule closes: it comes back for returned passes before the
+//    first wait and after each ring.
 // 2. In a frame, before a product, a device looks whether the frame is
 //    halted, or the product's counter stopped, and leaves the product
 //    unstarted if so. Otherwise the first device to reach the product tells
@@ -85,6 +91,7 @@
 #include <vector>
 
 #include "frame_progress.h"
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
@@ -107,11 +114,6 @@ using ::umbra::core::ErrorCode;
 // stop: often enough that a signal stops the devices within a batch or so,
 // rarely enough to cost nothing.
 constexpr std::chrono::milliseconds kStopPoll{20};
-
-// How often a device that waits for the next frame looks for passes
-// returned to the products it has left: as often as the watch of a run
-// control looks, for the same reasons.
-constexpr std::chrono::milliseconds kReturnedPoll = kStopPoll;
 
 // The product a device about to start it stands before, when it has left
 // every product of its frame.
@@ -436,6 +438,10 @@ std::expected<void, Error> FrameSchedule::RenderProduct(
     run.workers = remote->TakeRenderWorkers(*render.passes);
   }
   At(render.watches, index).done.store(true, std::memory_order_release);
+  // A checkpoint that waits for the device's copy waits no more.
+  if (render.frame->copies != nullptr) {
+    render.frame->copies->Answered();
+  }
   return rendered;
 }
 
@@ -753,10 +759,21 @@ class FramePipeline::Schedule {
 
   // Waits until the frame of number `number`, counted from 0 in the order
   // added, is added; null once the schedule is closed without it. While it
-  // waits, it calls `idle`, when set, every kReturnedPoll.
+  // waits, with remote workers, it calls `idle`, when set, first and then
+  // whenever their bell rings (device::RemoteWorkers::return_bell).
   [[nodiscard]] FrameSchedule* UMBRA_NULLABLE
   AwaitFrame(std::uint64_t number, const std::function<void()>& idle = {})
       UMBRA_EXCLUDES(mutex_);
+  // Whether the frame of number `number` is added, or the schedule closed.
+  [[nodiscard]] bool IsAddedOrClosed(std::uint64_t number) const
+      UMBRA_REQUIRES(mutex_);
+  // The frame of number `number`, which is added and not finished; null
+  // when it is not added.
+  [[nodiscard]] FrameSchedule* UMBRA_NULLABLE FrameAt(std::uint64_t number)
+      UMBRA_REQUIRES(mutex_);
+  // Rings the bell of the remote workers, if any, which a device that waits
+  // for its next frame waits on: what it waits for has changed.
+  void Ring();
   // Has `device`, the `index`th, which renders one product at a time and
   // holds frame `held`, before its `next`th product there, come back for
   // the passes returned to each product it has left, while there are, of
@@ -814,7 +831,9 @@ class FramePipeline::Schedule {
   std::atomic<bool> halted_{false};
   // Guards everything below.
   std::mutex mutex_;
-  // Woken as a frame is added, and as the schedule closes.
+  // Woken as a frame is added, and as the schedule closes; a device that
+  // comes back for returned passes as it waits waits on the remote
+  // workers' bell instead, which rings then too.
   std::condition_variable_any added_;
   // The frames added and not finished, the oldest first; each never moves.
   std::deque<std::unique_ptr<FrameSchedule>> frames_ UMBRA_GUARDED_BY(mutex_);
@@ -857,8 +876,12 @@ void FramePipeline::Schedule::RenderOn(device::Device& device) {
       CommitTo(*frame, index, device);
     }
     RenderIn(*frame, index, device, lanes, number);
-    const std::scoped_lock lock(mutex_);
-    left_.at(index) = number + 1;
+    {
+      const std::scoped_lock lock(mutex_);
+      left_.at(index) = number + 1;
+    }
+    // Another device may come back to that frame now (FindReturned).
+    Ring();
   }
 }
 
@@ -1012,30 +1035,52 @@ void FramePipeline::Schedule::RenderIn(FrameSchedule& frame, std::size_t index,
 
 FrameSchedule* UMBRA_NULLABLE FramePipeline::Schedule::AwaitFrame(
     std::uint64_t number, const std::function<void()>& idle) {
-  // Locked and unlocked by hand, around the idle calls, which take it.
-  mutex_.lock();
-  while (number >= finished_ + frames_.size() && state_ == State::kOpen) {
-    if (!idle) {
+  if (!idle || remote_ == nullptr) {
+    const std::scoped_lock lock(mutex_);
+    while (!IsAddedOrClosed(number)) {
       added_.wait(mutex_);
-      continue;
     }
-    added_.wait_for(mutex_, kReturnedPoll);
-    if (number < finished_ + frames_.size() || state_ != State::kOpen) {
-      break;
+    return FrameAt(number);
+  }
+  // The bell rings as passes come back, and as a frame is added, a device
+  // leaves a frame or the schedule closes: everything the look and `idle`
+  // look at. Read before them, so that what they miss ends the wait at
+  // once; `idle` takes the lock itself.
+  const core::Bell& bell = remote_->return_bell();
+  for (;;) {
+    const std::uint32_t seen = bell.rings();
+    // Locked and unlocked by hand, around the idle call, which takes it.
+    mutex_.lock();
+    if (IsAddedOrClosed(number)) {
+      FrameSchedule* const UMBRA_NULLABLE frame = FrameAt(number);
+      mutex_.unlock();
+      return frame;
     }
     mutex_.unlock();
     idle();
-    mutex_.lock();
+    bell.AwaitRingAfter(seen);
   }
-  FrameSchedule* UMBRA_NULLABLE frame = nullptr;
-  if (number < finished_ + frames_.size()) {
-    // A frame is finished only once every device has left it and counted
-    // its commit, so `number`, which this device has not entered, is not
-    // finished.
-    frame = frames_.at(static_cast<std::size_t>(number - finished_)).get();
+}
+
+bool FramePipeline::Schedule::IsAddedOrClosed(std::uint64_t number) const {
+  return number < finished_ + frames_.size() || state_ != State::kOpen;
+}
+
+FrameSchedule* UMBRA_NULLABLE
+FramePipeline::Schedule::FrameAt(std::uint64_t number) {
+  if (number >= finished_ + frames_.size()) {
+    return nullptr;
   }
-  mutex_.unlock();
-  return frame;
+  // A frame is finished only once every device has left it and counted its
+  // commit, so `number`, which the device that asks has not entered, is not
+  // finished.
+  return frames_.at(static_cast<std::size_t>(number - finished_)).get();
+}
+
+void FramePipeline::Schedule::Ring() {
+  if (remote_ != nullptr) {
+    remote_->return_bell().Ring();
+  }
 }
 
 void FramePipeline::Schedule::Add(std::span<const ProductRender> products,
@@ -1059,6 +1104,7 @@ void FramePipeline::Schedule::Add(std::span<const ProductRender> products,
     }
   }
   added_.notify_all();
+  Ring();
 }
 
 void FramePipeline::Schedule::AwaitCommitted() {
@@ -1136,6 +1182,7 @@ void FramePipeline::Schedule::Close() {
     state_ = State::kClosed;
   }
   added_.notify_all();
+  Ring();
 }
 
 FramePipeline::FramePipeline(std::span<device::Device* const> devices,

@@ -36,6 +36,7 @@
 #include <span>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/film.h"
@@ -50,13 +51,22 @@ namespace umbra::device {
 // a product, as a display does every few hundred milliseconds and a periodic
 // checkpoint does (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it
 // raises the request, and each device copies its film to the host after the
-// batch it is rendering, stamping the copy with the request it answers. A
-// copy answers every request raised before it, whoever raised them. The
+// batch it is rendering, stamping the copy with the request it answers,
+// then rings the bell the host waits on, if any (include/umbra/core/bell.h).
+// A copy answers every request raised before it, whoever raised them. The
 // devices never wait for the host, and the host never stops them: a request
 // costs each device one copy of its film, between two batches, and a device
 // that nothing asks copies its film only after its last batch.
 class CopyRequest {
  public:
+  // A request no bell hears answered: its host does not wait for the
+  // copies.
+  CopyRequest() = default;
+  // A request whose answers ring `answers`, which outlives it.
+  explicit CopyRequest(
+      core::Bell* UMBRA_NULLABLE answers UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : answers_(answers) {}
+
   // Asks for a copy of every film, and gives the request's number, which
   // the copies that answer it carry: 1 for the first.
   std::uint64_t Raise() {
@@ -69,9 +79,21 @@ class CopyRequest {
     return generation_.load(std::memory_order_acquire);
   }
 
+  // A device has answered the requests raised so far: it has copied its
+  // film for the last, or its render has returned, and it copies nothing
+  // more. Rings the bell, if any, without a lock, so the device never
+  // waits.
+  void Answered() const {
+    if (answers_ != nullptr) {
+      answers_->Ring();
+    }
+  }
+
  private:
   // See generation().
   std::atomic<std::uint64_t> generation_{0};
+  // What the answers ring; null for none.
+  core::Bell* UMBRA_NULLABLE answers_ = nullptr;
 };
 
 // A film as the host reads it, from a HostFilm: the running mean of every
@@ -184,7 +206,8 @@ class FilmHandOff {
 
   // `batch` has been rendered into the device's film, of `floats` floats:
   // counts its passes, and copies the film with `copy` when a new copy
-  // request has been raised. Between two batches, off the hot path:
+  // request has been raised, which the copy then answers
+  // (CopyRequest::Answered). Between two batches, off the hot path:
   // counting a batch that touches no range held may allocate.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> AfterBatch(
@@ -192,12 +215,19 @@ class FilmHandOff {
     held_.Add(batch);
     const std::uint64_t request =
         frame_->copies != nullptr ? frame_->copies->generation() : 0;
-    last_ = request != served_ ? LastBatch::kCopied : LastBatch::kKept;
+    const bool answers = request != served_;
+    last_ = answers ? LastBatch::kCopied : LastBatch::kKept;
     if (last_ == LastBatch::kKept) {
       return {};
     }
     served_ = request;
-    return host_->Write(floats, held_, copy, request);
+    std::expected<void, core::Error> written =
+        host_->Write(floats, held_, copy, request);
+    // After the copy, which the host reads once the bell has rung.
+    if (answers && frame_->copies != nullptr) {
+      frame_->copies->Answered();
+    }
+    return written;
   }
 
   // The device has rendered its last batch: copies the film with `copy`,

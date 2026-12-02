@@ -63,8 +63,8 @@ Public headers (`include/umbra/device/`):
   render pass writes after the render.
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
-  after a batch when a display or a checkpoint raises a `CopyRequest`, and
-  `MergeFilms`
+  after a batch when a display or a checkpoint raises a `CopyRequest`,
+  ringing the request's bell as it answers it, and `MergeFilms`
   merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged
@@ -75,7 +75,7 @@ Public headers (`include/umbra/device/`):
 - `remote_workers.h`: `RemoteWorkers`, what a render needs, besides a
   `Device`, of the device that drives the workers of a distributed render
   (`include/umbra/remote/workers.h`), which renders several products at
-  once.
+  once, and the bell it rings as passes come back.
 - `device_threads.h`: `OnEachDevice`, how every device commits and
   renders at the same time, each on a host thread of its own, with the
   first failure in the devices' order reported after every device has

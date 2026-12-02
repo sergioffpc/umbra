@@ -4,8 +4,9 @@
 // What a render needs, besides a Device, of the device that drives the
 // workers of a distributed render (include/umbra/remote/workers.h): room for
 // each product on the workers, what each worker did, the passes they return
-// unrendered, the rebuild of a device of this machine to the frame of
-// those passes, and the halt that ends its waits once the render is halted
+// unrendered and the bell rung as they come back, the rebuild of a device
+// of this machine to the frame of those passes, and the halt that ends its
+// waits once the render is halted
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md,
 // docs/adr/0027-devices-run-one-frame-ahead.md). See
 // include/umbra/device/device.h for devices and frames, and
@@ -19,6 +20,7 @@
 #include <expected>
 #include <vector>
 
+#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/device.h"
@@ -62,8 +64,18 @@ class RemoteWorkers {
   // device of this machine to render: a device that has left the product
   // must come back to it for them, since the workers render none of them
   // (docs/adr/0027-devices-run-one-frame-ahead.md). Callable from any
-  // thread; it takes a lock, outside the hot path.
+  // thread; it takes a lock, outside the hot path. The device rings
+  // return_bell() once such passes have come back.
   [[nodiscard]] virtual bool HasReturnedPasses(const PassCounter& passes) = 0;
+
+  // What a device of this machine that waits for its next frame waits on
+  // (include/umbra/core/bell.h): the device rings it whenever passes come
+  // back that HasReturnedPasses tells, so that the waiting device looks for
+  // them then, and the render rings it whenever that device has something
+  // else to look at, such as a frame added, so that one wait serves both.
+  // Rung without a lock, so it may be rung holding any. It lasts as long
+  // as the device.
+  [[nodiscard]] virtual core::Bell& return_bell() = 0;
 
   // Rebuilds the render data of `device`, a device of this machine that
   // has committed frame `held`, numbered as AwaitRoomFor numbers it, to the
