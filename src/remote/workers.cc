@@ -81,7 +81,9 @@
 //    The leave is answered with the end of the run, after which the member
 //    closes, once every film it still owes has arrived: of the products it
 //    asked blocks of, which it sent before the leave. Its close may then
-//    reset the connection, but drops nothing still to be read.
+//    reset the connection, but drops nothing still to be read. A leave
+//    read before the member was lost, and handled after, changes nothing:
+//    the member stays lost.
 // 10. A member is lost when its reader finds its control connection
 //     closed, or nothing waiting and nothing heard for kSilence since its
 //     join or its last message; when its data connection closes before it
@@ -1710,6 +1712,13 @@ void Workers::Leave(Member& member, std::span<const std::byte> payload) {
   std::vector<std::uint32_t> due;
   {
     const std::scoped_lock lock(mutex_);
+    // A leave read before the member was lost, and handled after, changes
+    // nothing: its passes went back with the loss, and the film it sent before
+    // its leave would merge them twice (TakeFilms). Its connections are
+    // closed: no answer can reach it.
+    if (StateOf(member).role == MemberState::Role::kLost) {
+      return;
+    }
     returned = RecordLeave(member, *leave);
     due = FilmsDue(StateOf(member));
     Reassign();
