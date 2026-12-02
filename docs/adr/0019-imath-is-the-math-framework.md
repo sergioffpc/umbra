@@ -1,5 +1,8 @@
 # Imath is the math framework
 
+Revised by docs/adr/0032-a-bridge-is-not-a-gateway.md: Imath is no
+exception to a rule, since any module may call a dependency directly.
+
 umbra computes with points, vectors, matrices, bounds and scalar helpers
 on every side: the render delegate places instances and dices surfaces,
 and the devices' single-source code generates rays and transforms them.

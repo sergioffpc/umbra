@@ -496,28 +496,13 @@ clang-query, the hooks and CI.
   silence it.
 - Only the `umbra::ext::<dep>` bridge modules (under `src/ext/` and
   `include/umbra/ext/`) and the render delegate, `umbra::delegate` (under
-  `src/delegate/` and `include/umbra/delegate/`), may enable RTTI or
-  exceptions or include the headers of libraries that need them. They
-  expose only umbra types, except the OpenUSD bridge's `stage.h`, which
-  hands the render delegate the stage it opens, the Embree bridge's
-  headers, which hand the CPU device Embree's handles, and the CUDA and
-  OptiX bridges' headers, which take and hand the GPU module the types of
-  CUDA and OptiX, and they convert exceptions to `std::expected`.
-- A bridge is a thin layer over its dependency. It holds only RAII owners
-  of the dependency's handles, the translation of its errors, exceptions and
-  callbacks into `std::expected` and the log, redeclarations of the functions
-  the hot path calls with their effects, and conversions between its types
-  and umbra's. umbra's logic (algorithms, policies, the choice of a device)
-  lives outside `src/ext/`, in the module that uses the bridge.
-- Code outside `src/ext/` calls a dependency only through its bridge. The
-  three exceptions are the render delegate (`src/delegate/`), which includes
-  Hydra's headers to derive from its classes, the CPU device
-  (`src/device/cpu/`), which calls Embree's API with the bridge's owners and
-  errors, and the GPU device's programs, which call OptiX's device
-  intrinsics. Review checks this rule; no tool does
-  (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md). Imath is
-  not a bridged dependency: every module calls it directly
-  (see [Math](#math)).
+  `src/delegate/` and `include/umbra/delegate/`), are built with RTTI and
+  exceptions.
+- Who may call a dependency is decided in
+  docs/adr/0032-a-bridge-is-not-a-gateway.md, and what a bridge holds in
+  docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md; the bridges
+  and their rules are described in `src/ext/README.md`. Review checks
+  them.
 
 #### Memory and ownership
 
