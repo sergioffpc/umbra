@@ -4,8 +4,8 @@
 # Layer "deps": the libraries umbra builds against (GoogleTest, Google
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
-# mjansson/mdns, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL, OpenUSD,
-# Open Image Denoise, libaom and FFmpeg),
+# mjansson/mdns, Abseil, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL,
+# OpenUSD, Open Image Denoise, libaom and FFmpeg),
 # built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
@@ -107,8 +107,8 @@ endif()
 # the install prefix (under the staging directory when there is one). Each
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
-  yaml-cpp pystring OpenColorIO fmt robin-map json mdns libtiff pugixml
-  ptex OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn libaom)
+  yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp libtiff
+  pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
