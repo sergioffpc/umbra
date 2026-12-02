@@ -101,7 +101,7 @@ own, and other operating systems or GPU vendors.
 | umbra is a Hydra renderer ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Its render delegate syncs the stage's prims into host copies; it has no scene of its own. |
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the delegate hands every device a change set; each device builds its own render data from it, in its own memory. |
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
-| A frame renders in sample passes taken from one counter ([0014](adr/0014-frames-render-in-tiles-from-one-counter.md), [0015](adr/0015-tiles-reach-the-render-buffers-as-they-finish.md), [0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
+| A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md), [0027](adr/0027-devices-run-one-frame-ahead.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
@@ -149,9 +149,11 @@ own, and other operating systems or GPU vendors.
        │                 │  │ node, Embree, │   │ libumbra-gpu.so    │ │
        │                 │  │ oneTBB        │   │ CUDA, OptiX        │ │
        │                 │  └───────────────┘   └────────────────────┘ │
-       │                 └──────────┬──────────────────────────────────┘
-       ▼                            ▼
-┌──────────────────────────────────────────────────────────────────────┐
+       │                 └──────────┬───────────────────────▲──────────┘
+       │                            │ device/cpu and the    │ ext::embree, for
+       │                            │ GPU module: their     │ the light shapes
+       ▼                            ▼ bridges               │ it converts
+┌───────────────────────────────────────────────────────────┴──────────┐
 │ ext   one bridge per library: usd, embree, cuda, optix, oidn, oiio,  │
 │       ocio, osl, opensubdiv, openvdb, json, mdns, ffmpeg             │
 └──────────────────────────────────────────────────────────────────────┘
@@ -171,15 +173,19 @@ own, and other operating systems or GPU vendors.
 │          connections each, framed messages, handshake; TCP or memory │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ core  errors, log and progress, IO figures of a phase, CPU topology, │
-│       NUMA memory policy, floating-point configuration, safety       │
-│       macros                                        (used by all)    │
+│ core  version and build information, errors, log and progress,       │
+│       number formats, IO figures of a phase, system figures, CPU     │
+│       topology, NUMA memory policy, floating-point configuration,    │
+│       thread setup, safety macros                   (used by all)    │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
 Each module is a static CMake library that sees only the headers of the
 modules it depends on, and the graph between them is acyclic. A device
-module depends on `device`, never the reverse.
+module depends on `device`, never the reverse. The bridges depend on
+`core` and on one another, and `ext::embree` on `device` too, for the light
+shapes it converts into Embree's user geometry; `device` itself depends on
+no bridge, so `device/cpu`, which depends on both, closes no cycle.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
@@ -194,7 +200,7 @@ module depends on `device`, never the reverse.
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
 | `cluster` | The transport between a coordinator and its workers: each worker's control and data connections, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra or another protocol version, naming both; over TCP, or in memory with no network. A coordinator listens for its workers through its `TcpListener`, and announces its port; `remote` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
-| `core` | The foundation: version and build information, errors, the log and progress on stderr, CPU topology, NUMA memory policy and floating-point configuration. | [src/core/README.md](../src/core/README.md) |
+| `core` | The foundation: version and build information, errors, the log and progress on stderr and the number formats they show, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the bell a thread waits past, and the safety macros. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
 
@@ -238,10 +244,11 @@ module depends on `device`, never the reverse.
   its progress for a checkpoint. The session, the render task and the
   checkpoint reach a frame only through `FramesInProgress`, which holds two
   at most.
-- The **render pass** creates the render buffers of the product's render
-  vars, hands every device the frame parameters and a fresh pass counter,
-  merges the devices' films into the render buffers once they have
-  finished, and runs the **denoiser** on them.
+- The render task creates, for the frame, the render buffers of each
+  product's render vars. The **render pass** hands every device the frame
+  parameters and a fresh pass counter, merges the devices' films into the
+  render buffers once they have finished, and runs the **denoiser** on
+  them.
 
 ### Level 2: inside a device
 
@@ -653,8 +660,8 @@ no pass left in N.
      them after its own devices', denoises and writes
  a worker that joins while the run renders ◄─join── its host and its devices' names
    snapshot of the oldest frame in ─────────────► its devices commit it at once
-     flight (data), then the change ◄─committed──
-     sets of later frames (data)                  kept until they move to them
+     progress (data), then the      ◄─committed──
+     change sets of later frames (data)           kept until they move to them
    once it has committed the snapshot ─product─► it renders a product of that
                                                  frame or a later one with a pass
                                                  at hand
@@ -702,7 +709,7 @@ of its own, and its devices commit it only as they move to the first
 product of frame N+1, which carries its frame's number, given to
 `AwaitRoomFor`: until then they render frame N from N's render data. A
 worker sent no product yet, while no product of an earlier frame is in
-flight or still to come, commits a change set at once instead. So a worker holds at most two
+progress or still to come, commits a change set at once instead. So a worker holds at most two
 frames, the render data of the one it renders and the change set of the
 next, and the render delegate commits N+2 only once N is finished. A
 worker whose request finds no pass at hand of its product, while a later
@@ -1187,17 +1194,24 @@ devices render the same image.
 
 oneTBB is the one thread pool: each CPU device renders on an arena bound to
 its node, and OpenImageIO and Open Image Denoise run on oneTBB too
-([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in
-parallel on oneTBB, and the sync of a subdivision mesh refines its faces in
-parallel within it. Every device commits and renders
-from a host thread of its own, and the display runs on another, as does a
-coordinator's announcement of its cluster. A coordinator accepts workers on
-a thread of its own, gives each worker three, which read its control
-and data connections and send what is queued for its data connection, and
-sends heartbeats from another; a worker reads its control connection on its
-main thread, its data connection on a second, sends heartbeats from a third,
-and renders each product from a fourth, which drives its devices' threads.
-Every
+([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in parallel
+on oneTBB, and the sync of a subdivision mesh refines its faces in parallel
+within it. Every device commits and renders from a host thread of its own;
+`Workers`, which renders several products at once, commits each frame from
+a second and renders each product from a thread of its own. While a run
+renders, the frame pipeline's stop watch polls the run's control every 20
+ms from a thread of its own, and halts the frames once the run is asked to
+stop, and `apps/umbra`'s checkpoint thread writes the checkpoint of the
+frames in progress every interval and as the run suspends. The display runs
+on a thread of its own while a product renders, each phase whose progress
+line is shown has a timer thread that writes it, and a coordinator
+announces its cluster from another. A coordinator accepts workers on a
+thread of its own, sends heartbeats from another and queues the rebuilds of
+workers' render data from a third, and gives each worker three, which read
+its control and data connections and send what is queued for its data
+connection; a worker reads its control connection on its main thread, its
+data connection on a second, sends heartbeats from a third, and renders
+each product from a fourth, which drives its devices' threads. Every
 thread, and every oneTBB worker as it enters a device's arena, first
 configures itself (`core`'s `thread_setup.h`): its floating-point
 configuration (flush-to-zero, denormals-are-zero) and the alternate signal
