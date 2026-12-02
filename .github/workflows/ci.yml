@@ -666,7 +666,7 @@ jobs:
           retention-days: 14
 
   # The one check the rulesets of develop and main require for the build and
-  # sanitizer jobs of both architectures. A matrix job that its if skips is
+  # sanitizer jobs of both architectures; it needs lint's too. A matrix job that its if skips is
   # reported under its unexpanded name, never as build-debug (amd64), so the
   # rulesets cannot name those jobs: a pull request that changes no C++ would
   # wait on them forever. It runs whatever they did, and passes when each
@@ -680,6 +680,7 @@ jobs:
       - build-release
       - sanitize-address
       - sanitize-thread
+      - lint
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -691,7 +692,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Every build and sanitizer job passed or was skipped
+      - name: Every build, sanitizer and lint job passed or was skipped
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: python3 -m forge ci --gate
@@ -705,9 +706,21 @@ jobs:
   # keeps the cache warm for the pull requests. clang-tidy's cache is
   # restored from the latest one of the image, on the branch or else its
   # base branch, and saved even when the job fails. Then the target graph.
+  # It runs on both architectures, so that the code only arm64 compiles is
+  # linted too, each with its own clang-tidy cache: the image ref names one
+  # manifest list for both.
   lint:
+    name: lint (${{ matrix.arch }})
     needs: image
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -733,8 +746,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: clang-tidy-${{ needs.image.outputs.ref }}-
+          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-
 
       - name: Lint
         env:
@@ -746,12 +759,15 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/umbra/clang-tidy
-          key: clang-tidy-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The target graph (modules, executables, tests) must be acyclic. CMake
       # accepts cycles between static libraries, so forge checks the graph
-      # that CMake writes.
+      # that CMake writes. arm64's graph is amd64's without the GPU module,
+      # which arm64 does not build, so it is acyclic when amd64's is: amd64
+      # alone checks it.
       - name: Module graph
+        if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules
 
   # The benchmarks, for information: every case once (smoke), which catches

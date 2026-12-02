@@ -12,7 +12,8 @@
 // compiled for the target's baseline, x86-64 or generic Armv8-A
 // (UMBRA_ARCH_BASELINE in cmake/UmbraCompiler.cmake), the check is not
 // sanitized, and it calls only the CPU detection of compiler-rt or libc and
-// libc's write and _exit, which use no instruction past the baseline either.
+// libc's memmove, write and _exit, which use no instruction past the
+// baseline either: libc picks its memmove for the CPU it runs on.
 // In sanitizer builds the sanitizer runtime's own .preinit_array entry may
 // run first.
 //
@@ -40,10 +41,14 @@
 #include <string_view>
 
 #ifdef __aarch64__
+#include <elf.h>
 #include <sys/auxv.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <span>
 #endif
 
 namespace {
@@ -91,9 +96,9 @@ static_assert(std::string_view(UMBRA_ARCH) == "apple-m2",
 // A feature of the M2 that the kernel reports to user space.
 struct Feature {
   // The auxiliary vector entry whose bits hold it: AT_HWCAP or AT_HWCAP2.
-  unsigned long type;
+  std::uint64_t type;
   // Its bit in that entry, an HWCAP_ or HWCAP2_ constant of <sys/auxv.h>.
-  unsigned long bit;
+  std::uint64_t bit;
   // Its name in the message, as the Arm architecture names it.
   std::string_view name;
 };
@@ -108,51 +113,51 @@ struct Feature {
 // GitHub Actions do not report it).
 constexpr std::array kFeatures = {
     // Armv8.0-A: floating point and Advanced SIMD (NEON).
-    Feature{AT_HWCAP, HWCAP_FP, "FP"},
-    Feature{AT_HWCAP, HWCAP_ASIMD, "ASIMD"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_FP, .name = "FP"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ASIMD, .name = "ASIMD"},
     // The cryptographic extensions, and CRC32.
-    Feature{AT_HWCAP, HWCAP_AES, "AES"},
-    Feature{AT_HWCAP, HWCAP_PMULL, "PMULL"},
-    Feature{AT_HWCAP, HWCAP_SHA1, "SHA1"},
-    Feature{AT_HWCAP, HWCAP_SHA2, "SHA2"},
-    Feature{AT_HWCAP, HWCAP_SHA3, "SHA3"},
-    Feature{AT_HWCAP, HWCAP_SHA512, "SHA512"},
-    Feature{AT_HWCAP, HWCAP_CRC32, "CRC32"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_AES, .name = "AES"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_PMULL, .name = "PMULL"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_SHA1, .name = "SHA1"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_SHA2, .name = "SHA2"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_SHA3, .name = "SHA3"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_SHA512, .name = "SHA512"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_CRC32, .name = "CRC32"},
     // Armv8.1-A: the large system extensions' atomics, and the rounding
     // doubling multiplies.
-    Feature{AT_HWCAP, HWCAP_ATOMICS, "LSE"},
-    Feature{AT_HWCAP, HWCAP_ASIMDRDM, "RDM"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ATOMICS, .name = "LSE"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ASIMDRDM, .name = "RDM"},
     // Armv8.2-A: half-precision arithmetic, its fused multiply-add into
     // single precision, the dot products, and the cache clean to the point
     // of persistence.
-    Feature{AT_HWCAP, HWCAP_FPHP, "FP16"},
-    Feature{AT_HWCAP, HWCAP_ASIMDHP, "ASIMDHP"},
-    Feature{AT_HWCAP, HWCAP_ASIMDFHM, "FP16FML"},
-    Feature{AT_HWCAP, HWCAP_ASIMDDP, "DOTPROD"},
-    Feature{AT_HWCAP, HWCAP_DCPOP, "DPB"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_FPHP, .name = "FP16"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ASIMDHP, .name = "ASIMDHP"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ASIMDFHM, .name = "FP16FML"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ASIMDDP, .name = "DOTPROD"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_DCPOP, .name = "DPB"},
     // Armv8.3-A: JavaScript conversion, complex numbers, release-consistent
     // loads and pointer authentication.
-    Feature{AT_HWCAP, HWCAP_JSCVT, "JSCVT"},
-    Feature{AT_HWCAP, HWCAP_FCMA, "FCMA"},
-    Feature{AT_HWCAP, HWCAP_LRCPC, "RCPC"},
-    Feature{AT_HWCAP, HWCAP_PACA, "PAUTH"},
-    Feature{AT_HWCAP, HWCAP_PACG, "PACG"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_JSCVT, .name = "JSCVT"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_FCMA, .name = "FCMA"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_LRCPC, .name = "RCPC"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_PACA, .name = "PAUTH"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_PACG, .name = "PACG"},
     // Armv8.4-A: the flag manipulation instructions, the unaligned atomics
     // of LSE2 (single-copy atomic 128-bit loads and stores) and the
     // release-consistent loads with an offset.
-    Feature{AT_HWCAP, HWCAP_FLAGM, "FLAGM"},
-    Feature{AT_HWCAP, HWCAP_USCAT, "LSE2"},
-    Feature{AT_HWCAP, HWCAP_ILRCPC, "RCPC2"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_FLAGM, .name = "FLAGM"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_USCAT, .name = "LSE2"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_ILRCPC, .name = "RCPC2"},
     // Armv8.5-A: more flag manipulation, the rounding to 32- and 64-bit
     // integers, the speculation barrier and the cache clean to the point of
     // deep persistence.
-    Feature{AT_HWCAP2, HWCAP2_FLAGM2, "FLAGM2"},
-    Feature{AT_HWCAP2, HWCAP2_FRINT, "FRINT"},
-    Feature{AT_HWCAP, HWCAP_SB, "SB"},
-    Feature{AT_HWCAP2, HWCAP2_DCPODP, "DPB2"},
+    Feature{.type = AT_HWCAP2, .bit = HWCAP2_FLAGM2, .name = "FLAGM2"},
+    Feature{.type = AT_HWCAP2, .bit = HWCAP2_FRINT, .name = "FRINT"},
+    Feature{.type = AT_HWCAP, .bit = HWCAP_SB, .name = "SB"},
+    Feature{.type = AT_HWCAP2, .bit = HWCAP2_DCPODP, .name = "DPB2"},
     // Armv8.6-A: bfloat16 and the 8-bit integer matrix multiplies.
-    Feature{AT_HWCAP2, HWCAP2_BF16, "BF16"},
-    Feature{AT_HWCAP2, HWCAP2_I8MM, "I8MM"},
+    Feature{.type = AT_HWCAP2, .bit = HWCAP2_BF16, .name = "BF16"},
+    Feature{.type = AT_HWCAP2, .bit = HWCAP2_I8MM, .name = "I8MM"},
 };
 
 // The fatal line is kPrefix, the names of the missing features with
@@ -172,15 +177,14 @@ constexpr std::size_t kMessageCapacity = [] {
   return size;
 }();
 
-// Appends `text` to `message` at `size`, which it advances. The message
-// has room for every feature, so nothing is cut.
+// Copies `text` to the front of `rest`, the unwritten end of the message,
+// and returns what is left of it. The message has room for every feature,
+// so `rest` is never shorter than `text`.
 [[clang::no_sanitize("address", "thread", "undefined", "integer",
                      "implicit-conversion", "nullability")]]
-void Append(std::array<char, kMessageCapacity>& message, std::size_t& size,
-            std::string_view text) {
-  for (const char c : text) {
-    message[size++] = c;
-  }
+std::span<char> Append(std::span<char> rest, std::string_view text) {
+  std::ranges::copy(text, rest.begin());
+  return rest.subspan(text.size());
 }
 
 // Exits the process with a fatal message, naming every missing feature,
@@ -192,28 +196,27 @@ void Append(std::array<char, kMessageCapacity>& message, std::size_t& size,
 [[clang::no_sanitize("address", "thread", "undefined", "integer",
                      "implicit-conversion", "nullability")]]
 void CheckCpu(int /*argc*/, char** /*argv*/, char** /*envp*/) {
-  const unsigned long hwcap = getauxval(AT_HWCAP);
-  const unsigned long hwcap2 = getauxval(AT_HWCAP2);
+  const std::uint64_t hwcap = getauxval(AT_HWCAP);
+  const std::uint64_t hwcap2 = getauxval(AT_HWCAP2);
   std::array<char, kMessageCapacity> message{};
-  std::size_t size = 0;
-  Append(message, size, kPrefix);
+  std::span<char> rest = Append(message, kPrefix);
   bool missing = false;
   for (const Feature& feature : kFeatures) {
-    const unsigned long bits = feature.type == AT_HWCAP ? hwcap : hwcap2;
+    const std::uint64_t bits = feature.type == AT_HWCAP ? hwcap : hwcap2;
     if ((bits & feature.bit) != 0) {
       continue;
     }
     if (missing) {
-      Append(message, size, kSeparator);
+      rest = Append(rest, kSeparator);
     }
-    Append(message, size, feature.name);
+    rest = Append(rest, feature.name);
     missing = true;
   }
   if (!missing) {
     return;
   }
-  Append(message, size, kSuffix);
-  Fail(std::string_view(message.data(), size));
+  rest = Append(rest, kSuffix);
+  Fail(std::string_view(message.data(), message.size() - rest.size()));
 }
 
 #else

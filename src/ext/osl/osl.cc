@@ -17,19 +17,24 @@
 #include "umbra/ext/osl/osl.h"
 
 #include <OSL/oslconfig.h>
-#include <OSL/oslexec.h>
 #include <OSL/oslversion.h>
-#include <OSL/rendererservices.h>
 // The definition of ErrorHandler, which LogErrorHandler derives from; the
 // name reaches OIIO:: through nsversions.h.
 #include <OpenImageIO/errorhandler.h>  // IWYU pragma: keep
 #include <OpenImageIO/nsversions.h>
 
+#include <expected>
+#include <string>
+
+// What only batched shading uses; oslconfig.h defines OSL_USE_BATCHED.
+#if OSL_USE_BATCHED
+#include <OSL/oslexec.h>
+#include <OSL/rendererservices.h>
+
 #include <algorithm>
 #include <array>
 #include <exception>
-#include <expected>
-#include <string>
+#endif
 
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
