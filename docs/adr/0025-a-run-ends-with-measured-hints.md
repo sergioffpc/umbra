@@ -36,8 +36,11 @@ hint: 18400 major page faults during render stalled it 2.1 s; the
 ## A value when umbra can derive it, a command when it cannot
 
 The remedy gives a value only when the value follows from what umbra
-measured: a memory limit from the peak RSS, a CPU limit from the devices
-the run used. When the right value depends on what umbra cannot measure,
+measured, or is one umbra itself asked the system for and was refused: a
+memory limit from the peak RSS, a CPU limit from the devices the run used,
+the socket buffer umbra asked for when the kernel's ceiling, which the hint
+shows beside it, is lower. When the right value depends on what umbra cannot
+measure,
 such as the speed of a link, the round trip of a network umbra only
 sampled, or the throughput a disk can sustain, the hint gives the commands
 that measure it (`ethtool`, `ping`, `iostat -x`) and the formula that turns

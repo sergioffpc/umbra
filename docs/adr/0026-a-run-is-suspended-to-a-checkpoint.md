@@ -89,12 +89,19 @@ A checkpoint holds, for each frame in progress:
 And for the run, its identity:
 
 - umbra's version and commit;
-- the render settings prim and every option of the command that changes an
-  image;
+- the render settings prim, which `--settings` may name;
 - a digest of the contents of every layer of the stage;
 - the size and modification time of every other file the render read, such
   as textures and volumes. Their contents can be tens of gigabytes, too much
   to digest at every checkpoint.
+
+No other option of the command is part of it. `--frames` and `--step`
+choose which frames a run renders, not what a frame looks like: a resume
+is refused when the frames of the checkpoint are not among the frames to
+render. `--devices` and `--cluster` choose who renders, and every device
+renders the same image up to the rounding of the merge, so a run may resume
+on other devices or with other workers. No remaining option changes an
+image.
 
 It is one file, not a directory: umbra writes it beside the old one, flushes
 it, and renames it over the old one, so a crash in the middle of a write

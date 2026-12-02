@@ -56,9 +56,9 @@ product's samples per pixel are taken
 
 **Hot path**:
 The integrator: what a device repeats for every sample, from generating a
-pixel's camera ray to returning its color into the film, over a batch of
-sample passes, from the batch's first pixel to its last. Nothing on it
-allocates; what a device does between two batches is not on it
+pixel's camera ray to returning its color into the film. Nothing on it
+allocates. How a device divides a batch of sample passes among its threads,
+and what it does between two batches, is not on it
 (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
 **Film**:
@@ -87,6 +87,11 @@ from a host thread of its own: tev, with `--display`
 One coordinator and the workers that render for it, named by a string that
 both take with `--cluster`
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+
+**Build**:
+One version of umbra built from one commit. Every machine of a cluster runs
+the same build, and a run is resumed by the build that suspended it
+(docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 
 **Coordinator**:
 The machine of a cluster that runs Hydra, the render pass and the render
