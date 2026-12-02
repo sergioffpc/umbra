@@ -4,6 +4,10 @@
 # umbra goes to bin/ of the build tree, so that it finds the GPU module in
 # lib/ as it does when installed.
 
+# Abseil's symbolizer, which names the frames of the crash report and the
+# thread stacks (stack_trace.h); umbra links nothing else of Abseil.
+find_package(absl CONFIG REQUIRED)
+
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc channels.cc
                              checkpoint_thread.cc
@@ -30,6 +34,7 @@ set_source_files_properties(cpu_check.cc PROPERTIES
                               "${UMBRA_ARCH_FLAG}=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra PRIVATE absl::symbolize)
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 if(UMBRA_GPU_ENABLED)

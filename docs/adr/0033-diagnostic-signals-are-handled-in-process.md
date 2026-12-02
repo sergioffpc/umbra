@@ -1,5 +1,9 @@
 # Diagnostic signals are handled in-process
 
+Revised by docs/adr/0034-stack-reports-name-their-functions.md: each frame
+of the report, and of the crash report, is written with the function it
+lies in, which Abseil's symbolizer reads from the object's symbol table.
+
 A running umbra shows where its threads are when it receives a signal, and
 writes it on stderr: SIGUSR1 asks for the report and umbra carries on;
 SIGQUIT (Ctrl+\ in the terminal) asks for the same report and then ends

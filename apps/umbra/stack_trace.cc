@@ -19,8 +19,12 @@
 //    interrupted instruction; when its code, or a caller's, has no call
 //    frame information, the unwinder cannot step out of it, and its callers
 //    are unknown.
-// 2. Write each frame: _dl_find_object gives its object and load bias, and
-//    dladdr the exported symbol around it.
+// 2. Write each frame: _dl_find_object gives its object and load bias;
+//    Abseil's symbolizer the name of the function around it, from the
+//    object's symbol table, demangled; and the unwinder the function's
+//    start, from its call frame information, for the offset in it. When the
+//    symbolizer finds no name, dladdr gives the exported symbol around the
+//    frame, if any.
 // 3. Write each object that a frame lies in, once, with its build ID, read
 //    from the NT_GNU_BUILD_ID note that its program headers point at, in
 //    memory (System V gABI, "Program Header" and "Note Section").
@@ -32,6 +36,8 @@
 #include <elf.h>
 #include <libunwind.h>
 #include <link.h>
+// _Unwind_FindEnclosingFunction is LLVM libunwind's.
+#include <unwind.h>
 // NOLINTNEXTLINE(modernize-deprecated-headers): sigaction is POSIX's.
 #include <signal.h>
 #include <unistd.h>
@@ -47,6 +53,7 @@
 #include <span>
 #include <string_view>
 
+#include "absl/debugging/symbolize.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/version.h"
@@ -257,8 +264,50 @@ std::string_view ObjectPath(const link_map& map) {
   return name.empty() ? prepared.ProgramPath() : name;
 }
 
-// Writes one frame: its address, its object and offset, and the exported
-// symbol it lies in, if any.
+// The name of a function, as the symbolizer writes it, terminated by a
+// zero: 1 KiB, as the buffer Abseil demangles into, so that every name it
+// demangles fits.
+using FunctionName = std::array<char, 1024>;
+
+// Writes into `name` the name of the function around `address`, from the
+// symbol table of its object (.symtab, or .dynsym when the object has
+// none), demangled, and returns its length; 0 when there is none, or when
+// it does not fit. Abseil leaves mangled a name whose demangled form does
+// not fit its buffer, and cuts a name that does not fit `name`, filling
+// it: a name that fills it is taken for no name, so that a name is never
+// written cut.
+std::size_t SymbolizeFunction(std::uintptr_t address, FunctionName& name) {
+  if (!absl::Symbolize(std::bit_cast<const void*>(address), name.data(),
+                       static_cast<int>(name.size()))) {
+    return 0;
+  }
+  const std::size_t length =
+      std::string_view(name.data(), name.size()).find('\0');
+  return length < name.size() - 1 ? length : 0;
+}
+
+// The address where the function around `address` starts, from its call
+// frame information, or 0 when the function has none, as the kernels that
+// ISPC compiles have none.
+std::uintptr_t FunctionStart(std::uintptr_t address) {
+  return std::bit_cast<std::uintptr_t>(
+      _Unwind_FindEnclosingFunction(std::bit_cast<void*>(address)));
+}
+
+// Writes " <name>+<offset>" for `address` in the function `name` starting at
+// `start`, or " <name>" alone when the start is unknown or not before it.
+void AppendFunction(ReportText& text, std::string_view name,
+                    std::uintptr_t start, std::uintptr_t address) {
+  text.Append(" ");
+  text.Append(name);
+  if (start != 0 && start <= address) {
+    text.Append("+");
+    text.AppendHex(address - start);
+  }
+}
+
+// Writes one frame: its address, its object and offset, and the function it
+// lies in, if its name is found.
 void WriteFrame(ReportText& text, std::size_t number, const Frame& frame) {
   const std::uintptr_t address = LookupAddress(frame);
   text.Append("  #");
@@ -272,13 +321,16 @@ void WriteFrame(ReportText& text, std::size_t number, const Frame& frame) {
     text.AppendHex(address - object->dlfo_link_map->l_addr);
     text.Append(")");
   }
-  Dl_info symbol{};
-  if (dladdr(std::bit_cast<void*>(address), &symbol) != 0 &&
-      symbol.dli_sname != nullptr) {
-    text.Append(" ");
-    text.Append(symbol.dli_sname);
-    text.Append("+");
-    text.AppendHex(address - std::bit_cast<std::uintptr_t>(symbol.dli_saddr));
+  FunctionName name{};
+  if (const std::size_t length = SymbolizeFunction(address, name);
+      length != 0) {
+    AppendFunction(text, std::string_view(name.data(), length),
+                   FunctionStart(address), address);
+  } else if (Dl_info symbol{};
+             dladdr(std::bit_cast<void*>(address), &symbol) != 0 &&
+             symbol.dli_sname != nullptr) {
+    AppendFunction(text, symbol.dli_sname,
+                   std::bit_cast<std::uintptr_t>(symbol.dli_saddr), address);
   }
   text.Append("\n");
 }
@@ -494,6 +546,21 @@ void PrepareStackTraces() {
   const ssize_t length = readlink("/proc/self/exe", path.data(), path.size());
   prepared.program_path_size =
       length > 0 ? static_cast<std::size_t>(length) : 0;
+  // The symbolizer keeps a copy of the program's path, for when
+  // /proc/self/exe cannot be opened: the path is the text before the first
+  // zero of `path`, which readlink leaves unterminated, and so is passed
+  // only when one follows it. It maps its arena, reads its object map and
+  // fills its cache on the first lookup, which is made here rather than in
+  // a handler.
+  const bool terminated = prepared.program_path_size != 0 &&
+                          prepared.program_path_size < path.size();
+  if (terminated) {
+    path.at(prepared.program_path_size) = '\0';
+  }
+  absl::InitializeSymbolizer(terminated ? path.data() : nullptr);
+  FunctionName name{};
+  static_cast<void>(SymbolizeFunction(
+      std::bit_cast<std::uintptr_t>(&PrepareStackTraces), name));
   unw_context_t registers{};
   unw_cursor_t cursor{};
   unw_getcontext(&registers);

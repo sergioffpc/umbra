@@ -109,7 +109,7 @@ own, and other operating systems or GPU vendors.
 | oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly, through its bridge where the bridge offers what it needs. |
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
-| Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`. |
+| Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`; every frame is named with its function, in the handler. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Remote devices are reached over TCP ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)) | A coordinator's workers render as one more device of its render: each holds a replica of the render data, built from the change sets it receives, takes blocks of passes from the product's counter, and sends back one merged film; the coordinator merges and denoises. |
 | A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
@@ -1152,19 +1152,24 @@ a JSON Lines report, is decided in
 A fatal signal (SIGSEGV, SIGILL, SIGBUS, SIGFPE, SIGABRT) is reported on
 stderr before it ends umbra: the signal and its reason, the version and
 build, and the stack, each frame with its object, its offset there and the
-exported symbol, and each object's build ID, from which `llvm-symbolizer`
-names umbra's own frames offline. `main` installs the handler once for every
-command. It runs on the thread's alternate signal stack, so a stack overflow
-is reported too, and it uses only calls that are safe in a signal handler.
-It formats into a fixed buffer, unwinds with LLVM's libunwind, which reads
-the call frame information and so walks through code without frame
-pointers, starting from the registers the signal interrupted rather than
-through the handler and the kernel's sigreturn trampoline, and finds the
-objects with `_dl_find_object`; only `dladdr`, for
-the exported symbols, may wait on the loader's lock, and a ten-second
-watchdog bounds the report. Then it restores the
-signal's default action and raises the signal again, so the core dump, the
-exit status and the run's checkpoint state stay what they would be.
+function it lies in, with the frame's offset in it, and each object's build
+ID, from which `llvm-symbolizer` adds the file and line offline. Abseil's
+symbolizer names the functions inside the handler, from each object's symbol
+table, which umbra's builds keep though its symbols are hidden, and
+demangles them without allocating; `dladdr` names those it does not find,
+when the object exports them
+([0034](adr/0034-stack-reports-name-their-functions.md)). `main` installs
+the handler once for every command. It runs on the thread's alternate signal
+stack, so a stack overflow is reported too, and it uses only calls that are
+safe in a signal handler. It formats into a fixed buffer, unwinds with
+LLVM's libunwind, which reads the call frame information and so walks
+through code without frame pointers, starting from the registers the signal
+interrupted rather than through the handler and the kernel's sigreturn
+trampoline, and finds the objects with `_dl_find_object`; only `dladdr` and
+the unwinder may wait on the loader's lock, and a ten-second watchdog bounds
+the report. Then it restores the signal's default action and raises the
+signal again, so the core dump, the exit status and the run's checkpoint
+state stay what they would be.
 
 SIGUSR1 writes the stacks of every thread on stderr, and umbra carries on;
 SIGQUIT (Ctrl+\) writes the same, then dies of the signal, as a Go program

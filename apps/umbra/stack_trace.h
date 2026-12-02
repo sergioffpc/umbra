@@ -8,14 +8,20 @@
 //
 // A frame is written as
 //
-//   #2 0xaaaab8c312e7 (/opt/umbra/bin/umbra+0x3c12e7) Run+0x24
+//   #2 0xaaaab8c312e7 (/opt/umbra/bin/umbra+0x3c12e7) umbra::Render()+0x24
 //
 // its number, innermost first; its address; the object it lies in, with
-// the offset in that object's own addresses; and the exported symbol and
-// offset, when the object exports one (umbra's own symbols are hidden). The
-// offsets are what llvm-symbolizer reads, with each object's build ID, which
-// the list of objects at the end of a report gives, to find the matching
-// debug info:
+// the offset in that object's own addresses; and the function it lies in,
+// demangled, with the frame's offset in it. Abseil's symbolizer reads the
+// name from the object's symbol table
+// (docs/adr/0034-stack-reports-name-their-functions.md), which both of
+// umbra's builds keep, though umbra's symbols are hidden; for a stripped
+// dependency, which has none, it is the exported symbol around the frame,
+// if any. The demangler leaves out the parameters and the template
+// arguments, "<>". The offsets in the objects are what llvm-symbolizer
+// reads, with each object's build ID, which the list of objects at the end
+// of a report gives, to find the matching debug info, for the file and
+// line:
 //
 //   objects:
 //     /opt/umbra/lib/libkernels.so
@@ -30,19 +36,24 @@
 // unwinder cannot step out of it, and the stack is that frame alone, with
 // its callers unknown.
 //
-// Everything here is safe in a signal handler (signal-safety(7)) but
-// dladdr, which takes the loader's lock, and the unwinder: LLVM's libunwind
-// keeps a cache of the call frame information it has found, behind a
-// read-write lock, and may take the loader's lock to find an object's. A
-// thread interrupted while it held either, inside dlopen or while it
-// unwound for an exception, makes the walk wait for it; how each caller
-// bounds that wait is in its own file. The rest formats into fixed buffers and
-// write(2)s them, walks the stack with LLVM's libunwind, which reads the call
-// frame information of every object and so walks through code built without
-// frame pointers, from the registers the signal interrupted (stack_trace.cc
-// says why), and finds each frame's object with glibc's _dl_find_object, which
-// is lock-free for that very use. What allocates or loads lazily (the version
-// text, the unwinder's first walk) is done beforehand, by PrepareStackTraces.
+// Everything here is safe in a signal handler (signal-safety(7)) but three.
+// dladdr takes the loader's lock. Abseil's symbolizer allocates from an
+// arena of its own, over mmap, never with malloc, and holds the arena's
+// lock with every signal blocked, so that a handler never waits on the
+// thread it interrupted (the ADR above says how this was checked). LLVM's
+// libunwind keeps a cache of the call frame information it has found,
+// behind a read-write lock, and may take the loader's lock to find an
+// object's. A thread interrupted while it held either of these, inside
+// dlopen or while it unwound for an exception, makes the report wait for
+// it; how each caller bounds that wait is in its own file. The rest formats
+// into fixed buffers and write(2)s them, walks the stack with LLVM's
+// libunwind, which reads the call frame information of every object and so
+// walks through code built without frame pointers, from the registers the
+// signal interrupted (stack_trace.cc says why), and finds each frame's
+// object with glibc's _dl_find_object, which is lock-free for that very
+// use. What allocates or loads lazily (the version text, the symbolizer's
+// first lookup, the unwinder's first walk) is done beforehand, by
+// PrepareStackTraces.
 
 #ifndef UMBRA_APPS_UMBRA_STACK_TRACE_H_
 #define UMBRA_APPS_UMBRA_STACK_TRACE_H_
@@ -173,7 +184,8 @@ class ObjectList {
 };
 
 // Prepares, outside any signal handler, what writing a stack needs and
-// cannot do in one: the version text, the program's path, and the
+// cannot do in one: the version text, the program's path, the
+// symbolizer, given that path and made to look up one name, and the
 // unwinder's tables, found by walking the calling thread's stack once.
 // Called by each report's installer; calling it again is harmless.
 void PrepareStackTraces();

@@ -32,8 +32,8 @@
 // what they would be.
 //
 // The report is written only with calls that are safe in a signal handler,
-// but one, dladdr, whose wait is bounded; how, and why, is in
-// crash_report.cc.
+// but those that stack_trace.h lists, whose wait is bounded; how, and why,
+// is in crash_report.cc.
 
 #ifndef UMBRA_APPS_UMBRA_CRASH_REPORT_H_
 #define UMBRA_APPS_UMBRA_CRASH_REPORT_H_

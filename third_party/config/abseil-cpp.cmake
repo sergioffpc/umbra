@@ -5,11 +5,13 @@
 # CMake package, without the tests. The common settings of the layer come
 # from layers/deps.cmake.
 #
-# Abseil is built whole: its install takes every library it defines, and
-# fails on one not built. Only the libraries umbra links, and those they
-# need, end up in what umbra ships. Abseil's types depend on the C++
-# standard it is compiled with, which is umbra's: C++23, propagated to
-# whoever links it.
+# umbra links absl::symbolize alone, which names the frames of its crash
+# report and thread stacks
+# (docs/adr/0034-stack-reports-name-their-functions.md); the libraries it
+# needs, and no other, end up in what umbra ships. Abseil is built whole all
+# the same: its install takes every library it defines, and fails on one not
+# built. Abseil's types depend on the C++ standard it is compiled with, which
+# is umbra's: C++23, propagated to whoever links it.
 
 set(CMAKE_CXX_STANDARD 23 CACHE STRING "")
 set(CMAKE_CXX_STANDARD_REQUIRED ON CACHE BOOL "")

@@ -44,8 +44,8 @@
 // ignored, a SIGQUIT ends the process once the report is done, and a crash
 // ends it at once with its own report (crash_report.h).
 //
-// The report uses only calls that are safe in a signal handler, but one,
-// dladdr, as the crash report does; thread_stacks.cc says how.
+// The report uses only calls that are safe in a signal handler, but those
+// the crash report makes too (stack_trace.h); thread_stacks.cc says how.
 
 #ifndef UMBRA_APPS_UMBRA_THREAD_STACKS_H_
 #define UMBRA_APPS_UMBRA_THREAD_STACKS_H_
