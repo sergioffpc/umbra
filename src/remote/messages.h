@@ -22,6 +22,9 @@
 //   kFailure       control     worker       message
 //   kEnd           control     coordinator  nothing
 //   kLeave         control     worker       product, taken, ranges returned
+//   kFilmRequest   control     coordinator  product, request
+//   kFilmCopy      data        worker       product, request, ranges held,
+//                                           floats, means
 //
 // A product is numbered by the coordinator, from 0, in the order of its run,
 // so that a message about one product is never taken for another's. A frame
@@ -109,8 +112,8 @@ struct ProductMessage {
   // The number of the frame it belongs to.
   std::uint32_t frame_number = 0;
   // Its frame parameters, but its vars, which `vars` holds, and its copy
-  // request, which is null: a worker copies its films once, after their
-  // last batch.
+  // request, which is null: the worker points it at a request of its own,
+  // which it raises when the coordinator asks for its film (kFilmRequest).
   device::FrameParameters frame;
   // Its vars, the source and channels of each, in order; their pixels are
   // empty, for the worker to point at buffers of its own.
@@ -171,6 +174,41 @@ struct FilmHeader {
 struct FilmMessage {
   // Its fields.
   FilmHeader header;
+  // Its means, as FilmLayout lays them out: header.floats of them, in the
+  // payload, valid until the connection's next Receive.
+  std::span<const std::byte> means;
+};
+
+// kFilmRequest: the coordinator asks a worker for its film of a product so
+// far, for a checkpoint (include/umbra/remote/workers.h).
+struct FilmRequest {
+  // The product, or the stint of one, the worker was sent.
+  std::uint32_t product = 0;
+  // The checkpoint's copy request it stands for, numbered by the product's
+  // device::CopyRequest on the coordinator: the copy that answers carries
+  // it back.
+  std::uint64_t request = 0;
+};
+
+// The fields of kFilmCopy before its means.
+struct FilmCopyHeader {
+  // The product it is a copy of the film of.
+  std::uint32_t product = 0;
+  // The request it answers (FilmRequest::request).
+  std::uint64_t request = 0;
+  // The passes its means average, as sorted ranges, none touching another
+  // (device::PassRanges): not the first passes of the worker's blocks, since
+  // its devices copy their films between batches of their own.
+  std::vector<device::PassBatch> ranges;
+  // The floats of its means that follow: the film layout's, or 0 when it
+  // holds no pass.
+  std::uint64_t floats = 0;
+};
+
+// kFilmCopy, as the coordinator reads it.
+struct FilmCopyMessage {
+  // Its fields.
+  FilmCopyHeader header;
   // Its means, as FilmLayout lays them out: header.floats of them, in the
   // payload, valid until the connection's next Receive.
   std::span<const std::byte> means;
@@ -250,6 +288,22 @@ void WriteFilm(const FilmHeader& header,
 // See above: kFilm, whose means view `payload`; fails too when the means
 // are not as many floats as the header says.
 [[nodiscard]] std::expected<FilmMessage, core::Error> ReadFilm(
+    std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
+
+// See above: kFilmRequest.
+void WriteFilmRequest(const FilmRequest& request, WireWriter& out);
+// See above: kFilmRequest.
+[[nodiscard]] std::expected<FilmRequest, core::Error> ReadFilmRequest(
+    std::span<const std::byte> payload);
+
+// See above: kFilmCopy, its header, then `means`, viewed in place, as many
+// floats as the header says.
+void WriteFilmCopy(const FilmCopyHeader& header,
+                   std::span<const float> means UMBRA_LIFETIME_CAPTURE_BY(out),
+                   WireWriter& out);
+// See above: kFilmCopy, whose means view `payload`; fails too when the
+// means are not as many floats as the header says.
+[[nodiscard]] std::expected<FilmCopyMessage, core::Error> ReadFilmCopy(
     std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
 
 // See above: kLeave.

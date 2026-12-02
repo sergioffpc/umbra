@@ -141,10 +141,11 @@ class Device {
   // Whether it answers a copy request (CopyRequest, in
   // include/umbra/device/host_film.h), copying its film to the host between
   // two batches when one is raised: true by default, for a device that
-  // hands its film off through a FilmHandOff. False for a device that
-  // copies its film only at the end of a product, as Workers does with its
-  // workers' films. The render pass asks as a product starts: a checkpoint
-  // waits for the copy of each device that answers, once it has begun the
+  // hands its film off through a FilmHandOff, and for Workers, which
+  // answers a checkpoint's request with its workers' films so far
+  // (include/umbra/remote/workers.h). False for a device that has no film
+  // to copy. The render pass asks as a product starts: a checkpoint waits
+  // for the copy of each device that answers, once it has begun the
   // product, and for no other (see DeviceWait in
   // src/delegate/frame_progress.h). It never changes, and is cheap.
   [[nodiscard]] virtual bool CanCopyOnRequest() const;

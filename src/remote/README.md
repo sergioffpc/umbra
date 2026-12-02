@@ -32,7 +32,11 @@ Public headers (`include/umbra/remote/`):
   goes out on a worker's data connection goes from a queue of its own, so
   that one that stops reading holds up only itself; once no byte of a send
   to it has left for 5 s, it is lost too, as a silent one, and its queue
-  dropped.
+  dropped. It answers a checkpoint's copy request, never a display's, by
+  asking each worker on the product for its film so far, and merges the
+  films it has and the copies the workers send, with the ranges of passes
+  each holds, into its own; a worker that sends nothing towards its answer
+  for 5 s is lost.
 - `liveness.h`: the heartbeats and the silence after which either end
   holds the other failed, the clock that times them, `SilenceWatch`, and
   `ProgressWatch`, which times a send that makes no progress.
@@ -41,7 +45,10 @@ Public headers (`include/umbra/remote/`):
   it and render each product of the frame from the blocks it asks for, and
   it sends one merged film per product. Asked to stop, it leaves the run
   cleanly: its devices finish their batches, it sends the film of what
-  they rendered, then the rest of its blocks. A coordinator silent for
+  they rendered, then the rest of its blocks. Asked for its film while a
+  product renders, it has its devices copy theirs between two batches and
+  sends their merge, with the ranges of passes it holds, as its devices
+  render on. A coordinator silent for
   5 s, or whose connections close, is lost, and the service ends.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
   product's counter, and `BlockFeed`, how a worker hands their passes to

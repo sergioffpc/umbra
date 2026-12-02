@@ -47,6 +47,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
+// Who raises a copy request (CopyRequest).
+enum class CopyAsker : std::uint8_t {
+  // A display, every few hundred milliseconds, to show the films while the
+  // passes go.
+  kDisplay,
+  // A periodic checkpoint, every interval, to keep the passes rendered so
+  // far (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+  kCheckpoint,
+};
+
 // How the host asks the devices for copies of their films while they render
 // a product, as a display does every few hundred milliseconds and a periodic
 // checkpoint does (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it
@@ -56,7 +66,11 @@ namespace umbra::device {
 // A copy answers every request raised before it, whoever raised them. The
 // devices never wait for the host, and the host never stops them: a request
 // costs each device one copy of its film, between two batches, and a device
-// that nothing asks copies its film only after its last batch.
+// that nothing asks copies its film only after its last batch. A request
+// says who raised it, for a device whose copy costs more than a copy in
+// memory: the workers of a distributed render, whose films cross the
+// network, answer a checkpoint's requests only (checkpoint_generation;
+// include/umbra/remote/workers.h).
 class CopyRequest {
  public:
   // A request no bell hears answered: its host does not wait for the
@@ -67,10 +81,20 @@ class CopyRequest {
       core::Bell* UMBRA_NULLABLE answers UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : answers_(answers) {}
 
-  // Asks for a copy of every film, and gives the request's number, which
-  // the copies that answer it carry: 1 for the first.
-  std::uint64_t Raise() {
-    return generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+  // Asks for a copy of every film, for `asker`, and gives the request's
+  // number, which the copies that answer it carry: 1 for the first.
+  std::uint64_t Raise(CopyAsker asker) {
+    const std::uint64_t number =
+        generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
+    if (asker == CopyAsker::kCheckpoint) {
+      // The largest number a checkpoint raised: a display may raise between
+      // two raises of a checkpoint's, from another thread.
+      std::uint64_t seen = checkpoint_.load(std::memory_order_acquire);
+      while (seen < number && !checkpoint_.compare_exchange_weak(
+                                  seen, number, std::memory_order_acq_rel)) {
+      }
+    }
+    return number;
   }
 
   // The number of the last request raised: 0 before the first. A device
@@ -89,11 +113,20 @@ class CopyRequest {
     }
   }
 
+  // The number of the last request a checkpoint raised: 0 before the first.
+  // A copy stamped with it answers that request, and every request raised
+  // before it.
+  [[nodiscard]] std::uint64_t checkpoint_generation() const {
+    return checkpoint_.load(std::memory_order_acquire);
+  }
+
  private:
   // See generation().
   std::atomic<std::uint64_t> generation_{0};
   // What the answers ring; null for none.
   core::Bell* UMBRA_NULLABLE answers_ = nullptr;
+  // See checkpoint_generation().
+  std::atomic<std::uint64_t> checkpoint_{0};
 };
 
 // A film as the host reads it, from a HostFilm: the running mean of every

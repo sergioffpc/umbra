@@ -307,6 +307,19 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   EXPECT_EQ(passes, 0U);
 }
 
+// Every request numbers the copies that answer it, whoever raised it, but
+// only a checkpoint's moves the number the workers of a distributed render
+// answer, whose copies cross the network: a display's asks nothing of them.
+TEST(CopyRequestTest, NumbersEveryRequestAndKeepsTheCheckpointsApart) {
+  CopyRequest copies;
+  EXPECT_EQ(copies.Raise(CopyAsker::kDisplay), 1U);
+  EXPECT_EQ(copies.checkpoint_generation(), 0U);
+  EXPECT_EQ(copies.Raise(CopyAsker::kCheckpoint), 2U);
+  EXPECT_EQ(copies.Raise(CopyAsker::kDisplay), 3U);
+  EXPECT_EQ(copies.generation(), 3U);
+  EXPECT_EQ(copies.checkpoint_generation(), 2U);
+}
+
 // Touching ranges merge into one, whatever the order they come in, and
 // their passes are counted once each.
 TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
@@ -445,7 +458,7 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
     const std::jthread first([&] { device(films.at(0), 3); });
     const std::jthread second([&] { device(films.at(1), 5); });
     while (passes.taken() < passes.count()) {
-      static_cast<void>(copies.Raise());
+      static_cast<void>(copies.Raise(CopyAsker::kCheckpoint));
       check();
       std::this_thread::yield();
     }
@@ -476,7 +489,7 @@ TEST(FilmHandOffTest, RingsTheBellOfEachRequestItAnswers) {
 
   ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, 1, copy).has_value());
   const std::uint32_t unasked = answers.rings();
-  const std::uint64_t request = copies.Raise();
+  const std::uint64_t request = copies.Raise(CopyAsker::kCheckpoint);
   ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, 1, copy).has_value());
   const std::uint32_t answered = answers.rings();
   ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, 1, copy).has_value());

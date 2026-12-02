@@ -75,8 +75,7 @@ struct ProgressProduct {
 // Whether a checkpoint waits for a device's copy of its film.
 enum class DeviceWait : std::uint8_t {
   // It does not: the device answers no copy request
-  // (device::Device::CanCopyOnRequest); it copies its film only at the
-  // end of the product, as Workers does for the workers' films, or has none.
+  // (device::Device::CanCopyOnRequest): it has no film to copy.
   kSkipped,
   // It does: the device answers a copy request, copying its film between
   // two batches when asked.

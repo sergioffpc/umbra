@@ -156,6 +156,42 @@
 // keeps; then the run ends, and each worker goes back to looking for a
 // coordinator.
 //
+// A periodic checkpoint is taken while the products render: it raises a
+// copy request of each product rendering, and waits for every device's
+// copy of its film (include/umbra/device/host_film.h). Workers answers it
+// as any device does, for its workers:
+//
+//   coordinator                              worker
+//   a checkpoint's copy request
+//     film request (control)     ─────────►  between two batches, its
+//                                             devices copy their films,
+//                                             for a second at most
+//                                ◄── film copy (data) ── their merge, with
+//                                             the ranges of passes it holds
+//   once every worker asked has answered, sent its film or is lost: the
+//   merge of their films, each one's last copy or its film, into its own,
+//   with their ranges
+//
+// Each worker on the product is asked, under the product's number or its
+// stint's. A copy holds the passes its devices' copies hold, which are not
+// the first passes of its blocks, so it carries their ranges; it is no film
+// of the product: it holds no pass back from the others, and the product's
+// end merges the films alone. Only a worker handed blocks of the product
+// is asked; one that has finished it lets its film answer. A device that
+// does not copy within a second, waiting for a block in the product's tail
+// or rendering a long batch, answers with its last copy: fewer of its
+// passes, never one twice. The merge of the copies holds every pass once:
+// the passes a worker holds are its own until a leave or a loss returns
+// them, a worker that leaves has sent its film first, and a copy of a
+// worker lost is dropped; the answer is written under the lock, and a loss
+// after it empties the film before the passes go back to the others. A
+// worker whose data connection carries nothing for kSilence after the
+// request is lost (include/umbra/remote/liveness.h), and the copy is
+// written without it. Only a checkpoint's request is answered: a
+// display's, every few hundred milliseconds, would have every worker send
+// its whole film as often, so a display shows the workers' films once each
+// product ends, or as a checkpoint's copy holds them.
+//
 // A worker that renders, and reports a failed commit or render, fails the
 // render with an error that names it.
 //
@@ -194,6 +230,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -233,6 +270,7 @@ struct CommittedMessage;
 struct BlockRequest;
 struct LeaveMessage;
 struct FilmMessage;
+struct FilmCopyMessage;
 struct ChangeSetHeader;
 // When a worker's devices commit a change set, in src/remote/messages.h.
 enum class CommitWhen : std::uint8_t;
@@ -301,9 +339,11 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // (last_commit_workers), which a frame lists apart; see the class.
   [[nodiscard]] bool HasOwnFigures() const override { return false; }
 
-  // False: it hands a product's films from its workers over only at the
-  // end of the product, so a checkpoint waits for no copy of it.
-  [[nodiscard]] bool CanCopyOnRequest() const override { return false; }
+  // True: Render answers a checkpoint's copy request
+  // (device::CopyRequest::checkpoint_generation) with the merge of its
+  // workers' films so far, which it asks them for; a display's request it
+  // leaves unanswered, since each answer crosses the network.
+  [[nodiscard]] bool CanCopyOnRequest() const override { return true; }
 
   // Itself: see the class.
   [[nodiscard]] device::RemoteWorkers* remote_workers() override {
@@ -324,13 +364,19 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // and has every worker that may render it and has no product move to it.
   // Workers take blocks of `passes` until none is left, then merges their
   // films in the order of their session ids into `film`, once, after the
-  // last. A worker that leaves returns the passes it did not render, which
-  // the others, and the coordinator's devices once `passes` has no new
-  // pass, take; a worker that fails (liveness.h) gives back every pass of
-  // its blocks, its film dropped. It returns once every worker the product
-  // went to has sent its film and no pass is left, returned or held, or
-  // once no worker can take part in the product any more. A product no
-  // worker rendered a pass of leaves `film` with none. `batches` stays
+  // last. While it waits, it answers each copy request a checkpoint raises
+  // through `frame` (device::CopyRequest::checkpoint_generation): it asks
+  // every worker that renders the product for its film so far, and once
+  // each has answered, sent its film, or is lost, writes into `film` the
+  // merge of those films, with the ranges of passes they hold, stamped
+  // with the request; a worker that sends nothing towards its answer for
+  // kSilence is lost (liveness.h). A worker that leaves returns the passes
+  // it did not render, which the others, and the coordinator's devices
+  // once `passes` has no new pass, take; a worker that fails (liveness.h) gives
+  // back every pass of its blocks, its film dropped. It returns once every
+  // worker the product went to has sent its film and no pass is left, returned
+  // or held, or once no worker can take part in the product any more. A product
+  // no worker rendered a pass of leaves `film` with none. `batches` stays
   // empty: the batches are the workers'. Fails with the first failure a
   // worker of the product reported, naming it.
   [[nodiscard]] std::expected<void, core::Error> Render(
@@ -394,6 +440,8 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   struct Member;
   // A film a worker sent, defined there too.
   struct Film;
+  // A copy of a worker's film, sent for a checkpoint, defined there too.
+  struct Copy;
   // A worker's part in one product, defined there too.
   struct Part;
   // What changes of a worker during the run, defined there too.
@@ -453,6 +501,51 @@ class Workers final : public device::Device, public device::RemoteWorkers {
     // The film; null when the member was lost before it was taken in, or
     // left with none.
     const Film* UMBRA_NULLABLE film = nullptr;
+  };
+
+  // Render's answers to the checkpoints' copy requests of its product.
+  struct CopyRound {
+    // The request the workers were last asked for their films by, whose
+    // answer is still to be written; 0 while none is.
+    std::uint64_t asked = 0;
+    // The last request Render's film answers.
+    std::uint64_t answered = 0;
+    // Whether Render's film holds a copy, which the product's end replaces.
+    enum class Written : std::uint8_t { kNo, kYes };
+    // See Written.
+    Written written = Written::kNo;
+  };
+
+  // The films a copy request is answered with, gathered under the lock and
+  // merged outside it.
+  struct GatheredCopy {
+    // The films, in the order of session ids, a member's stints after its
+    // first render of the product: its film taken in, or its last copy.
+    std::vector<SessionFilm> films;
+    // The passes they hold.
+    device::PassRanges ranges;
+    // The session ids of the members whose copies, not films, it holds.
+    std::set<std::uint32_t> copied;
+  };
+
+  // What one of Render's waits for its product ends with.
+  struct FilmsWait {
+    // What Render does next.
+    enum class Next : std::uint8_t {
+      // Merges `films`: the product is settled.
+      kSettled,
+      // Sends the requests for films recorded in the outboxes.
+      kAsk,
+      // Holds `silent` lost.
+      kLose,
+    };
+
+    // See Next.
+    Next next = Next::kSettled;
+    // The product's films, in the order of session ids.
+    std::vector<TakenFilm> films;
+    // The members that sent nothing towards their answer for kSilence.
+    std::vector<const Member*> silent;
   };
 
   // The films a Render took in, gathered for the merge.
@@ -545,6 +638,21 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // dropped when the member is lost or the product closed.
   void KeepFilm(const Member& member, const internal::FilmMessage& film)
       UMBRA_EXCLUDES(mutex_);
+  // Reads the copy of its film `member` sent, `payload`, and keeps it
+  // (KeepCopy); a copy it cannot read fails the member.
+  void ReadCopy(const Member& member, std::span<const std::byte> payload)
+      UMBRA_EXCLUDES(mutex_);
+  // Keeps `copy`, of `member`, as its last copy of the film of its product,
+  // until its Render answers a copy request with it: dropped when the
+  // member is lost, the product closed, or its film is in. Fails the
+  // member when the copy is not laid out as the product's film, or holds a
+  // pass not handed to it.
+  void KeepCopy(const Member& member, const internal::FilmCopyMessage& copy)
+      UMBRA_EXCLUDES(mutex_);
+  // Why `copy`, of a product laid out as `layout`, cannot be the copy of
+  // `part`'s member; none when it can.
+  [[nodiscard]] static std::optional<std::string> CheckCopy(
+      const Copy& copy, const device::FilmLayout& layout, const Part& part);
   // Ends the reading of `member`'s data connection, closed: loses it unless
   // it left, and marks it closed, so that no film of it is waited for.
   void EndOfData(const Member& member) UMBRA_EXCLUDES(mutex_);
@@ -806,19 +914,111 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] bool IsWaiting(const MemberState& state) const
       UMBRA_REQUIRES(mutex_);
   // Opens the product of `frame`, its films laid out as `layout`, rendered
-  // from `passes`, and gives its number. Has the coordinator's devices take
-  // from its returned passes once `passes` has no new pass.
-  [[nodiscard]] std::uint32_t OpenProduct(const device::FrameParameters& frame,
-                                          const device::FilmLayout& layout,
-                                          device::PassCounter& passes)
+  // from `passes`, its answers to copy requests written into `film`, and
+  // gives its number. Has the coordinator's devices take from its returned
+  // passes once `passes` has no new pass.
+  [[nodiscard]] std::uint32_t OpenProduct(
+      const device::FrameParameters& frame, const device::FilmLayout& layout,
+      device::PassCounter& passes,
+      device::HostFilm& film UMBRA_LIFETIME_CAPTURE_BY_THIS)
       UMBRA_EXCLUDES(mutex_);
   // Waits until product `number` is settled: every film of the members it
   // went to taken in, or not to come, and its passes spent or no worker
   // left to render one (HasWorkerToWaitFor); then closes it to members and
-  // gives its films, in the order of session ids. Fails with the first
-  // failure of a member of it.
+  // gives its films, in the order of session ids. Meanwhile, answers each
+  // copy request of `copies`, if any, by `round`, into the product's film.
+  // Fails with the first failure of a member of it.
   [[nodiscard]] std::expected<std::vector<TakenFilm>, core::Error> AwaitFilms(
-      std::uint32_t number) UMBRA_EXCLUDES(mutex_);
+      std::uint32_t number, const device::CopyRequest* UMBRA_NULLABLE copies,
+      CopyRound& round) UMBRA_EXCLUDES(mutex_);
+  // Does what `wait`, not settled, says: sends the requests for films
+  // recorded, or loses the members silent on one.
+  void Answer(const FilmsWait& wait) UMBRA_EXCLUDES(mutex_);
+  // Waits until product `number` is settled, or a copy request of `copies`
+  // has something for Render to do by `round`, at most kPoll between two
+  // looks, and says what.
+  [[nodiscard]] std::expected<FilmsWait, core::Error> AwaitChange(
+      std::uint32_t number, const device::CopyRequest* UMBRA_NULLABLE copies,
+      CopyRound& round) UMBRA_EXCLUDES(mutex_);
+  // The copy request's part of AwaitChange, for `product`, by `round`: a
+  // new checkpoint's request asked of the members, or the members silent on
+  // it; none while it waits for answers, or there is no request. Once
+  // every member asked has answered, it writes the answer into the
+  // product's film.
+  [[nodiscard]] std::optional<FilmsWait> LookAtCopies(
+      Product& product, const device::CopyRequest* UMBRA_NULLABLE copies,
+      CopyRound& round) UMBRA_REQUIRES(mutex_);
+  // Writes the answer to `round`'s request, which every member asked has
+  // answered, into `product`'s film, which it has, and rings the request's
+  // bell (device::CopyRequest::Answered).
+  void WriteAnswer(Product& product, CopyRound& round) UMBRA_REQUIRES(mutex_);
+  // Whether `product`, every film of which is in, is done with: its passes
+  // spent, or none a worker of it may still render or return.
+  [[nodiscard]] bool IsSettled(const Product& product) const
+      UMBRA_REQUIRES(mutex_);
+  // Loses each member of `silent`, silent on a checkpoint's request.
+  void LoseSilent(std::span<const Member* const> silent) UMBRA_EXCLUDES(mutex_);
+  // `product` and its stints, open.
+  [[nodiscard]] std::vector<Product*> WithStints(const Product& product) const
+      UMBRA_REQUIRES(mutex_);
+  // A member's part in a product or a stint, as a copy request asks it.
+  struct AskedPart {
+    // The member; never null.
+    const Member* member = nullptr;
+    // The product, or stint, it renders.
+    std::uint32_t number = 0;
+    // Its part in it; never null.
+    Part* part = nullptr;
+  };
+  // The parts of the members of `product` and of its stints whose film is
+  // not in, and which may still render.
+  [[nodiscard]] std::vector<AskedPart> PartsToAsk(const Product& product)
+      UMBRA_REQUIRES(mutex_);
+  // The parts PartsToAsk asks of the members of `rendered`, `product` or a
+  // stint of it.
+  [[nodiscard]] std::vector<AskedPart> PartsToAskIn(const Product& product,
+                                                    const Product& rendered)
+      UMBRA_REQUIRES(mutex_);
+  // Records in the outboxes a request for its film, `request`, to each
+  // member of `product` and its stints whose film is not in.
+  void AskCopies(const Product& product, std::uint64_t request)
+      UMBRA_REQUIRES(mutex_);
+  // Whether every member asked for its film by `request` has answered it,
+  // sent its film, or can no longer render.
+  [[nodiscard]] bool IsCopyAnswered(const Product& product,
+                                    std::uint64_t request)
+      UMBRA_REQUIRES(mutex_);
+  // Whether `part` was not asked by `request`, or holds a copy that answers
+  // it.
+  [[nodiscard]] static bool IsPartAnswered(const Part& part,
+                                           std::uint64_t request);
+  // The members asked by `request` that have not answered it, and whose
+  // data connection has carried nothing for kSilence since.
+  [[nodiscard]] std::vector<const Member*> SilentOnCopy(const Product& product,
+                                                        std::uint64_t request)
+      UMBRA_REQUIRES(mutex_);
+  // The films of `product` and its stints as they are now, for a copy
+  // request: each member's film taken in, or else its last copy, unless it
+  // is lost.
+  [[nodiscard]] GatheredCopy GatherCopy(const Product& product) const
+      UMBRA_REQUIRES(mutex_);
+  // Adds to `gathered` the film or the last copy of the member whose state
+  // is `state`, in `product` or the stint of it that `key`, the member's
+  // session and the product's number, names (GatherCopy).
+  static void GatherPart(const Product& product,
+                         const std::pair<std::uint32_t, std::uint32_t>& key,
+                         const MemberState& state, GatheredCopy& gathered);
+  // Writes `copy` into `film`, laid out as `layout`, as the answer to copy
+  // request `request`.
+  static void WriteCopy(const GatheredCopy& copy,
+                        const device::FilmLayout& layout,
+                        device::HostFilm& film, std::uint64_t request);
+  // Empties the film of the product that product `number` is, or is a
+  // stint of, when it holds a copy of the member of session `session`,
+  // whose passes go back: another device may render them, and a film
+  // that holds them twice would reach a checkpoint or a display.
+  void DropCopyOf(std::uint32_t session, std::uint32_t number)
+      UMBRA_REQUIRES(mutex_);
   // Takes into `taken` the films of `product` and of its stints, as
   // TakeFilms does; gives whether one is still to come.
   [[nodiscard]] std::expected<bool, core::Error> TakeStintFilms(
@@ -839,10 +1039,13 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] static std::expected<void, core::Error> TakeIn(
       const Member& member, MemberState& state, const Product& product,
       const Film& film);
-  // Gives back, as ReturnLost, the passes `state`'s member still holds of
-  // `product`, whose film will never come; gives how many.
-  [[nodiscard]] static std::uint64_t ReturnUnfilmed(MemberState& state,
-                                                    const Product& product);
+  // Gives back, as ReturnLost, the passes `state`'s member, of session
+  // `session`, still holds of `product`, whose film will never come, its
+  // copy dropped first (DropCopyOf); gives how many.
+  [[nodiscard]] std::uint64_t ReturnUnfilmed(std::uint32_t session,
+                                             MemberState& state,
+                                             const Product& product)
+      UMBRA_REQUIRES(mutex_);
   // Whether a worker may still render a pass of `product`: one on it, one
   // still on an earlier product that may move to it, one with passes of it
   // held, which may return them as it leaves, one that may go back to it,
@@ -867,12 +1070,13 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // Merges `films`, of one product, laid out as `layout`, in the order of
   // their session ids, into `film`, as holding the first passes of each
   // member's blocks, as many as its film holds; leaves it with no pass when
-  // they rendered none. Keeps each member's figures of the product, by
-  // `passes`, in render_workers_.
+  // they rendered none, emptying it when `written` says it holds a copy.
+  // Keeps each member's figures of the product, by `passes`, in
+  // render_workers_.
   [[nodiscard]] std::expected<void, core::Error> MergeFilms(
       std::span<const TakenFilm> films, const device::PassCounter& passes,
-      const device::FilmLayout& layout, device::HostFilm& film)
-      UMBRA_EXCLUDES(mutex_);
+      const device::FilmLayout& layout, device::HostFilm& film,
+      CopyRound::Written written) UMBRA_EXCLUDES(mutex_);
   // Gathers `films`, of one product, in the order of their session ids, the
   // films of each member's stints combined into one, and keeps each
   // member's figures of the product, by `passes`, in render_workers_.

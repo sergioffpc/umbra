@@ -189,7 +189,7 @@ void Feed(const std::stop_token& stop, Display& display,
   std::condition_variable_any wake;
   std::unique_lock lock(mutex);
   while (!stop.stop_requested()) {
-    feed.copies->Raise();
+    feed.copies->Raise(device::CopyAsker::kDisplay);
     wake.wait_for(lock, stop, kDisplayInterval, [] { return false; });
     if (stop.stop_requested()) {
       break;

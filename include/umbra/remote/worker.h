@@ -25,6 +25,11 @@
 // worker neither denoises nor writes anything: the coordinator does, once,
 // on the merge of every film.
 //
+// Asked for its film while a product renders, for a periodic checkpoint,
+// the worker has its devices copy theirs between two batches and sends
+// their merge, as its devices render on (include/umbra/remote/workers.h
+// tells the exchange).
+//
 // A worker that is asked to stop leaves the run cleanly
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md):
 //

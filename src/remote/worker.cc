@@ -15,7 +15,7 @@
 //    rendering; the end of the run, a closed connection, its data
 //    connection's reader finding that closed, or kSilence with nothing
 //    heard ends the service, and a request to stop has it leave first
-//    (step 5).
+//    (step 6).
 // 3. The rendering thread waits until a change set to commit at once is
 //    queued, which the devices commit, after every change set queued
 //    before it, each on a host thread of its own, and it answers each; or until
@@ -33,11 +33,21 @@
 //    rebuild that takes the devices back to it, which comes, to commit at
 //    once, on the data connection while the product comes on the control
 //    one.
-// 4. When the service ends, under the lock, the feed installed is stopped,
+// 4. While the devices render a product, a thread of the product's answers
+//    the coordinator's requests for its film: the reader of the control
+//    connection hands it a request for the product rendering, under the
+//    lock; it raises a copy request of the worker's own, which its devices
+//    answer after the batch each renders, waits, polling, until each has
+//    copied or returned, kCopyWait at most, then merges the films as they
+//    are in the devices' order, with the ranges of passes each holds, and
+//    sends them on the data connection. When every device has returned
+//    first, the product's film answers instead, as it does a request for a
+//    product whose film has gone out.
+// 5. When the service ends, under the lock, the feed installed is stopped,
 //    so the devices finish the batch they hold and take no more, and
 //    released, so the rendering thread sends no film of it; the rendering
 //    thread takes nothing more from the queues.
-// 5. To leave, the reader of the control connection marks the service as
+// 6. To leave, the reader of the control connection marks the service as
 //    leaving, under the lock, so that the rendering thread takes nothing
 //    more from the queues, and has the feed in use leave: its devices take
 //    nothing more. It joins the rendering thread, which sends the film of
@@ -50,7 +60,7 @@
 //    read the films, so that the close, which resets the connection when
 //    bytes sent to the worker are unread, drops nothing it still needs. A
 //    second signal ends the wait, and the worker, at once.
-// 6. At the end, both connections are closed, and every thread is joined.
+// 7. At the end, both connections are closed, and every thread is joined.
 
 #include "umbra/remote/worker.h"
 
@@ -68,6 +78,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stop_token>
 #include <string>
@@ -94,6 +105,7 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
+#include "umbra/device/pass_ranges.h"
 #include "umbra/remote/blocks.h"
 #include "umbra/remote/films.h"
 #include "umbra/remote/liveness.h"
@@ -128,6 +140,34 @@ struct DeviceFilms {
   std::vector<device::HostFilm> films;
   std::vector<std::chrono::nanoseconds> rendering;
 };
+
+// How often the thread that answers a request for a film looks whether the
+// devices have copied theirs: short beside a batch, long beside a look.
+constexpr std::chrono::milliseconds kCopyPoll{5};
+// How long the thread that answers a request for a film waits for the
+// devices' copies before it answers with the films as they are: a device
+// that waits for a block, in the tail of a product, copies nothing until
+// one comes, and one that renders a long batch copies only after it. Its
+// film holds its last copy, every pass of it once: the answer holds fewer
+// passes of it, never a pass twice. Well within kSilence
+// (include/umbra/remote/liveness.h), which the coordinator allows it.
+constexpr std::chrono::seconds kCopyWait{1};
+
+// Whether a worker's devices have answered a copy request of its own.
+enum class Copied : std::uint8_t {
+  // A device that renders has not copied its film yet.
+  kNotYet,
+  // Each has copied its film, or returned.
+  kCopied,
+  // Each has returned: the product's film answers.
+  kReturned,
+};
+
+// Whether each device whose film is in `films`, and which has returned as
+// `done` says, in the same order, has answered copy request `request`.
+Copied CopiedFor(std::span<const device::HostFilm> films,
+                 std::span<const std::atomic<bool>> done,
+                 std::uint64_t request);
 
 // The batches a device's log keeps on a worker. The worker reads only the
 // log's time, which sums every batch whether kept or not, so one record is
@@ -243,10 +283,51 @@ class Service {
   // null once the service no longer renders.
   [[nodiscard]] std::shared_ptr<BlockFeed> Install(std::uint32_t number)
       UMBRA_EXCLUDES(mutex_);
-  // Renders `frame` on every device, their batches taken from `feed` and
-  // recorded, and gives each device's film and render time.
+  // Renders `frame`, of product `number`, its films laid out as `layout`,
+  // on every device, their batches taken from `feed` and recorded, and
+  // gives each device's film and render time. Meanwhile, a thread of its
+  // own answers the coordinator's requests for the product's film
+  // (AnswerCopies).
   [[nodiscard]] std::expected<DeviceFilms, Error> RenderOn(
-      const device::FrameParameters& frame, BlockFeed& feed);
+      const device::FrameParameters& frame, const device::FilmLayout& layout,
+      std::uint32_t number, BlockFeed& feed) UMBRA_EXCLUDES(mutex_);
+  // Renders `frame`, of product `number`, its films laid out as `layout`,
+  // on every device, from `passes`, into `films`, one per device in their
+  // order, while a thread of its own answers the coordinator's requests for
+  // the product's film (AnswerCopies); gives the devices' batch logs, in
+  // the same order.
+  [[nodiscard]] std::expected<std::vector<device::BatchLog>, Error>
+  RenderAnswering(const device::FrameParameters& frame,
+                  const device::FilmLayout& layout, std::uint32_t number,
+                  device::PassCounter& passes,
+                  std::span<device::HostFilm> films) UMBRA_EXCLUDES(mutex_);
+  // Answers each request for the film of product `number`, laid out as
+  // `layout`, until its devices have rendered it: raises `copies`, which
+  // their frame asks through, waits until each device has copied its film
+  // into its of `films` or returned, as `done` says, and sends the merge of
+  // the copies. Sends nothing once every device has returned: the
+  // product's film answers.
+  void AnswerCopies(std::uint32_t number, const device::FilmLayout& layout,
+                    device::CopyRequest& copies,
+                    std::span<const device::HostFilm> films,
+                    std::span<const std::atomic<bool>> done)
+      UMBRA_EXCLUDES(mutex_);
+  // Waits until a request for the film of product `number` is asked, and
+  // takes it; none once its devices have rendered it.
+  [[nodiscard]] std::optional<internal::FilmRequest> AwaitFilmRequest(
+      std::uint32_t number) UMBRA_EXCLUDES(mutex_);
+  // Takes the coordinator's request for a film, `payload`: hands it to the
+  // thread that answers for the product rendering, and leaves it to the
+  // product's film otherwise. The coordinator asks only a worker it has
+  // handed blocks of the product, which it asked for once it began it: one
+  // that renders it no more has sent its film, or is sending it.
+  void AskFilm(std::span<const std::byte> payload) UMBRA_EXCLUDES(mutex_);
+  // Sends the copy of the film that answers `request`: `means`, laid out
+  // as the product's FilmLayout, averaging the passes of `ranges`, or no
+  // float when it holds no pass.
+  void SendCopy(const internal::FilmRequest& request,
+                const device::PassRanges& ranges,
+                std::span<const float> means) const;
   // Uninstalls `feed`, when it is still the feed in use, and says whether
   // its product's film is still wanted: only when it was.
   [[nodiscard]] FilmFate Release(const BlockFeed& feed) UMBRA_EXCLUDES(mutex_);
@@ -328,6 +409,22 @@ class Service {
   NumberedFeed last_feed_ UMBRA_GUARDED_BY(mutex_);
   // See Serving.
   Serving serving_ UMBRA_GUARDED_BY(mutex_) = Serving::kOn;
+  // The coordinator's last request for the film of the product rendering,
+  // until the thread that answers for it takes it.
+  std::optional<internal::FilmRequest> asked_ UMBRA_GUARDED_BY(mutex_);
+  // Whether a product's devices render, and a thread answers for its film.
+  enum class Copying : std::uint8_t {
+    // None does: a request waits for nothing.
+    kOff,
+    // They do.
+    kOn,
+  };
+
+  // See Copying.
+  Copying copying_ UMBRA_GUARDED_BY(mutex_) = Copying::kOff;
+  // Woken when a request for a film is asked, and as a product's devices
+  // have rendered it; waits on mutex_ itself.
+  std::condition_variable_any asked_changed_;
   // The block size the next product's feed asks for first: one pass per
   // device until a feed has measured the devices' rate.
   std::atomic<std::uint32_t> wanted_;
@@ -441,6 +538,9 @@ Service::Answered Service::Handle(const cluster::Received& received) {
       break;
     case MessageKind::kBlock:
       GiveBlock(received.payload);
+      break;
+    case MessageKind::kFilmRequest:
+      AskFilm(received.payload);
       break;
     case MessageKind::kEnd:
       return Answered::kRunEnded;
@@ -680,7 +780,7 @@ void Service::RenderProduct(const internal::ProductMessage& message,
   if (feed == nullptr) {
     return;
   }
-  const auto films = RenderOn(frame, *feed);
+  const auto films = RenderOn(frame, *layout, message.product, *feed);
   const auto work = std::chrono::steady_clock::now() - start;
   wanted_.store(feed->wanted());
   if (Release(*feed) == FilmFate::kDropped) {
@@ -717,16 +817,37 @@ std::shared_ptr<BlockFeed> Service::Install(std::uint32_t number) {
   }
   feed_ = feed;
   last_feed_ = {.feed = feed, .product = number};
+  // A request for the product before cannot be answered any more: its film
+  // has gone out.
+  asked_.reset();
   return feed;
 }
 
 std::expected<DeviceFilms, Error> Service::RenderOn(
-    const device::FrameParameters& frame, BlockFeed& feed) {
+    const device::FrameParameters& frame, const device::FilmLayout& layout,
+    std::uint32_t number, BlockFeed& feed) {
   device::PassCounter passes(frame.samples_per_pixel, feed);
   DeviceFilms out{
       .films = std::vector<device::HostFilm>(devices_.size()),
       .rendering = {},
   };
+  feed.Start();
+  auto logs = RenderAnswering(frame, layout, number, passes, out.films);
+  if (!logs.has_value()) {
+    return std::unexpected(logs.error());
+  }
+  out.rendering.reserve(logs->size());
+  for (const device::BatchLog& log : *logs) {
+    out.rendering.push_back(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(log.time()));
+  }
+  return out;
+}
+
+std::expected<std::vector<device::BatchLog>, Error> Service::RenderAnswering(
+    const device::FrameParameters& frame, const device::FilmLayout& layout,
+    std::uint32_t number, device::PassCounter& passes,
+    std::span<device::HostFilm> films) {
   // Each batch is timed, so that a device's render time leaves out its
   // waits for blocks: a worker's device that finds none waits until the
   // product ends. It costs two reads of the clock a batch.
@@ -735,23 +856,129 @@ std::expected<DeviceFilms, Error> Service::RenderOn(
   for (std::size_t index = 0; index < devices_.size(); ++index) {
     logs.emplace_back(kLoggedBatches);
   }
-  feed.Start();
-  if (auto rendered = device::OnEachDevice(
-          devices_,
-          [&](device::Device& device) {
-            const std::size_t index = IndexOf(devices_, device);
-            return device.Render(frame, passes, out.films.at(index),
-                                 logs.at(index));
-          });
-      !rendered.has_value()) {
+  // The devices copy their films between two batches when this request is
+  // raised, which only the coordinator's requests for the film raise.
+  device::CopyRequest copies;
+  device::FrameParameters asked = frame;
+  asked.copies = &copies;
+  // Whether each device has returned from the product: it copies nothing
+  // more.
+  std::vector<std::atomic<bool>> done(devices_.size());
+  {
+    const std::scoped_lock lock(mutex_);
+    copying_ = Copying::kOn;
+  }
+  std::jthread answering(
+      [&] { AnswerCopies(number, layout, copies, films, done); });
+  auto rendered = device::OnEachDevice(devices_, [&](device::Device& device) {
+    const std::size_t index = IndexOf(devices_, device);
+    auto result = device.Render(asked, passes, films.subspan(index, 1).front(),
+                                logs.at(index));
+    done.at(index).store(true, std::memory_order_release);
+    return result;
+  });
+  {
+    const std::scoped_lock lock(mutex_);
+    copying_ = Copying::kOff;
+  }
+  asked_changed_.notify_all();
+  answering.join();
+  if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
-  out.rendering.reserve(logs.size());
-  for (const device::BatchLog& log : logs) {
-    out.rendering.push_back(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(log.time()));
+  return logs;
+}
+
+void Service::AnswerCopies(std::uint32_t number,
+                           const device::FilmLayout& layout,
+                           device::CopyRequest& copies,
+                           std::span<const device::HostFilm> films,
+                           std::span<const std::atomic<bool>> done) {
+  core::ConfigureThread();
+  while (const std::optional<internal::FilmRequest> request =
+             AwaitFilmRequest(number)) {
+    const std::uint64_t raised = copies.Raise(device::CopyAsker::kCheckpoint);
+    // Each device copies after the batch it renders: the wait lasts about
+    // one batch, kCopyWait at most.
+    const auto until = std::chrono::steady_clock::now() + kCopyWait;
+    Copied copied = CopiedFor(films, done, raised);
+    while (copied == Copied::kNotYet &&
+           std::chrono::steady_clock::now() < until) {
+      std::this_thread::sleep_for(kCopyPoll);
+      copied = CopiedFor(films, done, raised);
+    }
+    if (copied == Copied::kReturned) {
+      return;
+    }
+    std::vector<float> merged(static_cast<std::size_t>(layout.floats));
+    device::PassRanges ranges;
+    static_cast<void>(
+        device::MergeFilms(films, layout, VarsOver(layout, merged), &ranges));
+    SendCopy(*request, ranges, merged);
   }
-  return out;
+}
+
+Copied CopiedFor(std::span<const device::HostFilm> films,
+                 std::span<const std::atomic<bool>> done,
+                 std::uint64_t request) {
+  bool copied = true;
+  bool returned = true;
+  for (const auto& [film, over] : std::views::zip(films, done)) {
+    const bool has_returned = over.load(std::memory_order_acquire);
+    returned = returned && has_returned;
+    copied = copied && (has_returned || film.request() >= request);
+  }
+  if (returned) {
+    return Copied::kReturned;
+  }
+  return copied ? Copied::kCopied : Copied::kNotYet;
+}
+
+std::optional<internal::FilmRequest> Service::AwaitFilmRequest(
+    std::uint32_t number) {
+  const std::scoped_lock lock(mutex_);
+  while (copying_ == Copying::kOn &&
+         (!asked_.has_value() || asked_->product != number)) {
+    asked_changed_.wait(mutex_);
+  }
+  if (copying_ != Copying::kOn) {
+    return std::nullopt;
+  }
+  return std::exchange(asked_, std::nullopt);
+}
+
+void Service::AskFilm(std::span<const std::byte> payload) {
+  const auto request = internal::ReadFilmRequest(payload);
+  if (!request.has_value()) {
+    Fail(request.error().message());
+    return;
+  }
+  const std::scoped_lock lock(mutex_);
+  if (feed_ != nullptr && last_feed_.product == request->product) {
+    asked_ = *request;
+    asked_changed_.notify_all();
+  }
+}
+
+void Service::SendCopy(const internal::FilmRequest& request,
+                       const device::PassRanges& ranges,
+                       std::span<const float> means) const {
+  const bool held = ranges.passes() > 0;
+  const internal::FilmCopyHeader header{
+      .product = request.product,
+      .request = request.request,
+      .ranges = std::vector<device::PassBatch>(ranges.ranges().begin(),
+                                               ranges.ranges().end()),
+      .floats = held ? static_cast<std::uint64_t>(means.size()) : 0,
+  };
+  internal::WireWriter out;
+  internal::WriteFilmCopy(header, held ? means : std::span<const float>(), out);
+  if (auto sent =
+          internal::SendWritten(*link_.data, MessageKind::kFilmCopy, out);
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "the copy of product {}'s film not sent: {}",
+                    request.product, sent.error().message());
+  }
 }
 
 FilmFate Service::Release(const BlockFeed& feed) {
