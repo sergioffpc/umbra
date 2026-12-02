@@ -44,8 +44,9 @@
 // 4. A device that fails keeps its first error, then halts the render: it
 //    marks every frame halted, so that no device starts another product,
 //    then stops the counter of every product not finished, so that every
-//    device finishes the batch it renders; it leaves its product failed,
-//    and every later product of the frame unstarted.
+//    device finishes the batch it renders, then halts the device of remote
+//    workers, if any (device::RemoteWorkers::Halt); it leaves its product
+//    failed, and every later product of the frame unstarted.
 // 5. With a run control, a host thread of its own polls it every few tens
 //    of milliseconds, and halts the render as a failure does once the run
 //    is asked to stop.
@@ -723,8 +724,9 @@ class FramePipeline::Schedule {
   [[nodiscard]] std::expected<void, Error> FinishOldest()
       UMBRA_EXCLUDES(mutex_);
 
-  // Halts every frame added, and every frame added from now on. Callable
-  // from any thread, once or more.
+  // Halts every frame added, and every frame added from now on, and the
+  // device of remote workers, if any. Callable from any thread, once or
+  // more.
   void Halt() UMBRA_EXCLUDES(mutex_);
 
   // Halts the render, and has each device's thread return once it has left
@@ -1114,10 +1116,16 @@ void FramePipeline::Schedule::Fail(std::size_t index, Error error) {
 
 void FramePipeline::Schedule::Halt() {
   halted_.store(true, std::memory_order_release);
-  // Under the lock, so that no frame is forgotten while it is halted.
-  const std::scoped_lock lock(mutex_);
-  for (const std::unique_ptr<FrameSchedule>& frame : frames_) {
-    frame->Halt();
+  {
+    // Under the lock, so that no frame is forgotten while it is halted.
+    const std::scoped_lock lock(mutex_);
+    for (const std::unique_ptr<FrameSchedule>& frame : frames_) {
+      frame->Halt();
+    }
+  }
+  // Once every counter is stopped.
+  if (remote_ != nullptr) {
+    remote_->Halt();
   }
 }
 

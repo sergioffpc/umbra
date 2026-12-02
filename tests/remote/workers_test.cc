@@ -990,6 +990,71 @@ TEST(WorkersTest, AWorkerStalledInItsSnapshotHoldsUpOnlyItself) {
   EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
 }
 
+// How long a commit waits for a worker that nothing ends, before the test
+// halts the render: long enough that a wait that would end on its own has.
+constexpr std::chrono::milliseconds kHaltAfter{200};
+
+// The first commit of a coordinator with no device of its own waits for a
+// worker, and none comes: a halt, as of a run asked to stop, ends the wait,
+// and the commit returns.
+TEST(WorkersTest, AHaltEndsTheFirstCommitsWaitForAWorker) {
+  cluster::InMemoryNetwork network;
+  // Joins only when the halt fails, to end the wait; destroyed after the
+  // coordinator, whose end of the run ends its service.
+  Gate unused;
+  std::optional<FailingWorker> rescue;
+  auto workers = Workers::Start(network, OwnDevices::kNone);
+  auto committed = std::async(std::launch::async, [&workers] {
+    return workers->Commit(device::ChangeSet{});
+  });
+  ASSERT_EQ(committed.wait_for(kHaltAfter), std::future_status::timeout)
+      << "the commit waited for no worker";
+
+  workers->Halt();
+
+  if (committed.wait_for(kStallWait) == std::future_status::timeout) {
+    ADD_FAILURE() << "the halt did not end the commit's wait";
+    // A worker that joins ends the wait, so that the test ends.
+    rescue.emplace(network, unused);
+  }
+  const auto commit = committed.get();
+  EXPECT_TRUE(commit.has_value()) << commit.error().message();
+}
+
+// A worker that renders reads nothing of the change set of a commit, and
+// nothing holds it failed, its clock frozen: a halt ends the commit's wait
+// for the change set to go out.
+TEST(WorkersTest, AHaltEndsACommitsWaitForAWorkerThatReadsNothing) {
+  cluster::InMemoryNetwork network;
+  Stall stall;
+  StallingListener listener(network, 1, stall);
+  const FakeClock clock;
+  auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
+  // The first commit waits for it, so that it renders.
+  Gate unused;
+  FailingWorker stalled(network, unused);
+  auto committed = std::async(std::launch::async, [&workers] {
+    return workers->Commit(device::ChangeSet{});
+  });
+  ASSERT_TRUE(stall.HasBlockedWithin(kStallWait))
+      << "the change set never went out";
+  ASSERT_EQ(committed.wait_for(kHaltAfter), std::future_status::timeout)
+      << "the commit did not wait for the worker that reads nothing";
+
+  workers->Halt();
+
+  if (committed.wait_for(kStallWait) == std::future_status::timeout) {
+    ADD_FAILURE() << "the halt did not end the commit's wait";
+    // Lets the send fail, so that the test ends.
+    stall.End();
+  }
+  const auto commit = committed.get();
+  EXPECT_TRUE(commit.has_value()) << commit.error().message();
+  // The end of the run ends its service.
+  workers.reset();
+  static_cast<void>(stalled.Join());
+}
+
 // A worker hears nothing from its coordinator: it serves on until kSilence
 // has passed, then its service ends, as of a coordinator lost, and its
 // caller goes back to discovery.

@@ -189,7 +189,9 @@ class ProductEvents {
 // pass, then moves to the next frame added. The calling thread adds the
 // frames and finishes them, in order. With a run control, a host thread of
 // its own polls it, and halts the render once the run is asked to stop. A
-// device's first error halts it too.
+// device's first error halts it too. A halt stops the counter of every
+// product in progress, and halts the device of remote workers
+// (device::RemoteWorkers::Halt).
 class FramePipeline {
  public:
   // Starts the threads of `devices`, and of `control`, if any, which wait
