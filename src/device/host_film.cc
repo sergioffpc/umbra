@@ -4,14 +4,15 @@
 // The merge of the devices' films into the render buffers, and of two films
 // of one product into one; see include/umbra/device/host_film.h.
 //
-// MergeFilms folds the films into the render buffers one after another,
-// in the devices' order, with the running mean of
-// include/umbra/device/film.h: a film of m passes taken into buffers
-// that hold the mean of n is a batch of m samples taken into a mean of
-// n, so the result is the count-weighted mean of the films, and the
-// first film is copied as it is. The passes of each film taken in are
-// read with its means, under its lock, so the ranges merged are exactly
-// the passes the merged means average.
+// 1. MergeFilms folds the films into the render buffers one after another,
+//    in the devices' order, with the running mean of
+//    include/umbra/device/film.h: a film of m passes taken into buffers
+//    that hold the mean of n is a batch of m samples taken into a mean of
+//    n, so the result is the count-weighted mean of the films, and the
+//    first film is copied as it is.
+// 2. The passes of each film taken in are read with its means, under its
+//    lock, so the ranges merged are exactly the passes the merged means
+//    average.
 
 #include "umbra/device/host_film.h"
 

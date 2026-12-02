@@ -5,16 +5,19 @@
 // product's sample passes from, in batches; see
 // include/umbra/device/pass_counter.h.
 //
-// The counter holds the product's samples per pixel, at least one, and
-// hands out batches with PassCounter::Take, inline in the header. A
-// device that finds every pass taken looks once for what follows the
-// counter, and takes from it if there is anything; ContinueWith and
-// that look each pass a sequentially consistent fence, so that a
-// device either sees what follows or took its last empty batch before
-// anything else could take a pass. A stopped counter hands out nothing,
-// and tells what follows it, which then gives nothing either. A resumed
-// counter whose missing passes have gaps cuts each batch from the gap at its
-// next pass with a compare-and-swap loop.
+// 1. The counter holds the product's samples per pixel, at least one, and
+//    hands out batches with PassCounter::Take, inline in the header.
+// 2. A resumed counter whose missing passes are one range up to the end
+//    starts at that range's first pass and takes batches as any counter
+//    does; one whose missing passes have gaps cuts each batch from the gap
+//    at its next pass with a compare-and-swap loop.
+// 3. A device that finds every pass taken looks once for what follows the
+//    counter, and takes from it if there is anything; ContinueWith and
+//    that look each pass a sequentially consistent fence, so that a
+//    device either sees what follows or took its last empty batch before
+//    anything else could take a pass.
+// 4. A stopped counter hands out nothing, and tells what follows it, which
+//    then gives nothing either.
 
 #include "umbra/device/pass_counter.h"
 

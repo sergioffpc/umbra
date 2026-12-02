@@ -4,15 +4,17 @@
 // The frame parameters: what a device renders a render product with,
 // besides its render data. They are everything that may change from one
 // product to the next while the render data stays committed: the shutter,
-// the camera, the image, the samples per pixel, the render vars to fill and
-// when the device copies its film to the host. See
+// the camera, the image, whether motion blur and depth of field are on, the
+// samples per pixel, the render vars to fill and when the device copies its
+// film to the host. See
 // include/umbra/device/device.h for devices and frames, and
 // include/umbra/device/pass_counter.h for the sample passes a product
 // renders in.
 //
-// The parameters are plain data that a device reads only while it renders,
-// so they cross the boundary of the GPU module as they are
-// (include/umbra/device/gpu/module_abi.h).
+// A device reads them only during its render of the product, so they
+// cross the boundary of the GPU module as views
+// (include/umbra/device/gpu/module_abi.h); this header holds them apart from
+// the Device interface so that the module's ABI includes them alone.
 
 #ifndef UMBRA_DEVICE_FRAME_PARAMETERS_H_
 #define UMBRA_DEVICE_FRAME_PARAMETERS_H_
@@ -29,7 +31,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device {
 
 // How the host asks the devices for copies of their films while they
-// render; see include/umbra/device/host_film.h.
+// render; see include/umbra/device/host_film.h, which includes this header
+// and so cannot be included by it.
 class CopyRequest;
 
 // The interval a frame integrates, in frames relative to the frame: when the

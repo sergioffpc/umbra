@@ -9,9 +9,8 @@
 //
 // A device renders a render product's sample passes from render data in
 // its own memory, taking them from a counter every device of the render
-// shares.
-// See include/umbra/device/device.h and include/umbra/device/pass_counter.h.
-// The CPU topology behind the cpu
+// shares. See include/umbra/device/device.h and
+// include/umbra/device/pass_counter.h. The CPU topology behind the cpu
 // devices is described in include/umbra/core/cpu_topology.h.
 
 #ifndef UMBRA_APPS_UMBRA_DEVICES_H_

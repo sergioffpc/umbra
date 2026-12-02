@@ -35,7 +35,7 @@ Public headers (`include/umbra/device/`):
 - `frame_parameters.h`: the frame parameters a device receives for each
   product besides render data: its shutter, its camera, its image, its
   samples per pixel, the vars it renders and when it copies its film to the
-  host. Plain data, which crosses the GPU module's ABI as it is.
+  host. The GPU module's ABI includes this header alone.
 - `pass_counter.h`: `PassCounter`, the counter every device takes the
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;

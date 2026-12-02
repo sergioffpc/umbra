@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The interface every device implements
-// (docs/adr/0013-devices-render-from-their-own-memory.md), and the name it
-// goes by. This file owns the theory of devices and frames; see
+// (docs/adr/0013-devices-render-from-their-own-memory.md), and the name
+// each device goes by. This file owns the theory of devices and frames; see
 // include/umbra/device/frame_parameters.h for what a device renders each
 // render product with, include/umbra/device/pass_counter.h for the sample
 // passes it renders and the counter it takes them from, and

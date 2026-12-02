@@ -4,10 +4,13 @@
 // The out-of-line members of PassRanges, the passes a film holds; see
 // include/umbra/device/pass_ranges.h.
 //
-// PassRanges keeps its ranges sorted by their first pass: a batch is
-// inserted where it belongs, then merged with the range before it and
-// those after it that it touches or overlaps, so that no two ranges
-// touch.
+// 1. The ranges are kept sorted by their first pass, so a binary search
+//    finds the first range that ends at or after the batch's first pass:
+//    every range before it ends before the batch, and stays as it is.
+// 2. That range and those after it that start at or before the batch's
+//    end touch or overlap the batch: they and the batch become one range,
+//    so that no two ranges touch. When it touches none, the batch is
+//    inserted there.
 
 #include "umbra/device/pass_ranges.h"
 
