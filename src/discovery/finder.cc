@@ -78,6 +78,8 @@ std::expected<std::optional<Coordinator>, core::Error> Finder::Next(
 
 void Finder::Failed() { browser_.Failed(Clock::now()); }
 
+void Finder::Refused() { browser_.Refused(); }
+
 void Finder::Joined(const Coordinator& coordinator) {
   browser_.Joined(coordinator);
 }

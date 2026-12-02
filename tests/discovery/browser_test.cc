@@ -375,6 +375,40 @@ TEST(BrowserTest, TriesToConnectAgainAfter1To30Seconds) {
   EXPECT_EQ(ReadyAt(browser, now), ExpectedCoordinator());
 }
 
+// A coordinator that refuses the worker at the handshake, as one of
+// another build of umbra, would refuse it on every try, so it is not
+// offered again while it is known; the worker's warning
+// is then once per coordinator. A new coordinator of the cluster is tried
+// at once, and so is the same one once it said goodbye and announced
+// itself again, as a coordinator restarted on another build would.
+TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
+  Browser browser = FoundAt(kStart);
+  ASSERT_EQ(ReadyAt(browser, kStart), ExpectedCoordinator());
+  browser.Refused();
+
+  EXPECT_FALSE(browser.Ready(kStart + seconds(30)).has_value());
+  static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
+                                    kCoordinatorAddress, kStart + seconds(60)));
+  EXPECT_FALSE(browser.Ready(kStart + seconds(60)).has_value());
+
+  const Clock::time_point restarted = kStart + seconds(90);
+  ASSERT_EQ(
+      browser
+          .Receive(Goodbye(RenderCoordinator()), kCoordinatorAddress, restarted)
+          .size(),
+      1U);
+  static_cast<void>(browser.Receive(Announcement(RenderCoordinator()),
+                                    kCoordinatorAddress, restarted));
+  EXPECT_EQ(ReadyAt(browser, restarted), ExpectedCoordinator());
+
+  browser.Refused();
+  const Clock::time_point replaced = kStart + seconds(120);
+  static_cast<void>(browser.Receive(
+      Announcement(MakeInstance("render", "render-02", 5000, "1")),
+      kOtherAddress, replaced));
+  EXPECT_EQ(ReadyAt(browser, replaced).host, "render-02");
+}
+
 // A new coordinator of the cluster, on another host or port, replaces the
 // old one and is tried at once, with the wait after a failure back at 1 s:
 // it has not failed yet.

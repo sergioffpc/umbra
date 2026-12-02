@@ -34,6 +34,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <utility>
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
@@ -62,23 +63,29 @@ struct ConnectionPair {
 // methods may be called from any thread.
 class InMemoryNetwork final : public Listener, public Dialer {
  public:
-  // A network whose coordinator speaks protocol `coordinator_version`,
-  // kProtocolVersion but in a test of the refusal of another.
-  explicit InMemoryNetwork(std::uint32_t coordinator_version = kProtocolVersion)
-      : coordinator_version_(coordinator_version) {}
+  // A network whose coordinator speaks protocol `coordinator_version` and
+  // is of `coordinator_build`: kProtocolVersion and ThisBuild but in a test
+  // of the refusal of another.
+  explicit InMemoryNetwork(std::uint32_t coordinator_version = kProtocolVersion,
+                           Build coordinator_build = ThisBuild())
+      : coordinator_version_(coordinator_version),
+        coordinator_build_(std::move(coordinator_build)) {}
 
-  // A worker of kProtocolVersion connects; see ConnectSpeaking.
+  // A worker of kProtocolVersion and of this build connects; see
+  // ConnectSpeaking.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) override;
-  // A worker of protocol `version` connects to the network's coordinator,
-  // whatever `coordinator` says, which becomes its Link's peer: both its
-  // connections open, control first, and the coordinator's end of its Link
-  // waits for Accept. The coordinator's end has the peer 127.0.0.1, with
-  // the count of workers that tried to connect, this one included, as the
-  // port. Fails as Dialer::Connect, when the versions differ, naming both,
-  // and the coordinator warns as Listener::Accept does.
+  // A worker of protocol `version` and of `build` connects to the network's
+  // coordinator, whatever `coordinator` says, which becomes its Link's
+  // peer: both its connections open, control first, and the coordinator's
+  // end of its Link waits for Accept. The coordinator's end has the peer
+  // 127.0.0.1, with the count of workers that tried to connect, this one
+  // included, as the port. Fails as Dialer::Connect, when the versions or
+  // the builds differ, naming both, and the coordinator warns as
+  // Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectSpeaking(
-      const Endpoint& coordinator, std::uint32_t version);
+      const Endpoint& coordinator, std::uint32_t version,
+      const Build& build = ThisBuild());
 
   // See Listener: the next worker that connected, in the order they did;
   // none at once, whatever `timeout`, when no other has.
@@ -90,6 +97,8 @@ class InMemoryNetwork final : public Listener, public Dialer {
   std::mutex mutex_;
   // See the constructor.
   std::uint32_t coordinator_version_;
+  // See the constructor.
+  Build coordinator_build_;
   // The session id the next worker gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
   // How many workers tried to connect: the port of the next one's peer.

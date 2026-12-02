@@ -4,6 +4,7 @@
 umbra_add_module(
   cluster
   SOURCES
+  build.cc
   connection.cc
   frame.cc
   handshake.cc

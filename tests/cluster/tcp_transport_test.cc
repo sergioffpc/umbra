@@ -273,9 +273,9 @@ TEST(TcpTransportTest, AcceptsAWorkerOfItsVersion) {
 }
 
 // A worker of another version is refused on both ends over TCP, as in
-// memory: its Connect fails with kUnavailable naming both versions, which
-// the coordinator's welcome told it, and the coordinator gives no Link,
-// warning with both versions named.
+// memory: its Connect fails with kFailedPrecondition naming both versions,
+// which the coordinator's welcome told it, and the coordinator gives no
+// Link, warning with both versions named.
 TEST(TcpTransportTest, RefusesAWorkerOfAnotherVersion) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -287,7 +287,7 @@ TEST(TcpTransportTest, RefusesAWorkerOfAnotherVersion) {
   ASSERT_TRUE(IsReadyInTime(worker));
   const auto link = worker.get();
   ASSERT_FALSE(link.has_value());
-  EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
+  EXPECT_EQ(link.error().code(), ErrorCode::kFailedPrecondition);
   const std::string_view error = link.error().message();
   EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
   EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;

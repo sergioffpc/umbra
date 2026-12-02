@@ -31,6 +31,7 @@
 #include "devices.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
+#include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/discovery/cluster.h"
@@ -92,26 +93,48 @@ std::expected<discovery::Finder, Error> OpenFinder(
   return finder;
 }
 
-// Connects to `coordinator`, which `finder` found, and serves its run on
-// the devices of `chosen`, created for it, from `host`: destroying them as
-// the run ends frees their render data. Tells `finder` how it went. Fails
-// only when the devices cannot be created.
-std::expected<void, Error> ServeCoordinator(
-    const discovery::Coordinator& coordinator,
-    std::span<const devices::RenderDevice> chosen, std::string_view host,
-    discovery::Finder& finder) {
+// Connects to `coordinator`, which `finder` found, and tells `finder` how
+// it went: joined, failed, or refused as of another build, which `finder`
+// then ignores. Says so on stderr. Gives the Link; none when the worker did
+// not join.
+std::optional<cluster::Link> Join(const discovery::Coordinator& coordinator,
+                                  discovery::Finder& finder) {
   cluster::TcpDialer dialer;
   auto link = dialer.Connect(
       {.address = coordinator.address.octets, .port = coordinator.port});
   if (!link.has_value()) {
+    // A coordinator of another build refuses every try: it is ignored, and
+    // warned about once, until it is replaced.
+    if (link.error().code() == ErrorCode::kFailedPrecondition) {
+      UMBRA_LOG_WARNING(kCluster, "Ignoring {}: {}",
+                        discovery::Describe(coordinator),
+                        link.error().message());
+      finder.Refused();
+      return std::nullopt;
+    }
     UMBRA_LOG_WARNING(kCluster, "Cannot join {}: {}",
                       discovery::Describe(coordinator), link.error().message());
     finder.Failed();
-    return {};
+    return std::nullopt;
   }
   finder.Joined(coordinator);
   UMBRA_LOG_INFO(kCluster, "Joined {} as worker {}",
                  discovery::Describe(coordinator), link->session);
+  return std::move(*link);
+}
+
+// Joins `coordinator`, which `finder` found, and serves its run on the
+// devices of `chosen`, created for it, from `host`: destroying them as the
+// run ends frees their render data. Tells `finder` how it went. Fails only
+// when the devices cannot be created.
+std::expected<void, Error> ServeCoordinator(
+    const discovery::Coordinator& coordinator,
+    std::span<const devices::RenderDevice> chosen, std::string_view host,
+    discovery::Finder& finder) {
+  auto link = Join(coordinator, finder);
+  if (!link.has_value()) {
+    return {};
+  }
   {
     const auto created = devices::CreateDevices(chosen);
     if (!created.has_value()) {

@@ -36,6 +36,13 @@
 // it, and says so once per coordinator, for a warning
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 //
+// The build. The records do not say which build of umbra a coordinator
+// is; the handshake does (include/umbra/cluster/transport.h). A coordinator
+// that refuses the worker there, as one of another build, would refuse it
+// on every try: the worker does not try it again while it is known, and so
+// says so once per coordinator. One that withdraws or expires, or another
+// that takes its place, is tried afresh.
+//
 // Connecting. A coordinator is ready to be connected to as soon as it is
 // found. A worker that fails to connect tries the same coordinator again
 // after 1 s, then 2 s, 4 s and so on up to 30 s between tries, while it
@@ -136,6 +143,12 @@ class Browser {
   // ready again after the current wait, which doubles, up to 30 s.
   void Failed(Clock::time_point now);
 
+  // Records that the ready coordinator refused the worker at the
+  // handshake, as one of another build of umbra: it is not ready again
+  // until it is forgotten, by a goodbye or by its records expiring, or
+  // another coordinator takes its place.
+  void Refused();
+
   // Records that the worker joined `coordinator`, the one Ready gave: it is
   // not offered again until the worker leaves it, and the wait after a
   // failure is back at 1 s.
@@ -179,15 +192,16 @@ class Browser {
   // The event a newly complete coordinator gives, if any: kFound, or
   // kMismatch the first time a coordinator of another protocol is heard.
   [[nodiscard]] std::optional<BrowseEvent> Complete(Clock::time_point now);
-  // Forgets the coordinator known, and the worker's hold on it; returns
-  // it when it was reported, found or of another protocol, so that only a
-  // coordinator the log has named is said to be gone.
+  // Forgets the coordinator known, the worker's hold on it and its
+  // refusal; returns it when it was reported, found or of another
+  // protocol, so that only a coordinator the log has named is said to be
+  // gone.
   std::optional<Coordinator> Forget();
   // When the next refresh query of the coordinator's records is due;
   // time_point::max() when none is.
   [[nodiscard]] Clock::time_point RefreshDue() const;
-  // The coordinator known, when it is complete and of the worker's
-  // protocol; nullopt otherwise.
+  // The coordinator known, when it is complete, of the worker's protocol
+  // and has not refused it; nullopt otherwise.
   [[nodiscard]] std::optional<Coordinator> UsableCoordinator() const;
 
   // `<cluster>._umbra._tcp.local.`, the name of every record looked for.
@@ -205,6 +219,9 @@ class Browser {
   std::optional<Known> known_;
   // The coordinator the worker joined, if it holds one.
   std::optional<Coordinator> joined_;
+  // The coordinator known, if it refused the worker at the handshake: it
+  // is not offered again while it is known.
+  std::optional<Coordinator> refused_;
   // When the known coordinator may next be tried.
   Clock::time_point next_try_;
   // The wait after the next failed try: 1 s, doubling up to 30 s.

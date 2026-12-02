@@ -25,8 +25,9 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The fields of a hello or a welcome after the magic, each a little-endian
-// 32-bit number on the wire (kGreetingBytes in all).
+// A hello or a welcome: its fields after the magic, each fixed field a
+// little-endian 32-bit number on the wire, each string of the build a
+// little-endian 32-bit length and its bytes (kMaxGreetingBytes at most).
 struct Greeting {
   // The protocol version of the end that sends it.
   std::uint32_t version = kProtocolVersion;
@@ -36,28 +37,35 @@ struct Greeting {
   // for one, and in a welcome that refuses; the id the control connection's
   // welcome gave otherwise.
   std::uint32_t session = 0;
+  // The build of umbra of the end that sends it, ThisBuild but in a test
+  // of the refusal of another; each of its strings printable ASCII of at
+  // most kMaxBuildFieldBytes.
+  Build build;
 };
 
-// Sends `greeting` as a message of `kind`, kHello or kWelcome.
+// Sends `greeting` as a message of `kind`, kHello or kWelcome. Fails with
+// kInvalidArgument, before anything is sent, when a string of its build is
+// not printable ASCII or is longer than kMaxBuildFieldBytes.
 [[nodiscard]] std::expected<void, core::Error> SendGreeting(
     Connection& connection, MessageKind kind, const Greeting& greeting);
 
 // The worker's second step, after it sent `hello`: waits at most `timeout`
 // for the coordinator's welcome and checks it, giving the session id. Fails
-// with kUnavailable when none comes, when it is not a welcome, when its
-// version is not hello's, naming both, or when its role or session do not
-// answer hello.
+// with kFailedPrecondition when its version or its build is not hello's,
+// naming both; with kUnavailable when none comes, when it is not a
+// welcome, or when its role or session do not answer hello.
 [[nodiscard]] std::expected<std::uint32_t, core::Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
 // The coordinator's step: waits at most `timeout` for a worker's hello and
-// checks it against `version`, the coordinator's own, giving it. When the
-// versions differ, it sends a welcome of its own version and session 0,
-// closes the connection and fails with kUnavailable, naming both; it fails
-// so too when no hello comes or it is not one.
+// checks it against `version` and `build`, the coordinator's own, giving
+// it. When either differs, it sends a welcome of its own version and build
+// and of session 0, closes the connection and fails with
+// kFailedPrecondition, naming both; it fails with kUnavailable when no
+// hello comes or it is not one.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
-    Connection& connection, std::uint32_t version,
+    Connection& connection, std::uint32_t version, const Build& build,
     std::chrono::milliseconds timeout);
 
 // Warns that the coordinator refused the connection from `peer`, for

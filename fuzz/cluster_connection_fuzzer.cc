@@ -14,9 +14,10 @@
 // waits for the welcome to its hello, once for a control connection and
 // once for a data connection. On any stream:
 // - the handshake gives a greeting that passes its checks or fails with
-//   kUnavailable: the coordinator's hello is of its version and a role,
-//   and encodes back into the bytes it came from; the worker's session is
-//   not 0, and is its hello's for a data connection;
+//   kUnavailable, or with kFailedPrecondition for another version or
+//   build: the coordinator's hello is of its version, its build and a
+//   role, and encodes back into the bytes it came from; the worker's
+//   session is not 0, and is its hello's for a data connection;
 // - every message Receive gives has a kind and a payload within the kind's
 //   MaxPayload, and its header, encoded again, is the 12 bytes that framed
 //   it in the stream;
@@ -53,6 +54,13 @@ using core::ErrorCode;
 
 // The timeout of every wait: a connection in memory never waits.
 constexpr std::chrono::milliseconds kNow{0};
+
+// Whether `code` is a failed handshake's: kFailedPrecondition for a peer
+// of another version or build, kUnavailable for any other failure.
+bool IsHandshakeFailure(ErrorCode code) {
+  return code == ErrorCode::kUnavailable ||
+         code == ErrorCode::kFailedPrecondition;
+}
 
 // Checks the messages of `connection` after the handshake, until the
 // stream, `stream`, ends or a frame is refused.
@@ -91,15 +99,17 @@ void ReadMessages(ReplayConnection& connection,
 // Reads `stream` as a coordinator: its hello, then the messages after it.
 void ReadAsCoordinator(std::span<const std::byte> stream) {
   ReplayConnection connection(stream);
-  const auto hello =
-      cluster::AwaitHello(connection, cluster::kProtocolVersion, kNow);
+  const auto hello = cluster::AwaitHello(connection, cluster::kProtocolVersion,
+                                         RecordedBuild(), kNow);
   if (!hello.has_value()) {
-    Require(hello.error().code() == ErrorCode::kUnavailable,
-            "a refused hello fails with kUnavailable");
+    Require(IsHandshakeFailure(hello.error().code()),
+            "a refused hello fails with kUnavailable or kFailedPrecondition");
     return;
   }
   Require(hello->version == cluster::kProtocolVersion,
           "an accepted hello is of the coordinator's version");
+  Require(hello->build == RecordedBuild(),
+          "an accepted hello is of the coordinator's build");
   Require(hello->role == ConnectionRole::kControl ||
               hello->role == ConnectionRole::kData,
           "an accepted hello is for a connection of a role");
@@ -118,8 +128,9 @@ void ReadAsWorker(std::span<const std::byte> stream, const Greeting& hello) {
   ReplayConnection connection(stream);
   const auto session = cluster::AwaitWelcome(connection, hello, kNow);
   if (!session.has_value()) {
-    Require(session.error().code() == ErrorCode::kUnavailable,
-            "a refused welcome fails with kUnavailable");
+    Require(IsHandshakeFailure(session.error().code()),
+            "a refused welcome fails with kUnavailable or "
+            "kFailedPrecondition");
     return;
   }
   Require(*session != 0, "a welcome gives a session");
@@ -139,9 +150,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   umbra::fuzz::ReadAsCoordinator(stream);
   umbra::fuzz::ReadAsWorker(stream, {.version = kProtocolVersion,
                                      .role = ConnectionRole::kControl,
-                                     .session = 0});
+                                     .session = 0,
+                                     .build = umbra::fuzz::RecordedBuild()});
   umbra::fuzz::ReadAsWorker(stream, {.version = kProtocolVersion,
                                      .role = ConnectionRole::kData,
-                                     .session = 1});
+                                     .session = 1,
+                                     .build = umbra::fuzz::RecordedBuild()});
   return 0;
 }

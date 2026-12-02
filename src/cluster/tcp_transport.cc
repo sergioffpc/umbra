@@ -179,7 +179,8 @@ std::expected<std::optional<Link>, Error> TcpListener::AcceptOne() {
 
 std::expected<std::optional<Link>, Error> TcpListener::Admit(
     std::unique_ptr<Connection> connection, int socket, const Endpoint& peer) {
-  const auto hello = AwaitHello(*connection, version_, kHandshakeTimeout);
+  const auto hello =
+      AwaitHello(*connection, version_, build_, kHandshakeTimeout);
   if (!hello.has_value()) {
     return std::unexpected(hello.error());
   }
@@ -207,6 +208,7 @@ std::expected<void, Error> TcpListener::WelcomeControl(
       .version = version_,
       .role = ConnectionRole::kControl,
       .session = session,
+      .build = build_,
   };
   if (auto sent = SendGreeting(*control, MessageKind::kWelcome, welcome);
       !sent.has_value()) {
@@ -240,6 +242,7 @@ std::expected<Link, Error> TcpListener::WelcomeData(
       .version = version_,
       .role = ConnectionRole::kData,
       .session = session,
+      .build = build_,
   };
   if (auto sent = SendGreeting(*data, MessageKind::kWelcome, welcome);
       !sent.has_value()) {
@@ -279,16 +282,22 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
               std::format("cannot join the coordinator at {}: {}",
                           FormatEndpoint(coordinator), error.message())));
   };
-  auto control = OpenGreeted(
-      coordinator,
-      {.version = version_, .role = ConnectionRole::kControl, .session = 0});
+  auto control = OpenGreeted(coordinator, {
+                                              .version = version_,
+                                              .role = ConnectionRole::kControl,
+                                              .session = 0,
+                                              .build = build_,
+                                          });
   if (!control.has_value()) {
     return failed(control.error());
   }
   const std::uint32_t session = control->second;
-  auto data = OpenGreeted(
-      coordinator,
-      {.version = version_, .role = ConnectionRole::kData, .session = session});
+  auto data = OpenGreeted(coordinator, {
+                                           .version = version_,
+                                           .role = ConnectionRole::kData,
+                                           .session = session,
+                                           .build = build_,
+                                       });
   if (!data.has_value()) {
     return failed(data.error());
   }

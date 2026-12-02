@@ -134,34 +134,39 @@ class InMemoryConnection final : public Connection {
   std::shared_ptr<Pipe> incoming_;
 };
 
+// The greeting of an end of protocol `version` and of `build`, for a
+// connection of `role` and of `session`.
+Greeting MakeGreeting(std::uint32_t version, ConnectionRole role,
+                      std::uint32_t session, const Build& build) {
+  return {
+      .version = version,
+      .role = role,
+      .session = session,
+      .build = build,
+  };
+}
+
 // Runs the handshake of `pair` from both ends: the worker sends `hello`, a
-// coordinator of `version` answers it with `session`, and the worker checks
-// the welcome, giving the session id. A refusal warns about `peer`, as a
-// coordinator over TCP does.
+// coordinator answers it with `welcome`, of its version and build, or
+// refuses it, and the worker checks the answer, giving the session id. A
+// refusal warns about `peer`, as a coordinator over TCP does.
 std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
                                               const Greeting& hello,
-                                              std::uint32_t version,
-                                              std::uint32_t session,
+                                              const Greeting& welcome,
                                               const Endpoint& peer) {
   if (auto sent = SendGreeting(*pair.worker, MessageKind::kHello, hello);
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
   constexpr std::chrono::milliseconds kNow{0};
-  if (const auto answered = AwaitHello(*pair.coordinator, version, kNow);
+  if (const auto answered =
+          AwaitHello(*pair.coordinator, welcome.version, welcome.build, kNow);
       !answered.has_value()) {
     WarnRefused(peer, answered.error());
-  } else {
-    const Greeting welcome{
-        .version = version,
-        .role = hello.role,
-        .session = session,
-    };
-    if (auto sent =
-            SendGreeting(*pair.coordinator, MessageKind::kWelcome, welcome);
-        !sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
+  } else if (auto sent = SendGreeting(*pair.coordinator, MessageKind::kWelcome,
+                                      welcome);
+             !sent.has_value()) {
+    return std::unexpected(sent.error());
   }
   return AwaitWelcome(*pair.worker, hello, kNow);
 }
@@ -179,34 +184,31 @@ ConnectionPair MakeConnectionPair() {
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
     const Endpoint& coordinator) {
-  return ConnectSpeaking(coordinator, kProtocolVersion);
+  return ConnectSpeaking(coordinator, kProtocolVersion, ThisBuild());
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
-    const Endpoint& coordinator, std::uint32_t version) {
+    const Endpoint& coordinator, std::uint32_t version, const Build& build) {
   const std::scoped_lock lock(mutex_);
   ++workers_;
   const Endpoint peer{.address = {127, 0, 0, 1}, .port = workers_};
+  Greeting hello = MakeGreeting(version, ConnectionRole::kControl, 0, build);
+  Greeting welcome =
+      MakeGreeting(coordinator_version_, ConnectionRole::kControl,
+                   next_session_, coordinator_build_);
   ConnectionPair control = MakeConnectionPair();
-  const Greeting control_hello{
-      .version = version,
-      .role = ConnectionRole::kControl,
-      .session = 0,
-  };
-  const auto session = Handshake(control, control_hello, coordinator_version_,
-                                 next_session_, peer);
+  const auto session = Handshake(control, hello, welcome, peer);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
   ++next_session_;
+  // The data connection's greetings differ in their role, and the hello in
+  // its session.
+  hello.role = ConnectionRole::kData;
+  hello.session = *session;
+  welcome.role = ConnectionRole::kData;
   ConnectionPair data = MakeConnectionPair();
-  const Greeting data_hello{
-      .version = version,
-      .role = ConnectionRole::kData,
-      .session = *session,
-  };
-  if (auto paired =
-          Handshake(data, data_hello, coordinator_version_, *session, peer);
+  if (auto paired = Handshake(data, hello, welcome, peer);
       !paired.has_value()) {
     return std::unexpected(paired.error());
   }
