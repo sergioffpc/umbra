@@ -8,7 +8,9 @@
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
 //    cpulist, or one node 0 with every online CPU when there is none.
-// 2. Read every CPU's model name from proc/cpuinfo once, for all nodes.
+// 2. Read every CPU's model from proc/cpuinfo once, for all nodes: its model
+//    name on x86-64, or on arm64 the core its implementer and part numbers
+//    stand for.
 // 3. For each node, map every CPU (hardware thread) to its core, the triple
 //    (package, die, core_id) of its topology directory, and keep one entry
 //    per core, with the caches of its first thread from its cache/indexN
@@ -29,6 +31,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -113,7 +116,8 @@ std::vector<int> ParseCpuList(std::string_view list) {
   return cpus;
 }
 
-// A sysfs cache size ("32K", "16384K", "1M"), in bytes.
+// A sysfs cache size ("32K", "16384K", "1M"), in bytes; 0 for no text, as
+// a cache whose size sysfs omits.
 std::uint64_t ParseCacheSize(std::string_view text) {
   const std::uint64_t value = ParseNumber(text).value_or(0);
   if (text.ends_with('K')) {
@@ -234,9 +238,120 @@ std::map<int, std::vector<int>> NodeCpus(const fs::path& root) {
   return nodes;
 }
 
-// The model name of each CPU in /proc/cpuinfo.
+// The leading hexadecimal number of `text`, with or without its "0x", or
+// nothing.
+std::optional<std::uint64_t> ParseHex(std::string_view text) {
+  if (text.starts_with("0x") || text.starts_with("0X")) {
+    text.remove_prefix(2);
+  }
+  std::uint64_t value = 0;
+  const char* const begin = std::to_address(text.begin());
+  const auto [end, error] =
+      std::from_chars(begin, std::to_address(text.end()), value, 16);
+  if (error != std::errc() || end == begin) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+// The vendor an arm64 implementer code stands for, or empty. The code is the
+// top byte of the core's Main ID Register (MIDR_EL1), assigned by Arm; the
+// list is the kernel's, arch/arm64/include/asm/cputype.h, for the vendors
+// of server and desktop cores.
+std::string_view ArmImplementer(std::uint64_t implementer) {
+  switch (implementer) {
+    case 0x41:
+      return "ARM";
+    case 0x42:
+      return "Broadcom";
+    case 0x43:
+      return "Cavium";
+    case 0x46:
+      return "Fujitsu";
+    case 0x48:
+      return "HiSilicon";
+    case 0x4e:
+      return "NVIDIA";
+    case 0x50:
+      return "APM";
+    case 0x51:
+      return "Qualcomm";
+    case 0x61:
+      return "Apple";
+    case 0x6d:
+      return "Microsoft";
+    case 0xc0:
+      return "Ampere";
+    default:
+      return {};
+  }
+}
+
+// The core an arm64 implementer and part number stand for, or empty. The
+// part number is bits 15:4 of MIDR_EL1, assigned by the implementer; the
+// list is the kernel's (arch/arm64/include/asm/cputype.h) for the cores
+// servers are built on: Arm's Neoverse, which AWS Graviton, NVIDIA Grace and
+// Ampere Altra use, and Ampere's own.
+std::string_view ArmPart(std::uint64_t implementer, std::uint64_t part) {
+  if (implementer == 0x41) {
+    switch (part) {
+      case 0xd0c:
+        return "Neoverse-N1";
+      case 0xd40:
+        return "Neoverse-V1";
+      case 0xd49:
+        return "Neoverse-N2";
+      case 0xd4f:
+        return "Neoverse-V2";
+      case 0xd84:
+        return "Neoverse-V3";
+      case 0xd8e:
+        return "Neoverse-N3";
+      default:
+        return {};
+    }
+  }
+  if (implementer == 0xc0 && part == 0xac3) {
+    return "AmpereOne";
+  }
+  return {};
+}
+
+// What /proc/cpuinfo says of one CPU's model. x86-64 names it; arm64 gives
+// only the two numbers of MIDR_EL1 that identify the core.
+struct CpuInfo {
+  // The model name line, or empty.
+  std::string model_name;
+  // The CPU implementer line, on arm64.
+  std::optional<std::uint64_t> implementer;
+  // The CPU part line, on arm64.
+  std::optional<std::uint64_t> part;
+};
+
+// The model of a CPU as CpuNode::model describes it.
+std::string ModelOf(const CpuInfo& info) {
+  if (!info.model_name.empty()) {
+    return info.model_name;
+  }
+  if (!info.implementer.has_value()) {
+    return "unknown CPU";
+  }
+  const std::uint64_t part = info.part.value_or(0);
+  const std::string_view vendor = ArmImplementer(*info.implementer);
+  const std::string_view core = ArmPart(*info.implementer, part);
+  if (!core.empty()) {
+    return std::format("{} {}", vendor, core);
+  }
+  if (!vendor.empty()) {
+    return std::format("{} CPU, part {:#05x}", vendor, part);
+  }
+  return std::format("unknown CPU, implementer {:#04x}, part {:#05x}",
+                     *info.implementer, part);
+}
+
+// The model of each CPU in /proc/cpuinfo.
 std::map<int, std::string> CpuModels(const fs::path& root) {
-  std::map<int, std::string> models;
+  std::map<int, CpuInfo> infos;
   std::istringstream lines(ReadText(root / "proc/cpuinfo").value_or(""));
   int processor = -1;
   for (std::string line; std::getline(lines, line);) {
@@ -249,8 +364,16 @@ std::map<int, std::string> CpuModels(const fs::path& root) {
     if (key.starts_with("processor")) {
       processor = static_cast<int>(ParseNumber(value).value_or(0));
     } else if (key.starts_with("model name")) {
-      models.emplace(processor, std::string(value));
+      infos[processor].model_name = value;
+    } else if (key.starts_with("CPU implementer")) {
+      infos[processor].implementer = ParseHex(value);
+    } else if (key.starts_with("CPU part")) {
+      infos[processor].part = ParseHex(value);
     }
+  }
+  std::map<int, std::string> models;
+  for (const auto& [cpu, info] : infos) {
+    models.emplace(cpu, ModelOf(info));
   }
   return models;
 }
@@ -381,7 +504,7 @@ std::vector<CoreGroup> GroupCores(const CoreMap& core_map,
 }
 
 // The description of node `node`, whose logical CPUs are `cpus` (not
-// empty), with `models` the model name of each CPU. The node's model is its
+// empty), with `models` the model of each CPU. The node's model is its
 // first CPU's.
 CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
                  const std::map<int, std::string>& models) {
