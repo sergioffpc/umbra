@@ -20,9 +20,10 @@
 //    member.
 // 3. A member admitted after the first commit catches up: under the stage
 //    lock, it is counted as owed one change set, and the snapshot of the
-//    copy of the stage, as of the oldest frame in progress, is written into
-//    bytes of its own, to commit at once, and queued, then the change sets
-//    kept after it. Its silence is timed from its join.
+//    copy of the stage, as of the oldest frame in progress, is queued to
+//    commit at once, the first change set's bytes or bytes of its own (see
+//    src/remote/stage_copy.h), then the change sets kept after it. Its
+//    silence is timed from its join.
 // 4. Commit takes the stage lock, numbers its frame, and counts it owed by
 //    the members that render and those catching up: to commit at once by a
 //    member sent no product yet while no product of an earlier frame is
@@ -307,7 +308,7 @@ void AddStint(const device::WorkerFigures& stint, device::WorkerFigures& into) {
 // `frame`. Fails when one does not read.
 template <typename Kept>
 std::expected<internal::StageCopy::HeldIds, Error> HeldAfter(
-    const internal::StageCopy& stage, const Kept& kept, std::uint32_t frame) {
+    internal::StageCopy& stage, const Kept& kept, std::uint32_t frame) {
   std::vector<internal::ReceivedChangeSet> read;
   for (const auto& later : kept) {
     if (later.frame > frame) {
@@ -365,7 +366,14 @@ void AddFigures(std::uint32_t session, device::WorkerFigures figured,
 // The bytes of `parts`, one after the other, in memory of their own.
 std::vector<std::byte> Concatenated(
     std::span<const std::span<const std::byte>> parts) {
+  std::size_t size = 0;
+  for (const std::span<const std::byte> part : parts) {
+    size += part.size();
+  }
+  // Reserved, so that the bytes of a change set of gigabytes are not copied
+  // again as they grow.
   std::vector<std::byte> bytes;
+  bytes.reserve(size);
   for (const std::span<const std::byte> part : parts) {
     bytes.insert(bytes.end(), part.begin(), part.end());
   }
@@ -883,14 +891,11 @@ void Workers::AdmitLate(Member& member) {
 }
 
 void Workers::QueueSnapshot(Member& member, std::uint32_t frame) {
-  // The snapshot is written into bytes of its own, under the stage lock,
-  // since its parts view the copy of the stage, which the next commit may
-  // change while it goes out: one more copy of the stage, for as long as
-  // the send lasts, so that no commit waits for it.
-  internal::WireWriter snapshot;
-  stage_->WriteSnapshot(snapshot);
+  // Taken under the stage lock: the first change set's bytes, shared, while
+  // the copy holds only them, or else bytes of its own, one more copy of the
+  // stage for as long as the send lasts, so that no commit waits for it.
   Queue(member, {.frame = frame, .commit = internal::CommitWhen::kAtOnce},
-        Shared(snapshot.parts()));
+        stage_->Snapshot());
   QueueKept(member);
 }
 
@@ -1043,13 +1048,9 @@ void Workers::AdvanceStage() {
     oldest = OldestFrameInProgress();
   }
   while (!kept_.empty() && kept_.front().frame <= oldest) {
-    if (const auto changes = internal::ReadChangeSet(*kept_.front().payload);
-        changes.has_value()) {
-      stage_->Apply(changes->view());
-    } else {
-      UMBRA_LOG_ERROR(kCluster, "the change set of frame {} not kept: {}",
-                      kept_.front().frame, changes.error().message());
-    }
+    // The copy takes the bytes the queues share, and holds them, or the
+    // prims read from them, as the one copy of the change set.
+    stage_->Apply(kept_.front().payload);
     stage_frame_ = kept_.front().frame;
     kept_.pop_front();
   }
@@ -1870,7 +1871,9 @@ std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
     internal::WireWriter payload;
     internal::WriteChangeSet(changes, payload);
     // Kept as sent, and applied to the copy of the stage once no product of
-    // an earlier frame is in progress; the queues share its bytes.
+    // an earlier frame is in progress; the queues and the copy share its
+    // bytes, the one copy of the change set the coordinator holds beside
+    // the host copies it was written from.
     KeptChangeSet kept{
         .frame = 0,
         .payload = Shared(payload.parts()),

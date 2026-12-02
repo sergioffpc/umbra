@@ -91,12 +91,19 @@ The committer's ledger holds only ids, and the host copies are freed after
 each commit, so the snapshot is built from the coordinator's own copy of
 the stage, which the device that stands for the workers keeps, as every
 device keeps its render data, from the change sets it commits. The cost is
-memory: a cluster coordinator holds the stage a second time, in host
-memory, for the whole run. The change sets of later commits follow the
-snapshot, in order, on the same connection, as for every worker. Once the
-worker has built its render data from them, it asks for blocks of passes of
-the product that is rendering, or of the next product when this one has
-none left to hand out.
+memory: beside the host copies of a commit, a cluster coordinator holds
+the stage once more, in host memory, for the whole run. At first it is the
+first change set, which adds every prim to devices that hold nothing and
+so is itself the snapshot of its frame: the copy keeps the bytes the
+coordinator sends, shared with the sends, and a late worker is sent them.
+Once a later change set applies to the copy, or a worker goes back a frame,
+the copy reads those bytes into prims of its own, which hold the stage in
+their place; for as long as that takes, and while a change set's bytes
+still go out after it is read, the change set is held twice. The change
+sets of later commits follow the snapshot, in order, on the same
+connection, as for every worker. Once the worker has built its render data
+from them, it asks for blocks of passes of the product that is rendering,
+or of the next product when this one has none left to hand out.
 
 Pass s is the same computation on every device
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), so a
@@ -219,9 +226,11 @@ and that the images match a reference, up to rounding. It needs
 - umbra gains a command, `umbra worker`, and the options `--cluster` and
   `--interface`; `--devices` accepts `none` on the coordinator.
 - The device that stands for the workers keeps a copy of the stage in the
-  coordinator's host memory, the stage held a second time, and builds from
-  it a snapshot of the whole stage for every worker that joins after the
-  first commit; a large stage makes a late worker wait before it renders.
+  coordinator's host memory, the stage held once more beside the host
+  copies: the first change set's bytes, the bytes it sends, until a later
+  change set applies, then prims read from them. It takes from the copy a
+  snapshot of the whole stage for every worker that joins after the first
+  commit; a large stage makes a late worker wait before it renders.
 - The coordinator holds returned ranges beside the atomic counter of ADR
   0021, and tracks which blocks each worker holds of the current product.
 - A worker that fails costs its share of the current product, rendered

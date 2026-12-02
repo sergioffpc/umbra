@@ -742,8 +742,9 @@ when no pass can come back and the product ends: every pass reaches the
 merge exactly once. A second signal ends the worker at once, as the
 signal's default action, as a failure.
 
-A change set crosses the data connection once per worker and commit, its
-arrays sent from the host copies without a copy, and is read into storage
+A change set is written once per commit, from the host copies, into bytes
+that every worker's queue and the copy of the stage below share; it
+crosses the data connection once per worker, and is read into storage
 of the worker's own, which its devices commit from as the coordinator's do
 from the host copies. Each commit and each product, `Workers` keeps every
 worker's figures for the frame statistics
@@ -766,32 +767,38 @@ first commit, which waits for the joins on their way; a coordinator with
 nothing more of the run.
 
 A worker that joins later catches up from a snapshot
-([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change
-set of the whole stage as of the oldest frame in progress, every prim added,
+([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)): the change set
+of the whole stage as of the oldest frame in progress, every prim added,
 which its devices commit at once, followed on the same data connection by
 the change sets of the later frames, kept until its devices move to them,
-and that of every later commit, in order. The render delegate keeps no
-prim beyond its commit, so `Workers`, as every device does, keeps its own
-copy of the stage, in host memory (`src/remote/stage_copy.h`), each prim in
-storage of its own, and writes the snapshot from it: a cluster coordinator
-holds the stage a second time. It applies a commit's change set to the
-copy once no product of an earlier frame is in progress, keeping it as sent
-until then, so that a worker joining while frames overlap may render the
-older one, and the passes returned to it. Each worker has a queue of
-what goes out on its data connection, which a thread of the worker's own
-sends, so that a worker that reads slowly, or not at all, holds up only
-itself. A lock, the stage lock, orders the queues against the copy of the
-stage: a snapshot, a rebuild and a commit's change set are written and
-queued under it, so one that joins during a commit gets its snapshot
-before or after that commit's change set, never both or neither, and the
-change sets after it in order. The snapshot is a copy of its own, written
-under the lock, so that the copy of the stage may move on while it goes
-out. A commit waits, outside the lock, for its change set to go out to
-the workers that render, whose sends are the commit's figures, but not for
-a worker catching up. Once the worker has answered the snapshot, and
-every change set of a commit since, it renders a product of the
-snapshot's frame or a later one with a pass at hand, returned ranges
-included.
+and that of every later commit, in order. The render delegate keeps no prim
+beyond its commit, so `Workers`, as every device does, keeps its own copy of
+the stage, in host memory (`src/remote/stage_copy.h`), and takes the
+snapshot from it: beside the host copies of a commit, a cluster coordinator
+holds the stage once more, and a change set twice only while its bytes are
+read into prims or still go out after. It applies a commit's change set to
+the copy once no product of an earlier frame is in progress, keeping its
+bytes as sent until then, so that a worker joining while frames overlap may
+render the older one, and the passes returned to it. The copy holds the
+first change set, which adds every prim, as its bytes, the snapshot of its
+frame as it was sent; once a later change set applies, or a rebuild needs
+them, it reads them into prims of its own, each in storage of its own, read
+apart from the bytes so that each array is copied once, and the bytes are
+freed once no queue holds them. Each worker has a queue of what goes out on
+its data connection, which a thread of the worker's own sends, so that a
+worker that reads slowly, or not at all, holds up only itself. A lock, the
+stage lock, orders the queues against the copy of the stage: a snapshot, a
+rebuild and a commit's change set are written and queued under it, so one
+that joins during a commit gets its snapshot before or after that commit's
+change set, never both or neither, and the change sets after it in order. A
+snapshot of the first change set is its bytes, shared; one taken from the
+prims is written into bytes of its own under the lock, one more copy of the
+stage for as long as it goes out, so that the copy of the stage may move on
+meanwhile. A commit waits, outside the lock, for its change set to go out to
+the workers that render, whose sends are the commit's figures, but not for a
+worker catching up. Once the worker has answered the snapshot, and every
+change set of a commit since, it renders a product of the snapshot's frame
+or a later one with a pass at hand, returned ranges included.
 
 `Workers::Render` therefore ends a product with one wait, on a condition
 variable, until the passes are spent: nothing left to hand out, by the

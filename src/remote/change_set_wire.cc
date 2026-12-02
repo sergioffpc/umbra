@@ -18,7 +18,11 @@
 //    over those arrays, then kept there too, so the views of the result
 //    point into nothing else. Every struct is read member by member and
 //    built from its members, points, triangles and matrices included.
-// 4. Every enum is checked against its last enumerator and every variant's
+// 4. Read apart, the reader moves to a storage of each prim's own before it
+//    reads a prim added or updated whole, and back after; the prim, kept
+//    there as the one prim its own change set adds, leaves the list of
+//    its kind empty.
+// 5. Every enum is checked against its last enumerator and every variant's
 //    index against its alternatives; a payload that fails a check, or a
 //    read, or holds bytes after the change set, is refused whole.
 
@@ -379,11 +383,17 @@ static_assert(std::variant_size_v<ParameterValue> ==
 // Reads the fields of a change set into views of a storage.
 class ChangeSetReader {
  public:
-  // Reads `payload`, keeping what it reads in `storage`; both outlive it.
-  ChangeSetReader(std::span<const std::byte> payload
-                      UMBRA_LIFETIME_CAPTURE_BY_THIS,
-                  Storage& storage UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : in_(payload), storage_(&storage) {}
+  // Each prim read apart: its storage and the change set that adds it
+  // alone, which views that storage.
+  using Apart = std::vector<std::pair<Storage, device::ChangeSet>>;
+
+  // Reads `payload`, keeping what it reads in `storage`, or, when `apart`
+  // is given, each prim added or updated whole in `apart`; all outlive it.
+  ChangeSetReader(
+      std::span<const std::byte> payload UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      Storage& storage UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      Apart* UMBRA_NULLABLE apart UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr)
+      : in_(payload), storage_(&storage), apart_(apart) {}
 
   // The change set; read once.
   [[nodiscard]] device::ChangeSet Read();
@@ -413,6 +423,25 @@ class ChangeSetReader {
       items.push_back(read());
     }
     return storage_->KeepArray(std::move(items));
+  }
+
+  // The next list of prims of the kind `kKind` holds, added or updated
+  // whole, each read by `read`: kept as List keeps it, or, when the reader
+  // reads apart, each into apart_, leaving the list empty.
+  template <auto kKind, typename Read>
+  std::span<const PrimOf<kKind>> Prims(const Read& read) {
+    if (apart_ == nullptr) {
+      return List<PrimOf<kKind>>(read);
+    }
+    const std::uint64_t count = in_.GetCount(1);
+    Storage* const whole = storage_;
+    for (std::uint64_t index = 0; index < count && !in_.HasFailed(); ++index) {
+      auto& [storage, alone] = apart_->emplace_back();
+      storage_ = &storage;
+      (alone.*kKind).added = storage.KeepArray(std::vector{read()});
+    }
+    storage_ = whole;
+    return {};
   }
 
   // The next `N` values of T, as PutEach wrote them.
@@ -472,13 +501,14 @@ class ChangeSetReader {
   device::Texture ReadTexture();
   device::PrototypeChanges ReadPrototypes();
 
-  // The changes of one kind, each prim read by `read`.
-  template <typename View, typename Id, typename Read>
-  device::Changes<View, Id> ReadChanges(const Read& read) {
-    device::Changes<View, Id> changes;
-    changes.added = List<View>(read);
-    changes.updated = List<View>(read);
-    changes.removed = Array<Id>();
+  // The changes of the kind `kKind` holds, each prim read by `read`.
+  template <auto kKind, typename Read>
+  auto ReadChanges(const Read& read) {
+    std::remove_cvref_t<decltype(std::declval<device::ChangeSet>().*kKind)>
+        changes;
+    changes.added = Prims<kKind>(read);
+    changes.updated = Prims<kKind>(read);
+    changes.removed = Array<typename decltype(changes.removed)::value_type>();
     return changes;
   }
 
@@ -486,6 +516,8 @@ class ChangeSetReader {
   WireReader in_;
   // Where what is read is kept; never null.
   Storage* storage_;
+  // Where each prim added or updated whole is read apart, when it is.
+  Apart* UMBRA_NULLABLE apart_;
 };
 
 device::Color ChangeSetReader::ReadColor() { return {.rgb = Each<float, 3>()}; }
@@ -791,7 +823,8 @@ device::Texture ChangeSetReader::ReadTexture() {
 
 device::PrototypeChanges ChangeSetReader::ReadPrototypes() {
   device::PrototypeChanges changes;
-  changes.added = List<Prototype>([this] { return ReadPrototype(); });
+  changes.added =
+      Prims<&device::ChangeSet::prototypes>([this] { return ReadPrototype(); });
   changes.updated =
       List<device::UpdatedPrototype>([this] { return ReadUpdated(); });
   changes.removed = Array<device::PrototypeId>();
@@ -803,14 +836,20 @@ device::ChangeSet ChangeSetReader::Read() {
   changes.ids = ReadIdCounts();
   changes.prototypes = ReadPrototypes();
   changes.lights =
-      ReadChanges<Light, device::LightId>([this] { return ReadLight(); });
-  changes.materials = ReadChanges<MaterialNetwork, device::MaterialId>(
+      ReadChanges<&device::ChangeSet::lights>([this] { return ReadLight(); });
+  changes.materials = ReadChanges<&device::ChangeSet::materials>(
       [this] { return ReadMaterial(); });
-  changes.cameras = ReadChanges<device::Camera, device::CameraId>(
-      [this] { return ReadCamera(); });
-  changes.textures = ReadChanges<device::Texture, device::TextureId>(
+  changes.cameras =
+      ReadChanges<&device::ChangeSet::cameras>([this] { return ReadCamera(); });
+  changes.textures = ReadChanges<&device::ChangeSet::textures>(
       [this] { return ReadTexture(); });
   return changes;
+}
+
+// The error of a payload that does not read as a change set.
+core::Error NotAChangeSet() {
+  return {core::ErrorCode::kOutOfRange,
+          "a change set from the coordinator does not read as one"};
 }
 
 }  // namespace
@@ -832,11 +871,27 @@ std::expected<ReceivedChangeSet, core::Error> ReadChangeSet(
   ChangeSetReader reader(payload, received.storage_);
   received.view_ = reader.Read();
   if (!reader.HasSucceeded()) {
-    return std::unexpected(
-        core::Error(core::ErrorCode::kOutOfRange,
-                    "a change set from the coordinator does not read as one"));
+    return std::unexpected(NotAChangeSet());
   }
   return received;
+}
+
+std::expected<ChangeSetApart, core::Error> ReadChangeSetApart(
+    std::span<const std::byte> payload) {
+  ChangeSetApart read;
+  ChangeSetReader::Apart apart;
+  ChangeSetReader reader(payload, read.rest.storage_, &apart);
+  read.rest.view_ = reader.Read();
+  if (!reader.HasSucceeded()) {
+    return std::unexpected(NotAChangeSet());
+  }
+  read.prims.reserve(apart.size());
+  for (auto& [storage, alone] : apart) {
+    ReceivedChangeSet& prim = read.prims.emplace_back();
+    prim.storage_ = std::move(storage);
+    prim.view_ = alone;
+  }
+  return read;
 }
 
 }  // namespace umbra::remote::internal

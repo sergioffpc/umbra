@@ -21,16 +21,27 @@
 // ledger keeps only ids, and the host copies are freed once every device
 // has committed (src/delegate/host_copy.h). So the coordinator's Workers,
 // a device of the render, keeps a copy of every prim as any device does,
-// in host memory: each change set it commits applies to the copy as to a
-// device's, a prim added or updated whole replacing what the copy held under
-// its id, a prototype updated in part keeping the members its change flags
-// do not name, and a prim removed dropping out. Each prim is held in
-// storage of its own, read back from its own bytes on the wire
-// (src/remote/change_set_wire.h), so a prim updated or removed frees what
-// it held, and the copy holds the stage once, however many commits built
-// it. Workers applies a commit to the copy once no product of an earlier
-// frame is in progress, so that the snapshot holds the oldest frame a late
-// worker may still render (include/umbra/remote/workers.h).
+// in host memory, from the bytes of each change set it sends: each change
+// set applies to the copy as to a device's, a prim added or updated whole
+// replacing what the copy held under its id, a prototype updated in part
+// keeping the members its change flags do not name, and a prim removed
+// dropping out. Each prim is held in storage of its own, read from the
+// bytes apart from the others (src/remote/change_set_wire.h), so a prim
+// updated or removed frees what it held, and the copy holds the stage once,
+// however many commits built it. Workers applies a commit to the copy once
+// no product of an earlier frame is in progress, so that the snapshot holds
+// the oldest frame a late worker may still render
+// (include/umbra/remote/workers.h).
+//
+// The first change set applied is itself a snapshot: it adds every prim to
+// devices that held nothing. So the copy keeps its bytes, the same bytes
+// Workers sent, as they are, and reads them into prims only once a second
+// change set applies, or a rebuild needs the prims. Until then a snapshot
+// is those bytes, shared with whatever sends it, and the coordinator holds
+// the stage once beside the render delegate's host copies, its own devices'
+// render data aside; a render of one frame never reads them. Once read, the
+// bytes are freed as soon as nothing sends them any more, and the prims
+// hold the stage once in their place.
 //
 // The same snapshot takes a worker back to that frame
 // (docs/adr/0027-devices-run-one-frame-ahead.md): one whose devices have
@@ -46,7 +57,10 @@
 #ifndef UMBRA_REMOTE_STAGE_COPY_H_
 #define UMBRA_REMOTE_STAGE_COPY_H_
 
+#include <cstddef>
+#include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -60,19 +74,27 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote::internal {
 
-// The stage as of the last change set applied: a copy of every prim the devices
-// hold, by id, and the id counts. Not thread-safe: its owner guards it.
+// The stage as of the last change set applied: the first change set's
+// bytes, or a copy of every prim the devices hold, by id, and the id
+// counts. Not thread-safe: its owner guards it.
 class StageCopy {
  public:
-  // Applies `changes`, as a device commits them: its removals, then its
-  // updates and additions, copied whole into storage of the copy's own.
-  void Apply(const device::ChangeSet& changes);
+  // Bytes of a payload, shared by whatever keeps or sends them.
+  using Bytes = std::shared_ptr<const std::vector<std::byte>>;
 
-  // Writes the snapshot into `out`: the change set of every prim held,
-  // each added, with the id counts of the last change set applied, as
-  // WriteChangeSet lays it out. Its arrays are viewed in place, so the copy
-  // must not change until the parts are sent.
-  void WriteSnapshot(WireWriter& out UMBRA_LIFETIME_CAPTURE_BY_THIS) const;
+  // Applies the change set WriteChangeSet wrote into `payload`, as a
+  // device commits it: its removals, then its updates and additions, each
+  // prim read into storage of its own; the first is kept as its bytes. A
+  // payload that does not read is a fault that ends the process: the
+  // coordinator wrote it.
+  void Apply(Bytes payload);
+
+  // The snapshot: the change set of every prim held, each added, with the
+  // id counts of the last change set applied, as WriteChangeSet lays it
+  // out. The first change set's bytes while the copy holds only them;
+  // otherwise written into bytes of its own, one more copy of the stage, so
+  // that the copy may change while it is sent.
+  [[nodiscard]] Bytes Snapshot() const;
 
   // The ids of the prims a device holds, by kind, in no order.
   struct HeldIds {
@@ -89,24 +111,54 @@ class StageCopy {
   };
 
   // The ids a device holds once it has committed the copy's frame, then
-  // `later`, the change sets of the frames after it, in order.
-  [[nodiscard]] HeldIds HeldAfter(
-      std::span<const device::ChangeSet> later) const;
+  // `later`, the change sets of the frames after it, in order. Reads the
+  // first change set into prims if it has not been.
+  [[nodiscard]] HeldIds HeldAfter(std::span<const device::ChangeSet> later);
 
   // Writes into `out` the rebuild of a device that holds `held`: the
-  // snapshot, as WriteSnapshot writes it, which also removes every id of
-  // `held`. Its arrays view the copy and `held` in place, so neither may
-  // change until the parts are sent.
+  // snapshot, which also removes every id of `held`. Its arrays view the
+  // copy and `held` in place, so neither may change until the parts are
+  // sent. Reads the first change set into prims if it has not been.
   void WriteRebuild(const HeldIds& held,
-                    WireWriter& out UMBRA_LIFETIME_CAPTURE_BY_THIS) const;
+                    WireWriter& out UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
  private:
+  // Reads first_, if the copy holds it, into prims.
+  void Unfold();
+
+  // Applies `payload` to the prims held.
+  void ApplyToPrims(std::span<const std::byte> payload);
+
+  // Puts `prim`, the change set that adds one prim alone, as
+  // ReadChangeSetApart reads it, among the prims of its kind, under its id.
+  void Adopt(ReceivedChangeSet prim);
+
+  // Writes into `out` the change set of every prim held, each added, with
+  // the id counts, and the removal of `held`'s ids, when given.
+  void WritePrims(const HeldIds* UMBRA_NULLABLE held,
+                  WireWriter& out UMBRA_LIFETIME_CAPTURE_BY_THIS) const;
+
   // The prims of one kind held, by id, each the only prim its change set
   // adds.
   template <typename Id>
   using Held = std::map<Id, ReceivedChangeSet>;
 
-  // The id counts of the last change set applied.
+  // What the copy holds of the stage.
+  enum class Holds : std::uint8_t {
+    // Nothing: no change set was applied.
+    kNothing,
+    // The first change set applied, as its bytes, first_.
+    kFirst,
+    // The prims below, first_ read into them.
+    kPrims,
+  };
+
+  // What the copy holds now.
+  Holds holds_ = Holds::kNothing;
+  // The first change set applied, as its bytes, while holds_ is kFirst;
+  // null otherwise.
+  Bytes first_;
+  // The id counts of the last change set applied, once first_ is read.
   device::IdCounts ids_;
   // The prims held, by kind.
   Held<device::PrototypeId> prototypes_;
