@@ -79,8 +79,8 @@ class TcpConnection final : public Connection {
   // more of the message follows.
   [[nodiscard]] static int SendFlags(Flush flush);
   // See Connection; it waits for room in the socket's buffer as long as it
-  // takes.
-  [[nodiscard]] std::expected<void, core::Error> Write(
+  // takes, then gives what the buffer took.
+  [[nodiscard]] std::expected<std::size_t, core::Error> WriteSome(
       std::span<const std::byte> bytes, Flush flush) override;
   // See Connection.
   [[nodiscard]] std::expected<Chunk, core::Error> ReadSome(

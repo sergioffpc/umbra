@@ -66,15 +66,15 @@ class ReplayConnection final : public cluster::Connection {
   // The most bytes one ReadSome hands out.
   static constexpr std::size_t kLargestPiece = 16;
 
-  // See Connection: keeps the bytes, unless the connection is shut.
-  std::expected<void, core::Error> Write(std::span<const std::byte> bytes,
-                                         Flush /*flush*/) override {
+  // See Connection: keeps every byte, unless the connection is shut.
+  std::expected<std::size_t, core::Error> WriteSome(
+      std::span<const std::byte> bytes, Flush /*flush*/) override {
     if (shut_) {
       return std::unexpected(
           core::Error(core::ErrorCode::kUnavailable, "the stream is shut"));
     }
     sent_.insert(sent_.end(), bytes.begin(), bytes.end());
-    return {};
+    return bytes.size();
   }
 
   // See Connection: the next piece of the stream, and its end once it is

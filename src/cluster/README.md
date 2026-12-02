@@ -20,7 +20,8 @@ Public headers (`include/umbra/cluster/`):
   bytes.
 - `connection.h`: one connection, control or data, that sends and receives
   framed messages, from any thread, and counts the messages, bytes and time
-  that cross it; over TCP, it also gives the state of its link: the
+  that cross it, the bytes sent as each leaves, so that a send blocked on
+  a peer that reads nothing shows; over TCP, it also gives the state of its link: the
   segments sent and sent again, the round trip, and how far this machine
   lets a data connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting

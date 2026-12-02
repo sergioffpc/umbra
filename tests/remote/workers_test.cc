@@ -29,8 +29,13 @@
 // A worker that joins while the run renders, then reads nothing, holds up
 // only itself: its data connection's writes block, as a TCP send does to a
 // peer that reads nothing, and the coordinator still commits, the other
-// workers still render, and its silence, timed from its join, has it held
-// failed.
+// workers still render, until its snapshot standing still, or its silence,
+// timed from its join, has it held failed. One that renders, keeps its
+// heartbeat and stops reading is never silent, so the coordinator watches the
+// progress of what it sends: once no byte of a send has left for kSilence, the
+// worker is held failed as a silent one is, its passes going to the others, and
+// a commit that waited for the send returns. A link that is only slow keeps
+// moving, and holds no worker failed, however long the send lasts.
 //
 // A worker may be held lost while the coordinator's reader holds its leave
 // in hand: the leave, handled after the loss, changes nothing, so that the
@@ -449,14 +454,17 @@ class StuckDevice final : public device::Device {
 
 // A worker that fails in the middle of the first product, serving the
 // coordinator of `network` on a StuckDevice from a thread of its own: its
-// clock never moves, so it sends no heartbeat, and nothing else once its
-// device holds its batch.
+// clock never moves, unless it is given one, so it sends no heartbeat, and
+// nothing else once its device holds its batch.
 class FailingWorker {
  public:
-  // A worker whose device opens `held` once it holds its batch.
+  // A worker whose device opens `held` once it holds its batch, its
+  // heartbeats timed by `clock`, or by a clock that never moves.
   FailingWorker(cluster::InMemoryNetwork& network,
-                Gate& held UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : clock_(frozen_.AsClock()), device_(held, release_) {
+                Gate& held UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                std::optional<Clock> clock = std::nullopt)
+      : clock_(clock.has_value() ? std::move(*clock) : frozen_.AsClock()),
+        device_(held, release_) {
     auto link = network.Connect({});
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
@@ -494,8 +502,10 @@ class FailingWorker {
   [[nodiscard]] const StuckDevice& device() const { return device_; }
 
  private:
-  // Its clock, which never moves, and it as a Clock.
+  // A clock that never moves.
   FakeClock frozen_;
+  // What its heartbeats and its coordinator's silence are timed by: the
+  // clock it was given, or frozen_.
   Clock clock_;
   // Opened by Join, to let its device go.
   Gate release_;
@@ -838,9 +848,9 @@ TEST(WorkersTest, AClosedConnectionFailsAWorkerAtOnce) {
 // seconds kSilence takes on a clock a ClockStepper steps.
 constexpr std::chrono::seconds kStallWait{10};
 
-// The state of a data connection that stalls, shared with its test: the
-// first write to it blocks, as a TCP send does once the peer reads nothing
-// and the socket's buffer is full, until the connection is closed.
+// The state of a data connection that stalls, shared with its test: a
+// write to it blocks, as a TCP send does once the peer reads nothing and the
+// socket's buffer is full, until the connection is closed.
 class Stall {
  public:
   // Blocks a write until End; says first that one began.
@@ -894,34 +904,105 @@ class Stall {
   State state_ = State::kIdle;
 };
 
-// The coordinator's end of a worker's data connection when the worker
-// reads nothing of it: its writes block, its reads find nothing, until it
-// is closed. It keeps the end in memory it stands for open, so that the
-// worker's data connection stays open until then.
-class StallingConnection final : public cluster::Connection {
+// How the coordinator's end of a worker's data connection lets out the
+// messages it writes once the first ones have gone (PacedConnection).
+enum class Pace : std::uint8_t {
+  // Every write blocks until the connection closes, as a TCP send does once
+  // the peer reads nothing and the socket's buffer is full (Stall).
+  kStall,
+  // The first kTrickledBytes bytes of what follows leave one at a time,
+  // each after the test's clock has moved on a heartbeat, then the rest at
+  // once: a slow link that keeps moving, for longer than kSilence.
+  kTrickle,
+};
+
+// How many bytes a connection that trickles lets out one at a time: twice
+// the steps of kSilence, so that the send outlasts it.
+constexpr int kTrickledBytes =
+    2 * static_cast<int>(kSilence / kHeartbeatInterval);
+
+// The coordinator's end of a worker's data connection, relayed through the
+// end in memory it stands for: its first `unpaced` messages go through as
+// they are written, the rest at its Pace; what the worker sends arrives as
+// it does. Closing it ends a Stall, and closes the end it stands for.
+class PacedConnection final : public cluster::Connection {
  public:
-  // Stands for `kept`, sharing `stall`, which outlives it.
-  StallingConnection(std::unique_ptr<cluster::Connection> kept,
-                     Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : kept_(std::move(kept)), stall_(&stall) {}
+  // Stands for `kept`, sharing `stall` and `clock`, which a trickle steps;
+  // both outlive it.
+  PacedConnection(std::unique_ptr<cluster::Connection> kept,
+                  Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                  FakeClock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS, Pace pace,
+                  int unpaced)
+      : kept_(std::move(kept)),
+        stall_(&stall),
+        clock_(&clock),
+        pace_(pace),
+        unpaced_(unpaced) {}
 
  private:
-  // See Connection: blocks until the connection closes, then fails.
-  std::expected<void, Error> Write(std::span<const std::byte> /*bytes*/,
-                                   Flush /*flush*/) override {
-    stall_->Block();
-    return std::unexpected(
-        Error(core::ErrorCode::kUnavailable, "the connection is closed"));
+  // See Connection: rebuilds each message from the bytes written, and sends
+  // it on the end it stands for once it is whole.
+  std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
+                                              Flush /*flush*/) override {
+    if (relayed_ >= unpaced_) {
+      if (pace_ == Pace::kStall) {
+        stall_->Block();
+        return std::unexpected(
+            Error(core::ErrorCode::kUnavailable, "the connection is closed"));
+      }
+      if (trickled_ < kTrickledBytes) {
+        // A heartbeat of the clock per byte, whatever the scheduling, and
+        // a kStepWait for the ends to beat at it.
+        ++trickled_;
+        clock_->Advance(kHeartbeatInterval);
+        std::this_thread::sleep_for(kStepWait);
+        bytes = bytes.first(1);
+      }
+    }
+    const std::size_t count = std::min(bytes.size(), message_.Space().size());
+    std::ranges::copy(bytes.first(count), message_.Space().begin());
+    if (auto advanced = message_.Advance(count); !advanced.has_value()) {
+      return std::unexpected(advanced.error());
+    }
+    if (message_.IsComplete()) {
+      ++relayed_;
+      auto sent = kept_->Send(message_.kind(), message_.payload());
+      message_.Next();
+      if (!sent.has_value()) {
+        return std::unexpected(sent.error());
+      }
+    }
+    return count;
   }
 
-  // See Connection: nothing ever arrives.
-  std::expected<Chunk, Error> ReadSome(std::span<std::byte> /*into*/,
+  // See Connection: the bytes of each message that arrives on the end it
+  // stands for, framed again.
+  std::expected<Chunk, Error> ReadSome(std::span<std::byte> into,
                                        std::chrono::nanoseconds wait) override {
-    return Chunk{
-        .stream =
-            stall_->HasEndedWithin(wait) ? Stream::kEnded : Stream::kQuiet,
-        .bytes = 0,
-    };
+    if (arrived_.empty()) {
+      const auto received = kept_->Receive(
+          std::chrono::duration_cast<std::chrono::milliseconds>(wait));
+      if (!received.has_value()) {
+        return std::unexpected(received.error());
+      }
+      if (received->status != cluster::ReceiveStatus::kMessage) {
+        return Chunk{
+            .stream = received->status == cluster::ReceiveStatus::kClosed
+                          ? Stream::kEnded
+                          : Stream::kQuiet,
+            .bytes = 0,
+        };
+      }
+      std::ranges::copy(
+          cluster::EncodeFrameHeader(received->kind, received->payload.size()),
+          std::back_inserter(arrived_));
+      std::ranges::copy(received->payload, std::back_inserter(arrived_));
+    }
+    const std::size_t count = std::min(into.size(), arrived_.size());
+    std::ranges::copy(std::span(arrived_).first(count), into.begin());
+    arrived_.erase(arrived_.begin(),
+                   arrived_.begin() + static_cast<std::ptrdiff_t>(count));
+    return Chunk{.stream = Stream::kBytes, .bytes = count};
   }
 
   // See Connection: ends the stall, and closes the end it stands for.
@@ -934,18 +1015,39 @@ class StallingConnection final : public cluster::Connection {
   std::unique_ptr<cluster::Connection> kept_;
   // See the constructor; never null.
   Stall* stall_;
+  FakeClock* clock_;
+  // See Pace.
+  Pace pace_;
+  // How many messages go through before its pace applies.
+  int unpaced_;
+  // The messages it has sent on, whole; written by the sender alone.
+  int relayed_ = 0;
+  // The bytes it has let out one at a time.
+  int trickled_ = 0;
+  // The message being written, rebuilt from its bytes.
+  cluster::FrameReader message_;
+  // What arrived from the worker and is still to be read, framed again.
+  std::vector<std::byte> arrived_;
 };
 
 // The coordinator's side of an InMemoryNetwork whose worker of one session
-// reads nothing of its data connection (StallingConnection).
-class StallingListener final : public cluster::Listener {
+// has its data connection paced (PacedConnection).
+class PacingListener final : public cluster::Listener {
  public:
-  // Accepts from `network`, stalling the data connection of session
-  // `session` through `stall`; both outlive it.
-  StallingListener(
+  // Accepts from `network`, pacing the data connection of session
+  // `session` at `pace` after its first `unpaced` messages, through `stall`
+  // and `clock`; all three outlive it.
+  PacingListener(
       cluster::InMemoryNetwork& network UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      std::uint32_t session, Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : network_(&network), session_(session), stall_(&stall) {}
+      std::uint32_t session, Stall& stall UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      FakeClock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS, Pace pace = Pace::kStall,
+      int unpaced = 0)
+      : network_(&network),
+        session_(session),
+        stall_(&stall),
+        clock_(&clock),
+        pace_(pace),
+        unpaced_(unpaced) {}
 
   // See Listener.
   std::expected<std::optional<cluster::Link>, Error> Accept(
@@ -954,8 +1056,8 @@ class StallingListener final : public cluster::Listener {
     if (accepted.has_value() && accepted->has_value() &&
         (*accepted)->session == session_) {
       cluster::Link& link = **accepted;
-      link.data =
-          std::make_unique<StallingConnection>(std::move(link.data), *stall_);
+      link.data = std::make_unique<PacedConnection>(
+          std::move(link.data), *stall_, *clock_, pace_, unpaced_);
     }
     return accepted;
   }
@@ -963,24 +1065,31 @@ class StallingListener final : public cluster::Listener {
  private:
   // Where the workers connect; never null.
   cluster::InMemoryNetwork* network_;
-  // The session whose data connection stalls.
+  // The session whose data connection is paced.
   std::uint32_t session_;
-  // What its stall shares with the test; never null.
+  // What its stall, and the clock its trickle steps, share with the test;
+  // never null.
   Stall* stall_;
+  FakeClock* clock_;
+  // See PacedConnection.
+  Pace pace_;
+  // The messages that go through before pace_ applies.
+  int unpaced_;
 };
 
 // A worker joins while the run renders and reads nothing of its snapshot.
 // While the clock stands still, so that no silence can end the stall, the
 // commit after it goes out and the worker that renders renders that
 // frame's product whole. Once the clock moves, the coordinator holds the
-// stalled one failed, silent for kSilence from its join, closing its
-// connections, which ends the stall.
+// stalled one failed, nothing of its snapshot gone out and nothing heard
+// from it for kSilence since its join, closing its connections, which ends
+// the stall.
 TEST(WorkersTest, AWorkerStalledInItsSnapshotHoldsUpOnlyItself) {
   cluster::InMemoryNetwork network;
   Stall stall;
-  // The worker that renders is session 1, the late one session 2.
-  StallingListener listener(network, 2, stall);
   FakeClock clock;
+  // The worker that renders is session 1, the late one session 2.
+  PacingListener listener(network, 2, stall, clock);
   PassTally tally;
   auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
   TestWorker alive(network, "alive", tally, {}, clock.AsClock());
@@ -1020,6 +1129,142 @@ TEST(WorkersTest, AWorkerStalledInItsSnapshotHoldsUpOnlyItself) {
   EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
 }
 
+// A worker that renders, a batch of the product in hand, keeps its
+// heartbeat and stops reading its data connection: the change set of the
+// next frame, committed while the product renders, as the render delegate
+// commits one frame ahead, makes no progress. Nothing of it leaves for
+// kSilence, and the coordinator holds the worker failed, as it does one
+// silent: the commit returns, its figures without the worker, every pass
+// the worker held goes to the other, so the product merges each pass once,
+// and the other worker's next frame goes through.
+TEST(WorkersTest, AWorkerThatHeartbeatsAndStopsReadingIsHeldFailed) {
+  cluster::InMemoryNetwork network;
+  Stall stall;
+  FakeClock clock;
+  // The worker that renders on is session 1; the data connection of
+  // session 2 takes the first change set, then nothing.
+  PacingListener listener(network, 2, stall, clock, Pace::kStall, 1);
+  PassTally tally;
+  auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
+  // The worker alive waits until the stalled one holds its batch, so that
+  // it stops reading holding passes.
+  Gate held;
+  TestWorker alive(network, "alive", tally,
+                   {.leave_after = std::nullopt, .gate = &held},
+                   clock.AsClock());
+  FailingWorker stalled(network, held, clock.AsClock());
+  const std::array<TestWorker*, 1> joined = {&alive};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+  ASSERT_TRUE(
+      HasCommittedOnce([&stalled] { return stalled.device().commits(); }));
+  const std::array<device::Device*, 1> devices = {workers.get()};
+
+  // Both workers beat at every step: neither is ever silent.
+  const ClockStepper stepper(clock);
+  Product product;
+  auto rendered = std::async(std::launch::async, [&devices, &product] {
+    return RenderOn(devices, product);
+  });
+  held.Wait();
+  auto committed = std::async(std::launch::async, [&workers] {
+    return workers->Commit(device::ChangeSet{});
+  });
+  if (committed.wait_for(kStallWait) == std::future_status::timeout) {
+    ADD_FAILURE() << "the commit waited for the worker that reads nothing";
+    // Lets the send fail, so that the test ends.
+    stall.End();
+  }
+  const auto commit = committed.get();
+  ASSERT_TRUE(commit.has_value()) << commit.error().message();
+  EXPECT_EQ(workers->last_commit_workers().size(), 1U)
+      << "the commit's figures hold the worker that reads nothing";
+  ExpectEveryPassOnce(product, tally, rendered.get());
+  EXPECT_TRUE(stall.HasEndedWithin(kStallWait))
+      << "the connections of the worker that reads nothing stay open";
+
+  tally.Clear();
+  Product next;
+  const std::uint64_t next_merged = RenderOn(devices, next);
+  ExpectEveryPassOnce(next, tally, next_merged);
+
+  workers.reset();
+  EXPECT_EQ(stalled.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(alive.Join(), ServiceEnd::kRunEnded);
+}
+
+// The change set of a commit leaves a worker's data connection a byte at a
+// time, for twice kSilence: progress, not completion, is what the
+// coordinator watches, so a send that keeps moving holds no worker failed,
+// however long it lasts. The commit's figures hold the worker, and it
+// renders the next product whole.
+TEST(WorkersTest, ASlowSendThatKeepsMovingHoldsNoWorkerFailed) {
+  cluster::InMemoryNetwork network;
+  // Never blocks: the connection trickles.
+  Stall unused;
+  // The trickle steps it: each byte leaves a heartbeat after the last.
+  FakeClock clock;
+  // The first change set goes at once, the second trickles.
+  PacingListener listener(network, 1, unused, clock, Pace::kTrickle, 1);
+  PassTally tally;
+  auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
+  TestWorker slow(network, "slow", tally, {}, clock.AsClock());
+  const std::array<TestWorker*, 1> joined = {&slow};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+
+  const auto commit = workers->Commit(device::ChangeSet{});
+  ASSERT_TRUE(commit.has_value()) << commit.error().message();
+  EXPECT_EQ(workers->last_commit_workers().size(), 1U)
+      << "the worker whose send kept moving was held failed";
+
+  Product product;
+  const std::array<device::Device*, 1> devices = {workers.get()};
+  const std::uint64_t merged = RenderOn(devices, product);
+  ExpectEveryPassOnce(product, tally, merged);
+
+  workers.reset();
+  EXPECT_EQ(slow.Join(), ServiceEnd::kRunEnded);
+}
+
+// A worker's silence is timed from its join, not from the coordinator's
+// start: one that joins once the coordinator's clock has moved on for
+// longer than kSilence, then sends nothing, not even a heartbeat, is held
+// failed only once kSilence has passed since its join.
+TEST(WorkersTest, AWorkersSilenceIsTimedFromItsJoin) {
+  cluster::InMemoryNetwork network;
+  FakeClock clock;
+  PassTally tally;
+  FakeDevice device("cpu0", tally);
+  auto workers = Workers::Start(network, OwnDevices::kNone, clock.AsClock());
+  clock.Advance(2 * kSilence);
+  // Its clock never moves: it sends no heartbeat, and never finds its
+  // coordinator silent.
+  const FakeClock frozen;
+  const Clock serving_clock = frozen.AsClock();
+  auto link = network.Connect({});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  std::array<device::Device*, 1> devices = {&device};
+  auto served = std::async(std::launch::async, [&] {
+    return Serve(*link, devices, "silent", [] { return false; }, serving_clock);
+  });
+  // Without devices of its own, the first commit waits for its join. The
+  // clock stands still until the worker's answer to it is in, its last
+  // message, so its silence runs from the time of its join.
+  const auto commit = workers->Commit(device::ChangeSet{});
+  EXPECT_TRUE(commit.has_value()) << commit.error().message();
+  EXPECT_TRUE(HasCommittedOnce([&device] { return device.commits(); }));
+  std::this_thread::sleep_for(kStepWait);
+
+  clock.Advance(kSilence - kHeartbeatInterval);
+  EXPECT_EQ(served.wait_for(kStepWait), std::future_status::timeout)
+      << "the worker was held failed before kSilence from its join";
+  clock.Advance(2 * kHeartbeatInterval);
+  EXPECT_EQ(served.wait_for(kStallWait), std::future_status::ready)
+      << "the worker silent for kSilence from its join was never held failed";
+  // The end of the run ends its service, should it still serve.
+  workers.reset();
+  EXPECT_EQ(served.get(), ServiceEnd::kCoordinatorLost);
+}
+
 // How long a commit waits for a worker that nothing ends, before the test
 // halts the render: long enough that a wait that would end on its own has.
 constexpr std::chrono::milliseconds kHaltAfter{200};
@@ -1057,8 +1302,8 @@ TEST(WorkersTest, AHaltEndsTheFirstCommitsWaitForAWorker) {
 TEST(WorkersTest, AHaltEndsACommitsWaitForAWorkerThatReadsNothing) {
   cluster::InMemoryNetwork network;
   Stall stall;
-  StallingListener listener(network, 1, stall);
-  const FakeClock clock;
+  FakeClock clock;
+  PacingListener listener(network, 1, stall, clock);
   auto workers = Workers::Start(listener, OwnDevices::kNone, clock.AsClock());
   // The first commit waits for it, so that it renders.
   Gate unused;
@@ -1125,13 +1370,14 @@ class ScriptedConnection final : public cluster::Connection {
       : kept_(std::move(kept)), script_(&script) {}
 
  private:
-  // See Connection: gathers a message's bytes, and sends it whole once its
-  // last arrive, after `released` when it is of the stalled kind.
-  std::expected<void, Error> Write(std::span<const std::byte> bytes,
-                                   Flush flush) override {
+  // See Connection: takes every byte, gathers a message's bytes, and sends
+  // it whole once its last arrive, after `released` when it is of the
+  // stalled kind.
+  std::expected<std::size_t, Error> WriteSome(std::span<const std::byte> bytes,
+                                              Flush flush) override {
     written_.insert(written_.end(), bytes.begin(), bytes.end());
     if (flush == Flush::kMore) {
-      return {};
+      return bytes.size();
     }
     cluster::FrameReader frame;
     std::span<const std::byte> rest = written_;
@@ -1144,7 +1390,7 @@ class ScriptedConnection final : public cluster::Connection {
       }
       std::ranges::copy(rest.first(count), space.begin());
       if (auto advanced = frame.Advance(count); !advanced.has_value()) {
-        return advanced;
+        return std::unexpected(advanced.error());
       }
       rest = rest.subspan(count);
     }
@@ -1152,7 +1398,11 @@ class ScriptedConnection final : public cluster::Connection {
     if (frame.kind() == script_->stalled) {
       static_cast<void>(script_->released.IsOpenWithin(kScriptWait));
     }
-    return kept_->Send(frame.kind(), frame.payload());
+    if (auto sent = kept_->Send(frame.kind(), frame.payload());
+        !sent.has_value()) {
+      return std::unexpected(sent.error());
+    }
+    return bytes.size();
   }
 
   // See Connection: never waits, as the end in memory.

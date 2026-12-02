@@ -16,8 +16,11 @@
 //    member that reads slowly, or not at all, holds up only that thread.
 //    What is queued is queued under the stage lock, which so orders the
 //    snapshots, the rebuilds and the change sets on every data connection;
-//    it is never held while one is sent. A send that fails loses the
-//    member.
+//    it is never held while one is sent. The member's control reader
+//    watches the sends: once something is to go out and the data
+//    connection's count of bytes sent has stood still for kSilence, the
+//    member is lost, which closes its connections and so ends the send. A
+//    send that fails loses the member, and drops the rest of its queue.
 // 3. A member admitted after the first commit catches up: under the stage
 //    lock, it is counted as owed one change set, and the snapshot of the
 //    copy of the stage, as of the oldest frame in progress, is queued to
@@ -86,8 +89,9 @@
 //    the member stays lost.
 // 10. A member is lost when its reader finds its control connection
 //     closed, or nothing waiting and nothing heard for kSilence since its
-//     join or its last message; when its data connection closes before it
-//     left; or when a send to it fails. Under the lock, unless it left or
+//     join or its last message, or something to send it and no byte of it
+//     sent for kSilence; when its data connection closes before it left; or
+//     when a send to it fails. Under the lock, unless it left or
 //     the run has ended, it becomes one lost, and gives back, in each
 //     product open, the passes of its blocks after those of a film taken
 //     in, which are still held, as a leave does, those it reported taken
@@ -479,6 +483,16 @@ struct Workers::Member {
   std::deque<QueuedChangeSet> queue UMBRA_GUARDED_BY(queue_mutex);
   // The change sets ever queued for it, counted: the place of the last.
   std::uint64_t queued UMBRA_GUARDED_BY(queue_mutex) = 0;
+  // Whether its sender holds a change set it took out of the queue.
+  enum class Sending : std::uint8_t {
+    // It holds none: it waits for one, or is about to take the next.
+    kNo,
+    // It holds one: sending it, or just done with it.
+    kYes,
+  };
+  // See Sending; set as the sender takes a change set, cleared as it comes
+  // back for the next.
+  Sending sending UMBRA_GUARDED_BY(queue_mutex) = Sending::kNo;
 
   // Read its data connection and its control connection, and send its
   // queue; declared last, so that they are joined before the rest is
@@ -486,6 +500,14 @@ struct Workers::Member {
   std::jthread films;
   std::jthread reader;
   std::jthread sender;
+
+  // Whether something is to go out on its data connection: queued, or held
+  // by its sender. Takes queue_mutex, alone.
+  [[nodiscard]] Backlog DataBacklog() UMBRA_EXCLUDES(queue_mutex) {
+    const std::scoped_lock lock(queue_mutex);
+    return !queue.empty() || sending == Sending::kYes ? Backlog::kPending
+                                                      : Backlog::kEmpty;
+  }
 
   // What its connections have carried so far.
   [[nodiscard]] LinkCounters Counters() const {
@@ -929,6 +951,7 @@ std::uint64_t Workers::Queue(Member& member,
 std::optional<Workers::QueuedChangeSet> Workers::TakeQueued(
     Member& member, const std::stop_token& stop) {
   const std::scoped_lock lock(member.queue_mutex);
+  member.sending = Member::Sending::kNo;
   while (!stop.stop_requested() && member.queue.empty()) {
     member.queue_changed.wait(member.queue_mutex);
   }
@@ -937,6 +960,7 @@ std::optional<Workers::QueuedChangeSet> Workers::TakeQueued(
   }
   QueuedChangeSet next = std::move(member.queue.front());
   member.queue.pop_front();
+  member.sending = Member::Sending::kYes;
   return next;
 }
 
@@ -947,12 +971,16 @@ void Workers::SendQueued(Member& member, const std::stop_token& stop) {
     internal::WriteChangeSetHeader(next->header, header);
     const std::array<std::span<const std::byte>, 1> payload = {*next->payload};
     // Blocks for as long as the member reads nothing, until its connections
-    // close.
+    // close: its reader holds it failed once nothing of it has left for
+    // kSilence (Read).
     const auto sent = member.data->SendParts(MessageKind::kChangeSet,
                                              BehindHeader(header, payload));
+    // Once a send fails, nothing more goes out: the rest of the queue is
+    // dropped, so that a member lost holds no change set.
+    const std::uint64_t dropped = sent.has_value() ? 0 : DropQueue(member);
     {
       const std::scoped_lock lock(mutex_);
-      ++StateOf(member).dequeued;
+      StateOf(member).dequeued += 1 + dropped;
     }
     changed_.notify_all();
     if (!sent.has_value()) {
@@ -960,6 +988,13 @@ void Workers::SendQueued(Member& member, const std::stop_token& stop) {
            std::format("a change set not sent: {}", sent.error().message()));
     }
   }
+}
+
+std::uint64_t Workers::DropQueue(Member& member) {
+  const std::scoped_lock lock(member.queue_mutex);
+  const std::uint64_t dropped = member.queue.size();
+  member.queue.clear();
+  return dropped;
 }
 
 void Workers::AwaitRebuild(const std::stop_token& stop) {
@@ -1107,11 +1142,22 @@ std::size_t Workers::OpenMembers() const {
 
 void Workers::Read(Member& member, SilenceWatch& silence) {
   core::ConfigureThread();
+  ProgressWatch progress(clock_);
   while (true) {
     const auto received = member.control->Receive(kPoll);
     if (!received.has_value() ||
         received->status == cluster::ReceiveStatus::kClosed) {
       EndReading(member, received);
+      return;
+    }
+    // What is to go out is looked at before what has gone, so that a send
+    // that ends between the two looks shows as progress.
+    const Backlog backlog = member.DataBacklog();
+    progress.Look(backlog, member.data->figures().sent_bytes);
+    if (progress.IsLong()) {
+      Lose(member, std::format("it stopped reading: nothing went out on its "
+                               "data connection for {}",
+                               core::FormatDuration(kSilence)));
       return;
     }
     if (received->status == cluster::ReceiveStatus::kMessage) {
@@ -2008,9 +2054,9 @@ bool Workers::IsAnySending(std::span<const Receiver> receivers) const {
 
 bool Workers::IsSending(const Receiver& receiver) const {
   const MemberState& state = *states_.at(receiver.member->session);
-  return receiver.renders == Renders::kYes &&
-         state.role == MemberState::Role::kRendering &&
-         state.link == MemberState::Link::kOpen &&
+  // One that reported a failure fails the commit: its send is not waited
+  // for, which, should it have stopped reading too, nothing else would end.
+  return receiver.renders == Renders::kYes && state.CanRender() &&
          state.data == MemberState::Link::kOpen &&
          state.dequeued < receiver.queued;
 }

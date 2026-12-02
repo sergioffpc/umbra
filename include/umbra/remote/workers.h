@@ -165,9 +165,13 @@
 // join on, or once either of its connections fails or closes before it
 // leaves, and the render goes on without it. What goes out on a worker's
 // data connection goes from a queue of its own, on a thread of its own, so
-// that one that stops reading holds up only itself:
+// that one that stops reading holds up only itself, and only for a while:
+// once no byte of a send to it has left for kSilence, it is held failed as
+// a silent one is (liveness.h), its queue dropped, and no later commit
+// queues for it:
 //
-//   ... the products render          ── silence, or a connection closed
+//   ... the products render          ── silence, a send stalled, or a
+//                                       connection closed
 //   closes its connections; drops what still arrives, its films included
 //   gives back, as a leave's, in each product in progress, every pass of
 //   its blocks not in a film already taken in, which is still held
@@ -285,8 +289,9 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   // renders, or that worker is lost, but for no answer, and not for a
   // worker catching up. Without devices of its own, the first commit first
   // waits for a worker, saying so on stderr. A halt (Halt) ends both
-  // waits. A worker the change set cannot
-  // be sent to (liveness.h) is lost, with a warning. Fails with the first
+  // waits. A worker the change set cannot be sent to, or to which no byte
+  // of it goes out for kSilence (liveness.h), is lost, with a warning, and
+  // the commit's figures leave it out. Fails with the first
   // failure, in the order of session ids, that a worker which renders has
   // reported and no render has yet.
   [[nodiscard]] std::expected<void, core::Error> Commit(
@@ -522,8 +527,9 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       UMBRA_EXCLUDES(mutex_);
   // Reads `member`'s control connection until it closes, or the member is
   // silent for kSilence, as `silence`, started at its join, times it: its
-  // commits, its requests for blocks, its failures and its heartbeats.
-  // Either end loses the member (Lose).
+  // commits, its requests for blocks, its failures and its heartbeats; or
+  // until something is to go out on its data connection and no byte of it
+  // has for kSilence (ProgressWatch). Each end loses the member (Lose).
   void Read(Member& member, SilenceWatch& silence) UMBRA_EXCLUDES(mutex_);
   // Ends the reading of `member`, whose control connection `received`
   // found closed or failed: loses it, unless it left, and marks its link
@@ -627,11 +633,11 @@ class Workers final : public device::Device, public device::RemoteWorkers {
   [[nodiscard]] std::expected<void, core::Error> RecordSent(
       std::span<const Receiver> receivers) UMBRA_EXCLUDES(mutex_);
   // Whether the change set queued for one of `receivers` is still to go
-  // out, to a member that renders and is connected.
+  // out, to a member that renders, is connected and reported no failure.
   [[nodiscard]] bool IsAnySending(std::span<const Receiver> receivers) const
       UMBRA_REQUIRES(mutex_);
-  // Whether the change set queued for `receiver`, a member that renders and
-  // is connected, is still to go out.
+  // Whether the change set queued for `receiver`, a member that renders, is
+  // connected and reported no failure, is still to go out.
   [[nodiscard]] bool IsSending(const Receiver& receiver) const
       UMBRA_REQUIRES(mutex_);
   // RecordSent for `receiver`, one of them.
@@ -747,9 +753,14 @@ class Workers final : public device::Device, public device::RemoteWorkers {
       Member& member, const std::stop_token& stop);
   // Sends `member`'s data connection what is queued for it, in order, until
   // `stop`, under no lock: a member that reads slowly, or not at all, holds
-  // up only this thread. One it cannot be sent to is lost.
+  // up only this thread, and its reader holds it failed once nothing goes
+  // out for kSilence (Read). One it cannot be sent to is lost, and the rest
+  // of its queue dropped.
   void SendQueued(Member& member, const std::stop_token& stop)
       UMBRA_EXCLUDES(mutex_);
+  // Drops what is still queued for `member`, under its queue_mutex alone,
+  // and gives how many change sets that was: none of them could go out.
+  [[nodiscard]] static std::uint64_t DropQueue(Member& member);
   // Whether an open product after product `number` that `state`'s member
   // may move to has a pass at hand.
   [[nodiscard]] bool HasPlaceAfter(const MemberState& state,

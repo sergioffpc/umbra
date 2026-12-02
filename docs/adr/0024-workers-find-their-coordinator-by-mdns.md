@@ -157,7 +157,14 @@ stops, or its network does. The worker sends a heartbeat on its control
 connection every second, and any message counts as one. The coordinator
 holds a worker failed after five seconds with no message, or when either
 of its connections fails or closes before it leaves; TCP keepalive catches
-a peer that vanished with its connections open. A failed worker has sent
+a peer that vanished with its connections open. A worker whose heartbeat
+runs while nothing reads its data connection is never silent, so the
+coordinator also holds it failed once a send to it makes no progress, no
+byte written to its data connection, for those five seconds: progress,
+not completion, counts, so a change set of gigabytes on a slow link that
+keeps moving fails no one. A commit that waits for its change set to go
+out to such a worker then goes on without it, and what was still queued
+for it is dropped. A failed worker has sent
 no film for the product it was rendering, so every block it took of that
 product returns to the list of returned ranges, for the other devices to
 render. What it sent for earlier products stays merged. So the

@@ -7,9 +7,10 @@
 // Every socket is nonblocking from its creation, so a call never waits in
 // the kernel where a deadline cannot reach it; a wait is always a poll.
 //
-// Write: send until every byte is taken. When the socket's buffer is full,
-// poll until it has room, as long as it takes: a Close in another thread
-// shuts the socket down, which ends the poll, and the next send fails.
+// WriteSome: send what the socket's buffer takes. When it is full, poll
+// until it has room, as long as it takes, then send again: a Close in
+// another thread shuts the socket down, which ends the poll, and the next
+// send fails.
 // MSG_NOSIGNAL turns a peer that closed into an error rather than a
 // SIGPIPE, which would end umbra.
 //
@@ -396,16 +397,15 @@ int TcpConnection::SendFlags(Flush flush) {
   return static_cast<int>(flags);
 }
 
-std::expected<void, Error> TcpConnection::Write(
+std::expected<std::size_t, Error> TcpConnection::WriteSome(
     std::span<const std::byte> bytes, Flush flush) {
   const int flags = SendFlags(flush);
-  while (!bytes.empty()) {
+  for (;;) {
     const auto sent = send(socket_, bytes.data(), bytes.size(), flags);
-    if (sent >= 0) {
-      bytes = bytes.subspan(static_cast<std::size_t>(sent));
-      continue;
+    if (sent > 0) {
+      return static_cast<std::size_t>(sent);
     }
-    if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+    if (sent < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
       return std::unexpected(SocketError("send", errno));
     }
     if (const auto room = HasEventWithin(socket_, POLLOUT, kForever);
@@ -413,7 +413,6 @@ std::expected<void, Error> TcpConnection::Write(
       return std::unexpected(SocketError("poll", room.error()));
     }
   }
-  return {};
 }
 
 std::expected<Connection::Chunk, Error> TcpConnection::ReadSome(
