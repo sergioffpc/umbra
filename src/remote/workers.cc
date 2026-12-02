@@ -11,27 +11,37 @@
 //    data connection, keeping each film that arrives in the member's state
 //    under the lock, by product, until that product's render takes it in.
 //    Another thread sends every member a heartbeat each second.
-// 2. A member admitted after the first commit catches up: under the stage
+// 2. Each member also has a queue of what goes out on its data connection,
+//    and a third thread that sends it, in order, under no lock, so that a
+//    member that reads slowly, or not at all, holds up only that thread.
+//    What is queued is queued under the stage lock, which so orders the
+//    snapshots, the rebuilds and the change sets on every data connection;
+//    it is never held while one is sent. A send that fails loses the
+//    member.
+// 3. A member admitted after the first commit catches up: under the stage
 //    lock, it is counted as owed one change set, and the snapshot of the
-//    copy of the stage goes out on its data connection, as of the last
-//    commit's frame, to commit at once.
-// 3. Commit takes the stage lock, applies the change set to the copy of the
-//    stage, numbers its frame, and counts it owed by the members that
-//    render and those catching up: to commit at once by a member sent no
-//    product yet while no product of an earlier frame is open, reserved, or
-//    still to be reserved (the frame AwaitRoomFor is on is earlier), with its
-//    frame by the others. It writes it once, as parts
-//    that view the host copies, sends it to every one of them at once, each
-//    from a thread of its own behind a header of its own, and keeps each
-//    one's figures of the send. It waits for no answer: a member's devices
-//    commit it as they move to its frame.
-// 4. Before each product, the pipeline's thread waits in AwaitRoomFor until
+//    copy of the stage, as of the oldest frame in progress, is written into
+//    bytes of its own, to commit at once, and queued, then the change sets
+//    kept after it. Its silence is timed from its join.
+// 4. Commit takes the stage lock, numbers its frame, and counts it owed by
+//    the members that render and those catching up: to commit at once by a
+//    member sent no product yet while no product of an earlier frame is
+//    open, reserved, or still to be reserved (the frame AwaitRoomFor is on
+//    is earlier), with its frame by the others. It writes it once, into
+//    bytes that the change set kept and every member's queue share, queues
+//    it for each behind a header of its own, and applies to the copy of the
+//    stage what may be applied. Outside the lock, it waits until it has
+//    gone out to each member that renders, or that member is lost, and
+//    keeps each one's figures of the send; a member catching up is not
+//    waited for. It waits for no answer: a member's devices commit it as
+//    they move to its frame.
+// 5. Before each product, the pipeline's thread waits in AwaitRoomFor until
 //    a member that renders has no pass of its products at hand, or none is
 //    open, and reserves the product's number and the frame it is given,
 //    which may be before the last commit's. Render then opens
 //    the product, with its returned passes, which follow its counter, and
 //    has every member that can move to it do so.
-// 5. Whatever may change where a member stands, a request, a leave, a
+// 6. Whatever may change where a member stands, a request, a leave, a
 //    loss, a member caught up or a product opened or closed, ends in
 //    Reassign, under the lock: a member with a request kept takes a block of
 //    its product if it has a pass at hand, an empty block when its product
@@ -42,20 +52,20 @@
 //    member's outbox, which is sent, once the lock is released, under the
 //    member's send lock, in the order recorded: an empty block for a
 //    product, then the next product.
-// 6. With no device of the coordinator's own, a member with no product
+// 7. With no device of the coordinator's own, a member with no product
 //    first goes back to a product it passed that has a pass at hand, its
 //    returned passes, when no other member is on it or may move to it: the
 //    oldest such product, of its own frame, the one before, or the frame
 //    the copy of the stage holds. It renders it as a stint, a product of a
 //    number of its own that shares the product's counter and returned
 //    passes, which only it joins. When the product's frame is before its
-//    devices', a rebuild is recorded, which a thread of its own sends under
-//    the stage lock: the copy of the stage, with every id the member's
-//    devices hold removed, to commit at once, then the change sets kept
-//    after it again, each with its frame. Its devices hold the product's
+//    devices', a rebuild is recorded, which a thread of its own writes and
+//    queues under the stage lock: the copy of the stage, with every id the
+//    member's devices hold removed, to commit at once, then the change sets
+//    kept after it again, each with its frame. Its devices hold the product's
 //    frame before they take its blocks, and move forward again with the
 //    products after it.
-// 7. Render then waits, on changed_ alone, until every member the product
+// 8. Render then waits, on changed_ alone, until every member the product
 //    and its stints went to has its film in, or was lost, and the passes
 //    are spent or no worker can render one of them any more. Then it closes
 //    the product and its stints, so a late request gets an empty block,
@@ -63,24 +73,25 @@
 //    films of the product into one, merges them in the order of session ids
 //    into its own, keeps each member's figures by the product's counter,
 //    and forgets the member's part in it.
-// 8. A leave makes the member one that left. Of the blocks recorded for it
+// 9. A leave makes the member one that left. Of the blocks recorded for it
 //    in the product it rendered last, the first passes, as many as it says
 //    it took, are counted as rendered, and the rest are returned ranges.
 //    The leave is answered with the end of the run, after which the member
 //    closes, once every film it still owes has arrived: of the products it
 //    asked blocks of, which it sent before the leave. Its close may then
 //    reset the connection, but drops nothing still to be read.
-// 9. A member is lost when its reader finds its control connection closed,
-//    or nothing waiting and nothing heard for kSilence; when its data
-//    connection closes before it left; or when a send to it fails. Under
-//    the lock, unless it left or the run has ended, it becomes one lost,
-//    and gives back, in each product open, the passes of its blocks after
-//    those of a film taken in: recalled when it counted them, returned when
-//    held. Its connections are closed, so that its readers end. A film of
-//    a member lost is dropped.
-// 10. The destructor stops its threads, sends every member the end of the
+// 10. A member is lost when its reader finds its control connection
+//     closed, or nothing waiting and nothing heard for kSilence since its
+//     join or its last message; when its data connection closes before it
+//     left; or when a send to it fails. Under the lock, unless it left or
+//     the run has ended, it becomes one lost, and gives back, in each
+//     product open, the passes of its blocks after those of a film taken
+//     in: recalled when it counted them, returned when held. Its
+//     connections are closed, so that its readers end, and a send blocked
+//     on them returns. A film of a member lost is dropped.
+// 11. The destructor stops its threads, sends every member the end of the
 //     run, waits up to kGoodbyeWait for each to close its connections,
-//     then closes them and joins its readers.
+//     then closes them and joins its readers and its sender.
 
 #include "umbra/remote/workers.h"
 
@@ -298,7 +309,7 @@ std::expected<internal::StageCopy::HeldIds, Error> HeldAfter(
     if (later.frame > frame) {
       break;
     }
-    auto changes = internal::ReadChangeSet(later.payload);
+    auto changes = internal::ReadChangeSet(*later.payload);
     if (!changes.has_value()) {
       return std::unexpected(std::move(changes.error()));
     }
@@ -310,6 +321,27 @@ std::expected<internal::StageCopy::HeldIds, Error> HeldAfter(
     later.push_back(changes.view());
   }
   return stage.HeldAfter(later);
+}
+
+// The change sets of `kept`, those kept after the copy of the stage in
+// order, of the frames after `from` up to `held`, each read into storage of
+// its own, so that they outlive the lock `kept` is read under. Fails when
+// one does not read.
+template <typename Kept>
+std::expected<std::vector<internal::ReceivedChangeSet>, Error> ReadKept(
+    const Kept& kept, std::uint32_t from, std::uint32_t held) {
+  std::vector<internal::ReceivedChangeSet> read;
+  for (const auto& later : kept) {
+    if (later.frame <= from || later.frame > held) {
+      continue;
+    }
+    auto changes = internal::ReadChangeSet(*later.payload);
+    if (!changes.has_value()) {
+      return std::unexpected(std::move(changes.error()));
+    }
+    read.push_back(std::move(*changes));
+  }
+  return read;
 }
 
 // Adds `figured`, `session`'s figures of a product, to `figures`, folded
@@ -324,6 +356,23 @@ void AddFigures(std::uint32_t session, device::WorkerFigures figured,
   }
   figures.push_back(std::move(figured));
   last = session;
+}
+
+// The bytes of `parts`, one after the other, in memory of their own.
+std::vector<std::byte> Concatenated(
+    std::span<const std::span<const std::byte>> parts) {
+  std::vector<std::byte> bytes;
+  for (const std::span<const std::byte> part : parts) {
+    bytes.insert(bytes.end(), part.begin(), part.end());
+  }
+  return bytes;
+}
+
+// The bytes of `parts`, in memory of their own that whatever sends or keeps
+// them shares (Workers::SharedBytes).
+std::shared_ptr<const std::vector<std::byte>> Shared(
+    std::span<const std::span<const std::byte>> parts) {
+  return std::make_shared<const std::vector<std::byte>>(Concatenated(parts));
 }
 
 // The change set of `parts` behind a header of its own, `header`, which
@@ -359,12 +408,15 @@ struct Workers::Outgoing {
 
   // The message of `kind` that `out` wrote.
   static Outgoing Of(MessageKind kind, internal::WireWriter& out) {
-    Outgoing message{.kind = kind, .payload = {}};
-    for (const std::span<const std::byte> part : out.parts()) {
-      message.payload.insert(message.payload.end(), part.begin(), part.end());
-    }
-    return message;
+    return {.kind = kind, .payload = Concatenated(out.parts())};
   }
+};
+
+struct Workers::QueuedChangeSet {
+  // Its frame, and when the member's devices commit it.
+  internal::ChangeSetHeader header;
+  // Its payload, without the header.
+  SharedBytes payload;
 };
 
 struct Workers::Receiver {
@@ -374,6 +426,9 @@ struct Workers::Receiver {
   internal::ChangeSetHeader header;
   // See Renders.
   Renders renders = Renders::kNo;
+  // Its change set's place in the member's queue (Member::queued), once
+  // queued.
+  std::uint64_t queued = 0;
 };
 
 struct Workers::Member {
@@ -396,10 +451,23 @@ struct Workers::Member {
   // before mutex_, never after.
   std::mutex send_mutex;
 
-  // Read its data connection and its control connection; declared last, so
-  // that they are joined before the rest is destroyed.
+  // Held while its queue changes; taken last, with no other lock taken
+  // while it is held.
+  std::mutex queue_mutex;
+  // Woken as a change set is queued for it, and to stop its sender.
+  std::condition_variable_any queue_changed;
+  // What is still to go out on its data connection, in order: snapshots,
+  // rebuilds and change sets, each behind its header.
+  std::deque<QueuedChangeSet> queue UMBRA_GUARDED_BY(queue_mutex);
+  // The change sets ever queued for it, counted: the place of the last.
+  std::uint64_t queued UMBRA_GUARDED_BY(queue_mutex) = 0;
+
+  // Read its data connection and its control connection, and send its
+  // queue; declared last, so that they are joined before the rest is
+  // destroyed.
   std::jthread films;
   std::jthread reader;
+  std::jthread sender;
 
   // What its connections have carried so far.
   [[nodiscard]] LinkCounters Counters() const {
@@ -505,6 +573,10 @@ struct Workers::MemberState {
   Link link = Link::kOpen;
   // Its data connection, as its films' reader found it.
   Link data = Link::kOpen;
+  // The change sets of its queue its sender has taken out of it, sent or
+  // failed to send, counted: those queued (Member::queued) up to this
+  // place are on their way, or will never go.
+  std::uint64_t dequeued = 0;
   // The change sets sent to it, the snapshot among them, and those it has
   // answered, counted.
   struct ChangeSets {
@@ -609,7 +681,7 @@ std::unique_ptr<Workers> Workers::Start(cluster::Listener& listener,
       });
   workers->rebuilding_ =
       std::jthread([raw = workers.get()](const std::stop_token& stop) {
-        raw->SendRebuilds(stop);
+        raw->QueueRebuilds(stop);
       });
   return workers;
 }
@@ -685,9 +757,17 @@ void Workers::AwaitGoodbyes(std::span<Member* const> members) {
 void Workers::Disconnect(Member& member) {
   member.reader.request_stop();
   member.films.request_stop();
+  member.sender.request_stop();
+  {
+    // Taken and released once the stop is requested, so that the wake
+    // cannot fall between the sender's look at it and its wait.
+    const std::scoped_lock lock(member.queue_mutex);
+  }
+  member.queue_changed.notify_all();
+  // A send blocked on the data connection returns.
   member.control->Close();
   member.data->Close();
-  for (std::jthread* thread : {&member.reader, &member.films}) {
+  for (std::jthread* thread : {&member.reader, &member.films, &member.sender}) {
     if (thread->joinable()) {
       thread->join();
     }
@@ -721,6 +801,9 @@ void Workers::Accept(const std::stop_token& stop) {
     });
     joining.reader = std::jthread(
         [this, &joining](const std::stop_token& end) { Serve(joining, end); });
+    joining.sender = std::jthread([this, &joining](const std::stop_token& end) {
+      SendQueued(joining, end);
+    });
   }
 }
 
@@ -740,11 +823,13 @@ void Workers::Serve(Member& member, const std::stop_token& stop) {
     member.data->Close();
     return;
   }
+  // Its silence counts from its join, whatever its admission takes.
+  SilenceWatch silence(clock_);
   // Written before Admit publishes the member, read-only after.
   member.host = std::move(join->host);
   member.devices = std::move(join->devices);
   Admit(member);
-  Read(member);
+  Read(member, silence);
 }
 
 void Workers::Admit(Member& member) {
@@ -768,7 +853,7 @@ void Workers::Admit(Member& member) {
 
 void Workers::AdmitLate(Member& member) {
   // Under the stage lock, no commit runs: the snapshot holds the last, and
-  // the next commit, which counts the member as catching up, sends it its
+  // the next commit, which counts the member as catching up, queues its
   // change set after the snapshot.
   const std::scoped_lock stage_lock(stage_mutex_);
   AdvanceStage();
@@ -790,47 +875,76 @@ void Workers::AdmitLate(Member& member) {
                  "catches up from a snapshot of the stage of frame {}",
                  member.Describe(), cluster::FormatEndpoint(member.peer),
                  Listed(member.devices), stage_frame_);
-  SendSnapshot(member, stage_frame_);
+  QueueSnapshot(member, stage_frame_);
 }
 
-void Workers::SendSnapshot(Member& member, std::uint32_t frame) {
-  // Sent under the stage lock, which holds up a commit meanwhile. The
-  // snapshot's parts view the copy of the stage in place, which the next
-  // commit may change; and every change set after it must follow it on the
-  // data connection, which Commit's senders, under the same lock, would
-  // otherwise race. Building it apart would copy the whole stage once
-  // more, and Commit would still wait for its send to order its own.
-  internal::WireWriter head;
-  internal::WriteChangeSetHeader(
-      {.frame = frame, .commit = internal::CommitWhen::kAtOnce}, head);
+void Workers::QueueSnapshot(Member& member, std::uint32_t frame) {
+  // The snapshot is written into bytes of its own, under the stage lock,
+  // since its parts view the copy of the stage, which the next commit may
+  // change while it goes out: one more copy of the stage, for as long as
+  // the send lasts, so that no commit waits for it.
   internal::WireWriter snapshot;
   stage_->WriteSnapshot(snapshot);
-  auto sent = member.data->SendParts(MessageKind::kChangeSet,
-                                     BehindHeader(head, snapshot.parts()));
-  if (sent.has_value()) {
-    sent = SendKept(member);
-  }
-  if (!sent.has_value()) {
-    // Its reader finds its connections closed.
-    UMBRA_LOG_DEBUG(kCluster, "{}: the snapshot not sent: {}",
-                    member.Describe(), sent.error().message());
+  Queue(member, {.frame = frame, .commit = internal::CommitWhen::kAtOnce},
+        Shared(snapshot.parts()));
+  QueueKept(member);
+}
+
+void Workers::QueueKept(Member& member) {
+  for (const KeptChangeSet& kept : kept_) {
+    Queue(member,
+          {.frame = kept.frame, .commit = internal::CommitWhen::kWithItsFrame},
+          kept.payload);
   }
 }
 
-std::expected<void, Error> Workers::SendKept(Member& member) {
-  for (const KeptChangeSet& kept : kept_) {
-    internal::WireWriter kept_head;
-    internal::WriteChangeSetHeader(
-        {.frame = kept.frame, .commit = internal::CommitWhen::kWithItsFrame},
-        kept_head);
-    const std::array<std::span<const std::byte>, 1> payload = {kept.payload};
-    if (auto sent = member.data->SendParts(MessageKind::kChangeSet,
-                                           BehindHeader(kept_head, payload));
-        !sent.has_value()) {
-      return sent;
+std::uint64_t Workers::Queue(Member& member,
+                             const internal::ChangeSetHeader& header,
+                             SharedBytes payload) {
+  std::uint64_t place = 0;
+  {
+    const std::scoped_lock lock(member.queue_mutex);
+    member.queue.push_back({.header = header, .payload = std::move(payload)});
+    place = ++member.queued;
+  }
+  member.queue_changed.notify_all();
+  return place;
+}
+
+std::optional<Workers::QueuedChangeSet> Workers::TakeQueued(
+    Member& member, const std::stop_token& stop) {
+  const std::scoped_lock lock(member.queue_mutex);
+  while (!stop.stop_requested() && member.queue.empty()) {
+    member.queue_changed.wait(member.queue_mutex);
+  }
+  if (stop.stop_requested()) {
+    return std::nullopt;
+  }
+  QueuedChangeSet next = std::move(member.queue.front());
+  member.queue.pop_front();
+  return next;
+}
+
+void Workers::SendQueued(Member& member, const std::stop_token& stop) {
+  core::ConfigureThreadFloatingPoint();
+  while (std::optional<QueuedChangeSet> next = TakeQueued(member, stop)) {
+    internal::WireWriter header;
+    internal::WriteChangeSetHeader(next->header, header);
+    const std::array<std::span<const std::byte>, 1> payload = {*next->payload};
+    // Blocks for as long as the member reads nothing, until its connections
+    // close.
+    const auto sent = member.data->SendParts(MessageKind::kChangeSet,
+                                             BehindHeader(header, payload));
+    {
+      const std::scoped_lock lock(mutex_);
+      ++StateOf(member).dequeued;
+    }
+    changed_.notify_all();
+    if (!sent.has_value()) {
+      Lose(member,
+           std::format("a change set not sent: {}", sent.error().message()));
     }
   }
-  return {};
 }
 
 void Workers::AwaitRebuild(const std::stop_token& stop) {
@@ -840,23 +954,23 @@ void Workers::AwaitRebuild(const std::stop_token& stop) {
   }
 }
 
-void Workers::SendRebuilds(const std::stop_token& stop) {
+void Workers::QueueRebuilds(const std::stop_token& stop) {
   core::ConfigureThreadFloatingPoint();
   while (true) {
     AwaitRebuild(stop);
     if (stop.stop_requested()) {
       return;
     }
-    // The rebuild goes out under the stage lock, as a snapshot does: the
-    // copy it views holds still, and no commit sends a change set between
-    // it and the change sets kept after it.
+    // The rebuild is written and queued under the stage lock, as a snapshot
+    // is: the copy it is written from holds still, and no commit queues a
+    // change set between it and the change sets kept after it.
     const std::scoped_lock stage_lock(stage_mutex_);
     AdvanceStage();
     Rebuild rebuild;
     if (Member* const UMBRA_NULLABLE member =
             TakeRebuild(rebuild, 1 + kept_.size());
         member != nullptr) {
-      SendRebuild(*member, rebuild);
+      QueueRebuild(*member, rebuild);
     }
   }
 }
@@ -889,7 +1003,7 @@ Workers::Member* UMBRA_NULLABLE Workers::TakeRebuild(Rebuild& rebuild,
   return nullptr;
 }
 
-void Workers::SendRebuild(Member& member, const Rebuild& rebuild) {
+void Workers::QueueRebuild(Member& member, const Rebuild& rebuild) {
   // A member goes back only to the frame the copy holds; the copy moves on
   // only once no product of that frame is in progress, the one it went back
   // to among them.
@@ -906,22 +1020,16 @@ void Workers::SendRebuild(Member& member, const Rebuild& rebuild) {
     return;
   }
   // To commit at once: the member renders nothing as it arrives, and the
-  // product it went back to waits for it.
-  internal::WireWriter head;
-  internal::WriteChangeSetHeader(
-      {.frame = rebuild.frame, .commit = internal::CommitWhen::kAtOnce}, head);
+  // product it went back to waits for it. Written into bytes of its own,
+  // as a snapshot is.
   internal::WireWriter body;
   stage_->WriteRebuild(*held, body);
-  auto sent = member.data->SendParts(MessageKind::kChangeSet,
-                                     BehindHeader(head, body.parts()));
-  if (sent.has_value()) {
-    sent = SendKept(member);
-  }
-  // A failure to send leaves it to the member's reader, which finds its
-  // connections closed.
-  UMBRA_LOG_DEBUG(kCluster, "{}: its render data rebuilt from frame {} to {}{}",
-                  member.Describe(), rebuild.from, rebuild.frame,
-                  sent.has_value() ? "" : ": not sent");
+  Queue(member,
+        {.frame = rebuild.frame, .commit = internal::CommitWhen::kAtOnce},
+        Shared(body.parts()));
+  QueueKept(member);
+  UMBRA_LOG_DEBUG(kCluster, "{}: its render data rebuilt from frame {} to {}",
+                  member.Describe(), rebuild.from, rebuild.frame);
 }
 
 void Workers::AdvanceStage() {
@@ -931,7 +1039,7 @@ void Workers::AdvanceStage() {
     oldest = OldestFrameInProgress();
   }
   while (!kept_.empty() && kept_.front().frame <= oldest) {
-    if (const auto changes = internal::ReadChangeSet(kept_.front().payload);
+    if (const auto changes = internal::ReadChangeSet(*kept_.front().payload);
         changes.has_value()) {
       stage_->Apply(changes->view());
     } else {
@@ -986,9 +1094,8 @@ std::size_t Workers::OpenMembers() const {
                             }));
 }
 
-void Workers::Read(Member& member) {
+void Workers::Read(Member& member, SilenceWatch& silence) {
   core::ConfigureThreadFloatingPoint();
-  SilenceWatch silence(clock_);
   while (true) {
     const auto received = member.control->Receive(kPoll);
     if (!received.has_value() ||
@@ -1751,30 +1858,33 @@ std::expected<void, Error> Workers::Commit(const device::ChangeSet& changes) {
   last_commit_workers_.clear();
   std::vector<Receiver> receivers;
   {
-    // A member admitted late gets its snapshot before or after this, never
-    // during it: before, and it is among those catching up; after, and the
-    // snapshot holds this commit.
+    // A member admitted late has its snapshot queued before or after this
+    // change set, never during it: before, and it is among those catching
+    // up; after, and the snapshot holds this commit.
     const std::scoped_lock stage_lock(stage_mutex_);
     receivers = OweChangeSet();
     internal::WireWriter payload;
     internal::WriteChangeSet(changes, payload);
     // Kept as sent, and applied to the copy of the stage once no product of
-    // an earlier frame is in progress.
-    KeptChangeSet kept{.frame = 0, .payload = {}};
+    // an earlier frame is in progress; the queues share its bytes.
+    KeptChangeSet kept{
+        .frame = 0,
+        .payload = Shared(payload.parts()),
+    };
     {
       const std::scoped_lock lock(mutex_);
       kept.frame = frames_ - 1;
     }
-    for (const std::span<const std::byte> part : payload.parts()) {
-      kept.payload.insert(kept.payload.end(), part.begin(), part.end());
-    }
+    QueueChangeSet(receivers, kept.payload);
     kept_.push_back(std::move(kept));
     AdvanceStage();
-    if (receivers.empty()) {
-      return {};
-    }
-    SendChangeSet(receivers, payload.parts());
   }
+  if (receivers.empty()) {
+    return {};
+  }
+  // The sends are waited for outside the stage lock, which a member
+  // admitted late, a rebuild, or a device of the coordinator's moving
+  // forward may take meanwhile.
   return RecordSent(receivers);
 }
 
@@ -1829,37 +1939,25 @@ internal::CommitWhen Workers::CommitWhenFor(const MemberState& state,
              : internal::CommitWhen::kWithItsFrame;
 }
 
-void Workers::SendChangeSet(std::span<const Receiver> receivers,
-                            std::span<const std::span<const std::byte>> parts) {
-  // Every member at once, from a thread of its own, so that a slow link
-  // holds up no other.
-  std::vector<std::jthread> senders;
-  senders.reserve(receivers.size());
-  for (const Receiver& receiver : receivers) {
-    senders.emplace_back([this, &receiver, parts] {
-      core::ConfigureThreadFloatingPoint();
-      SendChangeSet(receiver, parts);
-    });
-  }
-  // Joins every sender.
-  senders.clear();
-}
-
-void Workers::SendChangeSet(const Receiver& receiver,
-                            std::span<const std::span<const std::byte>> parts) {
-  internal::WireWriter header;
-  internal::WriteChangeSetHeader(receiver.header, header);
-  if (auto sent = receiver.member->data->SendParts(MessageKind::kChangeSet,
-                                                   BehindHeader(header, parts));
-      !sent.has_value()) {
-    Lose(*receiver.member,
-         std::format("the change set not sent: {}", sent.error().message()));
+void Workers::QueueChangeSet(std::span<Receiver> receivers,
+                             const SharedBytes& payload) {
+  // Each member's sender sends it at once, so that a slow link holds up no
+  // other.
+  for (Receiver& receiver : receivers) {
+    receiver.queued = Queue(*receiver.member, receiver.header, payload);
   }
 }
 
 std::expected<void, Error> Workers::RecordSent(
     std::span<const Receiver> receivers) {
   const std::scoped_lock lock(mutex_);
+  // The figures of a commit are those of its sends, so it waits for them:
+  // for a member that renders, connected, until its sender has sent it, or
+  // it is lost, which closes its connections and ends a send blocked on
+  // them.
+  while (IsAnySending(receivers)) {
+    changed_.wait(mutex_);
+  }
   for (const Receiver& receiver : receivers) {
     if (auto recorded = RecordSent(receiver); !recorded.has_value()) {
       return recorded;
@@ -1868,6 +1966,23 @@ std::expected<void, Error> Workers::RecordSent(
   // A member that renders now holds the frame's change set too.
   changed_.notify_all();
   return {};
+}
+
+bool Workers::IsAnySending(std::span<const Receiver> receivers) const {
+  // A loop, not std::ranges::any_of: a lambda would read states_ where the
+  // thread-safety analysis does not see mutex_ held.
+  // NOLINTNEXTLINE(readability-use-anyofallof): see above.
+  for (const Receiver& receiver : receivers) {
+    const MemberState& state = *states_.at(receiver.member->session);
+    if (receiver.renders == Renders::kYes &&
+        state.role == MemberState::Role::kRendering &&
+        state.link == MemberState::Link::kOpen &&
+        state.data == MemberState::Link::kOpen &&
+        state.dequeued < receiver.queued) {
+      return true;
+    }
+  }
+  return false;
 }
 
 std::expected<void, Error> Workers::RecordSent(const Receiver& receiver) {
@@ -2342,9 +2457,7 @@ std::expected<void, Error> Workers::CommitRebuild(device::Device& device,
     }
     internal::WireWriter body;
     stage_->WriteRebuild(*ids, body);
-    for (const std::span<const std::byte> part : body.parts()) {
-      bytes.insert(bytes.end(), part.begin(), part.end());
-    }
+    bytes = Concatenated(body.parts());
   }
   const auto rebuild = internal::ReadChangeSet(bytes);
   if (!rebuild.has_value()) {
@@ -2377,18 +2490,20 @@ std::expected<void, Error> Workers::MoveForward(device::Device& device,
 std::expected<void, Error> Workers::CommitKept(device::Device& device,
                                                std::uint32_t from,
                                                std::uint32_t held) {
-  // The copy stays at `from`, rewound_ pinning it, so every change set
-  // after it is kept.
-  const std::scoped_lock stage_lock(stage_mutex_);
-  for (const KeptChangeSet& kept : kept_) {
-    if (kept.frame <= from || kept.frame > held) {
-      continue;
-    }
-    const auto changes = internal::ReadChangeSet(kept.payload);
-    if (!changes.has_value()) {
-      return std::unexpected(changes.error());
-    }
-    if (auto committed = device.Commit(changes->view());
+  // Read under the stage lock into storage of their own, and committed
+  // outside it, so that no commit, admission or rebuild waits for the
+  // device. The copy stays at `from`, rewound_ pinning it, so every change
+  // set after it is kept.
+  std::expected<std::vector<internal::ReceivedChangeSet>, Error> later;
+  {
+    const std::scoped_lock stage_lock(stage_mutex_);
+    later = ReadKept(kept_, from, held);
+  }
+  if (!later.has_value()) {
+    return std::unexpected(std::move(later.error()));
+  }
+  for (const internal::ReceivedChangeSet& changes : *later) {
+    if (auto committed = device.Commit(changes.view());
         !committed.has_value()) {
       return committed;
     }
