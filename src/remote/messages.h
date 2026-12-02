@@ -252,8 +252,7 @@ void WriteFilm(const FilmHeader& header,
     std::span<const std::byte> payload UMBRA_LIFETIMEBOUND);
 
 // See above: kLeave.
-void WriteLeave(const LeaveMessage& leave UMBRA_LIFETIME_CAPTURE_BY(out),
-                WireWriter& out);
+void WriteLeave(const LeaveMessage& leave, WireWriter& out);
 // See above: kLeave.
 [[nodiscard]] std::expected<LeaveMessage, core::Error> ReadLeave(
     std::span<const std::byte> payload);
