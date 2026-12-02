@@ -419,15 +419,17 @@ other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`.
 
-The build and sanitizer jobs, and `release-image`, run once per
+The build and sanitizer jobs, `lint` and `release-image` run once per
 architecture, as a matrix over an amd64 runner (`ubuntu-26.04`) and an
 arm64 runner (`ubuntu-26.04-arm`), each in the deps image of its
 architecture, natively
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): each is
 named after its job and its architecture, such as `build-debug (amd64)`
 and `build-debug (arm64)`. On arm64, `audit` checks no GPU module, which
-arm64 does not build. `lint`, `conventions` and the other jobs run on amd64
-only.
+arm64 does not build. `lint` runs on both so that the code only arm64
+compiles, such as its CPU check, is linted too; each architecture keeps its
+own clang-tidy cache, and only amd64 checks the target graph, of which
+arm64's is a part. `conventions` and the other jobs run on amd64 only.
 
 Every job of the workflows sets `timeout-minutes`, its usual duration (a
 cold compiler cache included) with margin, so that a hang ends the job
@@ -439,8 +441,8 @@ The rulesets of `develop` and `main` require `gate` in place of those
 jobs: a matrix job that a pull request does not need is reported under its
 unexpanded name, such as `build-debug (${{ matrix.arch }})`, so a ruleset
 that named `build-debug (amd64)` would wait on it forever. `gate` runs on
-every pull request, after `changes`, `image` and the build and sanitizer
-jobs, whatever they did, and `python3 -m forge ci --gate` passes when each passed
+every pull request, after `changes`, `image`, the build and sanitizer
+jobs and `lint`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
 or was skipped and fails when one failed or was cancelled.
 
 Each build job keeps its preset's ccache between runs, with
@@ -1357,9 +1359,10 @@ A pull request keeps the documents in step with the code it changes:
 - A module's README follows its module.
 
 Every pull request must pass the required CI jobs: conventions, image,
-lint, which checks the formatting and the target graph too, build-debug,
-build-release, sanitize-address and sanitize-thread, each on amd64 and on
-arm64 (`build-debug (amd64)`, `build-debug (arm64)`, ...), third-party and,
+`lint (amd64)` and `lint (arm64)`, which check the formatting and the
+target graph too, build-debug, build-release, sanitize-address and
+sanitize-thread, each on amd64 and on arm64 (`build-debug (amd64)`,
+`build-debug (arm64)`, ...), third-party and,
 on release and hotfix pull requests into `main`, release and release-image
 on both architectures.
 
