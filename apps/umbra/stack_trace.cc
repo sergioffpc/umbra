@@ -130,11 +130,11 @@ auto InterruptedRegisters(const ucontext_t& context) {
   const std::span general(context.uc_mcontext.gregs);
   std::array<InterruptedRegister, kRegisterIndices.size()> registers{};
   std::ranges::transform(
-      kRegisterIndices, registers.begin(), [general](RegisterIndex at) {
+      kRegisterIndices, registers.begin(), [general](RegisterIndex entry) {
         return InterruptedRegister{
-            .number = at.number,
+            .number = entry.number,
             .value = static_cast<unw_word_t>(
-                general.subspan(static_cast<std::size_t>(at.index)).front()),
+                general.subspan(static_cast<std::size_t>(entry.index)).front()),
         };
       });
   return registers;
