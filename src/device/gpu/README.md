@@ -21,7 +21,11 @@ Public headers (`include/umbra/device/gpu/`):
   The module is looked up in `lib/` next to the `bin/` directory of the
   executable.
 - `module_abi.h`: the table of functions the module exports through its one C
-  symbol, `umbra_gpu_module`, with its ABI version. The loader hands the
+  symbol, `umbra_gpu_module`, with its ABI version, a hash of `module_abi.h`
+  and of every header of umbra's it includes that the build computes
+  (`cmake/UmbraModuleAbi.cmake`) into `module_abi_version.h`, from the
+  template `module_abi_version.h.in`; the loader refuses a module whose
+  version is not its own. The loader hands the
   module umbra's log function through it, so the module logs as the `gpu`
   component without logging state of its own, and the module describes every
   GPU through it, usable or not. It also creates and destroys a device on a

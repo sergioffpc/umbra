@@ -129,7 +129,9 @@ The change set crosses into the GPU module as a view of plain data: spans
 that point into the host copies, ids and flags, with no ownership. CPU
 devices receive the same view. `ModuleApi` gains functions to create a
 device on a GPU, to destroy it, and to commit a change set to it.
-`kModuleAbiVersion` changes whenever a type of the view changes. The module
+`kModuleAbiVersion` changes whenever a type of the view changes: it is a
+hash, computed by the build, of the headers that define the module's ABI,
+so it changes with any of them and is never raised by hand. The module
 holds CUDA and OptiX only: neither OpenUSD, MaterialX, OSL nor
 OpenImageIO.
 

@@ -70,7 +70,10 @@ which views large arrays in place instead of copying them.
 The encoding does not depend on how a compiler lays out a struct, so a
 coordinator and its workers may be of different architectures, amd64 and
 arm64: the writer and the reader take numbers of fixed width and enums
-only, and every struct crosses member by member. The arrays of points,
-triangles and matrices cross where they lie, as their bytes, and a check
-as umbra compiles makes those bytes the ones member by member writing
-would give: their numbers one after another, with no padding.
+only, and every struct crosses member by member. The change set's encoder
+and decoder name no member: they walk the member lists of the device
+module's structs (`include/umbra/device/members.h`) and write or read each
+member by its type. The arrays of points, triangles and matrices cross
+where they lie, as their bytes, and a check as umbra compiles makes those
+bytes the ones member by member writing would give: their numbers one
+after another, with no padding.

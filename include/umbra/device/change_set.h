@@ -29,14 +29,21 @@
 // those, and the device keeps the rest of its copy. The flags are also what
 // a device decides its work by: new points refit an acceleration structure,
 // a new material rebuilds none (see include/umbra/device/accel_update.h).
+//
+// Each struct of the change set lists its members beside its definition, as
+// those of the prims do (see include/umbra/device/members.h).
 
 #ifndef UMBRA_DEVICE_CHANGE_SET_H_
 #define UMBRA_DEVICE_CHANGE_SET_H_
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <tuple>
 
 #include "umbra/core/safety.h"
+#include "umbra/device/members.h"
 #include "umbra/device/render_data.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -101,6 +108,11 @@ inline constexpr ChangeFlags ChangeFlags::kEmission{1U << 5U};
   return (flags.bits_ & wanted.bits_) != 0U;
 }
 
+// Every flag: whatever an update changes, it holds one of them.
+inline constexpr ChangeFlags kEveryChange =
+    ChangeFlags::kPlacement | ChangeFlags::kPoints | ChangeFlags::kTopology |
+    ChangeFlags::kPrimvars | ChangeFlags::kMaterials | ChangeFlags::kEmission;
+
 // A prototype updated, and what changed in it. Its id and its path are
 // given, and the members its flags name; the others are empty:
 //
@@ -120,38 +132,47 @@ struct UpdatedPrototype {
   ChangeFlags changes = ChangeFlags::kNone;
 };
 
+// The members of an update, in order (see include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const UpdatedPrototype& update) {
+  const auto& [prototype, changes] = update;
+  return std::tie(prototype, changes);
+}
+
+// The flags that give each member of a Prototype, in the order of its
+// member list: an update gives a member when its flags hold any of them,
+// as UpdatedPrototype lists them, and every update gives the id and the
+// path. Updated applies an update by it, so whoever keeps a whole copy of a
+// prototype that is updated in part reads the flags of each member here.
+inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
+    kEveryChange,                                   // id
+    kEveryChange,                                   // path
+    ChangeFlags::kPoints | ChangeFlags::kTopology,  // points
+    ChangeFlags::kTopology,                         // triangles
+    ChangeFlags::kTopology,                         // source_faces
+    ChangeFlags::kTopology,                         // face_vertex_counts
+    ChangeFlags::kPrimvars,                         // normals
+    ChangeFlags::kPrimvars,                         // primvars
+    ChangeFlags::kTopology,                         // sidedness
+    ChangeFlags::kMaterials,                        // materials
+    ChangeFlags::kMaterials,                        // triangle_materials
+    ChangeFlags::kPlacement,                        // instances
+    ChangeFlags::kEmission,                         // emission
+});
+static_assert(kPrototypeMemberChanges.size() == kMemberCount<Prototype>,
+              "one entry per member of Prototype's member list");
+
 // `held`, a whole prototype, with the members `update` gives in place of
-// its own: those its flags name, as UpdatedPrototype lists them. The one
-// place that maps the flags to the members, for whoever keeps a whole
-// copy of a prototype that is updated in part.
-[[nodiscard]] inline Prototype Updated(Prototype held,
+// its own: those its flags name (kPrototypeMemberChanges).
+[[nodiscard]] inline Prototype Updated(const Prototype& held,
                                        const UpdatedPrototype& update) {
-  const Prototype& given = update.prototype;
-  const ChangeFlags changes = update.changes;
-  if (HasAny(changes, ChangeFlags::kPlacement)) {
-    held.instances = given.instances;
-  }
-  if (HasAny(changes, ChangeFlags::kPoints | ChangeFlags::kTopology)) {
-    held.points = given.points;
-  }
-  if (HasAny(changes, ChangeFlags::kTopology)) {
-    held.triangles = given.triangles;
-    held.source_faces = given.source_faces;
-    held.face_vertex_counts = given.face_vertex_counts;
-    held.sidedness = given.sidedness;
-  }
-  if (HasAny(changes, ChangeFlags::kPrimvars)) {
-    held.normals = given.normals;
-    held.primvars = given.primvars;
-  }
-  if (HasAny(changes, ChangeFlags::kMaterials)) {
-    held.materials = given.materials;
-    held.triangle_materials = given.triangle_materials;
-  }
-  if (HasAny(changes, ChangeFlags::kEmission)) {
-    held.emission = given.emission;
-  }
-  return held;
+  const auto kept = Members(held);
+  const auto given = Members(update.prototype);
+  return FromMembers<Prototype>([&](auto index) {
+    constexpr std::size_t kIndex = decltype(index)::value;
+    return HasAny(update.changes, kPrototypeMemberChanges.at(kIndex))
+               ? std::get<kIndex>(given)
+               : std::get<kIndex>(kept);
+  });
 }
 
 // The prims of one kind added, updated and removed. A light, a material or
@@ -168,6 +189,14 @@ struct Changes {
   std::span<const Id> removed;
 };
 
+// The members of the changes of one kind, in order (see
+// include/umbra/device/members.h).
+template <typename View, typename Id>
+[[nodiscard]] auto Members(const Changes<View, Id>& changes) {
+  const auto& [added, updated, removed] = changes;
+  return std::tie(added, updated, removed);
+}
+
 // The prototypes added, updated and removed. As Changes, but an update gives
 // only what changed, with its change flags.
 struct PrototypeChanges {
@@ -178,6 +207,13 @@ struct PrototypeChanges {
   // The ids of the prototypes gone.
   std::span<const PrototypeId> removed;
 };
+
+// The members of the prototypes' changes, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const PrototypeChanges& changes) {
+  const auto& [added, updated, removed] = changes;
+  return std::tie(added, updated, removed);
+}
 
 // The number of ids of each kind: every id in use is below it. Since ids are
 // dense and reused, it is about the number of prims of the kind, and a
@@ -190,6 +226,13 @@ struct IdCounts {
   std::uint32_t cameras = 0;
   std::uint32_t textures = 0;
 };
+
+// The members of the id counts, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const IdCounts& ids) {
+  const auto& [prototypes, lights, materials, cameras, textures] = ids;
+  return std::tie(prototypes, lights, materials, cameras, textures);
+}
 
 // What changed since the last commit. A device applies its removals first,
 // then its updates and its additions; an id removed is free, and may be
@@ -211,6 +254,13 @@ struct ChangeSet {
   // The texture files materials and lights read; never updated.
   Changes<Texture, TextureId> textures;
 };
+
+// The members of a change set, in order (see
+// include/umbra/device/members.h).
+[[nodiscard]] inline auto Members(const ChangeSet& changes) {
+  const auto& [ids, prototypes, lights, materials, cameras, textures] = changes;
+  return std::tie(ids, prototypes, lights, materials, cameras, textures);
+}
 
 }  // namespace umbra::device
 
