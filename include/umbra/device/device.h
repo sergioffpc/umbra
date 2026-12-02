@@ -44,7 +44,11 @@
 // twice the passes, and the devices finish within about one batch of each
 // other. A batch amortises the one atomic operation over every pixel of
 // several passes, so the counter is touched once per batch, outside the hot
-// path, and is the only data the devices share while a product renders.
+// path. So is everything else the devices share while a product renders:
+// the counter's stop flag, the product's progress, a checkpoint's copy
+// request and the host's film a copy writes, each between two batches.
+// Within a batch, a device reads only its own memory
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
 // Each kind of device takes batches of its own size, large enough to fill
 // its hardware.
 //

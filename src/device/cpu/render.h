@@ -15,7 +15,10 @@
 // for how a ray is traced. A batch is a few passes spread over every pixel,
 // so that each of the arena's threads renders whole rows of pixels; within
 // a batch the render neither allocates nor locks
-// (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// (docs/adr/0003-no-allocations-on-the-hot-path.md), and reads only the
+// device's render state, made on its arena: its BVHs, its film, its
+// sampler's cache and a copy of what the product and the batch give it
+// (docs/adr/0013-devices-render-from-their-own-memory.md).
 
 #ifndef UMBRA_DEVICE_CPU_RENDER_H_
 #define UMBRA_DEVICE_CPU_RENDER_H_
@@ -23,16 +26,18 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <span>
+#include <memory>
 #include <string_view>
 #include <vector>
 
+#include "held.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
+#include "umbra/device/image.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -57,29 +62,50 @@ struct Film {
   std::vector<float> planes;
 };
 
-// Readies `film` to hold a film of `layout`, on the device's arena: its
-// sampler's cache, the first time, and planes large enough. Logs, as the
-// device `name` at debug level, the NUMA node of what it allocates.
-void PrepareFilm(Film& film, const device::FilmLayout& layout,
-                 std::string_view name);
-
-// What the render of a product reads.
-struct RenderInputs {
-  // The device whose BVHs the camera rays are traced against.
-  const CpuDevice* device;
-  // The product's camera model.
-  const device::CameraModel* camera;
-  // The device's sampler cache, initialized.
-  const void* sampler_cache;
+// What every row of a batch reads besides the device's BVHs, film and
+// sampler's cache. StartProduct writes the product's part, RenderBatches the
+// batch's, between two batches; the rows only read it.
+struct BatchInputs {
+  // A copy of the product's camera model, fixed while the product renders.
+  device::CameraModel camera;
+  // Where each var's plane lies in the film, and its channels; fixed while
+  // the product renders.
+  device::FilmLayout layout;
+  // The product's data window, which the film covers.
+  device::PixelWindow window;
+  // The batch's passes: each pixel draws one sample per pass.
+  device::PassBatch passes{.first = 0, .end = 0};
+  // The passes the film holds before the batch, and the batch's.
+  device::PassCounts counts;
 };
 
-// What a device renders a product into: the film's layout and the film.
-struct FilmTarget {
-  // Where each var's plane lies in `film`, and its channels.
-  const device::FilmLayout* layout;
-  // The planes, over the product's data window, at least layout->floats.
-  std::span<float> film;
+// Everything a CPU device's batches read: its copies and BVHs, its film and
+// sampler's cache, and the inputs of the batch it renders. Made on the
+// device's arena, as everything it points at is, so that a batch reads only
+// memory the device allocated on its NUMA node.
+struct RenderState {
+  // Its copies of the prims, their BVHs and the top level.
+  Held held;
+  // Its film and sampler's cache, kept across renders.
+  Film film;
+  // The product and the batch it renders.
+  BatchInputs inputs;
 };
+
+// A device's render state, holding nothing, made on the arena of the
+// calling thread. Logs, as the device `name` at debug level, the NUMA node
+// it lies on.
+[[nodiscard]] std::unique_ptr<RenderState> MakeRenderState(
+    std::string_view name);
+
+// Readies `state`, on the device's arena, to render a product of `camera`,
+// with a film of `layout` over the data window `window`: initializes the
+// sampler's cache the first time, grows the film when it is too small, and
+// copies the three into its inputs. Logs, as the device `name` at debug
+// level, the NUMA node of what it allocates.
+void StartProduct(RenderState& state, const device::CameraModel& camera,
+                  const device::FilmLayout& layout,
+                  const device::PixelWindow& window, std::string_view name);
 
 // Where a device takes its batches of passes from, and records them.
 struct BatchSource {
@@ -90,13 +116,13 @@ struct BatchSource {
 };
 
 // Renders the batches of passes it takes from `passes`' counter, recording
-// each into its log, on the arena it runs in, into `target`, and writes the
-// film into `host` as a device::FilmHandOff of `frame` decides. Returns when
-// the counter has no pass left; fails as PassCounter::ForEachBatch does.
+// each into its log, on the arena it runs in, into the film of `state`,
+// which StartProduct readied for `frame`, and writes the film into `host` as
+// a device::FilmHandOff of `frame` decides. Returns when the counter has no
+// pass left; fails as PassCounter::ForEachBatch does.
 [[nodiscard]] std::expected<void, core::Error> RenderBatches(
-    const RenderInputs& inputs, const device::FrameParameters& frame,
-    const BatchSource& passes, device::HostFilm& host,
-    const FilmTarget& target);
+    RenderState& state, const device::FrameParameters& frame,
+    const BatchSource& passes, device::HostFilm& host);
 
 }  // namespace umbra::device::cpu::internal
 
