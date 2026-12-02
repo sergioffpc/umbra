@@ -30,10 +30,10 @@ namespace umbra::cluster {
 // The version of the protocol this umbra speaks: its frames, its kinds of
 // message and their payloads. A coordinator and a worker of different
 // versions refuse each other when their connections open
-// (include/umbra/cluster/transport.h). It is umbra's major version, and 1
-// before 1.0.0: before 1.0.0 the protocol changes without a new version,
-// and from 1.0.0 on a change to the protocol needs a new major release,
-// whose number it takes (see Compatibility policy in CONTRIBUTING.md).
+// (include/umbra/cluster/transport.h). It stays 1: the protocol is internal
+// to a build of umbra, every machine of a cluster running the same one, so
+// it changes without a new version
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 inline constexpr std::uint32_t kProtocolVersion = 1;
 
 // The bytes of a greeting's payload: four little-endian 32-bit fields, the

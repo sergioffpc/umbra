@@ -1,5 +1,8 @@
 # Devices of other machines are reached over TCP
 
+Revised by docs/adr/0031-a-cluster-runs-one-build-of-umbra.md, on which
+coordinator and worker pair and on what the protocol's version means.
+
 This decision settles how a render reaches devices on other machines, which
 docs/adr/0004-render-devices.md and
 docs/adr/0013-devices-render-from-their-own-memory.md leave to one machine.

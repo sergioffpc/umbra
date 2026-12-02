@@ -88,6 +88,11 @@ One coordinator and the workers that render for it, named by a string that
 both take with `--cluster`
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 
+**Build**:
+One version of umbra built from one commit. Every machine of a cluster runs
+the same build, and a run is resumed by the build that suspended it
+(docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
+
 **Coordinator**:
 The machine of a cluster that runs Hydra, the render pass and the render
 buffers, holds the counter of sample passes and merges the films; it

@@ -1367,18 +1367,13 @@ Umbra is pre-1.0. **The API may break in any release before 1.0.0.** Breaking
 changes bump the minor version until then; see
 [Versioning and releases](#versioning-and-releases).
 
-The protocol between a coordinator and its workers
-(`kProtocolVersion` in `include/umbra/cluster/message.h`) has umbra's major
-version as its version, and a coordinator and a worker of different
-versions refuse each other:
-
-- Before 1.0.0 it is always 1. Its frames, messages and payloads may change
-  in any release without a new version, so the machines of a cluster run
-  the same release.
-- From 1.0.0 on, a change to the protocol is a breaking change: it makes
-  the next release a major one, and the protocol version becomes that
-  major version (protocol 2 in umbra 2.0.0). Releases of one major version
-  speak the same protocol.
+The protocol between a coordinator and its workers is internal to a build
+of umbra: every machine of a cluster runs the same build, since two builds
+may compute a sample pass differently
+([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). A change to
+its frames, messages or payloads is therefore not a breaking change, before
+1.0.0 or after, and its version (`kProtocolVersion` in
+`include/umbra/cluster/message.h`) stays 1.
 
 ### Versioning and releases
 
