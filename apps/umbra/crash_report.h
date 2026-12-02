@@ -31,7 +31,10 @@
 // carry a build ID (cmake/UmbraCompiler.cmake); an object built without one, as
 // the dependencies are, is listed without. Every frame but the first is the
 // call that is still running, one byte before its return address, so that it
-// names the line of the call.
+// names the line of the call. The first frame is always the instruction the
+// signal stopped at; when that code has no call frame information, as
+// kernels compiled by ISPC lack, the unwinder cannot step out of it, and the
+// report lists that frame alone and says its callers are unknown.
 //
 // Then the signal's default action runs, as if no report were installed:
 // the core dump and the exit status (128 + the signal, in a shell) stay
