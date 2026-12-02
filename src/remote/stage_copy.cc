@@ -5,18 +5,24 @@
 // the snapshot is explained in src/remote/stage_copy.h.
 //
 // 1. Each prim the copy holds is a change set of its own that adds it, and
-//    nothing else, read back from the bytes WriteChangeSet wrote of it, so
-//    that it lies in storage of its own whatever it was viewed from.
-// 2. A change set applies kind by kind: its removals drop the prims they
-//    name; a prim it adds or updates whole is copied anew under its id; a
-//    prototype it updates in part is rebuilt by device::Updated
+//    nothing else, in storage of its own.
+// 2. The first change set applied is kept as its bytes. A later one, a
+//    rebuild, or the ids held first read them, as step 3 applies a change
+//    set to a copy that holds nothing, and drop them.
+// 3. A change set's bytes are read apart (ReadChangeSetApart), and apply in
+//    the order a device commits them: its removals drop the prims they
+//    name; a prototype it updates in part is rebuilt by device::Updated
 //    (include/umbra/device/change_set.h) from the members its change flags
 //    name, viewed in the change set, and the others, viewed in the copy
-//    held, then copied anew, which frees the copy before. A prim that does
-//    not read back is a fault that ends the process.
-// 3. A snapshot views every prim held, kind by kind in the order of ids, as
-//    the additions of one change set, and writes it as any.
-// 4. The ids a device holds after later change sets start from the copy's
+//    held, then written and read back into storage of its own, which frees
+//    the copy before; each prim it adds or updates whole, already alone in
+//    storage of its own, takes its id's place. A payload or a prim that
+//    does not read back is a fault that ends the process.
+// 4. A snapshot is the first change set's bytes while they are kept;
+//    otherwise it views every prim held, kind by kind in the order of ids,
+//    as the additions of one change set, and writes it into bytes of its
+//    own.
+// 5. The ids a device holds after later change sets start from the copy's
 //    ids, kind by kind; each change set then drops those it removes and
 //    adds those it adds, an update keeping its id. A rebuild is the
 //    snapshot, with those ids as its removals.
@@ -27,16 +33,19 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <expected>
 #include <format>
 #include <map>
+#include <memory>
 #include <ranges>
 #include <span>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "change_set_wire.h"
+#include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 #include "wire.h"
@@ -58,62 +67,62 @@ std::vector<std::byte> Joined(WireWriter& out) {
   return bytes;
 }
 
-// The type of the prims of the kind that `kKind`, a member of ChangeSet,
-// holds the changes of.
-template <auto kKind>
-using ViewOf = std::remove_cvref_t<
-    decltype((std::declval<device::ChangeSet>().*kKind).added.front())>;
-
-// The prim `copy` adds, of the kind `kKind` holds: the only one it holds.
-template <auto kKind>
-const ViewOf<kKind>& OnlyPrim(const ReceivedChangeSet& copy) {
-  return (copy.view().*kKind).added.front();
-}
-
-// `prim`, of the kind `kKind` holds, in storage of its own: the change set
-// that adds it alone, written, then read back.
-template <auto kKind>
-ReceivedChangeSet Copied(const ViewOf<kKind>& prim) {
-  const std::array<ViewOf<kKind>, 1> alone = {prim};
-  device::ChangeSet single;
-  (single.*kKind).added = alone;
-  WireWriter out;
-  WriteChangeSet(single, out);
-  auto read = ReadChangeSet(Joined(out));
-  // What WriteChangeSet writes always reads back; were it not to, the copy
-  // of the stage would lose the prim, and every snapshot after with it.
+// What `read` holds: a change set the copy wrote, or the coordinator did,
+// read back. What WriteChangeSet writes always reads back; were it not to,
+// the copy of the stage would lose prims, and every snapshot after them, so
+// the process ends.
+template <typename T>
+T ReadBack(std::expected<T, core::Error> read) {
   if (!read.has_value()) {
     core::Log(core::LogLevel::kFatal, core::LogComponent::kCluster,
-              std::format("the copy of the stage: a prim written could not "
-                          "be read back: {}",
+              std::format("the copy of the stage: a change set written could "
+                          "not be read back: {}",
                           read.error().message()));
     std::abort();
   }
   return std::move(*read);
 }
 
-// Applies `changes` to `held`, the prims of the kind `kKind` holds, each
-// added or updated whole.
-template <auto kKind, typename Id, typename View>
-void ApplyWhole(std::map<Id, ReceivedChangeSet>& held,
-                const device::Changes<View, Id>& changes) {
+// The prim `copy` adds, of the kind `kKind` holds: the only one it holds.
+template <auto kKind>
+const PrimOf<kKind>& OnlyPrim(const ReceivedChangeSet& copy) {
+  return (copy.view().*kKind).added.front();
+}
+
+// `prim`, of the kind `kKind` holds, in storage of its own: the change set
+// that adds it alone, written, then read back.
+template <auto kKind>
+ReceivedChangeSet Copied(const PrimOf<kKind>& prim) {
+  const std::array<PrimOf<kKind>, 1> alone = {prim};
+  device::ChangeSet single;
+  (single.*kKind).added = alone;
+  WireWriter out;
+  WriteChangeSet(single, out);
+  return ReadBack(ReadChangeSet(Joined(out)));
+}
+
+// Drops from `held`, the prims of one kind, those `changes` removes.
+template <typename Id, typename Changes>
+void Remove(std::map<Id, ReceivedChangeSet>& held, const Changes& changes) {
   for (const Id removed : changes.removed) {
     held.erase(removed);
   }
-  for (const View& updated : changes.updated) {
-    held.insert_or_assign(updated.id, Copied<kKind>(updated));
-  }
-  for (const View& added : changes.added) {
-    held.insert_or_assign(added.id, Copied<kKind>(added));
-  }
+}
+
+// Puts `prim`, the change set that adds one prim alone, of the kind `kKind`
+// holds, into `held` under that prim's id.
+template <auto kKind, typename Id>
+void AdoptInto(std::map<Id, ReceivedChangeSet>& held, ReceivedChangeSet prim) {
+  const Id prim_id = OnlyPrim<kKind>(prim).id;
+  held.insert_or_assign(prim_id, std::move(prim));
 }
 
 // The views of the prims of `held`, of the kind `kKind` holds, in the
 // order of their ids.
 template <auto kKind, typename Id>
-std::vector<ViewOf<kKind>> ViewsOf(
+std::vector<PrimOf<kKind>> ViewsOf(
     const std::map<Id, ReceivedChangeSet>& held) {
-  std::vector<ViewOf<kKind>> views;
+  std::vector<PrimOf<kKind>> views;
   views.reserve(held.size());
   for (const ReceivedChangeSet& copy : std::views::values(held)) {
     views.push_back(OnlyPrim<kKind>(copy));
@@ -145,11 +154,36 @@ std::vector<Id> IdsAfter(const std::map<Id, ReceivedChangeSet>& held,
 
 }  // namespace
 
-void StageCopy::Apply(const device::ChangeSet& changes) {
-  ids_ = changes.ids;
-  for (const device::PrototypeId removed : changes.prototypes.removed) {
-    prototypes_.erase(removed);
+void StageCopy::Apply(Bytes payload) {
+  if (holds_ == Holds::kNothing) {
+    holds_ = Holds::kFirst;
+    first_ = std::move(payload);
+    return;
   }
+  Unfold();
+  ApplyToPrims(*payload);
+}
+
+void StageCopy::Unfold() {
+  if (holds_ != Holds::kFirst) {
+    return;
+  }
+  holds_ = Holds::kPrims;
+  // The copy lets go of the bytes once read; whatever still sends them
+  // keeps them until it is done.
+  const Bytes first = std::exchange(first_, nullptr);
+  ApplyToPrims(*first);
+}
+
+void StageCopy::ApplyToPrims(std::span<const std::byte> payload) {
+  ChangeSetApart apart = ReadBack(ReadChangeSetApart(payload));
+  const device::ChangeSet& changes = apart.rest.view();
+  ids_ = changes.ids;
+  Remove(prototypes_, changes.prototypes);
+  Remove(lights_, changes.lights);
+  Remove(materials_, changes.materials);
+  Remove(cameras_, changes.cameras);
+  Remove(textures_, changes.textures);
   for (const device::UpdatedPrototype& update : changes.prototypes.updated) {
     // A change set updates only a prototype every device holds.
     const auto found = prototypes_.find(update.prototype.id);
@@ -162,35 +196,38 @@ void StageCopy::Apply(const device::ChangeSet& changes) {
         device::Updated(OnlyPrim<kPrototypes>(found->second), update));
     found->second = std::move(updated);
   }
-  for (const device::Prototype& added : changes.prototypes.added) {
-    prototypes_.insert_or_assign(added.id, Copied<kPrototypes>(added));
+  for (ReceivedChangeSet& prim : apart.prims) {
+    Adopt(std::move(prim));
   }
-  ApplyWhole<&device::ChangeSet::lights>(lights_, changes.lights);
-  ApplyWhole<&device::ChangeSet::materials>(materials_, changes.materials);
-  ApplyWhole<&device::ChangeSet::cameras>(cameras_, changes.cameras);
-  ApplyWhole<&device::ChangeSet::textures>(textures_, changes.textures);
 }
 
-void StageCopy::WriteSnapshot(WireWriter& out) const {
-  // The lists of views live only while the snapshot is written: the parts
-  // view the arrays of the prims held, not the lists.
-  const auto prototypes = ViewsOf<kPrototypes>(prototypes_);
-  const auto lights = ViewsOf<&device::ChangeSet::lights>(lights_);
-  const auto materials = ViewsOf<&device::ChangeSet::materials>(materials_);
-  const auto cameras = ViewsOf<&device::ChangeSet::cameras>(cameras_);
-  const auto textures = ViewsOf<&device::ChangeSet::textures>(textures_);
-  device::ChangeSet snapshot;
-  snapshot.ids = ids_;
-  snapshot.prototypes.added = prototypes;
-  snapshot.lights.added = lights;
-  snapshot.materials.added = materials;
-  snapshot.cameras.added = cameras;
-  snapshot.textures.added = textures;
-  WriteChangeSet(snapshot, out);
+void StageCopy::Adopt(ReceivedChangeSet prim) {
+  const device::ChangeSet& alone = prim.view();
+  if (!alone.prototypes.added.empty()) {
+    AdoptInto<kPrototypes>(prototypes_, std::move(prim));
+  } else if (!alone.lights.added.empty()) {
+    AdoptInto<&device::ChangeSet::lights>(lights_, std::move(prim));
+  } else if (!alone.materials.added.empty()) {
+    AdoptInto<&device::ChangeSet::materials>(materials_, std::move(prim));
+  } else if (!alone.cameras.added.empty()) {
+    AdoptInto<&device::ChangeSet::cameras>(cameras_, std::move(prim));
+  } else {
+    AdoptInto<&device::ChangeSet::textures>(textures_, std::move(prim));
+  }
+}
+
+StageCopy::Bytes StageCopy::Snapshot() const {
+  if (holds_ == Holds::kFirst) {
+    return first_;
+  }
+  WireWriter out;
+  WritePrims(nullptr, out);
+  return std::make_shared<const std::vector<std::byte>>(Joined(out));
 }
 
 StageCopy::HeldIds StageCopy::HeldAfter(
-    std::span<const device::ChangeSet> later) const {
+    std::span<const device::ChangeSet> later) {
+  Unfold();
   return {
       .prototypes = IdsAfter(prototypes_, later, kPrototypes),
       .lights = IdsAfter(lights_, later, &device::ChangeSet::lights),
@@ -200,26 +237,35 @@ StageCopy::HeldIds StageCopy::HeldAfter(
   };
 }
 
-void StageCopy::WriteRebuild(const HeldIds& held, WireWriter& out) const {
-  // As WriteSnapshot, with the removals.
+void StageCopy::WriteRebuild(const HeldIds& held, WireWriter& out) {
+  Unfold();
+  WritePrims(&held, out);
+}
+
+void StageCopy::WritePrims(const HeldIds* UMBRA_NULLABLE held,
+                           WireWriter& out) const {
+  // The lists of views live only while the change set is written: the parts
+  // view the arrays of the prims held, not the lists.
   const auto prototypes = ViewsOf<kPrototypes>(prototypes_);
   const auto lights = ViewsOf<&device::ChangeSet::lights>(lights_);
   const auto materials = ViewsOf<&device::ChangeSet::materials>(materials_);
   const auto cameras = ViewsOf<&device::ChangeSet::cameras>(cameras_);
   const auto textures = ViewsOf<&device::ChangeSet::textures>(textures_);
-  device::ChangeSet rebuild;
-  rebuild.ids = ids_;
-  rebuild.prototypes.added = prototypes;
-  rebuild.prototypes.removed = held.prototypes;
-  rebuild.lights.added = lights;
-  rebuild.lights.removed = held.lights;
-  rebuild.materials.added = materials;
-  rebuild.materials.removed = held.materials;
-  rebuild.cameras.added = cameras;
-  rebuild.cameras.removed = held.cameras;
-  rebuild.textures.added = textures;
-  rebuild.textures.removed = held.textures;
-  WriteChangeSet(rebuild, out);
+  device::ChangeSet changes;
+  changes.ids = ids_;
+  changes.prototypes.added = prototypes;
+  changes.lights.added = lights;
+  changes.materials.added = materials;
+  changes.cameras.added = cameras;
+  changes.textures.added = textures;
+  if (held != nullptr) {
+    changes.prototypes.removed = held->prototypes;
+    changes.lights.removed = held->lights;
+    changes.materials.removed = held->materials;
+    changes.cameras.removed = held->cameras;
+    changes.textures.removed = held->textures;
+  }
+  WriteChangeSet(changes, out);
 }
 
 }  // namespace umbra::remote::internal

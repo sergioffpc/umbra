@@ -1100,55 +1100,128 @@ TEST(ChangeSetWireTest, RemovalsOfEveryKindSurviveARoundTrip) {
 }
 
 // The change set with every kind added, updated and removed at once,
-// arrays large enough to cross in place among them: the fields of one kind
-// must not run into the next.
-TEST(ChangeSetWireTest, AChangeSetOfEveryKindAtOnceSurvivesARoundTrip) {
-  const Quad quad;
-  const Lights lights;
-  const Materials materials;
-  const Cameras cameras;
-  const Removals removals;
-  const std::vector<UpdatedPrototype> updated = Updates(quad);
-  std::vector<Float3> grid(1024, Point(1.0F, 2.0F, 3.0F));
-  const std::array<std::span<const Float3>, 1> points = {grid};
+// arrays large enough to cross in place among them, with everything it
+// views.
+struct EveryKind {
+  Quad quad;
+  Lights lights;
+  Materials materials;
+  Cameras cameras;
+  Removals removals;
+  std::vector<UpdatedPrototype> updated = Updates(quad);
+  std::vector<Float3> grid = std::vector<Float3>(1024, Point(1.0F, 2.0F, 3.0F));
+  std::array<std::span<const Float3>, 1> points = {grid};
   std::array<Prototype, 2> added = {quad.Whole(), quad.Whole()};
-  added.at(1).id = PrototypeId{8};
-  added.at(1).points = points;
   ChangeSet changes;
-  changes.ids = {
-      .prototypes = 30,
-      .lights = 13,
-      .materials = 10,
-      .cameras = 2,
-      .textures = 6,
-  };
-  changes.prototypes = {
-      .added = added,
-      .updated = updated,
-      .removed = removals.prototypes,
-  };
-  changes.lights = {
-      .added = lights.all,
-      .updated = std::span(lights.all).last(1),
-      .removed = removals.lights,
-  };
-  changes.materials = {
-      .added = materials.all,
-      .updated = std::span(materials.all).last(1),
-      .removed = removals.materials,
-  };
-  changes.cameras = {
-      .added = cameras.all,
-      .updated = std::span(cameras.all).first(1),
-      .removed = removals.cameras,
-  };
-  changes.textures = {
-      .added = kTextures,
-      .updated = {},
-      .removed = removals.textures,
-  };
 
-  ExpectRoundTrip(changes);
+  EveryKind() {
+    added.at(1).id = PrototypeId{8};
+    added.at(1).points = points;
+    changes.ids = {
+        .prototypes = 30,
+        .lights = 13,
+        .materials = 10,
+        .cameras = 2,
+        .textures = 6,
+    };
+    changes.prototypes = {
+        .added = added,
+        .updated = updated,
+        .removed = removals.prototypes,
+    };
+    changes.lights = {
+        .added = lights.all,
+        .updated = std::span(lights.all).last(1),
+        .removed = removals.lights,
+    };
+    changes.materials = {
+        .added = materials.all,
+        .updated = std::span(materials.all).last(1),
+        .removed = removals.materials,
+    };
+    changes.cameras = {
+        .added = cameras.all,
+        .updated = std::span(cameras.all).first(1),
+        .removed = removals.cameras,
+    };
+    changes.textures = {
+        .added = kTextures,
+        .updated = {},
+        .removed = removals.textures,
+    };
+  }
+  EveryKind(const EveryKind&) = delete;
+  EveryKind& operator=(const EveryKind&) = delete;
+  EveryKind(EveryKind&&) = delete;
+  EveryKind& operator=(EveryKind&&) = delete;
+  ~EveryKind() = default;
+};
+
+// For each prim of `prims`, of the kind `kKind` holds, the change set that
+// adds it alone.
+template <auto kKind>
+std::vector<ChangeSet> Alone(std::span<const PrimOf<kKind>> prims) {
+  std::vector<ChangeSet> alone(prims.size());
+  for (std::size_t index = 0; index < prims.size(); ++index) {
+    (alone.at(index).*kKind).added = prims.subspan(index, 1);
+  }
+  return alone;
+}
+
+// The change set with every kind at once: the fields of one kind must not
+// run into the next.
+TEST(ChangeSetWireTest, AChangeSetOfEveryKindAtOnceSurvivesARoundTrip) {
+  const EveryKind every;
+
+  ExpectRoundTrip(every.changes);
+}
+
+// Read apart, as the coordinator's copy of the stage reads one, the change
+// set holds each prim added or updated whole alone, in storage of its own,
+// and the rest, the id counts, the removals and the prototypes updated in
+// part, as one change set: together, what was written.
+TEST(ChangeSetWireTest, AChangeSetReadApartHoldsEachWholePrimAlone) {
+  const EveryKind every;
+  const ChangeSet& changes = every.changes;
+  std::vector<std::byte> payload = Encoded(changes);
+  const auto apart = ReadChangeSetApart(payload);
+  std::ranges::fill(payload, std::byte{0xA5});
+  ASSERT_TRUE(apart.has_value());
+
+  ChangeSet rest;
+  rest.ids = changes.ids;
+  rest.prototypes.updated = changes.prototypes.updated;
+  rest.prototypes.removed = changes.prototypes.removed;
+  rest.lights.removed = changes.lights.removed;
+  rest.materials.removed = changes.materials.removed;
+  rest.cameras.removed = changes.cameras.removed;
+  rest.textures.removed = changes.textures.removed;
+  ExpectSame(rest, apart->rest.view());
+  std::vector<ChangeSet> alone;
+  alone.append_range(Alone<&ChangeSet::prototypes>(changes.prototypes.added));
+  alone.append_range(Alone<&ChangeSet::lights>(changes.lights.added));
+  alone.append_range(Alone<&ChangeSet::lights>(changes.lights.updated));
+  alone.append_range(Alone<&ChangeSet::materials>(changes.materials.added));
+  alone.append_range(Alone<&ChangeSet::materials>(changes.materials.updated));
+  alone.append_range(Alone<&ChangeSet::cameras>(changes.cameras.added));
+  alone.append_range(Alone<&ChangeSet::cameras>(changes.cameras.updated));
+  alone.append_range(Alone<&ChangeSet::textures>(changes.textures.added));
+  ASSERT_EQ(apart->prims.size(), alone.size());
+  for (std::size_t index = 0; index < alone.size(); ++index) {
+    SCOPED_TRACE(index);
+    ExpectSame(alone.at(index), apart->prims.at(index).view());
+  }
+}
+
+// A payload that does not read as a change set is refused read apart too.
+TEST(ChangeSetWireTest, AChangeSetCutShortIsRefusedReadApart) {
+  const EveryKind every;
+  const std::vector<std::byte> payload = Encoded(every.changes);
+
+  const auto apart =
+      ReadChangeSetApart(std::span(payload).first(payload.size() - 1));
+  ASSERT_FALSE(apart.has_value());
+  EXPECT_EQ(apart.error().code(), core::ErrorCode::kOutOfRange);
 }
 
 // --- Refusals --------------------------------------------------------------

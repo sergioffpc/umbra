@@ -21,9 +21,11 @@
 // variant as a byte, its index, then its value; every struct crosses
 // member by member (src/remote/wire.h). Points, triangles and transforms
 // cross as their numbers, the Float3s with their padding, which are the
-// bytes of their arrays: the coordinator sends the host copies' arrays
-// where they lie, and only the worker copies them, once, into arrays of its
-// own that hold what the views of the change set it reads point into.
+// bytes of their arrays: the coordinator writes the host copies' arrays
+// where they lie, joins them once into the bytes it sends every worker and
+// keeps (src/remote/stage_copy.h), and the worker copies them, once, into
+// arrays of its own that hold what the views of the change set it reads
+// point into.
 
 #ifndef UMBRA_REMOTE_CHANGE_SET_WIRE_H_
 #define UMBRA_REMOTE_CHANGE_SET_WIRE_H_
@@ -32,6 +34,7 @@
 #include <expected>
 #include <memory>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -71,6 +74,9 @@ class Storage {
   std::vector<std::shared_ptr<const void>> kept_;
 };
 
+// A change set read apart; see below.
+struct ChangeSetApart;
+
 // A change set read from the network, with everything its views point
 // into.
 class ReceivedChangeSet {
@@ -83,11 +89,32 @@ class ReceivedChangeSet {
  private:
   friend std::expected<ReceivedChangeSet, core::Error> ReadChangeSet(
       std::span<const std::byte> payload);
+  friend std::expected<ChangeSetApart, core::Error> ReadChangeSetApart(
+      std::span<const std::byte> payload);
 
   // The arrays and strings view_ points into.
   Storage storage_;
   // The change set.
   device::ChangeSet view_;
+};
+
+// The type of the prims of the kind that `kKind`, a member of ChangeSet,
+// holds the changes of: device::Prototype for &ChangeSet::prototypes.
+template <auto kKind>
+using PrimOf = std::remove_cvref_t<
+    decltype((std::declval<device::ChangeSet>().*kKind).added.front())>;
+
+// A change set read apart (ReadChangeSetApart): each prim it adds or
+// updates whole in storage of its own, so that whoever keeps one prim
+// frees it alone.
+struct ChangeSetApart {
+  // The id counts, the removals and the prototypes updated in part; it
+  // adds and updates nothing whole.
+  ReceivedChangeSet rest;
+  // Each prim added or updated whole, as the change set that adds it
+  // alone, in the order of the payload: kind by kind, in the order of
+  // ChangeSet's members, those added before those updated.
+  std::vector<ReceivedChangeSet> prims;
 };
 
 // Writes `changes` into `out`. Its arrays are viewed in place, so the host
@@ -101,6 +128,13 @@ void WriteChangeSet(const device::ChangeSet& changes
 // kOutOfRange when the payload is cut short, holds more than the change
 // set, or holds a value no field takes.
 [[nodiscard]] std::expected<ReceivedChangeSet, core::Error> ReadChangeSet(
+    std::span<const std::byte> payload);
+
+// Reads the change set WriteChangeSet wrote into `payload`, as ReadChangeSet
+// does, apart: what it copies of each prim added or updated whole goes into
+// that prim's own storage, so each array is copied once, as ReadChangeSet
+// copies it. Fails as ReadChangeSet does.
+[[nodiscard]] std::expected<ChangeSetApart, core::Error> ReadChangeSetApart(
     std::span<const std::byte> payload);
 
 }  // namespace umbra::remote::internal
