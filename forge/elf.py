@@ -2,10 +2,11 @@
 # Copyright The Umbra Authors
 """The ELF files under some paths, and the libraries they need.
 
-The helpers of the ELF rules ``no_gcc_runtime`` and ``no_libcuda``. An ELF
-file is a regular file, not a symbolic link, that starts with the ELF magic
-number. Its NEEDED entries are read with llvm-readelf, and the libraries it
-loads, through its dependencies too, with ldd.
+The helpers of the ELF rules ``no_gcc_runtime``, ``no_libcuda`` and
+``no_sve``. An ELF file is a regular file, not a symbolic link, that starts
+with the ELF magic number. Its machine is read from its header, its NEEDED
+entries with llvm-readelf, and the libraries it loads, through its
+dependencies too, with ldd.
 """
 
 from collections.abc import Iterator, Sequence
@@ -16,6 +17,8 @@ import sys
 from forge import github
 
 MAGIC = b"\x7fELF"
+# The header's e_machine of arm64 (AArch64).
+EM_AARCH64 = 183
 
 
 def files(paths: Sequence[str]) -> Iterator[str]:
@@ -53,6 +56,24 @@ def is_elf(path: str) -> bool:
             return file.read(len(MAGIC)) == MAGIC
     except OSError:
         return False
+
+
+def machine(path: str) -> int | None:
+    """Returns the e_machine of an ELF file's header, or None when the
+    header cannot be read.
+
+    e_machine is the 16-bit field at offset 18, in the byte order that
+    e_ident[EI_DATA], at offset 5, gives: 1 little-endian, 2 big-endian.
+    """
+    try:
+        with open(path, "rb") as file:
+            header = file.read(20)
+    except OSError:
+        return None
+    if len(header) < 20 or header[5] not in (1, 2):
+        return None
+    order = "little" if header[5] == 1 else "big"
+    return int.from_bytes(header[18:20], order)
 
 
 def run(args: Sequence[str]) -> subprocess.CompletedProcess[str]:

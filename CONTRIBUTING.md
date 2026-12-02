@@ -144,6 +144,12 @@ cross-compiled or emulated
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): the build
 machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` (`-march`) on x86-64
 and `apple-m2` (`-mcpu`) on arm64, for umbra and every dependency layer.
+ISPC, which compiles Open Image Denoise's CPU kernels, does not see that
+flag and gets its own CPU on arm64, `--cpu=apple-a15`, the M2's cores
+(`third_party/config/oidn.cmake`). The M2 has no SVE while GitHub's arm64
+runners do, so CI fails when a library of the arm64 deps image uses SVE
+outside the functions it selects at run time after detecting it
+(`python3 -m forge audit --no-sve`).
 An NVIDIA GPU is optional, on x86-64 only; see [GPU hosts](#gpu-hosts).
 
 [Your first contribution](#your-first-contribution) walks through setting

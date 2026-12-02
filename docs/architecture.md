@@ -958,9 +958,13 @@ coordinator withdraws or expires.
   for two targets, each with one baseline, chosen by the processor of the
   build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
   x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m2`, the ISA and tuning
-  of the Apple M2's cores. The toolchain, deps and release images are each
-  a manifest list of a `linux/amd64` and a `linux/arm64` image, built on
-  runners of each architecture, and the devcontainer pulls the one of its
+  of the Apple M2's cores, which ISPC gets as `--cpu=apple-a15` for Open
+  Image Denoise's kernels. The deps workflow fails when a library of the
+  arm64 image uses SVE, which the M2 lacks and the arm64 runners have,
+  outside the functions it selects at run time. The toolchain, deps and
+  release images are each a manifest list of a `linux/amd64` and a
+  `linux/arm64` image, built on runners of each architecture, and the
+  devcontainer pulls the one of its
   host. CI builds and tests umbra on both, on the hosted runners of each
   architecture. Before any library initializes, umbra checks
   that the CPU has every feature of its target's baseline, from CPUID on

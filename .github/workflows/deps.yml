@@ -397,6 +397,17 @@ jobs:
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
           python3 -B -m forge audit --no-libcuda /opt/umbra
 
+      # The arm64 image runs on the Apple M2, which has no SVE, while this
+      # runner has it: no library may use SVE but in the functions it selects
+      # at run time after detecting it. The amd64 image has no arm64 code.
+      - name: No SVE in the arm64 dependencies
+        if: steps.published.outputs.exists == 'false' && matrix.arch == 'arm64'
+        env:
+          REF: ${{ steps.image.outputs.platform_ref }}
+        run: >-
+          docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
+          python3 -B -m forge audit --no-sve /opt/umbra
+
       # Saved even when the build failed: what it compiled is still valid.
       - name: Save the compiler cache
         if: >-
