@@ -856,7 +856,8 @@ reader has heard nothing from it for 5 s, counted from its join, or when
 either of its connections fails or closes before it leaves, a send to it
 included: the lost worker renders nothing more of the run, and `Workers`
 closes its connections, so that nothing more of it is read, its film
-included. Of its blocks of each product open, the passes of a film already
+included; a leave its reader read before the loss changes nothing. Of
+its blocks of each product open, the passes of a film already
 taken in stay merged, and every other pass is still held, so it goes back
 as a leave's do, into the returned ranges, whenever in the product the
 worker is lost: the passes it had reported taken are taken off the

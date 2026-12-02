@@ -32,6 +32,11 @@
 // workers still render, and its silence, timed from its join, has it held
 // failed.
 //
+// A worker may be held lost while the coordinator's reader holds its leave
+// in hand: the leave, handled after the loss, changes nothing, so that the
+// film it kept before is never merged with the passes that went back. Its
+// connections follow a script, which fixes the order of the events.
+//
 // Workers answers the render that drives it as the device it is: it
 // renders, through its workers, whose figures it gives apart, and copies
 // nothing when a checkpoint asks.
@@ -56,6 +61,7 @@
 #include <functional>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -68,7 +74,9 @@
 #include <vector>
 
 #include "umbra/cluster/connection.h"
+#include "umbra/cluster/frame.h"
 #include "umbra/cluster/in_memory_transport.h"
+#include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -157,6 +165,13 @@ class Gate {
   void Wait() {
     std::unique_lock lock(mutex_);
     opened_.wait(lock, [this] { return state_ == State::kOpen; });
+  }
+
+  // Waits up to `wait` until it is open, and says whether it is.
+  bool IsOpenWithin(std::chrono::nanoseconds wait) {
+    std::unique_lock lock(mutex_);
+    return opened_.wait_for(lock, wait,
+                            [this] { return state_ == State::kOpen; });
   }
 
  private:
@@ -1069,6 +1084,294 @@ TEST(WorkersTest, AHaltEndsACommitsWaitForAWorkerThatReadsNothing) {
   // The end of the run ends its service.
   workers.reset();
   static_cast<void>(stalled.Join());
+}
+
+// How long the test of a leave read after a loss waits for each step of
+// it: far longer than any takes.
+constexpr std::chrono::seconds kScriptWait{10};
+
+// What a ScriptedConnection does to the messages crossing it, shared with
+// its test, which it outlives.
+struct Script {
+  // A message of this kind from the worker is held back once whole, until
+  // the coordinator closes the connection, and only then reaches the
+  // coordinator's reader: as a message its reader held in hand as the
+  // connection closed.
+  cluster::MessageKind held = cluster::MessageKind::kNone;
+  // Raised once the message held back is whole.
+  std::atomic<bool> holding{false};
+  // Once a message of this kind from the worker has been read, and
+  // `ends_when` is raised, the stream from the worker ends, as a
+  // connection the worker's machine closed.
+  cluster::MessageKind ends_after = cluster::MessageKind::kNone;
+  // See ends_after; never null when ends_after is not kNone.
+  const std::atomic<bool>* UMBRA_NULLABLE ends_when = nullptr;
+  // A message of this kind to the worker waits until `released` opens
+  // before it goes.
+  cluster::MessageKind stalled = cluster::MessageKind::kNone;
+  // See stalled.
+  Gate released;
+  // Opened once the coordinator has read the stream to its end after
+  // closing the connection: the message held back, if any, is handled.
+  Gate read_out;
+};
+
+// The coordinator's end of a worker's connection, standing for the end in
+// memory and carrying its messages whole, as its Script has them.
+class ScriptedConnection final : public cluster::Connection {
+ public:
+  // Stands for `kept`, following `script`, which outlives it.
+  ScriptedConnection(std::unique_ptr<cluster::Connection> kept,
+                     Script& script UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : kept_(std::move(kept)), script_(&script) {}
+
+ private:
+  // See Connection: gathers a message's bytes, and sends it whole once its
+  // last arrive, after `released` when it is of the stalled kind.
+  std::expected<void, Error> Write(std::span<const std::byte> bytes,
+                                   Flush flush) override {
+    written_.insert(written_.end(), bytes.begin(), bytes.end());
+    if (flush == Flush::kMore) {
+      return {};
+    }
+    cluster::FrameReader frame;
+    std::span<const std::byte> rest = written_;
+    while (!frame.IsComplete()) {
+      const std::span<std::byte> space = frame.Space();
+      const std::size_t count = std::min(space.size(), rest.size());
+      if (count == 0) {
+        return std::unexpected(
+            Error(core::ErrorCode::kOutOfRange, "a message ends short"));
+      }
+      std::ranges::copy(rest.first(count), space.begin());
+      if (auto advanced = frame.Advance(count); !advanced.has_value()) {
+        return advanced;
+      }
+      rest = rest.subspan(count);
+    }
+    written_.clear();
+    if (frame.kind() == script_->stalled) {
+      static_cast<void>(script_->released.IsOpenWithin(kScriptWait));
+    }
+    return kept_->Send(frame.kind(), frame.payload());
+  }
+
+  // See Connection: never waits, as the end in memory.
+  std::expected<Chunk, Error> ReadSome(
+      std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
+    if (read_ == unread_.size()) {
+      unread_.clear();
+      read_ = 0;
+      const auto stream = TakeNext();
+      if (!stream.has_value()) {
+        return std::unexpected(stream.error());
+      }
+      if (*stream != Stream::kBytes) {
+        return Chunk{.stream = *stream, .bytes = 0};
+      }
+    }
+    const std::size_t count = std::min(into.size(), unread_.size() - read_);
+    std::ranges::copy(std::span(unread_).subspan(read_, count), into.begin());
+    read_ += count;
+    return Chunk{.stream = Stream::kBytes, .bytes = count};
+  }
+
+  // See Connection: closes the end it stands for, keeping the message held
+  // back.
+  void Shut() override {
+    // Before the end closes: a read that finds it closed knows why.
+    shut_.store(true);
+    kept_->Close();
+  }
+
+  // Takes the next message from the worker into unread_, or says why there
+  // is none.
+  std::expected<Stream, Error> TakeNext() {
+    if (shut_.load()) {
+      return AfterShut();
+    }
+    if (script_->ends_after != cluster::MessageKind::kNone &&
+        last_ == Last::kRead && script_->ends_when->load()) {
+      return Stream::kEnded;
+    }
+    const auto received = kept_->Receive(std::chrono::milliseconds(0));
+    if (!received.has_value() ||
+        received->status == cluster::ReceiveStatus::kClosed) {
+      if (shut_.load()) {
+        return AfterShut();
+      }
+      if (!received.has_value()) {
+        return std::unexpected(received.error());
+      }
+      return Stream::kEnded;
+    }
+    if (received->status == cluster::ReceiveStatus::kTimedOut) {
+      return Stream::kQuiet;
+    }
+    if (received->kind == script_->held) {
+      held_ = Framed(received->kind, received->payload);
+      script_->holding.store(true);
+      return Stream::kQuiet;
+    }
+    if (received->kind == script_->ends_after) {
+      last_ = Last::kRead;
+    }
+    unread_ = Framed(received->kind, received->payload);
+    return Stream::kBytes;
+  }
+
+  // Once closed: the message held back, then the end of the stream.
+  Stream AfterShut() {
+    if (!held_.empty()) {
+      unread_ = std::move(held_);
+      held_.clear();
+      return Stream::kBytes;
+    }
+    script_->read_out.Open();
+    return Stream::kEnded;
+  }
+
+  // A message of `kind` and `payload` as it crosses a connection.
+  static std::vector<std::byte> Framed(cluster::MessageKind kind,
+                                       std::span<const std::byte> payload) {
+    const cluster::FrameHeader header =
+        cluster::EncodeFrameHeader(kind, payload.size());
+    std::vector<std::byte> framed(header.begin(), header.end());
+    framed.insert(framed.end(), payload.begin(), payload.end());
+    return framed;
+  }
+
+  // The end in memory it stands for.
+  std::unique_ptr<cluster::Connection> kept_;
+  // See the constructor; never null.
+  Script* script_;
+  // The bytes of the message being written, until it is whole.
+  std::vector<std::byte> written_;
+  // The message from the worker being read, framed.
+  std::vector<std::byte> unread_;
+  // How many bytes of unread_ have been read.
+  std::size_t read_ = 0;
+  // The message held back, framed; empty when none is.
+  std::vector<std::byte> held_;
+  // Whether the message after which the stream ends has been read.
+  enum class Last : std::uint8_t {
+    // Not yet.
+    kNotRead,
+    // Read: the stream ends once ends_when is raised.
+    kRead,
+  };
+
+  // See Last.
+  Last last_ = Last::kNotRead;
+  // Raised as the connection closes.
+  std::atomic<bool> shut_{false};
+};
+
+// The scripts of one worker's connections; a connection with none is left
+// as it is.
+struct Scripts {
+  // What its control connection carries: block requests, leaves, blocks.
+  Script* UMBRA_NULLABLE control = nullptr;
+  // What its data connection carries: change sets, films.
+  Script* UMBRA_NULLABLE data = nullptr;
+};
+
+// The coordinator's side of an InMemoryNetwork whose workers' connections
+// follow scripts, by session.
+class ScriptedListener final : public cluster::Listener {
+ public:
+  // Accepts from `network`, which outlives it, the connections of each
+  // session of `scripts` following theirs, which outlive it.
+  ScriptedListener(cluster::InMemoryNetwork& network
+                       UMBRA_LIFETIME_CAPTURE_BY_THIS,
+                   std::map<std::uint32_t, Scripts> scripts)
+      : network_(&network), scripts_(std::move(scripts)) {}
+
+  // See Listener.
+  std::expected<std::optional<cluster::Link>, Error> Accept(
+      std::chrono::milliseconds timeout) override {
+    auto accepted = network_->Accept(timeout);
+    if (!accepted.has_value() || !accepted->has_value()) {
+      return accepted;
+    }
+    cluster::Link& link = **accepted;
+    const auto scripts = scripts_.find(link.session);
+    if (scripts == scripts_.end()) {
+      return accepted;
+    }
+    if (scripts->second.control != nullptr) {
+      link.control = std::make_unique<ScriptedConnection>(
+          std::move(link.control), *scripts->second.control);
+    }
+    if (scripts->second.data != nullptr) {
+      link.data = std::make_unique<ScriptedConnection>(std::move(link.data),
+                                                       *scripts->second.data);
+    }
+    return accepted;
+  }
+
+ private:
+  // Where the workers connect; never null.
+  cluster::InMemoryNetwork* network_;
+  // See the constructor.
+  std::map<std::uint32_t, Scripts> scripts_;
+};
+
+// A worker leaving in the middle of the product sends its film and its
+// leave; its data connection then closes while the coordinator's reader
+// holds the leave in hand, so the worker is held lost, its passes given
+// back, before the leave is read. It stays lost: the film kept
+// before the loss holds passes that went back, and is never merged. The
+// render looks at the films only once the leave has been read, the message
+// that moves the other worker to the product stalled until then, so the
+// order is the same on every run.
+TEST(WorkersTest, ALeaveReadAfterALossLeavesTheWorkerLostAndItsFilmUnmerged) {
+  cluster::InMemoryNetwork network;
+  Script leaving_control;
+  leaving_control.held = cluster::MessageKind::kLeave;
+  Script leaving_data;
+  leaving_data.ends_after = cluster::MessageKind::kFilm;
+  leaving_data.ends_when = &leaving_control.holding;
+  Script staying_control;
+  staying_control.stalled = cluster::MessageKind::kProduct;
+  // The leaving worker is session 1, the staying one session 2.
+  ScriptedListener listener(
+      network, {{1, {.control = &leaving_control, .data = &leaving_data}},
+                {2, {.control = &staying_control}}});
+  PassTally tally;
+  // The coordinator's device waits until the leaving worker asks to leave,
+  // so that it leaves in the middle of the product.
+  Gate left;
+  FakeDevice local("cpu0", tally, {}, &left);
+  auto workers = Workers::Start(listener, OwnDevices::kSome);
+  TestWorker leaving(network, "leaving", tally,
+                     {.leave_after = kBatchesBeforeLeaving, .gate = &left});
+  TestWorker staying(network, "staying", tally);
+  const std::array<TestWorker*, 2> joined = {&leaving, &staying};
+  ASSERT_TRUE(CommitOnceJoined(*workers, joined));
+  const std::array<device::Device*, 2> devices = {&local, workers.get()};
+
+  const std::jthread releaser([&] {
+    EXPECT_TRUE(leaving_control.read_out.IsOpenWithin(kScriptWait))
+        << "the leave was never read after the loss";
+    staying_control.released.Open();
+  });
+  Product product;
+  const std::uint64_t merged = RenderOn(devices, product);
+  EXPECT_TRUE(leaving.HasLeftMidProduct());
+  // The leaving worker's passes that went back are rendered again: the
+  // merge, not the tally, says each is merged once.
+  EXPECT_EQ(merged, kSamplesPerPixel);
+  for (std::int32_t pixel = 0; pixel < kPixels; ++pixel) {
+    const double expected = ExpectedMean(pixel);
+    EXPECT_NEAR(product.pixels.at(static_cast<std::size_t>(pixel)), expected,
+                expected * 1e-5)
+        << "pixel " << pixel;
+  }
+
+  workers.reset();
+  EXPECT_EQ(leaving.Join(), ServiceEnd::kLeft);
+  EXPECT_EQ(staying.Join(), ServiceEnd::kRunEnded);
 }
 
 // A worker hears nothing from its coordinator: it serves on until kSilence
