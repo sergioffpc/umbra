@@ -23,6 +23,11 @@
 // The overlap must happen on every run, whatever the scheduling: a worker
 // held back waits, before its next batch of the first product, until
 // another has rendered a pass of the next frame, and the test checks it did.
+//
+// A worker may fail once it has reported every pass of its blocks taken,
+// its film still to come, as in a product's tail: a worker of the test then
+// holds its film until its control connection has closed, and the passes
+// it reported must still be merged once, through the others.
 
 #include <gtest/gtest.h>
 
@@ -52,6 +57,7 @@
 #include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
+#include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
@@ -179,6 +185,19 @@ class Tally {
     });
   }
 
+  // Waits up to `wait` until every pass of the product of `camera` has been
+  // rendered, by any device, and says whether it has.
+  bool HasRenderedEveryPassWithin(std::uint32_t camera,
+                                  std::chrono::seconds wait) {
+    std::unique_lock lock(mutex_);
+    return added_.wait_for(lock, wait, [&] {
+      const auto found = counts_.find(camera);
+      return found != counts_.end() &&
+             std::ranges::none_of(found->second,
+                                  [](int count) { return count == 0; });
+    });
+  }
+
   // Waits up to `wait` until `device` has rendered a pass of a product of
   // frame `frame`, and says whether it has.
   bool HasRenderedFrameWithin(const std::string& device, std::uint32_t frame,
@@ -208,6 +227,11 @@ class Tally {
 // the batches it has rendered of it so far.
 using OnBatch = std::function<void(std::uint32_t camera, int batches)>;
 
+// Called once a device has taken every batch it takes of a product, before
+// it writes its film, with the product's camera: a worker's feed has then
+// reported every pass of its blocks taken.
+using OnRendered = std::function<void(std::uint32_t camera)>;
+
 // A device that holds the frame of the last change set it committed, and
 // renders SampleOf for every pixel of every pass it takes, as the running
 // mean a film holds, recording its passes into a tally; it fails a render
@@ -215,12 +239,14 @@ using OnBatch = std::function<void(std::uint32_t camera, int batches)>;
 class FrameDevice final : public device::Device {
  public:
   // A device called `name`, counting into `tally`, which outlives it,
-  // calling `on_batch`, if set, after each batch.
+  // calling `on_batch`, if set, after each batch, and `on_rendered`, if
+  // set, after its last batch of a product.
   FrameDevice(std::string name, Tally& tally UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              OnBatch on_batch = {})
+              OnBatch on_batch = {}, OnRendered on_rendered = {})
       : name_(std::move(name)),
         tally_(&tally),
-        on_batch_(std::move(on_batch)) {}
+        on_batch_(std::move(on_batch)),
+        on_rendered_(std::move(on_rendered)) {}
 
   [[nodiscard]] std::string_view name() const override { return name_; }
 
@@ -267,6 +293,9 @@ class FrameDevice final : public device::Device {
           }
           return {};
         });
+    if (on_rendered_) {
+      on_rendered_(camera);
+    }
     if (!result.has_value() || ranges.passes() == 0) {
       return result;
     }
@@ -292,8 +321,10 @@ class FrameDevice final : public device::Device {
   std::string name_;
   // Where its passes are counted; never null.
   Tally* tally_;
-  // See the constructor.
+  // Called after each batch, if set.
   OnBatch on_batch_;
+  // Called after its last batch of a product, if set.
+  OnRendered on_rendered_;
   // The frame it holds.
   std::atomic<std::uint32_t> frame_{0};
   // See commits().
@@ -305,10 +336,11 @@ class FrameDevice final : public device::Device {
 class TestWorker {
  public:
   // A worker whose device is called `name`, counts into `tally` and calls
-  // `on_batch`, which may ask the worker to leave through Leave.
+  // `on_batch`, which may ask the worker to leave through Leave, and
+  // `on_rendered`.
   TestWorker(cluster::InMemoryNetwork& network, const std::string& name,
-             Tally& tally, OnBatch on_batch = {})
-      : device_(name, tally, std::move(on_batch)) {
+             Tally& tally, OnBatch on_batch = {}, OnRendered on_rendered = {})
+      : device_(name, tally, std::move(on_batch), std::move(on_rendered)) {
     auto link = network.Connect({});
     if (!link.has_value()) {
       ADD_FAILURE() << link.error().message();
@@ -419,6 +451,9 @@ struct Hooks {
   // as it is added, while the products of the frame before still wait for
   // room.
   bool commit_ahead = false;
+  // After Workers' render of the product of `camera` has returned, its
+  // films taken in and merged.
+  std::function<void(std::uint32_t camera)> after_render = {};
 };
 
 // Has `local`, the `index`th of the coordinator's devices, which holds
@@ -523,11 +558,14 @@ void RenderFrames(Workers& workers, std::span<FrameDevice* const> locals,
       continue;
     }
     TestProduct& rendering = *product;
-    lanes[frame].emplace_back([&workers, &rendering, locals] {
+    lanes[frame].emplace_back([&workers, &rendering, &hooks, locals] {
       device::BatchLog log;
       rendering.rendered =
           workers.Render(rendering.frame, *rendering.passes,
                          rendering.films.at(locals.size()), log);
+      if (hooks.after_render) {
+        hooks.after_render(rendering.camera);
+      }
     });
   }
   lanes.clear();
@@ -605,6 +643,19 @@ OnBatch AwaitingFirstPassOf(Tally& tally, std::string other) {
   return [&tally, other = std::move(other)](std::uint32_t camera, int batches) {
     if (camera == 0 && batches == 1) {
       EXPECT_TRUE(tally.HasRenderedCameraWithin(other, 0, kGateWait));
+    }
+  };
+}
+
+// A hook that has a worker's device, once it has taken every pass it takes
+// of the product of `camera`, open `filmless` and hold its film until
+// `release` opens: what a machine that fails between its last request and
+// its film leaves behind.
+OnRendered HoldingFilmOf(std::uint32_t camera, Gate& filmless, Gate& release) {
+  return [camera, &filmless, &release](std::uint32_t rendered) {
+    if (rendered == camera) {
+      filmless.Open();
+      static_cast<void>(release.IsOpenWithin(kGateWait));
     }
   };
 }
@@ -1058,6 +1109,140 @@ TEST(FramesAheadTest, ASuspendWithTwoFramesInProgressKeepsEveryPassOnce) {
   EXPECT_TRUE(tally.CamerasOf("ahead").contains(kCamerasPerFrame));
   EXPECT_GT(rendered, 0U);
   workers.reset();
+}
+
+// A worker reports every pass of its blocks of the only product taken, the
+// counter exhausted, and fails, its control connection closed, before its
+// film arrives: its passes are in no film taken in, so they go back, and
+// the coordinator's device comes back for them. Every pass is merged once,
+// and the progress counts each pass once, those rendered again included.
+TEST(FramesAheadTest, AWorkerLostBeforeItsFilmArrivesHasItsPassesRendered) {
+  cluster::InMemoryNetwork network;
+  Tally tally;
+  auto workers = Workers::Start(network, OwnDevices::kSome);
+  Gate filmless;
+  Gate release;
+  FrameDevice local("cpu0", tally, AwaitingFirstPassOf(tally, "failing"));
+  TestWorker failing(network, "failing", tally, {},
+                     HoldingFilmOf(0, filmless, release));
+  AwaitAccepted();
+  core::ProgressPhase progress("Rendering", "passes");
+  auto products = MakeFrames(1, 1, 1);
+  products.at(0)->passes =
+      std::make_unique<device::PassCounter>(kSamplesPerPixel, &progress);
+  const std::jthread closer([&] {
+    EXPECT_TRUE(filmless.IsOpenWithin(kGateWait));
+    failing.CloseControl();
+  });
+  const std::array<FrameDevice*, 1> locals = {&local};
+
+  RenderFrames(*workers, locals, products);
+
+  release.Open();
+  EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_TRUE(tally.CamerasOf("failing").contains(0));
+  // Its passes are in the tally, but never merged: see
+  // ExpectEveryPassMergedOnce.
+  ExpectEveryPassMergedOnce(*products.at(0));
+  EXPECT_EQ(progress.Work(), kSamplesPerPixel);
+  workers.reset();
+}
+
+// With no device of the coordinator's own, a worker reports every pass of
+// its blocks of the first product taken once the other has rendered every
+// pass of the second, and fails, its control connection closed, before its
+// film of the first arrives: the other worker goes back to the first
+// product for the passes that went back, and every pass is merged once.
+TEST(FramesAheadTest, AWorkerOnTheNextProductGoesBackForALostWorkersPasses) {
+  cluster::InMemoryNetwork network;
+  Tally tally;
+  auto workers = Workers::Start(network, OwnDevices::kNone);
+  Gate filmless;
+  Gate release;
+  TestWorker ahead(network, "ahead", tally,
+                   AwaitingFirstPassOf(tally, "failing"));
+  // It holds its block of the first product, after its first batch, until
+  // the other has rendered every pass of the second: no product has a pass
+  // at hand then, so it renders the rest of its blocks and asks again,
+  // every pass of them taken.
+  TestWorker failing(
+      network, "failing", tally,
+      [&](std::uint32_t camera, int batches) {
+        if (camera == 0 && batches == 1) {
+          EXPECT_TRUE(tally.HasRenderedEveryPassWithin(1, kGateWait));
+        }
+      },
+      HoldingFilmOf(0, filmless, release));
+  AwaitAccepted();
+  auto products = MakeFrames(1, 2, 0);
+  const std::jthread closer([&] {
+    EXPECT_TRUE(filmless.IsOpenWithin(kGateWait));
+    failing.CloseControl();
+  });
+
+  RenderFrames(*workers, {}, products);
+
+  release.Open();
+  EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(tally.CamerasOf("failing"), std::set<std::uint32_t>({0}));
+  ExpectEveryPassMergedOnce(*products.at(0));
+  ExpectEveryPassOnce(*products.at(1), tally);
+  workers.reset();
+  EXPECT_EQ(ahead.Join(), ServiceEnd::kRunEnded);
+}
+
+// With no device of the coordinator's own, a worker moves to the second
+// product while the other still holds a block of the first, and reports
+// every pass of the second taken. It fails, its control connection
+// closed, once its film of the first product has been taken in and merged,
+// and before its film of the second arrives. Its film of the first product
+// stays merged, each of its passes once, and the passes of the second go
+// back, for the other worker to render once.
+TEST(FramesAheadTest, ALostWorkersFilmTakenInStaysMergedAndTheRestGoesBack) {
+  cluster::InMemoryNetwork network;
+  Tally tally;
+  auto workers = Workers::Start(network, OwnDevices::kNone);
+  Gate filmless;
+  Gate release;
+  // It holds its block of the first product, after its first batch, until
+  // the other holds its film of the second.
+  TestWorker slow(network, "slow", tally,
+                  [&](std::uint32_t camera, int batches) {
+                    if (camera == 0 && batches == 1) {
+                      EXPECT_TRUE(filmless.IsOpenWithin(kGateWait));
+                    }
+                  });
+  TestWorker failing(network, "failing", tally,
+                     AwaitingFirstPassOf(tally, "slow"),
+                     HoldingFilmOf(1, filmless, release));
+  AwaitAccepted();
+  auto products = MakeFrames(1, 2, 0);
+  Gate first_merged;
+  // Once the failing worker holds its film of the second product and the
+  // first product's render has taken its film of the first in.
+  const std::jthread closer([&] {
+    EXPECT_TRUE(filmless.IsOpenWithin(kGateWait));
+    EXPECT_TRUE(first_merged.IsOpenWithin(kGateWait));
+    failing.CloseControl();
+  });
+
+  RenderFrames(*workers, {}, products,
+               {.after_commit = {},
+                .stopped = nullptr,
+                .commit_ahead = false,
+                .after_render = [&](std::uint32_t camera) {
+                  if (camera == 0) {
+                    first_merged.Open();
+                  }
+                }});
+
+  release.Open();
+  EXPECT_EQ(failing.Join(), ServiceEnd::kCoordinatorLost);
+  EXPECT_EQ(tally.CamerasOf("failing"), std::set<std::uint32_t>({0, 1}));
+  ExpectEveryPassOnce(*products.at(0), tally);
+  ExpectEveryPassMergedOnce(*products.at(1));
+  workers.reset();
+  EXPECT_EQ(slow.Join(), ServiceEnd::kRunEnded);
 }
 
 }  // namespace

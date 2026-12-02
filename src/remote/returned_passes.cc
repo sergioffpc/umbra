@@ -6,9 +6,12 @@
 //
 // 1. Every member takes the lock. A block is cut from the last returned
 //    range when there is one, else taken from the counter, and its passes
-//    are added to those held; counting passes as rendered, or returning
-//    them, takes them off, and taking off more than are held is a fault
-//    that ends the process, since a pass would then render twice or never.
+//    are added to those held not reported taken. Counting passes reported
+//    taken moves them to those held counted, and uncounting moves them
+//    back; returning passes takes them off the first count, releasing the
+//    passes of a film off the second. Taking off more than a count has is
+//    a fault that ends the process, since a pass would then render twice
+//    or never.
 // 2. A device that found the counter exhausted cuts its batch from a
 //    returned range, or takes none when there is none, without waiting for
 //    the passes held: it leaves the product, and comes back for those
@@ -49,7 +52,7 @@ device::PassBatch ReturnedPasses::TakeBlock(std::uint32_t size) {
   }
   const device::PassBatch block =
       returned_.empty() ? passes_->Take(std::max(size, 1U)) : CutReturned(size);
-  held_ += block.size();
+  unreported_ += block.size();
   return block;
 }
 
@@ -58,33 +61,42 @@ void ReturnedPasses::Return(device::PassBatch range) {
     return;
   }
   const std::scoped_lock lock(mutex_);
-  Release(range.size(), "returned");
+  TakeOff(unreported_, range.size(), "returned");
   returned_.push_back(range);
-}
-
-std::uint64_t ReturnedPasses::Recall(device::PassBatch range) {
-  const std::scoped_lock lock(mutex_);
-  if (range.IsEmpty() || IsSpentLocked()) {
-    return 0;
-  }
-  returned_.push_back(range);
-  return range.size();
 }
 
 void ReturnedPasses::Count(std::uint64_t passes) {
   passes_->Count(passes);
   const std::scoped_lock lock(mutex_);
-  Release(passes, "counted");
+  TakeOff(unreported_, passes, "counted");
+  reported_ += passes;
+}
+
+void ReturnedPasses::Uncount(std::uint64_t passes) {
+  passes_->Uncount(passes);
+  const std::scoped_lock lock(mutex_);
+  TakeOff(reported_, passes, "uncounted");
+  unreported_ += passes;
+}
+
+void ReturnedPasses::Release(std::uint64_t passes) {
+  const std::scoped_lock lock(mutex_);
+  TakeOff(reported_, passes, "released");
 }
 
 bool ReturnedPasses::IsSpent() const {
   const std::scoped_lock lock(mutex_);
-  return IsSpentLocked();
+  return passes_->IsStopped() ||
+         (IsExhausted() && unreported_ == 0 && reported_ == 0);
 }
 
-bool ReturnedPasses::IsSpentLocked() const {
-  return passes_->IsStopped() || (returned_.empty() && held_ == 0 &&
-                                  passes_->taken() == passes_->count());
+bool ReturnedPasses::IsAllReported() const {
+  const std::scoped_lock lock(mutex_);
+  return passes_->IsStopped() || (IsExhausted() && unreported_ == 0);
+}
+
+bool ReturnedPasses::IsExhausted() const {
+  return returned_.empty() && passes_->taken() == passes_->count();
 }
 
 bool ReturnedPasses::HasReturned() const {
@@ -100,7 +112,8 @@ bool ReturnedPasses::HasPassAtHand() const {
 
 void ReturnedPasses::ForgetHeld() {
   const std::scoped_lock lock(mutex_);
-  held_ = 0;
+  unreported_ = 0;
+  reported_ = 0;
 }
 
 device::PassBatch ReturnedPasses::Take(std::uint32_t size) {
@@ -128,15 +141,16 @@ void ReturnedPasses::OnCounterStopped() {
   woken_->notify_all();
 }
 
-void ReturnedPasses::Release(std::uint64_t passes, std::string_view what) {
-  if (passes > held_) {
+void ReturnedPasses::TakeOff(std::uint64_t& count, std::uint64_t passes,
+                             std::string_view what) {
+  if (passes > count) {
     core::Log(core::LogLevel::kFatal, core::LogComponent::kCluster,
               std::format("the returned passes: {} passes {}, but only {} "
                           "held",
-                          passes, what, held_));
+                          passes, what, count));
     std::abort();
   }
-  held_ -= passes;
+  count -= passes;
 }
 
 device::PassBatch ReturnedPasses::CutReturned(std::uint32_t size) {

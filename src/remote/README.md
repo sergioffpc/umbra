@@ -46,13 +46,14 @@ Public headers (`include/umbra/remote/`):
   of work, before they run out, and how it stops handing them out when the
   worker leaves.
 - `returned_passes.h`: `ReturnedPasses`, where the coordinator keeps the
-  returned ranges of a product it renders and the passes of the blocks its
-  workers hold, beside the product's counter, which keeps it for as long
-  as the product lasts, under a lock of its own. Its
-  workers' blocks take a returned range before new passes, and the
-  coordinator's devices take from it once the counter has no new pass,
-  waiting while a block is held, so every pass is merged exactly once. The
-  passes a lost worker had counted come back to it recalled.
+  returned ranges of a product it renders and the passes held, those of
+  its workers' blocks until a film holding them is taken in, beside the
+  product's counter, which keeps it for as long as the product lasts,
+  under a lock of its own. Its workers' blocks take a returned range
+  before new passes, and the coordinator's devices take from it once the
+  counter has no new pass, coming back for what returns once they have
+  left, so every pass is merged exactly once. A lost worker's passes in no film taken in
+  come back to it as a leave's do.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
 

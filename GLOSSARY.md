@@ -125,7 +125,8 @@ first change set as it was sent, until a later one applies.
 **Returned range**:
 Sample passes of a block the coordinator handed out and must hand out
 again: the passes a worker that leaves did not render, the rest of the
-block it was rendering and every block after it. They join a list the
+block it was rendering and every block after it, and those of a worker
+that fails that are in no film taken in. They join a list the
 coordinator keeps beside the product's counter. A worker that asks for a
 block takes a returned range before new passes, and a device of the
 coordinator takes one once the counter has no new pass, coming back to the

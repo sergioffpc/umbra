@@ -186,6 +186,16 @@ class PassCounter {
     }
   }
 
+  // Takes `passes` that Count counted back off the progress, if any: those
+  // of a worker lost before its film holding them arrived, which render
+  // again and are counted again, so that the progress counts each pass
+  // once.
+  void Uncount(std::uint64_t passes) {
+    if (progress_ != nullptr) {
+      progress_->Remove(passes);
+    }
+  }
+
   // Hands out no pass any more, as a run that suspends or is cancelled
   // asks (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): every
   // device finishes the batch it renders and takes no other, and what

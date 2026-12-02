@@ -70,13 +70,14 @@
 //    and its stints went to has its film in, or was lost, and the passes
 //    are spent or no worker can render one of them any more. Then it closes
 //    the product and its stints, so a late request gets an empty block,
-//    takes the films in, counting their passes, combines each member's
+//    takes the films in, holding their passes no more, combines each member's
 //    films of the product into one, merges them in the order of session ids
 //    into its own, keeps each member's figures by the product's counter,
 //    and forgets the member's part in it.
 // 9. A leave makes the member one that left. Of the blocks recorded for it
 //    in the product it rendered last, the first passes, as many as it says
-//    it took, are counted as rendered, and the rest are returned ranges.
+//    it took, are counted as taken, held until its film is taken in, and
+//    the rest are returned ranges.
 //    The leave is answered with the end of the run, after which the member
 //    closes, once every film it still owes has arrived: of the products it
 //    asked blocks of, which it sent before the leave. Its close may then
@@ -87,9 +88,10 @@
 //     left; or when a send to it fails. Under the lock, unless it left or
 //     the run has ended, it becomes one lost, and gives back, in each
 //     product open, the passes of its blocks after those of a film taken
-//     in: recalled when it counted them, returned when held. Its
-//     connections are closed, so that its readers end, and a send blocked
-//     on them returns. A film of a member lost is dropped.
+//     in, which are still held, as a leave does, those it reported taken
+//     taken off the progress first. Its connections are closed, so that
+//     its readers end, and a send blocked on them returns. A film of a
+//     member lost is dropped.
 // 11. Halt marks the render halted, under the lock, and wakes the waits on
 //     changed_ that look at it: StartRun's, RecordSent's and AwaitRoomFor's.
 // 12. The destructor stops its threads, sends every member the end of the
@@ -516,14 +518,14 @@ struct Workers::Film {
 struct Workers::Part {
   // What its connections had carried as it moved to the product.
   LinkCounters start;
-  // The passes it has counted into the progress.
+  // The passes it has reported taken, counted into the progress.
   std::uint64_t counted = 0;
   // The passes of its film, once Render has taken it in: the first of its
-  // blocks, those that reach the merge.
+  // blocks, those that reach the merge, and held no more.
   std::uint64_t filmed = 0;
   // The blocks handed to it, in the order sent, which is the order it takes
-  // them in: its first `counted` passes are rendered, and the rest may come
-  // back.
+  // them in: its first `counted` passes are taken, its first `filmed` in
+  // its film, and every pass after those may come back.
   std::vector<device::PassBatch> blocks;
   // Its request for a block that it had no pass at hand for, kept until
   // it has one, or may move on.
@@ -1212,7 +1214,7 @@ void Workers::EndOfData(const Member& member) {
 }
 
 void Workers::Lose(const Member& member, std::string_view why) {
-  LostPasses passes;
+  std::uint64_t returned = 0;
   {
     const std::scoped_lock lock(mutex_);
     MemberState& state = StateOf(member);
@@ -1223,7 +1225,7 @@ void Workers::Lose(const Member& member, std::string_view why) {
       return;
     }
     if (state.role == MemberState::Role::kRendering) {
-      passes = ReturnLost(member, state);
+      returned = ReturnLost(member, state);
     }
     state.role = MemberState::Role::kLost;
     state.link = MemberState::Link::kClosed;
@@ -1237,32 +1239,24 @@ void Workers::Lose(const Member& member, std::string_view why) {
   member.control->Close();
   member.data->Close();
   FlushOutboxes();
-  WarnLost(member, why, passes);
+  WarnLost(member, why, returned);
 }
 
 void Workers::WarnLost(const Member& member, std::string_view why,
-                       const LostPasses& passes) {
+                       std::uint64_t returned) {
   UMBRA_LOG_WARNING(kCluster,
                     "{} failed: {}; it renders nothing more of the "
                     "run{}",
                     member.Describe(), why,
-                    passes.returned > 0
+                    returned > 0
                         ? std::format(", and {} passes of its products go to "
                                       "the others",
-                                      core::FormatCount(passes.returned))
+                                      core::FormatCount(returned))
                         : std::string());
-  if (passes.lost > 0) {
-    UMBRA_LOG_WARNING(kCluster,
-                      "{}: {} passes it rendered came after every other "
-                      "device had finished their product; it has fewer "
-                      "samples than it asks for",
-                      member.Describe(), core::FormatCount(passes.lost));
-  }
 }
 
-Workers::LostPasses Workers::ReturnLost(const Member& member,
-                                        MemberState& state) {
-  LostPasses passes;
+std::uint64_t Workers::ReturnLost(const Member& member, MemberState& state) {
+  std::uint64_t returned = 0;
   for (auto& [number, part] : state.parts) {
     const auto product = products_.find(number);
     if (product == products_.end() ||
@@ -1270,38 +1264,37 @@ Workers::LostPasses Workers::ReturnLost(const Member& member,
       continue;
     }
     part.kept.reset();
-    const LostPasses lost = ReturnLost(part, *product->second->returns);
-    product->second->returned += lost.returned;
-    passes.returned += lost.returned;
-    passes.lost += lost.lost;
+    const std::uint64_t part_returned =
+        ReturnLost(part, *product->second->returns);
+    product->second->returned += part_returned;
+    returned += part_returned;
   }
-  return passes;
+  return returned;
 }
 
-Workers::LostPasses Workers::ReturnLost(Part& part, ReturnedPasses& returns) {
+std::uint64_t Workers::ReturnLost(Part& part, ReturnedPasses& returns) {
   // Its blocks, in the order sent: the first `filmed` passes are in its
-  // film, merged; the passes it counted after them were in no film taken
-  // in, so they are recalled; those it never counted were held, and return
-  // as a leave's do.
-  LostPasses passes;
+  // film, merged, and every pass after them is still held, in no film taken
+  // in, so it returns as a leave's do. Those it reported taken are taken
+  // off the progress first, which counts them again as they render again.
+  if (part.counted > part.filmed) {
+    returns.Uncount(part.counted - part.filmed);
+    part.counted = part.filmed;
+  }
+  std::uint64_t returned = 0;
   std::uint64_t start = 0;
   for (device::PassBatch& block : part.blocks) {
     const std::uint64_t end = start + block.size();
-    const device::PassBatch counted =
-        Slice(block, start, part.filmed, part.counted);
-    const std::uint64_t recalled = returns.Recall(counted);
-    passes.returned += recalled;
-    passes.lost += counted.size() - recalled;
-    const device::PassBatch held = Slice(block, start, part.counted, end);
+    const device::PassBatch held = Slice(block, start, part.filmed, end);
     returns.Return(held);
-    passes.returned += held.size();
+    returned += held.size();
     // What is left of the block is what its film holds of it.
     block = Slice(block, start, 0, part.filmed);
     start = end;
   }
   std::erase_if(part.blocks,
                 [](const device::PassBatch& block) { return block.IsEmpty(); });
-  return passes;
+  return returned;
 }
 
 void Workers::Handle(Member& member, const cluster::Received& received) {
@@ -1462,12 +1455,14 @@ std::optional<device::PassBatch> Workers::TakeFor(MemberState& state,
     part.blocks.push_back(block);
     return block;
   }
-  // Spent, the passes stay so: only a block held can come back, and none
-  // is. With none at hand, the worker moves on when a later product has
-  // passes for it, or goes back to an earlier one no other worker would
-  // render; it waits for a block to come back otherwise.
+  // Every pass reported taken, none comes back but through a worker's
+  // failure, and the worker's film, which only an empty block lets it
+  // send, is what holds its passes no more. With none at hand, the worker
+  // moves on when a later product has passes for it, or goes back to an
+  // earlier one no other worker would render; it waits for a block to come
+  // back otherwise.
   const std::uint32_t number = product.stint_of.value_or(product.number);
-  if (returned.IsSpent() || HasPlaceAfter(state, number) ||
+  if (returned.IsAllReported() || HasPlaceAfter(state, number) ||
       PlaceBehind(state, number) != nullptr) {
     return block;
   }
@@ -1485,7 +1480,7 @@ void Workers::CountTaken(MemberState& state, Part& part,
     return;
   }
   // The passes its devices have taken count into the progress as they are
-  // reported, each once, and are held no more.
+  // reported, each once, and stay held until its film is taken in.
   if (taken > part.counted) {
     returns.Count(taken - part.counted);
     part.counted = taken;
@@ -2061,7 +2056,7 @@ void Workers::AwaitRoomFor(const device::PassCounter& passes,
 
 bool Workers::HasRoom() const {
   if (products_.empty() || std::ranges::all_of(products_, [](const auto& open) {
-        return open.second->returns->IsSpent();
+        return open.second->returns->IsAllReported();
       })) {
     return true;
   }
@@ -2224,11 +2219,12 @@ std::expected<bool, Error> Workers::TakeFilms(
     const auto film = state.films.find(product.number);
     // Lost before its film was taken in, its passes have gone back, every
     // one: the film would merge them twice. One whose data connection
-    // closed after it left owes none.
+    // closed after it left owes none; see ReturnUnfilmed.
     TakenFilm taken_film{.member = member, .number = product.number};
     if (state.role == MemberState::Role::kLost ||
         (film == state.films.end() &&
          state.data == MemberState::Link::kClosed)) {
+      product.returned += ReturnUnfilmed(state, product);
       taken.emplace(key, taken_film);
       continue;
     }
@@ -2258,21 +2254,33 @@ std::expected<void, Error> Workers::TakeIn(const Member& member,
                           product.layout.floats)));
   }
   Part& part = state.parts[product.number];
-  part.filmed = film.passes;
-  if (film.passes <= part.counted) {
-    return {};
-  }
   // A film of more passes than were handed out would have the counter count
-  // passes it never held.
+  // and release passes it never held.
   if (film.passes > part.Handed()) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable,
               std::format("{}: its film holds {} passes, of {} handed to it",
                           member.Describe(), film.passes, part.Handed())));
   }
-  product.returns->Count(film.passes - part.counted);
-  part.counted = film.passes;
+  if (film.passes > part.counted) {
+    product.returns->Count(film.passes - part.counted);
+    part.counted = film.passes;
+  }
+  // Its passes reach the merge: no failure of the member's can take them
+  // back any more.
+  product.returns->Release(film.passes);
+  part.filmed = film.passes;
   return {};
+}
+
+std::uint64_t Workers::ReturnUnfilmed(MemberState& state,
+                                      const Product& product) {
+  // A member that left sent every film it owes before its leave, and one
+  // lost has given its passes back already, so this gives back none but
+  // when a film went missing: the passes it held go back as a lost one's.
+  const auto part = state.parts.find(product.number);
+  return part == state.parts.end() ? 0
+                                   : ReturnLost(part->second, *product.returns);
 }
 
 bool Workers::HasWorkerToWaitFor(const Product& product) const {
