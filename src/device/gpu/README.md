@@ -16,7 +16,8 @@ Public headers (`include/umbra/device/gpu/`):
   batch in one launch over the whole data window and waits for it before it
   takes the next, so each batch is recorded on the host, into the device's
   `BatchLog` when it records, then has the module copy the film into host
-  memory: once after the last batch, or after every batch for a display.
+  memory: once after the last batch, and after a batch when a
+  `CopyRequest` asks.
   The module is looked up in `lib/` next to the `bin/` directory of the
   executable.
 - `module_abi.h`: the table of functions the module exports through its one C

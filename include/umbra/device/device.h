@@ -140,7 +140,8 @@ class Device {
   // takes batches of passes from `passes` until none is left and renders
   // each into its own film, as a running mean over the passes it renders,
   // then writes its film and its count of passes into `film`, once after
-  // its last batch or, as `frame` asks for a display, after every batch
+  // its last batch and, whenever `frame`'s copy request asks, after the
+  // batch it is rendering
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   // Other devices take the other passes at the same time. A device that
   // takes no pass leaves `film` with none. Each batch it renders goes into

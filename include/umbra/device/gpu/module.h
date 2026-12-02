@@ -101,8 +101,9 @@ class UMBRA_OWNER Module {
   // the module: the module must stay loaded while it lives. It renders a
   // product in batches of kPassesPerLaunch sample passes, one launch each
   // over the whole data window, and copies its film into host memory once
-  // the counter is exhausted, or after every batch for a display. Fails with
-  // kUnavailable, and the cause, when the GPU cannot be used.
+  // the counter is exhausted, and after a batch when a copy request asks
+  // (device::CopyRequest). Fails with kUnavailable, and the cause, when the
+  // GPU cannot be used.
   [[nodiscard]] std::expected<std::unique_ptr<device::Device>, core::Error>
   CreateDevice(int ordinal) const UMBRA_LIFETIMEBOUND;
 

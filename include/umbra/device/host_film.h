@@ -2,8 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The film a device hands the host for each render product, how it hands
-// it over, after its last batch or after a batch when a display or a copy
-// request asks, and the merge of the devices' films into the render buffers
+// it over, after its last batch or after a batch when a copy request asks,
+// and the merge of the devices' films into the render buffers
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). This
 // file owns the theory of the merge; see include/umbra/device/film.h for
 // the film in the device's memory and its running mean, and
@@ -19,9 +19,10 @@
 // render buffers: each value the mean of the devices' means weighted by
 // their counts, which is the mean of all the samples. It merges them in a
 // fixed order, so the same counts give the same image; one device gives the
-// same image bit for bit from run to run. A display, when there is one, has
-// each device also copy its film to the host after every batch, and shows
-// the merge of those copies while the passes go.
+// same image bit for bit from run to run. A display, when there is one, asks
+// the devices for copies of their films every few hundred milliseconds, as
+// a checkpoint does (CopyRequest), and shows the merge of those copies while
+// the passes go.
 
 #ifndef UMBRA_DEVICE_HOST_FILM_H_
 #define UMBRA_DEVICE_HOST_FILM_H_
@@ -46,12 +47,14 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device {
 
 // How the host asks the devices for copies of their films while they render
-// a product, as a periodic checkpoint does
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it raises the
-// request, and each device copies its film to the host after the batch it
-// is rendering, stamping the copy with the request it answers. The
-// devices never wait for the host, and the host never stops them: a
-// request costs each device one copy of its film, between two batches.
+// a product, as a display does every few hundred milliseconds and a periodic
+// checkpoint does (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it
+// raises the request, and each device copies its film to the host after the
+// batch it is rendering, stamping the copy with the request it answers. A
+// copy answers every request raised before it, whoever raised them. The
+// devices never wait for the host, and the host never stops them: a request
+// costs each device one copy of its film, between two batches, and a device
+// that nothing asks copies its film only after its last batch.
 class CopyRequest {
  public:
   // Asks for a copy of every film, and gives the request's number, which
@@ -143,10 +146,9 @@ class HostFilm {
 
 // What a device's loop over its batches hands the host: it keeps the
 // passes the device's film holds, batch after batch, and copies the film
-// into the HostFilm after a batch whenever the frame mirrors every batch
-// or a copy request (CopyRequest) is new, and after the last batch when
-// no copy holds it yet. Every device that renders on this machine drives
-// it the same way:
+// into the HostFilm after a batch whenever a copy request (CopyRequest) is
+// new, and after the last batch when no copy holds it yet. Every device
+// that renders on this machine drives it the same way:
 //
 //   FilmHandOff hand_off(frame, host);
 //   passes.ForEachBatch(size, log, [&](PassBatch batch) {
@@ -181,20 +183,16 @@ class FilmHandOff {
   }
 
   // `batch` has been rendered into the device's film, of `floats` floats:
-  // counts its passes, and copies the film with `copy` when the frame
-  // mirrors every batch or a new copy request has been raised. Between two
-  // batches, off the hot path: counting a batch that touches no range held
-  // may allocate.
+  // counts its passes, and copies the film with `copy` when a new copy
+  // request has been raised. Between two batches, off the hot path:
+  // counting a batch that touches no range held may allocate.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> AfterBatch(
       PassBatch batch, std::uint64_t floats, const Copier& copy) {
     held_.Add(batch);
     const std::uint64_t request =
         frame_->copies != nullptr ? frame_->copies->generation() : 0;
-    last_ =
-        frame_->mirroring == FilmMirroring::kEveryBatch || request != served_
-            ? LastBatch::kCopied
-            : LastBatch::kKept;
+    last_ = request != served_ ? LastBatch::kCopied : LastBatch::kKept;
     if (last_ == LastBatch::kKept) {
       return {};
     }
