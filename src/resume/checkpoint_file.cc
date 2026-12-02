@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a checkpoint file is written; the file is described in checkpoint.h,
-// and the thread that writes one every interval in checkpoint_thread.h.
+// How a checkpoint file is written; the file is described in
+// include/umbra/resume/checkpoint_file.h.
 //
 // 1. Lay the checkpoint out as parts, one per var of each product, with the
 //    run's identity and the product's passes and resolution in every
@@ -10,12 +10,10 @@
 // 2. Write them through the OpenImageIO bridge, which flushes the file and
 //    renames it over the last.
 
-#include "checkpoint.h"
+#include "umbra/resume/checkpoint_file.h"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -23,7 +21,6 @@
 #include <format>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -39,7 +36,7 @@
 #include "umbra/device/film.h"
 #include "umbra/ext/oiio/oiio.h"
 
-namespace umbra {
+namespace umbra::resume {
 namespace {
 
 using ::umbra::core::Error;
@@ -240,44 +237,6 @@ std::expected<std::string, Error> DigestOf(const delegate::LayerSource& layer) {
 
 }  // namespace
 
-std::expected<std::chrono::seconds, Error> ParseInterval(
-    std::string_view text) {
-  const auto invalid = [text] {
-    return Error(ErrorCode::kInvalidArgument,
-                 std::format("render: --checkpoint-interval: '{}' is no "
-                             "interval: a whole number above 0, then s, m or "
-                             "h (10m)",
-                             text));
-  };
-  std::uint64_t count = 0;
-  const char* const begin = std::to_address(text.begin());
-  const auto [end, error] =
-      std::from_chars(begin, std::to_address(text.end()), count);
-  if (error != std::errc() || end == begin || count == 0) {
-    return std::unexpected(invalid());
-  }
-  const std::string_view unit =
-      text.substr(static_cast<std::size_t>(std::distance(begin, end)));
-  constexpr std::uint64_t kSecondsPerMinute = 60;
-  constexpr std::uint64_t kSecondsPerHour = 3600;
-  std::uint64_t scale = 0;
-  if (unit.empty() || unit == "s") {
-    scale = 1;
-  } else if (unit == "m") {
-    scale = kSecondsPerMinute;
-  } else if (unit == "h") {
-    scale = kSecondsPerHour;
-  } else {
-    return std::unexpected(invalid());
-  }
-  // A year of seconds is far beyond any render, and far within the type.
-  constexpr std::uint64_t kLongest = 366ULL * 24 * kSecondsPerHour;
-  if (count > kLongest / scale) {
-    return std::unexpected(invalid());
-  }
-  return std::chrono::seconds(static_cast<std::int64_t>(count * scale));
-}
-
 std::string CanonicalScenePath(std::string_view path) {
   std::error_code error;
   const std::filesystem::path canonical =
@@ -359,4 +318,4 @@ std::expected<void, Error> RemoveCheckpoint(std::string_view path) {
   return {};
 }
 
-}  // namespace umbra
+}  // namespace umbra::resume

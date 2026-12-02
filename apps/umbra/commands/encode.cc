@@ -19,13 +19,13 @@
 #include "command_line.h"
 #include "commands/command.h"
 #include "movies.h"
-#include "run_directory.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/delegate/session.h"
 #include "umbra/ext/ffmpeg/movie.h"
 #include "umbra/movie/encode.h"
+#include "umbra/resume/run_directory.h"
 
 namespace umbra::commands {
 namespace {
@@ -41,9 +41,9 @@ struct EncodeRequest {
   delegate::LoadOptions options;
   // The root of the run directories, of --root, or kDefaultRoot; viewing
   // argv or static.
-  std::string_view root = kDefaultRoot;
+  std::string_view root = resume::kDefaultRoot;
   // Whether --overwrite encodes a movie again when it exists.
-  Overwrite overwrite = Overwrite::kNo;
+  resume::Overwrite overwrite = resume::Overwrite::kNo;
   // The layer of --layer, or empty for the default; viewing argv.
   std::string_view layer;
 };
@@ -62,9 +62,10 @@ std::expected<EncodeRequest, Error> ParseEncode(
               .settings = std::string(encode.Value("settings")),
               .directory = {},
           },
-      .root = encode.Count("root") > 0 ? encode.Value("root") : kDefaultRoot,
-      .overwrite =
-          encode.Count("overwrite") > 0 ? Overwrite::kYes : Overwrite::kNo,
+      .root = encode.Count("root") > 0 ? encode.Value("root")
+                                       : resume::kDefaultRoot,
+      .overwrite = encode.Count("overwrite") > 0 ? resume::Overwrite::kYes
+                                                 : resume::Overwrite::kNo,
       .layer = encode.Value("layer"),
   };
   if (request.root.empty()) {
@@ -148,8 +149,8 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
     return std::unexpected(Failure(plan.error()));
   }
   const std::filesystem::path directory =
-      RunDirectory(request.root, request.scene, plan->settings);
-  if (auto completed = CheckCompletedRun(directory, request.root);
+      resume::RunDirectory(request.root, request.scene, plan->settings);
+  if (auto completed = resume::CheckCompletedRun(directory, request.root);
       !completed.has_value()) {
     return std::unexpected(Refused(completed.error()));
   }

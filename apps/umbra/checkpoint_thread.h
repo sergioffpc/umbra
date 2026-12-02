@@ -2,7 +2,8 @@
 // Copyright The Umbra Authors
 //
 // The thread that writes a run's checkpoint while it renders, and the one
-// written as it suspends; the file itself is described in checkpoint.h.
+// written as it suspends, with the interval of --checkpoint-interval; the
+// file itself is described in include/umbra/resume/checkpoint_file.h.
 //
 // While the run renders, the thread writes one every interval, 10 minutes by
 // default: it takes the checkpoint of the frames in progress from the
@@ -13,8 +14,8 @@
 // interval is warned about, as it then costs the render time a user notices.
 // The devices never wait for it.
 //
-// It is apart from checkpoint.h so that what writes and reads the file needs
-// no session: only this reaches into the render delegate.
+// It is apart from the module resume so that what writes and reads the file
+// needs no session: only this reaches into the render delegate.
 
 #ifndef UMBRA_APPS_UMBRA_CHECKPOINT_THREAD_H_
 #define UMBRA_APPS_UMBRA_CHECKPOINT_THREAD_H_
@@ -27,18 +28,30 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 
-#include "checkpoint.h"
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
+#include "umbra/resume/checkpoint_file.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
+
+// How often a run writes its checkpoint by default: a crash loses at most
+// this much of the render.
+inline constexpr std::chrono::seconds kDefaultCheckpointInterval{600};
+
+// The interval of `text`, --checkpoint-interval's value: a whole number
+// above 0 followed by its unit, "s", "m" or "h" ("90s", "10m", "2h"), or
+// alone for seconds, at most a year. Fails with kInvalidArgument, naming
+// the option, for anything else.
+[[nodiscard]] std::expected<std::chrono::seconds, core::Error> ParseInterval(
+    std::string_view text);
 
 // The share of the interval a checkpoint may take before it is warned
 // about.
@@ -51,7 +64,7 @@ class Checkpoints {
   // Writes the checkpoints of `session`'s run, which `identity` is, at
   // `path`, every `interval` from now; `session` outlives it.
   Checkpoints(delegate::Session& session UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::string path, CheckpointIdentity identity,
+              std::string path, resume::CheckpointIdentity identity,
               std::chrono::seconds interval);
   Checkpoints(const Checkpoints&) = delete;
   Checkpoints& operator=(const Checkpoints&) = delete;
@@ -99,7 +112,7 @@ class Checkpoints {
   delegate::Session* session_;
   // Where it writes, and what it says of the run.
   std::string path_;
-  CheckpointIdentity identity_;
+  resume::CheckpointIdentity identity_;
   // How often it writes.
   std::chrono::seconds interval_;
   // Held while a checkpoint is written, so that two never overlap.

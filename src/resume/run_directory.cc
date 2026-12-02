@@ -13,8 +13,10 @@
 //    PrepareRunDirectory looks again, since time has passed: it creates a
 //    missing directory, its parents with it, and with --overwrite lists
 //    the entries, then removes each, recursively, and keeps the directory.
+// 4. CheckResumable and CheckCompletedRun look for the checkpoint, the
+//    one file that tells a run that has not completed.
 
-#include "run_directory.h"
+#include "umbra/resume/run_directory.h"
 
 #include <cstdint>
 #include <expected>
@@ -29,7 +31,7 @@
 #include "umbra/core/error.h"
 #include "umbra/delegate/session.h"
 
-namespace umbra {
+namespace umbra::resume {
 namespace {
 
 using ::umbra::core::Error;
@@ -196,4 +198,37 @@ std::expected<void, Error> PrepareRunDirectory(
   return {};
 }
 
-}  // namespace umbra
+std::expected<void, Error> CheckCompletedRun(
+    const std::filesystem::path& directory, std::string_view root) {
+  std::error_code error;
+  const std::filesystem::file_status status =
+      std::filesystem::status(directory, error);
+  if (status.type() == std::filesystem::file_type::not_found) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("encode: there is no run directory '{}'; render the scene "
+                    "first, or give the --root it was rendered under (now "
+                    "'{}')",
+                    directory.string(), root)));
+  }
+  if (error != std::error_code() ||
+      status.type() != std::filesystem::file_type::directory) {
+    return std::unexpected(Error(
+        ErrorCode::kUnavailable,
+        std::format("encode: cannot use the run directory '{}': {}",
+                    directory.string(),
+                    error != std::error_code() ? error.message()
+                                               : "it is not a directory")));
+  }
+  if (std::filesystem::exists(directory / kCheckpointFile, error)) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("encode: the run in '{}' has not completed: it holds a "
+                    "checkpoint, so it is suspended, failed or still "
+                    "rendering; continue it with 'umbra render --resume'",
+                    directory.string())));
+  }
+  return {};
+}
+
+}  // namespace umbra::resume

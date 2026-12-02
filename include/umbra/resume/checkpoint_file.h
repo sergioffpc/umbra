@@ -2,11 +2,11 @@
 // Copyright The Umbra Authors
 //
 // The checkpoint of a run as a file: `checkpoint` in the run directory
-// (run_directory.h), one multipart OpenEXR file
+// (include/umbra/resume/run_directory.h), one multipart OpenEXR file
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
-// docs/adr/0030-a-run-writes-into-its-own-directory.md). What a checkpoint
-// holds, and why, is in include/umbra/delegate/checkpoint.h; the thread that
-// writes one while the run renders is in checkpoint_thread.h.
+// docs/adr/0030-a-run-writes-into-its-own-directory.md). This file owns its
+// layout. What a checkpoint holds, and why, is in
+// include/umbra/delegate/checkpoint.h.
 //
 // The file has one part per render var of each product of each frame in
 // progress, at most two (docs/adr/0027-devices-run-one-frame-ahead.md),
@@ -45,16 +45,13 @@
 // The file has no `.exr` suffix, so that a glob of the run's images never
 // takes it for a frame; tev and `oiiotool --info` read it by its contents.
 // It is written beside the old one, flushed and renamed over it, so a crash
-// leaves the previous checkpoint whole. `umbra render --resume` reads it
-// back (resume.h).
-//
-// The thread that writes one every interval while the run renders is in
-// checkpoint_thread.h.
+// leaves the previous checkpoint whole. A resumed run reads it back
+// (include/umbra/resume/resume.h).
 
-#ifndef UMBRA_APPS_UMBRA_CHECKPOINT_H_
-#define UMBRA_APPS_UMBRA_CHECKPOINT_H_
+#ifndef UMBRA_RESUME_CHECKPOINT_FILE_H_
+#define UMBRA_RESUME_CHECKPOINT_FILE_H_
 
-#include <chrono>
+#include <cstdint>
 #include <expected>
 #include <span>
 #include <string>
@@ -69,18 +66,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra {
-
-// How often a run writes its checkpoint by default: a crash loses at most
-// this much of the render.
-inline constexpr std::chrono::seconds kDefaultCheckpointInterval{600};
-
-// The interval of `text`, --checkpoint-interval's value: a whole number
-// above 0 followed by its unit, "s", "m" or "h" ("90s", "10m", "2h"), or
-// alone for seconds. Fails with kInvalidArgument, naming the option, for
-// anything else.
-[[nodiscard]] std::expected<std::chrono::seconds, core::Error> ParseInterval(
-    std::string_view text);
+namespace umbra::resume {
 
 // What a checkpoint says of the run it belongs to, besides its frame: what
 // a resumed run must match to continue it.
@@ -129,8 +115,8 @@ inline constexpr std::int32_t kMostFramesInProgress = 2;
 [[nodiscard]] std::expected<void, core::Error> RemoveCheckpoint(
     std::string_view path);
 
-}  // namespace umbra
+}  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_CHECKPOINT_H_
+#endif  // UMBRA_RESUME_CHECKPOINT_FILE_H_

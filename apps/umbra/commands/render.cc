@@ -34,7 +34,6 @@
 #include <utility>
 #include <vector>
 
-#include "checkpoint.h"
 #include "checkpoint_thread.h"
 #include "command_line.h"
 #include "commands/command.h"
@@ -42,8 +41,6 @@
 #include "devices.h"
 #include "frames.h"
 #include "product_file.h"
-#include "resume.h"
-#include "run_directory.h"
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/cluster/message.h"
@@ -64,12 +61,17 @@
 #include "umbra/ext/mdns/socket.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/remote/workers.h"
+#include "umbra/resume/checkpoint_file.h"
+#include "umbra/resume/resume.h"
+#include "umbra/resume/run_directory.h"
 
 namespace umbra::commands {
 namespace {
 
 using core::Error;
 using core::ErrorCode;
+using resume::kDefaultRoot;
+using resume::Overwrite;
 
 // The block a render starts with, on stderr: umbra's version and build, and
 // the devices it renders on. -q hides it.
@@ -116,9 +118,9 @@ struct RenderRequest {
   std::optional<umbra::TevAddress> display;
   // The root of the run directories, of --root, or kDefaultRoot; viewing
   // argv or static.
-  std::string_view root = umbra::kDefaultRoot;
+  std::string_view root = kDefaultRoot;
   // Whether --overwrite empties the run directory first.
-  umbra::Overwrite overwrite = umbra::Overwrite::kNo;
+  Overwrite overwrite = Overwrite::kNo;
   // Whether --resume continues the run of the run directory.
   RunStart start = RunStart::kNew;
   // Whether --stats asks for the report.
@@ -174,7 +176,7 @@ std::expected<void, Error> ParseResume(const cli::ParsedCommand& render,
   if (render.Count("resume") == 0) {
     return {};
   }
-  if (request.overwrite == umbra::Overwrite::kYes) {
+  if (request.overwrite == Overwrite::kYes) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
                                  "render: --resume continues the run of the "
                                  "run directory, which --overwrite deletes; "
@@ -245,10 +247,9 @@ std::expected<RenderRequest, Error> ParseRender(
       .step = 1.0,
       .devices = render.Value("devices"),
       .display = std::move(*display),
-      .root =
-          render.Count("root") > 0 ? render.Value("root") : umbra::kDefaultRoot,
-      .overwrite = render.Count("overwrite") > 0 ? umbra::Overwrite::kYes
-                                                 : umbra::Overwrite::kNo,
+      .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
+      .overwrite =
+          render.Count("overwrite") > 0 ? Overwrite::kYes : Overwrite::kNo,
       .start = RunStart::kNew,
       .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
       .checkpoint_interval = umbra::kDefaultCheckpointInterval,
@@ -371,10 +372,10 @@ struct RunPlan {
 std::expected<std::optional<RunReport>, int> StartRun(
     const RunPlan& plan, const RenderRequest& request) {
   const std::filesystem::path directory(plan.options.directory);
-  if (auto prepared =
-          request.start == RunStart::kResume
-              ? std::expected<void, Error>()
-              : umbra::PrepareRunDirectory(directory, request.overwrite);
+  if (auto prepared = request.start == RunStart::kResume
+                          ? std::expected<void, Error>()
+                          : umbra::resume::PrepareRunDirectory(
+                                directory, request.overwrite);
       !prepared.has_value()) {
     return std::unexpected(prepared.error().code() ==
                                    ErrorCode::kInvalidArgument
@@ -435,17 +436,17 @@ std::expected<void, Error> HandleRunSignals() {
 // `session`: umbra's version and commit, the scene's canonical path, the
 // settings and a digest of each of the stage's layers. Fails when a layer
 // cannot be read.
-std::expected<umbra::CheckpointIdentity, Error> CheckpointIdentityOf(
+std::expected<umbra::resume::CheckpointIdentity, Error> CheckpointIdentityOf(
     const RenderRequest& request, const RunPlan& plan,
     const umbra::delegate::Session& session) {
-  auto layers = umbra::DigestLayers(session.Layers());
+  auto layers = umbra::resume::DigestLayers(session.Layers());
   if (!layers.has_value()) {
     return std::unexpected(layers.error());
   }
-  return umbra::CheckpointIdentity{
+  return umbra::resume::CheckpointIdentity{
       .umbra = std::string(umbra::core::Version()),
       .commit = ShortCommit(umbra::core::GetBuildInfo().commit),
-      .scene = umbra::CanonicalScenePath(request.scene),
+      .scene = umbra::resume::CanonicalScenePath(request.scene),
       .settings = plan.settings_path,
       .layers = *std::move(layers),
   };
@@ -490,7 +491,8 @@ int EndRun(const umbra::delegate::Session& session,
   if (requested == umbra::delegate::RunStop::kSuspend) {
     return Suspend(checkpoints, path);
   }
-  if (auto removed = umbra::RemoveCheckpoint(path); !removed.has_value()) {
+  if (auto removed = umbra::resume::RemoveCheckpoint(path);
+      !removed.has_value()) {
     return Failure(removed.error());
   }
   if (requested == umbra::delegate::RunStop::kCancel) {
@@ -507,9 +509,9 @@ int EndRun(const umbra::delegate::Session& session,
 // `session`, as CheckpointIdentityOf gives it, when a checkpoint is written
 // or resumed from; none for a new run with --no-checkpoint, so that its
 // layers are not digested for nothing. Fails as CheckpointIdentityOf does.
-std::expected<std::optional<umbra::CheckpointIdentity>, Error> IdentityIfUsed(
-    const RenderRequest& request, const RunPlan& plan,
-    const umbra::delegate::Session& session) {
+std::expected<std::optional<umbra::resume::CheckpointIdentity>, Error>
+IdentityIfUsed(const RenderRequest& request, const RunPlan& plan,
+               const umbra::delegate::Session& session) {
   if (!request.checkpoint_interval.has_value() &&
       request.start == RunStart::kNew) {
     return std::nullopt;
@@ -522,24 +524,12 @@ std::expected<std::optional<umbra::CheckpointIdentity>, Error> IdentityIfUsed(
 std::unique_ptr<umbra::Checkpoints> StartCheckpoints(
     const RenderRequest& request, umbra::delegate::Session& session,
     const std::string& path,
-    const std::optional<umbra::CheckpointIdentity>& identity) {
+    const std::optional<umbra::resume::CheckpointIdentity>& identity) {
   if (!request.checkpoint_interval.has_value() || !identity.has_value()) {
     return nullptr;
   }
   return std::make_unique<umbra::Checkpoints>(session, path, *identity,
                                               *request.checkpoint_interval);
-}
-
-// The index among `frames` of the frame `frame`, as a checkpoint names it,
-// if it is one of them.
-std::optional<std::uint64_t> IndexOf(const umbra::Frames& frames,
-                                     std::optional<double> frame) {
-  for (std::uint64_t index = 0; index < frames.count(); ++index) {
-    if (frames.At(index) == frame) {
-      return index;
-    }
-  }
-  return std::nullopt;
 }
 
 // Where the run of `request`, whose plan is `plan`, starts in `session`:
@@ -553,12 +543,12 @@ std::optional<std::uint64_t> IndexOf(const umbra::Frames& frames,
 std::expected<std::uint64_t, int> ResumeAt(
     const RenderRequest& request, const RunPlan& plan,
     umbra::delegate::Session& session,
-    const std::optional<umbra::CheckpointIdentity>& identity,
+    const std::optional<umbra::resume::CheckpointIdentity>& identity,
     const std::string& path) {
   if (request.start == RunStart::kNew || !identity.has_value()) {
     return 0;
   }
-  auto stored = umbra::ReadCheckpoint(path);
+  auto stored = umbra::resume::ReadCheckpoint(path);
   if (!stored.has_value()) {
     return std::unexpected(Failure(stored.error()));
   }
@@ -569,21 +559,17 @@ std::expected<std::uint64_t, int> ResumeAt(
                     "render it anew with --overwrite",
                     plan.options.directory, why))));
   };
-  if (auto same = umbra::CheckSameRun(*stored, *identity); !same.has_value()) {
+  if (auto same = umbra::resume::CheckSameRun(*stored, *identity);
+      !same.has_value()) {
     return refused(same.error().message());
   }
-  const std::optional<double> oldest = stored->frames.front().frame;
-  const std::optional<std::uint64_t> first = IndexOf(plan.frames, oldest);
-  // A second frame in progress is the plan's next.
-  const bool follows =
-      stored->frames.size() < 2 ||
-      (first.has_value() && *first + 1 < plan.frames.count() &&
-       plan.frames.At(*first + 1) == stored->frames.at(1).frame);
-  if (!first.has_value() || !follows) {
-    return refused(
-        "the frames of its checkpoint are not among the frames to "
-        "render: --frames or --step changed");
+  const auto first = umbra::resume::FirstFrameToRender(
+      *stored, plan.frames.count(),
+      [&plan](std::uint64_t index) { return plan.frames.At(index); });
+  if (!first.has_value()) {
+    return refused(first.error().message());
   }
+  const std::optional<double> oldest = stored->frames.front().frame;
   UMBRA_LOG_INFO(kCore, "Resuming the run in '{}' from its checkpoint, at {}",
                  plan.options.directory,
                  oldest.has_value() ? std::format("frame {}", *oldest)
@@ -664,7 +650,8 @@ int RenderRun(const RenderRequest& request, const RunPlan& plan,
               umbra::delegate::Session& session,
               RunReport* UMBRA_NULLABLE report) {
   const std::string checkpoint =
-      (std::filesystem::path(plan.options.directory) / umbra::kCheckpointFile)
+      (std::filesystem::path(plan.options.directory) /
+       umbra::resume::kCheckpointFile)
           .string();
   const auto identity = IdentityIfUsed(request, plan, session);
   if (!identity.has_value()) {
@@ -844,16 +831,17 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request,
   if (!frames.has_value()) {
     return std::unexpected(Failure(frames.error()));
   }
-  if (auto checked = umbra::CheckFrameTokens(read->products, frames->count());
+  if (auto checked =
+          umbra::resume::CheckFrameTokens(read->products, frames->count());
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
   const std::filesystem::path directory =
-      umbra::RunDirectory(request.root, request.scene, read->settings);
+      umbra::resume::RunDirectory(request.root, request.scene, read->settings);
   if (auto checked =
           request.start == RunStart::kResume
-              ? umbra::CheckResumable(directory)
-              : umbra::CheckRunDirectory(directory, request.overwrite);
+              ? umbra::resume::CheckResumable(directory)
+              : umbra::resume::CheckRunDirectory(directory, request.overwrite);
       !checked.has_value()) {
     return std::unexpected(checked.error().code() == ErrorCode::kInvalidArgument
                                ? UsageError(checked.error())

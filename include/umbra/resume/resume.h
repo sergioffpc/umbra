@@ -3,8 +3,9 @@
 //
 // Resuming a run from its checkpoint, `umbra render --resume`
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): the checkpoint read
-// back from its file, whose format checkpoint.h owns, and the check that the
-// run it belongs to is the run the command starts now.
+// back from its file, whose format include/umbra/resume/checkpoint_file.h
+// owns, the check that the run it belongs to is the run the command starts
+// now, and where among the frames to render the resumed run starts.
 //
 // A resumed run must render the images the run would have rendered had it
 // not stopped: its checkpoint's films hold samples of the scene as it was,
@@ -17,24 +18,33 @@
 // size and modification time of every texture the devices held, which are
 // read again from the disk.
 //
-// What the resumed run then does with the checkpoint's frames in progress,
-// at most two, is the render delegate's (include/umbra/delegate/session.h,
-// Session::Resume): the frames before them were written, and are skipped.
+// The frames a run renders are not part of its identity: --frames and
+// --step choose which frames are rendered, not what a frame looks like. The
+// checkpoint's frames in progress must still be among them, the second, if
+// any, right after the first, or the resumed run would have no frame to
+// take them up in. The frames before the oldest were written, and are
+// skipped. What the resumed run then does with the frames in progress, at
+// most two, is the render delegate's (include/umbra/delegate/session.h,
+// Session::Resume).
 
-#ifndef UMBRA_APPS_UMBRA_RESUME_H_
-#define UMBRA_APPS_UMBRA_RESUME_H_
+#ifndef UMBRA_RESUME_RESUME_H_
+#define UMBRA_RESUME_RESUME_H_
 
+#include <cstdint>
 #include <expected>
+#include <functional>
+#include <optional>
 #include <string_view>
+#include <vector>
 
-#include "checkpoint.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
+#include "umbra/resume/checkpoint_file.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra {
+namespace umbra::resume {
 
 // A checkpoint as read back from its file.
 struct StoredCheckpoint {
@@ -58,8 +68,21 @@ struct StoredCheckpoint {
 [[nodiscard]] std::expected<void, core::Error> CheckSameRun(
     const StoredCheckpoint& stored, const CheckpointIdentity& now);
 
-}  // namespace umbra
+// The time code of the frame at an index among the frames a run renders,
+// below their count; none for the default time.
+using FrameAt = std::function<std::optional<double>(std::uint64_t)>;
+
+// The index, among the `count` frames a run renders, which `frame_at`
+// gives, of the oldest frame in progress of `stored`: where the resumed run
+// starts. Fails with kInvalidArgument when that frame is not among them, or
+// the frame after it among them is not `stored`'s second frame in progress,
+// when it has one.
+[[nodiscard]] std::expected<std::uint64_t, core::Error> FirstFrameToRender(
+    const StoredCheckpoint& stored, std::uint64_t count,
+    const FrameAt& frame_at);
+
+}  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_RESUME_H_
+#endif  // UMBRA_RESUME_RESUME_H_

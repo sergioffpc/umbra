@@ -4,8 +4,8 @@
 // `umbra encode [--settings=<prim>] [--root=<dir>] [--overwrite]
 // [--layer=<name>] <scene>` reads the scene's render settings, finds the
 // frames of each product of a completed run in its run directory
-// (apps/umbra/run_directory.h) and encodes them into one HDR10 AV1 movie
-// per product, `<product>.mp4` beside them (apps/umbra/movies.h,
+// (include/umbra/resume/run_directory.h) and encodes them into one HDR10 AV1
+// movie per product, `<product>.mp4` beside them (apps/umbra/movies.h,
 // include/umbra/movie/encode.h).
 //
 // 1. Check its options, then initialize the libraries.

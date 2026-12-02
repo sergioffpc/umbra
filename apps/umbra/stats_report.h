@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The report of `umbra render --stats`, `stats.jsonl` in the run directory
-// (run_directory.h): the frame statistics
+// (include/umbra/resume/run_directory.h): the frame statistics
 // (include/umbra/delegate/frame_statistics.h) as JSON Lines, one JSON object
 // per line and one line per frame, written as the frame ends
 // (docs/adr/0023-phases-are-timed-and-reported.md). This file owns the
@@ -40,6 +40,9 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra {
+
+// The name of the report in the run directory.
+inline constexpr std::string_view kStatsFile = "stats.jsonl";
 
 // A device of the render, as the report names it.
 struct ReportDevice {

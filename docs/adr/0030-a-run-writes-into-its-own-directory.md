@@ -81,7 +81,8 @@ directory and the two ways on:
 umbra keeps no list of the files a run wrote. Any file in the directory
 means a run was there, and `--overwrite` deletes every file in it,
 including files a user put there. The README says so: the run directory is
-umbra's.
+umbra's. The module `resume` (`src/resume/`) finds it, refuses it or empties
+it, and tells a run that has not completed by its checkpoint.
 
 A run of several frames whose product has a `productName` without a frame
 token (`$F`, `$F4`, `$FF`) is a usage error before anything renders.
