@@ -43,7 +43,10 @@
 //    starts in the handler: its own frames and the kernel's sigreturn
 //    trampoline come first, and the frame that the signal interrupted is
 //    the one the unwinder marks as a signal frame (_Unwind_GetIPInfo), the
-//    first one written.
+//    first one written. When the interrupted code has no call frame
+//    information, the unwinder ends the walk without reaching it: the
+//    report then writes that frame alone, from the program counter in the
+//    signal's context, and says its callers are unknown.
 // 4. Write each frame: _dl_find_object gives its object and load bias, and
 //    dladdr the exported symbol around it.
 // 5. Write each object that a frame lies in, once, with its build ID, read
@@ -391,11 +394,14 @@ enum class WalkEnd : std::uint8_t {
   kComplete,
   // At kMaxFrames, before the end of the stack.
   kCut,
+  // Before the interrupted frame: the unwinder stepped out of the
+  // handler but not into the code the signal interrupted, as when that
+  // code has no call frame information. Its callers are unknown.
+  kLost,
 };
 
 // The frames of a walk, filled by CollectFrame: the first `count` of
-// `frames`, how the walk ended, and the index of the interrupted frame, or
-// 0 when the unwinder marked none.
+// `frames`, how the walk ended, and the index of the interrupted frame.
 struct Walk {
   std::array<Frame, kMaxFrames> frames{};
   std::size_t count = 0;
@@ -429,19 +435,28 @@ _Unwind_Reason_Code CollectFrame(_Unwind_Context* context, void* walk) {
   return _URC_NO_REASON;
 }
 
-// Walks the calling thread's stack into `walk`. The frames before the
-// interrupted one are the handler's and the kernel's; when the unwinder
-// marks none, the whole walk is reported.
-void WalkStack(Walk& walk) {
+// Walks the calling thread's stack into `walk`, for a signal that stopped
+// the thread at `interrupted_pc`. The frames before the interrupted one are
+// the handler's and the kernel's, and are never reported. The interrupted
+// frame is `interrupted_pc` whether or not the unwinder reaches it: the
+// unwinder hands a frame over only once it has found how to step out of it,
+// so in code without call frame information it ends the walk at the
+// sigreturn trampoline, and the interrupted frame stands alone.
+void WalkStack(Walk& walk, std::uintptr_t interrupted_pc) {
   walk = Walk{};
   _Unwind_Backtrace(CollectFrame, &walk);
   const auto frames = std::span(walk.frames).first(walk.count);
   const auto interrupted =
       std::ranges::find(frames, FrameKind::kInterrupted, &Frame::kind);
-  walk.interrupted =
-      interrupted == frames.end()
-          ? 0
-          : static_cast<std::size_t>(interrupted - frames.begin());
+  if (interrupted == frames.end()) {
+    walk.count = 1;
+    walk.end = WalkEnd::kLost;
+    walk.interrupted = 0;
+  } else {
+    walk.interrupted = static_cast<std::size_t>(interrupted - frames.begin());
+  }
+  walk.frames.at(walk.interrupted) =
+      Frame{.pc = interrupted_pc, .kind = FrameKind::kInterrupted};
 }
 
 // The address that names a frame's code: the interrupted instruction
@@ -624,15 +639,24 @@ void WriteReport(int signal, const siginfo_t& info, const ucontext_t& context) {
   static Walk walk;
   ReportText text;
   WriteHeader(text, signal, info, context);
-  WalkStack(walk);
+  WalkStack(walk, ProgramCounter(context));
   text.Append("stack, innermost first:\n");
   std::size_t number = 0;
   for (const Frame& frame : walk.Reported()) {
     WriteFrame(text, number, frame);
     ++number;
   }
-  if (walk.end == WalkEnd::kCut) {
-    text.Append("  ... (more frames not shown)\n");
+  switch (walk.end) {
+    case WalkEnd::kComplete:
+      break;
+    case WalkEnd::kCut:
+      text.Append("  ... (more frames not shown)\n");
+      break;
+    case WalkEnd::kLost:
+      text.Append(
+          "  ... (callers unknown: the unwinder found no call frame "
+          "information for this frame)\n");
+      break;
   }
   WriteObjects(text, walk);
 }

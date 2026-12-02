@@ -985,19 +985,19 @@ umbra crashed: SIGILL: illegal opcode
   fault address 0xffff8a024444, pc 0xffff8a024444
 umbra version 0.1.0 (Release, apple-m2)
 stack, innermost first:
-  #0 0xffff8a024444 (/opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1+0x24444) CPUInputProcessKernel_run_f32+0x24
-  #1 0xaaaab8c312e7 (/opt/umbra/bin/umbra+0x3c12e7)
-  ...
+  #0 0xffff8a024444 (/opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1+0x24444)
+  ... (callers unknown: the unwinder found no call frame information for this frame)
 objects:
-  /opt/umbra/bin/umbra build ID 9592ad4192e4847d029a4723a399ff96ad07342b
+  /opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1
 ```
 
 The first lines name the signal and its reason, and where it struck; then
 come umbra's version and build, and the stack, innermost first, each frame
 with the file it lies in, its offset there and, when that file exports one,
-the function. umbra's own functions are not named, but its build ID and the
-offsets are enough for its developers to name them. Copy the whole report
-into a bug report. Then umbra dies of the signal as it would without the
+the function. Code built without call frame information, as some of the
+denoiser's is, ends the stack at its frame, as above. umbra's own functions
+are not named, but its build ID and the offsets are enough for its
+developers to name them. Copy the whole report into a bug report. Then umbra dies of the signal as it would without the
 report: the shell says so (`Illegal instruction (core dumped)`), the exit
 status is 128 + the signal, and a render's run is left failed and
 resumable with `--resume`.
