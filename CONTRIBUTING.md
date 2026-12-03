@@ -214,6 +214,20 @@ created it:
 Your Claude Code and `gh` logins live in the named volumes `umbra-claude` and
 `umbra-gh`, so they survive rebuilds.
 
+umbra requires `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`, without which
+OpenUSD may name a stage's native instance prototypes differently in each
+process and the render nodes of a cluster disagree on them; its working
+commands stop with a usage error otherwise (`apps/umbra/main.cc`). umbra
+cannot set it from `main`: OpenUSD reads each of its settings once, as its
+libraries load, before `main`, and keeps the value, so a `TfSetenv` there
+reaches neither the process nor the child of its fork. The variable is
+therefore set where umbra is started: the devcontainer's `containerEnv`, the
+deps and release images (`ENV`), every test through `umbra_add_test`
+(CTest's `ENVIRONMENT`, `cmake/UmbraModules.cmake`) and the macro benchmarks
+(`forge/bench_macro.py`). A shell outside them needs
+`export USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`. See Determinism in
+[docs/architecture.md](docs/architecture.md#determinism).
+
 VS Code gets clangd (live clang-tidy, background index, no header insertion,
 format on save), lldb-dap and CMake Tools; Microsoft's C/C++ extension is
 opted out and its IntelliSense disabled. `.clangd` also attaches the static

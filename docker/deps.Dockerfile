@@ -141,8 +141,12 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /opt/umbra/ /opt/umbra/
 COPY --from=tev /opt/tev/ /opt/tev/
+# umbra requires USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1: OpenUSD names
+# native instance prototypes alike in every process only with it, and reads
+# it as its libraries load (Determinism in docs/architecture.md).
 ENV CMAKE_PREFIX_PATH=/opt/umbra \
-    PATH=${PATH}:/opt/tev/bin
+    PATH=${PATH}:/opt/tev/bin \
+    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
 
 # The devcontainer's non-root user. It takes uid/gid 1000 from Ubuntu's
 # default user, which the devcontainer maps the host user onto (podman

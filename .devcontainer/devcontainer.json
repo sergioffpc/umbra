@@ -36,6 +36,9 @@
   "updateRemoteUserUID": false,
   "containerEnv": {
     "HOME": "/home/dev",
+    // umbra requires it: OpenUSD names native instance prototypes alike in
+    // every process only with it (Determinism in docs/architecture.md).
+    "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY": "1",
     // OptiX ships with the driver as a graphics library, which the NVIDIA
     // runtime hook mounts only with the graphics capability.
     "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics",

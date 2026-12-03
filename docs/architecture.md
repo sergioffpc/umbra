@@ -1256,6 +1256,30 @@ shapes) is written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang
 for the CPU devices and by nvcc for the GPU module, so the CPU and GPU
 devices render the same image.
 
+### Determinism
+
+A frame's image depends on the stage and the frame alone, not on the
+history of the session that renders it: a frame synced after the frames
+before it, in order, and one jumped straight to give the same image on one
+CPU device, up to the order of the running means
+(`tests/delegate/session_test.cc`). The sampler is seeded by the pixel and
+the pass alone, and dicing is a function of the frame's view. An id means
+something only inside the process that gave it, and nothing a pass computes
+depends on its value or its order.
+
+OpenUSD names a stage's native instance prototypes (`/__Prototype_1`, ...)
+in the order composition registers them, which varies from process to
+process, unless `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` is 1. Render nodes
+that open the same stage must agree on those names, so umbra requires the
+variable: before a command that does work (`devices`, `render`, `worker`,
+`encode`), `main` (`apps/umbra/main.cc`) checks that the environment holds
+1, and stops with a usage error that says why and how to set it otherwise.
+umbra cannot set it itself: OpenUSD reads each of its settings once, as its
+libraries load, before `main`, and keeps the value, so a variable set in
+`main` reaches neither the process nor the child of its fork. The
+devcontainer, the deps and release images, every test (`umbra_add_test`)
+and the macro benchmarks set it.
+
 ### Threads
 
 oneTBB is the one thread pool: each CPU device renders on an arena bound to

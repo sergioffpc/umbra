@@ -40,7 +40,11 @@
 //    umbra carries on, and SIGQUIT (Ctrl+\) writes the same and ends it.
 // 5. Answer --help, --version, `help`, `version`, `completion` and a
 //    command's -h without touching the hardware or the libraries.
-// 6. Have oneTBB's workers named as they start, which starts oneTBB, then
+// 6. For a command that does work, check that the environment holds
+//    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1, so that every process of a
+//    cluster names a stage's native instance prototypes alike; without it
+//    umbra stops with a usage error (Determinism in docs/architecture.md).
+// 7. Have oneTBB's workers named as they start, which starts oneTBB, then
 //    run the command, which initializes the libraries it needs once its
 //    options are checked, and exit with its status.
 
@@ -48,8 +52,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <expected>
+#include <format>
 #include <print>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "command_line.h"
@@ -77,6 +83,7 @@ using ::umbra::cli::ParsedCommand;
 using ::umbra::commands::kCommands;
 using ::umbra::commands::kProgram;
 using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
 using ::umbra::core::LogFilter;
 using ::umbra::core::LogLevel;
 
@@ -141,6 +148,39 @@ void InstallDiagnosticSignals() {
   }
 }
 
+// The variable that has OpenUSD name a stage's native instance prototypes
+// (/__Prototype_1, ...) by the instances' paths rather than in the order
+// composition, on many threads, happens to register them: without it, two
+// processes opening one stage may give the same prototype different names,
+// and the render nodes of a cluster disagree on the paths of the prims
+// inside it.
+constexpr const char* kDeterministicPrototypes =
+    "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY";
+
+// Checks that the environment holds kDeterministicPrototypes=1, which a
+// command that does work requires; fails with kInvalidArgument, saying why
+// and how to set it, otherwise. umbra cannot set it itself: OpenUSD reads
+// each of its settings once, as its libraries load, before main, and keeps
+// the value, so a variable set in main would reach neither this process
+// nor the child of a fork (Determinism in docs/architecture.md).
+std::expected<void, Error> CheckDeterministicPrototypes() {
+  const std::string_view held = Environment(kDeterministicPrototypes);
+  if (held == "1") {
+    return {};
+  }
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
+  const std::string found = std::getenv(kDeterministicPrototypes) == nullptr
+                                ? "unset"
+                                : std::format("\"{}\"", held);
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format("{0} is {1}, and umbra needs it to be 1: the render nodes "
+                  "of a cluster must name a stage's native instance "
+                  "prototypes alike, which OpenUSD does only with it; run "
+                  "export {0}=1 before umbra",
+                  kDeterministicPrototypes, found)));
+}
+
 // Runs the command, or shows its help when -h is given.
 int Run(const ParsedCommand& global, const ParsedCommand& command) {
   if (command.Count("help") > 0) {
@@ -159,8 +199,11 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     umbra::commands::PrintVersion(command);
     return umbra::commands::kExitSuccess;
   }
-  // The commands that do work: the names of oneTBB's workers first, before
-  // any starts.
+  // The commands that do work: the environment they need first, before any
+  // touches OpenUSD, then the names of oneTBB's workers, before any starts.
+  if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
+    return umbra::commands::UsageError(checked.error());
+  }
   umbra::core::NameThreadPoolWorkers();
   if (command.name() == "worker") {
     return umbra::commands::Worker(command);

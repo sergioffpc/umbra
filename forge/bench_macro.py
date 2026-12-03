@@ -76,6 +76,9 @@ from forge import bench_scenes
 
 UMBRA = git.REPO_ROOT / "build" / "release" / "bin" / "umbra"
 TMP_DIR = git.REPO_ROOT / "build" / "bench" / "tmp"
+# The variable umbra requires to be 1 (Determinism in docs/architecture.md),
+# set for every umbra a benchmark runs, the cluster's workers included.
+DETERMINISTIC_PROTOTYPES = "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY"
 # The variable that names the user's production scenes.
 SCENES_VARIABLE = "UMBRA_BENCH_SCENES"
 # The extensions of a USD file.
@@ -429,6 +432,11 @@ def scenes() -> list[tuple[str, pathlib.Path, list[str]]]:
     return found
 
 
+def umbra_environment() -> dict[str, str]:
+    """Returns this process's environment with what umbra requires."""
+    return {**os.environ, DETERMINISTIC_PROTOTYPES: "1"}
+
+
 def chosen_devices(label: str | None) -> tuple[str, str]:
     """Returns the kind of devices a run renders on, "cpu" or "gpu", and
     their names, as --devices takes them.
@@ -439,6 +447,7 @@ def chosen_devices(label: str | None) -> tuple[str, str]:
     kind = "gpu" if label == "gpu" else "cpu"
     listing = subprocess.run(
         [str(UMBRA), "devices"],
+        env=umbra_environment(),
         capture_output=True,
         text=True,
         check=False,
@@ -501,7 +510,9 @@ def render(
             ]
             print(f"+ {shlex.join(args)}", file=sys.stderr)
         sys.stdout.flush()
-        status = subprocess.run(args, cwd=git.REPO_ROOT, check=False).returncode
+        status = subprocess.run(
+            args, cwd=git.REPO_ROOT, env=umbra_environment(), check=False
+        ).returncode
         if status:
             raise MacroError(
                 f"umbra render {scene.name} exited with status {status}"
