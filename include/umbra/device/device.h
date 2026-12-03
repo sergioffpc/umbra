@@ -106,8 +106,13 @@ class Device {
 
   // Copies what `changes` gives into its own memory and builds or updates
   // its render data from it, dropping what it built from the prims removed.
-  // It reads `changes` only during the call. Fails with the cause when it
-  // cannot: the render then stops.
+  // It reads `changes` only during the call. Fails with kResourceExhausted
+  // when the frame's render data does not fit its memory: it then sits the
+  // frame out, rendering none of its products, which is no error, and
+  // takes the next frame's change set as the change from this frame's, so
+  // that it keeps the record of what `changes` gave, if not its render
+  // data. Fails with the cause when it cannot otherwise: the render then
+  // stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;
 

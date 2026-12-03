@@ -314,7 +314,11 @@ std::expected<void, core::Error> RenderTask::Begin(FrameInProgress& frame) {
   if (!pipeline_.has_value()) {
     pipeline_.emplace(delegate_->devices(), control_);
   }
-  frame.HandTo(*pipeline_, *std::move(renders));
+  if (commit_ == FrameCommit::kWhenAsked) {
+    frame.Hold(*pipeline_, *std::move(renders));
+  } else {
+    frame.HandTo(*pipeline_, *std::move(renders));
+  }
   return {};
 }
 

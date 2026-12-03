@@ -56,6 +56,8 @@ constexpr std::uint64_t kDeviceBytes = 8 + 1 + 8;
 constexpr std::uint64_t kStringBytes = 8;
 // Of a time code: its flag, at least.
 constexpr std::uint64_t kTimeCodeBytes = 1;
+// Of a device's commit: its fit and its bytes held.
+constexpr std::uint64_t kCommitBytes = 1 + 8;
 // Of a count of passes.
 constexpr std::uint64_t kCountBytes = 8;
 
@@ -159,6 +161,11 @@ std::expected<void, Error> Send(cluster::Connection& connection,
                                 const CommittedFrame& committed) {
   WireWriter out;
   out.Put(committed.frame);
+  out.Put<std::uint64_t>(committed.devices.size());
+  for (const DeviceCommit& device : committed.devices) {
+    out.Put(device.fit);
+    out.Put(device.held_bytes);
+  }
   return SendWritten(connection, MessageKind::kCommitted, out);
 }
 
@@ -190,6 +197,13 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   WireWriter out;
   PutProduct(out, grant.product);
   return SendWritten(connection, MessageKind::kFilmSend, out);
+}
+
+std::expected<void, Error> Send(cluster::Connection& connection,
+                                const NodeLeave& leave) {
+  WireWriter out;
+  out.PutString(leave.reason);
+  return SendWritten(connection, MessageKind::kLeave, out);
 }
 
 std::expected<void, Error> Send(cluster::Connection& connection,
@@ -333,7 +347,13 @@ std::expected<CommittedFrame, Error> ReadCommitted(
   WireReader wire(payload);
   CommittedFrame committed;
   committed.frame = wire.Get<std::uint32_t>();
-  return Whole(wire, committed, MessageKind::kCommitted);
+  const std::uint64_t devices = wire.GetCount(kCommitBytes);
+  for (std::uint64_t index = 0; index < devices && !wire.HasFailed(); ++index) {
+    DeviceCommit& device = committed.devices.emplace_back();
+    device.fit = wire.GetEnum(DeviceFit::kSatOut);
+    device.held_bytes = wire.Get<std::uint64_t>();
+  }
+  return Whole(wire, std::move(committed), MessageKind::kCommitted);
 }
 
 std::expected<PassRequest, Error> ReadPassRequest(
@@ -368,6 +388,13 @@ std::expected<FilmGrant, Error> ReadFilmGrant(
   WireReader wire(payload);
   const FilmGrant grant{.product = GetProduct(wire)};
   return Whole(wire, grant, MessageKind::kFilmSend);
+}
+
+std::expected<NodeLeave, Error> ReadLeave(std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  NodeLeave leave;
+  leave.reason = wire.GetString();
+  return Whole(wire, std::move(leave), MessageKind::kLeave);
 }
 
 std::expected<NodeHeartbeat, Error> ReadHeartbeat(

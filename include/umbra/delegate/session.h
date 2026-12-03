@@ -15,11 +15,14 @@
 // include/umbra/render/render_vars.h. Two frames overlap: the session syncs the
 // next frame while the devices render one, and each device commits the next
 // frame, and starts it, as it finds no pass left in the one before
-// (docs/adr/0027-devices-run-one-frame-ahead.md).
+// (docs/adr/0027-devices-run-one-frame-ahead.md); a render node's session
+// holds the next frame from its devices until its coordinator announces it
+// (FrameCommit::kWhenAsked, docs/adr/0036-frames-render-one-after-another.md).
 
 #ifndef UMBRA_DELEGATE_SESSION_H_
 #define UMBRA_DELEGATE_SESSION_H_
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -46,6 +49,17 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate {
 
+// When a frame a session starts goes to the devices.
+enum class FrameCommit : std::uint8_t {
+  // As soon as it is synced: each device commits it, and starts it, as it
+  // finds no pass left in the frame before, as a local render does.
+  kOnceSynced,
+  // Only once asked (Session::CommitFrame): the session syncs the frame on
+  // the host while the devices render the one before, and a render node
+  // commits it once its coordinator announces it.
+  kWhenAsked,
+};
+
 // How a stage is loaded.
 struct LoadOptions {
   // The path of the RenderSettings prim to render with, or empty for the
@@ -63,6 +77,8 @@ struct LoadOptions {
   // rendered every pass: its devices swap and zero, and it takes their
   // films as partial films instead.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
+  // When each frame started goes to the devices.
+  FrameCommit commit = FrameCommit::kOnceSynced;
 };
 
 // The time codes a stage's animation spans, both included.
@@ -317,6 +333,10 @@ class Session {
   // The session renders no further frame then. StartFrame fails with the
   // errors of the sync and the commit's build; FinishFrame with the others.
   //
+  // With FrameCommit::kWhenAsked, the frame is synced and its products
+  // prepared, but the devices commit it only once CommitFrame hands it to
+  // them; the frame before keeps rendering meanwhile.
+  //
   // With a run control (SetRunControl), a run asked to stop starts nothing
   // more: a frame started once it was asked syncs nothing.
   [[nodiscard]] std::expected<void, core::Error> StartFrame(
@@ -335,6 +355,19 @@ class Session {
   // that fails, finishes the frame started after it too, which then holds
   // what it rendered. Fails as StartFrame says.
   [[nodiscard]] std::expected<FrameEnd, core::Error> FinishFrame();
+
+  // Hands the frame started last to the devices, if the session holds it
+  // (FrameCommit::kWhenAsked), and waits until every device has committed
+  // it or sat it out, as AwaitCommitted does; gives the commit's figures,
+  // each device's with whether the frame fit it, or none when a device
+  // failed it, as FinishFrame then reports. Call it once the frame before,
+  // if any, is finished. Fails with kInternal when no frame was started.
+  [[nodiscard]] std::expected<render::CommitStatistics, core::Error>
+  CommitFrame();
+
+  // The render settings of the frame started last, once synced, with its
+  // products; empty before.
+  [[nodiscard]] const RenderSettings& synced() const UMBRA_LIFETIMEBOUND;
 
   // Waits until every device has committed the frame started last, or
   // never will, as a device that fails does: then FinishFrame fails.

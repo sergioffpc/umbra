@@ -190,7 +190,9 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                       .settings = {},
                                       .directory = out.string(),
                                       .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
                                       .display = &display,
+                                      .writing = {},
                                   });
   });
   auto link = network.Connect(cluster::Endpoint{});
@@ -208,8 +210,9 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                   .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
-  ASSERT_TRUE(
-      remote::Send(connection, remote::CommittedFrame{.frame = 0}).has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::CommittedFrame{.frame = 0, .devices = {{}}})
+                  .has_value());
 
   // The beauty in two films, 1 then 3 everywhere: its mean goes from 1 to
   // 2.5. The aux, whose film folds while the beauty shows, in one.

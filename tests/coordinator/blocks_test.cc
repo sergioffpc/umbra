@@ -146,13 +146,15 @@ struct Message {
   std::vector<std::byte> payload;
 };
 
-// The render node the test plays, of `devices` devices, which joins the
+// The render node the test plays, of `devices` devices, the last
+// `sitting_out` of which every frame does not fit, which joins the
 // coordinator of `network` and renders nothing: it sends the films the
 // test tells it to.
 class FakeRenderNode {
  public:
-  FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices)
-      : network_(&network), devices_(devices) {}
+  FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
+                 std::uint32_t sitting_out = 0)
+      : network_(&network), devices_(devices), sitting_out_(sitting_out) {}
 
   // Connects, reads the run, joins and is accepted; gives the run, none
   // when one of these fails.
@@ -190,9 +192,15 @@ class FakeRenderNode {
     const auto announced = remote::ReadFrame(frame.payload);
     EXPECT_TRUE(announced.has_value());
     const std::uint32_t number = announced.has_value() ? announced->frame : 0;
-    EXPECT_TRUE(
-        remote::Send(*control(), remote::CommittedFrame{.frame = number})
-            .has_value());
+    remote::CommittedFrame committed{.frame = number, .devices = {}};
+    for (std::uint32_t index = 0; index < devices_; ++index) {
+      committed.devices.push_back({
+          .fit = index + sitting_out_ < devices_ ? remote::DeviceFit::kFits
+                                                 : remote::DeviceFit::kSatOut,
+          .held_bytes = 0,
+      });
+    }
+    EXPECT_TRUE(remote::Send(*control(), committed).has_value());
     return number;
   }
 
@@ -257,6 +265,7 @@ class FakeRenderNode {
 
   cluster::InMemoryNetwork* network_;
   std::uint32_t devices_;
+  std::uint32_t sitting_out_;
   cluster::Link link_;
 };
 
@@ -281,6 +290,8 @@ class CoordinatorRun {
         .directory = out.string(),
         .frames = std::vector<std::optional<double>>(frames),
         .film_interval = film_interval,
+        .display = nullptr,
+        .writing = {},
     };
     for (std::size_t frame = 0; frame < frames; ++frame) {
       request_.frames.at(frame) = static_cast<double>(frame + 1);
@@ -339,6 +350,25 @@ TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().films, 3U);
+}
+
+// With no rate yet, the first block is one pass per device that fit the
+// frame: a render node of 3 devices, one of which sits the frame out, gets
+// 2 passes.
+TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
+  CoordinatorRun run(4, 1, std::chrono::milliseconds(1000));
+  FakeRenderNode node(run.network(), 3, 1);
+  ASSERT_TRUE(node.Join().has_value());
+  const std::uint32_t frame = node.AwaitFrame();
+
+  EXPECT_EQ(node.Ask(frame), (Passes{0, 2}));
+  run.clock().Advance(std::chrono::milliseconds(1000));
+  node.SendFilm(frame, 0, 2);
+  EXPECT_EQ(node.Ask(frame), (Passes{2, 4}));
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  node.SendFilm(frame, 2, 4);
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  ASSERT_TRUE(run.Result().has_value());
 }
 
 // A rate never falls below a pass per block: a render node of 1 device

@@ -34,6 +34,9 @@ enum class ErrorCode : std::uint8_t {
   kFailedPrecondition,
   // An invariant of umbra itself was broken.
   kInternal,
+  // What was asked does not fit the memory there is for it: a frame's
+  // render data on a device.
+  kResourceExhausted,
 };
 
 // The error of every fallible umbra operation, returned as

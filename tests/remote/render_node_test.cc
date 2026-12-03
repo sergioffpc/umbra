@@ -34,6 +34,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -147,45 +148,68 @@ struct Rendering {
   std::chrono::milliseconds pass_time{400};
 };
 
-// A stage of one product, whose one device renders SampleOf into its film,
-// each pass taking its time of `clock`, swap and zero, as a render node's
-// devices do.
+// What a frame of the stage's one product renders into: its device's host
+// film, the render buffer the partial films merge into, and the requests
+// that ask the device to hand its film over. Made as the frame syncs, as
+// the render delegate prepares a product's render pass.
+struct ProductRender {
+  ProductRender()
+      : vars{device::FilmVar{
+            .source = device::VarSource::kColor,
+            .pixels = buffer,
+            .channels = 2,
+        }},
+        partial(hosts, layout, vars, requests) {}
+
+  device::FilmLayout layout = LayoutOfFilm();
+  std::vector<float> buffer = std::vector<float>(kFloats, 0.0F);
+  std::array<device::FilmVar, 1> vars;
+  device::CopyRequest requests;
+  std::array<device::HostFilm, 1> hosts;
+  device::PartialFilms partial;
+};
+
+// A stage of one product, /Render/product, whose one device renders
+// SampleOf into its film, each pass taking its time of `clock`, swap and
+// zero, as a render node's devices do, and which fits every frame on each
+// of `devices` devices.
 class FakeStage final : public NodeStage {
  public:
   // Takes its product's passes from `passes`, renders as `rendering` says,
   // moving `clock` on, once `gate` opens; all outlive it.
   FakeStage(device::ProductPasses& passes, Rendering rendering,
-            ManualClock& clock, Gate& gate)
-      : passes_(&passes), rendering_(rendering), clock_(&clock), gate_(&gate) {}
+            ManualClock& clock, Gate& gate, std::uint32_t devices)
+      : passes_(&passes),
+        rendering_(rendering),
+        clock_(&clock),
+        gate_(&gate),
+        devices_(devices) {}
 
-  std::expected<void, core::Error> StartFrame(
+  std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> /*time_code*/) override {
-    return {};
+    feed_ = passes_->FeedOf(0);
+    render_ = std::make_unique<ProductRender>();
+    schedule_ = &passes_->Rendering(0, render_->partial);
+    return std::vector<std::string>{"/Render/product"};
+  }
+
+  std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
+    return std::vector<DeviceCommit>(devices_, DeviceCommit{});
   }
 
   std::expected<void, core::Error> FinishFrame() override {
-    device::PassFeed* const feed = passes_->FeedOf(0);
-    if (feed == nullptr) {
+    if (feed_ == nullptr || render_ == nullptr || schedule_ == nullptr) {
       return std::unexpected(
           core::Error(core::ErrorCode::kInvalidArgument, "no product"));
     }
-    const device::FilmLayout layout = LayoutOfFilm();
-    std::vector<float> buffer(kFloats, 0.0F);
-    const std::array vars = {device::FilmVar{
-        .source = device::VarSource::kColor,
-        .pixels = buffer,
-        .channels = 2,
-    }};
-    device::CopyRequest requests;
-    std::array<device::HostFilm, 1> hosts;
-    device::PartialFilms partial(hosts, layout, vars, requests);
+    ProductRender& render = *render_;
     device::FrameParameters frame;
     frame.samples_per_pixel = rendering_.samples;
-    frame.copies = &requests;
-    frame.partial_films = &passes_->Rendering(0, partial);
+    frame.copies = &render.requests;
+    frame.partial_films = schedule_;
     gate_->Wait();
-    device::PassCounter counter(rendering_.samples, *feed);
-    device::FilmHandOff hand_off(frame, hosts.front());
+    device::PassCounter counter(rendering_.samples, *feed_);
+    device::FilmHandOff hand_off(frame, render.hosts.front());
     std::vector<float> film(kFloats, -1.0F);
     const auto copy = [&film](std::span<float> into) {
       std::ranges::copy(film, into.begin());
@@ -207,7 +231,7 @@ class FakeStage final : public NodeStage {
           }
           clock_->Advance(rendering_.pass_time * batch.size());
           auto handed = hand_off.AfterBatch(batch, kFloats, copy);
-          AwaitSent(partial);
+          AwaitSent(render.partial);
           return handed;
         });
     if (rendered.has_value()) {
@@ -233,6 +257,12 @@ class FakeStage final : public NodeStage {
   Rendering rendering_;
   ManualClock* clock_;
   Gate* gate_;
+  std::uint32_t devices_;
+  // The frame synced last: its feed, what it renders into and its films'
+  // schedule; null before the first sync.
+  device::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
+  std::unique_ptr<ProductRender> render_;
+  device::FilmSchedule* UMBRA_NULLABLE schedule_ = nullptr;
 };
 
 // A partial film as the coordinator receives it: the passes its means
@@ -269,14 +299,14 @@ class RenderNodeRun {
            .kind = device::DeviceKind::kCpu,
            .memory_bytes = 0});
     }
-    thread_ = std::jthread([this, node = std::move(node), rendering] {
+    thread_ = std::jthread([this, node = std::move(node), rendering, devices] {
       end_ = ServeRun(
           link_, node,
-          [this, rendering](std::string_view, std::string_view,
-                            device::ProductPasses& passes)
+          [this, rendering, devices](std::string_view, std::string_view,
+                                     device::ProductPasses& passes)
               -> std::expected<std::unique_ptr<NodeStage>, core::Error> {
-            return std::make_unique<FakeStage>(passes, rendering, clock_,
-                                               gate_);
+            return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
+                                               devices);
           },
           clock_.AsClock());
     });

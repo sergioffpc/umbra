@@ -10,24 +10,41 @@
 // scene's file by the path the coordinator gives, from the same file
 // system, and joins (kJoin) with its host, its devices and how long the
 // load took. Once accepted, it renders each frame the coordinator announces
-// (kFrame): it syncs the stage at the frame's time code through Hydra and
-// commits it on every device, as a local render does (kCommitted), then
-// asks for blocks of passes (kBlockRequest) and feeds them to its devices
-// through one feed per product frame (include/umbra/remote/blocks.h). Its
-// devices take batches from the feeds as from a local counter, product
-// after product, and it sends back partial films of each product frame,
-// each the merge of what its devices rendered since the last: it says one
-// is due (kFilmReady) and sends it once the coordinator lets it
-// (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
+// (kFrame): it commits the frame, synced already, on every device, each
+// device that the frame's render data does not fit sitting it out
+// (kCommitted), then asks for blocks of passes (kBlockRequest) and feeds them
+// to its devices through one feed per product frame
+// (include/umbra/remote/blocks.h). Its devices take batches from the feeds as
+// from a local counter, product after product, and it sends back partial films
+// of each product frame, each the merge of what its devices rendered since the
+// last: it says one is due (kFilmReady) and sends it once the coordinator lets
+// it (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
 // requests going out between two chunks; the coordinator folds it into its
 // own (include/umbra/coordinator/film_fold.h).
 //
+// Frames one after another, one synced ahead. The coordinator announces
+// frame N+1 once every pass of N is folded, so no device ever holds two
+// frames, and a render node never goes back to one. Its host syncs N+1
+// through Hydra while its devices render N, so that the sync, which reads
+// the stage, dices and builds the change set, costs no render time; the
+// devices commit it only on N+1's announcement, from their own memory
+// (docs/adr/0036-frames-render-one-after-another.md):
+//
+//   host      sync N+1 ──┐              sync N+2 ──┐
+//   devices   render N ──────┤ commit N+1, render N+1 ──┤ commit N+2 …
+//                            kFrame N+1                 kFrame N+2
+//
+// The products the coordinator announces must be those the render node's
+// own sync evaluated, path by path, in order: otherwise the two read
+// different settings, and the render node leaves (kLeave), naming both
+// lists.
+//
 // The render node asks for passes while the passes it holds, received and
-// not yet taken by a device, are fewer than its devices, one request at a
-// time, so that no device waits for a round trip while the frame has
-// passes. Blocks come oldest product first: a block of a later product, or
-// an empty block, tells the render node that a product has no pass left
-// for it, and it finishes what it holds of it.
+// not yet taken by a device, are fewer than its devices that fit the
+// frame, one request at a time, so that no device waits for a round trip
+// while the frame has passes. Blocks come oldest product first: a block of
+// a later product, or an empty block, tells the render node that a product
+// has no pass left for it, and it finishes what it holds of it.
 //
 // A partial film of a product frame holds the passes its devices rendered
 // since the last one, whole passes only, made by swap and zero
@@ -80,7 +97,9 @@ namespace umbra::remote {
 
 // The stage a render node opened, which renders the run's frames on its
 // devices, one at a time, each product's passes from the feeds the service
-// gave it when it was opened.
+// gave it when it was opened. A frame is synced on the host first, while
+// the frame before renders, then committed on the devices, then finished;
+// the next frame is synced only once the frame before it is committed.
 class NodeStage {
  public:
   NodeStage() = default;
@@ -90,12 +109,21 @@ class NodeStage {
   NodeStage& operator=(NodeStage&&) = delete;
   virtual ~NodeStage() = default;
 
-  // Syncs the stage at `time_code`, none for the default time, and returns
-  // once every device has committed it and its products wait for passes.
-  [[nodiscard]] virtual std::expected<void, core::Error> StartFrame(
-      std::optional<double> time_code) = 0;
+  // Syncs the stage at `time_code`, none for the default time, on the host
+  // alone: the devices, which may render the frame before, are not
+  // touched. Its products take their feeds from the service's
+  // ProductPasses as it syncs. Gives the prim paths of its products, in the
+  // RenderSettings' order: the settings' own path for their implicit one.
+  [[nodiscard]] virtual std::expected<std::vector<std::string>, core::Error>
+  SyncFrame(std::optional<double> time_code) = 0;
 
-  // Returns once every product of the frame started has rendered, each
+  // Commits the frame synced last on every device, once the frame before
+  // is finished, and returns once each has committed it or sat it out, with
+  // each device's commit, in their order.
+  [[nodiscard]] virtual std::expected<std::vector<DeviceCommit>, core::Error>
+  CommitFrame() = 0;
+
+  // Returns once every product of the frame committed has rendered, each
   // product's partial films taken through the feeds' ProductPasses as its
   // devices render it and as they leave it.
   [[nodiscard]] virtual std::expected<void, core::Error> FinishFrame() = 0;

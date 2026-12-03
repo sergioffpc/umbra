@@ -137,6 +137,7 @@ constexpr std::uint32_t kDefaultSamplesPerPixel = 64;
 RenderProduct Framed(std::string file, device::CameraId camera,
                      const SettingsBase& base) {
   return {
+      .path = {},
       .file = std::move(file),
       .camera = camera,
       .resolution = base.resolution,
@@ -275,6 +276,7 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
   }
   RenderProduct converted =
       Framed(std::move(file), *camera, ProductBase(product));
+  converted.path = product.productPath.GetString();
   converted.vars =
       ProductVars(product, attributes.var_types, unsupported_, zero_);
   if (converted.vars.empty()) {
@@ -305,6 +307,7 @@ std::expected<RenderProduct, Error> ProductConverter::Implicit(
     return std::unexpected(prepared.error());
   }
   RenderProduct product = Framed(std::move(file), camera, settings.base());
+  product.path = inputs_->settings.GetString();
   product.vars.push_back({
       .name = "color",
       .source = RenderVarSource::kColor,

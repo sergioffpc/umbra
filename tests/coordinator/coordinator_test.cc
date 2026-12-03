@@ -31,11 +31,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -51,8 +54,14 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/batch_log.h"
+#include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/oiio/oiio.h"
@@ -164,19 +173,42 @@ class SteppedClock {
   std::atomic<std::int64_t> steps_{0};
 };
 
-// The stage the render node opens through the render delegate, on its one
-// device, its products' passes from the coordinator.
+// The stage the render node opens through the render delegate, on its
+// devices, its products' passes from the coordinator, each frame held from
+// the devices until the render node commits it.
 class SessionStage final : public remote::NodeStage {
  public:
   explicit SessionStage(std::unique_ptr<delegate::Session> session)
       : session_(std::move(session)) {}
 
-  std::expected<void, core::Error> StartFrame(
+  std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> time_code) override {
     if (auto started = session_->StartFrame(time_code); !started) {
-      return started;
+      return std::unexpected(started.error());
     }
-    return session_->AwaitCommitted();
+    std::vector<std::string> paths;
+    for (const render::RenderProduct& product : session_->synced().products) {
+      paths.push_back(product.path);
+    }
+    return paths;
+  }
+
+  std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
+      override {
+    const auto committed = session_->CommitFrame();
+    if (!committed.has_value()) {
+      return std::unexpected(committed.error());
+    }
+    std::vector<remote::DeviceCommit> devices;
+    for (const render::DeviceCommitStatistics& device : committed->by_device) {
+      devices.push_back({
+          .fit = device.fit == render::CommitFit::kFits
+                     ? remote::DeviceFit::kFits
+                     : remote::DeviceFit::kSatOut,
+          .held_bytes = device.figures.held_bytes,
+      });
+    }
+    return devices;
   }
 
   std::expected<void, core::Error> FinishFrame() override {
@@ -192,38 +224,42 @@ class SessionStage final : public remote::NodeStage {
   std::unique_ptr<delegate::Session> session_;
 };
 
-// A render node of one CPU device, cpu0, which runs a run of the
-// coordinator of `network` on a thread of its own until it ends, writing
-// its own product files, if any, in `directory`.
+// A render node of `devices`, by default one CPU device, cpu0, which runs a
+// run of the coordinator of `network` on a thread of its own until it ends,
+// writing its own product files, if any, in `directory`.
 class TestRenderNode {
  public:
   TestRenderNode(cluster::InMemoryNetwork& network,
-                 std::filesystem::path directory, remote::Clock clock)
+                 std::filesystem::path directory, remote::Clock clock,
+                 std::vector<device::Device*> devices = {})
       : directory_(std::move(directory)),
+        devices_(devices.empty() ? std::vector<device::Device*>{&device_}
+                                 : std::move(devices)),
         thread_([this, &network, clock = std::move(clock)] {
           auto link = network.Connect(cluster::Endpoint{});
           if (!link.has_value()) {
             ADD_FAILURE() << link.error().message();
             return;
           }
-          const remote::RenderNode node{
-              .host = "render-01",
-              .devices = {{.name = "cpu0",
-                           .kind = device::DeviceKind::kCpu,
-                           .memory_bytes = 0}},
-          };
+          remote::RenderNode node{.host = "render-01", .devices = {}};
+          for (const device::Device* const device : devices_) {
+            node.devices.push_back({.name = std::string(device->name()),
+                                    .kind = device::DeviceKind::kCpu,
+                                    .memory_bytes = 0});
+          }
           end_ = remote::ServeRun(
               *link, node,
               [this](std::string_view scene, std::string_view settings,
                      device::ProductPasses& passes)
                   -> std::expected<std::unique_ptr<remote::NodeStage>,
                                    core::Error> {
-                auto session =
-                    delegate::OpenSession(scene,
-                                          {.settings = std::string(settings),
-                                           .directory = directory_.string(),
-                                           .passes = &passes},
-                                          devices_, {});
+                auto session = delegate::OpenSession(
+                    scene,
+                    {.settings = std::string(settings),
+                     .directory = directory_.string(),
+                     .passes = &passes,
+                     .commit = delegate::FrameCommit::kWhenAsked},
+                    devices_, {});
                 if (!session.has_value()) {
                   return std::unexpected(session.error());
                 }
@@ -241,7 +277,7 @@ class TestRenderNode {
  private:
   std::filesystem::path directory_;
   device::cpu::CpuDevice device_{0};
-  std::vector<device::Device*> devices_{&device_};
+  std::vector<device::Device*> devices_;
   remote::RunEnd end_ = remote::RunEnd::kCoordinatorLost;
   std::thread thread_;
 };
@@ -310,6 +346,9 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
                               .settings = {},
                               .directory = out.string(),
                               .frames = {std::nullopt},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -345,6 +384,9 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
                               .settings = {},
                               .directory = out.string(),
                               .frames = {std::nullopt, 1.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -356,6 +398,166 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
     EXPECT_EQ(product.folded,
               device::PassRanges({{.first = 0, .end = samples}}))
         << product.file;
+  }
+}
+
+// The stage of kStage with the ball moving from frame 1 to frame 3, and
+// each product's file named by its frame, so that every frame gives
+// images of its own.
+std::string MovingStage() {
+  std::string stage(kStage);
+  const auto replace = [&stage](std::string_view from, std::string_view to) {
+    stage.replace(stage.find(from), from.size(), to);
+  };
+  replace("        double radius = 1\n",
+          "        double radius = 1\n"
+          "        double3 xformOp:translate.timeSamples = {1: (-0.5, 0, 0), "
+          "2: (0, 0.2, 0), 3: (0.5, 0, 0)}\n"
+          "        uniform token[] xformOpOrder = [\"xformOp:translate\"]\n");
+  replace("\"beauty.exr\"", "\"beauty.$F4.exr\"");
+  replace("\"aux.exr\"", "\"aux.$F4.exr\"");
+  return stage;
+}
+
+// Expects the files the coordinator wrote in `out` of frame `frame`, the
+// beauty's and the aux's, to hold `local`'s images, a local render of the
+// same frame.
+void ExpectFrameOf(const std::filesystem::path& out, int frame,
+                   const StageRender& local) {
+  const std::string number = std::format("{:04}", frame);
+  const auto beauty = ext::oiio::ReadMultipartExr(
+      (out / std::format("beauty.{}.exr", number)).string());
+  ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
+  ExpectSameImage(
+      VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
+      local.Pixels("color", 0), std::format("color of frame {}", frame));
+  const auto aux = ext::oiio::ReadMultipartExr(
+      (out / std::format("aux.{}.exr", number)).string());
+  ASSERT_TRUE(aux.has_value()) << aux.error().message();
+  ExpectSameImage(
+      VarOf(aux->at(0), "depth", render::RenderVarSource::kDepth, 1),
+      local.Pixels("depth", 1), std::format("depth of frame {}", frame));
+}
+
+TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {1.0, 2.0, 3.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
+                          });
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->products.size(), 6U);
+  ASSERT_EQ(figures->render_nodes.size(), 1U);
+  EXPECT_EQ(figures->render_nodes.front().commits.size(), 3U);
+
+  for (const int frame : {1, 2, 3}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
+  }
+}
+
+// A CPU device whose memory the render data of its `sits_out`th commit,
+// counted from 0, does not fit: it commits it all the same, so that it
+// holds what the next frame's change set changes, but sits the frame out.
+// It counts the products it renders in each frame.
+class TightDevice final : public device::Device {
+ public:
+  explicit TightDevice(std::uint32_t sits_out) : sits_out_(sits_out) {}
+
+  [[nodiscard]] std::string_view name() const override { return "cpu1"; }
+
+  std::expected<void, core::Error> Commit(
+      const device::ChangeSet& changes) override {
+    auto committed = inner_.Commit(changes);
+    if (committed.has_value() && renders_.size() == sits_out_) {
+      committed = std::unexpected(core::Error(
+          core::ErrorCode::kResourceExhausted, "the frame does not fit"));
+    }
+    renders_.push_back(0);
+    return committed;
+  }
+
+  [[nodiscard]] device::CommitFigures last_commit() const override {
+    return inner_.last_commit();
+  }
+
+  std::expected<void, core::Error> Render(const device::FrameParameters& frame,
+                                          device::PassCounter& passes,
+                                          device::HostFilm& film,
+                                          device::BatchLog& batches) override {
+    ++renders_.back();
+    return inner_.Render(frame, passes, film, batches);
+  }
+
+  // The products it rendered in each frame it committed, in their order.
+  [[nodiscard]] const std::vector<int>& renders() const { return renders_; }
+
+ private:
+  device::cpu::CpuDevice inner_{0};
+  std::uint32_t sits_out_;
+  // See renders().
+  std::vector<int> renders_;
+};
+
+TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  device::cpu::CpuDevice first(0);
+  TightDevice tight(1);
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
+                      {&first, &tight});
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {1.0, 2.0, 3.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
+                          });
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  // The second frame sat out on cpu1, which rendered none of it.
+  const std::vector<remote::CommittedFrame>& commits =
+      figures->render_nodes.front().commits;
+  ASSERT_EQ(commits.size(), 3U);
+  for (std::size_t frame = 0; frame < commits.size(); ++frame) {
+    ASSERT_EQ(commits.at(frame).devices.size(), 2U);
+    EXPECT_EQ(commits.at(frame).devices.at(0).fit, remote::DeviceFit::kFits);
+    EXPECT_EQ(
+        commits.at(frame).devices.at(1).fit,
+        frame == 1 ? remote::DeviceFit::kSatOut : remote::DeviceFit::kFits);
+  }
+  ASSERT_EQ(tight.renders().size(), 3U);
+  EXPECT_EQ(tight.renders().at(1), 0);
+  for (const ProductFrameFigures& product : figures->products) {
+    const std::uint32_t samples = product.product == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded, samples) << product.file;
+  }
+  for (const int frame : {1, 2, 3}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
   }
 }
 
@@ -374,6 +576,9 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
                               .settings = {},
                               .directory = out.string(),
                               .frames = {std::nullopt},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -408,6 +613,9 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
                               .settings = {},
                               .directory = out.string(),
                               .frames = {1.0, 2.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -519,6 +727,9 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
                                       .settings = {},
                                       .directory = out.string(),
                                       .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
                                   });
   });
   auto link = network.Connect(cluster::Endpoint{});
@@ -539,8 +750,9 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
                   .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
-  ASSERT_TRUE(
-      remote::Send(connection, remote::CommittedFrame{.frame = 0}).has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::CommittedFrame{.frame = 0, .devices = {{}}})
+                  .has_value());
   for (int request = 0; request < 9; ++request) {
     ASSERT_TRUE(
         remote::Send(connection, remote::PassRequest{.frame = 0}).has_value());
@@ -592,6 +804,108 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   EXPECT_EQ(figures->products.at(0).folded,
             device::PassRanges({{.first = 0, .end = 6}}));
   EXPECT_EQ(figures->products.at(1).films, 1U);
+}
+
+TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  // The write of frame 0 waits until the test lets it go.
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool writing = false;
+  bool written = false;
+  const FrameWriting hold = [&](std::uint32_t frame) {
+    if (frame != 0) {
+      return;
+    }
+    std::unique_lock lock(mutex);
+    writing = true;
+    changed.notify_all();
+    changed.wait(lock, [&] { return written; });
+  };
+  cluster::InMemoryNetwork network;
+  std::expected<RunFigures, core::Error> figures =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::thread coordinating([&] {
+    figures = Coordinate(network, {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = hold,
+                                  });
+  });
+  auto link = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  cluster::Connection& connection = *link->control;
+
+  Expect(connection, cluster::MessageKind::kRun);
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "scripted",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .load_time = {},
+                           })
+                  .has_value());
+  Expect(connection, cluster::MessageKind::kAccepted);
+  constexpr std::uint64_t kFloats = 24 * 16 * 4;
+  // Frame 0, whole in one film of each product.
+  Expect(connection, cluster::MessageKind::kFrame);
+  for (const std::uint32_t product : {0U, 1U}) {
+    const remote::ProductFrame frame0{.frame = 0, .product = product};
+    ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = frame0})
+                    .has_value());
+    Expect(connection, cluster::MessageKind::kFilmSend);
+    SendHead(connection, frame0, {{.first = 0, .end = product == 0 ? 6U : 3U}},
+             kFloats);
+    SendChunks(connection, frame0, kFloats, 1);
+  }
+
+  // Frame 1 is announced as frame 0's write starts; its beauty's film
+  // waits until that write ends.
+  const auto announced =
+      remote::ReadFrame(Expect(connection, cluster::MessageKind::kFrame));
+  ASSERT_TRUE(announced.has_value());
+  EXPECT_EQ(announced->frame, 1U);
+  EXPECT_EQ(announced->products,
+            (std::vector<std::string>{"/Render/beauty", "/Render/aux"}));
+  {
+    std::unique_lock lock(mutex);
+    changed.wait(lock, [&] { return writing; });
+  }
+  const remote::ProductFrame beauty{.frame = 1, .product = 0};
+  ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = beauty})
+                  .has_value());
+  EXPECT_TRUE(StaysQuiet(connection));
+  {
+    const std::scoped_lock lock(mutex);
+    written = true;
+  }
+  changed.notify_all();
+  const auto granted = remote::ReadFilmGrant(
+      Expect(connection, cluster::MessageKind::kFilmSend));
+  ASSERT_TRUE(granted.has_value());
+  EXPECT_EQ(granted->product, beauty);
+  SendHead(connection, beauty, {{.first = 0, .end = 6}}, kFloats);
+  SendChunks(connection, beauty, kFloats, 1);
+  const remote::ProductFrame aux{.frame = 1, .product = 1};
+  ASSERT_TRUE(
+      remote::Send(connection, remote::FilmReady{.product = aux}).has_value());
+  Expect(connection, cluster::MessageKind::kFilmSend);
+  SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
+  SendChunks(connection, aux, kFloats, 1);
+  Expect(connection, cluster::MessageKind::kEnd);
+  coordinating.join();
+
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->products.size(), 4U);
 }
 
 }  // namespace

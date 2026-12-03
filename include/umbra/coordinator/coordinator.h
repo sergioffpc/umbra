@@ -12,7 +12,8 @@
 //
 // Handing out passes. Each product frame keeps a pass counter of the
 // passes not yet handed out (include/umbra/device/pass_counter.h). A render
-// node asks for passes while it holds fewer than its devices; the
+// node asks for passes while it holds fewer than its devices that fit the
+// frame (kCommitted); the
 // coordinator answers with a block of the oldest product of the current
 // frame that has passes left: a range of consecutive passes, those the
 // render node renders in T at its rate on that product, at least one, at
@@ -33,8 +34,8 @@
 // frame starts from the rate of the same product at the frame before,
 // since frames of one shot render at much the same rate; a render node
 // that has not sent a film of the product yet has no rate, and gets a
-// first block of one pass per device, which every device starts on at
-// once.
+// first block of one pass per device that fit the frame, as its kCommitted
+// says, which every such device starts on at once.
 //
 // Folding films. A partial film holds, per var, the running mean of the
 // passes of its ranges, and a pass computes the same on any device, so
@@ -46,9 +47,19 @@
 // chunk, and a render node sends a film only once the coordinator lets it,
 // one at a time per product (include/umbra/coordinator/film_fold.h). A
 // product frame is done once its film holds every pass; a film that would
-// fold a pass a second time fails the run. Once every product of a frame is
-// done, the next frame is announced, and the done frame is denoised and
-// written from its film.
+// fold a pass a second time fails the run.
+//
+// Frames one after another. Once every product of frame N is done, frame
+// N+1 is announced (kFrame), with its products' paths, and N is denoised
+// and written from its films on a thread of its own while N+1 renders:
+// each product's current film holds N's final film until its write ends,
+// and until then no film of N+1 of that product is let go (kFilmSend), so
+// that its folds wait; then both films become N+1's. The wait is rare: a
+// render node sends its first film of N+1 only once it has rendered some
+// of it (docs/adr/0036-frames-render-one-after-another.md).
+//
+//   folds    N ──────────┐ N+1 ─────────────┐ N+2 …
+//   write                └ denoise, write N ┘ └ denoise, write N+1
 //
 // Display and progress. Both follow the render from the coordinator's side
 // alone. The display shows the coordinator's own film of one product frame
@@ -71,6 +82,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -86,6 +98,11 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::coordinator {
+
+// Called on the thread that writes a frame, with the frame's number in the
+// run, before it denoises and writes its products; it may wait, which
+// holds the write, and the films of its products, so long.
+using FrameWriting = std::function<void(std::uint32_t frame)>;
 
 // What a run renders.
 struct RunRequest {
@@ -107,6 +124,8 @@ struct RunRequest {
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;
+  // Called as each frame's write starts, if set.
+  FrameWriting writing;
 };
 
 // What the coordinator folded of one product frame.
@@ -135,6 +154,9 @@ struct RenderNodeFigures {
   std::vector<remote::NodeDevice> devices;
   // How long it took to open the stage.
   std::chrono::nanoseconds load_time{};
+  // Its commit of each frame, in their order: each device's fit and the
+  // memory it held.
+  std::vector<remote::CommittedFrame> commits;
 };
 
 // What a run did.
@@ -153,14 +175,15 @@ struct RunFigures {
 // frame and reserves the products' films, logging the memory at info, waits
 // for the render node, sends it the run and accepts it; then, frame by
 // frame, announces the frame, hands out its passes, folds the films, and
-// denoises and writes its products, as described above; ends the run
-// (kEnd) once the last frame is written. `clock` times the films' rates.
-// Logs at info as the render node joins and each product is written. Fails with
-// the error of reading the stage or its settings, as ProductsOf
-// (include/umbra/coordinator/products.h) fails, with kOutOfRange when the films
-// cannot be reserved, with kUnavailable when the render node is lost, sends a
-// malformed message or a film that does not fit its product, and with the
-// denoise's or a write's error.
+// denoises and writes its products while the next frame renders, as
+// described above, calling the request's `writing`, if any, as each write
+// starts; ends the run (kEnd) once the last frame is written. `clock`
+// times the films' rates. Logs at info as the render
+// node joins and each product is written. Fails with the error of reading the
+// stage or its settings, as ProductsOf (include/umbra/coordinator/products.h)
+// fails, with kOutOfRange when the films cannot be reserved, with kUnavailable
+// when the render node is lost, sends a malformed message or a film that does
+// not fit its product, and with the denoise's or a write's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,
     const remote::Clock& clock = remote::SteadyClock());

@@ -11,8 +11,11 @@
 //   kRun: scene, settings, frames, T     ──────►  opens the stage
 //                                        ◄──────  kJoin: host, devices, load
 //   kAccepted                            ──────►
-//   kFrame: number, time code, products  ──────►  syncs, commits
-//                                        ◄──────  kCommitted
+//   kFrame: number, time code, products  ──────►  commits the frame it
+//                                                 synced while the one
+//                                                 before rendered
+//                                        ◄──────  kCommitted: each device
+//                                                 fit or sat out
 //                                        ◄──────  kBlockRequest: the frame
 //   kBlock: product frame, passes        ──────►  its feed takes them
 //          ...                                    the product's last block
@@ -22,6 +25,8 @@
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //                                        ◄──────  kHeartbeat, every second:
 //                                                 the passes finished
+//                                        ◄──────  kLeave: why, when it
+//                                                 cannot go on
 //   kEnd, after the last frame           ──────►
 //
 // A product frame, one render product at one frame, is named on the wire
@@ -135,10 +140,29 @@ struct FrameAnnouncement {
   std::vector<std::string> products;
 };
 
+// Whether a frame's render data fit a device's memory.
+enum class DeviceFit : std::uint8_t {
+  // It fit: the device renders the frame.
+  kFits,
+  // It did not: the device sits the frame out, rendering none of its
+  // passes, which is no error.
+  kSatOut,
+};
+
+// One device's commit of a frame, as kCommitted reports it.
+struct DeviceCommit {
+  // See DeviceFit.
+  DeviceFit fit = DeviceFit::kFits;
+  // The bytes it holds after the commit; 0 when unknown.
+  std::uint64_t held_bytes = 0;
+};
+
 // kCommitted: the render node's devices have committed the frame.
 struct CommittedFrame {
   // The frame's number.
   std::uint32_t frame = 0;
+  // Each device's commit, in the order kJoin gave the devices.
+  std::vector<DeviceCommit> devices;
 };
 
 // kBlockRequest: the render node asks for passes of the current frame.
@@ -201,6 +225,12 @@ struct FilmChunk {
   std::span<const std::byte> bytes;
 };
 
+// kLeave: the render node leaves the run.
+struct NodeLeave {
+  // Why, for the coordinator's warning.
+  std::string reason;
+};
+
 // Sends the message on `connection`; fails as Connection::Send does.
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const RunMessage& run);
@@ -220,6 +250,8 @@ struct FilmChunk {
     cluster::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const FilmGrant& grant);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const NodeLeave& leave);
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const NodeHeartbeat& heartbeat);
 
@@ -286,6 +318,8 @@ class FilmSender {
 [[nodiscard]] std::expected<FilmReady, core::Error> ReadFilmReady(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmGrant, core::Error> ReadFilmGrant(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<NodeLeave, core::Error> ReadLeave(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<NodeHeartbeat, core::Error> ReadHeartbeat(
     std::span<const std::byte> payload);

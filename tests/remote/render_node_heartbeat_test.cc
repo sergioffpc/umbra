@@ -19,6 +19,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -64,24 +65,29 @@ class SteppedClock {
   std::atomic<std::int64_t> steps_{0};
 };
 
-// A stage that renders nothing: its device takes every pass of the first
-// product from its feed, one per batch, until the feed ends.
+// A stage that renders nothing, of one product, /beauty: its device takes
+// every pass of the product from the feed its sync took, one per batch,
+// until the feed ends.
 class TakingStage final : public NodeStage {
  public:
   explicit TakingStage(device::ProductPasses& passes) : passes_(&passes) {}
 
-  std::expected<void, core::Error> StartFrame(
+  std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> /*time_code*/) override {
-    return {};
+    feed_ = passes_->FeedOf(0);
+    return std::vector<std::string>{"/beauty"};
+  }
+
+  std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
+    return std::vector<DeviceCommit>{{}};
   }
 
   std::expected<void, core::Error> FinishFrame() override {
-    device::PassFeed* const feed = passes_->FeedOf(0);
-    if (feed == nullptr) {
+    if (feed_ == nullptr) {
       return std::unexpected(
           core::Error(core::ErrorCode::kInternal, "no feed"));
     }
-    device::PassCounter counter(kPasses, *feed);
+    device::PassCounter counter(kPasses, *feed_);
     device::BatchLog unrecorded;
     return counter.ForEachBatch(
         1, unrecorded,
@@ -92,6 +98,8 @@ class TakingStage final : public NodeStage {
 
  private:
   device::ProductPasses* passes_;
+  // The feed of the product synced last; null before.
+  device::PassFeed* UMBRA_NULLABLE feed_ = nullptr;
 };
 
 // The next message on `connection` within a few seconds; kNone when there

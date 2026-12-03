@@ -271,11 +271,21 @@ struct SyncStatistics {
 
 // The commit of one device, as the device counted it: what each figure
 // means is in include/umbra/device/commit_figures.h.
+// Whether a frame's render data fit a device's memory.
+enum class CommitFit : std::uint8_t {
+  // It fit: the device renders the frame.
+  kFits,
+  // It did not: the device sits the frame out, rendering none of it.
+  kSatOut,
+};
+
 struct DeviceCommitStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;
   // What its commit did, read once its commit returned.
   device::CommitFigures figures;
+  // See CommitFit.
+  CommitFit fit = CommitFit::kFits;
 };
 
 // The commit of a frame: the change set copied into every device's memory,

@@ -20,7 +20,7 @@ Public headers (`include/umbra/coordinator/`):
   render node's rate measured from its partial films and T, the films let
   go one at a time per product and folded as their chunks arrive, the
   display and the progress lines of the product frames, the denoise and
-  the products' files; and
+  the products' files of each frame while the next renders; and
   the figures of what it folded, and of the render node that joined. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.

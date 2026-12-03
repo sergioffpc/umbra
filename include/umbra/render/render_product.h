@@ -92,6 +92,10 @@ using device::MotionBlur;
 
 // An image file the render writes, an EXR whose layers are its vars.
 struct RenderProduct {
+  // The path of its RenderProduct prim ("/Render/beauty"), or of the
+  // RenderSettings prim for the implicit product of settings that name
+  // none: what names it on the wire of a distributed render.
+  std::string path;
   // The file, its productName resolved against the render's directory
   // unless absolute, with its frame expanded
   // ("renders/shot010/final/beauty.0012.exr").

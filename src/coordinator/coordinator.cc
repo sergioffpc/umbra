@@ -13,21 +13,28 @@
 //    them out (render::LayoutOf, device::PlanFilm).
 // 3. Wait for a render node, send it the run, read its join and accept it.
 // 4. For each frame: read the settings at its time code and convert their
-//    products; give each a pass counter, a progress line, and start its
-//    films on the frame.
-//    Announce the frame, then answer each block request from the oldest
-//    product with passes left, a block sized by the render node's rate on
-//    the product and T, let each film due go once its product's films are
-//    free (kFilmReady, kFilmSend), and fold it chunk by chunk as it
-//    arrives, measuring the rate from it once whole, until every product
-//    holds every pass. Count each heartbeat's finished passes and each
-//    film folded into the product frame's progress, and show the oldest
-//    product frame not yet whole: its line and, on the display, its film,
-//    copied after each fold.
-// 5. Denoise each product with a denoised var on the host, from the color,
-//    albedo and normal planes of its film, and write its file from its
-//    film's planes where they lie.
-// 6. End the run.
+//    products; give each a pass counter and a progress line. Announce the
+//    frame with its products' paths, then answer each block request from the
+//    oldest product with passes left, a block sized by the render node's
+//    rate on the product and T, or of one pass per device that fit the
+//    frame (kCommitted) without a rate, let each film due go once its product's
+//    films are free (kFilmReady, kFilmSend), and fold it chunk by chunk as it
+//    arrives, measuring the rate from it once whole, until every product holds
+//    every pass. Rates carry from frame to frame. A product's films start on
+//    the frame only once the frame before's write has freed them (FilmRelease):
+//    until then its films due wait, and the loop looks again every few
+//    milliseconds. A render node that leaves (kLeave) fails the run. Count
+//    each heartbeat's finished passes and each film folded into the product
+//    frame's progress, and show the oldest product frame not yet whole: its
+//    line and, on the display, its film, copied after each fold.
+// 5. Once every product of the frame holds every pass, wait for the frame
+//    before's write to end, then write this frame on a thread of its own
+//    (FrameWrite) while the next frame is announced and renders: denoise
+//    each product with a denoised var on the host, from the color, albedo
+//    and normal planes of its film, write its file from its film's planes
+//    where they lie, and free its films. The write's thread is the only
+//    user of the denoiser, one write at a time.
+// 6. Once the last write has ended, end the run.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -45,6 +52,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -65,6 +73,7 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_counter.h"
@@ -285,50 +294,152 @@ std::expected<cluster::Received, Error> Await(Member& member) {
   }
 }
 
+// Which products' films a frame being written still holds: the films of
+// a product are free for the next frame's folds once the write of its
+// frame's film has ended. Thread-safe.
+class FilmRelease {
+ public:
+  // Nothing held.
+  FilmRelease() = default;
+  // The films of `products` products held until released.
+  explicit FilmRelease(std::size_t products) : held_(products, Films::kHeld) {}
+
+  // Whether the films of the `index`th product are free.
+  [[nodiscard]] bool IsFree(std::size_t index) const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return index >= held_.size() || held_.at(index) == Films::kFree;
+  }
+
+  // Frees the films of the `index`th product.
+  void Free(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    if (index < held_.size()) {
+      held_.at(index) = Films::kFree;
+    }
+  }
+
+  // Frees every product's films.
+  void FreeAll() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    held_.assign(held_.size(), Films::kFree);
+  }
+
+ private:
+  // Whether a product's films are held.
+  enum class Films : std::uint8_t { kHeld, kFree };
+  mutable std::mutex mutex_;
+  // One per product, by index.
+  std::vector<Films> held_ UMBRA_GUARDED_BY(mutex_);
+};
+
+// What a frame shares with its run: the two films of each product, by
+// index, reserved for the run, which of them the frame before's write
+// still holds, and what sizes the blocks from frame to frame.
+struct FrameShares {
+  std::vector<FilmFold>* folds;
+  const FilmRelease* previous;
+  Pace* pace;
+};
+
 // One frame of the run, as the coordinator hands it out and folds it.
 class FrameRun {
  public:
-  // Frame `frame` of `films`, rendered by `member`, whose blocks `pace`
-  // sizes, and whose rates it measures into `pace`, shown on `display`, if
-  // any; all outlive it.
+  // Frame `frame` of `films`, rendered by `member`, its products' films
+  // given from `shares`' folds as each is freed, its blocks sized by, and
+  // its rates measured into, `shares`' pace, shown on `display`, if any;
+  // all outlive it.
   FrameRun(std::uint32_t frame, Member& member UMBRA_LIFETIME_CAPTURE_BY_THIS,
            std::vector<std::unique_ptr<ProductFilm>>& films
                UMBRA_LIFETIME_CAPTURE_BY_THIS,
-           Pace& pace UMBRA_LIFETIME_CAPTURE_BY_THIS,
+           const FrameShares& shares,
            render::Display* UMBRA_NULLABLE display
                UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : frame_(frame),
         member_(&member),
         films_(&films),
-        pace_(&pace),
+        folds_(shares.folds),
+        previous_(shares.previous),
+        pace_(shares.pace),
         display_(display) {}
 
   // Hands out and folds the frame's passes until every product holds
   // every pass, showing them meanwhile.
   [[nodiscard]] std::expected<void, Error> Run() {
-    Advance();
-    while (!std::ranges::all_of(
-        *films_, [](const auto& film) { return film->IsDone(); })) {
-      const auto received = Await(*member_);
-      if (!received.has_value()) {
-        return std::unexpected(received.error());
+    while (true) {
+      Advance();
+      if (auto started = StartFree(); !started.has_value()) {
+        return started;
+      }
+      if (std::ranges::all_of(
+              *films_, [](const auto& film) { return film->IsDone(); })) {
+        return {};
+      }
+      // While a film waits for its product's films, look again soon.
+      const auto received = member_->link.control->Receive(
+          waiting_.empty() ? kPoll : kWaitingPoll);
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return std::unexpected(
+            Lost(std::format("lost render node {} ({})",
+                             member_->figures.number, member_->figures.host)));
+      }
+      if (received->status != ReceiveStatus::kMessage) {
+        continue;
       }
       if (auto handled = Handle(*received); !handled.has_value()) {
         return handled;
       }
     }
-    return {};
   }
 
  private:
+  // How long a Receive waits while a film waits for its product's films.
+  static constexpr std::chrono::milliseconds kWaitingPoll{5};
+
+  // Starts the films of each product whose films the frame before's write
+  // has freed, on the product's two films, then answers the films that
+  // waited for them. Fails with kInternal for a product the reservation
+  // did not see, and as FilmFold::Start does for a frame larger than it
+  // reserved.
+  [[nodiscard]] std::expected<void, Error> StartFree() {
+    for (std::size_t index = 0; index < films_->size(); ++index) {
+      ProductFilm& film = *films_->at(index);
+      if (film.fold != nullptr || !previous_->IsFree(index)) {
+        continue;
+      }
+      if (index >= folds_->size()) {
+        return std::unexpected(
+            Error(ErrorCode::kInternal,
+                  std::format("{} products, films reserved for {}",
+                              films_->size(), folds_->size())));
+      }
+      film.fold = &folds_->at(index);
+      if (auto started = film.fold->Start(film.layout.floats);
+          !started.has_value()) {
+        return std::unexpected(Error(ErrorCode::kInternal,
+                                     std::format("{}: {}", film.product.file,
+                                                 started.error().message())));
+      }
+    }
+    const std::vector<remote::ProductFrame> waiting =
+        std::exchange(waiting_, {});
+    for (const remote::ProductFrame product : waiting) {
+      if (films_->at(product.product)->fold == nullptr) {
+        waiting_.push_back(product);
+        continue;
+      }
+      if (auto answered = Ready(product); !answered.has_value()) {
+        return answered;
+      }
+    }
+    return {};
+  }
+
   // Acts on one message of the render node.
   [[nodiscard]] std::expected<void, Error> Handle(
       const cluster::Received& received) {
     switch (received.kind) {
       case MessageKind::kCommitted:
-        UMBRA_LOG_DEBUG(kCluster, "commit: render node {} committed frame {}",
-                        member_->figures.number, frame_);
-        return {};
+        return Committed(received.payload);
       case MessageKind::kBlockRequest:
         return Answer(received.payload);
       case MessageKind::kFilmReady:
@@ -337,6 +448,8 @@ class FrameRun {
         return Begin(received.payload);
       case MessageKind::kFilmChunk:
         return Take(received.payload);
+      case MessageKind::kLeave:
+        return Left(received.payload);
       case MessageKind::kHeartbeat:
         return Hear(received.payload);
       default:
@@ -344,6 +457,46 @@ class FrameRun {
                         cluster::MessageKindName(received.kind));
         return {};
     }
+  }
+
+  // Keeps the render node's commit of the frame, each device's fit, and
+  // logs it.
+  [[nodiscard]] std::expected<void, Error> Committed(
+      std::span<const std::byte> payload) {
+    auto committed = remote::ReadCommitted(payload);
+    if (!committed.has_value()) {
+      return std::unexpected(Lost(committed.error().message()));
+    }
+    const std::vector<remote::NodeDevice>& devices = member_->figures.devices;
+    std::string line;
+    for (std::size_t index = 0; index < committed->devices.size(); ++index) {
+      const remote::DeviceCommit& device = committed->devices.at(index);
+      const std::string_view name =
+          index < devices.size() ? std::string_view(devices.at(index).name)
+                                 : std::string_view("?");
+      line +=
+          std::format("{}{} {}", line.empty() ? "" : ", ", name,
+                      device.fit == remote::DeviceFit::kFits
+                          ? std::format("fit, {} held",
+                                        core::FormatBytes(device.held_bytes))
+                          : std::string("sat out"));
+    }
+    UMBRA_LOG_DEBUG(kCluster, "commit: render node {}, frame {}: {}",
+                    member_->figures.number, committed->frame, line);
+    fit_ = static_cast<std::uint32_t>(
+        std::ranges::count(committed->devices, remote::DeviceFit::kFits,
+                           &remote::DeviceCommit::fit));
+    member_->figures.commits.push_back(*std::move(committed));
+    return {};
+  }
+
+  // The render node left the run: the run fails with its reason.
+  [[nodiscard]] std::expected<void, Error> Left(
+      std::span<const std::byte> payload) const {
+    const auto left = remote::ReadLeave(payload);
+    return std::unexpected(Lost(std::format(
+        "render node {} ({}) left: {}", member_->figures.number,
+        member_->figures.host, left.has_value() ? left->reason : "no reason")));
   }
 
   // Answers a block request with passes of the oldest product that has
@@ -369,14 +522,16 @@ class FrameRun {
   }
 
   // The passes the render node renders in T at its rate on `film`'s
-  // product, at least 1; one per device without a rate. The counter cuts
+  // product, at least 1; without a rate, one per device that fit the frame,
+  // as its kCommitted says, or per device before it says. The counter cuts
   // it to the passes left.
   [[nodiscard]] std::uint32_t BlockSize(const ProductFilm& film) const {
     const auto rate =
         pace_->rates.find({member_->figures.number, film.figures.product});
     if (rate == pace_->rates.end()) {
-      return static_cast<std::uint32_t>(
-          std::max<std::size_t>(member_->figures.devices.size(), 1));
+      return std::max<std::uint32_t>(fit_.value_or(static_cast<std::uint32_t>(
+                                         member_->figures.devices.size())),
+                                     1);
     }
     const double passes =
         std::floor(rate->second * pace_->film_interval.count());
@@ -434,7 +589,8 @@ class FrameRun {
 
   // A film of a product frame is due on the render node: lets it go at
   // once when the product's films are free, else once those before it
-  // have folded.
+  // have folded; a film of a product whose films the frame before's write
+  // still holds waits for them.
   [[nodiscard]] std::expected<void, Error> Authorize(
       std::span<const std::byte> payload) {
     const auto ready = remote::ReadFilmReady(payload);
@@ -445,11 +601,25 @@ class FrameRun {
     if (!film.has_value()) {
       return std::unexpected(film.error());
     }
-    FilmFold& fold = *(*film)->fold;
+    if ((*film)->fold == nullptr) {
+      UMBRA_LOG_DEBUG(kCluster,
+                      "film: frame {}, product {} waits for the frame "
+                      "before's write",
+                      ready->product.frame, ready->product.product);
+      waiting_.push_back(ready->product);
+      return {};
+    }
+    return Ready(ready->product);
+  }
+
+  // The render node's film of `product`, whose films are started, is
+  // ready: lets it go now, or once those before it have folded.
+  [[nodiscard]] std::expected<void, Error> Ready(remote::ProductFrame product) {
+    FilmFold& fold = *films_->at(product.product)->fold;
     if (fold.Ready(member_->figures.number) == FilmFold::Answer::kWait) {
       return {};
     }
-    return Grant(ready->product);
+    return Grant(product);
   }
 
   // Lets the render node send its film of `product`.
@@ -476,6 +646,10 @@ class FrameRun {
       return std::unexpected(film.error());
     }
     ProductFilm& into = **film;
+    if (into.fold == nullptr) {
+      return std::unexpected(Lost(
+          std::format("a film of {} that was not let go", into.product.file)));
+    }
     const bool beyond =
         !head->ranges.ranges().empty() &&
         head->ranges.ranges().back().end > into.product.samples_per_pixel;
@@ -508,6 +682,10 @@ class FrameRun {
       return std::unexpected(film.error());
     }
     ProductFilm& into = **film;
+    if (into.fold == nullptr) {
+      return std::unexpected(Lost(
+          std::format("a chunk of {} that was not let go", into.product.file)));
+    }
     const std::uint64_t before = into.fold->folded().passes();
     const auto whole = into.fold->Fold(member_->figures.number, chunk->bytes);
     if (!whole.has_value()) {
@@ -518,18 +696,28 @@ class FrameRun {
     if (!*whole) {
       return {};
     }
+    return Folded(into, chunk->product, before);
+  }
+
+  // A film of `product`, `into`'s, has folded whole into it, which held
+  // `before` passes: measures the render node's rate from it, counts it
+  // into the progress and the display, and lets the next film of the
+  // product go, if one waits.
+  [[nodiscard]] std::expected<void, Error> Folded(ProductFilm& into,
+                                                  remote::ProductFrame product,
+                                                  std::uint64_t before) {
     UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films",
                     into.product.file, into.fold->folded().passes(),
                     into.product.samples_per_pixel, into.fold->films());
     Measure(into);
     into.progress.Folded(member_->figures.number,
                          into.fold->folded().passes() - before);
-    if (chunk->product.product == shown_ && shown_film_.has_value()) {
+    if (product.product == shown_ && shown_film_.has_value()) {
       shown_film_.value().Show(into.fold->film());
     }
     Advance();
     if (into.fold->GrantNext().has_value()) {
-      return Grant(chunk->product);
+      return Grant(product);
     }
     return {};
   }
@@ -601,9 +789,10 @@ class FrameRun {
     if (display_ == nullptr) {
       return;
     }
+    // Its films not yet free, it shows once its first film folds.
     FilmDisplay& shown =
         shown_film_.emplace(*display_, film.product, film.slots, film.layout);
-    if (film.fold->folded().passes() > 0) {
+    if (film.fold != nullptr && film.fold->folded().passes() > 0) {
       shown.Show(film.fold->film());
     }
   }
@@ -611,8 +800,16 @@ class FrameRun {
   std::uint32_t frame_;
   Member* member_;
   std::vector<std::unique_ptr<ProductFilm>>* films_;
+  std::vector<FilmFold>* folds_;
+  const FilmRelease* previous_;
   Pace* pace_;
   render::Display* UMBRA_NULLABLE display_;
+  // The devices of the render node that fit the frame, once it has
+  // committed it.
+  std::optional<std::uint32_t> fit_;
+  // The films ready of products whose films the frame before's write
+  // still held, in the order they came.
+  std::vector<remote::ProductFrame> waiting_;
   // The index of the product frame shown: its line, and its film on the
   // display, if any.
   std::size_t shown_ = 0;
@@ -796,9 +993,134 @@ std::expected<Member, Error> Admit(cluster::Listener& listener,
   return member;
 }
 
+// The denoiser of a run, created on the host's CPU the first time a
+// product needs it, and kept for the run; used by one write at a time.
+class RunDenoiser {
+ public:
+  // The denoiser; fails as render::Denoiser::Create does.
+  [[nodiscard]] std::expected<render::Denoiser*, Error> Get() {
+    if (denoiser_ == nullptr) {
+      auto created = render::Denoiser::Create(render::DenoiseDeviceOf({}));
+      if (!created.has_value()) {
+        return std::unexpected(created.error());
+      }
+      denoiser_ = *std::move(created);
+    }
+    return denoiser_.get();
+  }
+
+ private:
+  // Null until a product with a denoised var is written.
+  std::unique_ptr<render::Denoiser> denoiser_;
+};
+
+// Denoises `film`, folded whole, if it asks for it, with `denoiser`, and
+// writes it, a product of the frame at `time_code` of a stage that counts
+// `time_codes_per_second`.
+std::expected<void, Error> Finish(ProductFilm& film,
+                                  std::optional<double> time_code,
+                                  double time_codes_per_second,
+                                  RunDenoiser& denoiser) {
+  FrameBuffers buffers = BuffersOf(film, film.fold->film());
+  if (HasDenoisedVar(film)) {
+    const auto made = denoiser.Get();
+    if (!made.has_value()) {
+      return std::unexpected(made.error());
+    }
+    if (auto denoised = DenoiseFilm(film, buffers, **made);
+        !denoised.has_value()) {
+      return denoised;
+    }
+  }
+  film.figures.folded = film.fold->folded();
+  film.figures.passes_folded = film.fold->folded().passes();
+  film.figures.films = film.fold->films();
+  return Write(film, buffers, time_code, time_codes_per_second);
+}
+
+// Which frame a write writes, and how its files are stamped.
+struct WrittenFrame {
+  // Its number in the run.
+  std::uint32_t frame = 0;
+  // Its time code; none for the default time.
+  std::optional<double> time_code;
+  // The stage's timeCodesPerSecond.
+  double time_codes_per_second = 0.0;
+};
+
+// The write of one frame, folded whole, on a thread of its own, while the
+// next frame renders: denoises and writes each product in turn from its
+// current film, then frees the product's films for the next frame.
+class FrameWrite {
+ public:
+  // Writes `films`, of `frame`, with `denoiser`, after calling `writing`,
+  // if any, with the frame's number; `denoiser` outlives it.
+  FrameWrite(const WrittenFrame& frame,
+             std::vector<std::unique_ptr<ProductFilm>> films,
+             RunDenoiser& denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
+             const FrameWriting& writing)
+      : films_(std::move(films)), release_(films_.size()) {
+    thread_ = std::jthread([this, frame, &denoiser, writing] {
+      core::ConfigureThread("write");
+      if (writing) {
+        writing(frame.frame);
+      }
+      WriteAll(frame, denoiser);
+      release_.FreeAll();
+    });
+  }
+  FrameWrite(const FrameWrite&) = delete;
+  FrameWrite& operator=(const FrameWrite&) = delete;
+  FrameWrite(FrameWrite&&) = delete;
+  FrameWrite& operator=(FrameWrite&&) = delete;
+  ~FrameWrite() = default;
+
+  // Which products' films the write still holds.
+  [[nodiscard]] const FilmRelease& release() const UMBRA_LIFETIMEBOUND {
+    return release_;
+  }
+
+  // Waits for the write to end, and gives its products' figures, in
+  // order; fails with the first product's error.
+  [[nodiscard]] std::expected<std::vector<ProductFrameFigures>, Error> Join() {
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+    if (!result_.has_value()) {
+      return std::unexpected(result_.error());
+    }
+    return figures_;
+  }
+
+ private:
+  // Denoises and writes each product of `frame` in turn with `denoiser`,
+  // freeing its films once written; stops at the first error, kept.
+  void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
+    for (std::size_t index = 0; index < films_.size(); ++index) {
+      ProductFilm& film = *films_.at(index);
+      if (auto finished = Finish(film, frame.time_code,
+                                 frame.time_codes_per_second, denoiser);
+          !finished.has_value()) {
+        result_ = std::unexpected(finished.error());
+        return;
+      }
+      figures_.push_back(film.figures);
+      release_.Free(index);
+    }
+  }
+
+  std::vector<std::unique_ptr<ProductFilm>> films_;
+  FilmRelease release_;
+  // Written by the write's thread alone, read once it is joined.
+  std::expected<void, Error> result_;
+  std::vector<ProductFrameFigures> figures_;
+  // Declared last, so that it is joined before what it writes goes.
+  std::jthread thread_;
+};
+
 // A run of `request`, once its render node is admitted: the frames one
-// after another, each announced, handed out and folded, then denoised and
-// written.
+// after another, each announced once the one before is folded, handed out
+// and folded, then denoised and written while the next renders.
 class Run {
  public:
   // The run of `request`, on `stage`, with the RenderSettings prim at
@@ -826,151 +1148,133 @@ class Run {
   // Renders every frame, then ends the run and closes the connection.
   [[nodiscard]] std::expected<RunFigures, Error> Render() {
     RunFigures figures;
-    figures.render_nodes.push_back(member_->figures);
     for (const FilmFold& fold : folds_) {
       figures.film_bytes.push_back(fold.reserved_bytes());
     }
-    for (std::size_t index = 0; index < request_->frames.size(); ++index) {
-      auto rendered = RenderFrame(static_cast<std::uint32_t>(index));
-      if (!rendered.has_value()) {
-        return std::unexpected(rendered.error());
+    auto rendered = RenderAll(figures);
+    if (rendered.has_value()) {
+      if (auto ended = member_->link.control->Send(MessageKind::kEnd, {});
+          !ended.has_value()) {
+        UMBRA_LOG_DEBUG(kCluster, "the end not sent: {}",
+                        ended.error().message());
       }
-      figures.products.insert(figures.products.end(), rendered->begin(),
-                              rendered->end());
-    }
-    if (auto ended = member_->link.control->Send(MessageKind::kEnd, {});
-        !ended.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "the end not sent: {}",
-                      ended.error().message());
     }
     member_->link.control->Close();
+    if (!rendered.has_value()) {
+      return std::unexpected(rendered.error());
+    }
+    figures.render_nodes.push_back(member_->figures);
     return figures;
   }
 
  private:
-  // Renders frame `frame`, and gives the figures of its products.
-  [[nodiscard]] std::expected<std::vector<ProductFrameFigures>, Error>
-  RenderFrame(std::uint32_t frame) {
-    const std::optional<double> time_code = request_->frames.at(frame);
-    const auto settings =
-        ext::usd::ReadRenderSettings(*stage_, *settings_, time_code);
-    if (!settings.has_value()) {
-      return std::unexpected(settings.error());
-    }
-    auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
-    if (!films.has_value()) {
-      return std::unexpected(films.error());
-    }
-    if (auto started = Start(*films); !started.has_value()) {
-      return std::unexpected(started.error());
-    }
-    if (auto sent = remote::Send(*member_->link.control,
-                                 Announcement(frame, *settings));
-        !sent.has_value()) {
-      return std::unexpected(Lost(sent.error().message()));
-    }
-    if (auto ran =
-            FrameRun(frame, *member_, *films, pace_, request_->display).Run();
-        !ran.has_value()) {
-      return std::unexpected(ran.error());
-    }
-    return FinishAll(*films, time_code);
-  }
-
-  // Finishes every film of `films`, a frame's at `time_code`, folded whole,
-  // and gives their figures.
-  [[nodiscard]] std::expected<std::vector<ProductFrameFigures>, Error>
-  FinishAll(std::vector<std::unique_ptr<ProductFilm>>& films,
-            std::optional<double> time_code) {
-    std::vector<ProductFrameFigures> products;
-    for (const std::unique_ptr<ProductFilm>& film : films) {
-      if (auto finished = Finish(*film, time_code); !finished.has_value()) {
-        return std::unexpected(finished.error());
+  // Renders and writes every frame, each frame's products' figures into
+  // `figures`; the last write has ended when it returns.
+  [[nodiscard]] std::expected<void, Error> RenderAll(RunFigures& figures) {
+    // The write of the frame before the one rendering; none for the first.
+    std::unique_ptr<FrameWrite> writing;
+    const FilmRelease none;
+    for (std::size_t index = 0; index < request_->frames.size(); ++index) {
+      const auto frame = static_cast<std::uint32_t>(index);
+      auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
+      if (!films.has_value()) {
+        // The frame's error comes first.
+        [[maybe_unused]] const auto joined = Joined(writing, figures);
+        return std::unexpected(films.error());
       }
-      products.push_back(film->figures);
+      auto ran = RunFrame(frame, *films,
+                          writing != nullptr ? writing->release() : none);
+      // Every film of the frame before is free once the frame has
+      // rendered: its write has ended, or ends now.
+      if (auto joined = Joined(writing, figures); !joined.has_value()) {
+        return joined;
+      }
+      if (!ran.has_value()) {
+        return ran;
+      }
+      writing = WriteOf(frame, *std::move(films));
     }
-    return products;
+    return Joined(writing, figures);
   }
 
-  // The announcement of frame `frame`, whose settings are `settings`: its
-  // products by their paths, or the settings' own for their implicit one.
-  [[nodiscard]] remote::FrameAnnouncement Announcement(
-      std::uint32_t frame, const ext::usd::SettingsPrim& settings) const {
+  // Announces frame `frame`, of `films`, and hands it out and folds it
+  // until every product holds every pass, its products' films started as
+  // `previous`, the frame before's write, frees them.
+  [[nodiscard]] std::expected<void, Error> RunFrame(
+      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
+      const FilmRelease& previous) {
+    BeginProgress(films);
+    return Announce(frame, films).and_then([&] {
+      return FrameRun(frame, *member_, films,
+                      {
+                          .folds = &folds_,
+                          .previous = &previous,
+                          .pace = &pace_,
+                      },
+                      request_->display)
+          .Run();
+    });
+  }
+
+  // The write of `films`, frame `frame`'s, folded whole, started.
+  [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
+      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>> films) {
+    return std::make_unique<FrameWrite>(
+        WrittenFrame{
+            .frame = frame,
+            .time_code = request_->frames.at(frame),
+            .time_codes_per_second = stage_->GetTimeCodesPerSecond(),
+        },
+        std::move(films), denoiser_, request_->writing);
+  }
+
+  // Waits for `writing`, if any, to end, and adds its products' figures
+  // to `figures`; none is left then.
+  [[nodiscard]] static std::expected<void, Error> Joined(
+      std::unique_ptr<FrameWrite>& writing, RunFigures& figures) {
+    if (writing == nullptr) {
+      return {};
+    }
+    auto written = writing->Join();
+    writing.reset();
+    if (!written.has_value()) {
+      return std::unexpected(written.error());
+    }
+    figures.products.insert(figures.products.end(), written->begin(),
+                            written->end());
+    return {};
+  }
+
+  // Gives each of `films`, a frame's products, its "Rendering <file>"
+  // line, shown in its turn, and the progress that counts into it.
+  static void BeginProgress(std::vector<std::unique_ptr<ProductFilm>>& films) {
+    for (const std::unique_ptr<ProductFilm>& film : films) {
+      film->phase = std::make_unique<core::ProgressPhase>(
+          std::format("Rendering {}", film->product.file), "spp",
+          film->product.samples_per_pixel, core::ProgressRate::kShown,
+          core::ProgressLine::kLater);
+      film->progress = ProductProgress(film->phase.get());
+    }
+  }
+
+  // Announces frame `frame`, whose products are those of `films`, by their
+  // prims' paths.
+  [[nodiscard]] std::expected<void, Error> Announce(
+      std::uint32_t frame,
+      const std::vector<std::unique_ptr<ProductFilm>>& films) const {
     remote::FrameAnnouncement announced{
         .frame = frame,
         .time_code = request_->frames.at(frame),
         .products = {},
     };
-    for (const ext::usd::SettingsProduct& product : settings.products) {
-      announced.products.push_back(product.path);
+    for (const std::unique_ptr<ProductFilm>& film : films) {
+      announced.products.push_back(film->product.path);
     }
-    if (announced.products.empty()) {
-      announced.products.push_back(settings.path);
-    }
-    return announced;
-  }
-
-  // Starts the films of `films`, a frame's products, each on its product's
-  // two films. Fails with kInternal for a product the reservation did not
-  // see, and as FilmFold::Start does for a frame larger than it reserved.
-  [[nodiscard]] std::expected<void, Error> Start(
-      std::vector<std::unique_ptr<ProductFilm>>& films) {
-    if (films.size() > folds_.size()) {
-      return std::unexpected(
-          Error(ErrorCode::kInternal,
-                std::format("{} products, films reserved for {}", films.size(),
-                            folds_.size())));
-    }
-    for (std::size_t index = 0; index < films.size(); ++index) {
-      ProductFilm& film = *films.at(index);
-      film.phase = std::make_unique<core::ProgressPhase>(
-          std::format("Rendering {}", film.product.file), "spp",
-          film.product.samples_per_pixel, core::ProgressRate::kShown,
-          core::ProgressLine::kLater);
-      film.progress = ProductProgress(film.phase.get());
-      film.fold = &folds_.at(index);
-      if (auto started = film.fold->Start(film.layout.floats);
-          !started.has_value()) {
-        return std::unexpected(Error(ErrorCode::kInternal,
-                                     std::format("{}: {}", film.product.file,
-                                                 started.error().message())));
-      }
+    if (auto sent = remote::Send(*member_->link.control, announced);
+        !sent.has_value()) {
+      return std::unexpected(Lost(sent.error().message()));
     }
     return {};
-  }
-
-  // Denoises `film`, folded whole, if it asks for it, and writes it, a
-  // product of the frame at `time_code`.
-  [[nodiscard]] std::expected<void, Error> Finish(
-      ProductFilm& film, std::optional<double> time_code) {
-    FrameBuffers buffers = BuffersOf(film, film.fold->film());
-    if (HasDenoisedVar(film)) {
-      const auto denoiser = TheDenoiser();
-      if (!denoiser.has_value()) {
-        return std::unexpected(denoiser.error());
-      }
-      if (auto denoised = DenoiseFilm(film, buffers, **denoiser);
-          !denoised.has_value()) {
-        return denoised;
-      }
-    }
-    film.figures.folded = film.fold->folded();
-    film.figures.passes_folded = film.fold->folded().passes();
-    film.figures.films = film.fold->films();
-    return Write(film, buffers, time_code, stage_->GetTimeCodesPerSecond());
-  }
-
-  // The denoiser, created on the host's CPU the first time a product needs
-  // it, and kept for the run.
-  [[nodiscard]] std::expected<render::Denoiser*, Error> TheDenoiser() {
-    if (denoiser_ == nullptr) {
-      auto created = render::Denoiser::Create(render::DenoiseDeviceOf({}));
-      if (!created.has_value()) {
-        return std::unexpected(created.error());
-      }
-      denoiser_ = *std::move(created);
-    }
-    return denoiser_.get();
   }
 
   const RunRequest* request_;
@@ -981,8 +1285,8 @@ class Run {
   std::vector<FilmFold> folds_;
   // What sizes the blocks, from frame to frame.
   Pace pace_;
-  // Null until a product with a denoised var is written.
-  std::unique_ptr<render::Denoiser> denoiser_;
+  // Serves every frame's write, one at a time.
+  RunDenoiser denoiser_;
 };
 
 }  // namespace

@@ -6,16 +6,27 @@
 //
 // 1. Wait for the run, open the stage with the feeds of FrameFeeds as its
 //    products' passes, timing the load, and join; wait to be accepted.
-// 2. For each frame announced, on a thread of its own: start it on the
-//    stage, which syncs and commits it, say so, then finish it, which
-//    returns once every product has rendered and sent its last film.
+// 2. On a thread of its own, the frames: the calling thread hands it each
+//    frame announced. It syncs the first frame announced, its feeds
+//    prepared, so that the stage's products take theirs as they sync.
+//    Then for each frame: check its products against those the sync gave
+//    (a mismatch sends kLeave and ends the run), begin its feeds, commit it
+//    on the stage, say so with each device's fit, sync the next frame of
+//    the run, if any, while the devices render this one, then finish it,
+//    which returns once every product has rendered and sent its last film.
+//    Then wait for the next frame's announcement, which must be the frame
+//    synced. A sync that fails is reported only once its frame is
+//    announced, so that it does not cut short the frame rendering.
 // 3. Meanwhile, on the calling thread, hand each block received to its
 //    product frame's feed: a block of a later product, or an empty one,
 //    ends the feeds of the products before it, or its own.
 // 4. Each feed is a BlockFeed whose own requests are not sent: FrameFeeds
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
-//    devices, and asks then, one request at a time.
+//    devices that fit the frame, and asks then, one request at a time. The
+//    feeds of the frame synced ahead, and its partial films' schedules, are
+//    made as its products ask for them while it syncs, and replace the
+//    frame's as it begins; T runs from its commit.
 // 5. Each feed is also its product frame's FilmSchedule. After each batch
 //    a device renders, once T has passed since the product frame's last
 //    partial film, it asks the devices to hand their films over (swap and
@@ -44,12 +55,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stop_token>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -138,15 +151,13 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
 // own. Thread-safe.
 class FrameFeeds final : public device::ProductPasses {
  public:
-  // Feeds of a render node of `devices` devices, at least 1, which asks
-  // and sends through `outbox`, a partial film of each product frame every
-  // `film_interval` as `clock` tells the time; `outbox` and `clock`
-  // outlive it.
+  // Feeds of a render node which asks and sends through `outbox`, a
+  // partial film of each product frame every `film_interval` as `clock`
+  // tells the time; `outbox` and `clock` outlive it.
   FrameFeeds(Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::uint32_t devices, std::chrono::duration<double> film_interval,
+             std::chrono::duration<double> film_interval,
              const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
       : outbox_(&outbox),
-        devices_(devices),
         film_interval_(film_interval),
         clock_(&clock),
         sender_([this] { SendFilms(); }) {}
@@ -158,27 +169,52 @@ class FrameFeeds final : public device::ProductPasses {
   // Stops the films' thread, which waits on this object's members.
   ~FrameFeeds() override { Stop(); }
 
-  // Begins frame `frame`, of `products` products, whose feeds replace the
-  // last frame's, which no device takes from any more; asks for nothing
-  // until Committed.
+  // Prepares the feeds of frame `frame`, which syncs while the frame
+  // begun last renders: FeedOf gives them from now on, one per product it
+  // is asked for, until Begin.
+  void Prepare(std::uint32_t frame) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    next_frame_ = frame;
+    next_.clear();
+    next_films_.clear();
+  }
+
+  // Begins frame `frame`, prepared last, of `products` products, whose
+  // feeds replace the last frame's, which no device takes from any more;
+  // asks for nothing until Committed.
   void Begin(std::uint32_t frame, std::size_t products) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     frame_ = frame;
     feeds_.clear();
-    given_.assign(products, 0);
-    for (std::size_t index = 0; index < products; ++index) {
-      feeds_.push_back(std::make_unique<NodeFeed>(*this, index));
+    films_.clear();
+    if (frame == next_frame_) {
+      feeds_ = std::move(next_);
+      films_ = std::move(next_films_);
     }
-    films_.assign(products, {});
+    next_.clear();
+    next_films_.clear();
+    while (feeds_.size() < products) {
+      feeds_.push_back(std::make_unique<NodeFeed>(*this, feeds_.size()));
+    }
+    films_.resize(feeds_.size());
+    given_.assign(feeds_.size(), 0);
     asking_ = Asking::kNo;
     commit_ = Commit::kPending;
+    fit_ = 0;
   }
 
-  // The frame is committed on every device: asks for its first passes.
-  void Committed() UMBRA_EXCLUDES(mutex_) {
+  // The frame is committed on every device, `fit` of which fit it: asks
+  // for its first passes, unless none did.
+  void Committed(std::uint32_t fit) UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
       commit_ = Commit::kDone;
+      fit_ = fit;
+      // The devices render the frame from now: T runs from here.
+      const auto now = Now();
+      for (ProductFilms& films : films_) {
+        films.last = now;
+      }
     }
     AskIfDue();
   }
@@ -279,13 +315,13 @@ class FrameFeeds final : public device::ProductPasses {
   }
 
   // Asks for passes when the frame is committed, no request is waiting,
-  // and the passes at hand are fewer than the devices.
+  // and the passes at hand are fewer than the devices that fit it.
   void AskIfDue() UMBRA_EXCLUDES(mutex_) {
     std::uint32_t frame = 0;
     {
       const std::scoped_lock lock(mutex_);
       if (commit_ == Commit::kPending || asking_ == Asking::kWaiting ||
-          AtHand() >= devices_) {
+          AtHand() >= fit_) {
         return;
       }
       asking_ = Asking::kWaiting;
@@ -303,23 +339,24 @@ class FrameFeeds final : public device::ProductPasses {
   [[nodiscard]] device::PassFeed* UMBRA_NULLABLE
   FeedOf(std::size_t index) override UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    return index < feeds_.size() ? feeds_.at(index).get() : nullptr;
+    GrowNext(index);
+    return next_.at(index).get();
   }
 
   device::FilmSchedule& Rendering(std::size_t index,
                                   device::PartialFilms& films) override
       UMBRA_EXCLUDES(mutex_) {
+    // Called as the frame syncing prepares the product: its schedule is the
+    // next frame's until Begin.
     const std::scoped_lock lock(mutex_);
-    if (index >= feeds_.size()) {
-      return unscheduled_;
-    }
-    films_.at(index) = {
+    GrowNext(index);
+    next_films_.at(index) = {
         .films = &films,
         .last = Now(),
         .handing = Handing::kNo,
         .due = Due::kNo,
     };
-    return *feeds_.at(index);
+    return *next_.at(index);
   }
 
   void Finished(std::size_t index) override UMBRA_EXCLUDES(mutex_) {
@@ -360,14 +397,6 @@ class FrameFeeds final : public device::ProductPasses {
     Due due = Due::kNo;
   };
 
-  // A schedule that never asks for a film, for a product the frame does
-  // not have.
-  class Unscheduled final : public device::FilmSchedule {
-   public:
-    void AfterBatch() override {}
-    void AfterHandOver() override {}
-  };
-
   // Waits for the `index`th product's film in flight, if any, and gives
   // whether its devices have handed over passes since: its last film is
   // then due, and said so. Once none is, or the feeds stop, the product
@@ -387,6 +416,17 @@ class FrameFeeds final : public device::ProductPasses {
     }
     films.due = Due::kAsked;
     return true;
+  }
+
+  // Makes the feeds and the films' schedules of the frame syncing up to
+  // the `index`th product.
+  void GrowNext(std::size_t index) UMBRA_REQUIRES(mutex_) {
+    while (next_.size() <= index) {
+      next_.push_back(std::make_unique<NodeFeed>(*this, next_.size()));
+    }
+    if (next_films_.size() <= index) {
+      next_films_.resize(index + 1);
+    }
   }
 
   // The time, as the clock tells it.
@@ -511,18 +551,23 @@ class FrameFeeds final : public device::ProductPasses {
   }
 
   Outbox* outbox_;
-  // The devices of the render node: the passes at hand below which it asks.
-  std::uint32_t devices_;
   // T: how often it sends a partial film of a product frame.
   std::chrono::duration<double> film_interval_;
   const Clock* clock_;
-  Unscheduled unscheduled_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // The frame rendering.
   std::uint32_t frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // One per product of the frame, in their order.
   std::vector<std::unique_ptr<NodeFeed>> feeds_ UMBRA_GUARDED_BY(mutex_);
+  // The frame prepared, which syncs, and its feeds so far, in its
+  // products' order.
+  std::uint32_t next_frame_ UMBRA_GUARDED_BY(mutex_) = 0;
+  std::vector<std::unique_ptr<NodeFeed>> next_ UMBRA_GUARDED_BY(mutex_);
+  std::vector<ProductFilms> next_films_ UMBRA_GUARDED_BY(mutex_);
+  // The devices that fit the frame: the passes at hand below which it
+  // asks.
+  std::uint32_t fit_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The passes received for each, in the same order.
   std::vector<std::uint64_t> given_ UMBRA_GUARDED_BY(mutex_);
   // See Asking.
@@ -579,6 +624,17 @@ Message Await(cluster::Connection& connection) {
   }
 }
 
+// The products of `paths`, as a line names them.
+std::string ListOf(std::span<const std::string> paths) {
+  std::string list;
+  for (const std::string& path : paths) {
+    list += list.empty() ? path : ", " + path;
+  }
+  return list.empty() ? "none" : list;
+}
+
+// How the frames have gone so far.
+enum class FrameState : std::uint8_t { kRendering, kFailed };
 // Posts a heartbeat of `feeds` through `outbox` every kHeartbeatInterval
 // of `clock`, until `stop` is requested; a heartbeat not sent is logged at
 // debug only, since the thread that receives finds the connection closed.
@@ -608,16 +664,14 @@ void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
   }
 }
 
-// How the frame rendering has gone so far.
-enum class FrameState : std::uint8_t { kRendering, kDone, kFailed };
-
 // The frames of a run on the render node: the calling thread receives the
-// coordinator's messages and hands the blocks to the feeds, while a thread
-// of its own renders the frame announced last on the stage.
+// coordinator's messages, hands the blocks to the feeds and the frames
+// announced to a thread of its own, which goes through them on the stage,
+// one synced ahead.
 class FrameService {
  public:
   // Renders the frames of `run`, announced on `connection`, on `stage`, its
-  // products' passes from `feeds`; all three outlive it.
+  // products' passes from `feeds`; all outlive it.
   FrameService(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
                Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const RunMessage& run UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -631,6 +685,10 @@ class FrameService {
 
   // Receives and acts on the coordinator's messages until the run ends.
   [[nodiscard]] RunEnd Run() {
+    rendering_.emplace([this] {
+      core::ConfigureThread("frame");
+      Frames();
+    });
     while (true) {
       if (const auto ended = Step()) {
         return End(*ended);
@@ -644,6 +702,9 @@ class FrameService {
   [[nodiscard]] std::optional<RunEnd> Step() {
     const auto received = connection_->Receive(kPoll);
     if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+      if (State() == FrameState::kFailed) {
+        return RunEnd::kFailed;
+      }
       UMBRA_LOG_WARNING(kCluster, "Lost the coordinator");
       return RunEnd::kCoordinatorLost;
     }
@@ -675,7 +736,7 @@ class FrameService {
         }
         return std::nullopt;
       case MessageKind::kFrame:
-        return Start(payload);
+        return Announced(payload);
       case MessageKind::kEnd:
         return RunEnd::kRunEnded;
       default:
@@ -685,52 +746,155 @@ class FrameService {
     }
   }
 
-  // Starts rendering the frame announced in `payload`, once the frame
-  // before has rendered: the coordinator announces a frame only once every
-  // pass of the one before is folded. Gives kFailed for a malformed one.
-  [[nodiscard]] std::optional<RunEnd> Start(
+  // Hands the frame announced in `payload` to the frame's thread; gives
+  // kFailed for a malformed one.
+  [[nodiscard]] std::optional<RunEnd> Announced(
       std::span<const std::byte> payload) {
-    const auto frame = ReadFrame(payload);
+    auto frame = ReadFrame(payload);
     if (!frame.has_value() || frame->frame >= run_->time_codes.size()) {
       UMBRA_LOG_WARNING(kCluster, "A malformed frame from the coordinator");
       connection_->Close();
       return RunEnd::kFailed;
     }
-    rendering_.reset();
-    feeds_->Begin(frame->frame, frame->products.size());
-    SetState(FrameState::kRendering);
-    rendering_.emplace(
-        [this, number = frame->frame, time_code = frame->time_code] {
-          core::ConfigureThread("frame");
-          Render(number, time_code);
-        });
+    {
+      const std::scoped_lock lock(mutex_);
+      announced_.push_back(*std::move(frame));
+    }
+    changed_.notify_all();
     return std::nullopt;
   }
 
-  // Renders frame `number`, at `time_code`, on the stage: syncs and
-  // commits it, says so, then finishes it, each product's partial films
-  // sent as its devices render it.
-  void Render(std::uint32_t number, std::optional<double> time_code) {
-    auto rendered = stage_->StartFrame(time_code).and_then([&] {
-      return outbox_->Post([number](cluster::Connection& connection) {
-        return Send(connection, CommittedFrame{.frame = number});
-      });
-    });
-    if (rendered.has_value()) {
-      feeds_->Committed();
-      rendered = stage_->FinishFrame();
+  // The next frame announced, waiting for it; none once the run ends.
+  [[nodiscard]] std::optional<FrameAnnouncement> NextAnnounced()
+      UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    while (announced_.empty() && ended_ == Ended::kNo) {
+      changed_.wait(mutex_);
     }
-    if (!rendered.has_value()) {
-      UMBRA_LOG_WARNING(kCluster, "Frame {} failed: {}", number,
-                        rendered.error().message());
+    if (announced_.empty()) {
+      return std::nullopt;
     }
-    SetState(rendered.has_value() ? FrameState::kDone : FrameState::kFailed);
+    FrameAnnouncement next = std::move(announced_.front());
+    announced_.erase(announced_.begin());
+    return next;
   }
 
-  // Ends the run as `how`: the feeds hand out nothing more, and the frame
-  // rendering, if any, finishes.
+  // On the frame's thread: syncs the first frame announced, then, for each
+  // frame, checks its products, commits it, syncs the next frame of the
+  // run while it renders, finishes it and waits for the next announcement.
+  // A failure, or a mismatch of products, ends the frames: the calling
+  // thread ends the run.
+  void Frames() {
+    auto announced = NextAnnounced();
+    if (!announced.has_value()) {
+      return;
+    }
+    // The products of the frame synced next, or why its sync failed.
+    std::expected<std::vector<std::string>, core::Error> synced =
+        Sync(announced->frame);
+    while (true) {
+      if (!synced.has_value()) {
+        Fail(std::format("Frame {} failed: {}", announced->frame,
+                         synced.error().message()));
+        return;
+      }
+      if (*synced != announced->products) {
+        Leave(std::format(
+            "frame {}'s products differ: the render node evaluates {}, the "
+            "coordinator announced {}",
+            announced->frame, ListOf(*synced), ListOf(announced->products)));
+        return;
+      }
+      const std::uint32_t number = announced->frame;
+      if (auto rendered = Render(number, synced->size());
+          !rendered.has_value()) {
+        Fail(std::format("Frame {} failed: {}", number,
+                         rendered.error().message()));
+        return;
+      }
+      announced = NextAnnounced();
+      if (!announced.has_value()) {
+        return;
+      }
+      if (announced->frame != number + 1) {
+        Fail(std::format("Frame {} announced after frame {}", announced->frame,
+                         number));
+        return;
+      }
+      synced = std::move(next_);
+    }
+  }
+
+  // Syncs frame `number` on the host, its feeds prepared, and gives its
+  // products.
+  [[nodiscard]] std::expected<std::vector<std::string>, core::Error> Sync(
+      std::uint32_t number) {
+    feeds_->Prepare(number);
+    return stage_->SyncFrame(run_->time_codes.at(number));
+  }
+
+  // Renders frame `number`, synced, of `products` products: commits it on
+  // the devices, says so, syncs the next frame of the run, if any, into
+  // next_ while the devices render it, then finishes it, each product's
+  // film sent as it is merged.
+  [[nodiscard]] std::expected<void, core::Error> Render(std::uint32_t number,
+                                                        std::size_t products) {
+    feeds_->Begin(number, products);
+    const auto committed = stage_->CommitFrame();
+    if (!committed.has_value()) {
+      return std::unexpected(committed.error());
+    }
+    const auto fit = static_cast<std::uint32_t>(
+        std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
+    if (auto sent = outbox_->Post([&](cluster::Connection& connection) {
+          return Send(connection, CommittedFrame{
+                                      .frame = number,
+                                      .devices = *committed,
+                                  });
+        });
+        !sent.has_value()) {
+      return sent;
+    }
+    feeds_->Committed(fit);
+    next_ = std::unexpected(
+        core::Error(core::ErrorCode::kInternal, "no frame synced ahead"));
+    if (number + 1 < run_->time_codes.size()) {
+      next_ = Sync(number + 1);
+    }
+    return stage_->FinishFrame();
+  }
+
+  // Leaves the run, for `reason`: says why (kLeave), and has the calling
+  // thread end it.
+  void Leave(const std::string& reason) {
+    UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}", reason);
+    if (auto sent = outbox_->Post([&](cluster::Connection& connection) {
+          return Send(connection, NodeLeave{.reason = reason});
+        });
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}",
+                      sent.error().message());
+    }
+    SetState(FrameState::kFailed);
+  }
+
+  // The frames failed, as `message` says: logs it and has the calling
+  // thread end the run.
+  void Fail(const std::string& message) {
+    UMBRA_LOG_WARNING(kCluster, "{}", message);
+    SetState(FrameState::kFailed);
+  }
+
+  // Ends the run as `how`: the feeds hand out nothing more, the frame's
+  // thread waits for no announcement, and returns once its frame, if any,
+  // has finished.
   RunEnd End(RunEnd how) {
     feeds_->Stop();
+    {
+      const std::scoped_lock lock(mutex_);
+      ended_ = Ended::kYes;
+    }
+    changed_.notify_all();
     rendering_.reset();
     return how;
   }
@@ -750,10 +914,21 @@ class FrameService {
   const RunMessage* run_;
   NodeStage* stage_;
   FrameFeeds* feeds_;
-  // Guards state_, which the frame's thread writes.
+  // The products of the frame synced ahead, or why its sync failed: the
+  // frame's thread's alone.
+  std::expected<std::vector<std::string>, core::Error> next_;
+  // Guards everything below.
   mutable std::mutex mutex_;
-  FrameState state_ UMBRA_GUARDED_BY(mutex_) = FrameState::kDone;
-  // Renders the frame announced last, if any; destroyed first.
+  // Signalled when a frame is announced or the run ends; waits on mutex_
+  // itself.
+  std::condition_variable_any changed_;
+  FrameState state_ UMBRA_GUARDED_BY(mutex_) = FrameState::kRendering;
+  // The frames announced that the frame's thread has not taken yet.
+  std::vector<FrameAnnouncement> announced_ UMBRA_GUARDED_BY(mutex_);
+  // Whether the run has ended, after which no frame is announced.
+  enum class Ended : std::uint8_t { kNo, kYes };
+  Ended ended_ UMBRA_GUARDED_BY(mutex_) = Ended::kNo;
+  // Goes through the frames; destroyed first.
   std::optional<std::jthread> rendering_;
 };
 
@@ -833,10 +1008,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   }
   // Destroyed after the stage, whose products take their passes from it.
   Outbox outbox(connection);
-  FrameFeeds feeds(
-      outbox,
-      static_cast<std::uint32_t>(std::max<std::size_t>(node.devices.size(), 1)),
-      run->film_interval, clock);
+  FrameFeeds feeds(outbox, run->film_interval, clock);
   const auto start = clock();
   auto stage = open(run->scene, run->settings, feeds);
   const auto loaded = clock();

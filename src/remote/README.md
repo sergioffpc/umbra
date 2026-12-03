@@ -70,9 +70,12 @@ Public headers (`include/umbra/remote/`):
   of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`),
   beside the workers' path it is to replace: given the run, it opens the
   stage itself through the `NodeStage` its caller opens with the render
-  delegate, joins, and renders each frame announced, its products' passes
-  from one `BlockFeed` per product frame, asking for passes while it holds
-  fewer than its devices; it sends a partial film of each product frame
+  delegate, joins, and renders each frame announced, synced on the host
+  while the frame before rendered and committed on its devices once
+  announced (`docs/adr/0036-frames-render-one-after-another.md`), its
+  products checked against the announcement and its products' passes from
+  one `BlockFeed` per product frame, asking for passes while it holds
+  fewer than its devices that fit the frame; it sends a partial film of each product frame
   every T, which its devices make by swap and zero, and the last at once
   as they leave the product frame, each once the coordinator lets it
   (`kFilmReady`, then `kFilmSend`), from the merged planes where they lie;
@@ -80,9 +83,9 @@ Public headers (`include/umbra/remote/`):
   of each product frame of the current frame, which its feeds count as
   each batch renders.
 - `protocol.h`: the messages of a render node's run, one connection per
-  render node, and their layout: the run, the join, the frames, the
-  requests and blocks of passes, the films' authorization, a render
-  node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
+  render node, and their layout: the run, the join, the frames, each
+  device's commit, the leave, the requests and blocks of passes, the
+  films' authorization, a render node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
 
 Private headers (`src/remote/`): `outbox.h`, what a render node sends on

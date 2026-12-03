@@ -1,5 +1,7 @@
 # A device that runs out of passes of a frame starts the next one
 
+Superseded by docs/adr/0036-frames-render-one-after-another.md.
+
 This decision revises
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
 which every device of a render works on the same frame, and the next frame's
