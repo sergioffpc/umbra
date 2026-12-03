@@ -209,19 +209,19 @@ jobs:
         id: pin
         run: python3 -m forge image --resolve
 
+  # A pull request runs the build, sanitizer and lint jobs on amd64 only;
+  # a push to develop or main, or a dispatched run, runs them on arm64 too.
   build-debug:
     name: build-debug (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
@@ -424,7 +424,6 @@ jobs:
 
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
-  # On a pull request it runs on amd64 only.
   sanitize-address:
     name: sanitize-address (${{ matrix.arch }})
     needs: [changes, image]
@@ -484,8 +483,7 @@ jobs:
   # TSan + the UBSan integer, conversion and nullability checks (with pattern
   # auto-var-init). The unconfined seccomp profile lets TSan re-execute itself
   # with address space randomization disabled when the runner's randomization
-  # is too strong for its memory layout. On a pull request it runs on amd64
-  # only.
+  # is too strong for its memory layout.
   sanitize-thread:
     name: sanitize-thread (${{ matrix.arch }})
     needs: [changes, image]
@@ -709,21 +707,19 @@ jobs:
   # keeps the cache warm for the pull requests. clang-tidy's cache is
   # restored from the latest one of the image, on the branch or else its
   # base branch, and saved even when the job fails. Then the target graph.
-  # It runs on both architectures, so that the code only arm64 compiles is
-  # linted too, each with its own clang-tidy cache: the image ref names one
-  # manifest list for both.
+  # On a push or a dispatched run it runs on both architectures, so that the
+  # code only arm64 compiles is linted too, each with its own clang-tidy
+  # cache: the image ref names one manifest list for both.
   lint:
     name: lint (${{ matrix.arch }})
     needs: image
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 45
     permissions:
       contents: read
