@@ -8,5 +8,5 @@ find_package(pxr CONFIG REQUIRED)
 
 umbra_add_test(umbra_ext_usd_tests SOURCES render_settings_test.cc DEPENDS
                ext::usd)
-target_link_libraries(umbra_ext_usd_tests PRIVATE sdf usd)
+target_link_libraries(umbra_ext_usd_tests PRIVATE sdf usd work)
 umbra_enable_exceptions(umbra_ext_usd_tests)

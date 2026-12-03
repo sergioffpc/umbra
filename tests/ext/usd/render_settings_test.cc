@@ -22,6 +22,17 @@
 
 #include "umbra/core/error.h"
 
+// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
+// plugins on oneTBB through synchronization TSan cannot see in the
+// uninstrumented OpenUSD libraries, so under it OpenUSD's work runs on one
+// thread, as in tests/delegate/stage_render.cc.
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#include <pxr/base/work/threadLimits.h>
+#define UMBRA_RENDER_SETTINGS_TEST_UNDER_TSAN
+#endif
+#endif
+
 namespace umbra::ext::usd {
 namespace {
 
@@ -94,6 +105,14 @@ def Scope "Render"
 
 // The stage of the layer `usda`, in memory.
 pxr::UsdStageRefPtr StageOf(std::string_view usda) {
+#ifdef UMBRA_RENDER_SETTINGS_TEST_UNDER_TSAN
+  // Before OpenUSD's first parallel work, which loads its plugins.
+  static const bool kOneThread = [] {
+    pxr::WorkSetConcurrencyLimit(1);
+    return true;
+  }();
+  static_cast<void>(kOneThread);
+#endif
   const pxr::SdfLayerRefPtr layer = pxr::SdfLayer::CreateAnonymous(".usda");
   EXPECT_TRUE(layer->ImportFromString(std::string(usda)));
   return pxr::UsdStage::Open(layer);
