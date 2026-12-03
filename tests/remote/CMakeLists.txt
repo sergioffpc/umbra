@@ -11,6 +11,7 @@ umbra_add_test(
   blocks_test.cc
   change_set_wire_test.cc
   films_test.cc
+  outbox_test.cc
   workers_test.cc
   frames_ahead_test.cc
   late_worker_test.cc

@@ -18,11 +18,18 @@
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
 //    devices, and asks then, one request at a time.
+// 5. A product's merged film is due once its devices have left it: the
+//    frame's thread says so (kFilmReady) and waits for the coordinator to
+//    let it send (kFilmSend), which the calling thread receives, then sends
+//    it from the merged planes, where they lie, through the Outbox, so that
+//    block requests go out between its chunks. The planes are valid only
+//    during Merged, which returns once the film is out.
 
 #include "umbra/remote/render_node.h"
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -35,6 +42,7 @@
 #include <utility>
 #include <vector>
 
+#include "outbox.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
@@ -86,14 +94,14 @@ class NodeFeed final : public device::PassFeed {
 
 // The feeds of the frame the render node renders, one per product frame,
 // the requests for their passes, and where their merged films go: the
-// coordinator, on `connection`. Thread-safe.
+// coordinator, through `outbox`, once it lets them. Thread-safe.
 class FrameFeeds final : public device::ProductPasses {
  public:
   // Feeds of a render node of `devices` devices, at least 1, which asks
-  // and sends on `connection`, which outlives it.
-  FrameFeeds(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
+  // and sends through `outbox`, which outlives it.
+  FrameFeeds(Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
              std::uint32_t devices)
-      : connection_(&connection), devices_(devices) {}
+      : outbox_(&outbox), devices_(devices) {}
 
   // Begins frame `frame`, of `products` products, whose feeds replace the
   // last frame's, which no device takes from any more; asks for nothing
@@ -108,6 +116,7 @@ class FrameFeeds final : public device::ProductPasses {
     }
     asking_ = Asking::kNo;
     commit_ = Commit::kPending;
+    granted_.clear();
   }
 
   // The frame is committed on every device: asks for its first passes.
@@ -145,12 +154,26 @@ class FrameFeeds final : public device::ProductPasses {
     AskIfDue();
   }
 
-  // Ends every feed at once: the devices take nothing more.
+  // Ends every feed at once: the devices take nothing more, and a film
+  // waiting to be let go is not sent.
   void Stop() UMBRA_EXCLUDES(mutex_) {
-    const std::scoped_lock lock(mutex_);
-    for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
-      feed->blocks().Stop();
+    {
+      const std::scoped_lock lock(mutex_);
+      for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+        feed->blocks().Stop();
+      }
+      stopped_ = Stopped::kYes;
     }
+    granted_changed_.notify_all();
+  }
+
+  // The coordinator lets the render node send its film of `product`.
+  void Grant(ProductFrame product) UMBRA_EXCLUDES(mutex_) {
+    {
+      const std::scoped_lock lock(mutex_);
+      granted_.push_back(product);
+    }
+    granted_changed_.notify_all();
   }
 
   // Asks for passes when the frame is committed, no request is waiting,
@@ -166,7 +189,9 @@ class FrameFeeds final : public device::ProductPasses {
       asking_ = Asking::kWaiting;
       frame = frame_;
     }
-    if (auto sent = Send(*connection_, PassRequest{.frame = frame});
+    if (auto sent = outbox_->Post([frame](cluster::Connection& connection) {
+          return Send(connection, PassRequest{.frame = frame});
+        });
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "a block request not sent: {}",
                       sent.error().message());
@@ -191,8 +216,16 @@ class FrameFeeds final : public device::ProductPasses {
         .frame = frame,
         .product = static_cast<std::uint32_t>(index),
     };
-    if (auto sent = SendFilm(*connection_, product, ranges, planes);
-        !sent.has_value()) {
+    const auto sent =
+        outbox_
+            ->Post([product](cluster::Connection& connection) {
+              return Send(connection, FilmReady{.product = product});
+            })
+            .and_then([&] { return AwaitGrant(product); })
+            .and_then([&] {
+              return outbox_->SendFilm(FilmSender(product, ranges, planes));
+            });
+    if (!sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
                       frame, index, sent.error().message());
     }
@@ -201,6 +234,23 @@ class FrameFeeds final : public device::ProductPasses {
  private:
   // Whether a request waits for its block.
   enum class Asking : std::uint8_t { kNo, kWaiting };
+
+  // Waits for the coordinator to let the film of `product` go; fails with
+  // kUnavailable when the feeds stop first.
+  [[nodiscard]] std::expected<void, core::Error> AwaitGrant(
+      ProductFrame product) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    while (stopped_ == Stopped::kNo &&
+           !std::ranges::contains(granted_, product)) {
+      granted_changed_.wait(mutex_);
+    }
+    if (stopped_ == Stopped::kYes) {
+      return std::unexpected(
+          core::Error(core::ErrorCode::kUnavailable, "the run ended first"));
+    }
+    std::erase(granted_, product);
+    return {};
+  }
 
   // The passes received and not yet taken by a device, in every feed.
   [[nodiscard]] std::uint64_t AtHand() const UMBRA_REQUIRES(mutex_) {
@@ -213,7 +263,7 @@ class FrameFeeds final : public device::ProductPasses {
     return at_hand;
   }
 
-  cluster::Connection* connection_;
+  Outbox* outbox_;
   // The devices of the render node: the passes at hand below which it asks.
   std::uint32_t devices_;
   // Guards everything below.
@@ -229,6 +279,14 @@ class FrameFeeds final : public device::ProductPasses {
   // Whether the frame is committed, before which it asks for nothing.
   enum class Commit : std::uint8_t { kPending, kDone };
   Commit commit_ UMBRA_GUARDED_BY(mutex_) = Commit::kPending;
+  // The product frames whose films the coordinator has let go, not yet
+  // sent.
+  std::vector<ProductFrame> granted_ UMBRA_GUARDED_BY(mutex_);
+  // Whether the feeds have stopped, after which no film is sent.
+  enum class Stopped : std::uint8_t { kNo, kYes };
+  Stopped stopped_ UMBRA_GUARDED_BY(mutex_) = Stopped::kNo;
+  // Signalled when granted_ or stopped_ changes; waits on mutex_ itself.
+  std::condition_variable_any granted_changed_;
 };
 
 device::PassBatch NodeFeed::Take(std::uint32_t size) {
@@ -276,10 +334,15 @@ class FrameService {
   // Renders the frames of `run`, announced on `connection`, on `stage`, its
   // products' passes from `feeds`; all three outlive it.
   FrameService(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
+               Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const RunMessage& run UMBRA_LIFETIME_CAPTURE_BY_THIS,
                NodeStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
                FrameFeeds& feeds UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : connection_(&connection), run_(&run), stage_(&stage), feeds_(&feeds) {}
+      : connection_(&connection),
+        outbox_(&outbox),
+        run_(&run),
+        stage_(&stage),
+        feeds_(&feeds) {}
 
   // Receives and acts on the coordinator's messages until the run ends.
   [[nodiscard]] RunEnd Run() {
@@ -321,6 +384,11 @@ class FrameService {
           feeds_->Give(*block);
         }
         return std::nullopt;
+      case MessageKind::kFilmSend:
+        if (const auto grant = ReadFilmGrant(payload); grant.has_value()) {
+          feeds_->Grant(grant->product);
+        }
+        return std::nullopt;
       case MessageKind::kFrame:
         return Start(payload);
       case MessageKind::kEnd:
@@ -358,8 +426,11 @@ class FrameService {
   // commits it, says so, then finishes it, each product's film sent as it
   // is merged.
   void Render(std::uint32_t number, std::optional<double> time_code) {
-    auto rendered = stage_->StartFrame(time_code).and_then(
-        [&] { return Send(*connection_, CommittedFrame{.frame = number}); });
+    auto rendered = stage_->StartFrame(time_code).and_then([&] {
+      return outbox_->Post([number](cluster::Connection& connection) {
+        return Send(connection, CommittedFrame{.frame = number});
+      });
+    });
     if (rendered.has_value()) {
       feeds_->Committed();
       rendered = stage_->FinishFrame();
@@ -390,6 +461,7 @@ class FrameService {
   }
 
   cluster::Connection* connection_;
+  Outbox* outbox_;
   const RunMessage* run_;
   NodeStage* stage_;
   FrameFeeds* feeds_;
@@ -452,8 +524,9 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
     return run.error();
   }
   // Destroyed after the stage, whose products take their passes from it.
-  FrameFeeds feeds(connection, static_cast<std::uint32_t>(std::max<std::size_t>(
-                                   node.devices.size(), 1)));
+  Outbox outbox(connection);
+  FrameFeeds feeds(outbox, static_cast<std::uint32_t>(
+                               std::max<std::size_t>(node.devices.size(), 1)));
   const auto start = clock();
   auto stage = open(run->scene, run->settings, feeds);
   const auto loaded = clock();
@@ -477,7 +550,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   }
   UMBRA_LOG_INFO(kCluster, "Joined the run of {} as render node {}", run->scene,
                  link.session);
-  return FrameService(connection, *run, **stage, feeds).Run();
+  return FrameService(connection, outbox, *run, **stage, feeds).Run();
 }
 
 }  // namespace umbra::remote

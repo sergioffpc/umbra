@@ -15,6 +15,10 @@
 // of the merge, and every pass of every product must be folded once and
 // only once: a pass folded twice, or lost, would still give a plausible
 // image, so the figures of the fold are checked apart from the pixels.
+//
+// A render node scripted by the test, which renders nothing, shows how the
+// coordinator lets films go: one film of a product frame at a time, the
+// next only once the one before has folded.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -34,10 +38,13 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "stage_render.h"
+#include "umbra/cluster/connection.h"
 #include "umbra/cluster/in_memory_transport.h"
+#include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/delegate/session.h"
@@ -47,6 +54,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/remote/liveness.h"
+#include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/render_product.h"
@@ -375,6 +383,212 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   EXPECT_EQ(joined.devices.front().name, "cpu0");
   // One step of the clock between the two reads that time the load.
   EXPECT_EQ(joined.load_time, std::chrono::seconds(1));
+}
+
+TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
+  // The resolution grows from frame 1 to frame 2: 24 by 16, then 32 by 20.
+  std::string stage(kStage);
+  const std::string resolution = "int2 resolution = (24, 16)";
+  stage.replace(stage.find(resolution), resolution.size(),
+                "int2 resolution.timeSamples = {1: (24, 16), 2: (32, 20)}");
+  auto local = StageRender::Open(stage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {1.0, 2.0},
+                          });
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  // Two films of 32 × 20 pixels of float32: the beauty's 4 channels of
+  // color, the aux's 1 of depth and 3 of normal.
+  constexpr std::uint64_t kLargest = 32 * 20 * 4 * sizeof(float);
+  EXPECT_EQ(figures->film_bytes,
+            (std::vector<std::uint64_t>{2 * kLargest, 2 * kLargest}));
+}
+
+// The next message on `connection` within a few seconds, which must be of
+// `kind`; its payload.
+std::vector<std::byte> Expect(cluster::Connection& connection,
+                              cluster::MessageKind kind) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (std::chrono::steady_clock::now() < until) {
+    const auto received = connection.Receive(std::chrono::milliseconds(0));
+    if (!received.has_value() ||
+        received->status == cluster::ReceiveStatus::kClosed) {
+      ADD_FAILURE() << "closed while waiting for "
+                    << cluster::MessageKindName(kind);
+      return {};
+    }
+    if (received->status == cluster::ReceiveStatus::kMessage) {
+      EXPECT_EQ(received->kind, kind)
+          << cluster::MessageKindName(received->kind);
+      return {received->payload.begin(), received->payload.end()};
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ADD_FAILURE() << "no " << cluster::MessageKindName(kind);
+  return {};
+}
+
+// Whether `connection` receives no message for a while.
+bool StaysQuiet(cluster::Connection& connection) {
+  const auto until =
+      std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+  while (std::chrono::steady_clock::now() < until) {
+    const auto received = connection.Receive(std::chrono::milliseconds(0));
+    if (!received.has_value() ||
+        received->status != cluster::ReceiveStatus::kTimedOut) {
+      ADD_FAILURE() << (received.has_value() &&
+                                received->status ==
+                                    cluster::ReceiveStatus::kMessage
+                            ? cluster::MessageKindName(received->kind)
+                            : "closed");
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  return true;
+}
+
+// Sends `floats` floats of 0.5 on `connection` as kFilmChunk messages of
+// product frame `product`, `chunks` of them.
+void SendChunks(cluster::Connection& connection, remote::ProductFrame product,
+                std::size_t floats, std::size_t chunks) {
+  const std::vector<float> means(floats, 0.5F);
+  const std::span<const float> all(means);
+  const std::size_t each = (floats + chunks - 1) / chunks;
+  for (std::size_t first = 0; first < floats; first += each) {
+    const auto part = all.subspan(first, std::min(each, floats - first));
+    std::vector<std::span<const std::byte>> parts{
+        std::as_bytes(std::span(&product.frame, 1)),
+        std::as_bytes(std::span(&product.product, 1)),
+        std::as_bytes(part),
+    };
+    ASSERT_TRUE(connection.SendParts(cluster::MessageKind::kFilmChunk, parts)
+                    .has_value());
+  }
+}
+
+// Sends the header of a film of `product` of the passes of `ranges` and
+// `floats` floats on `connection`.
+void SendHead(cluster::Connection& connection, remote::ProductFrame product,
+              const device::PassRanges& ranges, std::uint64_t floats) {
+  std::vector<std::uint32_t> words{product.frame, product.product};
+  const auto count = static_cast<std::uint64_t>(ranges.ranges().size());
+  std::vector<std::uint32_t> bounds;
+  for (const device::PassBatch& range : ranges.ranges()) {
+    bounds.push_back(range.first);
+    bounds.push_back(range.end);
+  }
+  std::vector<std::span<const std::byte>> parts{
+      std::as_bytes(std::span(words)),
+      std::as_bytes(std::span(&count, 1)),
+      std::as_bytes(std::span(bounds)),
+      std::as_bytes(std::span(&floats, 1)),
+  };
+  ASSERT_TRUE(connection.SendParts(cluster::MessageKind::kFilmHeader, parts)
+                  .has_value());
+}
+
+TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  std::expected<RunFigures, core::Error> figures =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::thread coordinating([&] {
+    figures = Coordinate(network, {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                  });
+  });
+  auto link = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  cluster::Connection& connection = *link->control;
+
+  // Joins with one device, commits the frame, and takes every pass: six of
+  // the beauty, three of the aux, a block of one at a time.
+  Expect(connection, cluster::MessageKind::kRun);
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "scripted",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .load_time = {},
+                           })
+                  .has_value());
+  Expect(connection, cluster::MessageKind::kAccepted);
+  Expect(connection, cluster::MessageKind::kFrame);
+  ASSERT_TRUE(
+      remote::Send(connection, remote::CommittedFrame{.frame = 0}).has_value());
+  for (int request = 0; request < 9; ++request) {
+    ASSERT_TRUE(
+        remote::Send(connection, remote::PassRequest{.frame = 0}).has_value());
+    auto block =
+        remote::ReadBlock(Expect(connection, cluster::MessageKind::kBlock));
+    ASSERT_TRUE(block.has_value());
+    if (block->passes.IsEmpty()) {
+      block =
+          remote::ReadBlock(Expect(connection, cluster::MessageKind::kBlock));
+      ASSERT_TRUE(block.has_value());
+    }
+    ASSERT_FALSE(block->passes.IsEmpty());
+  }
+  // The empty block after the aux's last pass.
+  Expect(connection, cluster::MessageKind::kBlock);
+
+  // The beauty's first film, half sent, then a second film of it ready: it
+  // waits until the first has folded.
+  constexpr std::uint64_t kFloats = 24 * 16 * 4;
+  const remote::ProductFrame beauty{.frame = 0, .product = 0};
+  ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = beauty})
+                  .has_value());
+  Expect(connection, cluster::MessageKind::kFilmSend);
+  SendHead(connection, beauty, {{.first = 0, .end = 3}}, kFloats);
+  SendChunks(connection, beauty, kFloats / 2, 1);
+  ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = beauty})
+                  .has_value());
+  EXPECT_TRUE(StaysQuiet(connection));
+  SendChunks(connection, beauty, kFloats / 2, 2);
+  const auto granted = remote::ReadFilmGrant(
+      Expect(connection, cluster::MessageKind::kFilmSend));
+  ASSERT_TRUE(granted.has_value());
+  EXPECT_EQ(granted->product, beauty);
+  SendHead(connection, beauty, {{.first = 3, .end = 6}}, kFloats);
+  SendChunks(connection, beauty, kFloats, 3);
+
+  const remote::ProductFrame aux{.frame = 0, .product = 1};
+  ASSERT_TRUE(
+      remote::Send(connection, remote::FilmReady{.product = aux}).has_value());
+  Expect(connection, cluster::MessageKind::kFilmSend);
+  SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
+  SendChunks(connection, aux, kFloats, 1);
+  Expect(connection, cluster::MessageKind::kEnd);
+  coordinating.join();
+
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->products.size(), 2U);
+  EXPECT_EQ(figures->products.at(0).films, 2U);
+  EXPECT_EQ(figures->products.at(0).folded,
+            device::PassRanges({{.first = 0, .end = 6}}));
+  EXPECT_EQ(figures->products.at(1).films, 1U);
 }
 
 }  // namespace

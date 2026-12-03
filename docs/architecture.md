@@ -209,9 +209,9 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `delegate`'s; `resume` owns the file. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and has `render` denoise its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, waits for a render node, sends it the run and accepts it, then frame by frame announces the frame, answers each block request from the pass counter of the oldest product with passes left, folds each partial film into the product frame's film as its last chunk arrives, and denoises and writes each product once every pass is folded. Today it serves one render node over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
+| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, waits for a render node, sends it the run and accepts it, then frame by frame announces the frame, answers each block request from the pass counter of the oldest product with passes left, reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each product once every pass is folded. Today it serves one render node over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics, the summary lines of a frame and of a render, and the hints. | [src/render/README.md](../src/render/README.md) |
-| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins, syncs and commits each frame announced, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends each product frame's merged film back in chunks; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins, syncs and commits each frame announced, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends each product frame's merged film back in chunks once the coordinator lets it, its other messages going out between two chunks; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -300,16 +300,24 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
         │                                            product frame; devices take
         │ ◄────────────── kJoin, kCommitted,         batches as from a counter
         │                 kBlockRequest,           delegate: merges the devices'
-        ▼                 kFilmHeader, kFilmChunk    films, hands the film back
- fold each partial film (device::MergeFilm)          (device::ProductPasses),
- render: denoise, write the products                 no denoise, no write
+        │                 kFilmReady              films, hands the film back
+        │ kFilmSend ─────────────────────────────►  (device::ProductPasses);
+        │ ◄────────────── kFilmHeader, kFilmChunk    no denoise, no write
+        ▼
+ fold each chunk into the product's second film (FilmFold), swap at the end
+ render: denoise, write the products
 ```
 
 - The **coordinator** (`include/umbra/coordinator/coordinator.h`) reads
   the products of each frame through `ext::usd` and converts them by the
   render module's rules (`include/umbra/coordinator/products.h`), so that
   its film of a product lays its planes out as a render node's does. It
-  holds one pass counter and one film per product frame.
+  holds one pass counter per product frame, and two films per product
+  (`include/umbra/coordinator/film_fold.h`), reserved at the start for the
+  product's largest frame over every frame of the run, the data window's
+  pixels times the channels of the vars a device renders times 4 B; it logs
+  the memory reserved at info, and a reservation that fails ends the run
+  before any render node joins.
 - The **render node** (`include/umbra/remote/render_node.h`) opens the
   stage through a `NodeStage` its caller builds on the render delegate's
   `Session`, given the render node's feeds as `LoadOptions::passes`
@@ -322,6 +330,29 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   run has one render node, every block is one pass per device, and a
   partial film is sent once per product frame, when its last pass has
   rendered.
+- **A film's authorization.** A render node whose film of a product frame
+  is due says so (`kFilmReady`) and sends it only once the coordinator
+  answers `kFilmSend`, which it gives when no other film of the product is
+  arriving, the others waiting in the order they asked. At most one film of
+  a product is in flight, so no film waits whole in memory on either side,
+  and a slow link stretches the interval between films by itself. The
+  render node sends the film from its merged planes where they lie, header
+  then chunks of at most 256 KiB, through its outbox (`src/remote/outbox.h`),
+  which sends the block requests and heartbeats posted meanwhile between two
+  chunks, so that none waits behind a whole film.
+- **The fold, double-buffered.** Each chunk folds from the product's
+  current film into its second film, float by float, as a batch of the
+  film's passes taken into the mean of those folded
+  (`device::UpdateMean`): the result is the mean of the films weighted by
+  their passes, in any order, and no buffer holds a whole film as it
+  arrives. Once the film's last chunk has folded, the two films swap and
+  the next film waiting is let go. Films fold in arrival order, one product
+  at a time on the coordinator's thread. A film whose connection drops
+  halfway is discarded with the second film: the current one is intact,
+  and the interrupted film's passes are given back to be rendered again,
+  so that no pass is counted twice or lost. Once the product frame holds
+  every pass, it is denoised and written from its current film, which the
+  next frame then starts over.
 
 ## 6. Runtime view
 

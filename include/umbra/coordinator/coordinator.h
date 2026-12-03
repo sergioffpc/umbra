@@ -23,12 +23,16 @@
 // Folding films. A partial film holds, per var, the running mean of the
 // passes of its ranges, and a pass computes the same on any device, so
 // folding the films into the product frame's film as they arrive, each
-// weighted by its passes (device::MergeFilm), gives the mean of every pass
-// rendered, the image a local render gives, up to the rounding of the
-// merge, in any order. A product frame is done once its film holds every
-// pass; a film that would fold a pass a second time fails the run. Once
-// every product of a frame is done, the next frame is announced, and the
-// done frame is denoised and written.
+// weighted by its passes, gives the mean of every pass rendered, the image
+// a local render gives, up to the rounding of the merge, in any order. Each
+// product holds two films for the run, reserved at its start for the
+// product's largest frame, into which the partial films fold chunk by
+// chunk, and a render node sends a film only once the coordinator lets it,
+// one at a time per product (include/umbra/coordinator/film_fold.h). A
+// product frame is done once its film holds every pass; a film that would
+// fold a pass a second time fails the run. Once every product of a frame is
+// done, the next frame is announced, and the done frame is denoised and
+// written from its film.
 //
 // This is the first slice of the coordinator: one render node, which it
 // waits for, and blocks of one pass per device; a render node lost fails
@@ -103,19 +107,23 @@ struct RunFigures {
   std::vector<ProductFrameFigures> products;
   // The render nodes that joined, in the order they did.
   std::vector<RenderNodeFigures> render_nodes;
+  // The bytes reserved for the two films of each product, by its index:
+  // twice its largest frame's.
+  std::vector<std::uint64_t> film_bytes;
 };
 
 // Runs `request`'s render with the render node that connects to `listener`
-// first: opens the stage as a render node does, reads the settings, waits
+// first: opens the stage as a render node does, reads the settings at every
+// frame and reserves the products' films, logging the memory at info, waits
 // for the render node, sends it the run and accepts it; then, frame by
 // frame, announces the frame, hands out its passes, folds the films, and
 // denoises and writes its products, as described above; ends the run
 // (kEnd) once the last frame is written. Logs at info as the render node
 // joins and each product is written. Fails with the error of reading the
 // stage or its settings, as ProductsOf (include/umbra/coordinator/products.h)
-// fails, with kUnavailable when the render node is lost, sends a malformed
-// message or a film that does not fit its product, and with the denoise's
-// or a write's error.
+// fails, with kOutOfRange when the films cannot be reserved, with kUnavailable
+// when the render node is lost, sends a malformed message or a film that does
+// not fit its product, and with the denoise's or a write's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request);
 

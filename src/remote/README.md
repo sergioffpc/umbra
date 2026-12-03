@@ -72,13 +72,18 @@ Public headers (`include/umbra/remote/`):
   stage itself through the `NodeStage` its caller opens with the render
   delegate, joins, and renders each frame announced, its products' passes
   from one `BlockFeed` per product frame, asking for passes while it holds
-  fewer than its devices; it sends each product frame's merged film back.
+  fewer than its devices; it sends each product frame's merged film back
+  once the coordinator lets it (`kFilmReady`, then `kFilmSend`), from the
+  merged planes where they lie.
 - `protocol.h`: the messages of a render node's run, one connection per
   render node, and their layout: the run, the join, the frames, the
-  requests and blocks of passes, and the partial films, header then
-  chunks of their planes.
+  requests and blocks of passes, the films' authorization, and the
+  partial films, header then chunks of their planes, which `FilmSender`
+  sends a message at a time.
 
-Private headers (`src/remote/`): `messages.h`, the payload of every message
+Private headers (`src/remote/`): `outbox.h`, what a render node sends on
+its one connection, a film at a time, the small messages posted meanwhile
+(block requests, heartbeats) sent between two of its chunks; `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
 threads, and the heartbeat loop both ends run; `stage_copy.h`, the
 coordinator's copy of the stage, as of the oldest frame in progress, which

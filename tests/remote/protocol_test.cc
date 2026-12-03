@@ -90,6 +90,22 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevices) {
   EXPECT_EQ(join->load_time, std::chrono::milliseconds(1500));
 }
 
+TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  const ProductFrame product{.frame = 4, .product = 2};
+  ASSERT_TRUE(Send(*pair.worker, FilmReady{.product = product}).has_value());
+  const auto ready =
+      ReadFilmReady(Next(*pair.coordinator, MessageKind::kFilmReady));
+  ASSERT_TRUE(ready.has_value()) << ready.error().message();
+  EXPECT_EQ(ready->product, product);
+
+  ASSERT_TRUE(
+      Send(*pair.coordinator, FilmGrant{.product = product}).has_value());
+  const auto grant = ReadFilmGrant(Next(*pair.worker, MessageKind::kFilmSend));
+  ASSERT_TRUE(grant.has_value()) << grant.error().message();
+  EXPECT_EQ(grant->product, product);
+}
+
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   // Two planes, the first longer than a chunk, so that a chunk carries the

@@ -16,6 +16,9 @@
 //                                        ◄──────  kBlockRequest: the frame
 //   kBlock: product frame, passes        ──────►  its feed takes them
 //          ...                                    the product's last block
+//                                        ◄──────  kFilmReady: a film is due
+//   kFilmSend, once the product's film
+//   is free to fold it                   ──────►
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //   kEnd, after the last frame           ──────►
 //
@@ -29,7 +32,10 @@
 // passes of its ranges (include/umbra/device/film.h): its header first,
 // then its planes, raw float32 as the film lays them out, in chunks of at
 // most kFilmChunkBytes, so that no message on the connection waits behind
-// a whole film.
+// a whole film. A render node sends a film only once the coordinator has
+// let it (kFilmReady, then kFilmSend), one at a time per product frame, so
+// that no film waits whole in memory on either side
+// (include/umbra/coordinator/film_fold.h).
 //
 // Every number is little-endian, as src/remote/wire.h writes it, so that a
 // coordinator and a render node may be of different architectures. A
@@ -148,6 +154,20 @@ struct PassBlock {
   device::PassBatch passes{.first = 0, .end = 0};
 };
 
+// kFilmReady: the render node has a partial film of a product frame to
+// send.
+struct FilmReady {
+  // The product frame.
+  ProductFrame product;
+};
+
+// kFilmSend: the coordinator lets the render node send its partial film of
+// a product frame.
+struct FilmGrant {
+  // The product frame.
+  ProductFrame product;
+};
+
 // kFilmHeader: the head of a partial film.
 struct FilmHead {
   // The product frame.
@@ -182,11 +202,52 @@ struct FilmChunk {
     cluster::Connection& connection, const PassRequest& request);
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const PassBlock& block);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const FilmReady& ready);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const FilmGrant& grant);
 
-// Sends the partial film of `product` on `connection`: its header, with
-// `ranges`, then `planes`, the film's planes in its layout's order, viewed
-// in place, in chunks of at most kFilmChunkBytes. Fails as Connection::Send
-// does; the chunks sent before then are lost with the connection.
+// A partial film going out, one message at a time, so that a sender may
+// send others between two of its messages: its header, then its planes, the
+// film's planes in its layout's order, viewed in place, in chunks of at
+// most kFilmChunkBytes. The planes must outlive it.
+class FilmSender {
+ public:
+  // The film of `product`, of the passes of `ranges`, whose planes are
+  // `planes`.
+  FilmSender(ProductFrame product, device::PassRanges ranges,
+             std::span<const device::FilmVar> planes
+                 UMBRA_LIFETIME_CAPTURE_BY_THIS);
+
+  // Sends its next message on `connection`; gives true once it has sent its
+  // last. Fails as Connection::Send does; the messages sent before then are
+  // lost with the connection.
+  [[nodiscard]] std::expected<bool, core::Error> SendNext(
+      cluster::Connection& connection);
+
+ private:
+  // Sends the header, or the next chunk, on `connection`.
+  [[nodiscard]] std::expected<void, core::Error> SendHeader(
+      cluster::Connection& connection) const;
+  [[nodiscard]] std::expected<void, core::Error> SendChunk(
+      cluster::Connection& connection);
+  // Moves next_ past the planes sent whole.
+  void SkipSent();
+
+  ProductFrame product_;
+  device::PassRanges ranges_;
+  // The bytes of each plane not yet sent, in order; next_ the first that
+  // has some.
+  std::vector<std::span<const std::byte>> rest_;
+  std::size_t next_ = 0;
+  // What goes out next.
+  enum class Part : std::uint8_t { kHeader, kChunk };
+  Part part_ = Part::kHeader;
+};
+
+// Sends the partial film of `product` on `connection`, whole, as a
+// FilmSender does, with nothing between its messages. Fails as
+// Connection::Send does.
 [[nodiscard]] std::expected<void, core::Error> SendFilm(
     cluster::Connection& connection, ProductFrame product,
     const device::PassRanges& ranges, std::span<const device::FilmVar> planes);
@@ -205,6 +266,10 @@ struct FilmChunk {
 [[nodiscard]] std::expected<PassRequest, core::Error> ReadPassRequest(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<PassBlock, core::Error> ReadBlock(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<FilmReady, core::Error> ReadFilmReady(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<FilmGrant, core::Error> ReadFilmGrant(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmHead, core::Error> ReadFilmHead(
     std::span<const std::byte> payload);

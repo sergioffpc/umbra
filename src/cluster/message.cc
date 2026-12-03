@@ -37,6 +37,8 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kFrame:
     case MessageKind::kFilmHeader:
     case MessageKind::kFilmChunk:
+    case MessageKind::kFilmReady:
+    case MessageKind::kFilmSend:
       return kSmallPayloadBytes;
     case MessageKind::kChangeSet:
     case MessageKind::kFilm:
@@ -93,6 +95,10 @@ std::string_view MessageKindName(MessageKind kind) {
       return "film header";
     case MessageKind::kFilmChunk:
       return "film chunk";
+    case MessageKind::kFilmReady:
+      return "film ready";
+    case MessageKind::kFilmSend:
+      return "film send";
   }
   return "unknown";
 }

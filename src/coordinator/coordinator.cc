@@ -7,17 +7,21 @@
 //
 // 1. Open the stage, with every payload loaded as a render node loads it,
 //    and find the RenderSettings prim the render uses.
-// 2. Wait for a render node, send it the run, read its join and accept it.
-// 3. For each frame: read the settings at its time code and convert their
-//    products; give each a pass counter, render buffers laid out as the
-//    render delegate lays them out (render::LayoutOf), and the film planes
-//    over the buffers of the vars a device renders, in the film's order.
+// 2. Read the settings at every frame's time code, and reserve each
+//    product's two films (FilmFold) for its largest frame: the floats of
+//    the planes of the vars a device renders, as the render delegate lays
+//    them out (render::LayoutOf, device::PlanFilm).
+// 3. Wait for a render node, send it the run, read its join and accept it.
+// 4. For each frame: read the settings at its time code and convert their
+//    products; give each a pass counter and start its films on the frame.
 //    Announce the frame, then answer each block request from the oldest
-//    product with passes left, and fold each partial film as its last
-//    chunk arrives, until every product holds every pass.
-// 4. Denoise each product with a denoised var on the host, from its
-//    color, albedo and normal buffers, and write its file.
-// 5. End the run.
+//    product with passes left, let each film due go once its product's
+//    films are free (kFilmReady, kFilmSend), and fold it chunk by chunk as
+//    it arrives, until every product holds every pass.
+// 5. Denoise each product with a denoised var on the host, from the color,
+//    albedo and normal planes of its film, and write its file from its
+//    film's planes where they lie.
+// 6. End the run.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -43,14 +47,15 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/products.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
-#include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/usd/render_settings.h"
@@ -83,71 +88,51 @@ Error Lost(std::string_view message) {
   return {ErrorCode::kUnavailable, std::string(message)};
 }
 
-// One product frame on the coordinator: its pass counter, its film, and
-// the partial film arriving. It never moves: its planes view its buffers.
+// One product frame on the coordinator: its pass counter, and its films,
+// into which the partial films fold.
 struct ProductFilm {
   // The product, as written.
   render::RenderProduct product;
-  // One render buffer per slot of its layout (render::LayoutOf), float32
-  // over its data window: its vars' first, then the denoise's inputs.
-  std::vector<std::vector<float>> buffers;
-  // The slots' sources, in the buffers' order.
-  std::vector<render::RenderVarSource> sources;
-  // The buffers a device renders, as the planes of its film, in order.
-  std::vector<device::FilmVar> planes;
-  // How a film of the product lays its planes out.
+  // The sources and channels of the render buffers of its layout
+  // (render::LayoutOf), in order: its vars' first, then the denoise's
+  // inputs.
+  std::vector<render::BufferSlot> slots;
+  // How its film lays out the planes of the slots a device renders, in
+  // their order.
   device::FilmLayout layout;
   // The passes not yet handed out; made with the product.
   std::unique_ptr<device::PassCounter> counter;
-  // What has been folded.
+  // Its two films, reserved for the run; null until the frame starts.
+  FilmFold* UMBRA_NULLABLE fold = nullptr;
+  // What has been folded, its file, frame and product.
   ProductFrameFigures figures;
-  // The partial film arriving, from its header to its last chunk: its
-  // ranges, its floats, and the bytes arrived; none between two films.
-  std::optional<device::PassRanges> arriving;
-  std::vector<float> means;
-  std::uint64_t arrived_bytes = 0;
 
   // Whether every pass of the product is folded.
   [[nodiscard]] bool IsDone() const {
-    return figures.folded.passes() >= product.samples_per_pixel;
+    return fold != nullptr &&
+           fold->folded().passes() >= product.samples_per_pixel;
   }
 };
 
-// Gives `film` its product's render buffers, laid out as the render
-// delegate lays them out, and the planes of its film over those a device
-// renders.
-void Allocate(ProductFilm& film) {
-  const render::BufferLayout layout = render::LayoutOf(film.product);
-  const auto pixels = static_cast<std::size_t>(layout.width) *
-                      static_cast<std::size_t>(layout.height);
-  // Reserved, so that no buffer moves once a plane views it.
-  film.buffers.reserve(layout.slots.size());
-  for (const render::BufferSlot& slot : layout.slots) {
-    std::vector<float>& buffer =
-        film.buffers.emplace_back(pixels * slot.channels, 0.0F);
-    film.sources.push_back(slot.source);
-    if (const auto rendered = render::RenderVarOf(slot.source).rendered) {
-      film.planes.push_back({
-          .source = *rendered,
-          .pixels = buffer,
-          .channels = slot.channels,
-      });
-    }
-  }
-}
-
 // The film of `product`, the `index`th product of frame `frame`, ready to
-// hand out and fold. Fails with kInvalidArgument when the product has more
-// vars than a film holds.
+// hand out; its films are given when the frame starts. Fails with
+// kInvalidArgument when the product has more vars than a film holds.
 std::expected<std::unique_ptr<ProductFilm>, Error> FilmOf(
     render::RenderProduct product, std::uint32_t frame, std::size_t index) {
   auto film = std::make_unique<ProductFilm>();
   film->product = std::move(product);
-  Allocate(*film);
+  film->slots = render::LayoutOf(film->product).slots;
+  std::vector<device::FilmVar> planes;
+  for (const render::BufferSlot& slot : film->slots) {
+    if (const auto rendered = render::RenderVarOf(slot.source).rendered) {
+      planes.push_back(
+          {.source = *rendered, .pixels = {}, .channels = slot.channels});
+    }
+  }
   device::FrameParameters parameters;
   parameters.image = render::ImageOf(film->product);
   parameters.samples_per_pixel = film->product.samples_per_pixel;
-  parameters.vars = film->planes;
+  parameters.vars = planes;
   const auto planned = device::PlanFilm(parameters);
   if (!planned.has_value()) {
     return std::unexpected(Error(
@@ -176,6 +161,67 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FilmsOf(
     films.push_back(*std::move(film));
   }
   return films;
+}
+
+// The films of the products of the frame at `time_code`, frame `frame` of
+// `request`, whose RenderSettings prim on `stage` is at `settings`; fails
+// as reading the settings, ProductsOf or FilmsOf does.
+std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
+    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const RunRequest& request, std::uint32_t frame) {
+  const std::optional<double> time_code = request.frames.at(frame);
+  return ext::usd::ReadRenderSettings(stage, settings, time_code)
+      .and_then([&](const ext::usd::SettingsPrim& read) {
+        return ProductsOf(read, {
+                                    .scene = request.scene,
+                                    .directory = request.directory,
+                                    .frame = time_code,
+                                });
+      })
+      .and_then([&](std::vector<render::RenderProduct> made) {
+        return FilmsOf(std::move(made), frame);
+      });
+}
+
+// Reserves the two films of each product of `request`, for its largest
+// frame over every frame of the run: the products are those of the
+// RenderSettings prim at `settings` on `stage`, by their index, a product
+// that some frames lack included. Logs the memory reserved at info. Fails
+// as FrameFilmsOf does, and with kOutOfRange when the memory cannot be
+// had.
+std::expected<std::vector<FilmFold>, Error> ReserveFilms(
+    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const RunRequest& request) {
+  std::vector<std::uint64_t> largest;
+  for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
+    const auto films = FrameFilmsOf(stage, settings, request,
+                                    static_cast<std::uint32_t>(frame));
+    if (!films.has_value()) {
+      return std::unexpected(films.error());
+    }
+    largest.resize(std::max(largest.size(), films->size()), 0);
+    for (std::size_t index = 0; index < films->size(); ++index) {
+      largest.at(index) =
+          std::max(largest.at(index), films->at(index)->layout.floats);
+    }
+  }
+  std::vector<FilmFold> folds;
+  std::uint64_t bytes = 0;
+  for (const std::uint64_t floats : largest) {
+    auto fold = FilmFold::Reserve(floats);
+    if (!fold.has_value()) {
+      return std::unexpected(
+          Error(fold.error().code(),
+                std::format("cannot reserve the films of the render: {}",
+                            fold.error().message())));
+    }
+    bytes += fold->reserved_bytes();
+    folds.push_back(*std::move(fold));
+  }
+  UMBRA_LOG_INFO(kCluster, "Reserved {} for the films of {} {}",
+                 core::FormatBytes(bytes), folds.size(),
+                 folds.size() == 1 ? "product" : "products");
+  return folds;
 }
 
 // The render node of the run, and its connection.
@@ -240,6 +286,8 @@ class FrameRun {
         return {};
       case MessageKind::kBlockRequest:
         return Answer(received.payload);
+      case MessageKind::kFilmReady:
+        return Authorize(received.payload);
       case MessageKind::kFilmHeader:
         return Begin(received.payload);
       case MessageKind::kFilmChunk:
@@ -318,10 +366,41 @@ class FrameRun {
     return films_->at(product.product).get();
   }
 
-  // Begins a partial film, from its header: it must fit its product, and
-  // hold no pass folded before.
-  [[nodiscard]] std::expected<void, Error> Begin(
+  // A film of a product frame is due on the render node: lets it go at
+  // once when the product's films are free, else once those before it
+  // have folded.
+  [[nodiscard]] std::expected<void, Error> Authorize(
       std::span<const std::byte> payload) {
+    const auto ready = remote::ReadFilmReady(payload);
+    if (!ready.has_value()) {
+      return std::unexpected(Lost(ready.error().message()));
+    }
+    const auto film = FilmOf(ready->product);
+    if (!film.has_value()) {
+      return std::unexpected(film.error());
+    }
+    FilmFold& fold = *(*film)->fold;
+    if (fold.Ready(member_->figures.number) == FilmFold::Answer::kWait) {
+      return {};
+    }
+    return Grant(ready->product);
+  }
+
+  // Lets the render node send its film of `product`.
+  [[nodiscard]] std::expected<void, Error> Grant(
+      remote::ProductFrame product) const {
+    if (auto sent = remote::Send(*member_->link.control,
+                                 remote::FilmGrant{.product = product});
+        !sent.has_value()) {
+      return std::unexpected(Lost(sent.error().message()));
+    }
+    return {};
+  }
+
+  // Begins a partial film, from its header: it must fit its product, hold
+  // no pass folded before, and have been let go.
+  [[nodiscard]] std::expected<void, Error> Begin(
+      std::span<const std::byte> payload) const {
     auto head = remote::ReadFilmHead(payload);
     if (!head.has_value()) {
       return std::unexpected(Lost(head.error().message()));
@@ -331,28 +410,25 @@ class FrameRun {
       return std::unexpected(film.error());
     }
     ProductFilm& into = **film;
-    device::PassRanges all = into.figures.folded;
-    all.Add(head->ranges);
-    const bool overlaps =
-        all.passes() != into.figures.folded.passes() + head->ranges.passes();
     const bool beyond =
         !head->ranges.ranges().empty() &&
         head->ranges.ranges().back().end > into.product.samples_per_pixel;
-    if (into.arriving.has_value() || head->floats != into.layout.floats ||
-        overlaps || beyond) {
-      return std::unexpected(Lost(
-          std::format("a film of {} that does not fold: {} floats for "
-                      "{}, {} passes, some folded already or beyond {}",
-                      into.product.file, head->floats, into.layout.floats,
-                      head->ranges.passes(), into.product.samples_per_pixel)));
+    auto begun = beyond ? std::expected<void, Error>(std::unexpected(Error(
+                              ErrorCode::kInvalidArgument,
+                              std::format("passes beyond {}",
+                                          into.product.samples_per_pixel))))
+                        : into.fold->Begin(member_->figures.number,
+                                           head->ranges, head->floats);
+    if (!begun.has_value()) {
+      return std::unexpected(
+          Lost(std::format("a film of {} that does not fold: {}",
+                           into.product.file, begun.error().message())));
     }
-    into.arriving = std::move(head->ranges);
-    into.means.assign(static_cast<std::size_t>(into.layout.floats), 0.0F);
-    into.arrived_bytes = 0;
-    return FoldIfWhole(into);
+    return {};
   }
 
-  // Takes the next chunk of a partial film, and folds the film once whole.
+  // Folds the next chunk of a partial film; once the film is whole, lets
+  // the next film of the product go, if one waits.
   [[nodiscard]] std::expected<void, Error> Take(
       std::span<const std::byte> payload) {
     const auto chunk = remote::ReadFilmChunk(payload);
@@ -364,37 +440,21 @@ class FrameRun {
       return std::unexpected(film.error());
     }
     ProductFilm& into = **film;
-    const std::span<std::byte> bytes =
-        std::as_writable_bytes(std::span(into.means));
-    if (!into.arriving.has_value() ||
-        chunk->bytes.size() > bytes.size() - into.arrived_bytes) {
-      return std::unexpected(Lost(std::format(
-          "a chunk of a film of {} beyond its floats", into.product.file)));
+    const auto whole = into.fold->Fold(member_->figures.number, chunk->bytes);
+    if (!whole.has_value()) {
+      return std::unexpected(
+          Lost(std::format("a chunk of a film of {}: {}", into.product.file,
+                           whole.error().message())));
     }
-    std::ranges::copy(
-        chunk->bytes,
-        bytes.subspan(static_cast<std::size_t>(into.arrived_bytes)).begin());
-    into.arrived_bytes += chunk->bytes.size();
-    return FoldIfWhole(into);
-  }
-
-  // Folds `film`'s arriving film into it once every byte has arrived.
-  static std::expected<void, Error> FoldIfWhole(ProductFilm& film) {
-    if (!film.arriving.has_value() ||
-        film.arrived_bytes < film.means.size() * sizeof(float)) {
+    if (!*whole) {
       return {};
     }
-    const device::PassRanges ranges = *std::move(film.arriving);
-    film.arriving.reset();
-    const std::uint64_t folded = device::MergeFilm(
-        {.means = film.means, .passes = ranges.passes(), .ranges = &ranges},
-        film.figures.passes_folded, film.layout, film.planes);
-    film.figures.folded.Add(ranges);
-    film.figures.passes_folded += folded;
-    ++film.figures.films;
-    UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} passes, {} of {}",
-                    film.product.file, folded, film.figures.folded.passes(),
-                    film.product.samples_per_pixel);
+    UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films",
+                    into.product.file, into.fold->folded().passes(),
+                    into.product.samples_per_pixel, into.fold->films());
+    if (into.fold->GrantNext().has_value()) {
+      return Grant(chunk->product);
+    }
     return {};
   }
 
@@ -405,48 +465,72 @@ class FrameRun {
 
 // Whether `film`'s product has a denoised var.
 bool HasDenoisedVar(const ProductFilm& film) {
-  return std::ranges::contains(film.sources,
-                               render::RenderVarSource::kDenoisedColor);
+  return std::ranges::any_of(film.slots, [](const render::BufferSlot& slot) {
+    return slot.source == render::RenderVarSource::kDenoisedColor;
+  });
 }
 
-// The first of `film`'s buffers of `source`; null when it has none.
-const std::vector<float>* UMBRA_NULLABLE
-BufferOf(const ProductFilm& film, render::RenderVarSource source) {
-  const auto found = std::ranges::find(film.sources, source);
-  return found == film.sources.end()
-             ? nullptr
-             : &film.buffers.at(
-                   static_cast<std::size_t>(found - film.sources.begin()));
-}
+// The pixels of each of a product frame's render buffers, for its denoise
+// and its file: the planes of the slots a device renders, viewed in its
+// folded film, and the denoised slots' own buffers.
+struct FrameBuffers {
+  // One per slot, in order.
+  std::vector<std::span<const float>> pixels;
+  // The denoised slots' storage, in order: the first holds the denoise's
+  // output, which the others copy.
+  std::vector<std::vector<float>> denoised;
+};
 
-// Copies `output`, one of `film`'s denoised buffers, into its others: one
-// image, denoised once.
-void CopyDenoised(ProductFilm& film, const std::vector<float>& output) {
-  for (std::size_t index = 0; index < film.sources.size(); ++index) {
-    if (film.sources.at(index) == render::RenderVarSource::kDenoisedColor &&
-        &film.buffers.at(index) != &output) {
-      film.buffers.at(index) = output;
+// The buffers of `film`, folded whole, over `planes`, its folded film.
+FrameBuffers BuffersOf(const ProductFilm& film, std::span<const float> planes) {
+  const auto pixels = static_cast<std::size_t>(film.product.window.width()) *
+                      static_cast<std::size_t>(film.product.window.height());
+  FrameBuffers buffers;
+  buffers.denoised.reserve(film.slots.size());
+  std::size_t plane = 0;
+  for (const render::BufferSlot& slot : film.slots) {
+    const std::size_t floats = pixels * slot.channels;
+    if (render::RenderVarOf(slot.source).rendered.has_value()) {
+      const device::FilmPlane& placed = film.layout.storage.at(plane);
+      buffers.pixels.push_back(
+          planes.subspan(static_cast<std::size_t>(placed.offset), floats));
+      ++plane;
+    } else {
+      buffers.pixels.emplace_back(buffers.denoised.emplace_back(floats, 0.0F));
     }
   }
+  return buffers;
+}
+
+// The first of `film`'s buffers in `buffers` of `source`; empty when it has
+// none.
+std::span<const float> BufferOf(const ProductFilm& film,
+                                const FrameBuffers& buffers,
+                                render::RenderVarSource source) {
+  for (std::size_t index = 0; index < film.slots.size(); ++index) {
+    if (film.slots.at(index).source == source) {
+      return buffers.pixels.at(index);
+    }
+  }
+  return {};
 }
 
 // Denoises `film`'s color into its denoised buffers, which it has, with
 // `denoiser`, as a phase of its own, "Denoising <file>".
-std::expected<void, Error> DenoiseFilm(ProductFilm& film,
+std::expected<void, Error> DenoiseFilm(const ProductFilm& film,
+                                       FrameBuffers& buffers,
                                        render::Denoiser& denoiser) {
-  const auto* const color = BufferOf(film, render::RenderVarSource::kColor);
-  const auto* const albedo = BufferOf(film, render::RenderVarSource::kAlbedo);
-  const auto* const normal = BufferOf(film, render::RenderVarSource::kNormal);
-  const auto first =
-      std::ranges::find(film.sources, render::RenderVarSource::kDenoisedColor);
-  if (color == nullptr || albedo == nullptr || normal == nullptr ||
-      first == film.sources.end()) {
+  using enum render::RenderVarSource;
+  const std::span<const float> color = BufferOf(film, buffers, kColor);
+  const std::span<const float> albedo = BufferOf(film, buffers, kAlbedo);
+  const std::span<const float> normal = BufferOf(film, buffers, kNormal);
+  if (color.empty() || albedo.empty() || normal.empty() ||
+      buffers.denoised.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInternal,
               std::format("{}: no buffer to denoise", film.product.file)));
   }
-  std::vector<float>& output =
-      film.buffers.at(static_cast<std::size_t>(first - film.sources.begin()));
+  const std::span<float> output = buffers.denoised.front();
   const render::RenderProduct& product = film.product;
   core::ProgressPhase phase(
       std::format("Denoising {}", product.file), "pixels",
@@ -456,9 +540,9 @@ std::expected<void, Error> DenoiseFilm(ProductFilm& film,
           {
               .width = product.window.width(),
               .height = product.window.height(),
-              .color = *color,
-              .albedo = *albedo,
-              .normal = *normal,
+              .color = color,
+              .albedo = albedo,
+              .normal = normal,
               .output = output,
           },
           phase);
@@ -467,21 +551,25 @@ std::expected<void, Error> DenoiseFilm(ProductFilm& film,
         Error(denoised.error().code(),
               std::format("{}: {}", product.file, denoised.error().message())));
   }
-  CopyDenoised(film, output);
+  // One image, denoised once, in every denoised var.
+  for (std::vector<float>& other : std::span(buffers.denoised).subspan(1)) {
+    std::ranges::copy(output, other.begin());
+  }
   static_cast<void>(phase.Finish());
   return {};
 }
 
-// Writes `film`'s product, of frame `frame`, whose stage counts
-// `time_codes_per_second`.
+// Writes `film`'s product, of frame `frame`, from `buffers`, whose stage
+// counts `time_codes_per_second`.
 std::expected<void, Error> Write(const ProductFilm& film,
+                                 const FrameBuffers& buffers,
                                  std::optional<double> frame,
                                  double time_codes_per_second) {
   render::RenderedProduct rendered{.product = &film.product, .vars = {}};
   for (std::size_t index = 0; index < film.product.vars.size(); ++index) {
     rendered.vars.push_back({
         .var = &film.product.vars.at(index),
-        .pixels = film.buffers.at(index),
+        .pixels = buffers.pixels.at(index),
     });
   }
   const auto written =
@@ -555,19 +643,25 @@ class Run {
  public:
   // The run of `request`, on `stage`, with the RenderSettings prim at
   // `settings`, rendered by `member`; all outlive it.
+  // The films of the products are `folds`, reserved for the run.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const PXR_NS::UsdStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const std::string& settings UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      Member& member UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      Member& member UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      std::vector<FilmFold> folds)
       : request_(&request),
         stage_(&stage),
         settings_(&settings),
-        member_(&member) {}
+        member_(&member),
+        folds_(std::move(folds)) {}
 
   // Renders every frame, then ends the run and closes the connection.
   [[nodiscard]] std::expected<RunFigures, Error> Render() {
     RunFigures figures;
     figures.render_nodes.push_back(member_->figures);
+    for (const FilmFold& fold : folds_) {
+      figures.film_bytes.push_back(fold.reserved_bytes());
+    }
     for (std::size_t index = 0; index < request_->frames.size(); ++index) {
       auto rendered = RenderFrame(static_cast<std::uint32_t>(index));
       if (!rendered.has_value()) {
@@ -595,17 +689,12 @@ class Run {
     if (!settings.has_value()) {
       return std::unexpected(settings.error());
     }
-    auto films = ProductsOf(*settings,
-                            {
-                                .scene = request_->scene,
-                                .directory = request_->directory,
-                                .frame = time_code,
-                            })
-                     .and_then([&](std::vector<render::RenderProduct> made) {
-                       return FilmsOf(std::move(made), frame);
-                     });
+    auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
     if (!films.has_value()) {
       return std::unexpected(films.error());
+    }
+    if (auto started = Start(*films); !started.has_value()) {
+      return std::unexpected(started.error());
     }
     if (auto sent = remote::Send(*member_->link.control,
                                  Announcement(frame, *settings));
@@ -615,8 +704,16 @@ class Run {
     if (auto ran = FrameRun(frame, *member_, *films).Run(); !ran.has_value()) {
       return std::unexpected(ran.error());
     }
+    return FinishAll(*films, time_code);
+  }
+
+  // Finishes every film of `films`, a frame's at `time_code`, folded whole,
+  // and gives their figures.
+  [[nodiscard]] std::expected<std::vector<ProductFrameFigures>, Error>
+  FinishAll(std::vector<std::unique_ptr<ProductFilm>>& films,
+            std::optional<double> time_code) {
     std::vector<ProductFrameFigures> products;
-    for (const std::unique_ptr<ProductFilm>& film : *films) {
+    for (const std::unique_ptr<ProductFilm>& film : films) {
       if (auto finished = Finish(*film, time_code); !finished.has_value()) {
         return std::unexpected(finished.error());
       }
@@ -643,21 +740,49 @@ class Run {
     return announced;
   }
 
+  // Starts the films of `films`, a frame's products, each on its product's
+  // two films. Fails with kInternal for a product the reservation did not
+  // see, and as FilmFold::Start does for a frame larger than it reserved.
+  [[nodiscard]] std::expected<void, Error> Start(
+      std::vector<std::unique_ptr<ProductFilm>>& films) {
+    if (films.size() > folds_.size()) {
+      return std::unexpected(
+          Error(ErrorCode::kInternal,
+                std::format("{} products, films reserved for {}", films.size(),
+                            folds_.size())));
+    }
+    for (std::size_t index = 0; index < films.size(); ++index) {
+      ProductFilm& film = *films.at(index);
+      film.fold = &folds_.at(index);
+      if (auto started = film.fold->Start(film.layout.floats);
+          !started.has_value()) {
+        return std::unexpected(Error(ErrorCode::kInternal,
+                                     std::format("{}: {}", film.product.file,
+                                                 started.error().message())));
+      }
+    }
+    return {};
+  }
+
   // Denoises `film`, folded whole, if it asks for it, and writes it, a
   // product of the frame at `time_code`.
   [[nodiscard]] std::expected<void, Error> Finish(
       ProductFilm& film, std::optional<double> time_code) {
+    FrameBuffers buffers = BuffersOf(film, film.fold->film());
     if (HasDenoisedVar(film)) {
       const auto denoiser = TheDenoiser();
       if (!denoiser.has_value()) {
         return std::unexpected(denoiser.error());
       }
-      if (auto denoised = DenoiseFilm(film, **denoiser);
+      if (auto denoised = DenoiseFilm(film, buffers, **denoiser);
           !denoised.has_value()) {
         return denoised;
       }
     }
-    return Write(film, time_code, stage_->GetTimeCodesPerSecond());
+    film.figures.folded = film.fold->folded();
+    film.figures.passes_folded = film.fold->folded().passes();
+    film.figures.films = film.fold->films();
+    return Write(film, buffers, time_code, stage_->GetTimeCodesPerSecond());
   }
 
   // The denoiser, created on the host's CPU the first time a product needs
@@ -677,6 +802,8 @@ class Run {
   const PXR_NS::UsdStage* stage_;
   const std::string* settings_;
   Member* member_;
+  // The two films of each product, by its index, reserved for the run.
+  std::vector<FilmFold> folds_;
   // Null until a product with a denoised var is written.
   std::unique_ptr<render::Denoiser> denoiser_;
 };
@@ -693,6 +820,10 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
+  auto folds = ReserveFilms(**stage, *settings, request);
+  if (!folds.has_value()) {
+    return std::unexpected(folds.error());
+  }
   auto member = Admit(listener, {
                                     .scene = request.scene,
                                     .settings = *settings,
@@ -703,7 +834,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!member.has_value()) {
     return std::unexpected(member.error());
   }
-  return Run(request, **stage, *settings, *member).Render();
+  return Run(request, **stage, *settings, *member, *std::move(folds)).Render();
 }
 
 }  // namespace umbra::coordinator

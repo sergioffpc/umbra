@@ -17,8 +17,10 @@
 // devices take batches from the feeds as from a local counter, product
 // after product; once every device has left a product, their films are
 // merged into the render node's partial film of the product frame, which
-// it sends back (kFilmHeader, kFilmChunk), and which the coordinator folds
-// into its own (include/umbra/coordinator/coordinator.h).
+// it says is due (kFilmReady) and sends back once the coordinator lets it
+// (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
+// requests going out between two chunks; the coordinator folds it into its
+// own (include/umbra/coordinator/film_fold.h).
 //
 // The render node asks for passes while the passes it holds, received and
 // not yet taken by a device, are fewer than its devices, one request at a

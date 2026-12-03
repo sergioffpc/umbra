@@ -10,6 +10,8 @@
 // 2. A partial film's planes go out as views of the merged film, cut into
 //    chunks at kFilmChunkBytes, a chunk crossing from one plane into the
 //    next: the receiver sees one stream of floats, as the film lays it out.
+//    FilmSender sends one message per call, so that its caller may send
+//    others between two chunks.
 // 3. A reader fails the whole message as soon as one field does not read,
 //    or when bytes are left over.
 
@@ -102,39 +104,6 @@ std::expected<T, Error> Whole(const WireReader& wire, T value,
   return value;
 }
 
-// Sends `planes`, a film of `product`'s planes, on `connection`, as
-// kFilmChunk messages of at most kFilmChunkBytes each: each plane's bytes
-// cut where a chunk fills, so that a chunk's views may span the end of one
-// plane and the start of the next.
-std::expected<void, Error> SendChunks(cluster::Connection& connection,
-                                      ProductFrame product,
-                                      std::span<const device::FilmVar> planes) {
-  std::vector<std::span<const std::byte>> rest;
-  for (const device::FilmVar& plane : planes) {
-    rest.push_back(std::as_bytes(std::span<const float>(plane.pixels)));
-  }
-  std::size_t next = 0;
-  while (next < rest.size()) {
-    WireWriter chunk;
-    PutProduct(chunk, product);
-    std::uint64_t room = kFilmChunkBytes;
-    while (room > 0 && next < rest.size()) {
-      std::span<const std::byte>& bytes = rest.at(next);
-      const auto taken =
-          static_cast<std::size_t>(std::min<std::uint64_t>(room, bytes.size()));
-      chunk.PutBytes(bytes.first(taken));
-      bytes = bytes.subspan(taken);
-      room -= taken;
-      next += bytes.empty() ? 1 : 0;
-    }
-    if (auto sent = SendWritten(connection, MessageKind::kFilmChunk, chunk);
-        !sent.has_value()) {
-      return sent;
-    }
-  }
-  return {};
-}
-
 }  // namespace
 
 std::expected<void, Error> Send(cluster::Connection& connection,
@@ -207,25 +176,93 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   return SendWritten(connection, MessageKind::kBlock, out);
 }
 
+std::expected<void, Error> Send(cluster::Connection& connection,
+                                const FilmReady& ready) {
+  WireWriter out;
+  PutProduct(out, ready.product);
+  return SendWritten(connection, MessageKind::kFilmReady, out);
+}
+
+std::expected<void, Error> Send(cluster::Connection& connection,
+                                const FilmGrant& grant) {
+  WireWriter out;
+  PutProduct(out, grant.product);
+  return SendWritten(connection, MessageKind::kFilmSend, out);
+}
+
+FilmSender::FilmSender(ProductFrame product, device::PassRanges ranges,
+                       std::span<const device::FilmVar> planes)
+    : product_(product), ranges_(std::move(ranges)) {
+  for (const device::FilmVar& plane : planes) {
+    rest_.push_back(std::as_bytes(std::span<const float>(plane.pixels)));
+  }
+  SkipSent();
+}
+
+std::expected<bool, Error> FilmSender::SendNext(
+    cluster::Connection& connection) {
+  auto sent =
+      part_ == Part::kHeader ? SendHeader(connection) : SendChunk(connection);
+  part_ = Part::kChunk;
+  return sent.transform([&] { return next_ >= rest_.size(); });
+}
+
+std::expected<void, Error> FilmSender::SendHeader(
+    cluster::Connection& connection) const {
+  std::uint64_t bytes = 0;
+  for (const std::span<const std::byte>& plane : rest_) {
+    bytes += plane.size();
+  }
+  WireWriter head;
+  PutProduct(head, product_);
+  head.Put<std::uint64_t>(ranges_.ranges().size());
+  for (const device::PassBatch& range : ranges_.ranges()) {
+    head.Put(range.first);
+    head.Put(range.end);
+  }
+  head.Put(bytes / sizeof(float));
+  return SendWritten(connection, MessageKind::kFilmHeader, head);
+}
+
+std::expected<void, Error> FilmSender::SendChunk(
+    cluster::Connection& connection) {
+  // A chunk's views may span the end of one plane and the start of the
+  // next.
+  WireWriter chunk;
+  PutProduct(chunk, product_);
+  std::uint64_t room = kFilmChunkBytes;
+  while (room > 0 && next_ < rest_.size()) {
+    std::span<const std::byte>& bytes = rest_.at(next_);
+    const auto taken =
+        static_cast<std::size_t>(std::min<std::uint64_t>(room, bytes.size()));
+    chunk.PutBytes(bytes.first(taken));
+    bytes = bytes.subspan(taken);
+    room -= taken;
+    SkipSent();
+  }
+  return SendWritten(connection, MessageKind::kFilmChunk, chunk);
+}
+
+void FilmSender::SkipSent() {
+  while (next_ < rest_.size() && rest_.at(next_).empty()) {
+    ++next_;
+  }
+}
+
 std::expected<void, Error> SendFilm(cluster::Connection& connection,
                                     ProductFrame product,
                                     const device::PassRanges& ranges,
                                     std::span<const device::FilmVar> planes) {
-  std::uint64_t floats = 0;
-  for (const device::FilmVar& plane : planes) {
-    floats += plane.pixels.size();
+  FilmSender film(product, ranges, planes);
+  while (true) {
+    const auto sent = film.SendNext(connection);
+    if (!sent.has_value()) {
+      return std::unexpected(sent.error());
+    }
+    if (*sent) {
+      return {};
+    }
   }
-  WireWriter head;
-  PutProduct(head, product);
-  head.Put<std::uint64_t>(ranges.ranges().size());
-  for (const device::PassBatch& range : ranges.ranges()) {
-    head.Put(range.first);
-    head.Put(range.end);
-  }
-  head.Put(floats);
-  return SendWritten(connection, MessageKind::kFilmHeader, head).and_then([&] {
-    return SendChunks(connection, product, planes);
-  });
 }
 
 std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
@@ -304,6 +341,20 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);
+}
+
+std::expected<FilmReady, Error> ReadFilmReady(
+    std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  const FilmReady ready{.product = GetProduct(wire)};
+  return Whole(wire, ready, MessageKind::kFilmReady);
+}
+
+std::expected<FilmGrant, Error> ReadFilmGrant(
+    std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  const FilmGrant grant{.product = GetProduct(wire)};
+  return Whole(wire, grant, MessageKind::kFilmSend);
 }
 
 std::expected<FilmHead, Error> ReadFilmHead(
