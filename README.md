@@ -211,7 +211,12 @@ image and the devcontainer set it; elsewhere, set it once in the shell:
 
 ```sh
 export USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+export TF_ENV_SETTING_ALERTS_ENABLED=0
 ```
+
+The second is optional: it silences the three lines OpenUSD prints at every
+start for a setting the environment overrides, the first included. The
+release image sets it too.
 
 ### Completing commands in bash
 

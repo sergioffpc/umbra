@@ -39,6 +39,9 @@
     // umbra requires it: OpenUSD names native instance prototypes alike in
     // every process only with it (Determinism in docs/architecture.md).
     "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY": "1",
+    // Silences the banner OpenUSD prints at every start for a setting the
+    // environment overrides, the one above included.
+    "TF_ENV_SETTING_ALERTS_ENABLED": "0",
     // OptiX ships with the driver as a graphics library, which the NVIDIA
     // runtime hook mounts only with the graphics capability.
     "NVIDIA_DRIVER_CAPABILITIES": "compute,utility,graphics",

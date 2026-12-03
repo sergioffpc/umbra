@@ -226,7 +226,10 @@ deps and release images (`ENV`), every test through `umbra_add_test`
 (CTest's `ENVIRONMENT`, `cmake/UmbraModules.cmake`) and the macro benchmarks
 (`forge/bench_macro.py`). A shell outside them needs
 `export USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`. See Determinism in
-[docs/architecture.md](docs/architecture.md#determinism).
+[docs/architecture.md](docs/architecture.md#determinism). Beside it, the
+devcontainer, the images and the tests set `TF_ENV_SETTING_ALERTS_ENABLED=0`,
+which silences the banner OpenUSD prints at every start for a setting the
+environment overrides.
 
 VS Code gets clangd (live clang-tidy, background index, no header insertion,
 format on save), lldb-dap and CMake Tools; Microsoft's C/C++ extension is

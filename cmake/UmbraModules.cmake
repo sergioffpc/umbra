@@ -216,10 +216,11 @@ function(umbra_add_test name)
   # Without a TIMEOUT, the test preset's applies. Every test runs with the
   # environment umbra requires, whatever the shell holds: OpenUSD reads
   # USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY as its libraries load
-  # (Determinism in docs/architecture.md).
+  # (Determinism in docs/architecture.md), without the banner OpenUSD prints
+  # for a setting the environment overrides.
   set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
                  TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS}
-                 ENVIRONMENT USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1)
+                 ENVIRONMENT "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1;TF_ENV_SETTING_ALERTS_ENABLED=0")
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
   endif()
