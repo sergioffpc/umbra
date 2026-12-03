@@ -3,5 +3,5 @@
 
 find_package(pxr CONFIG REQUIRED)
 
-umbra_add_ext_module(usd SOURCES stage.cc usd.cc DEPENDS core
-                     LINK tf work plug sdf usd)
+umbra_add_ext_module(usd SOURCES render_settings.cc stage.cc usd.cc DEPENDS
+                     core LINK tf work plug sdf usd usdRender)

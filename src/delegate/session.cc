@@ -70,6 +70,7 @@
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/dataSource.h>
+#include <pxr/imaging/hd/dependencyForwardingSceneIndex.h>
 #include <pxr/imaging/hd/engine.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/repr.h>
@@ -84,7 +85,6 @@
 #include <pxr/imaging/hdsi/sceneGlobalsSceneIndex.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
-#include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/common.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
@@ -93,7 +93,6 @@
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/product.h>
 #include <pxr/usd/usdRender/settings.h>
-#include <pxr/usd/usdRender/tokens.h>
 #include <pxr/usd/usdRender/var.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
@@ -146,6 +145,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
 
 namespace umbra::delegate {
@@ -339,32 +339,11 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
   return stage;
 }
 
-// The RenderSettings prim the render uses: `given` (--settings), else the
-// stage's renderSettingsPrimPath. Fails with kInvalidArgument when there is
-// neither, or the path is not that of a prim.
+// The RenderSettings prim the render uses: see ext::usd::SettingsPathOf.
 std::expected<pxr::SdfPath, Error> SettingsPath(const pxr::UsdStage& stage,
                                                 std::string_view given) {
-  std::string text(given);
-  if (text.empty() &&
-      !stage.GetMetadata(pxr::UsdRenderTokens->renderSettingsPrimPath, &text)) {
-    text.clear();
-  }
-  if (text.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "no render settings: give --settings, or author the stage's "
-              "renderSettingsPrimPath"));
-  }
-  pxr::SdfPath path = pxr::SdfPath::IsValidPathString(text) ? pxr::SdfPath(text)
-                                                            : pxr::SdfPath();
-  if (!path.IsAbsolutePath() || !path.IsPrimPath()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("invalid render settings path '{}': the absolute path "
-                    "of a prim is expected",
-                    text)));
-  }
-  return path;
+  return ext::usd::SettingsPathOf(stage, given)
+      .transform([](const std::string& path) { return pxr::SdfPath(path); });
 }
 
 // The implicit surfaces (capsules, cones, cubes, cylinders, planes and
@@ -386,10 +365,14 @@ pxr::HdSceneIndexBaseRefPtr ImplicitSurfacesToMeshes(
 
 // The scene indices from the stage to the render index: usdImaging's, at
 // `time`, then the scene globals, which name the settings and the frame,
-// hdsi's render settings and light linking filters, and its implicit
-// surfaces, as meshes. The stage is given once the chain is whole: the
-// light linking filter learns the lights' collections only as their prims
-// are added.
+// hdsi's render settings filter, the forwarding of the dependencies the
+// scene indices before it declare, hdsi's light linking filter, and its
+// implicit surfaces, as meshes. The forwarding dirties a prim when one it
+// depends on changes: the flattened render settings, when an attribute of
+// one of their products or vars changes, by an edit or with the time, so
+// that they are synced again at each frame they change. The stage is given once
+// the chain is whole: the light linking filter learns the lights' collections
+// only as their prims are added.
 void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   const pxr::UsdImagingSceneIndices indices = pxr::UsdImagingCreateSceneIndices(
       pxr::UsdImagingCreateSceneIndicesInfo());
@@ -400,10 +383,12 @@ void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   if (!time.IsDefault()) {
     state.globals->SetCurrentFrame(time.GetValue());
   }
-  pxr::HdSceneIndexBaseRefPtr chain = state.globals;
-  chain = pxr::HdsiRenderSettingsFilteringSceneIndex::New(chain, nullptr);
-  chain = pxr::HdsiLightLinkingSceneIndex::New(chain, nullptr);
-  state.chain = ImplicitSurfacesToMeshes(chain);
+  const pxr::HdSceneIndexBaseRefPtr filtered =
+      pxr::HdsiRenderSettingsFilteringSceneIndex::New(state.globals, nullptr);
+  const pxr::HdSceneIndexBaseRefPtr forwarded =
+      pxr::HdDependencyForwardingSceneIndex::New(filtered);
+  state.chain = ImplicitSurfacesToMeshes(
+      pxr::HdsiLightLinkingSceneIndex::New(forwarded, nullptr));
   state.stage_index->SetStage(state.stage);
 }
 
@@ -655,17 +640,9 @@ class CountingInto {
 
 // The time codes `stage` spans: see RenderPlan::time_codes.
 std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
-  const bool has_start =
-      stage.HasAuthoredMetadata(pxr::SdfFieldKeys->StartTimeCode);
-  const bool has_end =
-      stage.HasAuthoredMetadata(pxr::SdfFieldKeys->EndTimeCode);
-  if (!has_start && !has_end) {
-    return std::nullopt;
-  }
-  const double start =
-      has_start ? stage.GetStartTimeCode() : stage.GetEndTimeCode();
-  const double end = has_end ? stage.GetEndTimeCode() : start;
-  return TimeCodes{.start = start, .end = end};
+  return ext::usd::TimeCodesOf(stage).transform([](ext::usd::TimeCodes codes) {
+    return TimeCodes{.start = codes.start, .end = codes.end};
+  });
 }
 
 // The orderedVars of `product`, each with its source as the render reads
