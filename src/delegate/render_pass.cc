@@ -36,20 +36,14 @@
 //    order, and shows them once more. Each phase keeps its time, as its
 //    ProgressPhase measured it, in the product's statistics; so does each
 //    device's passes and time, which a debug line gives with its share of
-//    the product's passes, and each batch, which a trace line gives, all
-//    written after the render, never from it. The progress, if any, is told
-//    the passes the merge took in.
+//    the product's passes, whole percentages that add up to 100
+//    (include/umbra/core/apportion.h), and each batch, which a trace line
+//    gives, all written after the render, never from it. The progress, if any,
+//    is told the passes the merge took in.
 // 6. If the product has a denoised var, and its counter was not stopped,
 //    the color is denoised from the albedo and the normal into the first
 //    such buffer, which is copied into the others; the display is updated
 //    once more, whole.
-//
-// Sources:
-// - Michel L. Balinski and H. Peyton Young, "Fair Representation: Meeting
-//   the Ideal of One Man, One Vote", Yale University Press, 1982;
-//   Hamilton's method, of largest remainders, which rounds the devices'
-//   shares of a product's passes in their debug lines to whole
-//   percentages adding up to 100, a tie going to the earlier device.
 
 #include "render_pass.h"
 
@@ -89,6 +83,7 @@
 #include "device_lines.h"
 #include "frame_progress.h"
 #include "frame_render.h"
+#include "umbra/core/apportion.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
@@ -211,6 +206,10 @@ std::string Names(std::span<device::Device* const> devices) {
   return names;
 }
 
+// The seats of a whole percentage, which the devices' shares of a
+// product's passes are rounded to.
+constexpr std::uint64_t kPercent = 100;
+
 // The element of `items` at `index`, which is within it.
 template <typename T>
 T& At(std::span<T> items, std::size_t index) {
@@ -254,43 +253,6 @@ std::uint64_t PassesOf(const device::HostFilm& film) {
   return passes;
 }
 
-// Each of `parts`, which add up to `whole`, as a whole percentage of it,
-// the percentages adding up to 100: each is rounded down, and the points
-// left go one each to the parts that lost the most in the rounding
-// (Hamilton's method; see the sources above), so that the lines of the
-// parts sum as they do.
-std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
-                                         std::uint64_t whole) {
-  constexpr std::uint64_t kHundred = 100;
-  std::vector<std::uint64_t> percentages(parts.size(), 0);
-  if (whole == 0) {
-    return percentages;
-  }
-  // What each part loses in the rounding down, in hundredths of `whole`.
-  const auto remainder = [&parts, whole](std::size_t index) {
-    return At(parts, index) * kHundred % whole;
-  };
-  std::vector<std::size_t> order(parts.size());
-  std::uint64_t given = 0;
-  for (std::size_t index = 0; index < parts.size(); ++index) {
-    At(std::span(percentages), index) = At(parts, index) * kHundred / whole;
-    given += At(std::span(percentages), index);
-    At(std::span(order), index) = index;
-  }
-  std::ranges::stable_sort(order,
-                           [&remainder](std::size_t left, std::size_t right) {
-                             return remainder(left) > remainder(right);
-                           });
-  for (const std::size_t index : order) {
-    if (given >= kHundred || remainder(index) == 0) {
-      break;
-    }
-    ++At(std::span(percentages), index);
-    ++given;
-  }
-  return percentages;
-}
-
 // The passes the `index`th device of `render` rendered: its film's, or, on
 // a render node, whose devices' films went in partial films, emptied as
 // each went, those its log counted.
@@ -327,7 +289,7 @@ std::vector<render::DeviceRenderStatistics> DevicesOf(
     passes.push_back(counted.back().passes);
   }
   const std::vector<std::uint64_t> shares =
-      PercentagesOf(passes, render.passes->count());
+      core::Apportion(passes, render.passes->count(), kPercent);
   for (std::size_t index = 0; index < counted.size(); ++index) {
     const render::DeviceRenderStatistics& device =
         At(std::span(counted), index);

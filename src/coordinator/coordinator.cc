@@ -61,8 +61,9 @@
 //    summary line, its hints, and the request's frame_ended.
 // 7. Once the last write has ended, end the run (kEnd) for every render
 //    node accepted, wait for their figures of the last frame, at most
-//    kSilence, report it, log each finding of the run's hints once, and
-//    close every connection.
+//    kSilence, report it, log the cluster map
+//    (include/umbra/coordinator/cluster_map.h), then each finding of the
+//    run's hints once, and close every connection.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -101,6 +102,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/coordinator/cluster_map.h"
 #include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/pass_ledger.h"
@@ -2014,7 +2016,7 @@ class Run {
       return std::unexpected(rendered.error());
     }
     figures.stopped = *rendered;
-    LogFindings();
+    LogRunEnd();
     for (const Member* const member : members_->accepted()) {
       figures.render_nodes.push_back(member->figures);
     }
@@ -2287,6 +2289,21 @@ class Run {
           return !node.gone.empty() || members_->Find(node.number) == nullptr ||
                  book_.Has(report.frame, node.number);
         });
+  }
+
+  // Logs what the run's end says at info: the cluster map, then the
+  // findings of its hints.
+  void LogRunEnd() const {
+    LogClusterMap();
+    LogFindings();
+  }
+
+  // Logs the cluster map of the frames reported at info, in one message,
+  // after the last frame's summary line; nothing when none was.
+  void LogClusterMap() const {
+    if (!reports_.empty()) {
+      UMBRA_LOG_INFO(kCluster, "{}", ClusterMapText(ClusterMapOf(reports_)));
+    }
   }
 
   // Logs at info each finding the frames' hints fired, once, as the first

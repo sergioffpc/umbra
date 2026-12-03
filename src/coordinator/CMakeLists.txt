@@ -10,6 +10,7 @@ umbra_add_module(
   EXCEPTIONS
   SOURCES
   checkpoints.cc
+  cluster_map.cc
   coordinator.cc
   film_display.cc
   film_fold.cc

@@ -162,11 +162,6 @@ render::PassSpread SpreadOf(const FrameReport& report) {
   return spread;
 }
 
-// The name of `kind` in the report.
-std::string_view KindName(device::DeviceKind kind) {
-  return kind == device::DeviceKind::kCpu ? "cpu" : "gpu";
-}
-
 // The name of `fit` in the report.
 std::string_view FitName(render::CommitFit fit) {
   return fit == render::CommitFit::kFits ? "fits" : "sat_out";
@@ -194,8 +189,9 @@ Value DeviceOf(const remote::DeviceFigures& device,
       {.name = "name", .value = device.name},
       {
           .name = "kind",
-          .value =
-              found == joined.end() ? Value() : Value(KindName(found->kind)),
+          .value = found == joined.end()
+                       ? Value()
+                       : Value(device::DeviceKindName(found->kind)),
       },
       {.name = "fit", .value = FitName(device.fit)},
       {

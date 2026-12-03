@@ -10,6 +10,7 @@ umbra_add_test(
   umbra_coordinator_tests
   SOURCES
   blocks_test.cc
+  cluster_map_test.cc
   checkpoints_test.cc
   coordinator_test.cc
   display_test.cc

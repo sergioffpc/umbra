@@ -39,6 +39,10 @@ Public headers (`include/umbra/coordinator/`):
   and its render nodes' figures are in. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
+- `cluster_map.h`: `ClusterMap`, what each render node and each of its
+  devices did over the run, read from the frames' reports and logged once
+  the run ends: passes, their percentages of the render's and of the
+  render node's, rates and time waiting for work.
 - `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
   start of the run for its largest frame, into which each partial film
   folds chunk by chunk, from the current film into the second, the two

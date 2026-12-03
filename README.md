@@ -700,6 +700,33 @@ as `avahi-browse -r _umbra._tcp`; umbra needs no daemon of its own, and
 shares the mDNS port with `avahi-daemon` when one runs. Nothing in a
 cluster is authenticated: run it on a network its machines trust.
 
+At the end of a distributed render, after the last frame's summary, the
+coordinator prints the cluster map: which render nodes, and which devices
+inside each, rendered most of the render's passes, and which are fastest.
+
+```text
+Cluster map: 4,096 passes on 2 render nodes
+  render node 1 (render-01), 2 devices: 3,072 passes (75%), 102.4 passes/s; per frame sync 2.31 s, commit 312 ms; peak RSS 9.8 GiB, 3.2 GiB at most on a device; waiting 1.20 s (2%)
+    cpu0 (cpu): 1,024 passes (25% of the render, 33% of render node 1), 34.1 passes/s; waiting 1.20 s (4%)
+    gpu0 (gpu): 2,048 passes (50% of the render, 67% of render node 1), 68.3 passes/s; waiting 0 ms (0%)
+  render node 2 (render-02), 1 device: 1,024 passes (25%), 34.1 passes/s; per frame sync 2.12 s, commit 305 ms; peak RSS 9.6 GiB, 3.1 GiB at most on a device; waiting 2.40 s (8%); a device sat out frame 1003; lost
+    gpu0 (gpu): 1,024 passes (25% of the render, 100% of render node 2), 34.1 passes/s; waiting 2.40 s (8%)
+```
+
+Each render node's row gives its passes and their percentage of the
+render's, its rate, in passes per second of the time it took part in the
+render, its mean sync and commit per frame, its peak memory and the most
+memory one of its devices held, its devices' time waiting for work, the
+frames in which one of its devices sat out, its render data too large for
+it, and whether it was lost. Under it, each device's row gives its passes,
+their percentage of the render's and of its render node's, its rate, and
+its time waiting for work, in seconds and as a percentage of its time in
+the render. The render nodes' percentages add up to 100%, and each render
+node's devices' to its own. A render node lost keeps the passes of the
+films it sent before; they are split between its devices as the figures it
+sent of the frames before say. Much waiting means the passes came too few,
+or too slowly, to keep the device busy.
+
 ### Messages and logging
 
 umbra writes its messages to stderr, one line each, and nothing else to
@@ -1039,7 +1066,7 @@ what held the render back, the figures that show it, and which setting of
 the system would lift it. On a distributed render the coordinator reads them
 all: those of a machine once for itself and once for each render node, from
 the figures it sent, each then naming it, those of the network once for
-each render node's connection, and `too-few-passes` once per frame. They come after the render's summary, at info,
+each render node's connection, and `too-few-passes` once per frame. They come after the render's summary, and on a distributed render after the cluster map, at info,
 each once however many frames fired it, and each line starts with `hint:`,
 its remedy indented under it:
 

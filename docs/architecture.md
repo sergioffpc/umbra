@@ -537,7 +537,14 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   node's raw figures, device by device; a lost render node's entry holds
   the coordinator's measures alone, with `lost: true`. The objects of the
   frame statistics in that line are `include/umbra/render/report_json.h`'s,
-  which the local report writes too. The `cluster` component's debug lines
+  which the local report writes too. Once the run ends, after the last
+  frame's summary, the coordinator logs the cluster map at info
+  (`include/umbra/coordinator/cluster_map.h`), read from every frame's
+  report: each render node's passes folded, its percentage of the render's
+  and its rate, and under it each device's share, split as its figures
+  split them, its rate and its time waiting for work; the percentages are
+  rounded by Hamilton's method (`include/umbra/core/apportion.h`) so that
+  they add up. The `cluster` component's debug lines
   name each join, assignment (with the rate that sized it and the passes
   left), commit and leave (with the passes returned).
 
