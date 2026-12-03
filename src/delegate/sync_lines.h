@@ -3,7 +3,7 @@
 //
 // The debug lines of loading the stage and of the sync, written from the
 // figures the frame's statistics hold
-// (include/umbra/delegate/frame_statistics.h), at the levels and in the
+// (include/umbra/render/frame_statistics.h), at the levels and in the
 // number formats of docs/adr/0023-phases-are-timed-and-reported.md. Each
 // phase's info line is its progress line; these break it down:
 //
@@ -29,35 +29,35 @@
 #include <string>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
 // The bytes of the stage's layers on disk, and how many have no file.
-[[nodiscard]] std::string LayersLine(const LoadStatistics& load);
+[[nodiscard]] std::string LayersLine(const render::LoadStatistics& load);
 
 // The IO loading the stage waited on and caused: its blocked time, which is
 // unknown without the PSI of umbra's cgroup, and umbra's own major faults
 // and bytes read and written (include/umbra/core/io_wait.h).
-[[nodiscard]] std::string LoadIoLine(const LoadStatistics& load);
+[[nodiscard]] std::string LoadIoLine(const render::LoadStatistics& load);
 
 // The prims of each type that synced, in the order of kPrimTypeNames, the
 // meshes with how many were diced: meshes, materials, lights and cameras
 // always, the instancers, render settings and unsupported rprims when any
 // synced.
-[[nodiscard]] std::string SyncCountsLine(const SyncStatistics& sync);
+[[nodiscard]] std::string SyncCountsLine(const render::SyncStatistics& sync);
 
 // The work of each type of prim that synced, the most first.
-[[nodiscard]] std::string SyncWorkLine(const SyncStatistics& sync);
+[[nodiscard]] std::string SyncWorkLine(const render::SyncStatistics& sync);
 
 // The meshes diced, their work, wall and CPU time, and their triangles
 // before and after.
-[[nodiscard]] std::string DicingLine(const DicingStatistics& dicing);
+[[nodiscard]] std::string DicingLine(const render::DicingStatistics& dicing);
 
 // The bytes of the host copies, in all and by kind.
-[[nodiscard]] std::string HostCopiesLine(const SyncStatistics& sync);
+[[nodiscard]] std::string HostCopiesLine(const render::SyncStatistics& sync);
 
 }  // namespace umbra::delegate::internal
 

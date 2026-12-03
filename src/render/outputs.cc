@@ -13,7 +13,7 @@
 //    write the file if it exists, or create a file in its directory if it
 //    does not; nothing is written, so a failed render leaves no empty file.
 
-#include "outputs.h"
+#include "umbra/render/outputs.h"
 
 #include <unistd.h>
 
@@ -33,7 +33,7 @@
 
 #include "umbra/core/error.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 using ::umbra::core::Error;
@@ -148,4 +148,4 @@ std::expected<void, Error> PrepareOutput(std::string_view file) {
   return {};
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

@@ -74,8 +74,8 @@
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/change_set.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -249,7 +249,7 @@ void MeshPrim::Sync(pxr::HdSceneDelegate* delegate,
                     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                     pxr::HdDirtyBits* dirty_bits,
                     const pxr::TfToken& /*repr*/) {
-  const SyncTimer timer(counter_, PrimType::kMesh);
+  const SyncTimer timer(counter_, render::PrimType::kMesh);
   const pxr::HdDirtyBits bits = *dirty_bits;
   delegate_ = delegate;
   _UpdateVisibility(delegate, dirty_bits);

@@ -71,11 +71,11 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -131,8 +131,8 @@ class FrameInProgress final : public ProductEvents {
     return start_;
   }
   // See statistics_; the caller fills the products' writes.
-  [[nodiscard]] FrameStatistics& statistics() { return statistics_; }
-  [[nodiscard]] const FrameStatistics& statistics() const {
+  [[nodiscard]] render::FrameStatistics& statistics() { return statistics_; }
+  [[nodiscard]] const render::FrameStatistics& statistics() const {
     return statistics_;
   }
 
@@ -154,7 +154,7 @@ class FrameInProgress final : public ProductEvents {
   void StartCommit(std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase);
   // The commit's figures, once every device has committed; empty
   // otherwise, as when a commit failed or never started.
-  [[nodiscard]] CommitStatistics TakeCommitStatistics();
+  [[nodiscard]] render::CommitStatistics TakeCommitStatistics();
 
   // Keeps what its commit gave: settings_, parameters_ and changes_.
   void Adopt(RenderSettings settings, device::FrameParameters parameters,
@@ -228,7 +228,7 @@ class FrameInProgress final : public ProductEvents {
   std::chrono::steady_clock::time_point start_;
   // Its figures, which its phases fill as each ends; see
   // Session::statistics.
-  FrameStatistics statistics_;
+  render::FrameStatistics statistics_;
   // The system's figures since it synced, which the hints read as it ends;
   // none if it did not sync.
   std::optional<core::SystemMeter> system_;

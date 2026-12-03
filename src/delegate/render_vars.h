@@ -38,8 +38,8 @@
 // The channels beyond the color are what lets a product serve more than
 // display. The denoiser removes the color's noise better given the albedo
 // and the normal, which tell it a true edge or texture from noise (see
-// src/delegate/denoiser.h); a compositor adds fog or depth of field from
-// the depth, or relights a little from the normal, without rendering
+// include/umbra/render/denoiser.h); a compositor adds fog or depth of field
+// from the depth, or relights a little from the normal, without rendering
 // again; and a wrong normal or albedo shows a bug the color hides.
 //
 // A var's channels live in a render buffer, float32 with 1 to 4 channels
@@ -63,7 +63,7 @@
 //   include/umbra/device/film.h).
 // - denoised: the color, denoised from the color, the albedo and the
 //   normal once the whole image is rendered, with the color's alpha (see
-//   src/delegate/denoiser.h). No device renders it.
+//   include/umbra/render/denoiser.h). No device renders it.
 // - depth: the distance along the camera ray to the first hit, in meters.
 // - normal: the shading normal of the first hit, in world space, a unit
 //   vector whose components are in [-1, 1].

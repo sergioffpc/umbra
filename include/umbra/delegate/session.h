@@ -32,23 +32,16 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
-#include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/hints.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate {
-
-// A GPU a render uses, on which it may denoise its products.
-struct Gpu {
-  // Its CUDA ordinal.
-  int cuda_ordinal = 0;
-  // umbra's name of it ("gpu0").
-  std::string name;
-};
 
 // How a stage is loaded.
 struct LoadOptions {
@@ -83,7 +76,7 @@ struct PlannedProduct {
   // The RenderProduct prim's path ("/Render/beauty").
   std::string path;
   // Its productName, its frame tokens unexpanded (see ExpandFrame in
-  // src/delegate/outputs.h); empty when unauthored.
+  // include/umbra/render/outputs.h); empty when unauthored.
   std::string name;
   // Its orderedVars, in their order.
   std::vector<PlannedVar> vars;
@@ -194,11 +187,12 @@ class Session {
   // product's render, merge and denoise, kept as each phase ends. The
   // caller that writes the products keeps each product's write in it, then
   // calls EndFrame.
-  [[nodiscard]] FrameStatistics& statistics() UMBRA_LIFETIMEBOUND;
-  [[nodiscard]] const FrameStatistics& statistics() const UMBRA_LIFETIMEBOUND;
+  [[nodiscard]] render::FrameStatistics& statistics() UMBRA_LIFETIMEBOUND;
+  [[nodiscard]] const render::FrameStatistics& statistics() const
+      UMBRA_LIFETIMEBOUND;
 
   // The figures of loading the stage, once per session.
-  [[nodiscard]] const LoadStatistics& load_statistics() const
+  [[nodiscard]] const render::LoadStatistics& load_statistics() const
       UMBRA_LIFETIMEBOUND;
 
   // Ends the frame finished last, once its products are written: reads the
@@ -206,7 +200,7 @@ class Session {
   // StartFrame, and its end, from the start of loading the stage, into its
   // statistics, and logs its summary at info, the time of each phase with a
   // line summed over its products and the peak RSS. Then
-  // evaluates the rules of include/umbra/delegate/hints.h on its figures
+  // evaluates the rules of include/umbra/render/hints.h on its figures
   // and the system's since its StartFrame, into hints(). The frame is then
   // no longer in progress: its render buffers go, and Rendered is empty
   // until the next frame is finished, while settings(), frame() and
@@ -216,14 +210,15 @@ class Session {
 
   // The hints the frame ended last fired, for its line of the report; empty
   // before the first EndFrame and on a healthy machine.
-  [[nodiscard]] const std::vector<Hint>& hints() const UMBRA_LIFETIMEBOUND;
+  [[nodiscard]] const std::vector<render::Hint>& hints() const
+      UMBRA_LIFETIMEBOUND;
 
   // Ends the render, after its last EndFrame: for more than one frame
   // ended, logs its summary at info: its whole time, from the start of
   // loading the stage, the load's time, each other phase's mean per frame,
   // and the peak RSS; nothing for a single frame. Then logs at info each
   // finding the frames fired, once, as the first frame to fire it measured
-  // it (include/umbra/delegate/hints.h).
+  // it (include/umbra/render/hints.h).
   void EndRender() const;
 
   // The products of the frame finished last, with their pixels, valid until
@@ -442,7 +437,7 @@ class Session {
 [[nodiscard]] std::expected<std::unique_ptr<Session>, core::Error> OpenSession(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices UMBRA_LIFETIMEBOUND,
-    std::span<const Gpu> gpus,
+    std::span<const render::Gpu> gpus,
     Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND = nullptr);
 
 }  // namespace umbra::delegate

@@ -50,9 +50,9 @@
 #include "scene_index.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -266,7 +266,7 @@ void RenderSettingsPrim::_Sync(
     pxr::HdSceneDelegate* scene_delegate,
     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
     const pxr::HdDirtyBits* /*dirty_bits*/) {
-  const SyncTimer timer(counter_, PrimType::kSettings);
+  const SyncTimer timer(counter_, render::PrimType::kSettings);
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
   base_ = ReadSettingsBase(prim);

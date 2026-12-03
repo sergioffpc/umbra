@@ -33,7 +33,7 @@
 #include "hydra.h"
 #include "ledger.h"
 #include "material.h"
-#include "plural.h"
+#include "umbra/core/plural.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {
@@ -87,20 +87,20 @@ void MaterialTallies::ReportUntranslated(Warnings& warnings) const {
         "{} {} not translate, rendered with the fallback material ({}: "
         "{})",
         untranslated_.count(),
-        Plural(untranslated_.count(), "material does", "materials do"),
+        core::Plural(untranslated_.count(), "material does", "materials do"),
         untranslated_.First(), untranslated_.detail()));
   }
 }
 
 void MaterialTallies::ReportUnresolved(Warnings& warnings) const {
   if (unresolved_.count() > 0) {
-    warnings.Warn(
-        std::format("{} {} not resolve, rendered with {} node's fallback value "
-                    "({}: {})",
-                    unresolved_.count(),
-                    Plural(unresolved_.count(), "texture does", "textures do"),
-                    Plural(unresolved_.count(), "its", "their"),
-                    unresolved_.First(), unresolved_.detail()));
+    warnings.Warn(std::format(
+        "{} {} not resolve, rendered with {} node's fallback value "
+        "({}: {})",
+        unresolved_.count(),
+        core::Plural(unresolved_.count(), "texture does", "textures do"),
+        core::Plural(unresolved_.count(), "its", "their"), unresolved_.First(),
+        unresolved_.detail()));
   }
 }
 
@@ -110,8 +110,8 @@ void MaterialTallies::ReportTerminals(Warnings& warnings) const {
         "{} {} a {}, which umbra does not render yet; {} "
         "surface is rendered ({})",
         tally.count(),
-        Plural(tally.count(), "material connects", "materials connect"),
-        terminal, Plural(tally.count(), "its", "their"), tally.First()));
+        core::Plural(tally.count(), "material connects", "materials connect"),
+        terminal, core::Plural(tally.count(), "its", "their"), tally.First()));
   }
 }
 

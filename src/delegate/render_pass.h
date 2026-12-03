@@ -19,7 +19,7 @@
 // films into the render buffers, each pixel the mean of the devices' means
 // weighted by their passes (see include/umbra/device/host_film.h and
 // include/umbra/device/film.h). The denoise needs the final image, so it
-// runs on the merged buffers (see src/delegate/denoiser.h).
+// runs on the merged buffers (see include/umbra/render/denoiser.h).
 
 #ifndef UMBRA_DELEGATE_RENDER_PASS_H_
 #define UMBRA_DELEGATE_RENDER_PASS_H_
@@ -44,18 +44,18 @@
 #include <span>
 #include <vector>
 
-#include "denoiser.h"
 #include "frame_progress.h"
 #include "frame_render.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -215,8 +215,8 @@ class RenderPass final : public pxr::HdRenderPass {
   void SetProduct(
       const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const device::FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      render::ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      render::Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS);
   // How the next Execute's product is followed; nothing follows it until
   // this is called.
@@ -294,8 +294,8 @@ class RenderPass final : public pxr::HdRenderPass {
   // statistics_ must not be null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   const device::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
-  ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
-  Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
+  render::ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
+  render::Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
   Display* UMBRA_NULLABLE display_ = nullptr;
   ProductTracking tracking_;
   // The product's render, from Execute to Finish.

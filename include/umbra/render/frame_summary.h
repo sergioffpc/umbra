@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The info lines that sum up a frame and a render of several frames, read
-// from their statistics (include/umbra/delegate/frame_statistics.h), as
+// from their statistics (include/umbra/render/frame_statistics.h), as
 // docs/adr/0023-phases-are-timed-and-reported.md words them:
 //
 //   Frame 1001: 1 min 19 s (sync 2.31 s, commit 3.12 s, render 1 min 12 s,
@@ -18,8 +18,8 @@
 // two runs of the same scene give alike, unlike the free memory of the
 // machine.
 
-#ifndef UMBRA_DELEGATE_FRAME_SUMMARY_H_
-#define UMBRA_DELEGATE_FRAME_SUMMARY_H_
+#ifndef UMBRA_RENDER_FRAME_SUMMARY_H_
+#define UMBRA_RENDER_FRAME_SUMMARY_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -27,11 +27,11 @@
 #include <string>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 
 // The phases with an info line, each summed over a frame's products, or
 // over frames.
@@ -73,8 +73,8 @@ struct PhaseSums {
 // Adds `frame`'s phases to `sums`.
 void Accumulate(PhaseSums& sums, const PhaseSums& frame);
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_FRAME_SUMMARY_H_
+#endif  // UMBRA_RENDER_FRAME_SUMMARY_H_

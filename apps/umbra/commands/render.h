@@ -48,7 +48,7 @@
 // src/delegate/hydra.h); the devices render each product in sample passes
 // (see include/umbra/device/pass_counter.h), the render vars it holds are
 // described in src/delegate/render_vars.h and the denoise in
-// src/delegate/denoiser.h.
+// include/umbra/render/denoiser.h.
 //
 // 1. Check its options and scene before anything slow, so a usage error
 //    costs nothing.

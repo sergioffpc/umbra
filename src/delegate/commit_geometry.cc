@@ -26,7 +26,7 @@
 #include "hydra.h"
 #include "ledger.h"
 #include "light.h"
-#include "plural.h"
+#include "umbra/core/plural.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 
@@ -113,10 +113,10 @@ void Geometry::Add(const UnsupportedPrim& prim) {
 
 void Geometry::Report(Warnings& warnings) const {
   if (invalid_.count() > 0) {
-    warnings.Warn(std::format("{} {} invalid, dropped ({}: {})",
-                              invalid_.count(),
-                              Plural(invalid_.count(), "mesh is", "meshes are"),
-                              invalid_.First(), invalid_.detail()));
+    warnings.Warn(
+        std::format("{} {} invalid, dropped ({}: {})", invalid_.count(),
+                    core::Plural(invalid_.count(), "mesh is", "meshes are"),
+                    invalid_.First(), invalid_.detail()));
   }
   for (const auto& [type, tally] : unsupported_) {
     ReportUnsupported(type.GetString(), tally, warnings);

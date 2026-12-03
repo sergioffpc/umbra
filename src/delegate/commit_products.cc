@@ -50,14 +50,14 @@
 #include "commit_warnings.h"
 #include "host_copy.h"
 #include "hydra.h"
-#include "outputs.h"
-#include "plural.h"
 #include "render_vars.h"
 #include "umbra/core/error.h"
+#include "umbra/core/plural.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/camera_rays.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/render/outputs.h"
 #include "views.h"
 
 namespace umbra::delegate::internal {
@@ -190,10 +190,10 @@ void ReportVars(const Tally& vars, std::string_view what,
   if (count == 0) {
     return;
   }
-  warnings.Warn(std::format("{} {} {} ({}, {}in {}); {}", count,
-                            Plural(count, "render var", "render vars"), what,
-                            vars.detail(), Plural(count, "", "first "),
-                            vars.first_path(), consequence));
+  warnings.Warn(std::format(
+      "{} {} {} ({}, {}in {}); {}", count,
+      core::Plural(count, "render var", "render vars"), what, vars.detail(),
+      core::Plural(count, "", "first "), vars.first_path(), consequence));
 }
 
 // The default of umbra:samplesPerPixel: the Monte Carlo estimate of each
@@ -336,10 +336,10 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
   if (!camera.has_value()) {
     return std::unexpected(camera.error());
   }
-  std::string file =
-      InDirectory(inputs_->directory,
-                  ExpandFrame(product.name.GetString(), inputs_->frame));
-  if (auto prepared = PrepareOutput(file); !prepared.has_value()) {
+  std::string file = render::InDirectory(
+      inputs_->directory,
+      render::ExpandFrame(product.name.GetString(), inputs_->frame));
+  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
   RenderProduct converted =
@@ -367,10 +367,10 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
 
 std::expected<RenderProduct, Error> ProductConverter::Implicit(
     const RenderSettingsPrim& settings, device::CameraId camera) {
-  std::string file =
-      InDirectory(inputs_->directory,
-                  ImplicitProductFile(inputs_->scene_path, inputs_->frame));
-  if (auto prepared = PrepareOutput(file); !prepared.has_value()) {
+  std::string file = render::InDirectory(
+      inputs_->directory,
+      render::ImplicitProductFile(inputs_->scene_path, inputs_->frame));
+  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
   RenderProduct product = Framed(std::move(file), camera, settings.base());

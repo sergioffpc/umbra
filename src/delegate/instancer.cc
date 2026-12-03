@@ -65,12 +65,12 @@
 #include "meters.h"
 #include "motion.h"
 #include "motion_samples.h"
-#include "plural.h"
 #include "sync_counter.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
+#include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -163,7 +163,7 @@ PartTransforms RotationsOf(const pxr::VtValue& value,
   if (zeros > 0) {
     UMBRA_LOG_WARNING(kUsd, "{}: {} zero instance {} taken as the identity",
                       prim_id.GetString(), core::FormatCount(zeros),
-                      Plural(zeros, "rotation", "rotations"));
+                      core::Plural(zeros, "rotation", "rotations"));
   }
   return rotations;
 }
@@ -394,7 +394,7 @@ InstancerPrim::InstancerPrim(pxr::HdSceneDelegate* delegate,
 void InstancerPrim::Sync(pxr::HdSceneDelegate* delegate,
                          pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                          pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, PrimType::kInstancer);
+  const SyncTimer timer(counter_, render::PrimType::kInstancer);
   _UpdateInstancer(delegate, dirty_bits);
   visibility_ = delegate->GetVisible(GetId()) ? Visibility::kVisible
                                               : Visibility::kInvisible;

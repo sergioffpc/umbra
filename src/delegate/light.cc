@@ -73,8 +73,8 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/render_data.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -576,7 +576,7 @@ pxr::HdDirtyBits LightPrim::GetInitialDirtyBitsMask() const {
 void LightPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                      pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                      pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, PrimType::kLight);
+  const SyncTimer timer(counter_, render::PrimType::kLight);
   // A fallback prim reads nothing.
   if (counter_ == nullptr) {
     *dirty_bits = pxr::HdLight::Clean;

@@ -27,7 +27,7 @@
 #include <limits>
 
 #include "umbra/core/progress.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -51,7 +51,9 @@ void StoreMax(std::atomic<std::int64_t>& most, std::int64_t value) {
 }
 
 // `ticks` of the clock, in seconds.
-PhaseTime SecondsOf(std::int64_t ticks) { return Clock::duration(ticks); }
+render::PhaseTime SecondsOf(std::int64_t ticks) {
+  return Clock::duration(ticks);
+}
 
 }  // namespace
 
@@ -98,8 +100,8 @@ void SyncCounter::AddDicing(const Dicing& dicing) {
   StoreMax(last_cpu_, dicing.end.cpu.count());
 }
 
-void SyncCounter::Read(SyncStatistics& sync) const {
-  for (std::size_t type = 0; type < kPrimTypes; ++type) {
+void SyncCounter::Read(render::SyncStatistics& sync) const {
+  for (std::size_t type = 0; type < render::kPrimTypes; ++type) {
     sync.prim_types.at(type) = types_.at(type).Read();
   }
   const std::uint64_t diced = diced_.load(std::memory_order_relaxed);
@@ -107,10 +109,10 @@ void SyncCounter::Read(SyncStatistics& sync) const {
       .meshes = diced,
       .work = SecondsOf(dicing_work_.load(std::memory_order_relaxed)),
       .wall = diced == 0
-                  ? PhaseTime()
+                  ? render::PhaseTime()
                   : SecondsOf(last_end_.load(std::memory_order_relaxed) -
                               first_start_.load(std::memory_order_relaxed)),
-      .cpu = diced == 0 ? PhaseTime()
+      .cpu = diced == 0 ? render::PhaseTime()
                         : std::chrono::nanoseconds(
                               last_cpu_.load(std::memory_order_relaxed) -
                               first_cpu_.load(std::memory_order_relaxed)),

@@ -5,7 +5,9 @@ umbra's render delegate, through which umbra renders as a Hydra renderer
 they sync into host copies, which it commits to every device
 (`docs/adr/0013-devices-render-from-their-own-memory.md`), and it renders
 each render product through a render pass of its own. No OpenUSD type
-leaves it.
+leaves it. It denoises each product, names its files, keeps the frame's
+figures, sums them up and evaluates the hints through `render`
+(`src/render/README.md`), which holds no OpenUSD type.
 
 It derives from Hydra's classes, so it is built as the bridges are, with
 RTTI and exceptions, and catches every exception at its edge
@@ -21,12 +23,6 @@ Public headers (`include/umbra/delegate/`):
   its noise clearing as the sample passes go.
 - `render_settings.h`: the render settings, render products and render vars
   the render uses, as the delegate reads them from the stage.
-- `frame_statistics.h`: the figures of a render: each phase's time and
-  sizes, per frame and per render product, and the host's peak RSS, which
-  the session keeps as each phase ends.
-- `hints.h`: the hints a frame's figures fire, with the state of the
-  system, when they show that the render waited on something outside umbra:
-  each rule, its thresholds, and the remedy it gives.
 - `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
   cancel, `RunControl`, how its frames end, and what a checkpoint holds of
   its frames in progress, at most two.
@@ -35,8 +31,6 @@ Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
-- `frame_summary.h`: the info lines that sum up a frame and a render of
-  several frames, and the host's peak RSS.
 - `device_lines.h`: the debug lines that break a phase down by device: each
   device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
@@ -79,7 +73,6 @@ Sources (`src/delegate/`):
   the render writes them.
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 - `commit_description.h`: the debug description of a commit.
-- `plural.h`: the words of a count in the messages logged.
 - `render_pass.h`: the render pass and the render buffers; it prepares a
   product's render, then merges its films and runs the denoise of its
   color once the devices have rendered it.
@@ -95,10 +88,6 @@ Sources (`src/delegate/`):
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and
   whether the denoise reads it; and the image a render product renders.
-- `denoiser.h`: the denoise through Open Image Denoise, through the OIDN
-  bridge, `umbra::ext::oidn`: the device it runs on, its three filters,
-  its buffers and its progress.
-- `outputs.h`: the files of the render products.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces

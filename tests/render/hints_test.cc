@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the hints of include/umbra/delegate/hints.h, at its public
+// Tests of the hints of include/umbra/render/hints.h, at its public
 // seam: HintsOf, from a frame's statistics and the state of the system,
 // both built by hand, to the hints they fire. A rule is right when it fires
 // where both its figures agree, with the finding and the remedy written
@@ -9,7 +9,7 @@
 // the phase is too short to be worth a change of the system. A healthy
 // frame fires none.
 
-#include "umbra/delegate/hints.h"
+#include "umbra/render/hints.h"
 
 #include <gtest/gtest.h>
 
@@ -20,10 +20,10 @@
 
 #include "umbra/core/io_wait.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/frame_statistics.h"
 
-namespace umbra::delegate {
+namespace umbra::render {
 namespace {
 
 using std::chrono::duration;
@@ -274,4 +274,4 @@ TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndWorker) {
 }
 
 }  // namespace
-}  // namespace umbra::delegate
+}  // namespace umbra::render

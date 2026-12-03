@@ -159,6 +159,12 @@ own, and other operating systems or GPU vendors.
 │       ocio, osl, opensubdiv, openvdb, json, mdns, ffmpeg             │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
+│ render  for delegate: what a frame becomes once its passes are       │
+│         rendered, with no OpenUSD and no Hydra: the denoise, the     │
+│         products' files, the frame's figures, its summary and the    │
+│         hints, over the ext bridge oidn                              │
+└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
 │ movie  for `umbra encode` of apps/umbra: a product's frames into an  │
 │        HDR10 AV1 movie, PQ, Y′CbCr 4:2:0 and MaxCLL, over the ext    │
 │        bridges oiio, ocio and ffmpeg                                 │
@@ -194,7 +200,8 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `delegate`'s; `resume` owns the file. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
-| `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and denoises its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
+| `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and has `render` denoise its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
+| `render` | What a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics, the summary lines of a frame and of a render, and the hints. | [src/render/README.md](../src/render/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
@@ -350,7 +357,7 @@ each has its own time. The commit's phase ends on the thread of the last
 device to commit; since each device commits as it leaves the frame before,
 its time is the change set's build and then the slowest device's commit,
 not the render of the frame before that falls between. As a phase ends, its time and sizes go into the
-frame statistics (`include/umbra/delegate/frame_statistics.h`), which the
+frame statistics (`include/umbra/render/frame_statistics.h`), which the
 session owns: the session fills the load, the sync and the commit, the
 render pass each product's render, merge and denoise, and `apps/umbra` each
 product's write, each product's after the devices have returned from it,
@@ -384,8 +391,8 @@ first frame.
 The same figures feed the hints
 ([0025](adr/0025-a-run-ends-with-measured-hints.md)): when they show that
 the render waited on something outside umbra, a hint says which setting of
-the system would lift it. The rules live in the delegate
-(`include/umbra/delegate/hints.h`), as one pure function from a frame's
+the system would lift it. The rules live in `render`
+(`include/umbra/render/hints.h`), as one pure function from a frame's
 statistics and the state of the system to the hints they fire. The state
 of the system comes from a `SystemMeter` of core
 (`include/umbra/core/system_figures.h`), started as the frame starts and

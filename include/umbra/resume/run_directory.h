@@ -24,7 +24,7 @@
 //
 // A product's productName may hold a frame token ($F, $F4 or $FF), which
 // the render expands for each frame: see ExpandFrame in
-// src/delegate/outputs.h. A run of several frames needs one in every
+// include/umbra/render/outputs.h. A run of several frames needs one in every
 // product's name, or each frame would write over the last.
 
 #ifndef UMBRA_RESUME_RUN_DIRECTORY_H_

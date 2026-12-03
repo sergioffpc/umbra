@@ -72,8 +72,8 @@
 //   (SIGGRAPH), 2017, doi:10.1145/3072959.3073601; the first hit's
 //   auxiliary features (albedo, normal) as a learned denoiser's input.
 
-#ifndef UMBRA_DELEGATE_DENOISER_H_
-#define UMBRA_DELEGATE_DENOISER_H_
+#ifndef UMBRA_RENDER_DENOISER_H_
+#define UMBRA_RENDER_DENOISER_H_
 
 #include <cstdint>
 #include <expected>
@@ -86,11 +86,18 @@
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
+
+// A GPU a render uses, on which it may denoise its products.
+struct Gpu {
+  // Its CUDA ordinal.
+  int cuda_ordinal = 0;
+  // umbra's name of it ("gpu0").
+  std::string name;
+};
 
 // Where a denoiser runs: a GPU, or the CPU.
 struct DenoiseDevice {
@@ -172,8 +179,8 @@ class Denoiser {
   std::unique_ptr<State> state_;
 };
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_DENOISER_H_
+#endif  // UMBRA_RENDER_DENOISER_H_

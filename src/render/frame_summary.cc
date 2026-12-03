@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Writes the summary lines of a frame and of a render. What they look like:
-// see src/delegate/frame_summary.h.
+// see include/umbra/render/frame_summary.h.
 //
 // 1. A frame's phases are summed over its products into PhaseSums; a
 //    render's, over its frames, by Accumulate.
@@ -12,7 +12,7 @@
 // 3. The peak RSS comes from getrusage(RUSAGE_SELF), whose ru_maxrss Linux
 //    gives in KiB.
 
-#include "frame_summary.h"
+#include "umbra/render/frame_summary.h"
 
 #include <sys/resource.h>
 
@@ -22,9 +22,9 @@
 #include <string>
 
 #include "umbra/core/number_format.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 // The bytes of a KiB, ru_maxrss's unit on Linux.
@@ -102,4 +102,4 @@ std::string RenderSummary(std::size_t frames, PhaseTime total,
       core::FormatBytes(peak_rss_bytes));
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

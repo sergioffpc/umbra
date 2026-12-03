@@ -14,13 +14,13 @@
 #include <string_view>
 
 #include "umbra/core/number_format.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 
-std::string DeviceCommitLine(const DeviceCommitStatistics& commit) {
+std::string DeviceCommitLine(const render::DeviceCommitStatistics& commit) {
   const device::CommitFigures& figures = commit.figures;
   return std::format(
       "commit {}: {} held, {} copied in {}; {} structures kept, {} refit, {} "

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The debug lines that break a phase down by device, read from the frame
-// statistics (include/umbra/delegate/frame_statistics.h), as
+// statistics (include/umbra/render/frame_statistics.h), as
 // docs/adr/0023-phases-are-timed-and-reported.md words them, and which
 // devices those statistics list by name. The session logs them as the
 // device component, once the phase's info line is done.
@@ -37,9 +37,9 @@
 #include <string_view>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/device.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -56,7 +56,7 @@ namespace umbra::delegate::internal {
 
 // The debug line of `commit`, one device's commit.
 [[nodiscard]] std::string DeviceCommitLine(
-    const DeviceCommitStatistics& commit);
+    const render::DeviceCommitStatistics& commit);
 
 // The debug line of `worker`'s part of the commit.
 [[nodiscard]] std::string WorkerCommitLine(const device::WorkerFigures& worker);

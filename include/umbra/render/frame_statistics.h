@@ -10,10 +10,10 @@
 // the merge of the devices' films, its denoise and its write. Each phase is
 // timed once, by the core::ProgressPhase that writes its line
 // (include/umbra/core/progress.h), and its time and sizes are kept here as
-// the phase ends: the session keeps the load, the sync and the commit, the
-// render pass each product's render, merge and denoise, and the caller that
-// writes the products their write. No device touches anything here: a
-// device's figures of a product are read once its render of the product
+// the phase ends: the render delegate's session keeps the load, the sync and
+// the commit, its render pass each product's render, merge and denoise, and
+// the caller that writes the products their write. No device touches anything
+// here: a device's figures of a product are read once its render of the product
 // has returned, while it may render the next. The
 // frame's summary line, the render's, and any report all read these
 // figures, so they cannot disagree.
@@ -50,8 +50,8 @@
 // the time they spent blocked on it, and the IO umbra caused meanwhile
 // (include/umbra/core/io_wait.h).
 
-#ifndef UMBRA_DELEGATE_FRAME_STATISTICS_H_
-#define UMBRA_DELEGATE_FRAME_STATISTICS_H_
+#ifndef UMBRA_RENDER_FRAME_STATISTICS_H_
+#define UMBRA_RENDER_FRAME_STATISTICS_H_
 
 #include <array>
 #include <chrono>
@@ -69,7 +69,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate {
+namespace umbra::render {
 
 // The time a phase took, in seconds, from the start to the end its
 // core::ProgressPhase measured.
@@ -344,7 +344,7 @@ struct MergeStatistics {
 };
 
 // The denoise of a product's color from its albedo and normal
-// (src/delegate/denoiser.h).
+// (include/umbra/render/denoiser.h).
 struct DenoiseStatistics {
   // Its time: Open Image Denoise's filter, and the copies into the
   // other denoised vars.
@@ -427,8 +427,8 @@ struct FrameStatistics {
   std::uint64_t peak_rss_bytes = 0;
 };
 
-}  // namespace umbra::delegate
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_FRAME_STATISTICS_H_
+#endif  // UMBRA_RENDER_FRAME_STATISTICS_H_

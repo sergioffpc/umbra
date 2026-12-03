@@ -31,8 +31,8 @@
 #include <variant>
 
 #include "ledger.h"
-#include "plural.h"
 #include "umbra/core/number_format.h"
+#include "umbra/core/plural.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/frame_parameters.h"
@@ -66,11 +66,14 @@ std::string DescribeGeometry(const device::ChangeSet& changes) {
   const std::size_t meshes = changes.prototypes.added.size();
   return std::format(
       "{} {} in {} {}, {} {}, {} {} of {} {}", core::FormatCount(triangles),
-      Plural(triangles, "triangle", "triangles"), core::FormatCount(meshes),
-      Plural(meshes, "mesh", "meshes"), core::FormatCount(primvars.size()),
-      Plural(primvars.size(), "primvar", "primvars"),
-      core::FormatCount(instances), Plural(instances, "instance", "instances"),
-      core::FormatCount(meshes), Plural(meshes, "prototype", "prototypes"));
+      core::Plural(triangles, "triangle", "triangles"),
+      core::FormatCount(meshes), core::Plural(meshes, "mesh", "meshes"),
+      core::FormatCount(primvars.size()),
+      core::Plural(primvars.size(), "primvar", "primvars"),
+      core::FormatCount(instances),
+      core::Plural(instances, "instance", "instances"),
+      core::FormatCount(meshes),
+      core::Plural(meshes, "prototype", "prototypes"));
 }
 
 // The kinds of material the debug line counts.
@@ -174,12 +177,12 @@ std::string DescribeMaterials(const device::ChangeSet& changes,
       CountOnDisplayColor(changes, display_color);
   return std::format("{} {}{}, {} {}, {} {} on displayColor",
                      core::FormatCount(materials),
-                     Plural(materials, "material", "materials"),
+                     core::Plural(materials, "material", "materials"),
                      counts.empty() ? "" : std::format(" ({})", counts),
                      core::FormatCount(texture_count),
-                     Plural(texture_count, "texture", "textures"),
+                     core::Plural(texture_count, "texture", "textures"),
                      core::FormatCount(on_display_color),
-                     Plural(on_display_color, "mesh", "meshes"));
+                     core::Plural(on_display_color, "mesh", "meshes"));
 }
 
 // "14 lights (rect 8, sphere 4, distant 1, dome 1)": the lights counted by
@@ -207,7 +210,7 @@ std::string DescribeLights(const device::ChangeSet& changes) {
     }
   }
   return std::format("{} {}{}", core::FormatCount(lights),
-                     Plural(lights, "light", "lights"),
+                     core::Plural(lights, "light", "lights"),
                      kinds.empty() ? "" : std::format(" ({})", kinds));
 }
 
@@ -249,7 +252,7 @@ std::string DescribeMotion(const device::ChangeSet& changes,
   return std::format("shutter {}..{}, {} moving (max {} {})", shutter.open,
                      shutter.close, core::FormatCount(motion.moving),
                      motion.samples,
-                     Plural(motion.samples, "sample", "samples"));
+                     core::Plural(motion.samples, "sample", "samples"));
 }
 
 // The number of prims `changes` updates; textures are never updated.
@@ -281,11 +284,12 @@ std::string Describe(const RenderSettings& settings,
       "settings {}, camera {}, {} {}: {}, {}, {}, {}, {}, {} {} updated, {} "
       "removed",
       settings.path, description.camera, count,
-      Plural(count, "product", "products"), products, DescribeGeometry(changes),
+      core::Plural(count, "product", "products"), products,
+      DescribeGeometry(changes),
       DescribeMaterials(changes, *description.textures,
                         description.display_color),
       DescribeLights(changes), DescribeMotion(changes, shutter),
-      core::FormatCount(updated), Plural(updated, "prim", "prims"),
+      core::FormatCount(updated), core::Plural(updated, "prim", "prims"),
       core::FormatCount(CountRemoved(changes)));
 }
 

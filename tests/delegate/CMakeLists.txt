@@ -14,7 +14,6 @@ umbra_add_test(
   dicing_test.cc
   frame_progress_test.cc
   frame_render_test.cc
-  hints_test.cc
   ies_tilt_test.cc
   motion_samples_test.cc
   render_vars_test.cc
@@ -23,12 +22,12 @@ umbra_add_test(
   "${PROJECT_SOURCE_DIR}/src/delegate/dicing.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/frame_progress.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/frame_render.cc"
-  "${PROJECT_SOURCE_DIR}/src/delegate/hints.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/motion_samples.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/subdivision.cc"
   DEPENDS
-  device)
+  device
+  render)
 target_include_directories(umbra_delegate_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
 umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
@@ -52,7 +51,8 @@ umbra_add_test(
   device::cpu
   ext::embree
   ext::ocio
-  ext::usd)
+  ext::usd
+  render)
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_delegate_session_tests PRIVATE work)
@@ -76,7 +76,8 @@ umbra_add_test(
   device::cpu
   ext::embree
   ext::ocio
-  ext::usd)
+  ext::usd
+  render)
 target_link_libraries(umbra_delegate_frames_tests PRIVATE work)
 
 # A render shown on a display, on a device of the test's own: built without
@@ -91,5 +92,6 @@ umbra_add_test(
   device::cpu
   ext::embree
   ext::ocio
-  ext::usd)
+  ext::usd
+  render)
 target_link_libraries(umbra_delegate_display_tests PRIVATE work)

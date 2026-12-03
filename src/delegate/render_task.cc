@@ -69,7 +69,6 @@
 #include <vector>
 
 #include "buffer_layout.h"
-#include "denoiser.h"
 #include "frame_progress.h"
 #include "frame_render.h"
 #include "frames_in_progress.h"
@@ -78,9 +77,10 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -184,7 +184,7 @@ ProgressProduct ProgressProductOf(const RenderProduct& product) {
 }  // namespace
 
 RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
-                       DenoiseDevice denoise_device,
+                       render::DenoiseDevice denoise_device,
                        Display* UMBRA_NULLABLE display)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
@@ -243,13 +243,13 @@ RenderTask::TakeResult() {
   return std::exchange(result_, std::nullopt);
 }
 
-std::expected<Denoiser * UMBRA_NULLABLE, core::Error> RenderTask::DenoiserOf(
-    const RenderProduct& product) {
+std::expected<render::Denoiser * UMBRA_NULLABLE, core::Error>
+RenderTask::DenoiserOf(const RenderProduct& product) {
   if (!HasVar(product, RenderVarSource::kDenoisedColor)) {
     return nullptr;
   }
   if (denoiser_ == nullptr) {
-    auto created = Denoiser::Create(denoise_device_);
+    auto created = render::Denoiser::Create(denoise_device_);
     if (!created.has_value()) {
       return std::unexpected(std::move(created.error()));
     }
@@ -323,8 +323,9 @@ std::expected<FrameEnd, core::Error> RenderTask::FinishOldest(
 void RenderTask::MakeRoom(FrameInProgress& frame,
                           pxr::HdRenderIndex& render_index) {
   const std::vector<RenderProduct>& products = frame.settings().products;
-  std::vector<ProductStatistics>& statistics = frame.statistics().products;
-  statistics.assign(products.size(), ProductStatistics());
+  std::vector<render::ProductStatistics>& statistics =
+      frame.statistics().products;
+  statistics.assign(products.size(), render::ProductStatistics());
   for (const auto& [product, figures] : std::views::zip(products, statistics)) {
     figures.file = product.file;
   }

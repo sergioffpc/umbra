@@ -31,6 +31,7 @@
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/gpu/module.h"
+#include "umbra/render/denoiser.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -101,8 +102,8 @@ struct CreatedDevices {
   // The devices of `owned`, in its order, which the render commits to.
   std::vector<device::Device*> devices;
   // The GPUs among them, which the denoiser chooses from (see
-  // src/delegate/denoiser.h).
-  std::vector<delegate::Gpu> gpus;
+  // include/umbra/render/denoiser.h).
+  std::vector<render::Gpu> gpus;
 };
 
 // The devices that `chosen` names, in its order, which a render commits to:

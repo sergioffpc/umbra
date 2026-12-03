@@ -20,7 +20,7 @@
 #include <variant>
 #include <vector>
 
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal::host {
 namespace {
@@ -86,7 +86,7 @@ std::size_t Primvar::Count() const {
   return components == 0 ? 0 : numbers / components;
 }
 
-void AddBytes(const Mesh& mesh, HostCopyStatistics& bytes) {
+void AddBytes(const Mesh& mesh, render::HostCopyStatistics& bytes) {
   for (const HostBuffer<Float3>& points : mesh.points) {
     bytes.points += BytesOf(points);
   }
@@ -101,7 +101,8 @@ void AddBytes(const Mesh& mesh, HostCopyStatistics& bytes) {
   }
 }
 
-void AddBytes(std::span<const Instance> instances, HostCopyStatistics& bytes) {
+void AddBytes(std::span<const Instance> instances,
+              render::HostCopyStatistics& bytes) {
   for (const Instance& instance : instances) {
     bytes.instances += BytesOf(instance.object_to_world);
     for (const Primvar& primvar : instance.primvars) {
@@ -111,7 +112,7 @@ void AddBytes(std::span<const Instance> instances, HostCopyStatistics& bytes) {
   }
 }
 
-void AddBytes(const Light& light, HostCopyStatistics& bytes) {
+void AddBytes(const Light& light, render::HostCopyStatistics& bytes) {
   std::uint64_t held =
       sizeof(Light) + light.path.size() + BytesOf(light.tilt_factors);
   if (const auto* rect = std::get_if<Light::Rect>(&light.shape);
@@ -135,12 +136,13 @@ void AddBytes(const Light& light, HostCopyStatistics& bytes) {
   AddBytes(light.instances, bytes);
 }
 
-void AddBytes(const Camera& camera, HostCopyStatistics& bytes) {
+void AddBytes(const Camera& camera, render::HostCopyStatistics& bytes) {
   bytes.cameras +=
       sizeof(Camera) + camera.path.size() + BytesOf(camera.camera_to_world);
 }
 
-void AddBytes(const MaterialNetwork& network, HostCopyStatistics& bytes) {
+void AddBytes(const MaterialNetwork& network,
+              render::HostCopyStatistics& bytes) {
   std::uint64_t held = network.path.size() + BytesOf(network.nodes) +
                        network.surface.name.size();
   for (const MaterialNode& node : network.nodes) {

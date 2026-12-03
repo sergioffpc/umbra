@@ -8,7 +8,7 @@
 // held it back and which setting of the system would lift it.
 //
 // A hint names three things: what was measured, the figures of the run
-// that show the problem (include/umbra/delegate/frame_statistics.h); what
+// that show the problem (include/umbra/render/frame_statistics.h); what
 // explains it, the state of the system they point at, read from the system
 // itself (include/umbra/core/system_figures.h, and for a distributed
 // render the link of each worker's connections,
@@ -47,8 +47,8 @@
 // commands it suggests: most need root, and change the machine for every
 // other process on it.
 
-#ifndef UMBRA_DELEGATE_HINTS_H_
-#define UMBRA_DELEGATE_HINTS_H_
+#ifndef UMBRA_RENDER_HINTS_H_
+#define UMBRA_RENDER_HINTS_H_
 
 #include <optional>
 #include <string>
@@ -56,11 +56,11 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate {
+namespace umbra::render {
 
 // One figure a hint read: its name, as the report keys it
 // ("major_faults", "throttled_seconds"), and its value, bytes and counts
@@ -120,8 +120,8 @@ struct HintContext {
 // of the remedy's lines indented under it.
 [[nodiscard]] std::string HintLine(const Hint& hint);
 
-}  // namespace umbra::delegate
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_HINTS_H_
+#endif  // UMBRA_RENDER_HINTS_H_

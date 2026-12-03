@@ -3,7 +3,7 @@
 //
 // How each rule reads its figures and words its hint. What the rules are,
 // and why each needs two figures that agree: see
-// include/umbra/delegate/hints.h.
+// include/umbra/render/hints.h.
 //
 // 1. memory-limit: the cgroup reached its memory limit (memory.events) and
 //    umbra's threads read pages back from the disk (major faults). At the
@@ -28,7 +28,7 @@
 // 5. retransmissions: for each worker of each phase, the share of the TCP
 //    segments sent to it that were sent again.
 
-#include "umbra/delegate/hints.h"
+#include "umbra/render/hints.h"
 
 #include <algorithm>
 #include <cmath>
@@ -42,14 +42,14 @@
 #include <utility>
 #include <vector>
 
-#include "plural.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/number_format.h"
+#include "umbra/core/plural.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/frame_statistics.h"
 
-namespace umbra::delegate {
+namespace umbra::render {
 namespace {
 
 // The shortest phase a hint is given for: one shorter is not worth a
@@ -122,7 +122,7 @@ std::string MemoryFinding(std::uint64_t peak_rss_bytes,
       core::FormatCount(system.major_faults), stalled,
       core::FormatBytes(system.memory_limit.value_or(0)),
       core::FormatCount(system.memory_limit_reached),
-      internal::Plural(system.memory_limit_reached, "time", "times"),
+      core::Plural(system.memory_limit_reached, "time", "times"),
       core::FormatBytes(peak_rss_bytes));
 }
 
@@ -499,4 +499,4 @@ std::string HintLine(const Hint& hint) {
   return line;
 }
 
-}  // namespace umbra::delegate
+}  // namespace umbra::render

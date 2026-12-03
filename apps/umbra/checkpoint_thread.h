@@ -34,8 +34,8 @@
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/resume/checkpoint_file.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -90,7 +90,7 @@ class Checkpoints {
 
   // The figures of the checkpoints written since the last call, which the
   // frame ending keeps in its statistics.
-  [[nodiscard]] delegate::CheckpointStatistics TakeStatistics()
+  [[nodiscard]] render::CheckpointStatistics TakeStatistics()
       UMBRA_EXCLUDES(mutex_);
 
  private:
@@ -105,7 +105,7 @@ class Checkpoints {
   // Counts a checkpoint written in `time`, of `bytes` bytes, into the
   // figures, and warns when one written every interval, with no line, took
   // too long of it.
-  void Count(delegate::PhaseTime time, std::uint64_t bytes,
+  void Count(render::PhaseTime time, std::uint64_t bytes,
              core::ProgressLine line) UMBRA_EXCLUDES(mutex_);
 
   // The session whose progress it reads.
@@ -122,7 +122,7 @@ class Checkpoints {
   // See SetFrame.
   std::optional<double> frame_ UMBRA_GUARDED_BY(mutex_);
   // See TakeStatistics.
-  delegate::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
+  render::CheckpointStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
   // Wakes the thread when it is stopped.
   std::condition_variable_any wake_;
   // Writes every interval; declared last, so that it stops first.

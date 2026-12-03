@@ -7,8 +7,8 @@
 // A product renders one render buffer per render var (see
 // src/delegate/render_vars.h). Its denoised var is computed from the
 // color and from two auxiliary features, the albedo and the normal (see
-// src/delegate/denoiser.h), so a product with one renders those three too,
-// into buffers of their own when it has no var of them: no file holds
+// include/umbra/render/denoiser.h), so a product with one renders those three
+// too, into buffers of their own when it has no var of them: no file holds
 // them, but the denoise reads them. The layout says which buffers that
 // makes, with their channels and size.
 

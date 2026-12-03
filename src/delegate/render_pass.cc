@@ -86,7 +86,6 @@
 #include <utility>
 #include <vector>
 
-#include "denoiser.h"
 #include "device_lines.h"
 #include "frame_progress.h"
 #include "frame_render.h"
@@ -98,7 +97,6 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/batch_log.h"
@@ -110,6 +108,8 @@
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -282,10 +282,10 @@ std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
 // list by name (see IsListedByName), from its film and its run, in the
 // devices' order; logs each at debug, with its share of the product's
 // passes, then each batch it recorded at trace.
-std::vector<DeviceRenderStatistics> DevicesOf(
+std::vector<render::DeviceRenderStatistics> DevicesOf(
     std::span<device::Device* const> devices, const ProductRender& render,
     const RenderProduct& product) {
-  std::vector<DeviceRenderStatistics> counted;
+  std::vector<render::DeviceRenderStatistics> counted;
   counted.reserve(devices.size());
   std::vector<std::uint64_t> passes;
   passes.reserve(devices.size());
@@ -306,7 +306,8 @@ std::vector<DeviceRenderStatistics> DevicesOf(
   const std::vector<std::uint64_t> shares =
       PercentagesOf(passes, render.passes->count());
   for (std::size_t index = 0; index < counted.size(); ++index) {
-    const DeviceRenderStatistics& device = At(std::span(counted), index);
+    const render::DeviceRenderStatistics& device =
+        At(std::span(counted), index);
     const DeviceRun& run = At(render.runs, At(std::span(indices), index));
     UMBRA_LOG_DEBUG(kDevice, "render {} {}: {} passes ({}%) in {}",
                     product.file, device.name, core::FormatCount(device.passes),
@@ -341,7 +342,7 @@ std::vector<device::WorkerFigures> WorkersOf(const ProductRender& render,
 // bytes they hold: a film of no pass, which MergeFilms leaves out, is not
 // counted.
 void CountFilms(std::span<const device::HostFilm> films,
-                MergeStatistics& statistics) {
+                render::MergeStatistics& statistics) {
   const auto count = [&statistics](const device::FilmView& view) {
     if (view.passes > 0) {
       ++statistics.films;
@@ -372,7 +373,8 @@ std::vector<DeviceRun> RunsOf(std::size_t devices, std::uint32_t passes) {
 // shows them on its display, if any, as a phase with no line; adds the
 // passes merged to `ranges`, and gives its time, and the films merged and
 // their bytes, which it logs at debug.
-MergeStatistics Merge(const DisplayFeed& feed, device::PassRanges& ranges) {
+render::MergeStatistics Merge(const DisplayFeed& feed,
+                              device::PassRanges& ranges) {
   const FilmMerge& merge = feed.merge;
   core::ProgressPhase phase(std::format("Merging {}", feed.product->file),
                             "films", merge.films.size(),
@@ -382,7 +384,11 @@ MergeStatistics Merge(const DisplayFeed& feed, device::PassRanges& ranges) {
   if (feed.display != nullptr) {
     feed.display->Update(feed.product->window);
   }
-  MergeStatistics statistics{.time = phase.Finish(), .films = 0, .bytes = 0};
+  render::MergeStatistics statistics{
+      .time = phase.Finish(),
+      .films = 0,
+      .bytes = 0,
+  };
   // Counted after the phase, so that its time is the merge's alone.
   CountFilms(merge.films, statistics);
   UMBRA_LOG_DEBUG(kDevice, "merge {}: {} {}, {}, {}", feed.product->file,
@@ -725,8 +731,8 @@ RenderPass::~RenderPass() = default;
 
 void RenderPass::SetProduct(const RenderProduct& product,
                             const device::FrameParameters& frame,
-                            ProductStatistics& statistics,
-                            Denoiser* UMBRA_NULLABLE denoiser,
+                            render::ProductStatistics& statistics,
+                            render::Denoiser* UMBRA_NULLABLE denoiser,
                             Display* UMBRA_NULLABLE display) {
   product_ = &product;
   frame_ = &frame;
@@ -861,7 +867,7 @@ std::expected<device::PassRanges, Error> RenderPass::Merge(
                     Names(devices_), devices_.size() == 1 ? "takes" : "take")));
   }
   const std::uint64_t pixels = PixelsOf(product);
-  std::vector<DeviceRenderStatistics> devices =
+  std::vector<render::DeviceRenderStatistics> devices =
       DevicesOf(devices_, render, product);
   if (!prepared.phase.has_value()) {
     return std::unexpected(
@@ -873,7 +879,7 @@ std::expected<device::PassRanges, Error> RenderPass::Merge(
   // at its samples per pixel.
   if (end == ProductEnd::kStopped) {
     std::uint64_t rendered = prepared.held;
-    for (const DeviceRenderStatistics& device : devices) {
+    for (const render::DeviceRenderStatistics& device : devices) {
       rendered += device.passes;
     }
     phase.SetTotal(rendered);

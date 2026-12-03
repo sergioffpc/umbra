@@ -3,7 +3,7 @@
 //
 // How a Denoiser runs Open Image Denoise's three RT filters over a render
 // product's color, albedo and normal. Why they are three, and what each
-// does, is in src/delegate/denoiser.h.
+// does, is in include/umbra/render/denoiser.h.
 //
 // 1. Create makes the OIDN device (CUDA on the chosen GPU, else the CPU)
 //    and three RT filters: one for the albedo, one for the normal, and the
@@ -26,7 +26,7 @@
 // filter, added as OIDN's monitor reports the fraction of a filter done,
 // and completed when the filter returns.
 
-#include "denoiser.h"
+#include "umbra/render/denoiser.h"
 
 #include <algorithm>
 #include <atomic>
@@ -46,10 +46,9 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
 #include "umbra/ext/oidn/owners.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 using ::umbra::core::Error;
@@ -435,4 +434,4 @@ std::expected<void, Error> Denoiser::Denoise(const DenoiseImages& images,
   return {};
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

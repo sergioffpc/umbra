@@ -24,12 +24,12 @@
 #include <string>
 #include <string_view>
 
-#include "outputs.h"
 #include "stage_render.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
+#include "umbra/render/outputs.h"
 
 namespace umbra::delegate {
 namespace {
@@ -128,8 +128,8 @@ AspectRatioConformPolicy PolicyOf(std::string_view token) {
 void ExpectSame(const RenderProduct& committed,
                 const ext::usd::SettingsProduct& read,
                 const ext::usd::SettingsPrim& settings, double time_code) {
-  EXPECT_TRUE(committed.file.ends_with(
-      "/" + internal::ExpandFrame(read.name, time_code)))
+  EXPECT_TRUE(
+      committed.file.ends_with("/" + render::ExpandFrame(read.name, time_code)))
       << committed.file;
   EXPECT_EQ(committed.resolution, read.framing.resolution);
   EXPECT_EQ(committed.pixel_aspect_ratio, read.framing.pixel_aspect_ratio);

@@ -44,8 +44,8 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/resume/checkpoint_file.h"
 
 namespace umbra {
@@ -80,7 +80,7 @@ std::expected<bool, Error> Checkpoints::WriteNow() {
   return Write(std::stop_token(), core::ProgressLine::kWritten);
 }
 
-delegate::CheckpointStatistics Checkpoints::TakeStatistics() {
+render::CheckpointStatistics Checkpoints::TakeStatistics() {
   const std::scoped_lock lock(mutex_);
   return std::exchange(statistics_, {});
 }
@@ -123,14 +123,14 @@ std::expected<bool, Error> Checkpoints::Write(const std::stop_token& stop,
     return std::unexpected(written.error());
   }
   phase.Add(1);
-  const delegate::PhaseTime time = phase.Finish({
+  const render::PhaseTime time = phase.Finish({
       {.value = written->bytes, .noun = "", .unit = core::SizeUnit::kBytes},
   });
   Count(time, written->bytes, line);
   return true;
 }
 
-void Checkpoints::Count(delegate::PhaseTime time, std::uint64_t bytes,
+void Checkpoints::Count(render::PhaseTime time, std::uint64_t bytes,
                         core::ProgressLine line) {
   {
     const std::scoped_lock lock(mutex_);
@@ -141,7 +141,7 @@ void Checkpoints::Count(delegate::PhaseTime time, std::uint64_t bytes,
   UMBRA_LOG_DEBUG(kCore, "checkpoint: {}, {}", core::FormatBytes(bytes),
                   core::FormatDuration(time));
   if (line == core::ProgressLine::kNone &&
-      time > kSlowCheckpointShare * delegate::PhaseTime(interval_)) {
+      time > kSlowCheckpointShare * render::PhaseTime(interval_)) {
     UMBRA_LOG_WARNING(kCore,
                       "Writing the checkpoint took {}, more than {:.0f}% of "
                       "its interval of {}; a longer --checkpoint-interval "

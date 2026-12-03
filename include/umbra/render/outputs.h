@@ -7,8 +7,8 @@
 // time on an image it cannot save. A render product is one image file
 // holding render vars; see src/delegate/render_vars.h.
 
-#ifndef UMBRA_DELEGATE_OUTPUTS_H_
-#define UMBRA_DELEGATE_OUTPUTS_H_
+#ifndef UMBRA_RENDER_OUTPUTS_H_
+#define UMBRA_RENDER_OUTPUTS_H_
 
 #include <expected>
 #include <optional>
@@ -20,7 +20,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 
 // `product_name` with $FF, $F4 and $F expanded for `frame`, none for the
 // default time: $FF to the frame as given ("12", "12.5"), $F to its whole
@@ -48,8 +48,8 @@ namespace umbra::delegate::internal {
 [[nodiscard]] std::expected<void, core::Error> PrepareOutput(
     std::string_view file);
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_OUTPUTS_H_
+#endif  // UMBRA_RENDER_OUTPUTS_H_

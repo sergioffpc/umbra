@@ -54,13 +54,14 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/version.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/discovery/announcer.h"
 #include "umbra/ext/mdns/socket.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/remote/workers.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/resume/checkpoint_file.h"
 #include "umbra/resume/resume.h"
 #include "umbra/resume/run_directory.h"
@@ -279,7 +280,7 @@ struct RunReport {
 std::expected<void, Error> WritePhase(
     const umbra::delegate::RenderedProduct& product,
     std::optional<double> frame, double time_codes_per_second,
-    umbra::delegate::WriteStatistics& statistics) {
+    umbra::render::WriteStatistics& statistics) {
   // The IO is read over the phase's span: the meter starts before it, and
   // is read as it finishes.
   const umbra::core::IoMeter meter;
@@ -683,7 +684,7 @@ int RenderRun(const RenderRequest& request, const RunPlan& plan,
 // denoise. A run that fails keeps its last checkpoint.
 int RenderFrames(const RenderRequest& request, const RunPlan& plan,
                  std::span<umbra::device::Device* const> devices,
-                 std::span<const umbra::delegate::Gpu> gpus) {
+                 std::span<const umbra::render::Gpu> gpus) {
   // The display outlives the session, which holds a pointer to it.
   std::optional<umbra::TevDisplay> display;
   if (request.display.has_value()) {
