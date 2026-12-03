@@ -268,10 +268,14 @@ jobs:
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
+  # Not on pull requests: build-debug and the sanitizers run the tests
+  # there, and every push to develop runs this on both architectures.
   build-release:
     name: build-release (${{ matrix.arch }})
     needs: [changes, image]
-    if: needs.changes.outputs.cpp == 'true'
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -420,19 +424,18 @@ jobs:
 
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
+  # On a pull request it runs on amd64 only.
   sanitize-address:
     name: sanitize-address (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -481,20 +484,19 @@ jobs:
   # TSan + the UBSan integer, conversion and nullability checks (with pattern
   # auto-var-init). The unconfined seccomp profile lets TSan re-execute itself
   # with address space randomization disabled when the runner's randomization
-  # is too strong for its memory layout.
+  # is too strong for its memory layout. On a pull request it runs on amd64
+  # only.
   sanitize-thread:
     name: sanitize-thread (${{ matrix.arch }})
     needs: [changes, image]
     if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -666,7 +668,8 @@ jobs:
           retention-days: 14
 
   # The one check the rulesets of develop and main require for the build and
-  # sanitizer jobs of both architectures; it needs lint's too. A matrix job that its if skips is
+  # sanitizer jobs, whichever architectures the event runs; it needs lint's
+  # too. A matrix job that its if skips is
   # reported under its unexpanded name, never as build-debug (amd64), so the
   # rulesets cannot name those jobs: a pull request that changes no C++ would
   # wait on them forever. It runs whatever they did, and passes when each
