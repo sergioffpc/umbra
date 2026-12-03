@@ -49,8 +49,9 @@ Public headers (`include/umbra/device/`):
   samples per pixel, the vars it renders and when it copies its film to the
   host. The GPU module's ABI includes this header alone.
 - `product_passes.h`: `ProductPasses`, where a frame's products take their
-  passes and hand their merged films when another machine hands the passes
-  out, as on a render node.
+  passes and send their films when another machine hands the passes out,
+  as on a render node, and `PartialFilms`, which merges the films a render
+  node's devices hand over, swap and zero, into its partial films.
 - `pass_counter.h`: `PassCounter`, the counter every device takes the
   product's sample passes from, in batches, each pass one sample of every
   pixel of its data window, the last batch cut at the samples per pixel;
@@ -87,7 +88,11 @@ Public headers (`include/umbra/device/`):
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   `MergeFilm` merges one film into render buffers already holding a merge
   of others, the step `MergeFilms` repeats, and which the coordinator of a
-  distributed render folds its workers' films with.
+  distributed render folds its workers' films with. On a render node, a
+  `FilmSchedule` in the frame parameters makes the hand-off swap and zero:
+  the device hands its film over when a partial film is due and restarts
+  it at zero passes, `HostFilm::Add` adds each hand-over to what the host
+  holds, and `TakeFilms` merges and empties them.
 - `remote_workers.h`: `RemoteWorkers`, what a render needs, besides a
   `Device`, of the device that drives the workers of a distributed render
   (`include/umbra/remote/workers.h`), which renders several products at

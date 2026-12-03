@@ -34,6 +34,9 @@ namespace umbra::device {
 // render; see include/umbra/device/host_film.h, which includes this header
 // and so cannot be included by it.
 class CopyRequest;
+// What tells a render node's devices when a partial film is due; see the
+// same header.
+class FilmSchedule;
 
 // The interval a frame integrates, in frames relative to the frame: when the
 // shutter opens and when it closes. Both are 0 when there is no motion blur.
@@ -93,6 +96,13 @@ struct FrameParameters {
   // a checkpoint; null when nothing does, and it copies its film once,
   // after its last batch, for the merge. It outlives the render.
   const CopyRequest* UMBRA_NULLABLE copies = nullptr;
+  // On a render node, what each device asks after each batch whether a
+  // partial film of the product is due, which raises `copies` when it is;
+  // with it, a device answers a copy request by handing its film over and
+  // restarting it at zero passes, swap and zero, rather than by copying
+  // it (see include/umbra/device/host_film.h). Null for a local render. It
+  // outlives the render.
+  FilmSchedule* UMBRA_NULLABLE partial_films = nullptr;
 };
 
 }  // namespace umbra::device

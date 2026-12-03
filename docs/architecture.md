@@ -209,9 +209,9 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `delegate`'s; `resume` owns the file. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and has `render` denoise its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, waits for a render node, sends it the run and accepts it, then frame by frame announces the frame, answers each block request from the pass counter of the oldest product with passes left, reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each product once every pass is folded. Today it serves one render node over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
+| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, waits for a render node, sends it the run and accepts it, then frame by frame announces the frame, answers each block request from the pass counter of the oldest product with passes left, a block of the passes the render node renders in T at the rate measured from its partial films, reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each product once every pass is folded. Today it serves one render node over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics, the summary lines of a frame and of a render, and the hints. | [src/render/README.md](../src/render/README.md) |
-| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins, syncs and commits each frame announced, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends each product frame's merged film back in chunks once the coordinator lets it, its other messages going out between two chunks; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins, syncs and commits each frame announced, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -299,13 +299,14 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
         │ kRun, kFrame, kBlock ──────────────────►  ServeRun: one BlockFeed per
         │                                            product frame; devices take
         │ ◄────────────── kJoin, kCommitted,         batches as from a counter
-        │                 kBlockRequest,           delegate: merges the devices'
-        │                 kFilmReady              films, hands the film back
-        │ kFilmSend ─────────────────────────────►  (device::ProductPasses);
-        │ ◄────────────── kFilmHeader, kFilmChunk    no denoise, no write
-        │ ◄────────────── kHeartbeat, every second: passes finished per
-        ▼                 product frame (PassFeed::Rendered)
- fold each chunk into the product's second film (FilmFold), swap at the end
+        │                 kBlockRequest,           delegate: the devices swap
+        │                 kFilmReady              and zero their films; a
+        │ kFilmSend ─────────────────────────────►  partial film every T
+        │ ◄────────────── kFilmHeader, kFilmChunk    (device::PartialFilms);
+        │ ◄────────────── kHeartbeat, every second:  no denoise, no write
+        ▼                 passes finished per product frame (PassFeed::Rendered)
+ fold each chunk into the product's second film (FilmFold), swap at the end;
+ measure a rate per render node and product; blocks of rate × T passes
  progress: folded + finished not yet folded (ProductProgress)
  display: the folded film, copied between two folds (FilmDisplay)
  render: denoise, write the products
@@ -325,14 +326,41 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   stage through a `NodeStage` its caller builds on the render delegate's
   `Session`, given the render node's feeds as `LoadOptions::passes`
   (`include/umbra/device/product_passes.h`). The session's render passes
-  then take each product's passes from its feed, merge the devices' films
-  as a local render does, and hand the merge back instead of denoising it.
+  then take each product's passes from its feed, and their devices swap
+  and zero (`include/umbra/device/host_film.h`): when a partial film is
+  due, each device hands its film over after the batch it renders and
+  restarts it at zero passes, and `device::PartialFilms` merges the
+  hand-overs, weighted by their passes, into the partial film the render
+  node sends, instead of merging and denoising the films as a local
+  render does.
+- **The block size.** A block holds the passes a render node renders in
+  T at its rate on the product: at least one, at most those left. The
+  coordinator measures the rate per render node and product, in passes
+  per second, from each partial film's passes over the time since the
+  render node's last film of the product frame, or since its first block
+  of it; a product frame starts from the rate of the same product at the
+  frame before, and a render node with no rate yet gets one pass per
+  device. So a slow render node takes few passes, and a frame's tail stays
+  bounded by about T. The render node asks while the passes at hand in its
+  feeds are fewer than its devices, one request at a time.
+- **The film interval, T**, is the coordinator's, given in `kRun`: 1 s by
+  default (`RunRequest::film_interval`). A partial film of a product frame
+  is due once T has passed since the render node's last one, or since the
+  product frame started, and a pass has finished since: the first device
+  to end a batch after T asks every device for its film
+  (`device::FilmSchedule`), and once it has handed its own over, the film
+  is said due (`kFilmReady`); when the coordinator lets it go, a thread of
+  the render node's own sends what the devices handed over by then, while
+  they render on, and T runs again from that take, even while the film
+  goes; a film handed over meanwhile is said due once it is out. It holds
+  whole passes only,
+  so a render node whose batches outlast T sends one per batch; and once
+  every device has left the product frame, what they handed over since
+  goes at once, as its last film.
 - **The protocol** (`include/umbra/remote/protocol.h`), under protocol
   version 2, carries the run, the frames, the blocks and the partial films,
-  each film's planes in chunks; no scene crosses it. In this first slice a
-  run has one render node, every block is one pass per device, and a
-  partial film is sent once per product frame, when its last pass has
-  rendered.
+  each film's planes in chunks; no scene crosses it. In this slice a run
+  has one render node.
 - **A film's authorization.** A render node whose film of a product frame
   is due says so (`kFilmReady`) and sends it only once the coordinator
   answers `kFilmSend`, which it gives when no other film of the product is

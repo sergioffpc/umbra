@@ -15,9 +15,9 @@
 // asks for blocks of passes (kBlockRequest) and feeds them to its devices
 // through one feed per product frame (include/umbra/remote/blocks.h). Its
 // devices take batches from the feeds as from a local counter, product
-// after product; once every device has left a product, their films are
-// merged into the render node's partial film of the product frame, which
-// it says is due (kFilmReady) and sends back once the coordinator lets it
+// after product, and it sends back partial films of each product frame,
+// each the merge of what its devices rendered since the last: it says one
+// is due (kFilmReady) and sends it once the coordinator lets it
 // (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
 // requests going out between two chunks; the coordinator folds it into its
 // own (include/umbra/coordinator/film_fold.h).
@@ -28,6 +28,22 @@
 // passes. Blocks come oldest product first: a block of a later product, or
 // an empty block, tells the render node that a product has no pass left
 // for it, and it finishes what it holds of it.
+//
+// A partial film of a product frame holds the passes its devices rendered
+// since the last one, whole passes only, made by swap and zero
+// (include/umbra/device/host_film.h). It is due once T, the interval the
+// run gives (kRun), has passed since the last one, or since the product
+// frame started, and a pass has finished since: the first device to
+// finish a batch after T asks every device to hand its film over after
+// the batch it renders, and once it has, the film is said due. When the
+// coordinator lets it go, what the devices handed over by then goes, while
+// they render on, and T runs again from then, while it goes; a film due
+// meanwhile is said due once it is out. So a render node whose
+// batches take longer than T sends one film per batch, a slow link
+// stretches the interval by itself, and the coordinator measures from the
+// films how fast the render node renders. Once every device has left a
+// product frame, what they handed over since goes at once, as its last
+// film, so that the coordinator can close it.
 //
 // Every second, a heartbeat tells the coordinator that the render node is
 // there, and how many passes of each product frame of the current frame
@@ -80,7 +96,8 @@ class NodeStage {
       std::optional<double> time_code) = 0;
 
   // Returns once every product of the frame started has rendered, each
-  // merged and handed to the feeds' ProductPasses::Merged in its order.
+  // product's partial films taken through the feeds' ProductPasses as its
+  // devices render it and as they leave it.
   [[nodiscard]] virtual std::expected<void, core::Error> FinishFrame() = 0;
 };
 
@@ -114,8 +131,8 @@ enum class RunEnd : std::uint8_t {
 
 // Serves the coordinator of `link`, whose greetings are done, until its
 // run ends: opens the stage with `open`, renders every frame it is given
-// on `node`'s devices, and sends back the films. `clock` times the load
-// and the heartbeats.
+// on `node`'s devices, and sends back the films. `clock` times the load,
+// the partial films' interval and the heartbeats.
 // Logs at info as it joins and at warning why it ends early. Called on the
 // thread that receives; it renders on threads of its own, joined before it
 // returns.

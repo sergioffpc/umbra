@@ -81,7 +81,7 @@ class RenderTask final : public pxr::HdTask {
   // `delegate`, denoises on `denoise_device` and shows the products on
   // `display`, if any; both outlive it. With `passes`, which outlives it
   // too, the products take their passes from its feeds and hand it their
-  // merged films, undenoised (see LoadOptions::passes).
+  // films as partial films, undenoised (see LoadOptions::passes).
   RenderTask(RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
              pxr::SdfPath settings, render::DenoiseDevice denoise_device,
              Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND,

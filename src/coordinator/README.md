@@ -16,8 +16,9 @@ Public headers (`include/umbra/coordinator/`):
 
 - `coordinator.h`: `Coordinate`, the run of a distributed render with the
   render node that connects first: the run, the frames one after another,
-  the blocks of passes from each product frame's counter, the films let go
-  one at a time per product and folded as their chunks arrive, the
+  the blocks of passes from each product frame's counter, sized by the
+  render node's rate measured from its partial films and T, the films let
+  go one at a time per product and folded as their chunks arrive, the
   display and the progress lines of the product frames, the denoise and
   the products' files; and
   the figures of what it folded, and of the render node that joined. Its

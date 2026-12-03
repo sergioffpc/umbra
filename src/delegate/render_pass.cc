@@ -106,6 +106,7 @@
 #include "umbra/device/image.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/device/product_passes.h"
 #include "umbra/device/worker_figures.h"
 #include "umbra/render/denoiser.h"
 #include "umbra/render/frame_statistics.h"
@@ -232,6 +233,18 @@ bool ShouldRecordBatches() {
   return core::IsLogEnabled(core::LogComponent::kDevice,
                             core::LogLevel::kTrace);
 #endif
+}
+
+// The passes of a product rendered so far: `held`, those of its resumed
+// checkpoint, and those its `devices` rendered.
+std::uint64_t RenderedPasses(
+    std::uint64_t held,
+    std::span<const render::DeviceRenderStatistics> devices) {
+  std::uint64_t rendered = held;
+  for (const render::DeviceRenderStatistics& device : devices) {
+    rendered += device.passes;
+  }
+  return rendered;
 }
 
 // The passes `film` averages, read under its lock.
@@ -690,7 +703,30 @@ struct RenderPass::Prepared {
             .films = std::span(films).first(pass.devices_.size()),
             .runs = runs,
             .watches = std::span(watches).first(pass.devices_.size()),
-        } {}
+        },
+        product_passes(pass.tracking_.passes),
+        index(pass.tracking_.index) {
+    if (product_passes == nullptr) {
+      return;
+    }
+    // On a render node, the devices swap and zero into their films, which
+    // go to whoever handed out the passes as partial films.
+    partial.emplace(render.films, layout, bound.rendered, copies);
+    frame.partial_films = &product_passes->Rendering(index, *partial);
+  }
+
+  // On a render node, the last of the partial films goes, as nothing
+  // renders into the films any more.
+  ~Prepared() {
+    if (product_passes != nullptr && partial.has_value()) {
+      product_passes->Finished(index);
+    }
+  }
+
+  Prepared(const Prepared&) = delete;
+  Prepared& operator=(const Prepared&) = delete;
+  Prepared(Prepared&&) = delete;
+  Prepared& operator=(Prepared&&) = delete;
 
   // The vars the devices render and those a display shows, and the
   // buffers the denoise reads and writes.
@@ -722,6 +758,13 @@ struct RenderPass::Prepared {
   // Whether the display shows the product.
   enum class Shown : std::uint8_t { kNo, kOnDisplay };
   Shown displayed = Shown::kNo;
+  // Where the product's passes come from and its partial films go, and
+  // its index there: null for a local render.
+  device::ProductPasses* UMBRA_NULLABLE product_passes;
+  std::size_t index;
+  // On a render node, the partial films made of the devices' films; none
+  // for a local render.
+  std::optional<device::PartialFilms> partial;
   // The display's thread, while the product renders: destroyed first, so
   // it stops before what it reads.
   std::optional<std::jthread> display_thread;
@@ -858,8 +901,8 @@ std::expected<void, Error> RenderPass::Conclude(
   const auto merged = Merge(prepared, end, returned);
   EndTracking(merged, prepared.bound.rendered);
   if (merged.has_value() && tracking_.passes != nullptr) {
-    // Whoever handed out the passes folds and denoises the film.
-    tracking_.passes->Merged(tracking_.index, prepared.bound.rendered, *merged);
+    // Whoever handed out the passes folds the partial films and denoises
+    // the film; the last partial film goes as `prepared` does.
     return {};
   }
   // A product whose counter was stopped holds fewer passes than it asks
@@ -896,11 +939,7 @@ std::expected<device::PassRanges, Error> RenderPass::Merge(
   // A product the run stopped ends at the passes its devices rendered, not
   // at its samples per pixel.
   if (end == ProductEnd::kStopped) {
-    std::uint64_t rendered = prepared.held;
-    for (const render::DeviceRenderStatistics& device : devices) {
-      rendered += device.passes;
-    }
-    phase.SetTotal(rendered);
+    phase.SetTotal(RenderedPasses(prepared.held, devices));
   }
   statistics_->render = {
       .time = phase.FinishAt(returned, {{.value = pixels, .noun = "pixels"}}),
@@ -910,7 +949,11 @@ std::expected<device::PassRanges, Error> RenderPass::Merge(
       .workers = WorkersOf(render, product),
   };
   device::PassRanges ranges;
-  statistics_->merge = internal::Merge(prepared.feed, ranges);
+  // On a render node, the films go as partial films, merged by whoever
+  // handed out the passes.
+  if (tracking_.passes == nullptr) {
+    statistics_->merge = internal::Merge(prepared.feed, ranges);
+  }
   return ranges;
 }
 

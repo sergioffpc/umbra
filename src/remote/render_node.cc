@@ -8,9 +8,7 @@
 //    products' passes, timing the load, and join; wait to be accepted.
 // 2. For each frame announced, on a thread of its own: start it on the
 //    stage, which syncs and commits it, say so, then finish it, which
-//    returns once every product has rendered; each product's merged film
-//    is sent from the stage's Merged as its devices leave it, while they
-//    render the later products.
+//    returns once every product has rendered and sent its last film.
 // 3. Meanwhile, on the calling thread, hand each block received to its
 //    product frame's feed: a block of a later product, or an empty one,
 //    ends the feeds of the products before it, or its own.
@@ -18,13 +16,22 @@
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
 //    devices, and asks then, one request at a time.
-// 5. A product's merged film is due once its devices have left it: the
-//    frame's thread says so (kFilmReady) and waits for the coordinator to
-//    let it send (kFilmSend), which the calling thread receives, then sends
-//    it from the merged planes, where they lie, through the Outbox, so that
-//    block requests go out between its chunks. The planes are valid only
-//    during Merged, which returns once the film is out.
-// 6. Every kHeartbeatInterval of the clock, a thread of its own posts a
+// 5. Each feed is also its product frame's FilmSchedule. After each batch
+//    a device renders, once T has passed since the product frame's last
+//    partial film, it asks the devices to hand their films over (swap and
+//    zero); once the first has, it says a film is due (kFilmReady), once
+//    per film. The calling
+//    thread receives the coordinator's kFilmSend, and the films' thread
+//    then takes what the devices handed over by then, merged
+//    (device::PartialFilms), and sends it from the merged planes, where
+//    they lie, through the Outbox, so that block requests go out between
+//    its chunks; the devices render on meanwhile. T runs again from the
+//    take, so the next film may be asked for while this one goes; one
+//    handed over meanwhile is said due as soon as this one is out.
+// 6. Once every device has left a product frame, the frame's thread waits
+//    for the film in flight, if any, then has what was handed over since,
+//    if anything, go the same way, as the product frame's last film.
+// 7. Every kHeartbeatInterval of the clock, a thread of its own posts a
 //    heartbeat through the Outbox: the frame, and the passes each of its
 //    feeds' devices have rendered so far (PassFeed::Rendered).
 
@@ -58,6 +65,7 @@
 #include "umbra/core/thread_setup.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/product_passes.h"
@@ -79,16 +87,28 @@ constexpr std::chrono::milliseconds kPoll{250};
 class FrameFeeds;
 
 // The feed of one product frame: a BlockFeed that asks nothing itself,
-// whose devices' takes FrameFeeds watches to ask for passes.
-class NodeFeed final : public device::PassFeed {
+// whose devices' takes FrameFeeds watches to ask for passes, and the
+// schedule of the product frame's partial films, which FrameFeeds keeps.
+class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
  public:
-  // A feed whose takes `owner`, which outlives it, watches.
-  explicit NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : owner_(&owner), blocks_(1, [](std::uint32_t, std::uint64_t) {}) {}
+  // The feed of the `index`th product of the frame, whose takes and
+  // batches `owner`, which outlives it, watches.
+  NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS, std::size_t index)
+      : owner_(&owner),
+        index_(index),
+        blocks_(1, [](std::uint32_t, std::uint64_t) {}) {}
 
   // Asks for passes when due, takes a batch from the blocks, waiting for
   // one when none is at hand, and asks again when due.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override;
+
+  // Asks the devices for their films once T has passed since the last
+  // partial film.
+  void AfterBatch() override;
+
+  // Says the film is due once a device has handed its film over since the
+  // devices were asked.
+  void AfterHandOver() override;
 
   // Counts `batch`'s passes as finished.
   void Rendered(device::PassBatch batch) override {
@@ -105,6 +125,7 @@ class NodeFeed final : public device::PassFeed {
 
  private:
   FrameFeeds* owner_;
+  std::size_t index_;
   BlockFeed blocks_;
   // See finished(). Relaxed: a count for the heartbeat, which publishes
   // nothing else.
@@ -112,15 +133,30 @@ class NodeFeed final : public device::PassFeed {
 };
 
 // The feeds of the frame the render node renders, one per product frame,
-// the requests for their passes, and where their merged films go: the
-// coordinator, through `outbox`, once it lets them. Thread-safe.
+// the requests for their passes, and where their partial films go: the
+// coordinator, through `outbox`, once it lets them, from a thread of its
+// own. Thread-safe.
 class FrameFeeds final : public device::ProductPasses {
  public:
   // Feeds of a render node of `devices` devices, at least 1, which asks
-  // and sends through `outbox`, which outlives it.
+  // and sends through `outbox`, a partial film of each product frame every
+  // `film_interval` as `clock` tells the time; `outbox` and `clock`
+  // outlive it.
   FrameFeeds(Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::uint32_t devices)
-      : outbox_(&outbox), devices_(devices) {}
+             std::uint32_t devices, std::chrono::duration<double> film_interval,
+             const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      : outbox_(&outbox),
+        devices_(devices),
+        film_interval_(film_interval),
+        clock_(&clock),
+        sender_([this] { SendFilms(); }) {}
+
+  FrameFeeds(const FrameFeeds&) = delete;
+  FrameFeeds& operator=(const FrameFeeds&) = delete;
+  FrameFeeds(FrameFeeds&&) = delete;
+  FrameFeeds& operator=(FrameFeeds&&) = delete;
+  // Stops the films' thread, which waits on this object's members.
+  ~FrameFeeds() override { Stop(); }
 
   // Begins frame `frame`, of `products` products, whose feeds replace the
   // last frame's, which no device takes from any more; asks for nothing
@@ -131,11 +167,11 @@ class FrameFeeds final : public device::ProductPasses {
     feeds_.clear();
     given_.assign(products, 0);
     for (std::size_t index = 0; index < products; ++index) {
-      feeds_.push_back(std::make_unique<NodeFeed>(*this));
+      feeds_.push_back(std::make_unique<NodeFeed>(*this, index));
     }
+    films_.assign(products, {});
     asking_ = Asking::kNo;
     commit_ = Commit::kPending;
-    granted_.clear();
   }
 
   // The frame is committed on every device: asks for its first passes.
@@ -194,16 +230,52 @@ class FrameFeeds final : public device::ProductPasses {
       }
       stopped_ = Stopped::kYes;
     }
-    granted_changed_.notify_all();
+    films_changed_.notify_all();
   }
 
-  // The coordinator lets the render node send its film of `product`.
+  // The coordinator lets the render node send its film of `product`, which
+  // the films' thread then sends. A grant of no film due is dropped.
   void Grant(ProductFrame product) UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
-      granted_.push_back(product);
+      if (product.frame != frame_ || product.product >= films_.size() ||
+          films_.at(product.product).due != Due::kAsked) {
+        UMBRA_LOG_DEBUG(kCluster, "a grant of frame {}, product {} dropped",
+                        product.frame, product.product);
+        return;
+      }
+      films_.at(product.product).due = Due::kGranted;
     }
-    granted_changed_.notify_all();
+    films_changed_.notify_all();
+  }
+
+  // A device has rendered a batch of the `index`th product: asks the
+  // devices to hand their films over once T has passed since its last
+  // partial film, and none is asked for yet.
+  void AfterBatch(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    ProductFilms& films = films_.at(index);
+    if (films.films == nullptr || films.handing == Handing::kAsked ||
+        Now() - films.last < film_interval_) {
+      return;
+    }
+    films.handing = Handing::kAsked;
+    films.films->Ask();
+  }
+
+  // Says the `index`th product's film is due, when the devices have handed
+  // a pass over since they were asked and no film of it is due yet.
+  void ReadyIfHandedOver(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+    {
+      const std::scoped_lock lock(mutex_);
+      ProductFilms& films = films_.at(index);
+      if (films.films == nullptr || films.handing == Handing::kNo ||
+          films.due != Due::kNo || films.films->HandedOver() == 0) {
+        return;
+      }
+      films.due = Due::kAsked;
+    }
+    PostReady(index);
   }
 
   // Asks for passes when the frame is committed, no request is waiting,
@@ -234,52 +306,197 @@ class FrameFeeds final : public device::ProductPasses {
     return index < feeds_.size() ? feeds_.at(index).get() : nullptr;
   }
 
-  void Merged(std::size_t index, std::span<const device::FilmVar> planes,
-              const device::PassRanges& ranges) override
+  device::FilmSchedule& Rendering(std::size_t index,
+                                  device::PartialFilms& films) override
       UMBRA_EXCLUDES(mutex_) {
-    std::uint32_t frame = 0;
-    {
-      const std::scoped_lock lock(mutex_);
-      frame = frame_;
+    const std::scoped_lock lock(mutex_);
+    if (index >= feeds_.size()) {
+      return unscheduled_;
     }
-    const ProductFrame product{
-        .frame = frame,
-        .product = static_cast<std::uint32_t>(index),
+    films_.at(index) = {
+        .films = &films,
+        .last = Now(),
+        .handing = Handing::kNo,
+        .due = Due::kNo,
     };
-    const auto sent =
-        outbox_
-            ->Post([product](cluster::Connection& connection) {
-              return Send(connection, FilmReady{.product = product});
-            })
-            .and_then([&] { return AwaitGrant(product); })
-            .and_then([&] {
-              return outbox_->SendFilm(FilmSender(product, ranges, planes));
-            });
-    if (!sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
-                      frame, index, sent.error().message());
+    return *feeds_.at(index);
+  }
+
+  void Finished(std::size_t index) override UMBRA_EXCLUDES(mutex_) {
+    // The film in flight, if any, then the last, of what was handed over
+    // since, if anything.
+    while (IsLastFilmDue(index)) {
+      PostReady(index);
     }
   }
 
  private:
   // Whether a request waits for its block.
   enum class Asking : std::uint8_t { kNo, kWaiting };
+  // Whether the devices were asked to hand their films over since the
+  // product frame's last partial film.
+  enum class Handing : std::uint8_t { kNo, kAsked };
+  // Where the next partial film of a product frame is.
+  enum class Due : std::uint8_t {
+    // Not due.
+    kNo,
+    // Due: kFilmReady went, and kFilmSend is awaited.
+    kAsked,
+    // The coordinator let it go: the films' thread takes and sends it.
+    kGranted,
+    // The films' thread sends it.
+    kSending,
+  };
 
-  // Waits for the coordinator to let the film of `product` go; fails with
-  // kUnavailable when the feeds stop first.
-  [[nodiscard]] std::expected<void, core::Error> AwaitGrant(
-      ProductFrame product) UMBRA_EXCLUDES(mutex_) {
+  // A product frame's partial films.
+  struct ProductFilms {
+    // What its devices hand their films over to; null before Rendering and
+    // after Finished.
+    device::PartialFilms* UMBRA_NULLABLE films = nullptr;
+    // When its last partial film went, or its render started.
+    std::chrono::steady_clock::time_point last;
+    // See Handing and Due.
+    Handing handing = Handing::kNo;
+    Due due = Due::kNo;
+  };
+
+  // A schedule that never asks for a film, for a product the frame does
+  // not have.
+  class Unscheduled final : public device::FilmSchedule {
+   public:
+    void AfterBatch() override {}
+    void AfterHandOver() override {}
+  };
+
+  // Waits for the `index`th product's film in flight, if any, and gives
+  // whether its devices have handed over passes since: its last film is
+  // then due, and said so. Once none is, or the feeds stop, the product
+  // frame's partial films are done with.
+  [[nodiscard]] bool IsLastFilmDue(std::size_t index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    while (stopped_ == Stopped::kNo &&
-           !std::ranges::contains(granted_, product)) {
-      granted_changed_.wait(mutex_);
+    if (index >= films_.size() || films_.at(index).films == nullptr) {
+      return false;
     }
-    if (stopped_ == Stopped::kYes) {
-      return std::unexpected(
-          core::Error(core::ErrorCode::kUnavailable, "the run ended first"));
+    while (stopped_ == Stopped::kNo && films_.at(index).due != Due::kNo) {
+      films_changed_.wait(mutex_);
     }
-    std::erase(granted_, product);
-    return {};
+    ProductFilms& films = films_.at(index);
+    if (stopped_ == Stopped::kYes || films.films->HandedOver() == 0) {
+      films.films = nullptr;
+      return false;
+    }
+    films.due = Due::kAsked;
+    return true;
+  }
+
+  // The time, as the clock tells it.
+  [[nodiscard]] std::chrono::steady_clock::time_point Now() const {
+    return (*clock_)();
+  }
+
+  // Says the film of the `index`th product of the frame is due.
+  void PostReady(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+    ProductFrame product{.frame = 0, .product = 0};
+    {
+      const std::scoped_lock lock(mutex_);
+      product = {.frame = frame_, .product = static_cast<std::uint32_t>(index)};
+    }
+    if (auto sent = outbox_->Post([product](cluster::Connection& connection) {
+          return Send(connection, FilmReady{.product = product});
+        });
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "a film not said due: {}",
+                      sent.error().message());
+    }
+  }
+
+  // A film the coordinator let go: its product frame, and what its
+  // devices hand their films over to.
+  struct Granted {
+    ProductFrame product;
+    device::PartialFilms* films;
+  };
+
+  // The films' thread: sends each film the coordinator lets go, until the
+  // feeds stop. Once a film is out, the next is due at once when a device
+  // handed its film over while it went.
+  void SendFilms() UMBRA_EXCLUDES(mutex_) {
+    core::ConfigureThread("films");
+    while (const std::optional<Granted> granted = AwaitGranted()) {
+      SendTaken(*granted->films, granted->product);
+      const std::size_t index = granted->product.product;
+      bool next_due = false;
+      {
+        const std::scoped_lock lock(mutex_);
+        ProductFilms& sent = films_.at(index);
+        next_due =
+            sent.handing == Handing::kAsked && granted->films->HandedOver() > 0;
+        sent.due = next_due ? Due::kAsked : Due::kNo;
+      }
+      films_changed_.notify_all();
+      if (next_due) {
+        PostReady(index);
+      }
+    }
+  }
+
+  // Waits for a film the coordinator lets go, and marks it as sending:
+  // T runs again from now, when the film is taken, and the devices may be
+  // asked for the next while it goes. None once the feeds stop.
+  [[nodiscard]] std::optional<Granted> AwaitGranted() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    while (stopped_ == Stopped::kNo && !FirstGranted().has_value()) {
+      films_changed_.wait(mutex_);
+    }
+    const std::optional<std::size_t> index = FirstGranted();
+    if (stopped_ == Stopped::kYes || !index.has_value()) {
+      return std::nullopt;
+    }
+    ProductFilms& films = films_.at(*index);
+    device::PartialFilms* const UMBRA_NULLABLE partial = films.films;
+    if (partial == nullptr) {
+      // A film is granted only while due, which Finished waits for.
+      return std::nullopt;
+    }
+    films.due = Due::kSending;
+    films.last = Now();
+    films.handing = Handing::kNo;
+    return Granted{
+        .product =
+            {
+                .frame = frame_,
+                .product = static_cast<std::uint32_t>(*index),
+            },
+        .films = &*partial,
+    };
+  }
+
+  // The index of a product whose film the coordinator let go; none when
+  // there is none.
+  [[nodiscard]] std::optional<std::size_t> FirstGranted() const
+      UMBRA_REQUIRES(mutex_) {
+    const auto found = std::ranges::find_if(
+        films_, [](const auto& films) { return films.due == Due::kGranted; });
+    return found == films_.end() ? std::nullopt
+                                 : std::optional(static_cast<std::size_t>(
+                                       found - films_.begin()));
+  }
+
+  // Takes what the devices handed over of `product` from `partial`, merged,
+  // and sends it, its planes where they lie.
+  void SendTaken(device::PartialFilms& partial, ProductFrame product) {
+    const auto send = [&](std::span<const device::FilmVar> planes,
+                          const device::PassRanges& ranges) {
+      UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
+                      product.frame, product.product, ranges.passes());
+      if (auto sent = outbox_->SendFilm(FilmSender(product, ranges, planes));
+          !sent.has_value()) {
+        UMBRA_LOG_DEBUG(kCluster,
+                        "the film of frame {}, product {} not sent: {}",
+                        product.frame, product.product, sent.error().message());
+      }
+    };
+    static_cast<void>(partial.Take(send));
   }
 
   // The passes received and not yet taken by a device, in every feed.
@@ -296,6 +513,10 @@ class FrameFeeds final : public device::ProductPasses {
   Outbox* outbox_;
   // The devices of the render node: the passes at hand below which it asks.
   std::uint32_t devices_;
+  // T: how often it sends a partial film of a product frame.
+  std::chrono::duration<double> film_interval_;
+  const Clock* clock_;
+  Unscheduled unscheduled_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // The frame rendering.
@@ -309,14 +530,15 @@ class FrameFeeds final : public device::ProductPasses {
   // Whether the frame is committed, before which it asks for nothing.
   enum class Commit : std::uint8_t { kPending, kDone };
   Commit commit_ UMBRA_GUARDED_BY(mutex_) = Commit::kPending;
-  // The product frames whose films the coordinator has let go, not yet
-  // sent.
-  std::vector<ProductFrame> granted_ UMBRA_GUARDED_BY(mutex_);
+  // One per product of the frame, in their order.
+  std::vector<ProductFilms> films_ UMBRA_GUARDED_BY(mutex_);
   // Whether the feeds have stopped, after which no film is sent.
   enum class Stopped : std::uint8_t { kNo, kYes };
   Stopped stopped_ UMBRA_GUARDED_BY(mutex_) = Stopped::kNo;
-  // Signalled when granted_ or stopped_ changes; waits on mutex_ itself.
-  std::condition_variable_any granted_changed_;
+  // Signalled when films_ or stopped_ changes; waits on mutex_ itself.
+  std::condition_variable_any films_changed_;
+  // The films' thread; last, so that it starts once the rest is made.
+  std::jthread sender_;
 };
 
 device::PassBatch NodeFeed::Take(std::uint32_t size) {
@@ -325,6 +547,10 @@ device::PassBatch NodeFeed::Take(std::uint32_t size) {
   owner_->AskIfDue();
   return batch;
 }
+
+void NodeFeed::AfterBatch() { owner_->AfterBatch(index_); }
+
+void NodeFeed::AfterHandOver() { owner_->ReadyIfHandedOver(index_); }
 
 // A message of the coordinator, received whole, or why there is none.
 struct Message {
@@ -482,8 +708,8 @@ class FrameService {
   }
 
   // Renders frame `number`, at `time_code`, on the stage: syncs and
-  // commits it, says so, then finishes it, each product's film sent as it
-  // is merged.
+  // commits it, says so, then finishes it, each product's partial films
+  // sent as its devices render it.
   void Render(std::uint32_t number, std::optional<double> time_code) {
     auto rendered = stage_->StartFrame(time_code).and_then([&] {
       return outbox_->Post([number](cluster::Connection& connection) {
@@ -607,8 +833,10 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   }
   // Destroyed after the stage, whose products take their passes from it.
   Outbox outbox(connection);
-  FrameFeeds feeds(outbox, static_cast<std::uint32_t>(
-                               std::max<std::size_t>(node.devices.size(), 1)));
+  FrameFeeds feeds(
+      outbox,
+      static_cast<std::uint32_t>(std::max<std::size_t>(node.devices.size(), 1)),
+      run->film_interval, clock);
   const auto start = clock();
   auto stage = open(run->scene, run->settings, feeds);
   const auto loaded = clock();

@@ -205,9 +205,11 @@ struct ProductTracking {
 // when a checkpoint does. A product whose counter was stopped, as a run
 // asked to stop stops it, is merged, and not denoised. A product whose
 // tracking gives it a feed, as on a render node, takes its passes from the
-// feed, whatever their number, and hands its merged film to the tracking's
-// ProductPasses instead of denoising it: whoever handed the passes out
-// folds the films and denoises them.
+// feed, whatever their number, and its devices swap and zero into their
+// films, which the tracking's ProductPasses takes as partial films while
+// they render and once more as the product ends (device::PartialFilms),
+// instead of merging and denoising them: whoever handed the passes out
+// folds the partial films and denoises them.
 class RenderPass final : public pxr::HdRenderPass {
  public:
   // Renders on `devices`, which outlive it. `collection` is Hydra's and
@@ -282,16 +284,18 @@ class RenderPass final : public pxr::HdRenderPass {
 
   // Ends the tracking of `prepared`'s product, which ended as `end`, the
   // last device at `returned`, and, unless it failed or never started,
-  // merges its films and hands them to the tracking's ProductPasses, if
-  // any, or else denoises the merge unless the product was stopped. Gives
-  // the merge's or the denoise's failure.
+  // merges its films and denoises the merge unless the product was
+  // stopped; with the tracking's ProductPasses, it leaves the films to it,
+  // which takes their last partial film as `prepared` goes. Gives the
+  // merge's or the denoise's failure.
   [[nodiscard]] std::expected<void, core::Error> Conclude(
       Prepared& prepared, ProductEnd end,
       std::chrono::steady_clock::time_point returned);
   // Merges the films of `prepared`'s product, which ended as `end`, the
   // last device at `returned`, keeping the render's and the merge's
   // figures in the product's statistics; fails with kUnavailable when no
-  // device took its passes. Gives the passes merged.
+  // device took its passes. Gives the passes merged: none with the
+  // tracking's ProductPasses, which merges the films itself.
   [[nodiscard]] std::expected<device::PassRanges, core::Error> Merge(
       Prepared& prepared, ProductEnd end,
       std::chrono::steady_clock::time_point returned);

@@ -55,12 +55,13 @@ struct LoadOptions {
   // or empty for the current directory. An absolute productName is
   // written where it says.
   std::string directory;
-  // Where the products' sample passes come from, and their merged films
+  // Where the products' sample passes come from, and their partial films
   // go, when another machine hands the passes out, as a render node's do
   // (include/umbra/device/product_passes.h); null for a local render, whose
   // products take their passes from counters of their own. It outlives the
   // session. With it, a product is neither denoised nor checked to have
-  // rendered every pass: its film is handed to it instead.
+  // rendered every pass: its devices swap and zero, and it takes their
+  // films as partial films instead.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
 };
 

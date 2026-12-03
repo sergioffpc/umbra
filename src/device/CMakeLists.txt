@@ -21,6 +21,7 @@ umbra_add_module(
   image.cc
   pass_counter.cc
   pass_ranges.cc
+  product_passes.cc
   DEPENDS
   core
   LINK

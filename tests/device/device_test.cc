@@ -27,7 +27,11 @@
 // memory follows the ranges of passes its film gains, never the samples
 // per pixel asked for, which may be more than a machine holds, and when it
 // rings the bell of each copy request it answers, once, which is what a
-// checkpoint waits on.
+// checkpoint waits on. On a render node, the devices swap and zero: the
+// partial films taken while they render are right when each holds the
+// mean of exactly the passes of its ranges, and folding them all, in the
+// order they come, gives the count-weighted mean of every pass, each pass
+// in one film only.
 
 #include "umbra/device/device.h"
 
@@ -40,7 +44,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string>
 #include <thread>
@@ -52,6 +58,7 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/image.h"
+#include "umbra/device/product_passes.h"
 
 namespace umbra::device {
 namespace {
@@ -468,6 +475,162 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   PassRanges all;
   static_cast<void>(MergeFilms(films, layout, {}, &all));
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
+}
+
+// What tells the devices of a test when a partial film is due: every
+// `every`th batch of any device, as `asks` says, and a device that has
+// handed its film over has the partial film taken at once, through
+// `taken`.
+class EveryFewBatches final : public FilmSchedule {
+ public:
+  EveryFewBatches(std::uint32_t every, std::function<void()> ask,
+                  std::function<void()> take)
+      : every_(every), ask_(std::move(ask)), take_(std::move(take)) {}
+
+  void AfterBatch() override {
+    if (batches_.fetch_add(1) % every_ == every_ - 1) {
+      ask_();
+    }
+  }
+
+  void AfterHandOver() override { take_(); }
+
+ private:
+  std::uint32_t every_;
+  std::function<void()> ask_;
+  std::function<void()> take_;
+  // The batches rendered so far, by every device.
+  std::atomic<std::uint32_t> batches_{0};
+};
+
+// The mean of SampleOf at `value` over the passes of `ranges`.
+double MeanOf(const PassRanges& ranges, std::size_t value) {
+  double sum = 0.0;
+  for (const PassBatch& range : ranges.ranges()) {
+    for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
+      sum += static_cast<double>(SampleOf(pass, value));
+    }
+  }
+  return sum / static_cast<double>(ranges.passes());
+}
+
+// Two devices of a render node render a product, swap and zero, a partial
+// film asked for every few batches, as a render node does every T, and
+// taken once a device has handed its film over: each partial film holds
+// the mean of SampleOf over exactly its passes, and the coordinator's fold
+// of them all, in the order they come, holds every pass once, and the mean
+// of SampleOf over every pass, up to the rounding of the merges.
+TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
+  constexpr std::uint32_t kPasses = 4096;
+  PassCounter passes(kPasses);
+  CopyRequest requests;
+  FrameParameters frame;
+  frame.copies = &requests;
+  std::array<HostFilm, 2> films;
+  const FilmLayout layout = TwoPixels();
+  const std::size_t floats = layout.floats;
+  std::vector<float> buffer(floats, 0.0F);
+  const std::array vars = {ColorOf(buffer)};
+  PartialFilms partial(films, layout, vars, requests);
+  const auto device = [&](HostFilm& host, std::uint32_t size) {
+    FilmHandOff hand_off(frame, host);
+    std::vector<float> film(floats, -1.0F);
+    BatchLog unrecorded;
+    const auto copy = [&](std::span<float> into) {
+      std::ranges::copy(film, into.begin());
+      return std::expected<void, core::Error>();
+    };
+    const std::expected<void, core::Error> rendered = passes.ForEachBatch(
+        size, unrecorded,
+        [&](PassBatch batch) -> std::expected<void, core::Error> {
+          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+            const PassCounts counts{
+                .before = hand_off.passes() + (pass - batch.first),
+                .batch = 1,
+            };
+            for (std::size_t value = 0; value < floats; ++value) {
+              film.at(value) =
+                  UpdateMean(film.at(value), SampleOf(pass, value), counts);
+            }
+          }
+          return hand_off.AfterBatch(batch, floats, copy);
+        });
+    EXPECT_TRUE(rendered.has_value());
+    EXPECT_TRUE(hand_off.AtTheEnd(floats, copy).has_value());
+  };
+  // The coordinator's film, and the passes it holds, which the devices'
+  // threads fold into, one at a time.
+  std::mutex folding;
+  std::vector<float> folded(floats, 0.0F);
+  const std::array folded_vars = {ColorOf(folded)};
+  PassRanges folded_ranges;
+  std::uint64_t folded_passes = 0;
+  std::uint64_t partial_films = 0;
+  const FilmSink send = [&](std::span<const FilmVar> planes,
+                            const PassRanges& ranges) {
+    const std::scoped_lock lock(folding);
+    ++partial_films;
+    ASSERT_EQ(planes.size(), 1U);
+    for (std::size_t value = 0; value < floats; ++value) {
+      EXPECT_NEAR(planes.front().pixels[value], MeanOf(ranges, value), 1e-3);
+    }
+    PassRanges all = folded_ranges;
+    all.Add(ranges);
+    EXPECT_EQ(all.passes(), folded_ranges.passes() + ranges.passes())
+        << "a pass in two partial films";
+    folded_ranges = all;
+    // The film's means, laid out as the layout's one plane.
+    const std::span<const float> means = planes.front().pixels;
+    folded_passes += MergeFilm({.means = means, .passes = ranges.passes()},
+                               folded_passes, layout, folded_vars);
+  };
+
+  EveryFewBatches schedule(
+      7, [&] { partial.Ask(); },
+      [&] { static_cast<void>(partial.Take(send)); });
+  frame.partial_films = &schedule;
+  {
+    const std::jthread first([&] { device(films.at(0), 3); });
+    const std::jthread second([&] { device(films.at(1), 5); });
+  }
+  // What the devices handed over after the last take: the last film.
+  static_cast<void>(partial.Take(send));
+
+  EXPECT_GT(partial_films, 1U);
+  EXPECT_EQ(folded_passes, kPasses);
+  EXPECT_EQ(folded_ranges, (PassRanges{{.first = 0, .end = kPasses}}));
+  for (std::size_t value = 0; value < floats; ++value) {
+    EXPECT_NEAR(folded.at(value), MeanOf(folded_ranges, value), 1e-3);
+  }
+}
+
+// A device that hands its film over twice before the host takes it: the
+// host holds one film of both hand-overs, weighted by their passes, and
+// the take leaves it with none.
+TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
+  HostFilm film;
+  const auto filled = [](float value) {
+    return [value](std::span<float> into) {
+      std::ranges::fill(into, value);
+      return std::expected<void, core::Error>();
+    };
+  };
+  ASSERT_TRUE(film.Add(4, PassRanges{{.first = 0, .end = 1}}, filled(4.0F))
+                  .has_value());
+  ASSERT_TRUE(film.Add(4, PassRanges{{.first = 1, .end = 4}}, filled(0.0F))
+                  .has_value());
+  std::vector<float> means;
+  PassRanges ranges;
+  film.Take([&](const FilmView& view) {
+    means.assign(view.means.begin(), view.means.end());
+    ranges = *view.ranges;
+  });
+  std::uint64_t left = 1;
+  film.Read([&](const FilmView& view) { left = view.passes; });
+
+  EXPECT_EQ(means, (std::vector<float>(4, 1.0F)));
+  EXPECT_EQ(ranges, (PassRanges{{.first = 0, .end = 4}}));
+  EXPECT_EQ(left, 0U);
 }
 
 // A checkpoint waits for the devices' copies on a bell: a device rings the
