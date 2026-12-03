@@ -417,7 +417,6 @@ void Members::End() {
       SendEmpty(*member, MessageKind::kEnd);
     }
   }
-  Close();
 }
 
 void Members::Close() {

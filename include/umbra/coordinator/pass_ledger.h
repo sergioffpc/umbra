@@ -71,6 +71,9 @@ class PassLedger {
   // Whether a pass is left to hand out: returned, or never handed out.
   [[nodiscard]] bool HasPassesLeft() const;
 
+  // The passes left to hand out: returned, or never handed out.
+  [[nodiscard]] std::uint64_t PassesLeft() const;
+
   // Whether any render node holds a pass, which may still come back.
   [[nodiscard]] bool IsHeld() const;
 

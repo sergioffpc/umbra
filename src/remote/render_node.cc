@@ -51,6 +51,17 @@
 // 7. Every kHeartbeatInterval of the clock, a thread of its own posts a
 //    heartbeat through the Outbox: the frame, and the passes each of its
 //    feeds' devices have rendered so far (PassFeed::Rendered).
+// 8. Once a frame is finished, the frame's thread waits for the next
+//    announcement, then posts the frame's figures (kFigures): the stage's
+//    of the frame finished last, each device's by its name, its waits for
+//    passes summed with the wait from the finish to the announcement, the
+//    feeds' film wait, its peak RSS, and its machine's state over the span
+//    from the frame's sync on, a SystemMeter started as the sync starts.
+//    A device waiting for passes marks, once its film is handed over, the
+//    time films had spent going out so far; as it is given passes, the
+//    time they spent since is its film wait. As the run ends (kEnd), the
+//    last frame's figures go the same way, and the render node waits for
+//    the coordinator to close; a clean leave carries them in its kLeave.
 
 #include "umbra/remote/render_node.h"
 
@@ -81,6 +92,7 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/system_figures.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
@@ -91,6 +103,9 @@
 #include "umbra/remote/blocks.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/frame_summary.h"
 #include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -217,6 +232,7 @@ class FrameFeeds final : public device::ProductPasses {
     asking_ = Asking::kNo;
     commit_ = Commit::kPending;
     fit_ = 0;
+    film_wait_ = {};
   }
 
   // The frame is committed on every device, `fit` of which fit it: asks
@@ -259,6 +275,35 @@ class FrameFeeds final : public device::ProductPasses {
       feeds_.at(block.product.product)->blocks().Give(block.passes);
     }
     AskIfDue();
+  }
+
+  // An instant on the clock of the films' sends: when it was, and the
+  // time films had spent going out by then.
+  struct Mark {
+    std::chrono::steady_clock::time_point when;
+    std::chrono::steady_clock::duration sending{};
+  };
+
+  // Now, on the clock of the films' sends.
+  [[nodiscard]] Mark SendMark() const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return MarkAt(std::chrono::steady_clock::now());
+  }
+
+  // A device waited for passes from `start` until now: the time a film
+  // went out meanwhile counts into the frame's film wait.
+  void WaitedSince(const Mark& start) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    const Mark now = MarkAt(std::chrono::steady_clock::now());
+    film_wait_ += now.sending - start.sending;
+  }
+
+  // The time the devices waited for passes, since the frame began, while a
+  // film was going out, summed over the devices.
+  [[nodiscard]] std::chrono::steady_clock::duration film_wait() const
+      UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return film_wait_;
   }
 
   // The heartbeat: the frame, and the passes finished of each of its
@@ -605,9 +650,44 @@ class FrameFeeds final : public device::ProductPasses {
                                        found - films_.begin()));
   }
 
+  // The mark of `when`, on the clock of the films' sends.
+  [[nodiscard]] Mark MarkAt(std::chrono::steady_clock::time_point when) const
+      UMBRA_REQUIRES(mutex_) {
+    return {
+        .when = when,
+        .sending = sent_time_ + (sending_since_.has_value()
+                                     ? when - *sending_since_
+                                     : std::chrono::steady_clock::duration{}),
+    };
+  }
+
+  // A film is going out from now.
+  void StartSending() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    sending_since_ = std::chrono::steady_clock::now();
+  }
+
+  // The film going out is out: its time counts into the films' clock.
+  void EndSending() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    if (sending_since_.has_value()) {
+      sent_time_ += std::chrono::steady_clock::now() - *sending_since_;
+      sending_since_.reset();
+    }
+  }
+
+  // Takes what the devices handed over of `product` from `partial`, merged,
+  // and sends it, its planes where they lie, as a send the films' clock
+  // counts.
+  void SendTaken(device::PartialFilms& partial, ProductFrame product) {
+    StartSending();
+    SendMerged(partial, product);
+    EndSending();
+  }
+
   // Takes what the devices handed over of `product` from `partial`, merged,
   // and sends it, its planes where they lie.
-  void SendTaken(device::PartialFilms& partial, ProductFrame product) {
+  void SendMerged(device::PartialFilms& partial, ProductFrame product) {
     const auto send = [&](std::span<const device::FilmVar> planes,
                           const device::PassRanges& ranges) {
       UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
@@ -666,6 +746,13 @@ class FrameFeeds final : public device::ProductPasses {
   // Whether the render node leaves, after which no feed hands out a pass.
   enum class Leaving : std::uint8_t { kNo, kYes };
   Leaving leaving_ UMBRA_GUARDED_BY(mutex_) = Leaving::kNo;
+  // The time films have spent going out, those sent whole; and since when
+  // the one going out goes, if one does. Real time: what a device waits.
+  std::chrono::steady_clock::duration sent_time_ UMBRA_GUARDED_BY(mutex_){};
+  std::optional<std::chrono::steady_clock::time_point> sending_since_
+      UMBRA_GUARDED_BY(mutex_);
+  // See film_wait().
+  std::chrono::steady_clock::duration film_wait_ UMBRA_GUARDED_BY(mutex_){};
   // Signalled when films_ or stopped_ changes; waits on mutex_ itself.
   std::condition_variable_any films_changed_;
   // The films' thread; last, so that it starts once the rest is made.
@@ -683,6 +770,9 @@ device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
                                        device::FeedIdle& idle) {
   // Says the film due before the device hands it over, so that the hand-over
   // finds it wanted.
+  // It also marks where the wait began, once the film is handed over, on
+  // the clock of the films' sends, so that the part of the wait a film of
+  // the render node's spent going out counts as a wait for it.
   class Waiting final : public device::FeedIdle {
    public:
     Waiting(FrameFeeds& owner, std::size_t index, device::FeedIdle& idle)
@@ -690,16 +780,29 @@ device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
     void BeforeWait() override {
       owner_->Waiting(index_);
       idle_->BeforeWait();
+      if (!start_.has_value()) {
+        start_ = owner_->SendMark();
+      }
+    }
+
+    // Where the wait began, if it did.
+    [[nodiscard]] const std::optional<FrameFeeds::Mark>& start() const
+        UMBRA_LIFETIMEBOUND {
+      return start_;
     }
 
    private:
     FrameFeeds* owner_;
     std::size_t index_;
     device::FeedIdle* idle_;
+    std::optional<FrameFeeds::Mark> start_;
   };
   owner_->AskIfDue();
   Waiting waiting(*owner_, index_, idle);
   const device::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
+  if (waiting.start().has_value()) {
+    owner_->WaitedSince(*waiting.start());
+  }
   owner_->AskIfDue();
   return batch;
 }
@@ -789,12 +892,14 @@ class FrameService {
   FrameService(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
                Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const RunMessage& run UMBRA_LIFETIME_CAPTURE_BY_THIS,
+               const RenderNode& node UMBRA_LIFETIME_CAPTURE_BY_THIS,
                NodeStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
                FrameFeeds& feeds UMBRA_LIFETIME_CAPTURE_BY_THIS,
                std::stop_token leave)
       : connection_(&connection),
         outbox_(&outbox),
         run_(&run),
+        node_(&node),
         stage_(&stage),
         feeds_(&feeds),
         leave_(std::move(leave)) {}
@@ -853,6 +958,20 @@ class FrameService {
       return left;
     }
     return std::nullopt;
+  }
+
+  // The run has ended, the last frame's figures posted: the coordinator
+  // closes the connection once it has read them, which a close of this
+  // end's could drop. One that does not within kSilence is not waited for.
+  void AwaitCoordinatorClose() {
+    const auto until = std::chrono::steady_clock::now() + kSilence;
+    while (std::chrono::steady_clock::now() < until) {
+      const auto received = connection_->Receive(kPoll);
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return;
+      }
+    }
+    connection_->Close();
   }
 
   // How the run ends once the frames' thread has left it, saying so; none
@@ -959,10 +1078,15 @@ class FrameService {
   // run while it renders, finishes it and waits for the next announcement.
   // A failure, or a mismatch of products, ends the frames: the calling
   // thread ends the run.
+  //
+  // Once a frame is finished, its figures go as it ends: with the next
+  // announcement, or the run's end, or with the leave of a render node
+  // that leaves cleanly. Its devices waited for work from its finish to
+  // its end.
   void Frames() {
     auto announced = NextAnnounced();
     if (!announced.has_value()) {
-      SayLeaving();
+      SayLeaving(std::nullopt);
       return;
     }
     // The products of the frame synced next, or why its sync failed.
@@ -979,9 +1103,8 @@ class FrameService {
                     std::string(rendered.error().message()));
         return;
       }
-      announced = NextAnnounced();
+      announced = AwaitNextReporting(number);
       if (!announced.has_value()) {
-        SayLeaving();
         return;
       }
       if (announced->frame != number + 1) {
@@ -991,6 +1114,24 @@ class FrameService {
       }
       synced = std::move(next_);
     }
+  }
+
+  // Frame `number` is finished: waits for the next announcement, and gives
+  // it, then sends the frame's figures; none once the run ends, or the
+  // render node leaves, after which the figures went as the run ended, or
+  // with the leave.
+  [[nodiscard]] std::optional<FrameAnnouncement> AwaitNextReporting(
+      std::uint32_t number) {
+    const auto finished = std::chrono::steady_clock::now();
+    std::optional<FrameAnnouncement> announced = NextAnnounced();
+    RenderNodeFigures figures =
+        FiguresOf(number, std::chrono::steady_clock::now() - finished);
+    if (announced.has_value() || !IsLeaving()) {
+      PostFigures(std::move(figures));
+    } else {
+      SayLeaving(std::move(figures));
+    }
+    return announced;
   }
 
   // Whether frame `announced`, whose sync gave `synced`, can render: it
@@ -1019,7 +1160,101 @@ class FrameService {
   [[nodiscard]] std::expected<std::vector<std::string>, core::Error> Sync(
       std::uint32_t number) {
     feeds_->Prepare(number);
+    next_span_.emplace();
     return stage_->SyncFrame(run_->time_codes.at(number));
+  }
+
+  // The figures of frame `number`, finished, whose devices then waited
+  // `tail` for it to end; the load with the first frame's.
+  [[nodiscard]] RenderNodeFigures FiguresOf(
+      std::uint32_t number, std::chrono::steady_clock::duration tail) {
+    const render::FrameStatistics stage = stage_->FrameFigures();
+    RenderNodeFigures figures;
+    figures.frame = number;
+    if (load_ == Load::kToSend) {
+      figures.load = stage_->LoadFigures();
+      load_ = Load::kSent;
+    }
+    figures.sync = stage.sync;
+    figures.commit = stage.commit.time;
+    for (std::size_t index = 0; index < node_->devices.size(); ++index) {
+      figures.devices.push_back(
+          DeviceFiguresOf(stage, index, render::PhaseTime(tail)));
+    }
+    figures.film_wait = feeds_->film_wait();
+    if (const auto link = connection_->link(); link.has_value()) {
+      figures.send_buffer_ceiling = link->send_buffer_ceiling;
+    }
+    if (span_.has_value()) {
+      figures.time = std::chrono::steady_clock::now() - span_->start;
+      figures.system = span_->meter.Read();
+    }
+    figures.peak_rss_bytes = render::PeakRssBytes();
+    figures.scene_file_system =
+        std::string(core::NetworkFileSystemOf(run_->scene));
+    return figures;
+  }
+
+  // The figures of the `index`th device of the render node over the frame
+  // `stage` measured, whose devices waited `tail` from its finish to its
+  // end: its commit and fit, as the stage measured them, or as it
+  // committed when the stage measured nothing, and its render of each
+  // product, its waits summed, the tail with them for a device that fit.
+  [[nodiscard]] DeviceFigures DeviceFiguresOf(
+      const render::FrameStatistics& stage, std::size_t index,
+      render::PhaseTime tail) const {
+    DeviceFigures device{
+        .name = node_->devices.at(index).name,
+        .fit = render::CommitFit::kFits,
+        .commit = {},
+        .products = {},
+        .waiting = {},
+    };
+    if (index < committed_.size()) {
+      device.fit = committed_.at(index).fit == DeviceFit::kFits
+                       ? render::CommitFit::kFits
+                       : render::CommitFit::kSatOut;
+      device.commit.held_bytes = committed_.at(index).held_bytes;
+    }
+    const auto commit =
+        std::ranges::find(stage.commit.by_device, device.name,
+                          &render::DeviceCommitStatistics::name);
+    if (commit != stage.commit.by_device.end()) {
+      device.fit = commit->fit;
+      device.commit = commit->figures;
+    }
+    if (device.fit == render::CommitFit::kSatOut) {
+      return device;
+    }
+    for (const render::ProductStatistics& product : stage.products) {
+      const auto rendered =
+          std::ranges::find(product.render.devices, device.name,
+                            &render::DeviceRenderStatistics::name);
+      DeviceProductFigures& figures = device.products.emplace_back();
+      if (rendered != product.render.devices.end()) {
+        figures = {
+            .passes = rendered->passes,
+            .time = rendered->time,
+            .waiting = rendered->waiting,
+        };
+      }
+      device.waiting += figures.waiting;
+    }
+    device.waiting += tail;
+    return device;
+  }
+
+  // Sends `figures` through the outbox, after what it holds.
+  void PostFigures(RenderNodeFigures figures) {
+    UMBRA_LOG_DEBUG(kCluster, "figures: frame {} sent", figures.frame);
+    if (auto sent = outbox_->Post(
+            [figures = std::move(figures)](cluster::Connection& connection) {
+              return Send(connection, figures);
+            });
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "the figures not sent: {}",
+                      sent.error().message());
+    }
   }
 
   // Renders frame `number`, synced, of `products` products: commits it on
@@ -1028,11 +1263,14 @@ class FrameService {
   // film sent as it is merged.
   [[nodiscard]] std::expected<void, core::Error> Render(std::uint32_t number,
                                                         std::size_t products) {
+    span_ = std::move(next_span_);
+    next_span_.reset();
     feeds_->Begin(number, products);
     const auto committed = stage_->CommitFrame();
     if (!committed.has_value()) {
       return std::unexpected(committed.error());
     }
+    committed_ = *committed;
     const auto fit = static_cast<std::uint32_t>(
         std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
     // A commit that cannot be said is the connection's failure, which the
@@ -1061,7 +1299,7 @@ class FrameService {
   // thread end it.
   void Leave(const std::string& reason) {
     UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}", reason);
-    PostLeave({.reason = reason, .message = {}});
+    PostLeave({.reason = reason, .message = {}, .figures = {}});
     SetState(FrameState::kFailed);
   }
 
@@ -1080,14 +1318,22 @@ class FrameService {
       }
     }
     UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}: {}", reason, message);
-    PostLeave({.reason = reason, .message = message});
+    PostLeave({.reason = reason, .message = message, .figures = {}});
     SetState(FrameState::kFailed);
   }
 
+  // Whether the render node leaves the run cleanly, which has not ended.
+  [[nodiscard]] bool IsLeaving() const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return leaving_.has_value() && ended_ == Ended::kNo;
+  }
+
   // Once the frames are done with, as the render node leaves cleanly:
-  // says why (kLeave), its films sent, and has the calling thread end the
-  // run. Nothing when it does not leave.
-  void SayLeaving() UMBRA_EXCLUDES(mutex_) {
+  // says why (kLeave), its films sent, with `figures`, those of the frame
+  // it leaves, if any, and has the calling thread end the run. Nothing when
+  // it does not leave.
+  void SayLeaving(std::optional<RenderNodeFigures> figures)
+      UMBRA_EXCLUDES(mutex_) {
     std::string reason;
     {
       const std::scoped_lock lock(mutex_);
@@ -1096,7 +1342,11 @@ class FrameService {
       }
       reason = *leaving_;
     }
-    PostLeave({.reason = std::move(reason), .message = {}});
+    PostLeave({
+        .reason = std::move(reason),
+        .message = {},
+        .figures = std::move(figures),
+    });
     SetState(FrameState::kLeft);
   }
 
@@ -1127,7 +1377,8 @@ class FrameService {
 
   // Ends the run as `how`: the feeds hand out nothing more, the frame's
   // thread waits for no announcement, and returns once its frame, if any,
-  // has finished.
+  // has finished, and, for a run the coordinator ended, once the
+  // coordinator has closed the connection, the last figures read.
   RunEnd End(RunEnd how) {
     feeds_->Stop();
     {
@@ -1136,6 +1387,9 @@ class FrameService {
     }
     changed_.notify_all();
     rendering_.reset();
+    if (how == RunEnd::kRunEnded) {
+      AwaitCoordinatorClose();
+    }
     return how;
   }
 
@@ -1149,11 +1403,28 @@ class FrameService {
     state_ = state;
   }
 
+  // The span of a frame on the render node, from the start of its sync:
+  // the state of the system over it, and its start.
+  struct FrameSpan {
+    core::SystemMeter meter;
+    std::chrono::steady_clock::time_point start =
+        std::chrono::steady_clock::now();
+  };
+
   cluster::Connection* connection_;
   Outbox* outbox_;
   const RunMessage* run_;
+  const RenderNode* node_;
   NodeStage* stage_;
   FrameFeeds* feeds_;
+  // On the frame's thread alone: the spans of the frame rendering and of
+  // the frame synced ahead, the commit of the frame rendering, each
+  // device's, and whether the load has gone with a frame's figures.
+  std::optional<FrameSpan> span_;
+  std::optional<FrameSpan> next_span_;
+  std::vector<DeviceCommit> committed_;
+  enum class Load : std::uint8_t { kToSend, kSent };
+  Load load_ = Load::kToSend;
   // Requested when the render node is to leave the run.
   std::stop_token leave_;
   // When the calling thread found that the render node had left, its
@@ -1224,7 +1495,9 @@ std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
 RunEnd LeaveBeforeJoining(cluster::Connection& connection,
                           const std::string& reason) {
   UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
-  if (auto sent = Send(connection, NodeLeave{.reason = reason, .message = {}});
+  if (auto sent =
+          Send(connection,
+               NodeLeave{.reason = reason, .message = {}, .figures = {}});
       !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
   }
@@ -1298,7 +1571,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   // it reads go.
   const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
                              std::cref(clock));
-  return FrameService(connection, outbox, *run, **stage, feeds,
+  return FrameService(connection, outbox, *run, node, **stage, feeds,
                       std::move(leave))
       .Run();
 }

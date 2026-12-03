@@ -5,7 +5,10 @@
 // product: where each began and how long it took, recorded in the device's
 // own memory while it renders, and read by the host once the device has
 // returned, for the trace the render pass writes and the time of the render
-// (docs/adr/0023-phases-are-timed-and-reported.md). See
+// (docs/adr/0023-phases-are-timed-and-reported.md). Traced or not, it also
+// counts the passes the device rendered and the time it waited for passes
+// its feed did not have yet, which a render node reports to its
+// coordinator for each device (include/umbra/remote/render_node_figures.h). See
 // include/umbra/device/pass_counter.h for sample passes and the batches
 // devices take them in.
 
@@ -95,6 +98,24 @@ class BatchLog {
     return time_;
   }
 
+  // Counts `passes` more rendered, whether it records or not: an add, no
+  // clock.
+  void Count(std::uint32_t passes) [[clang::nonblocking]] { passes_ += passes; }
+
+  // Adds `wait` to the time the device waited for passes, its feed empty
+  // (PassFeed::TakeOrIdle), whether it records or not.
+  void Waited(std::chrono::steady_clock::duration wait) { waited_ += wait; }
+
+  // The passes the device rendered of the product, every batch counted.
+  [[nodiscard]] std::uint64_t passes() const { return passes_; }
+
+  // The time the device waited for passes of the product: on a render
+  // node, for blocks to arrive, from the coordinator, or for the
+  // product's end; none on a counter of its own, which never waits.
+  [[nodiscard]] std::chrono::steady_clock::duration waited() const {
+    return waited_;
+  }
+
  private:
   // The batches it has room for: at most the product's samples per pixel.
   std::size_t capacity_ = 0;
@@ -104,6 +125,10 @@ class BatchLog {
   std::size_t count_ = 0;
   // See time().
   std::chrono::steady_clock::duration time_{};
+  // See passes().
+  std::uint64_t passes_ = 0;
+  // See waited().
+  std::chrono::steady_clock::duration waited_{};
 };
 
 }  // namespace umbra::device

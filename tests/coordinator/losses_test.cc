@@ -27,8 +27,10 @@
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/ext/json/json.h"
 
 namespace umbra::coordinator {
 namespace {
@@ -128,6 +130,64 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 3);
+}
+
+// A render node lost mid-frame sends no figures of it: its entry in the
+// frame's report, and in its line of stats.jsonl, says it was lost and
+// holds what the coordinator measured alone: the passes folded from its
+// films, the bytes it sent, the passes that returned, and why. The other
+// render node's carries the figures it sent as the run ended.
+TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorsMeasuresOnly) {
+  CoordinatorRun run(3, 1, std::chrono::milliseconds(1000));
+  FakeRenderNode lost(run.network(), 2, 0, "render-01");
+  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(lost.Join().has_value());
+  ASSERT_EQ(lost.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
+  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
+  lost.SendFilm(0, 0, 1);
+  lost.Vanish();
+  other.SendFilm(0, 2, 3);
+  RenderTheRest(other, 3, 2);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->frames.size(), 1U);
+  const FrameReport& report = figures->frames.front();
+  ASSERT_EQ(report.render_nodes.size(), 2U);
+
+  const RenderNodeFrame& gone = report.render_nodes.at(0);
+  EXPECT_EQ(gone.host, "render-01");
+  EXPECT_EQ(gone.lost, RenderNodeFrame::Lost::kYes);
+  EXPECT_FALSE(gone.figures.has_value());
+  EXPECT_EQ(gone.measures.passes, 1U);
+  EXPECT_EQ(gone.measures.films, 1U);
+  EXPECT_EQ(gone.measures.passes_returned, 1U);
+  EXPECT_GT(gone.measures.received_bytes, 0U);
+  const auto line = ext::json::Serialize(RenderNodeOf(gone));
+  ASSERT_TRUE(line.has_value());
+  EXPECT_NE(line->find(R"("lost":true)"), std::string::npos) << *line;
+  EXPECT_NE(line->find(R"("passes":1,)"), std::string::npos) << *line;
+  EXPECT_NE(line->find(R"("passes_returned":1)"), std::string::npos) << *line;
+  EXPECT_NE(line->find(R"("reason":)"), std::string::npos) << *line;
+  EXPECT_EQ(line->find("sync"), std::string::npos) << *line;
+  EXPECT_EQ(line->find("devices"), std::string::npos) << *line;
+
+  const RenderNodeFrame& stayed = report.render_nodes.at(1);
+  EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
+  EXPECT_TRUE(stayed.gone.empty());
+  ASSERT_TRUE(stayed.figures.has_value());
+  EXPECT_EQ(stayed.figures->frame, 0U);
+  EXPECT_EQ(stayed.measures.passes, 2U);
+  const auto kept = ext::json::Serialize(RenderNodeOf(stayed));
+  ASSERT_TRUE(kept.has_value());
+  EXPECT_EQ(kept->find("lost"), std::string::npos) << *kept;
+  EXPECT_NE(kept->find(R"("sync":)"), std::string::npos) << *kept;
+  EXPECT_NE(kept->find(R"("devices":[{"name":"cpu0")"), std::string::npos)
+      << *kept;
 }
 
 // The first render node sends a film of its whole block, then is lost: it

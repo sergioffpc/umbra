@@ -318,6 +318,11 @@ struct DeviceRenderStatistics {
   // batch taken to its film handed to the host, the slowest device's being
   // about the render's.
   PhaseTime time{};
+  // Of that time, how long it waited for passes it did not have yet: on a
+  // render node, for a block from the coordinator, or for the product's
+  // end (include/umbra/remote/render_node.h); none on a local render,
+  // whose counter never keeps a device waiting.
+  PhaseTime waiting{};
 };
 
 // The render of a product: its sample passes, taken by every device from

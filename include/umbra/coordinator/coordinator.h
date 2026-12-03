@@ -104,6 +104,17 @@
 // second between two films; the lines show in the same order as the
 // display.
 //
+// Figures. A render node sends its figures of a frame once the frame is
+// over for it, as the next is announced or the run ends
+// (include/umbra/remote/render_node_figures.h); the coordinator keeps
+// them, and once the frame's products are written and every render node
+// that rendered it has sent them, or is gone, it reports the frame: its
+// summary line at info, its hints, and the report the request's
+// `frame_ended` writes as a line of `stats.jsonl`
+// (include/umbra/coordinator/frame_report.h). After kEnd it waits for the
+// last frame's figures, at most kSilence, before it closes the
+// connections.
+//
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
 // the coordinator sending each a heartbeat every second, when a send to it
@@ -131,6 +142,7 @@
 #include <vector>
 
 #include "umbra/cluster/transport.h"
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/pass_ranges.h"
@@ -147,6 +159,11 @@ namespace umbra::coordinator {
 // run, before it denoises and writes its products; it may wait, which
 // holds the write, and the films of its products, so long.
 using FrameWriting = std::function<void(std::uint32_t frame)>;
+
+// Called on the coordinator's thread with the report of each frame, once
+// the frame is over, in the order of the frames: what its line of
+// `stats.jsonl` is written from.
+using FrameEnded = std::function<void(const FrameReport& report)>;
 
 // Whether render nodes may join a run from a cluster (--cluster).
 enum class Cluster : std::uint8_t {
@@ -179,6 +196,8 @@ struct RunRequest {
   render::Display* UMBRA_NULLABLE display = nullptr;
   // Called as each frame's write starts, if set.
   FrameWriting writing;
+  // Called with each frame's report, if set.
+  FrameEnded frame_ended;
   // Whether render nodes may join from a cluster: see Cluster.
   Cluster cluster = Cluster::kNo;
 };
@@ -200,8 +219,9 @@ struct ProductFrameFigures {
   std::uint64_t films = 0;
 };
 
-// A render node that took part in the run.
-struct RenderNodeFigures {
+// A render node that took part in the run: what the coordinator kept of
+// it over the run. Its figures of each frame are in each frame's report.
+struct RenderNodeRun {
   // Its number in the run, from 1, which names it in the log.
   std::uint32_t number = 0;
   // Its host and devices, as it joined.
@@ -233,7 +253,9 @@ struct RunFigures {
   // Every product frame, frame after frame, each in the products' order.
   std::vector<ProductFrameFigures> products;
   // The render nodes that joined, in the order they did.
-  std::vector<RenderNodeFigures> render_nodes;
+  std::vector<RenderNodeRun> render_nodes;
+  // The report of every frame, in their order.
+  std::vector<FrameReport> frames;
   // The render nodes refused, or that could not open the stage, in the
   // order they were.
   std::vector<TurnedAway> turned_away;

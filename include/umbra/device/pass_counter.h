@@ -33,7 +33,8 @@
 // The loop every device renders a product with, PassCounter::ForEachBatch,
 // takes the batches from the counter, records each into the device's
 // BatchLog when a trace asks for it (see include/umbra/device/batch_log.h),
-// and counts it into the product's progress.
+// and counts it into the product's progress. Traced or not, the log counts
+// the passes, and the time a feed kept the device waiting.
 
 #ifndef UMBRA_DEVICE_PASS_COUNTER_H_
 #define UMBRA_DEVICE_PASS_COUNTER_H_
@@ -44,6 +45,7 @@
 #include <cstdint>
 #include <memory>
 #include <new>
+#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -172,6 +174,10 @@ class PassCounter {
   // The number of passes: the product's samples per pixel.
   [[nodiscard]] std::uint32_t count() const { return count_; }
 
+  // Whether its devices take their batches from a feed rather than from
+  // its own count: on a worker or a render node.
+  [[nodiscard]] bool IsFed() const { return feed_ != nullptr; }
+
   // The passes taken: at most count(). It may grow while it is read, as
   // other threads take passes.
   [[nodiscard]] std::uint32_t taken() const;
@@ -290,8 +296,8 @@ class PassCounter {
     log.Allocate();
     const bool recording = log.IsRecording();
     IdleCall<Result, Idle> waiting(idle);
-    for (PassBatch batch = Next(size, waiting); !batch.IsEmpty();
-         batch = Next(size, waiting)) {
+    for (PassBatch batch = NextTimed(size, waiting, log); !batch.IsEmpty();
+         batch = NextTimed(size, waiting, log)) {
       if (!waiting.result().has_value()) {
         return waiting.result();
       }
@@ -307,6 +313,7 @@ class PassCounter {
             .time = std::chrono::steady_clock::now() - start,
         });
       }
+      log.Count(batch.size());
       if (progress_ != nullptr) {
         progress_->Add(batch.size());
       }
@@ -330,6 +337,11 @@ class PassCounter {
       if (result_.has_value()) {
         result_ = idle_();
       }
+      // The wait starts once the film is handed over: the hand-over is
+      // the device's work, not a wait.
+      if (!wait_start_.has_value()) {
+        wait_start_ = std::chrono::steady_clock::now();
+      }
     }
 
     // Success, or the first failure.
@@ -337,10 +349,37 @@ class PassCounter {
       return result_;
     }
 
+    // The time since the first BeforeWait after the last call, when the
+    // feed waited since; zero otherwise. Reads the clock only after a wait.
+    [[nodiscard]] std::chrono::steady_clock::duration TakeWait() {
+      if (!wait_start_.has_value()) {
+        return {};
+      }
+      const auto waited = std::chrono::steady_clock::now() - *wait_start_;
+      wait_start_.reset();
+      return waited;
+    }
+
    private:
     Idle idle_;
     Result result_;
+    // When the feed began to wait, since the last TakeWait; none when it
+    // has not.
+    std::optional<std::chrono::steady_clock::time_point> wait_start_;
   };
+
+  // Next, the time the feed waited for it, if it did, added to `log`.
+  template <typename Result, typename Idle>
+  [[nodiscard]] PassBatch NextTimed(std::uint32_t size,
+                                    IdleCall<Result, Idle>& idle,
+                                    BatchLog& log) {
+    const PassBatch batch = Next(size, idle);
+    if (const auto waited = idle.TakeWait();
+        waited != std::chrono::steady_clock::duration{}) {
+      log.Waited(waited);
+    }
+    return batch;
+  }
 
   // Keeps `rest`, and has the devices see it: see ContinueWith.
   void Keep(std::unique_ptr<PassFeed> rest);

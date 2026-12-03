@@ -291,6 +291,14 @@ std::vector<std::uint64_t> PercentagesOf(std::span<const std::uint64_t> parts,
   return percentages;
 }
 
+// The passes the `index`th device of `render` rendered: its film's, or, on
+// a render node, whose devices' films went in partial films, emptied as
+// each went, those its log counted.
+std::uint64_t RenderedPassesOf(const ProductRender& render, std::size_t index) {
+  return render.passes->IsFed() ? At(render.runs, index).batches.passes()
+                                : PassesOf(At(render.films, index));
+}
+
 // The part of `render`'s product of each of `devices` the frame statistics
 // list by name (see IsListedByName), from its film and its run, in the
 // devices' order; logs each at debug, with its share of the product's
@@ -309,10 +317,12 @@ std::vector<render::DeviceRenderStatistics> DevicesOf(
       continue;
     }
     indices.push_back(index);
+    const DeviceRun& run = At(render.runs, index);
     counted.push_back({
         .name = std::string(At(devices, index)->name()),
-        .passes = PassesOf(At(render.films, index)),
-        .time = At(render.runs, index).time,
+        .passes = RenderedPassesOf(render, index),
+        .time = run.time,
+        .waiting = run.batches.waited(),
     });
     passes.push_back(counted.back().passes);
   }

@@ -51,8 +51,18 @@
 //    and normal planes of its film, write its file from its film's planes
 //    where they lie, and free its films. The write's thread is the only
 //    user of the denoiser, one write at a time.
-// 6. Once the last write has ended, end the run (kEnd) for every render
-//    node accepted, and close every connection.
+// 6. Keep the figures each render node sends of each frame (kFigures, or
+//    with a clean kLeave), and what the coordinator measured of each over
+//    the frame: the passes and films folded, the bytes received, the rate,
+//    the passes returned, and whether it was lost or left. Once a frame's
+//    write has ended and every render node of it still in the run has sent
+//    its figures, which the loop looks at each round, or at the latest once
+//    the next frame has rendered, report the frame (FrameReport): its
+//    summary line, its hints, and the request's frame_ended.
+// 7. Once the last write has ended, end the run (kEnd) for every render
+//    node accepted, wait for their figures of the last frame, at most
+//    kSilence, report it, log each finding of the run's hints once, and
+//    close every connection.
 
 #include "umbra/coordinator/coordinator.h"
 
@@ -60,6 +70,7 @@
 #include <pxr/usd/usd/stage.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -68,6 +79,8 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -87,25 +100,33 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/film_fold.h"
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/pass_ledger.h"
 #include "umbra/coordinator/product_progress.h"
 #include "umbra/coordinator/products.h"
 #include "umbra/core/error.h"
+#include "umbra/core/io_wait.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
+#include "umbra/core/system_figures.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/ext/oiio/oiio.h"
 #include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node_figures.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/denoiser.h"
 #include "umbra/render/display.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/frame_summary.h"
+#include "umbra/render/hints.h"
 #include "umbra/render/product_file.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"
@@ -357,17 +378,60 @@ class FilmRelease {
   std::vector<Films> held_ UMBRA_GUARDED_BY(mutex_);
 };
 
+// The figures the render nodes sent, by frame and render node, until the
+// frame's report takes them.
+class FrameBook {
+ public:
+  // Keeps `figures`, of render node `number`.
+  void Keep(std::uint32_t number, remote::RenderNodeFigures figures) {
+    const std::uint32_t frame = figures.frame;
+    figures_.insert_or_assign({frame, number}, std::move(figures));
+  }
+
+  // Whether render node `number` has sent its figures of frame `frame`.
+  [[nodiscard]] bool Has(std::uint32_t frame, std::uint32_t number) const {
+    return figures_.contains({frame, number});
+  }
+
+  // The figures of frame `frame` of render node `number`, which it keeps
+  // no more; none when it sent none.
+  [[nodiscard]] std::optional<remote::RenderNodeFigures> Take(
+      std::uint32_t frame, std::uint32_t number) {
+    const auto found = figures_.find({frame, number});
+    if (found == figures_.end()) {
+      return std::nullopt;
+    }
+    remote::RenderNodeFigures figures = std::move(found->second);
+    figures_.erase(found);
+    return figures;
+  }
+
+ private:
+  std::map<std::pair<std::uint32_t, std::uint32_t>, remote::RenderNodeFigures>
+      figures_;
+};
+
+// What the run does between two rounds of a frame's loop: reports the frame
+// before, once it is over. Fails as the report's hook may.
+using Settle = std::function<std::expected<void, Error>()>;
+
 // What a frame shares with its run: the two films of each product, by
 // index, reserved for the run, which of them the frame before's write
-// still holds, what sizes the blocks from frame to frame, and whether
+// still holds, what sizes the blocks from frame to frame, whether
 // render nodes may join from a cluster, which the run then waits for once
-// it has none.
+// it has none, where the render nodes' figures go, and what the run does
+// between two rounds.
 struct FrameShares {
   std::vector<FilmFold>* folds;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
+  FrameBook* book;
+  const Settle* settle;
 };
+
+// Whether a render node gone from the run was lost, or left.
+enum class Loss : std::uint8_t { kLost, kLeft };
 
 // One frame of the run, as the coordinator hands it out and folds it.
 class FrameRun {
@@ -393,13 +457,19 @@ class FrameRun {
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
+        book_(shares.book),
+        settle_(shares.settle),
         display_(display) {}
 
   // Hands out and folds the frame's passes until every product holds
   // every pass, showing them meanwhile, and announcing the frame to each
   // render node that joins.
   [[nodiscard]] std::expected<void, Error> Run() {
+    StartTakingLive();
     while (true) {
+      if (auto settled = (*settle_)(); !settled.has_value()) {
+        return settled;
+      }
       Advance();
       if (auto started = StartFree(); !started.has_value()) {
         return started;
@@ -421,7 +491,119 @@ class FrameRun {
     }
   }
 
+  // The render nodes that took part in the frame, in the order they
+  // joined, with what the coordinator measured of each, once the frame has
+  // run: their figures are the report's to add.
+  [[nodiscard]] std::vector<RenderNodeFrame> Result() {
+    std::vector<RenderNodeFrame> nodes;
+    for (const Member* const member : members_->accepted()) {
+      const auto taking = taking_.find(member->figures.number);
+      if (taking == taking_.end()) {
+        continue;
+      }
+      if (taking->second.open == Open::kYes) {
+        StopTaking(*member, taking->second);
+      }
+      RenderNodeFrame& node = nodes.emplace_back();
+      node.number = member->figures.number;
+      node.host = member->figures.host;
+      node.devices = member->figures.devices;
+      node.fit = FitOf(*member);
+      node.measures = taking->second.measures;
+      node.lost =
+          taking->second.loss == Loss::kLost && !taking->second.gone.empty()
+              ? RenderNodeFrame::Lost::kYes
+              : RenderNodeFrame::Lost::kNo;
+      node.gone = taking->second.gone;
+    }
+    return nodes;
+  }
+
  private:
+  // Whether a render node's measures of the frame are still being taken.
+  enum class Open : std::uint8_t { kNo, kYes };
+
+  // What the coordinator measures of a render node over the frame.
+  struct Taking {
+    // Its connection's received bytes and link as the frame started for it.
+    std::uint64_t received = 0;
+    std::optional<cluster::LinkFigures> link;
+    // The measures so far, and the passes and times its rate is of.
+    NodeMeasures measures;
+    std::uint64_t rated_passes = 0;
+    double rated_seconds = 0.0;
+    // Whether it is still measured, and whether it was lost or left, and
+    // why, once it went.
+    Open open = Open::kYes;
+    Loss loss = Loss::kLost;
+    std::string gone;
+  };
+
+  // Starts measuring each render node in the run over the frame.
+  void StartTakingLive() {
+    for (const Member* const member : members_->accepted()) {
+      if (member->IsLive()) {
+        StartTaking(*member);
+      }
+    }
+  }
+
+  // Starts measuring `member` over the frame, unless it is already.
+  void StartTaking(const Member& member) {
+    const cluster::Connection& connection = *member.link.control;
+    taking_.try_emplace(member.figures.number,
+                        Taking{
+                            .received = connection.figures().received_bytes,
+                            .link = connection.link(),
+                            .measures = {},
+                            .rated_passes = 0,
+                            .rated_seconds = 0.0,
+                            .open = Open::kYes,
+                            .loss = Loss::kLost,
+                            .gone = {},
+                        });
+  }
+
+  // Stops measuring `member`, `taking`'s: what crossed its connection
+  // since the frame started for it.
+  static void StopTaking(const Member& member, Taking& taking) {
+    const cluster::Connection& connection = *member.link.control;
+    NodeMeasures& measures = taking.measures;
+    measures.received_bytes =
+        connection.figures().received_bytes - taking.received;
+    if (const auto link = connection.link(); link.has_value()) {
+      const cluster::LinkFigures before = taking.link.value_or(*link);
+      measures.segments_sent = link->segments_sent - before.segments_sent;
+      measures.segments_retransmitted =
+          link->segments_retransmitted - before.segments_retransmitted;
+      measures.receive_buffer_ceiling = link->receive_buffer_ceiling;
+    }
+    if (taking.rated_seconds > 0.0) {
+      measures.rate =
+          static_cast<double>(taking.rated_passes) / taking.rated_seconds;
+    }
+    taking.open = Open::kNo;
+  }
+
+  // The devices that fit the frame on `member`, as its kCommitted said;
+  // none when it did not commit it.
+  [[nodiscard]] std::optional<std::uint32_t> FitOf(const Member& member) const {
+    for (const remote::CommittedFrame& committed : member.figures.commits) {
+      if (committed.frame == frame_) {
+        return static_cast<std::uint32_t>(
+            std::ranges::count(committed.devices, remote::DeviceFit::kFits,
+                               &remote::DeviceCommit::fit));
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The measures of `member` over the frame, started if they were not.
+  [[nodiscard]] Taking& TakingOf(const Member& member) {
+    StartTaking(member);
+    return taking_.at(member.figures.number);
+  }
+
   // Acts on `event`: announces the frame to a render node that joined, acts
   // on an accepted one's message, and returns the passes of one lost.
   [[nodiscard]] std::expected<void, Error> Handle(const MemberEvent& event) {
@@ -429,12 +611,13 @@ class FrameRun {
       case MemberEvent::Kind::kNone:
         return {};
       case MemberEvent::Kind::kJoined:
+        StartTaking(*event.member);
         Announce(*event.member);
         return {};
       case MemberEvent::Kind::kLost:
         UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
                           event.reason);
-        return Gone(*event.member, event.reason);
+        return Gone(*event.member, event.reason, Loss::kLost);
       case MemberEvent::Kind::kMessage:
         return Handle(*event.member, event.received);
     }
@@ -509,6 +692,8 @@ class FrameRun {
         return Left(member, received.payload);
       case MessageKind::kHeartbeat:
         return Hear(member, received.payload);
+      case MessageKind::kFigures:
+        return Figures(member, received.payload);
       default:
         UMBRA_LOG_DEBUG(kCluster, "a {} message of {} ignored",
                         cluster::MessageKindName(received.kind), member.Name());
@@ -548,11 +733,28 @@ class FrameRun {
     return {};
   }
 
+  // Keeps `member`'s figures of a frame, for the frame's report.
+  [[nodiscard]] std::expected<void, Error> Figures(
+      const Member& member, std::span<const std::byte> payload) {
+    auto figures = remote::ReadFigures(payload);
+    if (!figures.has_value()) {
+      return std::unexpected(Lost(figures.error().message()));
+    }
+    UMBRA_LOG_DEBUG(kCluster, "figures: {}, frame {}", member.Name(),
+                    figures->frame);
+    book_->Keep(member.figures.number, *std::move(figures));
+    return {};
+  }
+
   // `member` leaves the run, its films sent: a warning when a failure made
-  // it leave, a line at info otherwise; the passes it held return.
+  // it leave, a line at info otherwise; the passes it held return. The
+  // figures of a clean leave are kept for the frame's report.
   [[nodiscard]] std::expected<void, Error> Left(
       Member& member, std::span<const std::byte> payload) {
-    const auto left = remote::ReadLeave(payload);
+    auto left = remote::ReadLeave(payload);
+    if (left.has_value() && left->figures.has_value()) {
+      book_->Keep(member.figures.number, *std::move(left->figures));
+    }
     std::string why = left.has_value() ? left->reason : "no reason";
     if (left.has_value() && !left->message.empty()) {
       why += ": " + left->message;
@@ -560,7 +762,7 @@ class FrameRun {
     } else {
       UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
     }
-    return Gone(member, "left: " + why);
+    return Gone(member, "left: " + why, Loss::kLeft);
   }
 
   // `member` is gone, lost or left, as `why` says: it is removed from the
@@ -570,13 +772,20 @@ class FrameRun {
   // in the progress. Without a render node left, the run waits for one
   // with a cluster, and fails without.
   [[nodiscard]] std::expected<void, Error> Gone(Member& member,
-                                                std::string_view why) {
+                                                std::string_view why,
+                                                Loss loss) {
     if (!member.IsLive()) {
       return {};
     }
     member.figures.gone = std::string(why);
+    Taking& taking = TakingOf(member);
+    StopTaking(member, taking);
+    taking.loss = loss;
+    taking.gone = std::string(why);
     Members::Remove(member);
-    ReturnHeld(member);
+    taking.measures.passes_returned += ReturnHeld(member);
+    UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned",
+                    member.Name(), why, taking.measures.passes_returned);
     AnswerWaitingRequests();
     if (members_->HasLive()) {
       return {};
@@ -591,11 +800,14 @@ class FrameRun {
 
   // Has every pass `member`, gone, held of each product frame return, drops
   // its film arriving, if any, lets the next film waiting go, takes its
-  // unsent passes off the progress, and forgets what it waited for.
-  void ReturnHeld(const Member& member) {
+  // unsent passes off the progress, and forgets what it waited for; gives
+  // the passes that returned.
+  [[nodiscard]] std::uint64_t ReturnHeld(const Member& member) {
     const std::uint32_t number = member.figures.number;
+    std::uint64_t passes = 0;
     for (const std::unique_ptr<ProductFilm>& film : *films_) {
       const device::PassRanges returned = film->ledger->Return(number);
+      passes += returned.passes();
       if (returned.passes() > 0) {
         UMBRA_LOG_DEBUG(kCluster, "returned: {}, {} passes of {}",
                         member.Name(), returned.passes(), film->product.file);
@@ -612,6 +824,7 @@ class FrameRun {
     std::erase(waiting_requests_, number);
     ready_.erase(number);
     film_since_.erase(number);
+    return passes;
   }
 
   // Answers `member`'s block request, unless it is of another frame, which
@@ -701,9 +914,15 @@ class FrameRun {
     if (HeldBy(number) == passes.size()) {
       film_since_[number] = now;
     }
+    const auto rate = pace_->rates.find({number, film.figures.product});
     UMBRA_LOG_DEBUG(
-        kCluster, "assign: {}, frame {}, product {}, passes {} to {}",
-        member.Name(), frame_, film.figures.product, passes.first, passes.end);
+        kCluster,
+        "assign: {}, frame {}, product {}, passes {} to {}, {}; {} left",
+        member.Name(), frame_, film.figures.product, passes.first, passes.end,
+        rate == pace_->rates.end()
+            ? std::string("no rate yet")
+            : std::format("at {:.3g} passes/s", rate->second),
+        film.ledger->PassesLeft());
     members_->Send(member, remote::PassBlock{
                                .product =
                                    {
@@ -771,7 +990,7 @@ class FrameRun {
           "it held passes and sent no film for {:.3g} s",
           std::chrono::duration<double>(now - since->second).count());
       UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", member->Name(), why);
-      if (auto gone = Gone(*member, why); !gone.has_value()) {
+      if (auto gone = Gone(*member, why, Loss::kLost); !gone.has_value()) {
         return gone;
       }
     }
@@ -939,6 +1158,9 @@ class FrameRun {
                     into.product.samples_per_pixel, into.fold->films(),
                     member.Name());
     into.ledger->Folded(number, into.arriving);
+    NodeMeasures& measures = TakingOf(member).measures;
+    measures.passes += into.arriving.passes();
+    ++measures.films;
     if (auto& ready = ready_[number]; ready > 0) {
       --ready;
     }
@@ -970,6 +1192,9 @@ class FrameRun {
     const double rate =
         static_cast<double>(film.arriving.passes()) / elapsed.count();
     pace_->rates[{member.figures.number, film.figures.product}] = rate;
+    Taking& taking = TakingOf(member);
+    taking.rated_passes += film.arriving.passes();
+    taking.rated_seconds += elapsed.count();
     UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                     member.Name(), film.figures.product, rate);
   }
@@ -1046,7 +1271,12 @@ class FrameRun {
   Pace* pace_;
   // Whether render nodes may join from a cluster.
   Cluster cluster_;
+  FrameBook* book_;
+  const Settle* settle_;
   render::Display* UMBRA_NULLABLE display_;
+  // What it measures of each render node that takes part in the frame, by
+  // its number.
+  std::map<std::uint32_t, Taking> taking_;
   // The films ready of products whose films the frame before's write
   // still held, in the order they came.
   std::vector<WaitingFilm> waiting_;
@@ -1121,11 +1351,21 @@ std::span<const float> BufferOf(const ProductFilm& film,
   return {};
 }
 
+// Copies the first of `buffers`' denoised buffers, the denoise's output,
+// into the others.
+void CopyDenoised(FrameBuffers& buffers) {
+  const std::span<const float> output = buffers.denoised.front();
+  for (std::vector<float>& other : std::span(buffers.denoised).subspan(1)) {
+    std::ranges::copy(output, other.begin());
+  }
+}
+
 // Denoises `film`'s color into its denoised buffers, which it has, with
-// `denoiser`, as a phase of its own, "Denoising <file>".
-std::expected<void, Error> DenoiseFilm(const ProductFilm& film,
-                                       FrameBuffers& buffers,
-                                       render::Denoiser& denoiser) {
+// `denoiser`, as a phase of its own, "Denoising <file>", one image,
+// denoised once, in every denoised var; gives its figures.
+std::expected<render::DenoiseStatistics, Error> DenoiseFilm(
+    const ProductFilm& film, FrameBuffers& buffers,
+    render::Denoiser& denoiser) {
   using enum render::RenderVarSource;
   const std::span<const float> color = BufferOf(film, buffers, kColor);
   const std::span<const float> albedo = BufferOf(film, buffers, kAlbedo);
@@ -1138,10 +1378,11 @@ std::expected<void, Error> DenoiseFilm(const ProductFilm& film,
   }
   const std::span<float> output = buffers.denoised.front();
   const render::RenderProduct& product = film.product;
-  core::ProgressPhase phase(
-      std::format("Denoising {}", product.file), "pixels",
+  const std::uint64_t pixels =
       static_cast<std::uint64_t>(product.window.width()) *
-          static_cast<std::uint64_t>(product.window.height()));
+      static_cast<std::uint64_t>(product.window.height());
+  core::ProgressPhase phase(std::format("Denoising {}", product.file), "pixels",
+                            pixels);
   if (auto denoised = denoiser.Denoise(
           {
               .width = product.window.width(),
@@ -1157,20 +1398,22 @@ std::expected<void, Error> DenoiseFilm(const ProductFilm& film,
         Error(denoised.error().code(),
               std::format("{}: {}", product.file, denoised.error().message())));
   }
-  // One image, denoised once, in every denoised var.
-  for (std::vector<float>& other : std::span(buffers.denoised).subspan(1)) {
-    std::ranges::copy(output, other.begin());
-  }
-  static_cast<void>(phase.Finish());
-  return {};
+  CopyDenoised(buffers);
+  return render::DenoiseStatistics{
+      .time = phase.Finish(),
+      .pixels = pixels,
+      .device = "cpu",
+  };
 }
 
 // Writes `film`'s product, of frame `frame`, from `buffers`, whose stage
-// counts `time_codes_per_second`.
-std::expected<void, Error> Write(const ProductFilm& film,
-                                 const FrameBuffers& buffers,
-                                 std::optional<double> frame,
-                                 double time_codes_per_second) {
+// counts `time_codes_per_second`; gives the write's figures, its time and
+// IO measured over it.
+std::expected<render::WriteStatistics, Error> Write(
+    const ProductFilm& film, const FrameBuffers& buffers,
+    std::optional<double> frame, double time_codes_per_second) {
+  const core::IoMeter meter;
+  const auto start = std::chrono::steady_clock::now();
   render::RenderedProduct rendered{.product = &film.product, .vars = {}};
   for (std::size_t index = 0; index < film.product.vars.size(); ++index) {
     rendered.vars.push_back({
@@ -1183,8 +1426,17 @@ std::expected<void, Error> Write(const ProductFilm& film,
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }
+  render::WriteStatistics statistics{
+      .time = std::chrono::steady_clock::now() - start,
+      .files = 1,
+      .bytes = written->bytes,
+      .vars = film.product.vars.size(),
+      .channels = written->channels,
+      .compression = std::string(ext::oiio::kExrCompression),
+      .io = meter.Read(),
+  };
   UMBRA_LOG_INFO(kCluster, "Wrote {}", film.product.file);
-  return {};
+  return statistics;
 }
 
 // The denoiser of a run, created on the host's CPU the first time a
@@ -1210,26 +1462,41 @@ class RunDenoiser {
 
 // Denoises `film`, folded whole, if it asks for it, with `denoiser`, and
 // writes it, a product of the frame at `time_code` of a stage that counts
-// `time_codes_per_second`.
-std::expected<void, Error> Finish(ProductFilm& film,
-                                  std::optional<double> time_code,
-                                  double time_codes_per_second,
-                                  RunDenoiser& denoiser) {
+// `time_codes_per_second`; gives its report.
+std::expected<ProductReport, Error> Finish(ProductFilm& film,
+                                           std::optional<double> time_code,
+                                           double time_codes_per_second,
+                                           RunDenoiser& denoiser) {
   FrameBuffers buffers = BuffersOf(film, film.fold->film());
+  ProductReport report{
+      .file = film.product.file,
+      .pixels = static_cast<std::uint64_t>(film.product.window.width()) *
+                static_cast<std::uint64_t>(film.product.window.height()),
+      .samples_per_pixel = film.product.samples_per_pixel,
+      .films = film.fold->films(),
+      .denoise = std::nullopt,
+      .write = {},
+  };
   if (HasDenoisedVar(film)) {
     const auto made = denoiser.Get();
     if (!made.has_value()) {
       return std::unexpected(made.error());
     }
-    if (auto denoised = DenoiseFilm(film, buffers, **made);
-        !denoised.has_value()) {
-      return denoised;
+    auto denoised = DenoiseFilm(film, buffers, **made);
+    if (!denoised.has_value()) {
+      return std::unexpected(denoised.error());
     }
+    report.denoise = *std::move(denoised);
   }
   film.figures.folded = film.fold->folded();
   film.figures.passes_folded = film.fold->folded().passes();
   film.figures.films = film.fold->films();
-  return Write(film, buffers, time_code, time_codes_per_second);
+  auto written = Write(film, buffers, time_code, time_codes_per_second);
+  if (!written.has_value()) {
+    return std::unexpected(written.error());
+  }
+  report.write = *std::move(written);
+  return report;
 }
 
 // Which frame a write writes, and how its files are stamped.
@@ -1261,6 +1528,8 @@ class FrameWrite {
       }
       WriteAll(frame, denoiser);
       release_.FreeAll();
+      ended_ = std::chrono::steady_clock::now();
+      done_.store(true, std::memory_order_release);
     });
   }
   FrameWrite(const FrameWrite&) = delete;
@@ -1272,6 +1541,21 @@ class FrameWrite {
   // Which products' films the write still holds.
   [[nodiscard]] const FilmRelease& release() const UMBRA_LIFETIMEBOUND {
     return release_;
+  }
+
+  // Whether the write has ended: Join then returns at once.
+  [[nodiscard]] bool IsDone() const {
+    return done_.load(std::memory_order_acquire);
+  }
+
+  // Once it has ended: when, and each product's report, in order; those
+  // written before an error only.
+  [[nodiscard]] std::chrono::steady_clock::time_point ended() const {
+    return ended_;
+  }
+  [[nodiscard]] const std::vector<ProductReport>& reports() const
+      UMBRA_LIFETIMEBOUND {
+    return reports_;
   }
 
   // Waits for the write to end, and gives its products' figures, in
@@ -1292,12 +1576,13 @@ class FrameWrite {
   void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
     for (std::size_t index = 0; index < films_.size(); ++index) {
       ProductFilm& film = *films_.at(index);
-      if (auto finished = Finish(film, frame.time_code,
-                                 frame.time_codes_per_second, denoiser);
-          !finished.has_value()) {
+      auto finished =
+          Finish(film, frame.time_code, frame.time_codes_per_second, denoiser);
+      if (!finished.has_value()) {
         result_ = std::unexpected(finished.error());
         return;
       }
+      reports_.push_back(*std::move(finished));
       figures_.push_back(film.figures);
       release_.Free(index);
     }
@@ -1305,16 +1590,32 @@ class FrameWrite {
 
   std::vector<std::unique_ptr<ProductFilm>> films_;
   FilmRelease release_;
-  // Written by the write's thread alone, read once it is joined.
+  // Written by the write's thread alone, read once it is done.
   std::expected<void, Error> result_;
   std::vector<ProductFrameFigures> figures_;
+  std::vector<ProductReport> reports_;
+  std::chrono::steady_clock::time_point ended_;
+  // Set once the rest is written.
+  std::atomic<bool> done_{false};
   // Declared last, so that it is joined before what it writes goes.
   std::jthread thread_;
 };
 
+// A frame that has rendered and is not reported yet: its report so far,
+// the coordinator's system from its announcement, and when that was.
+struct PendingReport {
+  FrameReport report;
+  core::SystemMeter meter;
+  std::chrono::steady_clock::time_point announced;
+};
+
+// Whether a frame is reported even though figures of it may be missing.
+enum class Force : std::uint8_t { kNo, kYes };
+
 // A run of `request`: the frames one after another, each announced once
 // the one before is folded, handed out and folded, then denoised and
-// written while the next renders.
+// written while the next renders, and reported once its write has ended
+// and its figures are in.
 class Run {
  public:
   // The run of `request`, on `stage`, with the RenderSettings prim at
@@ -1337,9 +1638,11 @@ class Run {
             .rates = {},
             .film_interval = request.film_interval,
             .clock = &clock,
-        } {}
+        },
+        settle_([this] { return SettleReport(Force::kNo); }) {}
 
-  // Renders every frame, then ends the run and closes the connections.
+  // Renders every frame, then ends the run, waits for the last frame's
+  // figures, reports it, and closes the connections.
   [[nodiscard]] std::expected<RunFigures, Error> Render() {
     RunFigures figures;
     for (const FilmFold& fold : folds_) {
@@ -1348,68 +1651,200 @@ class Run {
     auto rendered = RenderAll(figures);
     if (rendered.has_value()) {
       members_->End();
-    } else {
-      members_->Close();
+      rendered = AwaitLastFigures();
     }
+    members_->Close();
     if (!rendered.has_value()) {
       return std::unexpected(rendered.error());
     }
+    LogFindings();
     for (const Member* const member : members_->accepted()) {
       figures.render_nodes.push_back(member->figures);
     }
     figures.turned_away = members_->turned_away();
+    figures.frames = std::move(reports_);
     return figures;
   }
 
  private:
   // Renders and writes every frame, each frame's products' figures into
-  // `figures`; the last write has ended when it returns.
+  // `figures`, each frame reported but the last; the last write has ended
+  // when it returns.
   [[nodiscard]] std::expected<void, Error> RenderAll(RunFigures& figures) {
-    // The write of the frame before the one rendering; none for the first.
-    std::unique_ptr<FrameWrite> writing;
     const FilmRelease none;
     for (std::size_t index = 0; index < request_->frames.size(); ++index) {
       const auto frame = static_cast<std::uint32_t>(index);
       auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
       if (!films.has_value()) {
         // The frame's error comes first.
-        [[maybe_unused]] const auto joined = Joined(writing, figures);
+        [[maybe_unused]] const auto joined = Joined(figures);
         return std::unexpected(films.error());
       }
       auto ran = RunFrame(frame, *films,
-                          writing != nullptr ? writing->release() : none);
+                          writing_ != nullptr ? writing_->release() : none);
       // Every film of the frame before is free once the frame has
-      // rendered: its write has ended, or ends now.
-      if (auto joined = Joined(writing, figures); !joined.has_value()) {
+      // rendered: its write has ended, or ends now; it is reported then,
+      // its figures in or not.
+      if (auto joined = Joined(figures); !joined.has_value()) {
         return joined;
       }
-      if (!ran.has_value()) {
-        return ran;
+      if (auto settled = SettleReport(Force::kYes); !settled.has_value()) {
+        return settled;
       }
-      writing = WriteOf(frame, *std::move(films));
+      if (!ran.has_value()) {
+        return std::unexpected(ran.error());
+      }
+      pending_ = *std::move(ran);
+      writing_ = WriteOf(frame, *std::move(films));
     }
-    return Joined(writing, figures);
+    return Joined(figures);
+  }
+
+  // Waits for the render nodes' figures of the last frame, which they send
+  // as the run ends, at most kSilence, then reports it.
+  [[nodiscard]] std::expected<void, Error> AwaitLastFigures() {
+    const auto until = std::chrono::steady_clock::now() + remote::kSilence;
+    while (pending_.has_value() && members_->HasLive() &&
+           std::chrono::steady_clock::now() < until) {
+      if (auto settled = SettleReport(Force::kNo); !settled.has_value()) {
+        return settled;
+      }
+      const auto event = members_->Next();
+      if (!event.has_value()) {
+        break;
+      }
+      if (event->kind == MemberEvent::Kind::kLost) {
+        Members::Remove(*event->member);
+      } else if (event->kind == MemberEvent::Kind::kMessage) {
+        KeepFigures(*event->member, event->received);
+      }
+    }
+    return SettleReport(Force::kYes);
+  }
+
+  // Keeps the figures `received` carries from `member`, if any: kFigures,
+  // or a clean kLeave, after which it is gone.
+  void KeepFigures(Member& member, const cluster::Received& received) {
+    if (received.kind == MessageKind::kFigures) {
+      if (auto figures = remote::ReadFigures(received.payload)) {
+        book_.Keep(member.figures.number, *std::move(figures));
+      }
+    } else if (received.kind == MessageKind::kLeave) {
+      if (auto left = remote::ReadLeave(received.payload);
+          left.has_value() && left->figures.has_value()) {
+        book_.Keep(member.figures.number, *std::move(left->figures));
+      }
+      Members::Remove(member);
+    }
+  }
+
+  // Reports the frame that rendered last, if it is not yet, once its write
+  // has ended and every render node of it still in the run has sent its
+  // figures; with kYes, its write joined, even though some are missing.
+  // Fails as the request's frame_ended may not: never.
+  [[nodiscard]] std::expected<void, Error> SettleReport(Force force) {
+    if (!pending_.has_value() || writing_ == nullptr) {
+      return {};
+    }
+    if (force == Force::kNo &&
+        (!writing_->IsDone() || !HasAllFigures(pending_->report))) {
+      return {};
+    }
+    FrameReport report = std::move(pending_->report);
+    const PendingReport& pending = *pending_;
+    report.products = writing_->reports();
+    report.time = writing_->ended() - pending.announced;
+    report.end = writing_->ended() - start_;
+    for (RenderNodeFrame& node : report.render_nodes) {
+      if (node.lost == RenderNodeFrame::Lost::kNo) {
+        node.figures = book_.Take(report.frame, node.number);
+      }
+    }
+    report.peak_rss_bytes = render::PeakRssBytes();
+    report.system = pending.meter.Read();
+    report.hints = ReportHints(report);
+    pending_.reset();
+    UMBRA_LOG_INFO(kCluster, "{}", SummaryLine(report));
+    if (request_->frame_ended) {
+      request_->frame_ended(report);
+    }
+    reports_.push_back(std::move(report));
+    return {};
+  }
+
+  // Whether every render node of `report` still in the run has sent its
+  // figures of the frame: those lost or gone send none, but for a clean
+  // leave's, sent with it.
+  [[nodiscard]] bool HasAllFigures(const FrameReport& report) const {
+    return std::ranges::all_of(
+        report.render_nodes, [&](const RenderNodeFrame& node) {
+          return !node.gone.empty() || members_->Find(node.number) == nullptr ||
+                 book_.Has(report.frame, node.number);
+        });
+  }
+
+  // Logs at info each finding the frames' hints fired, once, as the first
+  // frame to fire it measured it.
+  void LogFindings() const {
+    std::vector<render::Hint> logged;
+    for (const FrameReport& report : reports_) {
+      std::ranges::copy_if(report.hints, std::back_inserter(logged),
+                           [&logged](const render::Hint& hint) {
+                             return !IsLogged(logged, hint);
+                           });
+    }
+    for (const render::Hint& hint : logged) {
+      UMBRA_LOG_INFO(kCluster, "{}", render::HintLine(hint));
+    }
+  }
+
+  // Whether `hint` is the same finding as one of `logged`.
+  [[nodiscard]] static bool IsLogged(const std::vector<render::Hint>& logged,
+                                     const render::Hint& hint) {
+    return std::ranges::any_of(logged, [&](const render::Hint& other) {
+      return render::IsSameFinding(hint, other);
+    });
   }
 
   // Announces frame `frame`, of `films`, and hands it out and folds it
   // until every product holds every pass, its products' films started as
-  // `previous`, the frame before's write, frees them.
-  [[nodiscard]] std::expected<void, Error> RunFrame(
+  // `previous`, the frame before's write, frees them; gives its report so
+  // far, to be finished once it is written.
+  [[nodiscard]] std::expected<PendingReport, Error> RunFrame(
       std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
       const FilmRelease& previous) {
+    PendingReport pending{
+        .report = {},
+        .meter = {},
+        .announced = std::chrono::steady_clock::now(),
+    };
+    pending.report.frame = frame;
+    pending.report.time_code = request_->frames.at(frame);
+    for (const std::unique_ptr<ProductFilm>& film : films) {
+      pending.report.product_file_systems.emplace_back(
+          core::NetworkFileSystemOf(film->product.file));
+    }
     BeginProgress(films);
     const remote::FrameAnnouncement announced = AnnouncementOf(frame, films);
     members_->SetCurrentFrame(frame);
     Announce(announced);
-    return FrameRun(announced, *members_, films,
-                    {
-                        .folds = &folds_,
-                        .previous = &previous,
-                        .pace = &pace_,
-                        .cluster = request_->cluster,
-                    },
-                    request_->display)
-        .Run();
+    FrameRun run(announced, *members_, films,
+                 {
+                     .folds = &folds_,
+                     .previous = &previous,
+                     .pace = &pace_,
+                     .cluster = request_->cluster,
+                     .book = &book_,
+                     .settle = &settle_,
+                 },
+                 request_->display);
+    if (auto ran = run.Run(); !ran.has_value()) {
+      return std::unexpected(ran.error());
+    }
+    pending.report.render =
+        std::chrono::steady_clock::now() - pending.announced;
+    pending.report.render_nodes = run.Result();
+    return pending;
   }
 
   // The write of `films`, frame `frame`'s, folded whole, started.
@@ -1424,15 +1859,14 @@ class Run {
         std::move(films), denoiser_, request_->writing);
   }
 
-  // Waits for `writing`, if any, to end, and adds its products' figures
-  // to `figures`; none is left then.
-  [[nodiscard]] static std::expected<void, Error> Joined(
-      std::unique_ptr<FrameWrite>& writing, RunFigures& figures) {
-    if (writing == nullptr) {
+  // Waits for the write under way, if any, to end, and adds its products'
+  // figures to `figures`; it stays, done, for the frame's report.
+  [[nodiscard]] std::expected<void, Error> Joined(RunFigures& figures) {
+    if (writing_ == nullptr || joined_ == writing_.get()) {
       return {};
     }
-    auto written = writing->Join();
-    writing.reset();
+    joined_ = writing_.get();
+    auto written = writing_->Join();
     if (!written.has_value()) {
       return std::unexpected(written.error());
     }
@@ -1491,6 +1925,19 @@ class Run {
   Pace pace_;
   // Serves every frame's write, one at a time.
   RunDenoiser denoiser_;
+  // The write of the frame rendered last, and that write once joined.
+  std::unique_ptr<FrameWrite> writing_;
+  const FrameWrite* UMBRA_NULLABLE joined_ = nullptr;
+  // The figures the render nodes sent, until their frames' reports take
+  // them; the frame rendered last, until reported; the reports so far.
+  FrameBook book_;
+  std::optional<PendingReport> pending_;
+  std::vector<FrameReport> reports_;
+  // When the run started, which the frames' ends count from.
+  std::chrono::steady_clock::time_point start_ =
+      std::chrono::steady_clock::now();
+  // What a frame's loop does between two rounds: SettleReport.
+  Settle settle_;
 };
 
 }  // namespace

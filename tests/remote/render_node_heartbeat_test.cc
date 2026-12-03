@@ -191,6 +191,9 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
     }
   }
   ASSERT_TRUE(coordinator.Send(MessageKind::kEnd, {}).has_value());
+  // The render node sends its figures, then waits for the coordinator to
+  // close.
+  coordinator.Close();
   serving.join();
   EXPECT_EQ(end, RunEnd::kRunEnded);
 

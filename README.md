@@ -869,8 +869,10 @@ reading:
                          "top_level_instances": 8, "top_level_seconds": 0.0008}]},
  "products": [{"file": "renders/cornell_box/final/cornell_box.exr", "pixels": 262144,
                "render": {"seconds": 1.68, "samples_per_pixel": 256,
-                          "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68},
-                                      {"name": "gpu0", "passes": 112, "seconds": 1.61}]},
+                          "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68,
+                                       "waiting_seconds": 0},
+                                      {"name": "gpu0", "passes": 112, "seconds": 1.61,
+                                       "waiting_seconds": 0}]},
                "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
                "denoise": {"seconds": 0.174, "device": "gpu0"},
                "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
@@ -929,7 +931,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
 | `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
-| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, and the `seconds` it spent rendering. |
+| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, the `seconds` it spent rendering, and of those the `waiting_seconds` it waited for passes it did not have yet, 0 on a local render, whose devices take their passes from one counter and never wait. |
 | `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine; then its `devices`, each with its `name` and the `seconds` it spent rendering batches, which leave out its waits for passes, as when another device renders the last ones. Absent without a cluster. |
 | `products[].merge.seconds` | The time of merging the devices' images into the product's. |
 | `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
@@ -948,7 +950,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `checkpoints.seconds` | The time of writing the checkpoints written while the frame rendered, since the frame before ended, summed: each waits for the devices' images, then writes, flushes and renames its file. |
 | `checkpoints.written` | How many were written. |
 | `checkpoints.bytes` | Their sizes on disk, summed. |
-| `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)), each with its `rule`, the `worker` it is about when it is about one, the `figures` it read, by name, its `finding` and its `remedy`, as the log writes them. Absent when the frame fired none. |
+| `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)), each with its `rule`, the `render_node` it is about when it is about one, by its host's name, the `figures` it read, by name, its `finding` and its `remedy`, as the log writes them. Absent when the frame fired none. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
 one that parsed or compressed: a large share of `seconds` in
@@ -967,11 +969,77 @@ Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does
 not know reads every line of the same `schema`.
 
+#### A distributed render's line
+
+On a distributed render the coordinator writes the report: it has no
+devices and syncs nothing, so its line has no `sync`, `commit` or
+`checkpoints`, and its products no `render.devices` or `merge`. Each render
+node sends the coordinator its own figures of each frame once the frame is
+over, and the line carries them, raw, under `render_nodes`. So a frame's
+line comes once its products are written and every render node that
+rendered it has sent its figures, while the next frame renders. Its fields
+besides `schema`, `run` and `hints`, wrapped here for reading:
+
+```json
+{"frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
+ "peak_rss_bytes": 1073741824,
+ "products": [{"file": "renders/shot/final/beauty.1001.exr", "pixels": 2073600,
+               "render": {"samples_per_pixel": 512, "films": 61},
+               "denoise": {"seconds": 0.845, "device": "cpu"},
+               "write": {"seconds": 0.096, "bytes": 33182510, ...}}],
+ "render_nodes": [
+   {"number": 1, "host": "render-01", "passes": 384, "films": 31,
+    "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
+    "load": {"seconds": 0.412, ...},
+    "seconds": 33.4, "peak_rss_bytes": 10522669875,
+    "sync": {"seconds": 2.31, "prims": 1204, ...},
+    "commit_seconds": 3.12,
+    "devices": [{"name": "gpu0", "kind": "gpu", "fit": "fits",
+                 "commit": {"name": "gpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
+                 "passes": 384,
+                 "products": [{"passes": 384, "seconds": 29.9, "waiting_seconds": 0.4}],
+                 "waiting_seconds": 0.7}],
+    "film_wait_seconds": 0.02,
+    "system": {"major_faults": 12, "memory_stalled_seconds": 0,
+               "memory_limit_bytes": null, "memory_limit_reached": 0,
+               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32},
+    "scene_file_system": null},
+   {"number": 2, "host": "render-02", "passes": 128, "films": 9,
+    "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
+    "lost": true, "reason": "its connection closed"}]}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `frame`, `seconds`, `end_seconds`, `peak_rss_bytes` | As above, on the coordinator: its frame runs from its announcement to the end of its last write. |
+| `render_seconds` | The frame's render, from its announcement to its last film folded. |
+| `products[].render.films` | The partial films folded into the product's image. |
+| `render_nodes` | Each render node that took part in the frame, in the order they joined. |
+| `render_nodes[].number`, `host` | The render node, by its number in the run and its host's name. |
+| `render_nodes[].passes`, `films` | The passes the coordinator folded from its films of the frame, and those films. |
+| `render_nodes[].received_bytes` | The bytes the coordinator received from it over the frame: its films, mostly. |
+| `render_nodes[].rate` | Its passes per second, as its films measured it; null before one did. |
+| `render_nodes[].passes_returned` | The passes it held that returned as it went, to be rendered again. |
+| `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, its connection closed or silent: `true`, and why. Such an entry holds only the fields above, the coordinator's measures, since the render node sent no figures of the frame. |
+| `render_nodes[].left` | Why it left during the frame, cleanly; absent when it stayed. |
+| `render_nodes[].load` | Its load of the stage, as `load`, with the first frame it rendered only. |
+| `render_nodes[].seconds` | Its frame, from the start of its sync, which ran while the frame before rendered, to the frame's end. |
+| `render_nodes[].peak_rss_bytes` | Its own peak memory since it started. |
+| `render_nodes[].sync` | Its sync of the frame, as `sync`. |
+| `render_nodes[].commit_seconds` | Its commit of the frame: the change set's build, then its slowest device's. |
+| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), whether the frame's data `fit` it or it `sat_out` the frame, its `commit`, as `commit.devices[]`, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
+| `render_nodes[].film_wait_seconds` | The time its devices waited for passes while a film of theirs was still being sent, summed over its devices: what `network-buffer` reads. |
+| `render_nodes[].system` | Its machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them; null where it cannot be read. |
+| `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`); null on a local one. |
+
 ### Hints at the end of a run
 
 A render that waited on something outside umbra ends with hints: each says
 what held the render back, the figures that show it, and which setting of
-the system would lift it. They come after the render's summary, at info,
+the system would lift it. On a distributed render the coordinator reads them
+all: those of a machine once for itself and once for each render node, from
+the figures it sent, each then naming it, those of the network once for
+each render node's connection, and `too-few-passes` once per frame. They come after the render's summary, at info,
 each once however many frames fired it, and each line starts with `hint:`,
 its remedy indented under it:
 
@@ -993,8 +1061,9 @@ them:
 | `cpu-limit` | The cgroup's CPU limit, below the CPUs umbra may run on, throttled umbra 10% of the frame or more. | A CPU limit of the CPUs umbra may run on: `podman run --cpus=32` or `docker run --cpus=32`. |
 | `load-io` | Loading the stage was blocked on IO half its time or more. | On a network mount, the commands that measure its throughput (`dd`) and the link's speed (`ethtool`); on a disk, `iostat -x 1`, whose `r_await` is the disk's latency. |
 | `write-io` | Writing a product was blocked on IO half its time or more. | As `load-io`, for the file written; on a disk, `w_await`. |
-| `network-buffer` | A worker's connections took half of the commit or of a product's render or more, while this machine's kernel caps the data connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on this machine and the worker's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
-| `retransmissions` | 1% or more of the TCP segments sent to a worker in a phase, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the worker. |
+| `network-buffer` | A render node's devices waited for passes, while a film of theirs was still being sent, 10% of their render time or more, while the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
+| `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
+| `too-few-passes` | The frame had fewer passes, its products' samples per pixel summed, than devices it fit, and its render took a second or more: some devices had nothing to render. Its figures are the `passes`, the `devices` and the `idle_devices`. | Fewer render nodes joined to `--cluster`: as many as suffice, those of the most devices first, from the devices they announced; or the frames spread over machines with `--frames=A..B` on each. |
 
 A remedy gives a value only when it follows from what umbra measured; when
 it depends on what umbra cannot measure, such as a disk's throughput, it

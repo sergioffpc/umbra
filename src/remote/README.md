@@ -91,12 +91,25 @@ Public headers (`include/umbra/remote/`):
   the run cleanly on `kStop`, on its stop token, or when a device fails:
   its feeds hand out nothing more, the films of what its devices rendered
   go, then `kLeave`, with the reason and the error, and it waits for the
-  coordinator to close the connection.
+  coordinator to close the connection. Once a frame is over, as the next
+  is announced or the run ends, it sends its figures of it (`kFigures`):
+  the stage's, each device's time waiting for work, the time its devices
+  waited while a film went out, its peak RSS and its machine's state; a
+  clean leave carries them. After `kEnd` it waits for the coordinator to
+  close the connection.
+- `render_node_figures.h`: `RenderNodeFigures`, what a render node
+  measured of one frame, as `kFigures` carries it to the coordinator,
+  which alone sums it up: the load with its first frame, the sync, which
+  ran while the frame before rendered, the commit, each device's fit,
+  commit, passes and render per product frame and time waiting for work,
+  the film wait, its peak RSS, its machine's state and the scene's file
+  system.
 - `protocol.h`: the messages of a render node's run, one connection per
   render node, and their layout: the run, the join with the stage's
   identity, the refusal, the frames, each
   device's commit, the leave, the requests and blocks of passes, the
-  films' authorization, a render node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
+  films' authorization, a render node's heartbeat, its figures of a frame,
+  and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
 
 Private headers (`src/remote/`): `outbox.h`, what a render node sends on

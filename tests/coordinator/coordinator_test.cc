@@ -53,6 +53,7 @@
 #include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/batch_log.h"
@@ -69,7 +70,9 @@
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
+#include "umbra/remote/render_node_figures.h"
 #include "umbra/render/channels.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/stage_identity.h"
 
@@ -226,6 +229,14 @@ class SessionStage final : public remote::NodeStage {
     return {};
   }
 
+  render::FrameStatistics FrameFigures() const override {
+    return session_->statistics();
+  }
+
+  render::LoadStatistics LoadFigures() const override {
+    return session_->load_statistics();
+  }
+
  private:
   std::unique_ptr<delegate::Session> session_;
 };
@@ -359,6 +370,7 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -397,6 +409,7 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -467,6 +480,7 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -478,6 +492,76 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
     ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
+}
+
+// Each frame's report carries the render node's own figures of it: those
+// of frame N its sync of N, which ran while N−1 rendered, its commit of N
+// and its render of N, the load with the first frame alone; and the
+// coordinator reports each frame once, in order, through frame_ended too.
+// The first frame syncs every prim, a later one only the ball that moved:
+// a sync counted in the wrong frame would show.
+TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  std::vector<std::uint32_t> ended;
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {1.0, 2.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
+                              .frame_ended =
+                                  [&ended](const FrameReport& report) {
+                                    ended.push_back(report.frame);
+                                  },
+                          });
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
+  ASSERT_EQ(figures->frames.size(), 2U);
+
+  std::vector<std::uint64_t> synced;
+  for (const FrameReport& report : figures->frames) {
+    ASSERT_EQ(report.render_nodes.size(), 1U);
+    const RenderNodeFrame& part = report.render_nodes.front();
+    EXPECT_EQ(part.host, "render-01");
+    EXPECT_EQ(part.lost, RenderNodeFrame::Lost::kNo);
+    ASSERT_TRUE(part.figures.has_value()) << "frame " << report.frame;
+    const remote::RenderNodeFigures& own = *part.figures;
+    EXPECT_EQ(own.frame, report.frame);
+    EXPECT_EQ(own.load.has_value(), report.frame == 0);
+    synced.push_back(own.sync.prims);
+    EXPECT_GT(own.commit, render::PhaseTime(0.0));
+    ASSERT_EQ(own.devices.size(), 1U);
+    const remote::DeviceFigures& cpu = own.devices.front();
+    EXPECT_EQ(cpu.name, "cpu0");
+    EXPECT_EQ(cpu.fit, render::CommitFit::kFits);
+    EXPECT_GT(cpu.commit.held_bytes, 0U);
+    // Its one device rendered every pass of each product, 6 of the beauty
+    // and 3 of the aux, all of which the coordinator folded from its films.
+    ASSERT_EQ(cpu.products.size(), 2U);
+    EXPECT_EQ(cpu.products.at(0).passes, 6U);
+    EXPECT_EQ(cpu.products.at(1).passes, 3U);
+    EXPECT_EQ(part.measures.passes, 9U);
+    EXPECT_GT(part.measures.received_bytes, 0U);
+    EXPECT_GT(own.peak_rss_bytes, 0U);
+    ASSERT_EQ(report.products.size(), 2U);
+    EXPECT_EQ(report.products.at(0).samples_per_pixel, 6U);
+    EXPECT_EQ(report.products.at(0).write.files, 1U);
+    EXPECT_GT(report.products.at(0).write.bytes, 0U);
+  }
+  ASSERT_EQ(synced.size(), 2U);
+  EXPECT_GT(synced.at(0), synced.at(1));
+  EXPECT_GT(synced.at(1), 0U);
 }
 
 // A CPU device whose memory the render data of its `sits_out`th commit,
@@ -544,6 +628,7 @@ TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -589,12 +674,13 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   ASSERT_EQ(figures->render_nodes.size(), 1U);
-  const RenderNodeFigures& joined = figures->render_nodes.front();
+  const RenderNodeRun& joined = figures->render_nodes.front();
   EXPECT_EQ(joined.number, 1U);
   EXPECT_EQ(joined.host, "render-01");
   ASSERT_EQ(joined.devices.size(), 1U);
@@ -626,6 +712,7 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -747,6 +834,7 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
                                       .film_interval = std::chrono::seconds(1),
                                       .display = nullptr,
                                       .writing = {},
+                                      .frame_ended = {},
                                   });
   });
   auto link = network.Connect(cluster::Endpoint{});
@@ -814,6 +902,9 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
+  // A render node that sends no figures and closes: the coordinator waits
+  // for none.
+  connection.Close();
   coordinating.join();
 
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -856,6 +947,7 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
                                       .film_interval = std::chrono::seconds(1),
                                       .display = nullptr,
                                       .writing = hold,
+                                      .frame_ended = {},
                                   });
   });
   auto link = network.Connect(cluster::Endpoint{});
@@ -926,6 +1018,9 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   SendChunks(connection, aux, kFloats, 1);
   Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
+  // A render node that sends no figures and closes: the coordinator waits
+  // for none.
+  connection.Close();
   coordinating.join();
 
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -953,6 +1048,7 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                           });
   EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
@@ -1029,6 +1125,7 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
                               .film_interval = std::chrono::seconds(1),
                               .display = nullptr,
                               .writing = {},
+                              .frame_ended = {},
                               .cluster = Cluster::kYes,
                           });
   EXPECT_EQ(failing.Join(), remote::RunEnd::kFailed);
@@ -1036,7 +1133,7 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   ASSERT_EQ(figures->render_nodes.size(), 2U);
-  for (const RenderNodeFigures& node : figures->render_nodes) {
+  for (const RenderNodeRun& node : figures->render_nodes) {
     if (node.host == "render-01") {
       EXPECT_NE(node.gone.find("cpu1: an injected failure"), std::string::npos)
           << node.gone;
@@ -1073,6 +1170,7 @@ class CoordinatorThread {
                                       .film_interval = std::chrono::seconds(1),
                                       .display = nullptr,
                                       .writing = {},
+                                      .frame_ended = {},
                                   });
         }) {}
 

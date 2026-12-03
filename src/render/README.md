@@ -11,7 +11,8 @@ bridge, `umbra::ext::oidn`, writes the products' OpenEXR files through the
 OpenImageIO one, `umbra::ext::oiio`, and depends on `core`, `device`, whose
 figures of a commit and of a worker the frame's figures hold, and those
 bridges; it reads the color configuration through the OpenColorIO one,
-`umbra::ext::ocio`.
+`umbra::ext::ocio`, and writes the report's JSON through the JSON one,
+`umbra::ext::json`.
 
 Public headers (`include/umbra/render/`):
 
@@ -48,6 +49,9 @@ Public headers (`include/umbra/render/`):
   a checkpoint records and a coordinator compares with each render node's
   before it accepts it; and what differs when they are not the same. Its
   tests are in `tests/render/`.
+- `report_json.h`: the JSON of each struct of the frame statistics and of
+  a hint, as the report of a render, `stats.jsonl`, writes it, local or
+  distributed, through the JSON bridge, `umbra::ext::json`.
 - `hints.h`: the hints a frame's figures fire, with the state of the
   system, when they show that the render waited on something outside umbra:
   each rule, its thresholds, and the remedy it gives. Its tests are in

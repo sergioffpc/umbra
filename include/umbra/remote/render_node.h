@@ -98,6 +98,15 @@
 // coordinator's progress moves between two films
 // (include/umbra/coordinator/product_progress.h).
 //
+// Figures. Once a frame is over, as the next is announced or the run ends
+// (kEnd), the render node sends what it measured of it (kFigures,
+// include/umbra/remote/render_node_figures.h): the stage's sync, commit
+// and render of it, each device's time waiting for work, the time its
+// devices waited while a film went out, its peak RSS and its machine's
+// state over the frame; the load with the first frame it renders. One
+// that leaves cleanly sends them with its leave. The coordinator alone
+// sums them up, reports them and reads its hints from them.
+//
 // What renders the frames, the stage and its sync, is the render
 // delegate's, behind NodeStage, so that this module holds no Hydra; the
 // caller opens it, through OpenSession with the feeds this service gives.
@@ -121,6 +130,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -166,6 +176,21 @@ class NodeStage {
   // product's partial films taken through the feeds' ProductPasses as its
   // devices render it and as they leave it.
   [[nodiscard]] virtual std::expected<void, core::Error> FinishFrame() = 0;
+
+  // The figures of the frame FinishFrame finished last, as the stage
+  // measured them (include/umbra/render/frame_statistics.h): its sync, its
+  // commit, each device's with its fit, and each product's render, each
+  // device's passes, time and waits. A stage that measures nothing gives
+  // them empty, as this does.
+  [[nodiscard]] virtual render::FrameStatistics FrameFigures() const {
+    return {};
+  }
+
+  // The figures of opening the stage; empty, as here, for a stage that
+  // measures nothing.
+  [[nodiscard]] virtual render::LoadStatistics LoadFigures() const {
+    return {};
+  }
 };
 
 // Opens the stage of `scene`, a file, with the RenderSettings prim at

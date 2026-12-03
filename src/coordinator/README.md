@@ -7,7 +7,9 @@ through the USD bridge, `umbra::ext::usd`, without Hydra, hands out the
 passes of each product frame to the render nodes of `remote`, folds their
 partial films into one film per product frame, and denoises and writes the
 products through `render`. It runs over the connections of `cluster`, and
-depends on `core`, `cluster`, `device`, `remote`, `render` and `ext::usd`.
+depends on `core`, `cluster`, `device`, `remote`, `render`, `ext::usd`,
+`ext::json`, for the report's line, and `ext::oiio`, for the compression
+its writes report.
 It reads the layers of the stage straight through OpenUSD's `SdfLayer`,
 for their digests.
 It reaches OpenUSD's headers, so it is built with exceptions and RTTI, as a
@@ -28,8 +30,9 @@ Public headers (`include/umbra/coordinator/`):
   the products' files of each frame while the next renders; the render
   nodes lost or that leave, whose passes are handed out again, the run
   waiting for another once it has none with a cluster, failing without;
-  and the figures of what it folded, of the render nodes that joined, and
-  of those turned away. Its
+  the figures of what it folded, of the render nodes that joined, and
+  of those turned away; and each frame's report, once its write has ended
+  and its render nodes' figures are in. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
 - `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
@@ -38,6 +41,12 @@ Public headers (`include/umbra/coordinator/`):
   swapping at its end; a film cut short is discarded with the second film,
   and gives back its passes. It grants one render node at a time the right
   to send a film of the product, the others in the order they asked.
+- `frame_report.h`: `FrameReport`, a frame of a distributed render once
+  it is over: what the coordinator measured of each render node and the
+  figures each sent, its products' writes; its summary line, its hints,
+  each naming the render node it is about, and its line of the report,
+  `render_nodes` holding every render node's raw figures, a lost one's
+  only what the coordinator measured.
 - `pass_ledger.h`: `PassLedger`, where each pass of a product frame is:
   not yet handed out, held by the render node it was handed to until a
   film of it folds, returned by a render node lost or gone, which the next

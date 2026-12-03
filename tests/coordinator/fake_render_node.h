@@ -42,6 +42,8 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -151,7 +153,8 @@ struct Message {
 // The render node the test plays, of host `host` and `devices` devices,
 // the last `sitting_out` of which every frame does not fit, which joins the
 // coordinator of `network` and renders nothing: it sends the films the
-// test tells it to.
+// test tells it to, and, as the run ends, its figures of the last frame,
+// as a render node does.
 class FakeRenderNode {
  public:
   FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
@@ -205,6 +208,7 @@ class FakeRenderNode {
     const auto announced = remote::ReadFrame(frame.payload);
     EXPECT_TRUE(announced.has_value());
     const std::uint32_t number = announced.has_value() ? announced->frame : 0;
+    frame_ = number;
     remote::CommittedFrame committed{.frame = number, .devices = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       committed.devices.push_back({
@@ -316,12 +320,32 @@ class FakeRenderNode {
   // Leaves the run, for `reason`, with `message`.
   void Leave(const std::string& reason, const std::string& message = {}) {
     EXPECT_TRUE(remote::Send(*control(), remote::NodeLeave{.reason = reason,
-                                                           .message = message})
+                                                           .message = message,
+                                                           .figures = {}})
                     .has_value());
   }
 
   // Closes its connection, as a render node that vanishes does.
   void Vanish() { control()->Close(); }
+
+  // Sends its figures of frame `frame`: its devices, by name, none of
+  // which rendered a pass, as far as the figures go.
+  void SendFigures(std::uint32_t frame) {
+    remote::RenderNodeFigures figures;
+    figures.frame = frame;
+    for (std::uint32_t index = 0; index < devices_; ++index) {
+      figures.devices.push_back({
+          .name = device::DeviceName(device::DeviceKind::kCpu,
+                                     static_cast<int>(index)),
+          .fit = index + sitting_out_ < devices_ ? render::CommitFit::kFits
+                                                 : render::CommitFit::kSatOut,
+          .commit = {},
+          .products = {},
+          .waiting = {},
+      });
+    }
+    EXPECT_TRUE(remote::Send(*control(), figures).has_value());
+  }
 
   // The next message, a heartbeat or any other, waiting for it; one of kind
   // kNone once the connection is closed.
@@ -333,10 +357,7 @@ class FakeRenderNode {
         return {};
       }
       if (received->status == ReceiveStatus::kMessage) {
-        return {
-            .kind = received->kind,
-            .payload = {received->payload.begin(), received->payload.end()},
-        };
+        return Received(*received);
       }
     }
     return {};
@@ -353,16 +374,26 @@ class FakeRenderNode {
       }
       if (received->status == ReceiveStatus::kMessage &&
           received->kind != MessageKind::kHeartbeat) {
-        return {
-            .kind = received->kind,
-            .payload = {received->payload.begin(), received->payload.end()},
-        };
+        return Received(*received);
       }
     }
     return {};
   }
 
  private:
+  // `received`, copied; the run's end has it send its figures of the
+  // last frame first, as a render node does.
+  Message Received(const cluster::Received& received) {
+    Message message{
+        .kind = received.kind,
+        .payload = {received.payload.begin(), received.payload.end()},
+    };
+    if (message.kind == MessageKind::kEnd) {
+      SendFigures(frame_);
+    }
+    return message;
+  }
+
   [[nodiscard]] cluster::Connection* control() { return link_.control.get(); }
 
   cluster::InMemoryNetwork* network_;
@@ -370,6 +401,8 @@ class FakeRenderNode {
   std::uint32_t sitting_out_;
   std::string host_;
   cluster::Link link_;
+  // The frame announced last.
+  std::uint32_t frame_ = 0;
 };
 
 // The coordinator's run of the stage with `samples` samples per pixel, of
@@ -396,6 +429,7 @@ class CoordinatorRun {
         .film_interval = film_interval,
         .display = nullptr,
         .writing = {},
+        .frame_ended = {},
         .cluster = cluster,
     };
     for (std::size_t frame = 0; frame < frames; ++frame) {

@@ -110,6 +110,10 @@ device::PassRanges PassLedger::Held(std::uint32_t render_node) const {
   return found == held_.end() ? device::PassRanges() : found->second;
 }
 
+std::uint64_t PassLedger::PassesLeft() const {
+  return returned_.passes() + (counter_.count() - counter_.taken());
+}
+
 bool PassLedger::HasPassesLeft() const {
   return returned_.passes() > 0 || counter_.taken() < counter_.count();
 }

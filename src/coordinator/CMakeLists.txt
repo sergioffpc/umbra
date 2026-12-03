@@ -12,6 +12,7 @@ umbra_add_module(
   coordinator.cc
   film_display.cc
   film_fold.cc
+  frame_report.cc
   members.cc
   pass_ledger.cc
   product_progress.cc
@@ -20,6 +21,8 @@ umbra_add_module(
   core
   cluster
   device
+  ext::json
+  ext::oiio
   remote
   render
   ext::usd)

@@ -30,11 +30,18 @@
 //                                        ◄──────  kHeartbeat, every second:
 //                                                 the passes finished
 //   kHeartbeat, every second             ──────►
+//   kFrame: the next frame               ──────►
+//                                        ◄──────  kFigures: the frame
+//                                                 before's figures
 //   kStop: leave cleanly                 ──────►  sends its films, then
 //                                        ◄──────  kLeave: why, and the
 //                                                 error, when it cannot
-//                                                 go on or is asked to stop
+//                                                 go on or is asked to
+//                                                 stop; its figures, when
+//                                                 it leaves cleanly
 //   kEnd, after the last frame           ──────►
+//                                        ◄──────  kFigures: the last
+//                                                 frame's
 //
 // A product frame, one render product at one frame, is named on the wire
 // by the frame's number in the run and the product's index in the
@@ -74,6 +81,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/remote/render_node_figures.h"
 #include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -243,6 +251,9 @@ struct NodeLeave {
   // The error that made it leave, as a device that failed gave it; empty
   // for none.
   std::string message;
+  // The figures of the frame it leaves, when it leaves cleanly, its films
+  // sent; none otherwise.
+  std::optional<RenderNodeFigures> figures;
 };
 
 // Sends the message on `connection`; fails as Connection::Send does.
@@ -268,6 +279,8 @@ struct NodeLeave {
     cluster::Connection& connection, const NodeLeave& leave);
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const NodeHeartbeat& heartbeat);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const RenderNodeFigures& figures);
 
 // A partial film going out, one message at a time, so that a sender may
 // send others between two of its messages: its header, then its planes, the
@@ -336,6 +349,8 @@ class FilmSender {
 [[nodiscard]] std::expected<NodeLeave, core::Error> ReadLeave(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<NodeHeartbeat, core::Error> ReadHeartbeat(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<RenderNodeFigures, core::Error> ReadFigures(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmHead, core::Error> ReadFilmHead(
     std::span<const std::byte> payload);

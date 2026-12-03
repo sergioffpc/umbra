@@ -67,7 +67,7 @@
 // all, so that its line is the same as before workers existed.
 //
 // The hints the frame fired (include/umbra/render/hints.h) come last,
-// under `hints`, each with its rule, the worker it is about if any, the
+// under `hints`, each with its rule, the render node it is about if any, the
 // figures it read, its finding and its remedy:
 //
 //    "hints": [{"rule": "cpu-limit",
@@ -87,9 +87,7 @@
 
 #include <algorithm>
 #include <cerrno>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <format>
 #include <optional>
@@ -100,13 +98,11 @@
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/core/io_wait.h"
 #include "umbra/delegate/session.h"
-#include "umbra/device/commit_figures.h"
 #include "umbra/device/worker_figures.h"
 #include "umbra/ext/json/json.h"
 #include "umbra/render/frame_statistics.h"
-#include "umbra/render/hints.h"
+#include "umbra/render/report_json.h"
 
 namespace umbra {
 
@@ -117,47 +113,22 @@ using ::umbra::core::ErrorCode;
 using ::umbra::ext::json::Array;
 using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
+using ::umbra::render::ArrayOf;
+using ::umbra::render::CheckpointsOf;
+using ::umbra::render::DenoiseOf;
+using ::umbra::render::DeviceCommitOf;
+using ::umbra::render::DeviceRenderOf;
+using ::umbra::render::HintOf;
+using ::umbra::render::LoadOf;
+using ::umbra::render::MergeOf;
+using ::umbra::render::SecondsOf;
+using ::umbra::render::SyncOf;
+using ::umbra::render::TextOrNull;
+using ::umbra::render::TimeCodeOf;
+using ::umbra::render::WriteOf;
 
 // The version of the schema the lines follow, which the README documents.
 constexpr int kSchema = 1;
-
-// `text`, or null when it is empty.
-Value TextOrNull(const std::string& text) {
-  return text.empty() ? Value() : Value(text);
-}
-
-// A phase's time, in seconds.
-Value Seconds(render::PhaseTime time) { return time.count(); }
-
-// The time a phase was blocked on IO, in seconds; null without PSI.
-Value BlockedOf(const core::IoFigures& figures) {
-  return figures.blocked.has_value() ? Seconds(*figures.blocked) : Value();
-}
-
-// The frame's time code: an integer when it is one ("frame": 1001), else a
-// number, and null for the default time.
-Value FrameOf(std::optional<double> frame) {
-  if (!frame.has_value()) {
-    return {};
-  }
-  // Beyond 2^53 a double holds only integers, and those convert exactly.
-  constexpr double kLargestExact = 9007199254740992.0;
-  if (std::trunc(*frame) == *frame && std::abs(*frame) <= kLargestExact) {
-    return static_cast<std::int64_t>(*frame);
-  }
-  return *frame;
-}
-
-// The array of `value_of` of each of `items`, in their order.
-template <typename Item, typename ValueOf>
-Value ArrayOf(const std::vector<Item>& items, const ValueOf& value_of) {
-  Array array;
-  array.reserve(items.size());
-  for (const Item& item : items) {
-    array.push_back(value_of(item));
-  }
-  return array;
-}
 
 // A device of the run: its name, and its model, null when unknown.
 Value ReportDeviceOf(const ReportDevice& device) {
@@ -223,103 +194,6 @@ Value RunOf(const RunIdentity& run, const std::string& settings_path,
   return members;
 }
 
-// The load of the stage: its time, its layers and the prims a render
-// traverses, the layers' bytes on disk, and its IO.
-Value LoadOf(const render::LoadStatistics& load) {
-  return Object{
-      {.name = "seconds", .value = Seconds(load.time)},
-      {.name = "layers", .value = load.layers},
-      {.name = "prims", .value = load.prims},
-      {.name = "layer_bytes", .value = load.layer_bytes},
-      {.name = "fileless_layers", .value = load.fileless_layers},
-      {.name = "blocked_seconds", .value = BlockedOf(load.io)},
-      {.name = "major_faults", .value = load.io.major_faults},
-      {.name = "read_bytes", .value = load.io.read_bytes},
-      {.name = "written_bytes", .value = load.io.written_bytes},
-  };
-}
-
-// The syncs of one type of prim: their count and their summed work.
-Value PrimSyncsOf(const render::PrimSyncStatistics& syncs) {
-  return Object{
-      {.name = "prims", .value = syncs.prims},
-      {.name = "work_seconds", .value = Seconds(syncs.work)},
-  };
-}
-
-// The syncs of each type of prim of `sync`, under its key in
-// delegate::kPrimTypeNames.
-Value PrimTypesOf(const render::SyncStatistics& sync) {
-  Object types;
-  types.reserve(render::kPrimTypes);
-  for (std::size_t type = 0; type < render::kPrimTypes; ++type) {
-    types.push_back({
-        .name = std::string(render::kPrimTypeNames.at(type).key),
-        .value = PrimSyncsOf(sync.prim_types.at(type)),
-    });
-  }
-  return types;
-}
-
-// The dicings: the meshes, their work, wall and CPU time, and their
-// triangles before and after.
-Value DicingOf(const render::DicingStatistics& dicing) {
-  return Object{
-      {.name = "meshes", .value = dicing.meshes},
-      {.name = "work_seconds", .value = Seconds(dicing.work)},
-      {.name = "seconds", .value = Seconds(dicing.wall)},
-      {.name = "cpu_seconds", .value = Seconds(dicing.cpu)},
-      {.name = "cage_triangles", .value = dicing.cage_triangles},
-      {.name = "triangles", .value = dicing.triangles},
-  };
-}
-
-// The bytes of the host copies, by kind.
-Value HostCopiesOf(const render::HostCopyStatistics& bytes) {
-  return Object{
-      {.name = "points_bytes", .value = bytes.points},
-      {.name = "indices_bytes", .value = bytes.indices},
-      {.name = "primvars_bytes", .value = bytes.primvars},
-      {.name = "instances_bytes", .value = bytes.instances},
-      {.name = "materials_bytes", .value = bytes.materials},
-      {.name = "lights_bytes", .value = bytes.lights},
-      {.name = "cameras_bytes", .value = bytes.cameras},
-  };
-}
-
-// The sync: its time, the prims it counted, the triangles and bytes of the
-// host copies, each type of prim's syncs, and the dicings.
-Value SyncOf(const render::SyncStatistics& sync) {
-  return Object{
-      {.name = "seconds", .value = Seconds(sync.time)},
-      {.name = "prims", .value = sync.prims},
-      {.name = "triangles", .value = sync.triangles},
-      {.name = "host_copy_bytes", .value = sync.host_copy_bytes},
-      {.name = "host_copies", .value = HostCopiesOf(sync.host_copies)},
-      {.name = "prim_types", .value = PrimTypesOf(sync)},
-      {.name = "dicing", .value = DicingOf(sync.dicing)},
-  };
-}
-
-// One device's commit: its name, its whole time, and its figures (see
-// include/umbra/device/commit_figures.h).
-Value DeviceCommitOf(const render::DeviceCommitStatistics& device) {
-  const device::CommitFigures& figures = device.figures;
-  return Object{
-      {.name = "name", .value = device.name},
-      {.name = "seconds", .value = Seconds(figures.time())},
-      {.name = "held_bytes", .value = figures.held_bytes},
-      {.name = "copied_bytes", .value = figures.copied_bytes},
-      {.name = "copy_seconds", .value = Seconds(figures.copy_time)},
-      {.name = "structures_kept", .value = figures.structures_kept},
-      {.name = "structures_refit", .value = figures.structures_refit},
-      {.name = "structures_rebuilt", .value = figures.structures_rebuilt},
-      {.name = "structures_seconds", .value = Seconds(figures.structures_time)},
-      {.name = "top_level_instances", .value = figures.top_level_instances},
-      {.name = "top_level_seconds", .value = Seconds(figures.top_level_time)},
-  };
-}
-
 // A worker's part of the commit: its name, the bytes that crossed its
 // connections and their time, and its own work.
 Value WorkerCommitOf(const device::WorkerFigures& worker) {
@@ -327,8 +201,8 @@ Value WorkerCommitOf(const device::WorkerFigures& worker) {
       {.name = "name", .value = worker.name},
       {.name = "sent_bytes", .value = worker.sent_bytes},
       {.name = "received_bytes", .value = worker.received_bytes},
-      {.name = "network_seconds", .value = Seconds(worker.network)},
-      {.name = "work_seconds", .value = Seconds(worker.work)},
+      {.name = "network_seconds", .value = SecondsOf(worker.network)},
+      {.name = "work_seconds", .value = SecondsOf(worker.work)},
   };
 }
 
@@ -336,21 +210,11 @@ Value WorkerCommitOf(const device::WorkerFigures& worker) {
 // each worker's.
 Value CommitOf(const render::CommitStatistics& commit) {
   Object members{
-      {.name = "seconds", .value = Seconds(commit.time)},
+      {.name = "seconds", .value = SecondsOf(commit.time)},
       {.name = "devices", .value = ArrayOf(commit.by_device, DeviceCommitOf)},
   };
   AddWorkers(members, commit.workers, WorkerCommitOf);
   return members;
-}
-
-// One device's part of a product's render: its name, its passes and its
-// time rendering.
-Value DeviceRenderOf(const render::DeviceRenderStatistics& device) {
-  return Object{
-      {.name = "name", .value = device.name},
-      {.name = "passes", .value = device.passes},
-      {.name = "seconds", .value = Seconds(device.time)},
-  };
 }
 
 // A worker's part of a product's render: its name, the passes its film
@@ -364,7 +228,7 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
        ++index) {
     devices.emplace_back(Object{
         {.name = "name", .value = worker.devices.at(index)},
-        {.name = "seconds", .value = Seconds(worker.rendering.at(index))},
+        {.name = "seconds", .value = SecondsOf(worker.rendering.at(index))},
     });
   }
   return Object{
@@ -372,8 +236,8 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
       {.name = "passes", .value = worker.passes},
       {.name = "sent_bytes", .value = worker.sent_bytes},
       {.name = "received_bytes", .value = worker.received_bytes},
-      {.name = "network_seconds", .value = Seconds(worker.network)},
-      {.name = "work_seconds", .value = Seconds(worker.work)},
+      {.name = "network_seconds", .value = SecondsOf(worker.network)},
+      {.name = "work_seconds", .value = SecondsOf(worker.work)},
       {.name = "devices", .value = std::move(devices)},
   };
 }
@@ -382,46 +246,12 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
 // part, in the devices' order, then each worker's.
 Value RenderOf(const render::RenderStatistics& render) {
   Object members{
-      {.name = "seconds", .value = Seconds(render.time)},
+      {.name = "seconds", .value = SecondsOf(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
       {.name = "devices", .value = ArrayOf(render.devices, DeviceRenderOf)},
   };
   AddWorkers(members, render.workers, WorkerRenderOf);
   return members;
-}
-
-// A product's merge of its films: its time, the films merged and the bytes
-// they hold.
-Value MergeOf(const render::MergeStatistics& merge) {
-  return Object{
-      {.name = "seconds", .value = Seconds(merge.time)},
-      {.name = "films", .value = merge.films},
-      {.name = "bytes", .value = merge.bytes},
-  };
-}
-
-// A product's denoise: its time and where it ran.
-Value DenoiseOf(const render::DenoiseStatistics& denoise) {
-  return Object{
-      {.name = "seconds", .value = Seconds(denoise.time)},
-      {.name = "device", .value = denoise.device},
-  };
-}
-
-// A product's write: its time, the file's bytes on disk, its vars and
-// channels, how its pixels are compressed, and its IO.
-Value WriteOf(const render::WriteStatistics& write) {
-  return Object{
-      {.name = "seconds", .value = Seconds(write.time)},
-      {.name = "bytes", .value = write.bytes},
-      {.name = "vars", .value = write.vars},
-      {.name = "channels", .value = write.channels},
-      {.name = "compression", .value = write.compression},
-      {.name = "blocked_seconds", .value = BlockedOf(write.io)},
-      {.name = "major_faults", .value = write.io.major_faults},
-      {.name = "read_bytes", .value = write.io.read_bytes},
-      {.name = "written_bytes", .value = write.io.written_bytes},
-  };
 }
 
 // A product's phases; its denoise only when it denoised.
@@ -440,45 +270,6 @@ Value ProductOf(const render::ProductStatistics& product) {
   return members;
 }
 
-// The checkpoints written while the frame rendered.
-Value CheckpointsOf(const render::CheckpointStatistics& checkpoints) {
-  return Object{
-      {.name = "seconds", .value = Seconds(checkpoints.time)},
-      {.name = "written", .value = checkpoints.written},
-      {.name = "bytes", .value = checkpoints.bytes},
-  };
-}
-
-// A figure a hint read: an integer when it is one, as its bytes and counts
-// are, else a number, as its seconds and shares are.
-Value HintFigureOf(double value) {
-  // Below 2^53 a double holds every integer exactly.
-  constexpr double kLargestExact = 9007199254740992.0;
-  if (value >= 0.0 && std::trunc(value) == value && value <= kLargestExact) {
-    return static_cast<std::uint64_t>(value);
-  }
-  return value;
-}
-
-// A hint the frame fired: its rule, the worker it is about when it is
-// about one, the figures it read, its finding and its remedy.
-Value HintOf(const render::Hint& hint) {
-  Object figures;
-  figures.reserve(hint.figures.size());
-  for (const render::HintFigure& figure : hint.figures) {
-    figures.push_back(
-        {.name = figure.name, .value = HintFigureOf(figure.value)});
-  }
-  Object members{{.name = "rule", .value = hint.rule}};
-  if (!hint.worker.empty()) {
-    members.push_back({.name = "worker", .value = hint.worker});
-  }
-  members.push_back({.name = "figures", .value = std::move(figures)});
-  members.push_back({.name = "finding", .value = hint.finding});
-  members.push_back({.name = "remedy", .value = hint.remedy});
-  return members;
-}
-
 // The whole line of `frame`, in the order the README lists its fields;
 // `hints` last, when the frame fired any.
 Value LineOf(const RunIdentity& run, const std::string& settings_path,
@@ -488,9 +279,9 @@ Value LineOf(const RunIdentity& run, const std::string& settings_path,
       {.name = "schema", .value = kSchema},
       {.name = "run", .value = RunOf(run, settings_path, frame)},
       {.name = "load", .value = LoadOf(session.load_statistics())},
-      {.name = "frame", .value = FrameOf(frame.frame)},
-      {.name = "seconds", .value = Seconds(frame.time)},
-      {.name = "end_seconds", .value = Seconds(frame.end)},
+      {.name = "frame", .value = TimeCodeOf(frame.frame)},
+      {.name = "seconds", .value = SecondsOf(frame.time)},
+      {.name = "end_seconds", .value = SecondsOf(frame.end)},
       {.name = "peak_rss_bytes", .value = frame.peak_rss_bytes},
       {.name = "sync", .value = SyncOf(frame.sync)},
       {.name = "commit", .value = CommitOf(frame.commit)},

@@ -470,9 +470,18 @@ class RenderNodeRun {
     return films;
   }
 
-  // Ends the run, and gives how the render node saw it end.
+  // Ends the run, reads the render node's figures of its last frame,
+  // closes the connection, as a coordinator does, and gives how the render
+  // node saw the run end.
   RunEnd End() {
     EXPECT_TRUE(coordinator_->Send(MessageKind::kEnd, {}).has_value());
+    for (Message message = Next(kPatience); message.kind != MessageKind::kNone;
+         message = Next(kPatience)) {
+      if (message.kind == MessageKind::kFigures) {
+        break;
+      }
+    }
+    coordinator_->Close();
     thread_.join();
     return end_;
   }
@@ -659,10 +668,15 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
 
   run.Announce(1);
 
+  // The figures of the frame given up go first.
   Message committed = run.Next(kPatience);
-  while (committed.kind == MessageKind::kHeartbeat) {
+  bool figures = false;
+  while (committed.kind == MessageKind::kHeartbeat ||
+         committed.kind == MessageKind::kFigures) {
+    figures = figures || committed.kind == MessageKind::kFigures;
     committed = run.Next(kPatience);
   }
+  EXPECT_TRUE(figures);
   ASSERT_EQ(committed.kind, MessageKind::kCommitted);
   const auto read = ReadCommitted(committed.payload);
   ASSERT_TRUE(read.has_value());
@@ -820,7 +834,8 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
 }
 
 // Asked to stop, a render node hands out no more passes, sends the film of
-// what its devices rendered, then leaves, saying why, and ends its run.
+// what its devices rendered, then leaves, saying why, with its figures of
+// the frame, and ends its run.
 TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   RenderNodeRun run(
       1,
@@ -845,6 +860,11 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   ASSERT_TRUE(left.has_value());
   EXPECT_EQ(left->reason, "the coordinator asked it to stop");
   EXPECT_TRUE(left->message.empty());
+  // A clean leave carries the figures of the frame it leaves.
+  ASSERT_TRUE(left->figures.has_value());
+  EXPECT_EQ(left->figures->frame, 0U);
+  ASSERT_EQ(left->figures->devices.size(), 1U);
+  EXPECT_EQ(left->figures->devices.front().name, "cpu0");
   run.Close();
   EXPECT_EQ(run.Ended(), RunEnd::kLeft);
 }

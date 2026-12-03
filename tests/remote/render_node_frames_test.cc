@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,10 +36,13 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
+#include "umbra/device/commit_figures.h"
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/render/stage_identity.h"
 
 namespace umbra::remote {
@@ -121,12 +125,27 @@ class LoggedStage final : public NodeStage {
       std::optional<double> time_code) override {
     synced_ = static_cast<std::uint32_t>(time_code.value_or(0.0));
     log_->Add(std::format("sync {}", synced_));
+    // Its figures name the frame they are of: a sync of frame N counts
+    // 100 + N prims.
+    figures_[synced_].sync.prims = 100 + synced_;
     return products_;
   }
 
   std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
     log_->Add(std::format("commit {}", synced_));
     rendering_ = synced_;
+    // A commit of frame N takes N + 0.5 s, and cpu0 holds 1000 bytes.
+    render::FrameStatistics& frame = figures_[synced_];
+    frame.commit.time = render::PhaseTime(synced_ + 0.5);
+    device::CommitFigures held;
+    held.held_bytes = 1000;
+    frame.commit.by_device = {
+        {.name = "cpu0", .figures = held, .fit = render::CommitFit::kFits},
+        {.name = "cpu1",
+         .figures = {},
+         .fit = sits_out_ == synced_ ? render::CommitFit::kSatOut
+                                     : render::CommitFit::kFits},
+    };
     return std::vector<DeviceCommit>{
         {.fit = DeviceFit::kFits, .held_bytes = 1000},
         {.fit = sits_out_ == synced_ ? DeviceFit::kSatOut : DeviceFit::kFits,
@@ -139,7 +158,26 @@ class LoggedStage final : public NodeStage {
       finish_->Await();
     }
     log_->Add(std::format("finish {}", rendering_));
+    // cpu0 renders 10 + N passes of frame N's product in 2 s, waiting
+    // 0.25 s of them.
+    render::ProductStatistics& product =
+        figures_[rendering_].products.emplace_back();
+    product.render.devices = {{.name = "cpu0",
+                               .passes = 10 + rendering_,
+                               .time = render::PhaseTime(2.0),
+                               .waiting = render::PhaseTime(0.25)}};
+    finished_ = rendering_;
     return {};
+  }
+
+  render::FrameStatistics FrameFigures() const override {
+    return figures_.at(finished_);
+  }
+
+  render::LoadStatistics LoadFigures() const override {
+    render::LoadStatistics load;
+    load.prims = 42;
+    return load;
   }
 
  private:
@@ -151,6 +189,9 @@ class LoggedStage final : public NodeStage {
   // time code, which the runs of these tests make its number.
   std::uint32_t synced_ = 0;
   std::uint32_t rendering_ = 0;
+  // The figures of each frame, by its number, and the frame finished last.
+  std::map<std::uint32_t, render::FrameStatistics> figures_;
+  std::uint32_t finished_ = 0;
 };
 
 // A render node of two devices serving the coordinator of `network` on a
@@ -197,7 +238,8 @@ class LoggedRenderNode {
 };
 
 // The next message on `connection` within a few seconds, which must be of
-// `kind`; its payload.
+// `kind`, block requests and figures aside, unless one of those is asked
+// for; its payload.
 std::vector<std::byte> Expect(cluster::Connection& connection,
                               MessageKind kind) {
   const auto until =
@@ -211,8 +253,9 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
       return {};
     }
     if (received->status == cluster::ReceiveStatus::kMessage) {
-      if (received->kind == MessageKind::kBlockRequest &&
-          kind != MessageKind::kBlockRequest) {
+      if ((received->kind == MessageKind::kBlockRequest ||
+           received->kind == MessageKind::kFigures) &&
+          received->kind != kind) {
         continue;
       }
       EXPECT_EQ(received->kind, kind)
@@ -292,10 +335,67 @@ TEST(RenderNodeFramesTest,
   ASSERT_TRUE(next.has_value());
   EXPECT_EQ(next->frame, 1U);
   ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
+  Expect(connection, MessageKind::kFigures);
+  connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
   EXPECT_EQ(log.Lines(),
             (std::vector<std::string>{"sync 0", "commit 0", "sync 1",
                                       "finish 0", "commit 1", "finish 1"}));
+}
+
+// Frame N's sync runs while N−1 renders, yet its figures go with N's:
+// the figures sent as N+1 is announced carry the sync of N, its commit and
+// its render, and the load with the first frame alone; the last frame's go
+// as the run ends.
+TEST(RenderNodeFramesTest, SendsEachFramesFiguresOnceTheFrameIsOver) {
+  cluster::InMemoryNetwork network;
+  StageLog log;
+  LoggedRenderNode node(network, log, {"/Render/beauty"}, nullptr, 1);
+  cluster::Link link = Admit(network, 2);
+  cluster::Connection& connection = *link.control;
+
+  Announce(connection, 0, {"/Render/beauty"});
+  Expect(connection, MessageKind::kCommitted);
+  ASSERT_TRUE(log.AwaitLine("finish 0"));
+  ASSERT_TRUE(log.AwaitLine("sync 1"));
+  Announce(connection, 1, {"/Render/beauty"});
+  const auto first = ReadFigures(Expect(connection, MessageKind::kFigures));
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  EXPECT_EQ(first->frame, 0U);
+  ASSERT_TRUE(first->load.has_value());
+  EXPECT_EQ(first->load->prims, 42U);
+  EXPECT_EQ(first->sync.prims, 100U);
+  EXPECT_EQ(first->commit, render::PhaseTime(0.5));
+  ASSERT_EQ(first->devices.size(), 2U);
+  const DeviceFigures& cpu0 = first->devices.at(0);
+  EXPECT_EQ(cpu0.name, "cpu0");
+  EXPECT_EQ(cpu0.fit, render::CommitFit::kFits);
+  EXPECT_EQ(cpu0.commit.held_bytes, 1000U);
+  ASSERT_EQ(cpu0.products.size(), 1U);
+  EXPECT_EQ(cpu0.products.front().passes, 10U);
+  EXPECT_EQ(cpu0.products.front().time, render::PhaseTime(2.0));
+  // Its waits for passes, and the wait from the frame's finish to its end.
+  EXPECT_GE(cpu0.waiting, render::PhaseTime(0.25));
+  // cpu1 rendered nothing of it.
+  ASSERT_EQ(first->devices.at(1).products.size(), 1U);
+  EXPECT_EQ(first->devices.at(1).products.front().passes, 0U);
+  EXPECT_GT(first->peak_rss_bytes, 0U);
+
+  Expect(connection, MessageKind::kCommitted);
+  ASSERT_TRUE(log.AwaitLine("finish 1"));
+  ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
+  const auto last = ReadFigures(Expect(connection, MessageKind::kFigures));
+  ASSERT_TRUE(last.has_value()) << last.error().message();
+  EXPECT_EQ(last->frame, 1U);
+  EXPECT_FALSE(last->load.has_value());
+  EXPECT_EQ(last->sync.prims, 101U);
+  EXPECT_EQ(last->commit, render::PhaseTime(1.5));
+  // cpu1 sat frame 1 out: no render, no wait.
+  EXPECT_EQ(last->devices.at(1).fit, render::CommitFit::kSatOut);
+  EXPECT_TRUE(last->devices.at(1).products.empty());
+  EXPECT_EQ(last->devices.at(1).waiting, render::PhaseTime(0.0));
+  connection.Close();
+  EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
 }
 
 TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
@@ -314,6 +414,8 @@ TEST(RenderNodeFramesTest, ReportsEachDeviceThatFitOrSatOutAFrame) {
   EXPECT_EQ(committed->devices.at(0).held_bytes, 1000U);
   EXPECT_EQ(committed->devices.at(1).fit, DeviceFit::kSatOut);
   ASSERT_TRUE(link.control->Send(MessageKind::kEnd, {}).has_value());
+  Expect(connection, MessageKind::kFigures);
+  connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kRunEnded);
 }
 

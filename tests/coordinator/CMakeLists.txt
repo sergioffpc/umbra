@@ -13,6 +13,7 @@ umbra_add_test(
   coordinator_test.cc
   display_test.cc
   film_fold_test.cc
+  frame_report_test.cc
   losses_test.cc
   pass_ledger_test.cc
   product_progress_test.cc
@@ -24,6 +25,7 @@ umbra_add_test(
   device
   device::cpu
   ext::embree
+  ext::json
   ext::ocio
   ext::oiio
   ext::usd

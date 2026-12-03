@@ -59,7 +59,7 @@ struct Member {
   cluster::Link link;
   // As it joined: its number from the start, its host and devices once
   // accepted.
-  RenderNodeFigures figures;
+  RenderNodeRun figures;
   // Whether it has been accepted yet, and whether it is gone since: lost,
   // or left.
   enum class State : std::uint8_t { kJoining, kAccepted, kGone };
@@ -168,8 +168,8 @@ class Members {
     return turned_away_;
   }
 
-  // Ends the run: says so to each render node in it (kEnd), and closes
-  // every connection.
+  // Ends the run: says so to each render node in it (kEnd); its
+  // connection stays open for its last figures, until Close.
   void End();
 
   // Closes every connection, the run cut short.

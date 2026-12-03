@@ -15,12 +15,12 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "umbra/core/io_wait.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/device/worker_figures.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::render {
@@ -36,8 +36,8 @@ constexpr std::uint64_t kKiB = 1024;
 // The size umbra wants for a data connection's buffers.
 constexpr std::uint64_t kWanted = 6'250'000;
 
-// A frame of 40 s with one product, beauty.exr, written in 100 ms, and no
-// worker: healthy, as long as its system is.
+// A frame of 40 s with one product, beauty.exr, written in 100 ms:
+// healthy, as long as its system is.
 FrameStatistics HealthyFrame() {
   FrameStatistics frame;
   frame.time = duration<double>(40.0);
@@ -52,23 +52,18 @@ FrameStatistics HealthyFrame() {
   return frame;
 }
 
-// A worker, render02, whose connections are healthy: its buffers may grow
-// to what umbra wants, and it sent almost nothing again.
-device::WorkerFigures HealthyWorker() {
+// The connection to render02 over a frame of 40 s of render: healthy, its
+// buffers may grow to what umbra wants, and it sent almost nothing again.
+NodeLink HealthyLink() {
   return {
-      .name = "render02",
-      .devices = {"gpu0"},
-      .passes = 0,
-      .sent_bytes = 905'969'664,
-      .received_bytes = 96,
-      .network = std::chrono::milliseconds(300),
-      .work = std::chrono::seconds(1),
-      .rendering = {},
+      .render_node = "render02",
+      .rendering = duration<double>(40.0),
+      .film_wait = duration<double>(0.5),
+      .received_bytes = 905'969'664,
       .segments_sent = 128'402,
       .segments_retransmitted = 2,
       .buffer_wanted = kWanted,
-      .send_buffer_ceiling = kWanted,
-      .receive_buffer_ceiling = kWanted,
+      .buffer_ceiling = kWanted,
   };
 }
 
@@ -93,10 +88,10 @@ HintContext HealthyContext() {
 TEST(HintsTest, AHealthyFrameFiresNone) {
   FrameStatistics frame = HealthyFrame();
   frame.commit.time = duration<double>(4.0);
-  frame.commit.workers.push_back(HealthyWorker());
   HintContext context = HealthyContext();
   context.load = LoadOf(duration<double>(0.4));
   EXPECT_TRUE(HintsOf(frame, context).empty());
+  EXPECT_TRUE(LinkHintsOf(HealthyLink()).empty());
 }
 
 TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
@@ -196,61 +191,122 @@ TEST(HintsTest, AShortPhaseBlockedOnIoIsQuiet) {
   EXPECT_TRUE(HintsOf(frame, HealthyContext()).empty());
 }
 
-TEST(HintsTest, AWorkerOnACappedBufferFires) {
-  FrameStatistics frame = HealthyFrame();
-  frame.commit.time = duration<double>(4.0);
-  device::WorkerFigures worker = HealthyWorker();
-  worker.network = std::chrono::milliseconds(2160);
-  worker.send_buffer_ceiling = 208 * kKiB;
-  frame.commit.workers.push_back(worker);
-  const std::vector<Hint> hints = HintsOf(frame, HealthyContext());
+// Devices that waited for their films a tenth of their render, on a
+// connection whose buffers a kernel caps: the films crawl.
+TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
+  NodeLink link = HealthyLink();
+  link.film_wait = duration<double>(6.0);
+  link.buffer_ceiling = 208 * kKiB;
+  const std::vector<Hint> hints = LinkHintsOf(link);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "network-buffer");
-  EXPECT_EQ(hints.at(0).worker, "render02");
+  EXPECT_EQ(hints.at(0).render_node, "render02");
   EXPECT_EQ(hints.at(0).finding,
-            "the connections to render02 took 2.16 s of the commit's 4.00 s "
-            "(54%) sending 864.0 MiB, at 400.0 MiB/s; umbra wants 6.0 MiB "
-            "for the data connection's send buffer, and this machine's "
-            "kernel caps it at 208.0 KiB.");
+            "the devices of render02 waited 6.00 s of their 40.00 s of render "
+            "(15%) for a film still being sent, 864.0 MiB received from it "
+            "in the frame; umbra wants 6.0 MiB for the connection's "
+            "buffers, and a kernel caps them at 208.0 KiB.");
   EXPECT_EQ(hints.at(0).remedy,
             "Raise the kernel's limits to the size umbra asks for, on this "
             "machine and on render02:\nsysctl -w net.core.rmem_max=6250000 "
             "net.core.wmem_max=6250000");
 }
 
-// The same slow commit, on a buffer that may grow to what umbra wants:
-// the network is slow for a reason no limit of this machine explains.
-TEST(HintsTest, AWorkerOnAnUncappedBufferIsQuiet) {
-  FrameStatistics frame = HealthyFrame();
-  frame.commit.time = duration<double>(4.0);
-  device::WorkerFigures worker = HealthyWorker();
-  worker.network = std::chrono::milliseconds(2160);
-  frame.commit.workers.push_back(worker);
-  EXPECT_TRUE(HintsOf(frame, HealthyContext()).empty());
+// The same waits, on a buffer that may grow to what umbra wants: the
+// films are slow for a reason no limit of a kernel explains.
+TEST(HintsTest, DevicesWaitingForTheirFilmsOnAnUncappedBufferAreQuiet) {
+  NodeLink link = HealthyLink();
+  link.film_wait = duration<double>(6.0);
+  EXPECT_TRUE(LinkHintsOf(link).empty());
 }
 
-TEST(HintsTest, SegmentsSentAgainToAWorkerFire) {
-  FrameStatistics frame = HealthyFrame();
-  device::WorkerFigures worker = HealthyWorker();
-  worker.segments_retransmitted = 2'314;
-  frame.products.at(0).render.workers.push_back(worker);
-  const std::vector<Hint> hints = HintsOf(frame, HealthyContext());
+// A capped buffer the devices hardly waited on costs nothing worth a
+// change of the system.
+TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
+  NodeLink link = HealthyLink();
+  link.buffer_ceiling = 208 * kKiB;
+  EXPECT_TRUE(LinkHintsOf(link).empty());
+}
+
+TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
+  NodeLink link = HealthyLink();
+  link.segments_retransmitted = 2'314;
+  const std::vector<Hint> hints = LinkHintsOf(link);
   ASSERT_EQ(hints.size(), 1U);
   EXPECT_EQ(hints.at(0).rule, "retransmissions");
   EXPECT_EQ(hints.at(0).finding,
-            "1.8% of the TCP segments sent to render02 during the render of "
-            "beauty.exr were sent again (2,314 of 128,402); a healthy link "
-            "sends almost none again.");
+            "1.8% of the TCP segments sent to render02 during the frame were "
+            "sent again (2,314 of 128,402); a healthy link sends almost none "
+            "again.");
   EXPECT_EQ(hints.at(0).remedy,
             "Check the link and its MTU, on this machine and on render02:\n"
             "ethtool -S <interface> | grep -iE 'err|drop'\nip link show "
             "<interface>\ntracepath render02");
 }
 
+// One pass per pixel on three render nodes of 4, 2 and 1 devices: 6 of
+// the 7 devices had nothing to render, and the render node of 4 suffices.
+TEST(HintsTest, FewerPassesThanDevicesFire) {
+  const std::optional<Hint> hint = TooFewPassesHint({
+      .passes = 1,
+      .devices = 7,
+      .render = duration<double>(2.5),
+      .announced = {2, 4, 1},
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "too-few-passes");
+  EXPECT_TRUE(hint->render_node.empty());
+  ASSERT_EQ(hint->figures.size(), 3U);
+  EXPECT_EQ(hint->figures.at(0).name, "passes");
+  EXPECT_EQ(hint->figures.at(0).value, 1.0);
+  EXPECT_EQ(hint->figures.at(1).name, "devices");
+  EXPECT_EQ(hint->figures.at(1).value, 7.0);
+  EXPECT_EQ(hint->figures.at(2).name, "idle_devices");
+  EXPECT_EQ(hint->figures.at(2).value, 6.0);
+  EXPECT_EQ(hint->finding,
+            "the frame has 1 pass for 7 devices that fit it: 6 devices had "
+            "none to render.");
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: 1 render node of the most "
+            "devices suffices for 1 pass;\nor spread the frames over "
+            "machines, with --frames=A..B on each.");
+}
+
+// Five passes over render nodes of 4, 2 and 1 devices: the render nodes
+// of 4 and 2 suffice.
+TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
+  const std::optional<Hint> hint = TooFewPassesHint({
+      .passes = 5,
+      .devices = 7,
+      .render = duration<double>(2.5),
+      .announced = {1, 4, 2},
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: 2 render nodes of the most "
+            "devices suffice for 5 passes;\nor spread the frames over "
+            "machines, with --frames=A..B on each.");
+}
+
+// As many passes as devices keeps every device busy; a render under a
+// second is not worth the change.
+TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
+  EXPECT_FALSE(TooFewPassesHint({.passes = 7,
+                                 .devices = 7,
+                                 .render = duration<double>(30.0),
+                                 .announced = {7}})
+                   .has_value());
+  EXPECT_FALSE(TooFewPassesHint({.passes = 1,
+                                 .devices = 7,
+                                 .render = duration<double>(0.5),
+                                 .announced = {7}})
+                   .has_value());
+}
+
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{
       .rule = "cpu-limit",
-      .worker = {},
+      .render_node = {},
       .figures = {},
       .finding = "the limit held umbra back.",
       .remedy = "Give it more:\npodman run --cpus=32 ...",
@@ -261,14 +317,14 @@ TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
 }
 
 // The run writes a finding once, though each frame measures it anew.
-TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndWorker) {
+TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndRenderNode) {
   Hint first;
   first.rule = "network-buffer";
-  first.worker = "render02";
+  first.render_node = "render02";
   Hint again = first;
-  again.figures = {{.name = "network_seconds", .value = 3.0}};
+  again.figures = {{.name = "film_wait_seconds", .value = 3.0}};
   Hint other = first;
-  other.worker = "render03";
+  other.render_node = "render03";
   EXPECT_TRUE(IsSameFinding(first, again));
   EXPECT_FALSE(IsSameFinding(first, other));
 }
