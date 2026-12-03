@@ -13,6 +13,8 @@ umbra_add_test(
   coordinator_test.cc
   display_test.cc
   film_fold_test.cc
+  losses_test.cc
+  pass_ledger_test.cc
   product_progress_test.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
   DEPENDS

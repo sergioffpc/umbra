@@ -73,6 +73,25 @@
 // product frame, what they handed over since goes at once, as its last
 // film, so that the coordinator can close it.
 //
+// Leaving. A render node leaves the run cleanly when the coordinator asks
+// it to (kStop), when it is itself asked to stop, or when a device fails
+// with an error other than "the frame does not fit", which halts its
+// render: its feeds hand out no more passes, its devices finish the batch
+// each holds, the film of every product frame in progress goes, as at the
+// product frame's end, and only then does it leave (kLeave), saying why,
+// and, for a failure, the error. So no pass it rendered is lost; the
+// coordinator hands out again the passes it held and sent in no film, and
+// the run goes on without it. A render node whose coordinator is gone, its
+// connection closed, ends the run (kCoordinatorLost): its caller destroys
+// its devices with the stage, and searches again.
+//
+// A device that waits for passes, while a block it asked for is on its
+// way, or until the coordinator ends the product frame, first hands its
+// film over, and the product frame's film is then due at once, whatever T
+// says (device::FeedIdle): the coordinator ends a product frame only once
+// every pass of it is folded (include/umbra/coordinator/coordinator.h), so
+// passes held back for T would hold every render node up.
+//
 // Every second, a heartbeat tells the coordinator that the render node is
 // there, and how many passes of each product frame of the current frame
 // its devices have finished, sent in a film or not, so that the
@@ -91,6 +110,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -171,21 +191,27 @@ enum class RunEnd : std::uint8_t {
   kRefused,
   // The connection closed or failed before the run ended.
   kCoordinatorLost,
-  // The render node could not open the stage or render a frame: it left
-  // the run, saying why, and closed the connection.
+  // The render node could not open the stage, or sync or render a frame:
+  // it left the run, saying why, and closed the connection.
   kFailed,
+  // The render node left the run cleanly, as it was asked to (kStop, or
+  // `leave`), its films sent, and closed the connection.
+  kLeft,
 };
 
 // Serves the coordinator of `link`, whose greetings are done, until its
 // run ends: opens the stage with `open`, renders every frame it is given
 // on `node`'s devices, and sends back the films. `clock` times the load,
-// the partial films' interval and the heartbeats.
-// Logs at info as it joins and at warning why it ends early. Called on the
-// thread that receives; it renders on threads of its own, joined before it
-// returns.
+// the partial films' interval and the heartbeats. Leaves the run cleanly,
+// as kStop does, once `leave` is requested, as SIGINT or SIGTERM on
+// `umbra render-node` request it.
+// Logs at info as it joins and leaves, and at warning why it ends early.
+// Called on the thread that receives; it renders on threads of its own,
+// joined before it returns.
 [[nodiscard]] RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
                               const StageOpener& open,
-                              const Clock& clock = SteadyClock());
+                              const Clock& clock = SteadyClock(),
+                              std::stop_token leave = {});
 
 }  // namespace umbra::remote
 

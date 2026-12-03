@@ -126,6 +126,10 @@ class BlockFeed final : public device::PassFeed {
   // none, waits for one, or for the feed to end.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override
       UMBRA_EXCLUDES(mutex_);
+  // Take, which has `idle` hand the device's film over before it waits.
+  [[nodiscard]] device::PassBatch TakeOrIdle(std::uint32_t size,
+                                             device::FeedIdle& idle) override
+      UMBRA_EXCLUDES(mutex_);
 
   // The passes its devices have taken so far.
   [[nodiscard]] std::uint64_t taken() const UMBRA_EXCLUDES(mutex_);
@@ -178,6 +182,10 @@ class BlockFeed final : public device::PassFeed {
     std::optional<Ask> ask;
   };
 
+  // Take, calling `idle`, if any, before its first wait.
+  [[nodiscard]] device::PassBatch Taken(std::uint32_t size,
+                                        device::FeedIdle* UMBRA_NULLABLE idle)
+      UMBRA_EXCLUDES(mutex_);
   // Looks at the blocks for a batch of `size` passes: cuts it from the
   // first block when there is one, and says whether to ask for a block.
   [[nodiscard]] Step Next(std::uint32_t size) UMBRA_REQUIRES(mutex_);

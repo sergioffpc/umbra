@@ -185,7 +185,8 @@ std::expected<void, core::Error> RenderBatches(
             [&read, film](std::int32_t row)
                 [[clang::nonblocking]] { RenderRow(read, film, row); });
         return hand_off.AfterBatch(batch, floats, copy);
-      });
+      },
+      [&] { return hand_off.BeforeWait(floats, copy); });
   if (!result.has_value()) {
     return result;
   }

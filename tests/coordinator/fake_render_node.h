@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// A coordinator's run (include/umbra/coordinator/coordinator.h) of a stage
+// of one small product, on a thread of its own with a clock the test
+// steps, and render nodes the test plays by hand over its InMemoryNetwork,
+// which render nothing and send the messages the test tells them to: the
+// harness of the tests of how a coordinator hands out passes and survives
+// its render nodes.
+
+#ifndef UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
+#define UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
+
+#include <gtest/gtest.h>
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <future>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "stage_render.h"
+#include "umbra/cluster/connection.h"
+#include "umbra/cluster/in_memory_transport.h"
+#include "umbra/cluster/message.h"
+#include "umbra/cluster/transport.h"
+#include "umbra/coordinator/coordinator.h"
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/device.h"
+#include "umbra/device/film.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/pass_ranges.h"
+#include "umbra/remote/liveness.h"
+#include "umbra/remote/protocol.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::coordinator::scripted {
+
+using ::umbra::cluster::MessageKind;
+using ::umbra::cluster::ReceiveStatus;
+using ::umbra::delegate::StageRender;
+
+// How long the test waits for a message it expects.
+inline constexpr std::chrono::seconds kPatience{20};
+// How long it waits to see that no message comes.
+inline constexpr std::chrono::milliseconds kQuiet{300};
+
+// A stage of one product of 2 × 2 pixels, whose color, of 4 channels,
+// a film holds in 16 floats; its samples per pixel are the test's.
+inline constexpr std::string_view kStage = R"(#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        double3 xformOp:translate = (0, 0, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "ball"
+    {
+        double radius = 1
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "final"
+    {
+        rel camera = </World/camera>
+        int2 resolution = (2, 2)
+        rel products = </Render/beauty>
+    }
+
+    def RenderProduct "beauty"
+    {
+        token productName = "beauty.exr"
+        rel orderedVars = </Render/color>
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+        uniform token dataType = "color4f"
+    }
+}
+)";
+
+// The floats of a film of the stage's product.
+inline constexpr std::size_t kFloats = 2 * 2 * 4;
+
+// The stage with `samples` samples per pixel.
+inline std::string StageOf(std::uint32_t samples) {
+  std::string usda(kStage);
+  const std::string_view anchor = "int2 resolution = (2, 2)";
+  usda.insert(
+      usda.find(anchor) + anchor.size(),
+      "\n        int umbra:samplesPerPixel = " + std::to_string(samples));
+  return usda;
+}
+
+// A clock that moves only when the test moves it.
+class ManualClock {
+ public:
+  // It, as a Clock; reads it, which outlives the Clock.
+  [[nodiscard]] remote::Clock AsClock() {
+    return [this] {
+      return std::chrono::steady_clock::time_point(
+          std::chrono::milliseconds(now_.load()));
+    };
+  }
+
+  // Moves it on by `step`.
+  void Advance(std::chrono::milliseconds step) { now_ += step.count(); }
+
+ private:
+  // Milliseconds since its epoch.
+  std::atomic<std::int64_t> now_{0};
+};
+
+// A block's passes, as its first and the one after its last.
+using Passes = std::pair<std::uint32_t, std::uint32_t>;
+
+// A message the render node received: its kind, kNone for none, and its
+// payload, copied.
+struct Message {
+  MessageKind kind = MessageKind::kNone;
+  std::vector<std::byte> payload;
+};
+
+// The render node the test plays, of host `host` and `devices` devices,
+// the last `sitting_out` of which every frame does not fit, which joins the
+// coordinator of `network` and renders nothing: it sends the films the
+// test tells it to.
+class FakeRenderNode {
+ public:
+  FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
+                 std::uint32_t sitting_out = 0, std::string host = "render-01")
+      : network_(&network),
+        devices_(devices),
+        sitting_out_(sitting_out),
+        host_(std::move(host)) {}
+
+  // Connects, reads the run, joins and is accepted; gives the run, none
+  // when one of these fails.
+  std::optional<remote::RunMessage> Join() {
+    auto link = network_->Connect(cluster::Endpoint{});
+    if (!link.has_value()) {
+      ADD_FAILURE() << link.error().message();
+      return std::nullopt;
+    }
+    link_ = *std::move(link);
+    const Message run = Next();
+    EXPECT_EQ(run.kind, MessageKind::kRun);
+    auto read = remote::ReadRun(run.payload);
+    if (!read.has_value()) {
+      ADD_FAILURE() << "no run";
+      return std::nullopt;
+    }
+    auto identity = StageIdentityOf(read->scene);
+    if (!identity.has_value()) {
+      ADD_FAILURE() << identity.error().message();
+      return std::nullopt;
+    }
+    remote::NodeJoin join{.host = host_,
+                          .devices = {},
+                          .identity = *std::move(identity),
+                          .load_time = {}};
+    for (std::uint32_t index = 0; index < devices_; ++index) {
+      join.devices.push_back(
+          {.name = device::DeviceName(device::DeviceKind::kCpu,
+                                      static_cast<int>(index)),
+           .kind = device::DeviceKind::kCpu,
+           .memory_bytes = 0});
+    }
+    EXPECT_TRUE(remote::Send(*control(), join).has_value());
+    EXPECT_EQ(Next().kind, MessageKind::kAccepted);
+    return *std::move(read);
+  }
+
+  // Reads the next frame announced and commits it; gives its number.
+  std::uint32_t AwaitFrame() {
+    const Message frame = Next();
+    EXPECT_EQ(frame.kind, MessageKind::kFrame);
+    const auto announced = remote::ReadFrame(frame.payload);
+    EXPECT_TRUE(announced.has_value());
+    const std::uint32_t number = announced.has_value() ? announced->frame : 0;
+    remote::CommittedFrame committed{.frame = number, .devices = {}};
+    for (std::uint32_t index = 0; index < devices_; ++index) {
+      committed.devices.push_back({
+          .fit = index + sitting_out_ < devices_ ? remote::DeviceFit::kFits
+                                                 : remote::DeviceFit::kSatOut,
+          .held_bytes = 0,
+      });
+    }
+    EXPECT_TRUE(remote::Send(*control(), committed).has_value());
+    return number;
+  }
+
+  // Asks for passes of frame `frame` and gives the block that answers.
+  Passes Ask(std::uint32_t frame) {
+    AskOnly(frame);
+    const device::PassBatch block = NextBlock();
+    return {block.first, block.end};
+  }
+
+  // Asks for passes of frame `frame`, and reads no answer.
+  void AskOnly(std::uint32_t frame) {
+    EXPECT_TRUE(remote::Send(*control(), remote::PassRequest{.frame = frame})
+                    .has_value());
+  }
+
+  // Whether it receives no message for a while, the coordinator's
+  // heartbeats aside.
+  bool StaysQuiet() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kQuiet) {
+      const auto received = control()->Receive(std::chrono::milliseconds(20));
+      if (received.has_value() && received->status == ReceiveStatus::kMessage &&
+          received->kind == MessageKind::kHeartbeat) {
+        continue;
+      }
+      if (!received.has_value() ||
+          received->status != ReceiveStatus::kTimedOut) {
+        ADD_FAILURE() << (received.has_value() &&
+                                  received->status == ReceiveStatus::kMessage
+                              ? cluster::MessageKindName(received->kind)
+                              : "closed");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // The next block it receives: an empty one says the product has no
+  // pass left.
+  device::PassBatch NextBlock() {
+    const Message block = Next();
+    EXPECT_EQ(block.kind, MessageKind::kBlock);
+    const auto read = remote::ReadBlock(block.payload);
+    EXPECT_TRUE(read.has_value());
+    return read.has_value() ? read->passes
+                            : device::PassBatch{.first = 0, .end = 0};
+  }
+
+  // Says a partial film of frame `frame` holding passes [first, end) is
+  // due, and sends it once the coordinator lets it.
+  void SendFilm(std::uint32_t frame, std::uint32_t first, std::uint32_t end) {
+    SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}});
+  }
+
+  // Says a partial film of frame `frame` holding the passes of `ranges` is
+  // due, and sends it once the coordinator lets it.
+  void SendFilmOf(std::uint32_t frame, const device::PassRanges& ranges) {
+    const remote::ProductFrame product{.frame = frame, .product = 0};
+    EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
+                    .has_value());
+    EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> means(kFloats, 0.5F);
+    const std::array planes = {device::FilmVar{
+        .source = device::VarSource::kColor,
+        .pixels = means,
+        .channels = 4,
+    }};
+    EXPECT_TRUE(
+        remote::SendFilm(*control(), product, ranges, planes).has_value());
+  }
+
+  // Says a partial film of frame `frame` holding passes [first, end) is
+  // due, and once the coordinator lets it, sends its header only: a film
+  // cut short as the render node is lost.
+  void SendFilmHead(std::uint32_t frame, std::uint32_t first,
+                    std::uint32_t end) {
+    const remote::ProductFrame product{.frame = frame, .product = 0};
+    EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
+                    .has_value());
+    EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> means(kFloats, 0.5F);
+    const std::array planes = {device::FilmVar{
+        .source = device::VarSource::kColor,
+        .pixels = means,
+        .channels = 4,
+    }};
+    remote::FilmSender film(
+        product, device::PassRanges{{.first = first, .end = end}}, planes);
+    EXPECT_TRUE(film.SendNext(*control()).has_value());
+  }
+
+  // Sends a heartbeat of frame `frame`, with no pass finished.
+  void Beat(std::uint32_t frame) {
+    EXPECT_TRUE(remote::Send(*control(), remote::NodeHeartbeat{.frame = frame,
+                                                               .finished = {0}})
+                    .has_value());
+  }
+
+  // Leaves the run, for `reason`, with `message`.
+  void Leave(const std::string& reason, const std::string& message = {}) {
+    EXPECT_TRUE(remote::Send(*control(), remote::NodeLeave{.reason = reason,
+                                                           .message = message})
+                    .has_value());
+  }
+
+  // Closes its connection, as a render node that vanishes does.
+  void Vanish() { control()->Close(); }
+
+  // The next message, a heartbeat or any other, waiting for it; one of kind
+  // kNone once the connection is closed.
+  Message NextAny() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kPatience) {
+      const auto received = control()->Receive(std::chrono::milliseconds(20));
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return {};
+      }
+      if (received->status == ReceiveStatus::kMessage) {
+        return {
+            .kind = received->kind,
+            .payload = {received->payload.begin(), received->payload.end()},
+        };
+      }
+    }
+    return {};
+  }
+
+  // The next message, the coordinator's heartbeats aside, waiting for it;
+  // one of kind kNone once the connection is closed.
+  Message Next() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kPatience) {
+      const auto received = control()->Receive(std::chrono::milliseconds(20));
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return {};
+      }
+      if (received->status == ReceiveStatus::kMessage &&
+          received->kind != MessageKind::kHeartbeat) {
+        return {
+            .kind = received->kind,
+            .payload = {received->payload.begin(), received->payload.end()},
+        };
+      }
+    }
+    return {};
+  }
+
+ private:
+  [[nodiscard]] cluster::Connection* control() { return link_.control.get(); }
+
+  cluster::InMemoryNetwork* network_;
+  std::uint32_t devices_;
+  std::uint32_t sitting_out_;
+  std::string host_;
+  cluster::Link link_;
+};
+
+// The coordinator's run of the stage with `samples` samples per pixel, of
+// `frames` frames, with T `film_interval`, on a thread of its own, as the
+// test's render node joins it.
+class CoordinatorRun {
+ public:
+  CoordinatorRun(std::uint32_t samples, std::size_t frames,
+                 std::chrono::milliseconds film_interval,
+                 Cluster cluster = Cluster::kNo) {
+    auto stage = StageRender::Open(StageOf(samples));
+    if (!stage.has_value()) {
+      ADD_FAILURE() << stage.error().message();
+      return;
+    }
+    stage_ = *std::move(stage);
+    const std::filesystem::path out = stage_->directory() / "cluster";
+    std::filesystem::create_directories(out);
+    request_ = {
+        .scene = stage_->scene().string(),
+        .settings = {},
+        .directory = out.string(),
+        .frames = std::vector<std::optional<double>>(frames),
+        .film_interval = film_interval,
+        .display = nullptr,
+        .writing = {},
+        .cluster = cluster,
+    };
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+      request_.frames.at(frame) = static_cast<double>(frame + 1);
+    }
+    figures_ = std::async(std::launch::async, [this] {
+      return Coordinate(network_, request_, clock_.AsClock());
+    });
+  }
+
+  // How the run ended, once it has.
+  std::expected<RunFigures, core::Error> Result() { return figures_.get(); }
+
+  // The network its render nodes join through, and its clock.
+  [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
+  [[nodiscard]] ManualClock& clock() { return clock_; }
+
+ private:
+  std::unique_ptr<StageRender> stage_;
+  cluster::InMemoryNetwork network_;
+  ManualClock clock_;
+  RunRequest request_;
+  std::future<std::expected<RunFigures, core::Error>> figures_;
+};
+
+}  // namespace umbra::coordinator::scripted
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_

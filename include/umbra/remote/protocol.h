@@ -29,8 +29,11 @@
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //                                        ◄──────  kHeartbeat, every second:
 //                                                 the passes finished
-//                                        ◄──────  kLeave: why, when it
-//                                                 cannot go on
+//   kHeartbeat, every second             ──────►
+//   kStop: leave cleanly                 ──────►  sends its films, then
+//                                        ◄──────  kLeave: why, and the
+//                                                 error, when it cannot
+//                                                 go on or is asked to stop
 //   kEnd, after the last frame           ──────►
 //
 // A product frame, one render product at one frame, is named on the wire
@@ -237,6 +240,9 @@ struct FilmChunk {
 struct NodeLeave {
   // Why, for the coordinator's warning.
   std::string reason;
+  // The error that made it leave, as a device that failed gave it; empty
+  // for none.
+  std::string message;
 };
 
 // Sends the message on `connection`; fails as Connection::Send does.

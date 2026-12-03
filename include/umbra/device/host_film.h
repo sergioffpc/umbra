@@ -365,6 +365,19 @@ class FilmHandOff {
     return written;
   }
 
+  // The device's feed is about to wait for passes (FeedIdle): on a render
+  // node, hands its film over with `copy` now, unless it holds no pass
+  // since the last hand-over, so that the passes it rendered go while it
+  // waits. Nothing elsewhere: a local film waits for the product's end.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> BeforeWait(
+      std::uint64_t floats, const Copier& copy) {
+    if (frame_->partial_films == nullptr || held_.passes() == 0) {
+      return {};
+    }
+    return HandOver(floats, copy, served_);
+  }
+
   // The device has rendered its last batch: copies the film with `copy`,
   // unless the copy after the last batch holds it already, or the device
   // took no pass, which leaves the HostFilm with none; hands it over

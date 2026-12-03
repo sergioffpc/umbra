@@ -71,7 +71,9 @@ Public headers (`include/umbra/device/`):
   counter. The counter keeps the feed that follows it until it is
   destroyed, since a device may take from it until it has left the
   product. A counter made from the passes a checkpoint holds hands out
-  only the others.
+  only the others. A feed about to wait for passes first has the device
+  hand its film over (`FeedIdle`, `FilmHandOff::BeforeWait`), so that on
+  a render node the passes it rendered go while it waits.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
   disjoint ranges, which a checkpoint keeps with each film.
 - `batch_log.h`: `BatchLog`, a device's record of the batches it renders

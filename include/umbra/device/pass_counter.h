@@ -57,6 +57,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
+// What a device does before its feed waits for a block: see
+// PassFeed::TakeOrIdle.
+class FeedIdle {
+ public:
+  FeedIdle() = default;
+  FeedIdle(const FeedIdle&) = delete;
+  FeedIdle& operator=(const FeedIdle&) = delete;
+  FeedIdle(FeedIdle&&) = delete;
+  FeedIdle& operator=(FeedIdle&&) = delete;
+  virtual ~FeedIdle() = default;
+
+  // The device has no pass at hand and is about to wait for one: it hands
+  // over what its film holds, on the device's thread, between two batches.
+  virtual void BeforeWait() = 0;
+};
+
 // Where a counter's devices take passes from other than the counter's own
 // atomic: on a worker, instead of it, the blocks of passes its coordinator
 // hands it, from the coordinator's own counter, over the network
@@ -66,6 +82,13 @@ namespace umbra::device {
 // consecutive passes, and blocks follow one another in no order, so a feed
 // hands its devices batches from the block it holds, and waits for the next
 // when none is at hand.
+//
+// A feed that waits for a block holds up the device that waits on it, and
+// the passes that device rendered since it last handed its film over wait
+// with it: on a render node, the film that would send them goes out only
+// after a batch (include/umbra/device/host_film.h). So before it waits, a
+// feed has the device hand its film over (FeedIdle), from the device's own
+// thread, which alone may read the device's film.
 class PassFeed {
  public:
   PassFeed() = default;
@@ -81,9 +104,17 @@ class PassFeed {
   // from any thread: no two calls return the same pass.
   [[nodiscard]] virtual PassBatch Take(std::uint32_t size) = 0;
 
-  // The counter this feed follows (PassCounter::ContinueWith) has been
-  // stopped: a Take that waits must stop waiting, and give nothing. Callable
-  // from any thread. A feed that never waits ignores it.
+  // Take, but before each wait for a block calls `idle`, on the calling
+  // thread, with no lock held, then looks again. A feed that never waits
+  // takes as Take does.
+  [[nodiscard]] virtual PassBatch TakeOrIdle(std::uint32_t size,
+                                             FeedIdle& /*idle*/) {
+    return Take(size);
+  }
+
+  // The counter this feed follows (PassCounter::ContinueWith), or feeds,
+  // has been stopped: a Take that waits must stop waiting, and give
+  // nothing. Callable from any thread. A feed that never waits ignores it.
   virtual void OnCounterStopped() {}
 
   // A device has rendered `batch`, which it took from this feed, into its
@@ -204,9 +235,9 @@ class PassCounter {
 
   // Hands out no pass any more, as a run that suspends or is cancelled
   // asks (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): every
-  // device finishes the batch it renders and takes no other, and what
-  // follows the counter, if anything, is told, so that a device waiting
-  // there stops waiting. Callable from any thread, once or more.
+  // device finishes the batch it renders and takes no other, and its feed,
+  // or what follows the counter, if anything, is told, so that a device
+  // waiting there stops waiting. Callable from any thread, once or more.
   void Stop();
 
   // Whether Stop was called.
@@ -243,9 +274,27 @@ class PassCounter {
   template <typename Render>
   [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
       std::uint32_t size, BatchLog& log, const Render& render) {
+    using Result = std::invoke_result_t<const Render&, PassBatch>;
+    return ForEachBatch(size, log, render, [] { return Result(); });
+  }
+
+  // ForEachBatch, which also has `idle`, a callable that returns what
+  // `render` does, run before the feed, if any, waits for a block
+  // (FeedIdle): it hands over the device's film. Its failure stops the loop
+  // as a batch's does.
+  template <typename Render, typename Idle>
+  [[nodiscard]] std::invoke_result_t<const Render&, PassBatch> ForEachBatch(
+      std::uint32_t size, BatchLog& log, const Render& render,
+      const Idle& idle) {
+    using Result = std::invoke_result_t<const Render&, PassBatch>;
     log.Allocate();
     const bool recording = log.IsRecording();
-    for (PassBatch batch = Next(size); !batch.IsEmpty(); batch = Next(size)) {
+    IdleCall<Result, Idle> waiting(idle);
+    for (PassBatch batch = Next(size, waiting); !batch.IsEmpty();
+         batch = Next(size, waiting)) {
+      if (!waiting.result().has_value()) {
+        return waiting.result();
+      }
       const auto start = recording ? std::chrono::steady_clock::now()
                                    : std::chrono::steady_clock::time_point();
       if (auto rendered = render(batch); !rendered.has_value()) {
@@ -265,18 +314,43 @@ class PassCounter {
         feed_->Rendered(batch);
       }
     }
-    return {};
+    return waiting.result();
   }
 
  private:
+  // A FeedIdle that calls a copy of `Idle`, a callable that returns a
+  // Result, and keeps its first failure; once one failed, it calls it no
+  // more.
+  template <typename Result, typename Idle>
+  class IdleCall final : public FeedIdle {
+   public:
+    explicit IdleCall(const Idle& idle) : idle_(idle) {}
+
+    void BeforeWait() override {
+      if (result_.has_value()) {
+        result_ = idle_();
+      }
+    }
+
+    // Success, or the first failure.
+    [[nodiscard]] const Result& result() const UMBRA_LIFETIMEBOUND {
+      return result_;
+    }
+
+   private:
+    Idle idle_;
+    Result result_;
+  };
+
   // Keeps `rest`, and has the devices see it: see ContinueWith.
   void Keep(std::unique_ptr<PassFeed> rest);
 
-  // The next batch of `size` passes, from the feed when there is one, else
-  // from the counter itself, then from what follows it, if anything.
-  [[nodiscard]] PassBatch Next(std::uint32_t size) {
+  // The next batch of `size` passes, from the feed when there is one,
+  // calling `idle` before it waits, else from the counter itself, then
+  // from what follows it, if anything.
+  [[nodiscard]] PassBatch Next(std::uint32_t size, FeedIdle& idle) {
     if (feed_ != nullptr) {
-      return feed_->Take(size);
+      return feed_->TakeOrIdle(size, idle);
     }
     const PassBatch batch = Take(size);
     return batch.IsEmpty() ? TakeRest(size) : batch;

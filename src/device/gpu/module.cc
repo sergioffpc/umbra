@@ -210,7 +210,8 @@ class ModuleBackedDevice final : public device::Device {
             return launched;
           }
           return hand_off.AfterBatch(batch, floats, copy);
-        });
+        },
+        [&] { return hand_off.BeforeWait(floats, copy); });
     if (!result.has_value()) {
       return result;
     }

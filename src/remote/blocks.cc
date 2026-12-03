@@ -20,6 +20,9 @@
 //    can come back, and learns from this one that the feed holds none.
 // 4. Leave, like Stop, has every Take give nothing, but keeps the blocks,
 //    which Held lists, the first one cut where its devices stopped.
+// 5. TakeOrIdle, about to wait for the first time, releases the lock and
+//    has the device hand its film over (device::FeedIdle), then looks
+//    again: a block may have come meanwhile.
 
 #include "umbra/remote/blocks.h"
 
@@ -32,7 +35,9 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/core/safety.h"
 #include "umbra/device/film.h"
+#include "umbra/device/pass_counter.h"
 
 namespace umbra::remote {
 
@@ -90,12 +95,32 @@ void BlockFeed::Stop() {
 }
 
 device::PassBatch BlockFeed::Take(std::uint32_t size) {
-  // Locked and unlocked by hand, around the wait and the request, so that
-  // the analysis of the lock follows it; the condition variable waits on
-  // the mutex itself.
+  return Taken(size, nullptr);
+}
+
+device::PassBatch BlockFeed::TakeOrIdle(std::uint32_t size,
+                                        device::FeedIdle& idle) {
+  return Taken(size, &idle);
+}
+
+device::PassBatch BlockFeed::Taken(std::uint32_t size,
+                                   device::FeedIdle* UMBRA_NULLABLE idle) {
+  // Locked and unlocked by hand, around the wait, the idle call and the
+  // request, so that the analysis of the lock follows it; the condition
+  // variable waits on the mutex itself.
   mutex_.lock();
+  // The device is called before the first wait only: once it has handed
+  // its film over, it holds nothing more until its next batch.
+  bool idled = idle == nullptr;
   while (true) {
     const Step step = Next(size);
+    if (step.then == Then::kWait && !idled) {
+      idled = true;
+      mutex_.unlock();
+      idle->BeforeWait();
+      mutex_.lock();
+      continue;
+    }
     if (step.then == Then::kWait) {
       arrived_.wait(mutex_);
       continue;

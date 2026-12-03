@@ -331,6 +331,8 @@ TEST(RenderNodeFramesTest, LeavesNamingBothListsWhenTheProductsDiffer) {
       << left->reason;
   EXPECT_NE(left->reason.find("announced /Render/beauty"), std::string::npos)
       << left->reason;
+  // The coordinator closes the connection of a render node that left.
+  connection.Close();
   EXPECT_EQ(node.Join(), RunEnd::kFailed);
   // It committed nothing.
   EXPECT_EQ(log.Lines(), (std::vector<std::string>{"sync 0"}));

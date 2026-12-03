@@ -32,21 +32,26 @@
 // welcome gave it, and its host once it has joined: "render node 2
 // (render-02)".
 //
-// Handing out passes. Each product frame keeps a pass counter of the
-// passes not yet handed out (include/umbra/device/pass_counter.h). A render
-// node asks for passes while it holds fewer than its devices that fit the
-// frame (kCommitted); the coordinator answers whichever render node asks,
-// in the order the requests come, with a block of the oldest product of
-// the current frame that has passes left: a range of consecutive passes,
-// those the render node renders in T at its rate on that product, at least
-// one, at most those left. No pass is kept for a render node, slow or fast:
-// which ones are slow is for the figures to show. Once a block takes a
-// product's last pass, an empty block of it goes to every render node,
-// which tells each to finish what it holds of the product, and of those
-// before it. A request the frame has no pass left for is answered by an
-// empty block of the frame's last product, so that its render node
-// finishes what it holds, and then waits: the next frame's announcement
-// answers it.
+// Handing out passes. Each product frame keeps a ledger of where each of
+// its passes is (include/umbra/coordinator/pass_ledger.h): not yet handed
+// out, held by a render node, returned, or folded. A render node asks for
+// passes while it holds fewer than its devices that fit the frame
+// (kCommitted); the coordinator answers whichever render node asks, in the
+// order the requests come, with a block of the oldest product of the
+// current frame not yet folded whole: a range of consecutive passes,
+// returned ones first, those the render node renders in T at its rate on
+// that product, at least one, at most those left. No pass is kept for a
+// render node, slow or fast: which ones are slow is for the figures to
+// show. When that product has no pass left to hand out, the request waits:
+// a render node holding passes of it may be lost, and its passes then
+// answer it. Once every pass of the product is folded, none can come back,
+// and an empty block of it goes to every render node, which ends the
+// product, and those before it, there; the requests that waited are then
+// answered from the next product, or wait for the next frame's
+// announcement once every product is folded. A render node's device that
+// waits for passes sends what it rendered at once
+// (include/umbra/remote/render_node.h), so that a product's end waits for
+// its last batches only.
 //
 // The size of a block. The coordinator measures a rate per render node
 // and product, in passes per second, from the partial films the render
@@ -99,9 +104,20 @@
 // second between two films; the lines show in the same order as the
 // display.
 //
-// This is an early slice of the coordinator: it waits for the first render
-// node as long as it takes, and a render node lost, or that leaves once
-// accepted, fails the run.
+// Losses and leaving. A render node is lost when its connection closes or
+// fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
+// the coordinator sending each a heartbeat every second, when a send to it
+// makes no progress for kSilence, and when it holds passes and has sent no
+// film for max(3·T, 3 passes at its rate): its devices hang while its
+// heartbeat goes on. Its connection is closed, and every pass it held
+// returns, to be handed out again first; a film of it arriving is
+// discarded, intact the product's film, and its finished, unsent passes
+// leave the progress. A render node that leaves (kLeave), asked to stop or
+// its device failed, sends its films first, and only what no film holds
+// returns; the run goes on, warning of a failure. Without a render node
+// left, a run of a cluster waits for another to join, and a run without
+// one fails. The coordinator waits for the first render node as long as
+// it takes.
 
 #ifndef UMBRA_COORDINATOR_COORDINATOR_H_
 #define UMBRA_COORDINATOR_COORDINATOR_H_
@@ -132,6 +148,15 @@ namespace umbra::coordinator {
 // holds the write, and the films of its products, so long.
 using FrameWriting = std::function<void(std::uint32_t frame)>;
 
+// Whether render nodes may join a run from a cluster (--cluster).
+enum class Cluster : std::uint8_t {
+  // No: once the last render node is lost or leaves, the run fails.
+  kNo,
+  // Yes: once the last render node is lost or leaves, the run waits for
+  // another to join.
+  kYes,
+};
+
 // What a run renders.
 struct RunRequest {
   // The scene's file, which every render node opens by the same path.
@@ -154,6 +179,8 @@ struct RunRequest {
   render::Display* UMBRA_NULLABLE display = nullptr;
   // Called as each frame's write starts, if set.
   FrameWriting writing;
+  // Whether render nodes may join from a cluster: see Cluster.
+  Cluster cluster = Cluster::kNo;
 };
 
 // What the coordinator folded of one product frame.
@@ -185,6 +212,9 @@ struct RenderNodeFigures {
   // Its commit of each frame, in their order: each device's fit and the
   // memory it held.
   std::vector<remote::CommittedFrame> commits;
+  // Why it took no part in the rest of the run, when it was lost or left
+  // before the run's end; empty when it stayed to the end.
+  std::string gone;
 };
 
 // A render node that took no part in the run: refused, or unable to open
@@ -226,14 +256,16 @@ struct RunFigures {
 // next frame renders, as described above, calling the request's `writing`,
 // if any, as each write starts, and accepting or refusing the render nodes
 // as they join; ends the run (kEnd) once the last frame is written.
-// `clock` times the films' rates. Logs at info as a render node joins and
-// each product is written, and at warning as one is refused or cannot open
-// the stage. Fails with the error of reading the stage or its settings, as
-// ProductsOf (include/umbra/coordinator/products.h) fails, with kOutOfRange
-// when the films cannot be reserved, with kUnavailable when the listener
-// fails, or an accepted render node is lost, leaves, sends a malformed
-// message or a film that does not fit its product, and with the denoise's
-// or a write's error.
+// `clock` times the films' rates and the render nodes' liveness. Logs at
+// info as a render node joins or leaves and each product is written, and
+// at warning as one is refused, cannot open the stage, is lost or leaves
+// for a failure. Fails with the error of reading the stage or its
+// settings, as ProductsOf (include/umbra/coordinator/products.h) fails,
+// with kOutOfRange when the films cannot be reserved, with kUnavailable
+// when the listener fails, the last render node is lost or leaves without
+// a cluster, or an accepted render node sends a malformed message
+// or a film that does not fit its product, and with the denoise's or a
+// write's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,
     const remote::Clock& clock = remote::SteadyClock());

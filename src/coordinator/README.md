@@ -25,9 +25,11 @@ Public headers (`include/umbra/coordinator/`):
   render node's rate measured from its partial films and T, the films let
   go one at a time per product and folded as their chunks arrive, the
   display and the progress lines of the product frames, the denoise and
-  the products' files of each frame while the next renders; and
-  the figures of what it folded, of the render nodes that joined, and of
-  those turned away. Its
+  the products' files of each frame while the next renders; the render
+  nodes lost or that leave, whose passes are handed out again, the run
+  waiting for another once it has none with a cluster, failing without;
+  and the figures of what it folded, of the render nodes that joined, and
+  of those turned away. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
 - `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
@@ -36,6 +38,10 @@ Public headers (`include/umbra/coordinator/`):
   swapping at its end; a film cut short is discarded with the second film,
   and gives back its passes. It grants one render node at a time the right
   to send a film of the product, the others in the order they asked.
+- `pass_ledger.h`: `PassLedger`, where each pass of a product frame is:
+  not yet handed out, held by the render node it was handed to until a
+  film of it folds, returned by a render node lost or gone, which the next
+  block takes first, or folded.
 - `product_progress.h`: `ProductProgress`, the passes of a product frame
   its progress line counts: those folded, plus, per render node, those its
   heartbeats say it finished that no folded film holds yet; a lost render
@@ -47,8 +53,10 @@ Public headers (`include/umbra/coordinator/`):
 Private headers (`src/coordinator/`): `members.h`, `Members`, the render
 nodes of a run, joining and accepted: the listener's thread that accepts
 their connections, the run each is sent, the check of its join against
-the coordinator's identity, and the round of the connections, one message
-of each at a time, that the coordinator's thread receives by;
+the coordinator's identity, the round of the connections, one message
+of each at a time, that the coordinator's thread receives by, the
+heartbeats it sends each render node, the silence it loses one for, and
+the watchdog that closes a connection whose send makes no progress;
 `film_display.h`, `FilmDisplay`, a
 product frame on the display, from its folded film, copied into buffers of
 the display's own between two folds, since the films swap at every fold.

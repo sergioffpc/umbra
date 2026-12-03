@@ -172,7 +172,12 @@ coordinator takes one once the counter has no new pass, coming back to the
 product for it when it has already left it, its render data rebuilt to the
 product's frame when no device holds that frame any more
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
-docs/adr/0027-devices-run-one-frame-ahead.md).
+docs/adr/0027-devices-run-one-frame-ahead.md). In a run of render nodes
+(docs/adr/0035-only-the-render-node-renders.md), every pass a render node
+lost or gone held, handed to it and in no film folded, returns to its
+product frame's ledger, and the next block asked for takes it first; a
+product frame ends on the render nodes only once every pass of it is
+folded, so that one of them is still there to take it.
 
 **Stint**:
 A worker's return to a product it has left, to render passes returned to

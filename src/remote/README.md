@@ -86,7 +86,12 @@ Public headers (`include/umbra/remote/`):
   of each product frame of the current frame, which its feeds count as
   each batch renders. A frame announced while its devices are still on
   the one before, as for a render node that joined at its end, ends that
-  one's feeds, so that its devices leave it.
+  one's feeds, so that its devices leave it. A device that waits for
+  passes hands its film over first, and that film goes at once. It leaves
+  the run cleanly on `kStop`, on its stop token, or when a device fails:
+  its feeds hand out nothing more, the films of what its devices rendered
+  go, then `kLeave`, with the reason and the error, and it waits for the
+  coordinator to close the connection.
 - `protocol.h`: the messages of a render node's run, one connection per
   render node, and their layout: the run, the join with the stage's
   identity, the refusal, the frames, each

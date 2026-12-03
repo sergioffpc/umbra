@@ -89,6 +89,9 @@ void PassCounter::Keep(std::unique_ptr<PassFeed> rest) {
 
 void PassCounter::Stop() {
   stopped_.store(true, std::memory_order_relaxed);
+  if (feed_ != nullptr) {
+    feed_->OnCounterStopped();
+  }
   if (PassFeed* UMBRA_NULLABLE const rest =
           rest_.load(std::memory_order_acquire);
       rest != nullptr) {

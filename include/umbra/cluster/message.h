@@ -152,6 +152,9 @@ enum class MessageKind : std::uint32_t {
   // The coordinator lets a render node send its partial film of a product
   // frame: the product's film is free to fold it.
   kFilmSend = 23,
+  // The coordinator asks a render node to leave the run cleanly: to send
+  // the films of what it rendered, then leave (kLeave).
+  kStop = 24,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

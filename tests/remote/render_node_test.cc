@@ -170,6 +170,16 @@ struct ProductRender {
   device::PartialFilms partial;
 };
 
+// How the stage's device behaves beside what it renders, and what it
+// counts.
+struct DeviceWatch {
+  // Whether it hands its film over before it waits for passes, as a real
+  // device does, rather than only after a batch.
+  std::atomic<bool> hands_over_waiting{false};
+  // The passes it has rendered so far.
+  std::atomic<std::uint32_t> rendered{0};
+};
+
 // A stage of one product, /Render/product, whose one device renders
 // SampleOf into its film, each pass taking its time of `clock`, swap and
 // zero, as a render node's devices do, and which fits every frame on each
@@ -177,14 +187,17 @@ struct ProductRender {
 class FakeStage final : public NodeStage {
  public:
   // Takes its product's passes from `passes`, renders as `rendering` says,
-  // moving `clock` on, once `gate` opens; all outlive it.
+  // moving `clock` on, once `gate` opens, as `watch` says; all outlive it.
+  // NOLINTNEXTLINE(readability-function-size): the stage's inputs.
   FakeStage(device::ProductPasses& passes, Rendering rendering,
-            ManualClock& clock, Gate& gate, std::uint32_t devices)
+            ManualClock& clock, Gate& gate, std::uint32_t devices,
+            DeviceWatch& watch)
       : passes_(&passes),
         rendering_(rendering),
         clock_(&clock),
         gate_(&gate),
-        devices_(devices) {}
+        devices_(devices),
+        watch_(&watch) {}
 
   std::expected<render::StageIdentity, core::Error> Identity() const override {
     return render::StageIdentity{};
@@ -238,9 +251,16 @@ class FakeStage final : public NodeStage {
             }
           }
           clock_->Advance(rendering_.pass_time * batch.size());
+          watch_->rendered += batch.size();
           auto handed = hand_off.AfterBatch(batch, kFloats, copy);
           AwaitSent(render.partial);
           return handed;
+        },
+        [&]() -> std::expected<void, core::Error> {
+          if (!watch_->hands_over_waiting) {
+            return {};
+          }
+          return hand_off.BeforeWait(kFloats, copy);
         });
     if (rendered.has_value()) {
       rendered = hand_off.AtTheEnd(kFloats, copy);
@@ -266,6 +286,7 @@ class FakeStage final : public NodeStage {
   ManualClock* clock_;
   Gate* gate_;
   std::uint32_t devices_;
+  DeviceWatch* watch_;
   // A frame's product: its feed, what it renders into and its films'
   // schedule; null before its sync.
   struct Frame {
@@ -321,7 +342,7 @@ class RenderNodeRun {
                                      device::ProductPasses& passes)
               -> std::expected<std::unique_ptr<NodeStage>, core::Error> {
             return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
-                                               devices);
+                                               devices, watch_);
           },
           clock_.AsClock());
     });
@@ -456,6 +477,34 @@ class RenderNodeRun {
     return end_;
   }
 
+  // Closes the coordinator's end of the connection, as a coordinator does
+  // once a render node has left.
+  void Close() { coordinator_->Close(); }
+
+  // Asks the render node to leave the run (kStop).
+  void Stop() {
+    EXPECT_TRUE(coordinator_->Send(MessageKind::kStop, {}).has_value());
+  }
+
+  // Waits for the render node's run to end by itself, and gives how.
+  RunEnd Ended() {
+    thread_.join();
+    return end_;
+  }
+
+  // Waits until the stage's device has rendered `passes` passes.
+  void AwaitRendered(std::uint32_t passes) {
+    const auto start = std::chrono::steady_clock::now();
+    while (watch_.rendered < passes &&
+           std::chrono::steady_clock::now() - start < kPatience) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GE(watch_.rendered, passes);
+  }
+
+  // What the stage's device does and counts.
+  [[nodiscard]] DeviceWatch& watch() { return watch_; }
+
   // The block requests FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
   // What the stage's devices wait on.
@@ -464,6 +513,7 @@ class RenderNodeRun {
  private:
   ManualClock clock_;
   Gate gate_;
+  DeviceWatch watch_;
   std::chrono::milliseconds film_interval_;
   std::uint32_t frames_;
   std::unique_ptr<cluster::Connection> coordinator_;
@@ -745,6 +795,58 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   ASSERT_TRUE(read.has_value()) << read.error().message();
   EXPECT_EQ(read->reason, "cannot open /scene.usda: no such file");
   EXPECT_EQ(node.End(), RunEnd::kFailed);
+}
+
+// A device that waits for passes, its feed open, hands its film over
+// first, and the film goes at once, T or not: with T = 10 s, the 2 passes
+// of its block go as soon as it has rendered them.
+TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
+  RenderNodeRun run(
+      1,
+      {.samples = 4, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(10000));
+  run.watch().hands_over_waiting = true;
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.Hand(0, 2);
+
+  const std::vector<Film> films = run.FilmsOf(2);
+
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<device::PassRanges>{{{.first = 0, .end = 2}}}));
+  ExpectMeansOfTheirPasses(films);
+  run.Hand(0, 0);
+  EXPECT_EQ(run.End(), RunEnd::kRunEnded);
+}
+
+// Asked to stop, a render node hands out no more passes, sends the film of
+// what its devices rendered, then leaves, saying why, and ends its run.
+TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
+  RenderNodeRun run(
+      1,
+      {.samples = 10, .batch = 1, .pass_time = std::chrono::milliseconds(100)},
+      std::chrono::milliseconds(10000));
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.Hand(0, 3);
+  run.AwaitRendered(3);
+  run.Stop();
+
+  const std::vector<Film> films = run.FilmsOf(3);
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<device::PassRanges>{{{.first = 0, .end = 3}}}));
+  Message leave = run.Next(kPatience);
+  while (leave.kind == MessageKind::kHeartbeat ||
+         leave.kind == MessageKind::kBlockRequest) {
+    leave = run.Next(kPatience);
+  }
+  ASSERT_EQ(leave.kind, MessageKind::kLeave);
+  const auto left = ReadLeave(leave.payload);
+  ASSERT_TRUE(left.has_value());
+  EXPECT_EQ(left->reason, "the coordinator asked it to stop");
+  EXPECT_TRUE(left->message.empty());
+  run.Close();
+  EXPECT_EQ(run.Ended(), RunEnd::kLeft);
 }
 
 }  // namespace

@@ -213,6 +213,7 @@ std::expected<void, Error> Send(cluster::Connection& connection,
                                 const NodeLeave& leave) {
   WireWriter out;
   out.PutString(leave.reason);
+  out.PutString(leave.message);
   return SendWritten(connection, MessageKind::kLeave, out);
 }
 
@@ -412,6 +413,7 @@ std::expected<NodeLeave, Error> ReadLeave(std::span<const std::byte> payload) {
   WireReader wire(payload);
   NodeLeave leave;
   leave.reason = wire.GetString();
+  leave.message = wire.GetString();
   return Whole(wire, std::move(leave), MessageKind::kLeave);
 }
 

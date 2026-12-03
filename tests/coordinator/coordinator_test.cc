@@ -638,7 +638,7 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
 }
 
 // The next message on `connection` within a few seconds, which must be of
-// `kind`; its payload.
+// `kind`, the coordinator's heartbeats aside; its payload.
 std::vector<std::byte> Expect(cluster::Connection& connection,
                               cluster::MessageKind kind) {
   const auto until =
@@ -651,7 +651,8 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
                     << cluster::MessageKindName(kind);
       return {};
     }
-    if (received->status == cluster::ReceiveStatus::kMessage) {
+    if (received->status == cluster::ReceiveStatus::kMessage &&
+        received->kind != cluster::MessageKind::kHeartbeat) {
       EXPECT_EQ(received->kind, kind)
           << cluster::MessageKindName(received->kind);
       return {received->payload.begin(), received->payload.end()};
@@ -662,12 +663,18 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Whether `connection` receives no message for a while.
+// Whether `connection` receives no message for a while, the coordinator's
+// heartbeats aside.
 bool StaysQuiet(cluster::Connection& connection) {
   const auto until =
       std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
   while (std::chrono::steady_clock::now() < until) {
     const auto received = connection.Receive(std::chrono::milliseconds(0));
+    if (received.has_value() &&
+        received->status == cluster::ReceiveStatus::kMessage &&
+        received->kind == cluster::MessageKind::kHeartbeat) {
+      continue;
+    }
     if (!received.has_value() ||
         received->status != cluster::ReceiveStatus::kTimedOut) {
       ADD_FAILURE() << (received.has_value() &&
@@ -746,8 +753,9 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   ASSERT_TRUE(link.has_value()) << link.error().message();
   cluster::Connection& connection = *link->control;
 
-  // Joins with one device, commits the frame, and takes every pass: six of
-  // the beauty, three of the aux, a block of one at a time.
+  // Joins with one device, commits the frame, and takes every pass of the
+  // beauty, six, a block of one at a time; the aux's wait for the beauty's
+  // to fold.
   Expect(connection, cluster::MessageKind::kRun);
   ASSERT_TRUE(
       remote::Send(connection,
@@ -765,21 +773,14 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   ASSERT_TRUE(remote::Send(connection,
                            remote::CommittedFrame{.frame = 0, .devices = {{}}})
                   .has_value());
-  for (int request = 0; request < 9; ++request) {
+  for (int request = 0; request < 6; ++request) {
     ASSERT_TRUE(
         remote::Send(connection, remote::PassRequest{.frame = 0}).has_value());
-    auto block =
+    const auto block =
         remote::ReadBlock(Expect(connection, cluster::MessageKind::kBlock));
     ASSERT_TRUE(block.has_value());
-    if (block->passes.IsEmpty()) {
-      block =
-          remote::ReadBlock(Expect(connection, cluster::MessageKind::kBlock));
-      ASSERT_TRUE(block.has_value());
-    }
     ASSERT_FALSE(block->passes.IsEmpty());
   }
-  // The empty block after the aux's last pass.
-  Expect(connection, cluster::MessageKind::kBlock);
 
   // The beauty's first film, half sent, then a second film of it ready: it
   // waits until the first has folded.
@@ -800,6 +801,10 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   EXPECT_EQ(granted->product, beauty);
   SendHead(connection, beauty, {{.first = 3, .end = 6}}, kFloats);
   SendChunks(connection, beauty, kFloats, 3);
+  // Every pass of the beauty folded: it has none left (an empty block).
+  EXPECT_TRUE(
+      remote::ReadBlock(Expect(connection, cluster::MessageKind::kBlock))
+          ->passes.IsEmpty());
 
   const remote::ProductFrame aux{.frame = 0, .product = 1};
   ASSERT_TRUE(
@@ -807,6 +812,7 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   Expect(connection, cluster::MessageKind::kFilmSend);
   SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
   SendChunks(connection, aux, kFloats, 1);
+  Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
   coordinating.join();
 
@@ -880,6 +886,8 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
     SendHead(connection, frame0, {{.first = 0, .end = product == 0 ? 6U : 3U}},
              kFloats);
     SendChunks(connection, frame0, kFloats, 1);
+    // The product frame folded whole: it has no pass left.
+    Expect(connection, cluster::MessageKind::kBlock);
   }
 
   // Frame 1 is announced as frame 0's write starts; its beauty's film
@@ -909,12 +917,14 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   EXPECT_EQ(granted->product, beauty);
   SendHead(connection, beauty, {{.first = 0, .end = 6}}, kFloats);
   SendChunks(connection, beauty, kFloats, 1);
+  Expect(connection, cluster::MessageKind::kBlock);
   const remote::ProductFrame aux{.frame = 1, .product = 1};
   ASSERT_TRUE(
       remote::Send(connection, remote::FilmReady{.product = aux}).has_value());
   Expect(connection, cluster::MessageKind::kFilmSend);
   SendHead(connection, aux, {{.first = 0, .end = 3}}, kFloats);
   SendChunks(connection, aux, kFloats, 1);
+  Expect(connection, cluster::MessageKind::kBlock);
   Expect(connection, cluster::MessageKind::kEnd);
   coordinating.join();
 
@@ -964,6 +974,86 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
     ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
+}
+
+// A CPU device whose render fails, as a device that loses its GPU does.
+class FailingDevice final : public device::Device {
+ public:
+  [[nodiscard]] std::string_view name() const override { return "cpu1"; }
+
+  std::expected<void, core::Error> Commit(
+      const device::ChangeSet& changes) override {
+    return inner_.Commit(changes);
+  }
+
+  [[nodiscard]] device::CommitFigures last_commit() const override {
+    return inner_.last_commit();
+  }
+
+  std::expected<void, core::Error> Render(
+      const device::FrameParameters& /*frame*/, device::PassCounter& /*passes*/,
+      device::HostFilm& /*film*/, device::BatchLog& /*batches*/) override {
+    return std::unexpected(
+        core::Error(core::ErrorCode::kInternal, "cpu1: an injected failure"));
+  }
+
+ private:
+  device::cpu::CpuDevice inner_{1};
+};
+
+// A render node whose device fails leaves the run, saying why, and the
+// other renders every pass: the render goes on, as a local render of the
+// same stage gives it.
+TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  ASSERT_TRUE((*local)->RenderFrame().has_value());
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  FailingDevice failing_device;
+  TestRenderNode failing(network, (*local)->directory() / "failing",
+                         clock.AsClock(), {&failing_device}, "render-01");
+  TestRenderNode other(network, (*local)->directory() / "other",
+                       clock.AsClock(), {}, "render-02");
+  // With a cluster, so that the run waits for the second render node if
+  // the first leaves before it joins.
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {std::nullopt},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
+                              .cluster = Cluster::kYes,
+                          });
+  EXPECT_EQ(failing.Join(), remote::RunEnd::kFailed);
+  EXPECT_EQ(other.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  for (const RenderNodeFigures& node : figures->render_nodes) {
+    if (node.host == "render-01") {
+      EXPECT_NE(node.gone.find("cpu1: an injected failure"), std::string::npos)
+          << node.gone;
+    } else {
+      EXPECT_TRUE(node.gone.empty()) << node.gone;
+    }
+  }
+  for (const ProductFrameFigures& product : figures->products) {
+    const std::uint32_t samples = product.product == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded, samples) << product.file;
+  }
+  const auto beauty =
+      ext::oiio::ReadMultipartExr((out / "beauty.exr").string());
+  ASSERT_TRUE(beauty.has_value()) << beauty.error().message();
+  ExpectSameImage(
+      VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
+      (*local)->Pixels("color", 0), "color");
 }
 
 // A coordinator of `local`'s stage, writing in `out`, of one frame, on a

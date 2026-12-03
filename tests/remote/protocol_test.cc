@@ -129,6 +129,18 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
   EXPECT_EQ(beat->finished, (std::vector<std::uint64_t>{12, 0, 5}));
 }
 
+TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.worker, NodeLeave{.reason = "it failed to render frame 2",
+                                   .message = "gpu0: an illegal memory access"})
+          .has_value());
+  const auto left = ReadLeave(Next(*pair.coordinator, MessageKind::kLeave));
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->reason, "it failed to render frame 2");
+  EXPECT_EQ(left->message, "gpu0: an illegal memory access");
+}
+
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   // Two planes, the first longer than a chunk, so that a chunk carries the
