@@ -5,7 +5,7 @@
 // and resolved against the render's directory, and the check that umbra can
 // write them before the render starts, so that a render never spends its
 // time on an image it cannot save. A render product is one image file
-// holding render vars; see src/delegate/render_vars.h.
+// holding render vars; see include/umbra/render/render_vars.h.
 
 #ifndef UMBRA_RENDER_OUTPUTS_H_
 #define UMBRA_RENDER_OUTPUTS_H_

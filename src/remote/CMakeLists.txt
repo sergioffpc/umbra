@@ -8,6 +8,8 @@ umbra_add_module(
   change_set_wire.cc
   films.cc
   messages.cc
+  protocol.cc
+  render_node.cc
   returned_passes.cc
   stage_copy.cc
   worker.cc

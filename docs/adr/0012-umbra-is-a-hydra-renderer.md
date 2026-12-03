@@ -13,7 +13,9 @@ commits a frame and renders its products on a thread of its own, outside
 the render pass, while `HdEngine::Execute` returns and the next frame
 syncs. It is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md: a product's relative
-name resolves against the run's directory.
+name resolves against the run's directory. It is revised by
+docs/adr/0035-only-the-render-node-renders.md: in a distributed render, only
+the render node is a Hydra renderer.
 
 umbra renders USD stages as a Hydra renderer. A stage reaches umbra through
 Hydra 2.0. A `UsdImagingStageSceneIndex`, followed by the `usdImaging` and

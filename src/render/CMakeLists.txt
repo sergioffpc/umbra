@@ -10,13 +10,19 @@ find_package(Imath 3.2 CONFIG REQUIRED)
 umbra_add_module(
   render
   SOURCES
+  buffer_layout.cc
+  channels.cc
   denoiser.cc
+  frame_rate.cc
   frame_summary.cc
   hints.cc
   outputs.cc
+  product_file.cc
+  render_vars.cc
   DEPENDS
   core
   device
   ext::oidn
+  ext::oiio
   LINK
   Imath::Imath)

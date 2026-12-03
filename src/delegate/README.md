@@ -21,8 +21,9 @@ Public headers (`include/umbra/delegate/`):
   `Session`, which renders it frame by frame on the devices, and `Display`
   is what shows the products while they render, the whole image at once,
   its noise clearing as the sample passes go.
-- `render_settings.h`: the render settings, render products and render vars
-  the render uses, as the delegate reads them from the stage.
+- `render_settings.h`: the render settings the render uses, as the delegate
+  reads them from the stage, whose render products and render vars are the
+  render module's types (`include/umbra/render/render_product.h`).
 - `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
   cancel, `RunControl`, how its frames end, and what a checkpoint holds of
   its frames in progress, at most two.
@@ -45,8 +46,6 @@ Sources (`src/delegate/`):
   render settings, its render passes and render buffers, its statistics
   and its progress for a checkpoint. The session, the render task and the
   checkpoint reach a frame only through it.
-- `buffer_layout.h`: the layout of a product's render buffers, from which
-  the render task creates them.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
@@ -85,9 +84,6 @@ Sources (`src/delegate/`):
 - `frame_progress.h`: the progress of a frame in progress, product by
   product, and the checkpoint taken from those of the frames in progress
   while the devices render.
-- `render_vars.h`: what a render var of each source is, in one table: the
-  name of its AOV, the source a device renders for it, its channels and
-  whether the denoise reads it; and the image a render product renders.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces

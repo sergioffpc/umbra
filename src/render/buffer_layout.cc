@@ -10,14 +10,14 @@
 //    denoise reads (DenoiseRole::kInput in kRenderVars) of which it has no
 //    var, in the table's order, with the source's channels.
 
-#include "buffer_layout.h"
+#include "umbra/render/buffer_layout.h"
 
 #include <algorithm>
 
-#include "render_vars.h"
-#include "umbra/delegate/render_settings.h"
+#include "umbra/render/render_product.h"
+#include "umbra/render/render_vars.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 // Whether `product` has a var of `source`.
@@ -55,4 +55,4 @@ BufferLayout LayoutOf(const RenderProduct& product) {
   return layout;
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

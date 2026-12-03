@@ -22,6 +22,7 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
       return kMaxGreetingBytes;
     case MessageKind::kHeartbeat:
     case MessageKind::kEnd:
+    case MessageKind::kAccepted:
       return 0;
     case MessageKind::kJoin:
     case MessageKind::kCommitted:
@@ -31,6 +32,11 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kFailure:
     case MessageKind::kLeave:
     case MessageKind::kFilmRequest:
+    case MessageKind::kRun:
+    case MessageKind::kRefused:
+    case MessageKind::kFrame:
+    case MessageKind::kFilmHeader:
+    case MessageKind::kFilmChunk:
       return kSmallPayloadBytes;
     case MessageKind::kChangeSet:
     case MessageKind::kFilm:
@@ -40,6 +46,7 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
   return std::nullopt;
 }
 
+// NOLINTNEXTLINE(readability-function-size): a case per kind, for -Wswitch.
 std::string_view MessageKindName(MessageKind kind) {
   switch (kind) {
     case MessageKind::kNone:
@@ -74,6 +81,18 @@ std::string_view MessageKindName(MessageKind kind) {
       return "film request";
     case MessageKind::kFilmCopy:
       return "film copy";
+    case MessageKind::kRun:
+      return "run";
+    case MessageKind::kAccepted:
+      return "accepted";
+    case MessageKind::kRefused:
+      return "refused";
+    case MessageKind::kFrame:
+      return "frame";
+    case MessageKind::kFilmHeader:
+      return "film header";
+    case MessageKind::kFilmChunk:
+      return "film chunk";
   }
   return "unknown";
 }

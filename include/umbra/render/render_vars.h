@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a render var of each source is, in one table that every part of the
-// delegate reads: the name of its AOV, the source a device renders for it,
-// its channels and whether the denoise reads it; and the image a render
+// What a render var of each source is, in one table that the render delegate
+// and the coordinator read: the name of its AOV, the source a device renders
+// for it, its channels and whether the denoise reads it; and the image a render
 // product renders.
 //
 // Render products and render vars. A render does not make one picture: it
@@ -46,8 +46,8 @@
 // per pixel (see src/delegate/render_pass.h), so a var whose quantity has
 // more components is left out. The file stores each channel as a 16-bit
 // half or a 32-bit float (see ChannelType in
-// include/umbra/delegate/render_settings.h), and names it as
-// apps/umbra/channels.h does.
+// include/umbra/render/render_product.h), and names it as
+// include/umbra/render/channels.h does.
 //
 // What each quantity is. Every value is per pixel, the mean of the pixel's
 // samples, placed by the pixel filter (see
@@ -75,7 +75,7 @@
 //
 // The albedo and the normal are the denoise's auxiliary features, and are
 // rendered for a product with a denoised var whether or not it has
-// vars of them (see src/delegate/buffer_layout.h).
+// vars of them (see include/umbra/render/buffer_layout.h).
 //
 // AOVs. Hydra names what a render pass writes per pixel an AOV, an
 // arbitrary output variable, and binds each to a render buffer by its
@@ -84,8 +84,8 @@
 // the `name` of its row in kRenderVars, which is also the sourceName of
 // its raw var.
 
-#ifndef UMBRA_DELEGATE_RENDER_VARS_H_
-#define UMBRA_DELEGATE_RENDER_VARS_H_
+#ifndef UMBRA_RENDER_RENDER_VARS_H_
+#define UMBRA_RENDER_RENDER_VARS_H_
 
 #include <array>
 #include <cstddef>
@@ -94,12 +94,12 @@
 #include <string_view>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 
 // How the vars of a source are given on the stage.
 enum class RenderVarKind : std::uint8_t {
@@ -232,6 +232,37 @@ static_assert(IsInSourceOrder());
   return std::nullopt;
 }
 
+// The most channels a render buffer holds: a var whose quantity has more
+// components has no buffer to be rendered into.
+inline constexpr std::uint32_t kMaxChannels = 4;
+
+// The quantity of a var of `source_type` ("raw", "lpe", "primvar",
+// "intrinsic") whose source is `source_name`, or none when umbra has no
+// such var: an lpe or primvar var, unchecked, or a raw var umbra knows. An
+// intrinsic var, which UsdRender leaves unimplemented, has none.
+[[nodiscard]] std::optional<RenderVarSource> SourceOf(
+    std::string_view source_type, std::string_view source_name);
+
+// The components of a value of USD's `data_type`: its trailing count
+// (color3f, float2, texCoord2h), N² for an N×N matrix (matrix2d, matrix4d,
+// frame4d), 4 for a quaternion, or 1 for a scalar (float, half, int) or a
+// count outside 1 to 4.
+[[nodiscard]] std::uint32_t ComponentsOf(std::string_view data_type);
+
+// The channels of a var of `source` whose dataType is `data_type`: those
+// umbra's var of that source has, or, for a source of no fixed channels
+// (primvar), those of its dataType; none when its dataType has more
+// components than a render buffer holds (matrix3d, matrix4d, frame4d).
+[[nodiscard]] std::optional<std::uint32_t> VarChannels(
+    RenderVarSource source, std::string_view data_type);
+
+// The type of the channels a var takes in its file, from the dataType its
+// prim authors, `authored`, none when it authors none: kHalf for none, and
+// for the half types, which UsdRender spells with a "half" prefix or an "h"
+// suffix (half3, color3h); kFloat for every other.
+[[nodiscard]] ChannelType ChannelTypeOf(
+    std::optional<std::string_view> authored);
+
 // The image `product` renders, as a device takes it in the frame
 // parameters: its resolution, its data window, its pixel aspect ratio and
 // its conform policy (see include/umbra/device/image.h).
@@ -244,8 +275,8 @@ static_assert(IsInSourceOrder());
   };
 }
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_RENDER_VARS_H_
+#endif  // UMBRA_RENDER_RENDER_VARS_H_

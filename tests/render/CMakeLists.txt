@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 
-umbra_add_test(umbra_render_tests SOURCES hints_test.cc DEPENDS render)
+umbra_add_test(umbra_render_tests SOURCES buffer_layout_test.cc hints_test.cc
+               render_vars_test.cc DEPENDS render)

@@ -89,7 +89,6 @@
 #include "device_lines.h"
 #include "frame_progress.h"
 #include "frame_render.h"
-#include "render_vars.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/number_format.h"
@@ -110,6 +109,7 @@
 #include "umbra/device/worker_figures.h"
 #include "umbra/render/denoiser.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_vars.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -128,7 +128,7 @@ device::FrameParameters FrameOf(const RenderProduct& product,
   return {
       .shutter = frame.shutter,
       .camera = product.camera,
-      .image = ImageOf(product),
+      .image = render::ImageOf(product),
       .motion_blur = product.motion_blur,
       .depth_of_field = product.depth_of_field,
       .samples_per_pixel = product.samples_per_pixel,
@@ -584,7 +584,7 @@ void RenderBuffer::_Deallocate() {
 }
 
 std::optional<device::VarSource> RenderedSourceOf(const pxr::TfToken& name) {
-  for (const RenderVarTraits& var : kRenderVars) {
+  for (const render::RenderVarTraits& var : render::kRenderVars) {
     if (AovName(var.source) == name) {
       return var.rendered;
     }
@@ -611,8 +611,8 @@ pxr::HdFormat FloatFormat(std::uint32_t channels) {
 pxr::TfToken AovName(RenderVarSource source) {
   static const std::vector<pxr::TfToken> kNames = [] {
     std::vector<pxr::TfToken> names;
-    names.reserve(kRenderVars.size());
-    for (const RenderVarTraits& var : kRenderVars) {
+    names.reserve(render::kRenderVars.size());
+    for (const render::RenderVarTraits& var : render::kRenderVars) {
       names.emplace_back(std::string(var.name));
     }
     return names;
@@ -622,14 +622,19 @@ pxr::TfToken AovName(RenderVarSource source) {
 
 namespace {
 
-// The pass counter of a product of `frame`: of every pass, or of those
-// `resumed`'s checkpoint, if any, does not hold. It counts into the
+// The pass counter of a product of `frame` followed as `tracking` says: of
+// the passes of its feed, if it has one; else of every pass, or of those
+// its resumed checkpoint, if any, does not hold. It counts into the
 // product's phase once the product starts (PassCounter::SetProgress).
 device::PassCounter CounterOf(const device::FrameParameters& frame,
-                              const CheckpointProduct* UMBRA_NULLABLE resumed) {
-  return resumed == nullptr ? device::PassCounter(frame.samples_per_pixel)
-                            : device::PassCounter(frame.samples_per_pixel,
-                                                  resumed->ranges, nullptr);
+                              const ProductTracking& tracking) {
+  if (tracking.feed != nullptr) {
+    return {frame.samples_per_pixel, *tracking.feed};
+  }
+  return tracking.resumed == nullptr
+             ? device::PassCounter(frame.samples_per_pixel)
+             : device::PassCounter(frame.samples_per_pixel,
+                                   tracking.resumed->ranges, nullptr);
 }
 
 // How many films a product of `devices` devices merges: one per device,
@@ -660,7 +665,7 @@ struct RenderPass::Prepared {
         // The devices plan the same layout; without one, for too many vars,
         // they all fail, and nothing is merged.
         layout(device::PlanFilm(frame).value_or(device::FilmLayout())),
-        passes(CounterOf(frame, pass.tracking_.resumed)),
+        passes(CounterOf(frame, pass.tracking_)),
         films(FilmCount(pass.devices_.size(), pass.tracking_.resumed)),
         watches(films.size()),
         runs(RunsOf(pass.devices_.size(), passes.count())),
@@ -827,20 +832,7 @@ void RenderPass::Finish(ProductEnd end,
   // Destroyed as Finish returns, once nothing views it any more.
   const std::unique_ptr<Prepared> prepared = std::move(prepared_);
   prepared->display_thread.reset();
-  std::expected<void, Error> result;
-  if (end == ProductEnd::kFailed) {
-    EndTracking(std::unexpected(Error(ErrorCode::kInternal, "failed")),
-                prepared->bound.rendered);
-  } else if (end != ProductEnd::kNotStarted) {
-    const auto merged = Merge(*prepared, end, returned);
-    EndTracking(merged, prepared->bound.rendered);
-    // A product whose counter was stopped holds fewer passes than it asks
-    // for, and is not written: denoising it would be wasted.
-    result = merged.and_then([&](const device::PassRanges& /*ranges*/) {
-      return end == ProductEnd::kStopped ? std::expected<void, Error>()
-                                         : Denoise(prepared->denoise);
-    });
-  }
+  const std::expected<void, Error> result = Conclude(*prepared, end, returned);
   if (prepared->displayed == Prepared::Shown::kOnDisplay &&
       display_ != nullptr) {
     if (end == ProductEnd::kRendered && result.has_value() &&
@@ -852,14 +844,40 @@ void RenderPass::Finish(ProductEnd end,
   result_ = std::move(result);
 }
 
+std::expected<void, Error> RenderPass::Conclude(
+    Prepared& prepared, ProductEnd end,
+    std::chrono::steady_clock::time_point returned) {
+  if (end == ProductEnd::kFailed) {
+    EndTracking(std::unexpected(Error(ErrorCode::kInternal, "failed")),
+                prepared.bound.rendered);
+    return {};
+  }
+  if (end == ProductEnd::kNotStarted) {
+    return {};
+  }
+  const auto merged = Merge(prepared, end, returned);
+  EndTracking(merged, prepared.bound.rendered);
+  if (merged.has_value() && tracking_.passes != nullptr) {
+    // Whoever handed out the passes folds and denoises the film.
+    tracking_.passes->Merged(tracking_.index, prepared.bound.rendered, *merged);
+    return {};
+  }
+  // A product whose counter was stopped holds fewer passes than it asks
+  // for, and is not written: denoising it would be wasted.
+  return merged.and_then([&](const device::PassRanges& /*ranges*/) {
+    return end == ProductEnd::kStopped ? std::expected<void, Error>()
+                                       : Denoise(prepared.denoise);
+  });
+}
+
 std::expected<device::PassRanges, Error> RenderPass::Merge(
     Prepared& prepared, ProductEnd end,
     std::chrono::steady_clock::time_point returned) {
   const RenderProduct& product = *product_;
   const ProductRender& render = prepared.render;
-  // Every device returned, yet passes were left, and the counter was not
-  // stopped: none of them takes passes of this product.
-  if (end == ProductEnd::kRendered &&
+  // Every device returned, yet passes were left of a counter neither
+  // stopped nor fed: none of them takes passes of this product.
+  if (end == ProductEnd::kRendered && tracking_.feed == nullptr &&
       render.passes->taken() < render.passes->count()) {
     return std::unexpected(Error(
         ErrorCode::kUnavailable,

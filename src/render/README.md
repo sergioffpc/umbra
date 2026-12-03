@@ -1,16 +1,33 @@
 # render
 
 What a render does with a frame once its sample passes are rendered, and
-what it measures and says of it, with no OpenUSD and no Hydra: the denoise
-of a product's color, the files of the render products, the figures of a
-frame, the info lines that sum it up, and the hints those figures fire. The
+what it measures and says of it, with no OpenUSD and no Hydra: what a
+render product and its render vars are, the render buffers a product
+renders into, the denoise of a product's color, the files of the render
+products and how they are written, the figures of a frame, the info lines that sum it up, and the hints those figures fire. The
 render delegate uses it today, and the coordinator of a distributed render,
 which holds no scene, will own these steps. It denoises through the OIDN
-bridge, `umbra::ext::oidn`, and depends on `core`, `device`, whose figures
-of a commit and of a worker the frame's figures hold, and that bridge.
+bridge, `umbra::ext::oidn`, writes the products' OpenEXR files through the
+OpenImageIO one, `umbra::ext::oiio`, and depends on `core`, `device`, whose
+figures of a commit and of a worker the frame's figures hold, and those
+bridges.
 
 Public headers (`include/umbra/render/`):
 
+- `render_product.h`: a render product as a render writes it, its file,
+  framing, samples per pixel and render vars, and a product rendered, its
+  vars' pixels.
+- `render_vars.h`: what a render var of each source is, in one table: the
+  name of its AOV, the source a device renders for it, its channels and
+  whether the denoise reads it; how a RenderVar prim's sourceType,
+  sourceName and dataType give its quantity, channels and channel type; and
+  the image a render product renders. Its tests are in `tests/render/`.
+- `buffer_layout.h`: the render buffers a product renders into, one per
+  var and the denoise's inputs, which the render delegate creates and the
+  coordinator folds films into.
+- `product_file.h`, `channels.h`, `frame_rate.h`: a render product's
+  OpenEXR file, the names of its channels, and the stage's frame rate as
+  the exact fraction the file records.
 - `denoiser.h`: the denoise through Open Image Denoise: the GPUs a render
   may denoise on and the one it chooses, its three filters, its buffers and
   its progress.

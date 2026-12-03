@@ -29,10 +29,8 @@
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderSettings.h>
 #include <pxr/usd/sdf/path.h>
-#include <pxr/usd/usdRender/tokens.h>
 
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,7 +48,6 @@
 #include "commit_warnings.h"
 #include "host_copy.h"
 #include "hydra.h"
-#include "render_vars.h"
 #include "umbra/core/error.h"
 #include "umbra/core/plural.h"
 #include "umbra/delegate/render_settings.h"
@@ -58,21 +55,13 @@
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
 #include "umbra/render/outputs.h"
+#include "umbra/render/render_vars.h"
 #include "views.h"
 
 namespace umbra::delegate::internal {
 std::optional<RenderVarSource> SourceOf(const pxr::TfToken& source_type,
                                         std::string_view source_name) {
-  if (source_type == pxr::UsdRenderTokens->lpe) {
-    return RenderVarSource::kLpe;
-  }
-  if (source_type == pxr::UsdRenderTokens->primvar) {
-    return RenderVarSource::kPrimvar;
-  }
-  if (source_type == pxr::UsdRenderTokens->raw) {
-    return RawSource(source_name);
-  }
-  return std::nullopt;
+  return render::SourceOf(source_type.GetString(), source_name);
 }
 
 namespace {
@@ -80,65 +69,6 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 using Product = pxr::HdRenderSettings::RenderProduct;
-
-// The most channels a render buffer holds (see src/delegate/render_pass.h):
-// a primvar var whose dataType has more components has no buffer to be
-// rendered into.
-constexpr std::uint32_t kMaxChannels = 4;
-
-// The largest trailing count of a USD value type: the 4 of float4, or of
-// matrix4d, whose count is its side.
-constexpr std::uint32_t kMaxTypeCount = 4;
-
-// The components of a quaternion (quatf, quath, quatd): a real part and an
-// imaginary vector of 3, though its type name carries no count.
-constexpr std::uint32_t kQuatComponents = 4;
-
-// The components of a value of `data_type`: its trailing count (color3f,
-// float2, texCoord2h), N² for an N×N matrix (matrix2d, matrix4d, frame4d),
-// 4 for a quaternion, or 1 for a scalar (float, half, int) or a count
-// outside 1 to 4.
-std::uint32_t ComponentsOf(std::string_view data_type) {
-  if (data_type.starts_with("quat")) {
-    return kQuatComponents;
-  }
-  std::string_view name = data_type;
-  // Strip the letters of a precision suffix ("f", "h", "d") that follow
-  // the count, so that the count is the last character.
-  while (!name.empty() &&
-         std::isalpha(static_cast<unsigned char>(name.back())) != 0 &&
-         name.size() > 1 &&
-         std::isdigit(static_cast<unsigned char>(name.at(name.size() - 2))) !=
-             0) {
-    name.remove_suffix(1);
-  }
-  if (name.empty() ||
-      std::isdigit(static_cast<unsigned char>(name.back())) == 0) {
-    return 1;
-  }
-  const auto count = static_cast<std::uint32_t>(name.back() - '0');
-  if (count < 1 || count > kMaxTypeCount) {
-    return 1;
-  }
-  // A matrix's count is the size of its side: an N×N matrix, or a frame
-  // (a 4×4 transform), holds N² values.
-  const bool square = name.starts_with("matrix") || name.starts_with("frame");
-  return square ? count * count : count;
-}
-
-// The channels of a var of `source` whose dataType is `data_type`: those
-// umbra's var of that source has, or, for a source of no fixed channels
-// (primvar), those of its dataType; none when its dataType has more
-// components than a render buffer holds (matrix3d, matrix4d, frame4d).
-std::optional<std::uint32_t> VarChannels(RenderVarSource source,
-                                         std::string_view data_type) {
-  const std::uint32_t fixed = RenderVarOf(source).channels;
-  const std::uint32_t channels = fixed != 0 ? fixed : ComponentsOf(data_type);
-  if (channels > kMaxChannels) {
-    return std::nullopt;
-  }
-  return channels;
-}
 
 // The vars of `product` umbra renders, with the channel types the settings
 // read of them, `types`, the others added to `unsupported`; the lpe and
@@ -160,13 +90,14 @@ std::vector<RenderVar> ProductVars(const Product& product,
       continue;
     }
     const std::string data_type = var.dataType.GetString();
-    const auto channels = VarChannels(*source, data_type);
+    const auto channels = render::VarChannels(*source, data_type);
     if (!channels.has_value()) {
       unsupported.Add(product.productPath,
                       std::format("{} as {}", source_name, data_type));
       continue;
     }
-    const bool named = RenderVarOf(*source).kind == RenderVarKind::kNamed;
+    const bool named =
+        render::RenderVarOf(*source).kind == render::RenderVarKind::kNamed;
     if (named) {
       zero.Add(product.productPath, source_name);
     }
@@ -282,7 +213,7 @@ std::expected<void, Error> PlaceCamera(RenderProduct& product,
   product.world_to_camera = world_to_camera;
   // Row vectors: world-to-camera applies first, then the projection.
   product.world_to_ndc =
-      world_to_camera * device::CameraToNdc(view, ImageOf(product));
+      world_to_camera * device::CameraToNdc(view, render::ImageOf(product));
   // The aperture, conformed to the image, may squeeze the pixels: the file
   // records the pixel aspect ratio that results.
   product.file_pixel_aspect_ratio = static_cast<float>(
@@ -379,7 +310,7 @@ std::expected<RenderProduct, Error> ProductConverter::Implicit(
       .source = RenderVarSource::kColor,
       .source_name = {},
       .type = ChannelType::kHalf,
-      .channels = RenderVarOf(RenderVarSource::kColor).channels,
+      .channels = render::RenderVarOf(RenderVarSource::kColor).channels,
   });
   auto samples = SamplesPerPixel(
       {}, pxr::SdfPath(), settings.samples_per_pixel(), inputs_->settings);

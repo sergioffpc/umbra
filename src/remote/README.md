@@ -66,6 +66,17 @@ Public headers (`include/umbra/remote/`):
   come back to it as a leave's do.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
+- `render_node.h`: `ServeRun`, the render node's service of the coordinator
+  of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`),
+  beside the workers' path it is to replace: given the run, it opens the
+  stage itself through the `NodeStage` its caller opens with the render
+  delegate, joins, and renders each frame announced, its products' passes
+  from one `BlockFeed` per product frame, asking for passes while it holds
+  fewer than its devices; it sends each product frame's merged film back.
+- `protocol.h`: the messages of a render node's run, one connection per
+  render node, and their layout: the run, the join, the frames, the
+  requests and blocks of passes, and the partial films, header then
+  chunks of their planes.
 
 Private headers (`src/remote/`): `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
@@ -75,7 +86,8 @@ it takes a late worker's snapshot from: the first change set's bytes, until
 a later one applies; `change_set_wire.h`, a change set written to and read
 from the network, read into a view over storage of its own, or apart, each
 prim in storage of its own, as the copy of the stage keeps it;
-`wire.h`, the little-endian writer and reader the payloads are built with,
+`wire.h`, the little-endian writer and reader the payloads of both runs are
+built with,
 which views large arrays in place instead of copying them.
 
 The encoding does not depend on how a compiler lays out a struct, so a

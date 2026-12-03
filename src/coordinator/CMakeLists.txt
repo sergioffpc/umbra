@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+
+# The coordinator of a distributed render, which holds no scene and creates
+# no device: it reads the render settings through ext::usd, which reaches
+# OpenUSD's headers, so it is built as a bridge is, with exceptions and RTTI,
+# and links no Hydra library.
+umbra_add_module(
+  coordinator
+  EXCEPTIONS
+  SOURCES
+  coordinator.cc
+  products.cc
+  DEPENDS
+  core
+  cluster
+  device
+  remote
+  render
+  ext::usd)
