@@ -9,6 +9,7 @@ umbra_add_module(
   coordinator
   EXCEPTIONS
   SOURCES
+  checkpoints.cc
   coordinator.cc
   film_display.cc
   film_fold.cc
@@ -25,4 +26,5 @@ umbra_add_module(
   ext::oiio
   remote
   render
+  resume
   ext::usd)

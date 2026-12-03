@@ -164,7 +164,8 @@ own, and other operating systems or GPU vendors.
 │              no device: reads the render settings over ext::usd,     │
 │              accepts the render nodes of remote whose stage is its   │
 │              own, hands out passes to them, folds their films,       │
-│              denoises and writes through render                      │
+│              denoises and writes through render, and checkpoints,    │
+│              suspends, cancels and resumes its run through resume    │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ render  for delegate and coordinator: render products and vars, the  │
@@ -209,11 +210,11 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | --- | --- | --- |
 | `apps/umbra` | Parses the command line, chooses the devices, reads the scene's render settings and has `resume` find the run directory it writes into and refuse one that holds files unless `--overwrite` empties it or `--resume` continues the run whose checkpoint is there, which it does only once the cluster, the devices and the session are ready, opens a session of the render delegate, writes each render product as an OpenEXR file in the run directory and streams it to tev as it renders, and writes each frame's figures to the JSON Lines report of `--stats` there. It turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and its thread of checkpoints has `resume` write the checkpoint of the frames in progress there every interval and as the run suspends. With `--cluster`, it listens for workers, adds them to the render's devices and announces the cluster while it renders, and `--devices=none` leaves the render to them; `umbra worker` searches for the coordinator of its cluster, renders its run on its own devices, and searches for the next. `umbra encode` reads the render settings again, has `resume` refuse a run directory that is missing or holds a checkpoint, finds each product's frames there through its `productName`, and has `movie` encode them beside them. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's workers named, and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
-| `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `delegate`'s; `resume` owns the file. | [src/resume/README.md](../src/resume/README.md) |
+| `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and has `render` denoise its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product not yet folded, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It sends each render node a heartbeat every second, and survives losing one, silent, stalled, sending no film or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Once a frame is written and its render nodes' figures are in, it reports it: the summary line, the hints, each render node's own on its figures, and the report's line with every render node's raw figures. Today it serves its render nodes over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
-| `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's. | [src/render/README.md](../src/render/README.md) |
+| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product not yet folded, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled, sending no film or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Today it serves its render nodes over `InMemoryTransport` in tests, beside the workers' path, which `umbra render` still runs. | [src/coordinator/README.md](../src/coordinator/README.md) |
+| `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
 | `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
@@ -694,8 +695,9 @@ and runs none of the commands a hint suggests.
 A run is running until it completes, is suspended or is cancelled
 ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), or fails. The
 signal handlers, installed once the run directory exists, only store the
-request in a `RunControl` (`include/umbra/delegate/checkpoint.h`), an
-atomic the session reads; a second signal calls `_exit`. The session
+request in a `RunControl` (`include/umbra/render/checkpoint.h`, named in
+`include/umbra/delegate/checkpoint.h` too), an atomic the session reads; a
+second signal calls `_exit`. The session
 checks it before each frame; while the products render, a thread of the
 frames' render polls it and stops the pass counter of every product of
 both frames in progress, which hands out nothing more, so each device
@@ -762,6 +764,45 @@ the blocks the worker rendered, which the checkpoint of a suspend holds.
 As the render returns, `Workers` tells them the run is over, and they look
 for the next coordinator.
 
+The coordinator of a distributed render
+(`include/umbra/coordinator/coordinator.h`,
+[0035](adr/0035-only-the-render-node-renders.md)) holds the checkpoint's
+films itself, and asks no render node for one:
+
+```text
+ coordinator's thread, each round (between two folds):
+   RunControl: cancel ─► kEnd, close ─► delete `checkpoint`
+               suspend ─► no block from now on; kStop to every render
+                 node, and to each that joins ─► each sends its films,
+                 which fold, and leaves (kLeave), or is lost ─► none left:
+                 the frame before written ─► write `checkpoint`
+   last render node gone, no cluster ─► the frame before written
+     ─► write `checkpoint` ─► the run fails, resumable
+   interval past, the frame before written whole ─► copy each product's
+     current film and its folded ranges ─► checkpoints' thread
+     (src/coordinator/checkpoints.h) writes `checkpoint` while the
+     coordinator answers its render nodes
+```
+
+A checkpoint is each product's current film (`FilmFold`, the passes folded
+into it with their ranges), copied between two folds on the coordinator's
+thread, which alone folds; the render nodes hear nothing of it. Frames
+render one after another ([0036](adr/0036-frames-render-one-after-another.md)),
+and a checkpoint holds one frame, the current one: a periodic one due while
+the frame before is written waits for the write to end, and the
+checkpoints of a suspend and of a run without render nodes are written once
+it has. A product whose films the write still held holds no pass then, or
+its resumed checkpoint's. The run's identity is the coordinator's: the
+digests of the layers it computed as it opened the stage, and no texture,
+since it reads none. `RunRequest::checkpoints` says where and how often,
+and `RunRequest::control` is the `RunControl`
+(`include/umbra/render/checkpoint.h`, the render module's, shared with the
+session); `RunFigures::stopped` says how the run ended, which the app maps
+to 75 or 130 as for a local run, and `RunFigures::checkpoints` holds the
+writes' figures. From the moment a suspend is asked, no block goes out,
+not even one the fold that ends a product would answer: render nodes stop
+on what they hold.
+
 ### Resuming a run
 
 ```text
@@ -802,6 +843,29 @@ pass. Every pass thus reaches the merge exactly once, and the count-weighted
 mean is the image of a run that never stopped, up to the rounding of the
 merge. On a cluster, `Workers` takes its blocks from the same counter, so
 a resumed coordinator hands its workers only the missing passes.
+
+The coordinator of a distributed render resumes on its own side
+(`RunCheckpoints::start`): it reads the checkpoint, compares its identity
+with its own, as above, and starts at the checkpoint's frame, which the
+`kRun` of every render node names as the current frame.
+
+```text
+ coordinator: read `checkpoint` ─► CheckSameRun, FirstFrameToRender
+   ─► refusal: kInvalidArgument, "the checkpoint cannot be resumed: ..."
+ each product frame of the checkpoint's frame:
+   check its file, samples, data window and vars ─► PassLedger(spp, held)
+   its films start ─► FilmFold::Resume: the checkpoint's means and ranges
+   are the current film ─► the render nodes' films fold into it
+```
+
+Each product frame's ledger (`include/umbra/coordinator/pass_ledger.h`)
+starts with the checkpoint's passes folded, so that its counter hands out
+only the others, and its fold
+(`include/umbra/coordinator/film_fold.h`) starts from the checkpoint's
+film, as if one film of those passes had folded; a product the checkpoint
+holds whole ends at once, and its progress starts from them. The render
+nodes that render the rest, their number and the cluster need not be the
+first run's.
 
 ### A commit
 

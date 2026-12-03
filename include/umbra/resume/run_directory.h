@@ -39,7 +39,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -65,7 +65,7 @@ inline constexpr std::string_view kCheckpointFile = "checkpoint";
 // with more than one frame, every name of `products` holds a frame token.
 // Fails with kInvalidArgument, naming the first product that does not.
 [[nodiscard]] std::expected<void, core::Error> CheckFrameTokens(
-    std::span<const delegate::PlannedProduct> products, std::uint64_t frames);
+    std::span<const render::PlannedProduct> products, std::uint64_t frames);
 
 // What a run does with a run directory that holds files.
 enum class Overwrite : std::uint8_t {

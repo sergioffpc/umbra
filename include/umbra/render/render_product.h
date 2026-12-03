@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -153,6 +154,26 @@ struct RenderedProduct {
   const RenderProduct* product;
   // One per var of the product, in its order.
   std::vector<RenderedVar> vars;
+};
+
+// A render var as authored, before the render converts it.
+struct PlannedVar {
+  // The RenderVar prim's name, its layer's name in the product's file.
+  std::string name;
+  // What it holds, from its sourceType and sourceName; none for a var
+  // umbra leaves out.
+  std::optional<RenderVarSource> source;
+};
+
+// A render product as authored, before the render converts it.
+struct PlannedProduct {
+  // The RenderProduct prim's path ("/Render/beauty").
+  std::string path;
+  // Its productName, its frame tokens unexpanded (see ExpandFrame in
+  // include/umbra/render/outputs.h); empty when unauthored.
+  std::string name;
+  // Its orderedVars, in their order.
+  std::vector<PlannedVar> vars;
 };
 
 }  // namespace umbra::render

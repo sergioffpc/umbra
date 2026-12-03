@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -329,8 +330,9 @@ class FakeRenderNode {
   void Vanish() { control()->Close(); }
 
   // Sends its figures of frame `frame`: its devices, by name, none of
-  // which rendered a pass, as far as the figures go.
-  void SendFigures(std::uint32_t frame) {
+  // which rendered a pass, as far as the figures go; gives whether they
+  // went.
+  bool SendFigures(std::uint32_t frame) {
     remote::RenderNodeFigures figures;
     figures.frame = frame;
     for (std::uint32_t index = 0; index < devices_; ++index) {
@@ -344,7 +346,7 @@ class FakeRenderNode {
           .waiting = {},
       });
     }
-    EXPECT_TRUE(remote::Send(*control(), figures).has_value());
+    return remote::Send(*control(), figures).has_value();
   }
 
   // The next message, a heartbeat or any other, waiting for it; one of kind
@@ -382,14 +384,15 @@ class FakeRenderNode {
 
  private:
   // `received`, copied; the run's end has it send its figures of the
-  // last frame first, as a render node does.
+  // last frame first, as a render node does, unless the coordinator has
+  // closed already, as a run cancelled does.
   Message Received(const cluster::Received& received) {
     Message message{
         .kind = received.kind,
         .payload = {received.payload.begin(), received.payload.end()},
     };
     if (message.kind == MessageKind::kEnd) {
-      SendFigures(frame_);
+      static_cast<void>(SendFigures(frame_));
     }
     return message;
   }
@@ -405,20 +408,56 @@ class FakeRenderNode {
   std::uint32_t frame_ = 0;
 };
 
+// What a test changes of a run's request before it starts.
+using Configure = std::function<void(RunRequest&)>;
+
 // The coordinator's run of the stage with `samples` samples per pixel, of
 // `frames` frames, with T `film_interval`, on a thread of its own, as the
-// test's render node joins it.
+// test's render node joins it, its request changed by `configure`, if
+// set.
 class CoordinatorRun {
  public:
   CoordinatorRun(std::uint32_t samples, std::size_t frames,
                  std::chrono::milliseconds film_interval,
-                 Cluster cluster = Cluster::kNo) {
+                 Cluster cluster = Cluster::kNo,
+                 const Configure& configure = {}) {
     auto stage = StageRender::Open(StageOf(samples));
     if (!stage.has_value()) {
       ADD_FAILURE() << stage.error().message();
       return;
     }
-    stage_ = *std::move(stage);
+    Start(*std::move(stage), frames, film_interval, cluster, configure);
+  }
+
+  // A run of `stage`, a run's before, as the constructor above makes one:
+  // the same scene, in the same directory.
+  CoordinatorRun(std::shared_ptr<StageRender> stage, std::size_t frames,
+                 std::chrono::milliseconds film_interval,
+                 Cluster cluster = Cluster::kNo,
+                 const Configure& configure = {}) {
+    Start(std::move(stage), frames, film_interval, cluster, configure);
+  }
+
+  // How the run ended, once it has.
+  std::expected<RunFigures, core::Error> Result() { return figures_.get(); }
+
+  // The network its render nodes join through, and its clock.
+  [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
+  [[nodiscard]] ManualClock& clock() { return clock_; }
+  // The stage, and the directory its products are written in.
+  [[nodiscard]] const std::shared_ptr<StageRender>& stage() const {
+    return stage_;
+  }
+  [[nodiscard]] std::filesystem::path directory() const {
+    return request_.directory;
+  }
+
+ private:
+  // Starts the run of `stage`, as the constructors say.
+  void Start(std::shared_ptr<StageRender> stage, std::size_t frames,
+             std::chrono::milliseconds film_interval, Cluster cluster,
+             const Configure& configure) {
+    stage_ = std::move(stage);
     const std::filesystem::path out = stage_->directory() / "cluster";
     std::filesystem::create_directories(out);
     request_ = {
@@ -435,20 +474,15 @@ class CoordinatorRun {
     for (std::size_t frame = 0; frame < frames; ++frame) {
       request_.frames.at(frame) = static_cast<double>(frame + 1);
     }
+    if (configure) {
+      configure(request_);
+    }
     figures_ = std::async(std::launch::async, [this] {
       return Coordinate(network_, request_, clock_.AsClock());
     });
   }
 
-  // How the run ended, once it has.
-  std::expected<RunFigures, core::Error> Result() { return figures_.get(); }
-
-  // The network its render nodes join through, and its clock.
-  [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
-  [[nodiscard]] ManualClock& clock() { return clock_; }
-
- private:
-  std::unique_ptr<StageRender> stage_;
+  std::shared_ptr<StageRender> stage_;
   cluster::InMemoryNetwork network_;
   ManualClock clock_;
   RunRequest request_;

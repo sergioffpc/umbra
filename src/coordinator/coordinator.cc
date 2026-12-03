@@ -70,6 +70,7 @@
 #include <pxr/usd/usd/stage.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -94,6 +95,7 @@
 #include <utility>
 #include <vector>
 
+#include "checkpoints.h"
 #include "film_display.h"
 #include "members.h"
 #include "umbra/cluster/connection.h"
@@ -122,6 +124,7 @@
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/buffer_layout.h"
+#include "umbra/render/checkpoint.h"
 #include "umbra/render/denoiser.h"
 #include "umbra/render/display.h"
 #include "umbra/render/frame_statistics.h"
@@ -131,6 +134,8 @@
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"
 #include "umbra/render/stage_identity.h"
+#include "umbra/resume/checkpoint_file.h"
+#include "umbra/resume/resume.h"
 
 namespace umbra::coordinator {
 namespace {
@@ -156,6 +161,10 @@ struct Pace {
   const remote::Clock* clock;
 };
 
+// The number a product frame's progress counts the passes of the
+// checkpoint it resumes from under: no render node's, which number from 1.
+constexpr std::uint32_t kCheckpointNode = 0;
+
 // A failure of the run with the render node: kUnavailable with `message`.
 Error Lost(std::string_view message) {
   return {ErrorCode::kUnavailable, std::string(message)};
@@ -178,6 +187,9 @@ struct ProductFilm {
   std::unique_ptr<PassLedger> ledger;
   // Its two films, reserved for the run; null until the frame starts.
   FilmFold* UMBRA_NULLABLE fold = nullptr;
+  // The checkpoint's product it resumes from, which holds some of its
+  // passes; null for a product frame rendered from nothing.
+  const render::CheckpointProduct* UMBRA_NULLABLE resumed = nullptr;
   // What has been folded, its file, frame and product.
   ProductFrameFigures figures;
   // The passes of the partial film arriving, from its header: one at a
@@ -249,6 +261,156 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FilmsOf(
     films.push_back(*std::move(film));
   }
   return films;
+}
+
+// The pixels of `product`'s data window.
+std::size_t PixelsOf(const render::RenderProduct& product) {
+  return static_cast<std::size_t>(product.window.width()) *
+         static_cast<std::size_t>(product.window.height());
+}
+
+// One plane of a product frame's film: the slot of the render buffer it
+// holds, by its index among the product's slots, and where it lies.
+struct SlotPlane {
+  std::size_t slot = 0;
+  device::FilmPlane plane;
+};
+
+// The planes of `film`'s film, one per slot a device renders, in order.
+std::vector<SlotPlane> PlanesOf(const ProductFilm& film) {
+  std::vector<SlotPlane> planes;
+  std::size_t plane = 0;
+  for (std::size_t slot = 0; slot < film.slots.size(); ++slot) {
+    if (render::RenderVarOf(film.slots.at(slot).source).rendered.has_value()) {
+      planes.push_back({.slot = slot, .plane = film.layout.storage.at(plane)});
+      ++plane;
+    }
+  }
+  return planes;
+}
+
+// The name a checkpoint gives the var of the `slot`th render buffer of
+// `film`'s product, as the render delegate's does: its var's, or, for an
+// input of the denoise that no var holds, its AOV's.
+std::string CheckpointVarName(const ProductFilm& film, std::size_t slot) {
+  return slot < film.product.vars.size()
+             ? film.product.vars.at(slot).name
+             : std::string(
+                   render::RenderVarOf(film.slots.at(slot).source).name);
+}
+
+// `film`'s product frame as a checkpoint holds it: its current film, with
+// the passes folded into it, read between two folds; the checkpoint's it
+// resumes from, when its films have not started yet; no pass otherwise.
+render::CheckpointProduct CheckpointProductOf(const ProductFilm& film) {
+  const render::RenderProduct& product = film.product;
+  render::CheckpointProduct out{
+      .file = product.file,
+      .resolution = product.resolution,
+      .data_origin = {product.window.x_min, product.window.y_min},
+      .data_size = {product.window.width(), product.window.height()},
+      .samples_per_pixel = product.samples_per_pixel,
+      .ranges = {},
+      .vars = {},
+  };
+  if (film.fold == nullptr && film.resumed != nullptr) {
+    out.ranges = film.resumed->ranges;
+    out.vars = film.resumed->vars;
+    return out;
+  }
+  std::span<const float> folded;
+  if (film.fold != nullptr) {
+    out.ranges = film.fold->folded();
+    folded = film.fold->film();
+  }
+  const std::size_t pixels = PixelsOf(product);
+  for (const SlotPlane& plane : PlanesOf(film)) {
+    const std::size_t floats = pixels * plane.plane.channels;
+    render::CheckpointVar& var = out.vars.emplace_back(render::CheckpointVar{
+        .name = CheckpointVarName(film, plane.slot),
+        .channels = plane.plane.channels,
+        .means = std::vector<float>(floats, 0.0F),
+    });
+    if (out.ranges.passes() > 0) {
+      std::ranges::copy(
+          folded.subspan(static_cast<std::size_t>(plane.plane.offset), floats),
+          var.means.begin());
+    }
+  }
+  return out;
+}
+
+// The checkpoint of the frame at `time_code`, whose product frames are
+// `films`, as CheckpointProductOf takes each.
+render::CheckpointFrame CheckpointOf(
+    std::optional<double> time_code,
+    const std::vector<std::unique_ptr<ProductFilm>>& films) {
+  render::CheckpointFrame frame{
+      .frame = time_code,
+      .products = {},
+      .files = {},
+  };
+  for (const std::unique_ptr<ProductFilm>& film : films) {
+    frame.products.push_back(CheckpointProductOf(*film));
+  }
+  return frame;
+}
+
+// Has `film` resume from `resumed`, a product of the checkpoint: its ledger
+// hands out only the passes the checkpoint lacks, and its films start from
+// the checkpoint's (ResumedFilmOf). A product of no pass in the checkpoint
+// renders from nothing. Fails with kInvalidArgument, naming the product,
+// when `resumed` is not its product: another file, samples per pixel or
+// data window, or other vars.
+std::expected<void, Error> Resume(ProductFilm& film,
+                                  const render::CheckpointProduct& resumed) {
+  if (resumed.ranges.passes() == 0) {
+    return {};
+  }
+  const render::RenderProduct& product = film.product;
+  const std::vector<SlotPlane> planes = PlanesOf(film);
+  const std::size_t pixels = PixelsOf(product);
+  const std::array<std::int32_t, 2> size{
+      product.window.width(),
+      product.window.height(),
+  };
+  bool matches =
+      resumed.file == product.file &&
+      resumed.samples_per_pixel == product.samples_per_pixel &&
+      resumed.data_size == size && resumed.vars.size() == planes.size() &&
+      (resumed.ranges.ranges().empty() ||
+       resumed.ranges.ranges().back().end <= product.samples_per_pixel);
+  for (std::size_t index = 0; matches && index < planes.size(); ++index) {
+    const render::CheckpointVar& var = resumed.vars.at(index);
+    const device::FilmPlane& plane = planes.at(index).plane;
+    matches = var.channels == plane.channels &&
+              var.means.size() == pixels * plane.channels;
+  }
+  if (!matches) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("the checkpoint's product {} is not the scene's: its "
+                          "file, samples, data window or vars changed",
+                          product.file)));
+  }
+  film.resumed = &resumed;
+  film.ledger =
+      std::make_unique<PassLedger>(product.samples_per_pixel, resumed.ranges);
+  return {};
+}
+
+// The film `film`, resumed, starts from: the means of the checkpoint's
+// vars, each in its plane.
+std::vector<float> ResumedFilmOf(const ProductFilm& film) {
+  std::vector<float> floats(static_cast<std::size_t>(film.layout.floats), 0.0F);
+  const std::vector<SlotPlane> planes = PlanesOf(film);
+  for (std::size_t index = 0; index < planes.size(); ++index) {
+    const std::vector<float>& means = film.resumed->vars.at(index).means;
+    std::ranges::copy(
+        means, floats.begin() +
+                   static_cast<std::ptrdiff_t>(planes.at(index).plane.offset));
+  }
+  return floats;
 }
 
 // The films of the products of the frame at `time_code`, frame `frame` of
@@ -356,6 +518,14 @@ class FilmRelease {
     return index >= held_.size() || held_.at(index) == Films::kFree;
   }
 
+  // Whether every product's films are free: the write has ended, every
+  // product of its frame in its file.
+  [[nodiscard]] bool IsAllFree() const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    return std::ranges::all_of(
+        held_, [](Films films) { return films == Films::kFree; });
+  }
+
   // Frees the films of the `index`th product.
   void Free(std::size_t index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
@@ -417,17 +587,34 @@ using Settle = std::function<std::expected<void, Error>()>;
 
 // What a frame shares with its run: the two films of each product, by
 // index, reserved for the run, which of them the frame before's write
-// still holds, what sizes the blocks from frame to frame, whether
-// render nodes may join from a cluster, which the run then waits for once
-// it has none, where the render nodes' figures go, and what the run does
-// between two rounds.
+// still holds, what sizes the blocks from frame to frame, whether render
+// nodes may join from a cluster, which the run then waits for once it has
+// none, what asks the run to stop, if anything, its checkpoints, if any,
+// where the render nodes' figures go, and what the run does between two
+// rounds.
 struct FrameShares {
   std::vector<FilmFold>* folds;
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
+  const render::RunControl* UMBRA_NULLABLE control;
+  Checkpoints* UMBRA_NULLABLE checkpoints;
   FrameBook* book;
   const Settle* settle;
+};
+
+// How a frame's hand-out ended, when it did not fail.
+enum class FrameEnd : std::uint8_t {
+  // Every product holds every pass: the frame can be written.
+  kRendered,
+  // The run was asked to suspend, and every render node has left, or is
+  // lost, its films folded.
+  kSuspended,
+  // The run was asked to cancel.
+  kCancelled,
+  // The last render node was lost, or left, without a cluster to wait on:
+  // the run fails, as FrameRun::abandoned() says.
+  kAbandoned,
 };
 
 // Whether a render node gone from the run was lost, or left.
@@ -457,38 +644,35 @@ class FrameRun {
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
+        control_(shares.control),
+        checkpoints_(shares.checkpoints),
         book_(shares.book),
         settle_(shares.settle),
         display_(display) {}
 
   // Hands out and folds the frame's passes until every product holds
   // every pass, showing them meanwhile, and announcing the frame to each
-  // render node that joins.
-  [[nodiscard]] std::expected<void, Error> Run() {
+  // render node that joins, and writing the periodic checkpoint when it is
+  // due; or until the run is asked to stop, or has no render node left
+  // without a cluster.
+  [[nodiscard]] std::expected<FrameEnd, Error> Run() {
     StartTakingLive();
     while (true) {
-      if (auto settled = (*settle_)(); !settled.has_value()) {
-        return settled;
+      const auto ended = Round();
+      if (!ended.has_value()) {
+        return std::unexpected(ended.error());
       }
-      Advance();
-      if (auto started = StartFree(); !started.has_value()) {
-        return started;
-      }
-      if (std::ranges::all_of(
-              *films_, [](const auto& film) { return film->IsDone(); })) {
-        return {};
-      }
-      if (auto watched = WatchFilms(); !watched.has_value()) {
-        return watched;
-      }
-      const auto event = members_->Next();
-      if (!event.has_value()) {
-        return std::unexpected(event.error());
-      }
-      if (auto handled = Handle(*event); !handled.has_value()) {
-        return handled;
+      if (ended->has_value()) {
+        return **ended;
       }
     }
+  }
+
+  // Why the run has no render node left, once it is abandoned
+  // (FrameEnd::kAbandoned): kUnavailable, naming the last render node.
+  [[nodiscard]] const std::optional<Error>& abandoned() const
+      UMBRA_LIFETIMEBOUND {
+    return abandoned_;
   }
 
   // The render nodes that took part in the frame, in the order they
@@ -546,6 +730,112 @@ class FrameRun {
         StartTaking(*member);
       }
     }
+  }
+
+  // One round of Run: does what the run does between two rounds, starts
+  // what it can, ends the frame when it is done
+  // or stops, and acts on the next event among the render nodes. Gives how
+  // the frame ended, when it did; none while it goes on.
+  [[nodiscard]] std::expected<std::optional<FrameEnd>, Error> Round() {
+    if (auto begun = BeginRound(); !begun.has_value()) {
+      return std::unexpected(begun.error());
+    }
+    if (std::ranges::all_of(*films_,
+                            [](const auto& film) { return film->IsDone(); })) {
+      return FrameEnd::kRendered;
+    }
+    if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
+      return stopped;
+    }
+    if (auto watched = WatchFilms(); !watched.has_value()) {
+      return std::unexpected(watched.error());
+    }
+    if (abandoned_.has_value()) {
+      return FrameEnd::kAbandoned;
+    }
+    CheckpointIfDue();
+    if (auto heard = Listen(); !heard.has_value()) {
+      return std::unexpected(heard.error());
+    }
+    if (abandoned_.has_value()) {
+      return FrameEnd::kAbandoned;
+    }
+    return std::nullopt;
+  }
+
+  // Begins a round: does what the run does between two rounds, moves the
+  // display and the progress lines on, and starts the films freed; fails as
+  // those do.
+  [[nodiscard]] std::expected<void, Error> BeginRound() {
+    if (auto settled = (*settle_)(); !settled.has_value()) {
+      return settled;
+    }
+    Advance();
+    return StartFree();
+  }
+
+  // Acts on the next event among the render nodes, waiting a moment for
+  // one; fails as Members::Next or acting on it does.
+  [[nodiscard]] std::expected<void, Error> Listen() {
+    const auto event = members_->Next();
+    if (!event.has_value()) {
+      return std::unexpected(event.error());
+    }
+    return Handle(*event);
+  }
+
+  // Acts on what the run was asked: a cancel ends the frame at once; a
+  // suspend, the first time, asks every render node to stop (kStop), and
+  // ends the frame once none is left, every film it sent folded. None
+  // while the frame goes on.
+  [[nodiscard]] std::optional<FrameEnd> Stop() {
+    const render::RunStop asked =
+        control_ != nullptr ? control_->requested() : render::RunStop::kNone;
+    if (asked == render::RunStop::kCancel) {
+      return FrameEnd::kCancelled;
+    }
+    if (asked != render::RunStop::kSuspend) {
+      return std::nullopt;
+    }
+    if (suspending_ == Suspending::kNo) {
+      StartSuspending();
+    }
+    if (members_->HasLive()) {
+      return std::nullopt;
+    }
+    return FrameEnd::kSuspended;
+  }
+
+  // Starts suspending the run: no block goes out from now on, the
+  // requests that waited are dropped, and every render node is asked to
+  // stop (kStop).
+  void StartSuspending() {
+    suspending_ = Suspending::kYes;
+    waiting_requests_.clear();
+    UMBRA_LOG_INFO(kCluster,
+                   "Suspending: each render node sends its films and leaves");
+    for (Member* const member : members_->accepted()) {
+      if (member->IsLive()) {
+        members_->SendEmpty(*member, MessageKind::kStop);
+      }
+    }
+  }
+
+  // Whether the run has been asked to stop, suspended or cancelled.
+  [[nodiscard]] bool IsStopping() const {
+    return control_ != nullptr &&
+           control_->requested() != render::RunStop::kNone;
+  }
+
+  // Writes the periodic checkpoint, when it is due, from the frame's
+  // films, read between two folds: only once the frame before is written
+  // whole, so that the checkpoint holds every frame not in its files.
+  void CheckpointIfDue() {
+    if (checkpoints_ == nullptr || !previous_->IsAllFree() ||
+        !checkpoints_->IsDue()) {
+      return;
+    }
+    checkpoints_->WriteLater({CheckpointOf(announced_->time_code, *films_)});
   }
 
   // Starts measuring `member` over the frame, unless it is already.
@@ -612,7 +902,11 @@ class FrameRun {
         return {};
       case MemberEvent::Kind::kJoined:
         StartTaking(*event.member);
-        Announce(*event.member);
+        if (suspending_ == Suspending::kYes) {
+          members_->SendEmpty(*event.member, MessageKind::kStop);
+        } else {
+          Announce(*event.member);
+        }
         return {};
       case MemberEvent::Kind::kLost:
         UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
@@ -652,8 +946,35 @@ class FrameRun {
                                      std::format("{}: {}", film.product.file,
                                                  started.error().message())));
       }
+      if (auto resumed = Resumed(film); !resumed.has_value()) {
+        return resumed;
+      }
     }
     AnswerWaiting();
+    return {};
+  }
+
+  // Has `film`, whose films have just started, hold the film of the
+  // checkpoint it resumes from, if any, shown on the display when it is
+  // the product frame shown, and ends it when that holds every pass.
+  // Fails with kInternal when the checkpoint's film does not fit.
+  [[nodiscard]] std::expected<void, Error> Resumed(ProductFilm& film) {
+    if (film.resumed == nullptr) {
+      return {};
+    }
+    if (auto resumed =
+            film.fold->Resume(film.resumed->ranges, ResumedFilmOf(film));
+        !resumed.has_value()) {
+      return std::unexpected(Error(
+          ErrorCode::kInternal,
+          std::format("{}: {}", film.product.file, resumed.error().message())));
+    }
+    if (film.figures.product == shown_ && shown_film_.has_value()) {
+      shown_film_.value().Show(film.fold->film());
+    }
+    if (film.IsDone() && film.ended == ProductFilm::Told::kNo) {
+      End(film);
+    }
     return {};
   }
 
@@ -770,7 +1091,8 @@ class FrameRun {
   // first, its film arriving, if any, is discarded, the next film waiting
   // for its product's films is let go, and its unsent passes count no more
   // in the progress. Without a render node left, the run waits for one
-  // with a cluster, and fails without.
+  // with a cluster, and the frame is abandoned without; a run suspending
+  // waits for none.
   [[nodiscard]] std::expected<void, Error> Gone(Member& member,
                                                 std::string_view why,
                                                 Loss loss) {
@@ -787,12 +1109,13 @@ class FrameRun {
     UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned",
                     member.Name(), why, taking.measures.passes_returned);
     AnswerWaitingRequests();
-    if (members_->HasLive()) {
+    if (members_->HasLive() || suspending_ == Suspending::kYes) {
       return {};
     }
     if (cluster_ == Cluster::kNo) {
-      return std::unexpected(Lost(std::format(
-          "lost the last render node, {}: {}", member.Name(), why)));
+      abandoned_ = Lost(
+          std::format("lost the last render node, {}: {}", member.Name(), why));
+      return {};
     }
     UMBRA_LOG_INFO(kCluster, "Waiting for a render node to join");
     return {};
@@ -846,8 +1169,12 @@ class FrameRun {
   // as BlockSize gives. When that product has none left to hand out, the
   // request waits: until the product's passes are all folded, which ends
   // it, or until passes of it return. Once every product is folded, it
-  // waits for the next frame.
+  // waits for the next frame. A run asked to stop answers none, from the
+  // moment it is asked.
   void Serve(Member& member) {
+    if (IsStopping()) {
+      return;
+    }
     for (const std::unique_ptr<ProductFilm>& film : *films_) {
       if (film->ended == ProductFilm::Told::kYes) {
         continue;
@@ -1271,9 +1598,19 @@ class FrameRun {
   Pace* pace_;
   // Whether render nodes may join from a cluster.
   Cluster cluster_;
+  // What asks the run to stop, and its checkpoints; null for none.
+  const render::RunControl* UMBRA_NULLABLE control_;
+  Checkpoints* UMBRA_NULLABLE checkpoints_;
   FrameBook* book_;
   const Settle* settle_;
   render::Display* UMBRA_NULLABLE display_;
+  // Whether the run is suspending: every render node has been asked to
+  // stop, and no block goes out.
+  enum class Suspending : std::uint8_t { kNo, kYes };
+  Suspending suspending_ = Suspending::kNo;
+  // Why the run has no render node left, once it has none without a
+  // cluster.
+  std::optional<Error> abandoned_;
   // What it measures of each render node that takes part in the frame, by
   // its number.
   std::map<std::uint32_t, Taking> taking_;
@@ -1601,6 +1938,14 @@ class FrameWrite {
   std::jthread thread_;
 };
 
+// Where a run starts: the index of its first frame to render, and the
+// frames in progress of the checkpoint it resumes from, the first that
+// frame's; none for a new run.
+struct RunStartAt {
+  std::uint32_t frame = 0;
+  std::vector<render::CheckpointFrame> resumed;
+};
+
 // A frame that has rendered and is not reported yet: its report so far,
 // the coordinator's system from its announcement, and when that was.
 struct PendingReport {
@@ -1615,20 +1960,22 @@ enum class Force : std::uint8_t { kNo, kYes };
 // A run of `request`: the frames one after another, each announced once
 // the one before is folded, handed out and folded, then denoised and
 // written while the next renders, and reported once its write has ended
-// and its figures are in.
+// and its figures are in; and its checkpoints.
 class Run {
  public:
   // The run of `request`, on `stage`, with the RenderSettings prim at
   // `settings`, rendered by the render nodes of `members`, its films' rates
   // timed by `clock`; all outlive it. The films of the products are
-  // `folds`, reserved for the run.
+  // `folds`, reserved for the run. It starts at `from`, and writes its
+  // checkpoints with `checkpoints`, if any.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const PXR_NS::UsdStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const std::string& settings UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<FilmFold> folds,
-      const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
+      const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      RunStartAt from, std::unique_ptr<Checkpoints> checkpoints)
       : request_(&request),
         stage_(&stage),
         settings_(&settings),
@@ -1639,10 +1986,14 @@ class Run {
             .film_interval = request.film_interval,
             .clock = &clock,
         },
+        from_(std::move(from)),
+        checkpoints_(std::move(checkpoints)),
         settle_([this] { return SettleReport(Force::kNo); }) {}
 
   // Renders every frame, then ends the run, waits for the last frame's
-  // figures, reports it, and closes the connections.
+  // figures, reports it, and closes the connections; or stops it as it is
+  // asked: suspended, its checkpoint written, or cancelled. Deletes the
+  // checkpoint of a run that completes or is cancelled.
   [[nodiscard]] std::expected<RunFigures, Error> Render() {
     RunFigures figures;
     for (const FilmFold& fold : folds_) {
@@ -1651,12 +2002,18 @@ class Run {
     auto rendered = RenderAll(figures);
     if (rendered.has_value()) {
       members_->End();
-      rendered = AwaitLastFigures();
+      if (auto last = AwaitLastFigures(); !last.has_value()) {
+        rendered = std::unexpected(last.error());
+      }
     }
     members_->Close();
+    if (auto ended = EndCheckpoints(rendered, figures); !ended.has_value()) {
+      return std::unexpected(ended.error());
+    }
     if (!rendered.has_value()) {
       return std::unexpected(rendered.error());
     }
+    figures.stopped = *rendered;
     LogFindings();
     for (const Member* const member : members_->accepted()) {
       figures.render_nodes.push_back(member->figures);
@@ -1667,14 +2024,35 @@ class Run {
   }
 
  private:
-  // Renders and writes every frame, each frame's products' figures into
-  // `figures`, each frame reported but the last; the last write has ended
-  // when it returns.
-  [[nodiscard]] std::expected<void, Error> RenderAll(RunFigures& figures) {
+  // Ends the run's checkpoints, if any, once it ended as `rendered` says:
+  // deletes the checkpoint of a run that completed or was cancelled, and
+  // keeps their figures in `figures`. Fails as the removal does.
+  [[nodiscard]] std::expected<void, Error> EndCheckpoints(
+      const std::expected<render::RunStop, Error>& rendered,
+      RunFigures& figures) {
+    if (checkpoints_ == nullptr) {
+      return {};
+    }
+    if (rendered.has_value() && *rendered != render::RunStop::kSuspend) {
+      if (auto removed = checkpoints_->Remove(); !removed.has_value()) {
+        return removed;
+      }
+    }
+    figures.checkpoints = checkpoints_->Statistics();
+    return {};
+  }
+
+  // Renders and writes every frame from the first to render, each frame's
+  // products' figures into `figures`, each frame reported but the last;
+  // the last write has ended when it returns. Gives how the run stopped:
+  // kNone when every frame is written.
+  [[nodiscard]] std::expected<render::RunStop, Error> RenderAll(
+      RunFigures& figures) {
     const FilmRelease none;
-    for (std::size_t index = 0; index < request_->frames.size(); ++index) {
+    for (std::size_t index = from_.frame; index < request_->frames.size();
+         ++index) {
       const auto frame = static_cast<std::uint32_t>(index);
-      auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
+      auto films = FilmsOfFrame(frame);
       if (!films.has_value()) {
         // The frame's error comes first.
         [[maybe_unused]] const auto joined = Joined(figures);
@@ -1683,21 +2061,149 @@ class Run {
       auto ran = RunFrame(frame, *films,
                           writing_ != nullptr ? writing_->release() : none);
       // Every film of the frame before is free once the frame has
-      // rendered: its write has ended, or ends now; it is reported then,
-      // its figures in or not.
-      if (auto joined = Joined(figures); !joined.has_value()) {
-        return joined;
-      }
-      if (auto settled = SettleReport(Force::kYes); !settled.has_value()) {
-        return settled;
+      // rendered, or stopped: its write has ended, or ends now; it is
+      // reported then, its figures in or not.
+      if (auto joined = JoinedAndReported(figures); !joined.has_value()) {
+        return std::unexpected(joined.error());
       }
       if (!ran.has_value()) {
         return std::unexpected(ran.error());
       }
-      pending_ = *std::move(ran);
+      if (ran->end != FrameEnd::kRendered) {
+        return Stopped(*ran, frame, *films);
+      }
+      pending_ = std::move(ran->pending);
       writing_ = WriteOf(frame, *std::move(films));
     }
-    return Joined(figures);
+    if (auto joined = Joined(figures); !joined.has_value()) {
+      return std::unexpected(joined.error());
+    }
+    return render::RunStop::kNone;
+  }
+
+  // The films of the products of frame `frame`, resumed from the
+  // checkpoint's when the frame is one of its frames in progress; fails as
+  // FrameFilmsOf and ResumeFrame do.
+  [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error>
+  FilmsOfFrame(std::uint32_t frame) {
+    auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
+    if (!films.has_value()) {
+      return films;
+    }
+    if (auto resumed = ResumeFrame(frame, *films); !resumed.has_value()) {
+      return std::unexpected(resumed.error());
+    }
+    return films;
+  }
+
+  // Has the product frames of `films`, frame `frame`'s, resume from the
+  // checkpoint's, when the run resumes and the frame is one of its frames
+  // in progress. Fails as Resume does.
+  [[nodiscard]] std::expected<void, Error> ResumeFrame(
+      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films) {
+    const std::size_t position = frame - from_.frame;
+    if (position >= from_.resumed.size()) {
+      return {};
+    }
+    const render::CheckpointFrame& resumed = from_.resumed.at(position);
+    const std::size_t products =
+        std::min(films.size(), resumed.products.size());
+    for (std::size_t index = 0; index < products; ++index) {
+      if (auto taken = Resume(*films.at(index), resumed.products.at(index));
+          !taken.has_value()) {
+        return taken;
+      }
+    }
+    return {};
+  }
+
+  // The run is suspended at frame `frame`, of `films`, every render node
+  // gone, the frame before written: writes the checkpoint of the frame,
+  // when the run has checkpoints. Gives kSuspend; fails as the write does.
+  [[nodiscard]] std::expected<render::RunStop, Error> Suspend(
+      std::uint32_t frame,
+      const std::vector<std::unique_ptr<ProductFilm>>& films) {
+    if (checkpoints_ == nullptr) {
+      UMBRA_LOG_INFO(kCluster,
+                     "Suspended, with no checkpoint (--no-checkpoint): the "
+                     "frame in progress is lost");
+      return render::RunStop::kSuspend;
+    }
+    if (auto written = checkpoints_->WriteNow(
+            {CheckpointOf(request_->frames.at(frame), films)});
+        !written.has_value()) {
+      return std::unexpected(written.error());
+    }
+    UMBRA_LOG_INFO(kCluster, "Suspended: the checkpoint is {}",
+                   checkpoints_->path());
+    return render::RunStop::kSuspend;
+  }
+
+  // The run has no render node left at frame `frame`, of `films`, for
+  // `why`, without a cluster to wait for another, the frame before
+  // written: writes the checkpoint of the frame, when the run has
+  // checkpoints, so that it resumes. Gives the run's error: `why`, saying
+  // where the checkpoint is, or why it could not be written.
+  [[nodiscard]] Error Abandon(
+      std::uint32_t frame,
+      const std::vector<std::unique_ptr<ProductFilm>>& films,
+      const Error& why) {
+    if (checkpoints_ == nullptr) {
+      return why;
+    }
+    if (auto written = checkpoints_->WriteNow(
+            {CheckpointOf(request_->frames.at(frame), films)});
+        !written.has_value()) {
+      return {why.code(),
+              std::format("{}; and its checkpoint could not be written: {}",
+                          why.message(), written.error().message())};
+    }
+    return {why.code(),
+            std::format("{}; the run resumes from its checkpoint, {}",
+                        why.message(), checkpoints_->path())};
+  }
+
+  // How a frame's hand-out ended: as FrameRun gives it, with why the run
+  // has no render node left, when it is abandoned, and the frame's report
+  // so far, to be finished once it is written.
+  struct FrameRan {
+    FrameEnd end = FrameEnd::kRendered;
+    std::optional<Error> why;
+    PendingReport pending;
+  };
+
+  // The run stops at frame `frame`, of `films`, as `ran` says, the frame
+  // before written: suspended, cancelled, or abandoned. Gives how, or the
+  // run's error.
+  [[nodiscard]] std::expected<render::RunStop, Error> Stopped(
+      const FrameRan& ran, std::uint32_t frame,
+      const std::vector<std::unique_ptr<ProductFilm>>& films) {
+    switch (ran.end) {
+      case FrameEnd::kSuspended:
+        return Suspend(frame, films);
+      case FrameEnd::kCancelled:
+        UMBRA_LOG_INFO(kCluster,
+                       "Cancelled: the frame in progress is not written, "
+                       "and the frames written before it stay");
+        return render::RunStop::kCancel;
+      case FrameEnd::kAbandoned:
+      case FrameEnd::kRendered:
+        break;
+    }
+    return std::unexpected(
+        Abandon(frame, films,
+                ran.why.value_or(Error(ErrorCode::kInternal,
+                                       "the run stopped for no reason"))));
+  }
+
+  // Waits for the write under way, if any, as Joined does, and reports
+  // its frame, its figures in or not; fails as either does.
+  [[nodiscard]] std::expected<void, Error> JoinedAndReported(
+      RunFigures& figures) {
+    if (auto joined = Joined(figures); !joined.has_value()) {
+      return joined;
+    }
+    return SettleReport(Force::kYes);
   }
 
   // Waits for the render nodes' figures of the last frame, which they send
@@ -1808,9 +2314,9 @@ class Run {
 
   // Announces frame `frame`, of `films`, and hands it out and folds it
   // until every product holds every pass, its products' films started as
-  // `previous`, the frame before's write, frees them; gives its report so
-  // far, to be finished once it is written.
-  [[nodiscard]] std::expected<PendingReport, Error> RunFrame(
+  // `previous`, the frame before's write, frees them, or until the run
+  // stops; gives how it ended, with its report so far.
+  [[nodiscard]] std::expected<FrameRan, Error> RunFrame(
       std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
       const FilmRelease& previous) {
     PendingReport pending{
@@ -1834,17 +2340,24 @@ class Run {
                      .previous = &previous,
                      .pace = &pace_,
                      .cluster = request_->cluster,
+                     .control = request_->control,
+                     .checkpoints = checkpoints_.get(),
                      .book = &book_,
                      .settle = &settle_,
                  },
                  request_->display);
-    if (auto ran = run.Run(); !ran.has_value()) {
-      return std::unexpected(ran.error());
+    const auto ended = run.Run();
+    if (!ended.has_value()) {
+      return std::unexpected(ended.error());
     }
     pending.report.render =
         std::chrono::steady_clock::now() - pending.announced;
     pending.report.render_nodes = run.Result();
-    return pending;
+    return FrameRan{
+        .end = *ended,
+        .why = run.abandoned(),
+        .pending = std::move(pending),
+    };
   }
 
   // The write of `films`, frame `frame`'s, folded whole, started.
@@ -1876,7 +2389,8 @@ class Run {
   }
 
   // Gives each of `films`, a frame's products, its "Rendering <file>"
-  // line, shown in its turn, and the progress that counts into it.
+  // line, shown in its turn, and the progress that counts into it, which
+  // starts from the passes of the checkpoint it resumes from, if any.
   static void BeginProgress(std::vector<std::unique_ptr<ProductFilm>>& films) {
     for (const std::unique_ptr<ProductFilm>& film : films) {
       film->phase = std::make_unique<core::ProgressPhase>(
@@ -1884,6 +2398,9 @@ class Run {
           film->product.samples_per_pixel, core::ProgressRate::kShown,
           core::ProgressLine::kLater);
       film->progress = ProductProgress(film->phase.get());
+      if (film->resumed != nullptr) {
+        film->progress.Folded(kCheckpointNode, film->resumed->ranges.passes());
+      }
     }
   }
 
@@ -1923,6 +2440,10 @@ class Run {
   std::vector<FilmFold> folds_;
   // What sizes the blocks, from frame to frame.
   Pace pace_;
+  // Where the run starts, and what it resumes from.
+  RunStartAt from_;
+  // The run's checkpoints; null for none.
+  std::unique_ptr<Checkpoints> checkpoints_;
   // Serves every frame's write, one at a time.
   RunDenoiser denoiser_;
   // The write of the frame rendered last, and that write once joined.
@@ -1951,6 +2472,74 @@ std::expected<render::StageIdentity, Error> StageIdentityOf(
   return IdentityOfStage(**stage);
 }
 
+namespace {
+
+// A refusal to resume, for `why`: kInvalidArgument.
+Error NotResumable(std::string_view why) {
+  return {ErrorCode::kInvalidArgument,
+          std::format("the checkpoint cannot be resumed: {}", why)};
+}
+
+// Where the run of `request`, whose checkpoints are `checkpoints`, and
+// which `identity` is, starts: at its first frame, or, when it resumes, at
+// its checkpoint's frame, taking up the checkpoint's frames in progress.
+// Fails as reading the checkpoint does, and with kInvalidArgument when the
+// checkpoint is not of this run, or its frames are not among the run's.
+std::expected<RunStartAt, Error> StartOf(
+    const RunRequest& request, const RunCheckpoints& checkpoints,
+    const resume::CheckpointIdentity& identity) {
+  if (checkpoints.start == RunStart::kNew) {
+    return RunStartAt{};
+  }
+  auto stored = resume::ReadCheckpoint(checkpoints.path);
+  if (!stored.has_value()) {
+    return std::unexpected(stored.error());
+  }
+  if (auto same = resume::CheckSameRun(*stored, identity); !same.has_value()) {
+    return std::unexpected(NotResumable(same.error().message()));
+  }
+  const auto first = resume::FirstFrameToRender(
+      *stored, request.frames.size(),
+      [&request](std::uint64_t index) { return request.frames.at(index); });
+  if (!first.has_value()) {
+    return std::unexpected(NotResumable(first.error().message()));
+  }
+  const std::optional<double> oldest = stored->frames.front().frame;
+  UMBRA_LOG_INFO(kCluster, "Resuming the run from its checkpoint, at {}",
+                 oldest.has_value() ? std::format("frame {}", *oldest)
+                                    : std::string("the default time"));
+  return RunStartAt{
+      .frame = static_cast<std::uint32_t>(*first),
+      .resumed = std::move(stored->frames),
+  };
+}
+
+// The checkpoints of the run of `request`, `asked`, whose RenderSettings
+// prim is at `settings` and whose stage is `identity`, timed by `clock`,
+// and where the run starts, as StartOf gives it; fails as StartOf does.
+std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
+CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
+              const std::string& settings,
+              const render::StageIdentity& identity,
+              const remote::Clock& clock) {
+  resume::CheckpointIdentity run{
+      .umbra = asked.version,
+      .commit = asked.commit,
+      .scene = resume::CanonicalScenePath(request.scene),
+      .settings = settings,
+      .layers = identity.layers,
+  };
+  auto start = StartOf(request, asked, run);
+  if (!start.has_value()) {
+    return std::unexpected(start.error());
+  }
+  return std::pair(*std::move(start),
+                   std::make_unique<Checkpoints>(asked.path, std::move(run),
+                                                 asked.interval, clock));
+}
+
+}  // namespace
+
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
@@ -1970,16 +2559,28 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!identity.has_value()) {
     return std::unexpected(identity.error());
   }
+  RunStartAt start;
+  std::unique_ptr<Checkpoints> checkpoints;
+  if (request.checkpoints.has_value()) {
+    auto started = CheckpointsOf(request, *request.checkpoints, *settings,
+                                 *identity, clock);
+    if (!started.has_value()) {
+      return std::unexpected(started.error());
+    }
+    start = std::move(started->first);
+    checkpoints = std::move(started->second);
+  }
   Members members(listener,
                   {
                       .scene = request.scene,
                       .settings = *settings,
                       .time_codes = request.frames,
                       .film_interval = request.film_interval,
-                      .current_frame = 0,
+                      .current_frame = start.frame,
                   },
                   *std::move(identity), clock);
-  return Run(request, **stage, *settings, members, *std::move(folds), clock)
+  return Run(request, **stage, *settings, members, *std::move(folds), clock,
+             std::move(start), std::move(checkpoints))
       .Render();
 }
 

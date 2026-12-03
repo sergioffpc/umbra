@@ -24,7 +24,9 @@
 // A pass is in exactly one place at a time: not yet handed out, held by one
 // render node, returned, or folded. So once nothing is left to hand out and
 // no render node holds a pass, every pass is folded, and none can come
-// back.
+// back. A product frame resumed from a checkpoint starts with the passes
+// of the checkpoint's film folded, and its counter hands out only the
+// others.
 
 #ifndef UMBRA_COORDINATOR_PASS_LEDGER_H_
 #define UMBRA_COORDINATOR_PASS_LEDGER_H_
@@ -50,6 +52,11 @@ class PassLedger {
   // 1, none handed out.
   explicit PassLedger(std::uint32_t samples_per_pixel)
       : counter_(samples_per_pixel) {}
+  // The ledger of a product frame of `samples_per_pixel` passes, at least
+  // 1, resumed from a checkpoint whose film holds the passes of `folded`:
+  // it hands out only the others.
+  PassLedger(std::uint32_t samples_per_pixel, const device::PassRanges& folded)
+      : counter_(samples_per_pixel, folded, nullptr) {}
 
   // A block of at most `size` passes, at least 1, for `render_node`, which
   // then holds them: consecutive passes of the first range returned, if

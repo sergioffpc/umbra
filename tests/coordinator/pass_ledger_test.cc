@@ -5,7 +5,8 @@
 // (include/umbra/coordinator/pass_ledger.h): blocks are cut from the
 // passes not yet handed out, each render node holds what it was handed
 // until a film of it folds, and a render node lost or gone returns what
-// it holds, which the next blocks take before any new pass.
+// it holds, which the next blocks take before any new pass. A product
+// frame resumed from a checkpoint hands out only the passes it lacks.
 
 #include "umbra/coordinator/pass_ledger.h"
 
@@ -85,6 +86,16 @@ TEST(PassLedgerTest, KnowsWhetherAPassMayStillComeBack) {
   EXPECT_TRUE(ledger.IsHeld());
   ledger.Folded(1, PassRanges{{.first = 0, .end = 4}});
   EXPECT_FALSE(ledger.IsHeld());
+}
+
+TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
+  PassLedger ledger(10,
+                    PassRanges{{.first = 0, .end = 3}, {.first = 5, .end = 7}});
+  EXPECT_EQ(PassesOf(ledger.Take(1, 4)), (Passes{3, 5}));
+  EXPECT_EQ(PassesOf(ledger.Take(1, 4)), (Passes{7, 10}));
+  EXPECT_FALSE(ledger.HasPassesLeft());
+  EXPECT_EQ(ledger.Held(1),
+            (PassRanges{{.first = 3, .end = 5}, {.first = 7, .end = 10}}));
 }
 
 }  // namespace

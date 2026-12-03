@@ -10,6 +10,7 @@ umbra_add_test(
   umbra_coordinator_tests
   SOURCES
   blocks_test.cc
+  checkpoints_test.cc
   coordinator_test.cc
   display_test.cc
   film_fold_test.cc
@@ -30,7 +31,8 @@ umbra_add_test(
   ext::oiio
   ext::usd
   remote
-  render)
+  render
+  resume)
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_coordinator_tests PRIVATE work)

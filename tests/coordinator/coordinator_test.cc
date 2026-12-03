@@ -63,6 +63,7 @@
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
+#include "umbra/device/image.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/product_passes.h"
@@ -72,9 +73,12 @@
 #include "umbra/remote/render_node.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/channels.h"
+#include "umbra/render/checkpoint.h"
+#include "umbra/render/display.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/stage_identity.h"
+#include "umbra/resume/resume.h"
 
 namespace umbra::coordinator {
 namespace {
@@ -1066,6 +1070,134 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
               device::PassRanges({{.first = 0, .end = samples}}))
         << product.file;
   }
+  for (const int frame : {1, 2}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
+  }
+}
+
+// A display that asks the run to suspend as soon as a film of a product
+// of the frame whose files hold `frame` has folded: in the middle of
+// that frame.
+class SuspendingDisplay final : public render::Display {
+ public:
+  SuspendingDisplay(render::RunControl& control, std::string frame)
+      : control_(&control), frame_(std::move(frame)) {}
+
+  void Begin(const render::RenderProduct& product,
+             std::span<const render::RenderedVar> /*vars*/) override {
+    showing_ = product.file;
+  }
+
+  void Update(const device::PixelWindow& /*region*/) override {
+    if (showing_.contains(frame_)) {
+      control_->Request(render::RunStop::kSuspend);
+    }
+  }
+
+  void End() override {}
+
+ private:
+  render::RunControl* control_;
+  std::string frame_;
+  // The file of the product shown.
+  std::string showing_;
+};
+
+// The checkpoints of a run whose products are written in `out`, starting
+// as `start` says.
+RunCheckpoints CheckpointsIn(const std::filesystem::path& out, RunStart start) {
+  return {
+      .path = (out / "checkpoint").string(),
+      .interval = std::chrono::hours(1),
+      .version = "test",
+      .commit = "test",
+      .start = start,
+  };
+}
+
+// A run suspended in the middle of its second frame by one render node,
+// and resumed by two, writes the images of a local render, every pass of
+// the second frame folded once across the two runs.
+TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  {
+    cluster::InMemoryNetwork network;
+    SteppedClock clock;
+    render::RunControl control;
+    SuspendingDisplay display(control, "0002");
+    TestRenderNode node(network, (*local)->directory() / "node",
+                        clock.AsClock());
+    const auto figures = Coordinate(
+        network, {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .frames = {1.0, 2.0},
+                     .film_interval = std::chrono::seconds(1),
+                     .display = &display,
+                     .writing = {},
+                     .frame_ended = {},
+                     .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                     .control = &control,
+                 });
+    EXPECT_EQ(node.Join(), remote::RunEnd::kLeft);
+    ASSERT_TRUE(figures.has_value()) << figures.error().message();
+    EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
+    // The first frame is written; the second is in the checkpoint, part
+    // of it rendered.
+    ASSERT_EQ(figures->products.size(), 2U);
+    const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
+    ASSERT_TRUE(stored.has_value()) << stored.error().message();
+    ASSERT_EQ(stored->frames.size(), 1U);
+    EXPECT_EQ(stored->frames.front().frame, 2.0);
+    std::uint64_t held = 0;
+    for (const render::CheckpointProduct& product :
+         stored->frames.front().products) {
+      held += product.ranges.passes();
+    }
+    EXPECT_GT(held, 0U);
+    EXPECT_LT(held, 6U + 3U);
+  }
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode first(network, (*local)->directory() / "first",
+                       clock.AsClock(), {}, "render-01");
+  TestRenderNode second(network, (*local)->directory() / "second",
+                        clock.AsClock(), {}, "render-02");
+  const auto figures = Coordinate(
+      network, {
+                   .scene = (*local)->scene().string(),
+                   .settings = {},
+                   .directory = out.string(),
+                   .frames = {1.0, 2.0},
+                   .film_interval = std::chrono::seconds(1),
+                   .display = nullptr,
+                   .writing = {},
+                   .frame_ended = {},
+                   .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                   .control = nullptr,
+               });
+  EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
+  EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, render::RunStop::kNone);
+  EXPECT_EQ(figures->render_nodes.size(), 2U);
+  // Only the second frame renders, every pass of it folded once.
+  ASSERT_EQ(figures->products.size(), 2U);
+  for (const ProductFrameFigures& product : figures->products) {
+    EXPECT_EQ(product.frame, 1U);
+    const std::uint32_t samples = product.product == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded, samples) << product.file;
+    EXPECT_EQ(product.folded,
+              device::PassRanges({{.first = 0, .end = samples}}))
+        << product.file;
+  }
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
   for (const int frame : {1, 2}) {
     ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
     ExpectFrameOf(out, frame, **local);

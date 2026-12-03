@@ -8,12 +8,14 @@ the run directory, refuses one that holds files unless `--overwrite` empties
 it, and tells a run that has not completed by its checkpoint; it writes the
 checkpoint of the frames in progress as one multipart OpenEXR file, reads it
 back, and refuses a resume whose run changed, naming what changed. What a
-checkpoint holds is the render delegate's
-(`include/umbra/delegate/checkpoint.h`); this module owns the file. It
+checkpoint holds is the render module's
+(`include/umbra/render/checkpoint.h`); this module owns the file. It
 writes and reads the file through `ext::oiio`, and depends on `core`,
-`device`, `delegate` and that bridge. The `umbra` program calls it from
-`umbra render` and `umbra encode`, and keeps the thread that writes a
-checkpoint every interval while the run renders
+`device`, `render` and that bridge, not on the render delegate, so that the
+coordinator of a distributed render, which links no Hydra, writes and reads
+it too (`include/umbra/coordinator/coordinator.h`). The `umbra` program
+calls it from `umbra render` and `umbra encode`, and keeps the thread that
+writes a local run's checkpoint every interval while it renders
 (`apps/umbra/checkpoint_thread.h`).
 
 Public headers (`include/umbra/resume/`):

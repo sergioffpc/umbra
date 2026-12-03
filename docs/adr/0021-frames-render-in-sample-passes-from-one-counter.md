@@ -16,6 +16,12 @@ docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md, under which a product
 resumed from a checkpoint has a counter that hands out only the passes the
 checkpoint does not hold, rather than starting at zero, and a device hands
 the host its film with the ranges of the passes it holds, besides its count.
+It is revised by the distributed render of
+docs/adr/0035-only-the-render-node-renders.md, as **One counter on the
+coordinator** below says: in a distributed render the counter of each
+product frame is the coordinator's, which hands its passes out in blocks
+to render nodes, keeps them in a ledger until a film of them has folded,
+and seeds it from the checkpoint a run resumes from.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until
@@ -130,6 +136,25 @@ way open: a pass would cover only the pixels, or blocks of pixels, still
 active, from a mask of active pixels, and the film would hold a count of
 samples per pixel instead of one per device. The running mean and the
 weighted merge work unchanged with counts per pixel.
+
+## One counter on the coordinator
+
+In a distributed render (docs/adr/0035-only-the-render-node-renders.md) the
+devices that share a product frame are on several render nodes, and no
+counter in host memory reaches them all. The one counter of each product
+frame is then the coordinator's, in a ledger of where each of its passes is
+(include/umbra/coordinator/pass_ledger.h): not yet handed out, held by a
+render node, returned by one lost or gone, or folded into the coordinator's
+film. A render node asks for passes, and the coordinator cuts it a block of
+consecutive passes from the counter, returned passes first; the render
+node's devices take their batches from its blocks as they would from a
+counter of their own. A pass leaves the ledger once a film that holds it
+has folded, so a pass is rendered once whichever render node renders it,
+and the image is still the mean of every pass, up to the rounding of the
+fold. A run resumed from its checkpoint
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) starts each product
+frame's ledger with the checkpoint's passes folded, so that its counter
+hands out only the others, as a local run's resumed counter does.
 
 ## Considered options
 

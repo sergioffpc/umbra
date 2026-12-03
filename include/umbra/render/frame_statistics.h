@@ -41,7 +41,7 @@
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
 //     CheckpointStatistics  written, bytes            while it rendered
 //
-// The checkpoints of a run (include/umbra/delegate/checkpoint.h) are written
+// The checkpoints of a run (include/umbra/render/checkpoint.h) are written
 // by a thread of their own while the frame renders, so the caller that
 // writes the products keeps theirs in the frame's statistics too, as it
 // ends the frame.

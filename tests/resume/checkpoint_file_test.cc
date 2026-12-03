@@ -29,10 +29,10 @@
 
 #include "scratch_directory.h"
 #include "umbra/core/error.h"
-#include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/render/checkpoint.h"
+#include "umbra/render/render_product.h"
 #include "umbra/resume/resume.h"
 
 namespace umbra::resume {
@@ -43,9 +43,9 @@ using ::umbra::core::ErrorCode;
 // A var of `channels` values per pixel over a data window of `pixels`
 // pixels, whose means differ from pixel to pixel and from var to var, so
 // that a part read into the wrong var or the wrong order shows.
-delegate::CheckpointVar VarOf(std::string name, std::uint32_t channels,
-                              std::size_t pixels, float offset) {
-  delegate::CheckpointVar var{
+render::CheckpointVar VarOf(std::string name, std::uint32_t channels,
+                            std::size_t pixels, float offset) {
+  render::CheckpointVar var{
       .name = std::move(name),
       .channels = channels,
       .means = std::vector<float>(pixels * channels),
@@ -84,14 +84,14 @@ CheckpointIdentity RunIdentity() {
 // that have a gap, as a crash's periodic checkpoint leaves them, the second
 // over a data window inside its image; in 1002 the first has not started,
 // and the second has rendered its first passes.
-std::vector<delegate::CheckpointFrame> TwoFrames() {
-  const std::vector<delegate::FileStamp> files = {
+std::vector<render::CheckpointFrame> TwoFrames() {
+  const std::vector<render::FileStamp> files = {
       {.path = "/textures/wood.exr",
        .bytes = 1'048'576,
        .modified_ns = 1'700'000'000'123'456'789},
       {.path = "/textures/<UDIM>.exr", .bytes = 0, .modified_ns = 0},
   };
-  delegate::CheckpointProduct beauty{
+  render::CheckpointProduct beauty{
       .file = "beauty.1001.exr",
       .resolution = {4, 2},
       .data_origin = {0, 0},
@@ -102,7 +102,7 @@ std::vector<delegate::CheckpointFrame> TwoFrames() {
   };
   beauty.vars.push_back(VarOf("color", 4, PixelsOf(beauty.data_size), 0.5F));
   beauty.vars.push_back(VarOf("albedo", 3, PixelsOf(beauty.data_size), 7.0F));
-  delegate::CheckpointProduct depth{
+  render::CheckpointProduct depth{
       .file = "depth.1001.exr",
       .resolution = {2, 3},
       .data_origin = {1, 1},
@@ -112,21 +112,21 @@ std::vector<delegate::CheckpointFrame> TwoFrames() {
       .vars = {},
   };
   depth.vars.push_back(VarOf("depth", 1, PixelsOf(depth.data_size), 3.0F));
-  delegate::CheckpointFrame oldest{
+  render::CheckpointFrame oldest{
       .frame = 1001.0,
       .products = {beauty, depth},
       .files = files,
   };
-  delegate::CheckpointProduct waiting = beauty;
+  render::CheckpointProduct waiting = beauty;
   waiting.file.clear();
   waiting.ranges = {};
-  for (delegate::CheckpointVar& var : waiting.vars) {
+  for (render::CheckpointVar& var : waiting.vars) {
     std::ranges::fill(var.means, 0.0F);
   }
-  delegate::CheckpointProduct started = depth;
+  render::CheckpointProduct started = depth;
   started.file = "depth.1002.exr";
   started.ranges = {{.first = 0, .end = 2}};
-  delegate::CheckpointFrame next{
+  render::CheckpointFrame next{
       .frame = 1002.0,
       .products = {waiting, started},
       .files = files,
@@ -135,8 +135,8 @@ std::vector<delegate::CheckpointFrame> TwoFrames() {
 }
 
 // Expects `read` to be `written`, product by product and var by var.
-void ExpectSameFrame(const delegate::CheckpointFrame& read,
-                     const delegate::CheckpointFrame& written) {
+void ExpectSameFrame(const render::CheckpointFrame& read,
+                     const render::CheckpointFrame& written) {
   EXPECT_EQ(read.frame, written.frame);
   ASSERT_EQ(read.files.size(), written.files.size());
   for (std::size_t index = 0; index < read.files.size(); ++index) {
@@ -147,8 +147,8 @@ void ExpectSameFrame(const delegate::CheckpointFrame& read,
   }
   ASSERT_EQ(read.products.size(), written.products.size());
   for (std::size_t index = 0; index < read.products.size(); ++index) {
-    const delegate::CheckpointProduct& got = read.products.at(index);
-    const delegate::CheckpointProduct& want = written.products.at(index);
+    const render::CheckpointProduct& got = read.products.at(index);
+    const render::CheckpointProduct& want = written.products.at(index);
     EXPECT_EQ(got.file, want.file) << index;
     EXPECT_EQ(got.resolution, want.resolution) << index;
     EXPECT_EQ(got.data_origin, want.data_origin) << index;
@@ -183,7 +183,7 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
 TEST(CheckpointFileTest, ReadsBackTwoFramesInProgressAsWritten) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  const std::vector<delegate::CheckpointFrame> frames = TwoFrames();
+  const std::vector<render::CheckpointFrame> frames = TwoFrames();
 
   const auto written = WriteCheckpoint(path, RunIdentity(), frames);
   ASSERT_TRUE(written.has_value()) << written.error().message();
@@ -201,7 +201,7 @@ TEST(CheckpointFileTest, ReadsBackTwoFramesInProgressAsWritten) {
 TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  std::vector<delegate::CheckpointFrame> frames = TwoFrames();
+  std::vector<render::CheckpointFrame> frames = TwoFrames();
   frames.resize(1);
   frames.front().frame = std::nullopt;
 
@@ -216,7 +216,7 @@ TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
 TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  std::vector<delegate::CheckpointFrame> frames = TwoFrames();
+  std::vector<render::CheckpointFrame> frames = TwoFrames();
   ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frames).has_value());
   frames.resize(1);
   frames.front().products.front().ranges = {{.first = 0, .end = 12}};
@@ -231,7 +231,7 @@ TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
 
 TEST(CheckpointFileTest, RefusesMoreFramesThanAreInProgress) {
   const ScratchDirectory scratch;
-  std::vector<delegate::CheckpointFrame> frames = TwoFrames();
+  std::vector<render::CheckpointFrame> frames = TwoFrames();
   frames.push_back(frames.back());
 
   const auto written = WriteCheckpoint((scratch.path() / "checkpoint").string(),
@@ -244,7 +244,7 @@ TEST(CheckpointFileTest, RefusesMoreFramesThanAreInProgress) {
 
 TEST(CheckpointFileTest, RefusesFramesWithNoVar) {
   const ScratchDirectory scratch;
-  const std::vector<delegate::CheckpointFrame> frames = {
+  const std::vector<render::CheckpointFrame> frames = {
       {.frame = 1.0, .products = {}, .files = {}},
   };
 

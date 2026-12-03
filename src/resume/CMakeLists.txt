@@ -9,6 +9,6 @@ umbra_add_module(
   run_directory.cc
   DEPENDS
   core
-  delegate
   device
+  render
   ext::oiio)

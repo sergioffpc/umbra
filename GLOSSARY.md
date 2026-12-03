@@ -307,7 +307,9 @@ _Avoid:_ snapshot (a worker's snapshot is a change set)
 
 **Suspend**:
 Stopping a running run so that it can be resumed: its devices finish the
-batch each renders, and its frames in progress are written to its checkpoint
+batch each renders, and its frames in progress are written to its checkpoint;
+in a distributed render, every render node is asked to stop and sends its
+films, and the coordinator writes the checkpoint from its own
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 

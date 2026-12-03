@@ -129,6 +129,31 @@
 // left, a run of a cluster waits for another to join, and a run without
 // one fails. The coordinator waits for the first render node as long as
 // it takes.
+//
+// Checkpoints, suspend, cancel and resume. The coordinator writes its run's
+// checkpoint (include/umbra/render/checkpoint.h) from what it holds, each
+// product's current film with the passes folded into it, read between two
+// folds: it asks no render node for a copy, and sends none a message for
+// it. Since frames render one after another, the checkpoint holds one
+// frame, the current one: a periodic checkpoint due while the frame
+// before is written waits for its write to end, so that every frame is
+// either in its files or in the checkpoint. A suspend (RunControl) hands
+// out no more blocks and asks every render node to stop (kStop): each
+// sends its films and leaves (kLeave), and once every film is folded, or
+// its render node lost, the coordinator writes the checkpoint and the run
+// ends, suspended. A cancel ends the run (kEnd) at once and deletes the
+// checkpoint; so does a run that completes. A run without a cluster that
+// loses its last render node writes the checkpoint before it fails, so
+// that it resumes. A resumed run starts at the checkpoint's frame, each
+// product frame from the checkpoint's film, its ledger handing out only
+// the passes the film lacks: the render nodes that render them, their
+// number and the cluster may be other than the first run's, since a pass
+// computes the same on any of them.
+//
+//   render ──suspend──► kStop to all ─► films fold, all leave ─► checkpoint
+//      │
+//      ├──cancel──► kEnd, close ─► checkpoint deleted
+//      └──last render node lost, no cluster──► checkpoint ─► error
 
 #ifndef UMBRA_COORDINATOR_COORDINATOR_H_
 #define UMBRA_COORDINATOR_COORDINATOR_H_
@@ -148,7 +173,9 @@
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/checkpoint.h"
 #include "umbra/render/display.h"
+#include "umbra/render/frame_statistics.h"
 #include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -172,6 +199,30 @@ enum class Cluster : std::uint8_t {
   // Yes: once the last render node is lost or leaves, the run waits for
   // another to join.
   kYes,
+};
+
+// Whether a run starts anew or resumes from its checkpoint.
+enum class RunStart : std::uint8_t {
+  // Anew: a checkpoint written before is written over.
+  kNew,
+  // From the checkpoint (--resume).
+  kResume,
+};
+
+// The checkpoints of a run (include/umbra/resume/checkpoint_file.h).
+struct RunCheckpoints {
+  // The checkpoint's file: `checkpoint` in the run directory.
+  std::string path;
+  // How often a checkpoint is written while the run renders, by the
+  // coordinator's clock.
+  std::chrono::duration<double> interval{600.0};
+  // umbra's version, and the commit it was built from, which the
+  // checkpoint says of its run; the rest of the run's identity is the
+  // coordinator's own.
+  std::string version;
+  std::string commit;
+  // Whether the run resumes from the checkpoint at `path`.
+  RunStart start = RunStart::kNew;
 };
 
 // What a run renders.
@@ -200,6 +251,12 @@ struct RunRequest {
   FrameEnded frame_ended;
   // Whether render nodes may join from a cluster: see Cluster.
   Cluster cluster = Cluster::kNo;
+  // Where and how often the run writes its checkpoint, and whether it
+  // resumes from it; none writes none (--no-checkpoint).
+  std::optional<RunCheckpoints> checkpoints = std::nullopt;
+  // What asks the run to suspend or cancel, if anything; it outlives the
+  // run.
+  const render::RunControl* UMBRA_NULLABLE control = nullptr;
 };
 
 // What the coordinator folded of one product frame.
@@ -262,6 +319,12 @@ struct RunFigures {
   // The bytes reserved for the two films of each product, by its index:
   // twice its largest frame's.
   std::vector<std::uint64_t> film_bytes;
+  // How the run stopped before its last frame: kNone when it completed,
+  // kSuspend when it was suspended, its checkpoint written, kCancel when it
+  // was cancelled.
+  render::RunStop stopped = render::RunStop::kNone;
+  // The checkpoints written.
+  render::CheckpointStatistics checkpoints;
 };
 
 // The identity of the stage of the file `scene`, opened as Coordinate opens
@@ -278,7 +341,14 @@ struct RunFigures {
 // next frame renders, as described above, calling the request's `writing`,
 // if any, as each write starts, and accepting or refusing the render nodes
 // as they join; ends the run (kEnd) once the last frame is written.
-// `clock` times the films' rates and the render nodes' liveness. Logs at
+// With checkpoints, a resumed run starts at its checkpoint's frame, each of
+// its products from the checkpoint's film, and one that does not resume
+// writes its checkpoint every interval; a run asked to suspend writes it
+// and ends, a run that completes or is cancelled deletes it, and a run
+// that loses its last render node without a cluster writes it, and then
+// fails, as Checkpoints, suspend, cancel and resume above says.
+// `clock` times the films' rates, the render nodes' liveness and the
+// checkpoints' interval. Logs at
 // info as a render node joins or leaves and each product is written, and
 // at warning as one is refused, cannot open the stage, is lost or leaves
 // for a failure. Fails with the error of reading the stage or its
@@ -286,8 +356,10 @@ struct RunFigures {
 // with kOutOfRange when the films cannot be reserved, with kUnavailable
 // when the listener fails, the last render node is lost or leaves without
 // a cluster, or an accepted render node sends a malformed message
-// or a film that does not fit its product, and with the denoise's or a
-// write's error.
+// or a film that does not fit its product, with kInvalidArgument when the
+// checkpoint to resume from is not of this run, or its products are not
+// the scene's, as reading the checkpoint fails, and with the denoise's, a
+// write's or the checkpoint's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,
     const remote::Clock& clock = remote::SteadyClock());

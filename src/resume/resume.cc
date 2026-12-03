@@ -50,9 +50,10 @@
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/delegate/checkpoint.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/render/checkpoint.h"
+#include "umbra/render/stage_identity.h"
 #include "umbra/resume/checkpoint_file.h"
 
 namespace umbra::resume {
@@ -129,9 +130,9 @@ std::optional<device::PassRanges> RangesOf(std::string_view text) {
 
 // The layers of `text`, one per line, "<sha1>  <identifier>", if it reads
 // as such.
-std::optional<std::vector<delegate::LayerDigest>> LayersOf(
+std::optional<std::vector<render::LayerDigest>> LayersOf(
     std::string_view text) {
-  std::vector<delegate::LayerDigest> layers;
+  std::vector<render::LayerDigest> layers;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t gap = line.find("  ");
     if (gap == std::string_view::npos) {
@@ -147,8 +148,8 @@ std::optional<std::vector<delegate::LayerDigest>> LayersOf(
 
 // The textures of `text`, one per line, "<bytes> <modified ns> <path>", if
 // it reads as such.
-std::optional<std::vector<delegate::FileStamp>> FilesOf(std::string_view text) {
-  std::vector<delegate::FileStamp> files;
+std::optional<std::vector<render::FileStamp>> FilesOf(std::string_view text) {
+  std::vector<render::FileStamp> files;
   for (const std::string_view line : LinesOf(text)) {
     const std::size_t first = line.find(' ');
     const std::size_t second = line.find(' ', first + 1);
@@ -194,8 +195,8 @@ std::optional<std::array<std::int32_t, 2>> ResolutionOf(
 }
 
 // The product of `frame` at `index`, made when the frame has fewer.
-delegate::CheckpointProduct& ProductAt(delegate::CheckpointFrame& frame,
-                                       std::size_t index) {
+render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
+                                     std::size_t index) {
   if (frame.products.size() <= index) {
     frame.products.resize(index + 1);
   }
@@ -205,7 +206,7 @@ delegate::CheckpointProduct& ProductAt(delegate::CheckpointFrame& frame,
 // Adds `part`, one var of one product, to `frame`, the product's figures
 // with it. Gives why it cannot, when the part lacks one of them.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
-                                         delegate::CheckpointFrame& frame) {
+                                         render::CheckpointFrame& frame) {
   const auto index = AttributeOf<std::int32_t>(part, "umbra:product");
   const auto samples = AttributeOf<std::int32_t>(part, "umbra:samplesPerPixel");
   const auto ranges =
@@ -220,7 +221,7 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                     "passes or var",
                     part.name));
   }
-  delegate::CheckpointProduct& product =
+  render::CheckpointProduct& product =
       ProductAt(frame, static_cast<std::size_t>(*index));
   product.file = AttributeOf<std::string>(part, "umbra:file").value_or("");
   product.resolution = *resolution;
@@ -266,7 +267,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
 
 // The size and modification time of the file at `path` now, both 0 when
 // it cannot be read, as the checkpoint stamps it.
-delegate::FileStamp StampOf(const std::string& path) {
+render::FileStamp StampOf(const std::string& path) {
   struct stat status{};
   if (stat(path.c_str(), &status) != 0) {
     return {.path = path, .bytes = 0, .modified_ns = 0};
@@ -295,9 +296,9 @@ Error Changed(std::string_view what, std::string_view was,
 // digest. Fails as CheckSameRun does, naming the layer.
 std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                                        const CheckpointIdentity& now) {
-  for (const delegate::LayerDigest& layer : stored.layers) {
+  for (const render::LayerDigest& layer : stored.layers) {
     const auto found = std::ranges::find(now.layers, layer.identifier,
-                                         &delegate::LayerDigest::identifier);
+                                         &render::LayerDigest::identifier);
     if (found == now.layers.end()) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
@@ -311,9 +312,9 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
                   std::format("SHA-1 {}", found->sha1)));
     }
   }
-  for (const delegate::LayerDigest& layer : now.layers) {
+  for (const render::LayerDigest& layer : now.layers) {
     if (!std::ranges::contains(stored.layers, layer.identifier,
-                               &delegate::LayerDigest::identifier)) {
+                               &render::LayerDigest::identifier)) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,
                 std::format("the stage has a layer it did not have: {}",
@@ -326,9 +327,9 @@ std::expected<void, Error> CheckLayers(const CheckpointIdentity& stored,
 // Checks that each of `files` has the size and modification time it had.
 // Fails as CheckSameRun does, naming the file.
 std::expected<void, Error> CheckFiles(
-    std::span<const delegate::FileStamp> files) {
-  for (const delegate::FileStamp& file : files) {
-    const delegate::FileStamp now = StampOf(file.path);
+    std::span<const render::FileStamp> files) {
+  for (const render::FileStamp& file : files) {
+    const render::FileStamp now = StampOf(file.path);
     if (now.bytes != file.bytes || now.modified_ns != file.modified_ns) {
       return std::unexpected(Changed(std::format("the texture {}", file.path),
                                      std::format("{} bytes, modified at {} ns",
@@ -369,7 +370,7 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
       stored->frames.resize(index + 1);
       stored->frames.at(index).files = stored->frames.front().files;
     }
-    delegate::CheckpointFrame& frame = stored->frames.at(index);
+    render::CheckpointFrame& frame = stored->frames.at(index);
     frame.frame = AttributeOf<double>(part, "umbra:frame");
     if (auto added = AddPart(std::move(part), frame); !added.has_value()) {
       return std::unexpected(NotACheckpoint(path, added.error()));

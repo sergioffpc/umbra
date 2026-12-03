@@ -18,7 +18,12 @@ Public headers (`include/umbra/render/`):
 
 - `render_product.h`: a render product as a render writes it, its file,
   framing, samples per pixel and render vars, and a product rendered, its
-  vars' pixels.
+  vars' pixels; and a product and its vars as authored, before the render
+  converts them, which the run's plan reads.
+- `checkpoint.h`: a run's states, what asks it to suspend or cancel
+  (`RunControl`), and what its checkpoint holds, each product frame's film
+  with the ranges of its passes, which the render delegate takes from its
+  devices and a coordinator from its folded films, and `resume` writes.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and
   whether the denoise reads it; how a RenderVar prim's sourceType,
