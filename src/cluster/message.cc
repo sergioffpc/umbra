@@ -20,11 +20,11 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kHello:
     case MessageKind::kWelcome:
       return kMaxGreetingBytes;
-    case MessageKind::kHeartbeat:
     case MessageKind::kEnd:
     case MessageKind::kAccepted:
       return 0;
     case MessageKind::kJoin:
+    case MessageKind::kHeartbeat:
     case MessageKind::kCommitted:
     case MessageKind::kProduct:
     case MessageKind::kBlockRequest:

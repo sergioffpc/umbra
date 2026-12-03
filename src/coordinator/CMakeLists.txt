@@ -10,7 +10,9 @@ umbra_add_module(
   EXCEPTIONS
   SOURCES
   coordinator.cc
+  film_display.cc
   film_fold.cc
+  product_progress.cc
   products.cc
   DEPENDS
   core

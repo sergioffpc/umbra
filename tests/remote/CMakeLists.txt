@@ -16,6 +16,7 @@ umbra_add_test(
   frames_ahead_test.cc
   late_worker_test.cc
   protocol_test.cc
+  render_node_heartbeat_test.cc
   checkpoint_copies_test.cc
   returned_passes_test.cc
   DEPENDS

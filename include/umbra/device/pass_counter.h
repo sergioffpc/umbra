@@ -85,6 +85,12 @@ class PassFeed {
   // stopped: a Take that waits must stop waiting, and give nothing. Callable
   // from any thread. A feed that never waits ignores it.
   virtual void OnCounterStopped() {}
+
+  // A device has rendered `batch`, which it took from this feed, into its
+  // film: on a render node, what its heartbeats count as finished
+  // (include/umbra/remote/protocol.h). Called from the device's thread,
+  // between two batches. A feed that counts nothing ignores it.
+  virtual void Rendered(PassBatch /*batch*/) {}
 };
 
 // The passes of a render product, and the counter devices take them from
@@ -228,7 +234,8 @@ class PassCounter {
   // Allocates `log`'s records, then takes batches of `size` passes until
   // none is left, from its feed when it has one, and has `render` render
   // each, a PassBatch, into a std::expected<void, E>, then records it into
-  // `log`, when it records, and counts it into the progress: it stops at
+  // `log`, when it records, counts it into the progress, and tells the
+  // feed, if any, that it is rendered (PassFeed::Rendered): it stops at
   // the first batch `render` fails to render, and returns its failure. It is
   // the loop every device renders a product with, on the thread that drives
   // it, in the device's own memory; `size` is that kind of device's batch
@@ -253,6 +260,9 @@ class PassCounter {
       }
       if (progress_ != nullptr) {
         progress_->Add(batch.size());
+      }
+      if (feed_ != nullptr) {
+        feed_->Rendered(batch);
       }
     }
     return {};

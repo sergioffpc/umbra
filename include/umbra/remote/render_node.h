@@ -29,6 +29,12 @@
 // an empty block, tells the render node that a product has no pass left
 // for it, and it finishes what it holds of it.
 //
+// Every second, a heartbeat tells the coordinator that the render node is
+// there, and how many passes of each product frame of the current frame
+// its devices have finished, sent in a film or not, so that the
+// coordinator's progress moves between two films
+// (include/umbra/coordinator/product_progress.h).
+//
 // What renders the frames, the stage and its sync, is the render
 // delegate's, behind NodeStage, so that this module holds no Hydra; the
 // caller opens it, through OpenSession with the feeds this service gives.
@@ -108,7 +114,8 @@ enum class RunEnd : std::uint8_t {
 
 // Serves the coordinator of `link`, whose greetings are done, until its
 // run ends: opens the stage with `open`, renders every frame it is given
-// on `node`'s devices, and sends back the films. `clock` times the load.
+// on `node`'s devices, and sends back the films. `clock` times the load
+// and the heartbeats.
 // Logs at info as it joins and at warning why it ends early. Called on the
 // thread that receives; it renders on threads of its own, joined before it
 // returns.

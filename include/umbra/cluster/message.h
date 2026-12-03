@@ -89,8 +89,10 @@ enum class MessageKind : std::uint32_t {
   // A worker's first message once its connections are open, on its
   // control connection: its machine and the devices it renders on.
   kJoin = 3,
-  // A sign of life, with no payload, sent every second on the control
-  // connection by both ends.
+  // A sign of life, sent every second on the control connection by both
+  // ends: with no payload from a coordinator or a worker, and with the
+  // passes its devices have finished from a render node
+  // (include/umbra/remote/protocol.h).
   kHeartbeat = 4,
   // A commit's change set, from the coordinator, on the data connection.
   kChangeSet = 5,

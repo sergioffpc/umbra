@@ -10,7 +10,9 @@ umbra_add_test(
   umbra_coordinator_tests
   SOURCES
   coordinator_test.cc
+  display_test.cc
   film_fold_test.cc
+  product_progress_test.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
   DEPENDS
   cluster

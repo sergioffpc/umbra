@@ -13,11 +13,15 @@
 //    them out (render::LayoutOf, device::PlanFilm).
 // 3. Wait for a render node, send it the run, read its join and accept it.
 // 4. For each frame: read the settings at its time code and convert their
-//    products; give each a pass counter and start its films on the frame.
+//    products; give each a pass counter, a progress line, and start its
+//    films on the frame.
 //    Announce the frame, then answer each block request from the oldest
 //    product with passes left, let each film due go once its product's
 //    films are free (kFilmReady, kFilmSend), and fold it chunk by chunk as
-//    it arrives, until every product holds every pass.
+//    it arrives, until every product holds every pass. Count each
+//    heartbeat's finished passes and each film folded into the product
+//    frame's progress, and show the oldest product frame not yet whole:
+//    its line and, on the display, its film, copied after each fold.
 // 5. Denoise each product with a denoised var on the host, from the color,
 //    albedo and normal planes of its film, and write its file from its
 //    film's planes where they lie.
@@ -44,10 +48,12 @@
 #include <utility>
 #include <vector>
 
+#include "film_display.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/film_fold.h"
+#include "umbra/coordinator/product_progress.h"
 #include "umbra/coordinator/products.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -63,6 +69,7 @@
 #include "umbra/remote/protocol.h"
 #include "umbra/render/buffer_layout.h"
 #include "umbra/render/denoiser.h"
+#include "umbra/render/display.h"
 #include "umbra/render/product_file.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"
@@ -106,6 +113,10 @@ struct ProductFilm {
   FilmFold* UMBRA_NULLABLE fold = nullptr;
   // What has been folded, its file, frame and product.
   ProductFrameFigures figures;
+  // Its "Rendering <file>" phase, and the progress that counts into it,
+  // from the frame's start.
+  std::unique_ptr<core::ProgressPhase> phase;
+  ProductProgress progress;
 
   // Whether every pass of the product is folded.
   [[nodiscard]] bool IsDone() const {
@@ -253,15 +264,19 @@ std::expected<cluster::Received, Error> Await(Member& member) {
 // One frame of the run, as the coordinator hands it out and folds it.
 class FrameRun {
  public:
-  // Frame `frame` of `films`, rendered by `member`, which outlive it.
+  // Frame `frame` of `films`, rendered by `member`, shown on `display`, if
+  // any; all outlive it.
   FrameRun(std::uint32_t frame, Member& member UMBRA_LIFETIME_CAPTURE_BY_THIS,
            std::vector<std::unique_ptr<ProductFilm>>& films
+               UMBRA_LIFETIME_CAPTURE_BY_THIS,
+           render::Display* UMBRA_NULLABLE display
                UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : frame_(frame), member_(&member), films_(&films) {}
+      : frame_(frame), member_(&member), films_(&films), display_(display) {}
 
   // Hands out and folds the frame's passes until every product holds
-  // every pass.
+  // every pass, showing them meanwhile.
   [[nodiscard]] std::expected<void, Error> Run() {
+    Advance();
     while (!std::ranges::all_of(
         *films_, [](const auto& film) { return film->IsDone(); })) {
       const auto received = Await(*member_);
@@ -292,6 +307,8 @@ class FrameRun {
         return Begin(received.payload);
       case MessageKind::kFilmChunk:
         return Take(received.payload);
+      case MessageKind::kHeartbeat:
+        return Hear(received.payload);
       default:
         UMBRA_LOG_DEBUG(kCluster, "a {} message ignored",
                         cluster::MessageKindName(received.kind));
@@ -440,6 +457,7 @@ class FrameRun {
       return std::unexpected(film.error());
     }
     ProductFilm& into = **film;
+    const std::uint64_t before = into.fold->folded().passes();
     const auto whole = into.fold->Fold(member_->figures.number, chunk->bytes);
     if (!whole.has_value()) {
       return std::unexpected(
@@ -452,15 +470,85 @@ class FrameRun {
     UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films",
                     into.product.file, into.fold->folded().passes(),
                     into.product.samples_per_pixel, into.fold->films());
+    into.progress.Folded(member_->figures.number,
+                         into.fold->folded().passes() - before);
+    if (chunk->product.product == shown_ && shown_film_.has_value()) {
+      shown_film_.value().Show(into.fold->film());
+    }
+    Advance();
     if (into.fold->GrantNext().has_value()) {
       return Grant(chunk->product);
     }
     return {};
   }
 
+  // A heartbeat: counts the passes the render node says it has finished of
+  // each product frame of this frame into their progress; one of another
+  // frame counts nothing.
+  [[nodiscard]] std::expected<void, Error> Hear(
+      std::span<const std::byte> payload) {
+    const auto heartbeat = remote::ReadHeartbeat(payload);
+    if (!heartbeat.has_value()) {
+      return std::unexpected(Lost(heartbeat.error().message()));
+    }
+    if (heartbeat->frame != frame_) {
+      return {};
+    }
+    const std::size_t products =
+        std::min(heartbeat->finished.size(), films_->size());
+    for (std::size_t index = 0; index < products; ++index) {
+      films_->at(index)->progress.Heard(member_->figures.number,
+                                        heartbeat->finished.at(index));
+    }
+    return {};
+  }
+
+  // Moves the display and the progress lines on to the oldest product frame
+  // not yet whole: shows its line and its film, if any is folded yet, after
+  // ending those of each product frame before it that is whole.
+  void Advance() {
+    while (shown_ < films_->size()) {
+      ProductFilm& film = *films_->at(shown_);
+      if (turn_ == Turn::kWaiting) {
+        StartShowing(film);
+      }
+      if (!film.IsDone()) {
+        return;
+      }
+      static_cast<void>(film.phase->Finish());
+      shown_film_.reset();
+      turn_ = Turn::kWaiting;
+      ++shown_;
+    }
+  }
+
+  // Shows `film`'s line, and its film on the display, if any, with what is
+  // folded of it so far.
+  void StartShowing(const ProductFilm& film) {
+    turn_ = Turn::kShowing;
+    film.phase->ShowLine();
+    if (display_ == nullptr) {
+      return;
+    }
+    FilmDisplay& shown =
+        shown_film_.emplace(*display_, film.product, film.slots, film.layout);
+    if (film.fold->folded().passes() > 0) {
+      shown.Show(film.fold->film());
+    }
+  }
+
   std::uint32_t frame_;
   Member* member_;
   std::vector<std::unique_ptr<ProductFilm>>* films_;
+  render::Display* UMBRA_NULLABLE display_;
+  // The index of the product frame shown: its line, and its film on the
+  // display, if any.
+  std::size_t shown_ = 0;
+  // Whether that product frame's line and film are shown yet.
+  enum class Turn : std::uint8_t { kWaiting, kShowing };
+  Turn turn_ = Turn::kWaiting;
+  // Its film on the display, while it shows; none without a display.
+  std::optional<FilmDisplay> shown_film_;
 };
 
 // Whether `film`'s product has a denoised var.
@@ -701,7 +789,8 @@ class Run {
         !sent.has_value()) {
       return std::unexpected(Lost(sent.error().message()));
     }
-    if (auto ran = FrameRun(frame, *member_, *films).Run(); !ran.has_value()) {
+    if (auto ran = FrameRun(frame, *member_, *films, request_->display).Run();
+        !ran.has_value()) {
       return std::unexpected(ran.error());
     }
     return FinishAll(*films, time_code);
@@ -753,6 +842,11 @@ class Run {
     }
     for (std::size_t index = 0; index < films.size(); ++index) {
       ProductFilm& film = *films.at(index);
+      film.phase = std::make_unique<core::ProgressPhase>(
+          std::format("Rendering {}", film.product.file), "spp",
+          film.product.samples_per_pixel, core::ProgressRate::kShown,
+          core::ProgressLine::kLater);
+      film.progress = ProductProgress(film.phase.get());
       film.fold = &folds_.at(index);
       if (auto started = film.fold->Start(film.layout.floats);
           !started.has_value()) {

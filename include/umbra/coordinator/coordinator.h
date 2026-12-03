@@ -34,6 +34,18 @@
 // done, the next frame is announced, and the done frame is denoised and
 // written from its film.
 //
+// Display and progress. Both follow the render from the coordinator's side
+// alone. The display shows the coordinator's own film of one product frame
+// at a time, the oldest of the frame not yet whole, in the products'
+// order: it begins as the product frame's turn comes, is updated each time
+// a film of it folds, read between two folds, and ends once it holds every
+// pass; it asks nothing of a render node. Each product frame's "Rendering
+// <file>" line counts the passes folded plus those the render nodes'
+// heartbeats say they finished that no folded film holds yet
+// (include/umbra/coordinator/product_progress.h), so that it moves every
+// second between two films; the lines show in the same order as the
+// display.
+//
 // This is the first slice of the coordinator: one render node, which it
 // waits for, and blocks of one pass per device; a render node lost fails
 // the run.
@@ -53,6 +65,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/display.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -71,6 +84,9 @@ struct RunRequest {
   // The time code of each frame, in the order they render; none for the
   // default time. At least one.
   std::vector<std::optional<double>> frames;
+  // What shows the products while they render, if anything: see Display
+  // and progress above.
+  render::Display* UMBRA_NULLABLE display = nullptr;
 };
 
 // What the coordinator folded of one product frame.

@@ -37,6 +37,9 @@ Public headers (`include/umbra/render/`):
 - `frame_statistics.h`: the figures of a render: each phase's time and
   sizes, per frame and per render product, and the host's peak RSS, which
   the session keeps as each phase ends.
+- `display.h`: `Display`, what shows the products while they render, one
+  at a time, which tev implements: fed from the render buffers on a local
+  render, and from the coordinator's folded film on a distributed one.
 - `frame_summary.h`: the info lines that sum up a frame and a render of
   several frames, and the host's peak RSS.
 - `hints.h`: the hints a frame's figures fire, with the state of the

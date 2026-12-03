@@ -56,6 +56,8 @@ constexpr std::uint64_t kDeviceBytes = 8 + 1 + 8;
 constexpr std::uint64_t kStringBytes = 8;
 // Of a time code: its flag, at least.
 constexpr std::uint64_t kTimeCodeBytes = 1;
+// Of a count of passes.
+constexpr std::uint64_t kCountBytes = 8;
 
 // Sends `payload` as a message of `kind` on `connection`.
 std::expected<void, Error> SendWritten(cluster::Connection& connection,
@@ -188,6 +190,17 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   WireWriter out;
   PutProduct(out, grant.product);
   return SendWritten(connection, MessageKind::kFilmSend, out);
+}
+
+std::expected<void, Error> Send(cluster::Connection& connection,
+                                const NodeHeartbeat& heartbeat) {
+  WireWriter out;
+  out.Put(heartbeat.frame);
+  out.Put<std::uint64_t>(heartbeat.finished.size());
+  for (const std::uint64_t finished : heartbeat.finished) {
+    out.Put(finished);
+  }
+  return SendWritten(connection, MessageKind::kHeartbeat, out);
 }
 
 FilmSender::FilmSender(ProductFrame product, device::PassRanges ranges,
@@ -355,6 +368,19 @@ std::expected<FilmGrant, Error> ReadFilmGrant(
   WireReader wire(payload);
   const FilmGrant grant{.product = GetProduct(wire)};
   return Whole(wire, grant, MessageKind::kFilmSend);
+}
+
+std::expected<NodeHeartbeat, Error> ReadHeartbeat(
+    std::span<const std::byte> payload) {
+  WireReader wire(payload);
+  NodeHeartbeat heartbeat;
+  heartbeat.frame = wire.Get<std::uint32_t>();
+  const std::uint64_t products = wire.GetCount(kCountBytes);
+  for (std::uint64_t index = 0; index < products && !wire.HasFailed();
+       ++index) {
+    heartbeat.finished.push_back(wire.Get<std::uint64_t>());
+  }
+  return Whole(wire, std::move(heartbeat), MessageKind::kHeartbeat);
 }
 
 std::expected<FilmHead, Error> ReadFilmHead(

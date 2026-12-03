@@ -24,19 +24,25 @@
 //    it from the merged planes, where they lie, through the Outbox, so that
 //    block requests go out between its chunks. The planes are valid only
 //    during Merged, which returns once the film is out.
+// 6. Every kHeartbeatInterval of the clock, a thread of its own posts a
+//    heartbeat through the Outbox: the frame, and the passes each of its
+//    feeds' devices have rendered so far (PassFeed::Rendered).
 
 #include "umbra/remote/render_node.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -84,12 +90,25 @@ class NodeFeed final : public device::PassFeed {
   // one when none is at hand, and asks again when due.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override;
 
+  // Counts `batch`'s passes as finished.
+  void Rendered(device::PassBatch batch) override {
+    finished_.fetch_add(batch.size(), std::memory_order_relaxed);
+  }
+
   // The blocks it holds.
   [[nodiscard]] BlockFeed& blocks() UMBRA_LIFETIMEBOUND { return blocks_; }
+
+  // The passes its devices have finished so far.
+  [[nodiscard]] std::uint64_t finished() const {
+    return finished_.load(std::memory_order_relaxed);
+  }
 
  private:
   FrameFeeds* owner_;
   BlockFeed blocks_;
+  // See finished(). Relaxed: a count for the heartbeat, which publishes
+  // nothing else.
+  std::atomic<std::uint64_t> finished_{0};
 };
 
 // The feeds of the frame the render node renders, one per product frame,
@@ -152,6 +171,17 @@ class FrameFeeds final : public device::ProductPasses {
       feeds_.at(block.product.product)->blocks().Give(block.passes);
     }
     AskIfDue();
+  }
+
+  // The heartbeat: the frame, and the passes finished of each of its
+  // products; none before the first frame begins.
+  [[nodiscard]] NodeHeartbeat Heartbeat() const UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    NodeHeartbeat heartbeat{.frame = frame_, .finished = {}};
+    for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+      heartbeat.finished.push_back(feed->finished());
+    }
+    return heartbeat;
   }
 
   // Ends every feed at once: the devices take nothing more, and a film
@@ -320,6 +350,35 @@ Message Await(cluster::Connection& connection) {
       };
     }
     std::this_thread::yield();
+  }
+}
+
+// Posts a heartbeat of `feeds` through `outbox` every kHeartbeatInterval
+// of `clock`, until `stop` is requested; a heartbeat not sent is logged at
+// debug only, since the thread that receives finds the connection closed.
+void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
+          const Clock& clock) {
+  core::ConfigureThread("heartbeat");
+  // An interruptible sleep: it wakes every kPoll to read the clock, a
+  // test's own included, or at once when `stop` is requested.
+  std::mutex sleeping;
+  std::condition_variable_any wake;
+  std::unique_lock lock(sleeping);
+  auto next = clock() + kHeartbeatInterval;
+  while (!wake.wait_for(lock, stop, kPoll, [] { return false; }) &&
+         !stop.stop_requested()) {
+    if (clock() < next) {
+      continue;
+    }
+    if (auto sent = outbox.Post(
+            [heartbeat = feeds.Heartbeat()](cluster::Connection& connection) {
+              return Send(connection, heartbeat);
+            });
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "a heartbeat not sent: {}",
+                      sent.error().message());
+    }
+    next = clock() + kHeartbeatInterval;
   }
 }
 
@@ -511,6 +570,29 @@ std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
   return std::nullopt;
 }
 
+// Joins the run `run` of the coordinator of `link`, whose control
+// connection is open, as `node`, whose stage took `load_time` to open, and
+// waits to be accepted; gives how the run ends when it is not.
+std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
+                           const RunMessage& run,
+                           std::chrono::nanoseconds load_time) {
+  cluster::Connection& connection = *link.control;
+  const NodeJoin join{
+      .host = node.host,
+      .devices = node.devices,
+      .load_time = load_time,
+  };
+  if (!Send(connection, join).has_value()) {
+    return RunEnd::kCoordinatorLost;
+  }
+  if (const auto refused = AwaitAcceptance(connection)) {
+    return refused;
+  }
+  UMBRA_LOG_INFO(kCluster, "Joined the run of {} as render node {}", run.scene,
+                 link.session);
+  return std::nullopt;
+}
+
 }  // namespace
 
 RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
@@ -536,20 +618,16 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
     connection.Close();
     return RunEnd::kFailed;
   }
-  const NodeJoin join{
-      .host = node.host,
-      .devices = node.devices,
-      .load_time =
-          std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start),
-  };
-  if (!Send(connection, join).has_value()) {
-    return RunEnd::kCoordinatorLost;
-  }
-  if (const auto refused = AwaitAcceptance(connection)) {
+  if (const auto refused = Join(
+          link, node, *run,
+          std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start));
+      refused.has_value()) {
     return *refused;
   }
-  UMBRA_LOG_INFO(kCluster, "Joined the run of {} as render node {}", run->scene,
-                 link.session);
+  // Beats while the run is served; stopped before the feeds and the outbox
+  // it reads go.
+  const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
+                             std::cref(clock));
   return FrameService(connection, outbox, *run, **stage, feeds).Run();
 }
 

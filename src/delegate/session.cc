@@ -247,8 +247,6 @@ Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Session::~Session() = default;
 
-Display::~Display() = default;
-
 const RenderSettings& Session::settings() const {
   const internal::FrameInProgress* const UMBRA_NULLABLE finished =
       state_->in_progress.Finished();

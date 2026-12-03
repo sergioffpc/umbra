@@ -106,6 +106,18 @@ TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
   EXPECT_EQ(grant->product, product);
 }
 
+TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.worker, NodeHeartbeat{.frame = 3, .finished = {12, 0, 5}})
+          .has_value());
+  const auto beat =
+      ReadHeartbeat(Next(*pair.coordinator, MessageKind::kHeartbeat));
+  ASSERT_TRUE(beat.has_value()) << beat.error().message();
+  EXPECT_EQ(beat->frame, 3U);
+  EXPECT_EQ(beat->finished, (std::vector<std::uint64_t>{12, 0, 5}));
+}
+
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   // Two planes, the first longer than a chunk, so that a chunk carries the

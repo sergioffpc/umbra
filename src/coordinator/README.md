@@ -17,7 +17,9 @@ Public headers (`include/umbra/coordinator/`):
 - `coordinator.h`: `Coordinate`, the run of a distributed render with the
   render node that connects first: the run, the frames one after another,
   the blocks of passes from each product frame's counter, the films let go
-  one at a time per product and folded as their chunks arrive, the denoise and the products' files; and
+  one at a time per product and folded as their chunks arrive, the
+  display and the progress lines of the product frames, the denoise and
+  the products' files; and
   the figures of what it folded, and of the render node that joined. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
@@ -27,6 +29,14 @@ Public headers (`include/umbra/coordinator/`):
   swapping at its end; a film cut short is discarded with the second film,
   and gives back its passes. It grants one render node at a time the right
   to send a film of the product, the others in the order they asked.
+- `product_progress.h`: `ProductProgress`, the passes of a product frame
+  its progress line counts: those folded, plus, per render node, those its
+  heartbeats say it finished that no folded film holds yet; a lost render
+  node's are taken back off.
 - `products.h`: `ProductsOf`, the render products of a frame as the
   coordinator writes them, read from the RenderSettings prim by the same
   rules the render delegate commits them by.
+
+Private headers (`src/coordinator/`): `film_display.h`, `FilmDisplay`, a
+product frame on the display, from its folded film, copied into buffers of
+the display's own between two folds, since the films swap at every fold.

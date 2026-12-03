@@ -13,6 +13,7 @@ umbra_add_module(
   buffer_layout.cc
   channels.cc
   denoiser.cc
+  display.cc
   frame_rate.cc
   frame_summary.cc
   hints.cc

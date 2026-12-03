@@ -74,11 +74,13 @@ Public headers (`include/umbra/remote/`):
   from one `BlockFeed` per product frame, asking for passes while it holds
   fewer than its devices; it sends each product frame's merged film back
   once the coordinator lets it (`kFilmReady`, then `kFilmSend`), from the
-  merged planes where they lie.
+  merged planes where they lie; and every second a heartbeat with the
+  passes its devices have finished of each product frame of the current
+  frame, which its feeds count as each batch renders.
 - `protocol.h`: the messages of a render node's run, one connection per
   render node, and their layout: the run, the join, the frames, the
-  requests and blocks of passes, the films' authorization, and the
-  partial films, header then chunks of their planes, which `FilmSender`
+  requests and blocks of passes, the films' authorization, a render
+  node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
 
 Private headers (`src/remote/`): `outbox.h`, what a render node sends on

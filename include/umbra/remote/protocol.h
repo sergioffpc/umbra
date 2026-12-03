@@ -20,6 +20,8 @@
 //   kFilmSend, once the product's film
 //   is free to fold it                   ──────►
 //                                        ◄──────  kFilmHeader, kFilmChunk...
+//                                        ◄──────  kHeartbeat, every second:
+//                                                 the passes finished
 //   kEnd, after the last frame           ──────►
 //
 // A product frame, one render product at one frame, is named on the wire
@@ -168,6 +170,18 @@ struct FilmGrant {
   ProductFrame product;
 };
 
+// kHeartbeat from a render node: it is there, and how far its devices
+// have got with the current frame, which the coordinator's progress counts
+// between two films (include/umbra/coordinator/product_progress.h). The
+// coordinator's heartbeat carries nothing.
+struct NodeHeartbeat {
+  // The frame its feeds are of.
+  std::uint32_t frame = 0;
+  // For each product of the frame, by its index, the passes its devices
+  // have finished so far, sent in a film or not: it only grows.
+  std::vector<std::uint64_t> finished;
+};
+
 // kFilmHeader: the head of a partial film.
 struct FilmHead {
   // The product frame.
@@ -206,6 +220,8 @@ struct FilmChunk {
     cluster::Connection& connection, const FilmReady& ready);
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const FilmGrant& grant);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const NodeHeartbeat& heartbeat);
 
 // A partial film going out, one message at a time, so that a sender may
 // send others between two of its messages: its header, then its planes, the
@@ -270,6 +286,8 @@ class FilmSender {
 [[nodiscard]] std::expected<FilmReady, core::Error> ReadFilmReady(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmGrant, core::Error> ReadFilmGrant(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<NodeHeartbeat, core::Error> ReadHeartbeat(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmHead, core::Error> ReadFilmHead(
     std::span<const std::byte> payload);

@@ -103,7 +103,8 @@ _Avoid:_ pass count, for which passes
 What shows the render products while they render, the whole data window
 every few hundred milliseconds, merged from copies of the devices' films,
 from a host thread of its own: tev, with `--display`
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). On a
+distributed render, the coordinator's folded film, after each fold.
 
 ## Distributed renders
 

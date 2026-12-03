@@ -303,8 +303,11 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
         │                 kFilmReady              films, hands the film back
         │ kFilmSend ─────────────────────────────►  (device::ProductPasses);
         │ ◄────────────── kFilmHeader, kFilmChunk    no denoise, no write
-        ▼
+        │ ◄────────────── kHeartbeat, every second: passes finished per
+        ▼                 product frame (PassFeed::Rendered)
  fold each chunk into the product's second film (FilmFold), swap at the end
+ progress: folded + finished not yet folded (ProductProgress)
+ display: the folded film, copied between two folds (FilmDisplay)
  render: denoise, write the products
 ```
 
@@ -353,6 +356,26 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   so that no pass is counted twice or lost. Once the product frame holds
   every pass, it is denoised and written from its current film, which the
   next frame then starts over.
+- **Display and progress, from the coordinator's side alone.** The display
+  (`include/umbra/render/display.h`, the interface tev implements for a
+  local render too) shows the coordinator's own film of one product frame
+  at a time, the oldest of the frame not yet whole: `Begin` as its turn
+  comes, an `Update` after each film of it folds, `End` once it holds every
+  pass. The film it folds into swaps at every fold, so between two folds
+  the current film is copied into the display's own buffers
+  (`src/coordinator/film_display.h`); it asks no render node for anything.
+  A denoised var shows nothing there: the frame is denoised once it is
+  whole, after its products have left the display. Each product frame's
+  "Rendering <file>" line counts the passes folded plus, per render node,
+  the passes its heartbeats say its devices finished that no folded film
+  holds yet (`include/umbra/coordinator/product_progress.h`): a render
+  node's feeds count each batch its devices render
+  (`device::PassFeed::Rendered`), and its heartbeat, every second, carries
+  the counts of the current frame's product frames, cumulative. So the line
+  moves between two films, at most a heartbeat behind, counts each pass
+  once, whether its heartbeat or its film comes first, and takes a lost
+  render node's finished, unsent passes back off. The lines show in the
+  display's order. A render node's rate is measured from its films only.
 
 ## 6. Runtime view
 
