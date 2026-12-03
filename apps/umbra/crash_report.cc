@@ -6,17 +6,16 @@
 //
 // A signal handler runs at any point of the interrupted code, which may
 // hold a lock or be inside malloc, so the report uses only calls that are
-// safe there, as stack_trace.h describes. Only dladdr, for the symbol
-// names, is outside the POSIX list: glibc takes the loader's lock there,
-// which a dlopen in progress in another thread may hold, so a watchdog
-// bounds the report: SIGALRM, ten seconds after it starts, ends the process
-// with the fatal signal whether the report is done or not.
+// safe there, but the few that stack_trace.h lists, which may wait on a
+// lock that another thread holds. So a watchdog bounds the report:
+// SIGALRM, ten seconds after it starts, ends the process with the fatal
+// signal whether the report is done or not.
 //
 // Installing it:
 //
 // 1. Prepare what writing a stack needs and a handler cannot do
 //    (PrepareStackTraces, stack_trace.h): the version text, the program's
-//    path and the unwinder's tables.
+//    path, the symbolizer and the unwinder's tables.
 // 2. Give the calling thread its alternate stack
 //    (include/umbra/core/signal_stack.h), and install the handler
 //    on each fatal signal with SA_ONSTACK, to run on that stack, and every
@@ -77,7 +76,8 @@ constexpr std::array kFatalSignals = {
 constexpr int kWaitSteps = 200;
 
 // How long a report may take before its watchdog ends the process anyway,
-// in seconds: dladdr may wait for a dlopen in another thread.
+// in seconds: the report may wait for a dlopen in another thread
+// (stack_trace.h).
 constexpr unsigned kWatchdogSeconds = 10;
 
 // Set by the first thread that reports; global, since the handler reaches
