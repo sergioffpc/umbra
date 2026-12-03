@@ -1,27 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The names of the channels of a render var's layer, as the umbra app
-// writes them in a render product's OpenEXR file (product_file.h) and sends
-// them to tev (tev.h), so that the file and the display agree.
+// The names of the channels of a render var's layer, as a render writes
+// them in a render product's OpenEXR file (product_file.h) and the umbra app
+// sends them to tev (apps/umbra/tev.h), so that the file and the display
+// agree.
 //
 // A render var is one quantity per pixel a render product holds, stored as
 // a layer of the product's file named after the var: "color.R", "color.G".
-// See src/delegate/render_vars.h.
+// See include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_APPS_UMBRA_CHANNELS_H_
-#define UMBRA_APPS_UMBRA_CHANNELS_H_
+#ifndef UMBRA_RENDER_CHANNELS_H_
+#define UMBRA_RENDER_CHANNELS_H_
 
 #include <cstdint>
 #include <span>
 #include <string_view>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/render_settings.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra {
+namespace umbra::render {
 
 // The names of the channels of a layer of `source` with `channels`
 // channels: R, G, B, A for colors (color, denoised, albedo and light
@@ -31,10 +32,10 @@ namespace umbra {
 // (more than 4, or more than 1 for depth) has its extra channels unnamed;
 // the render delegate gives no var more than 4.
 [[nodiscard]] std::span<const std::string_view> ChannelNames(
-    delegate::RenderVarSource source, std::uint32_t channels);
+    RenderVarSource source, std::uint32_t channels);
 
-}  // namespace umbra
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_CHANNELS_H_
+#endif  // UMBRA_RENDER_CHANNELS_H_

@@ -7,7 +7,9 @@ shaders compile. It is revised by
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md on what
 devices share after the commit, and by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which each device takes
-the commit of a frame when it moves to that frame.
+the commit of a frame when it moves to that frame, and by
+docs/adr/0035-only-the-render-node-renders.md: the coordinator of a
+distributed render has no devices.
 
 Every device renders as if it were a machine of its own. A device's hot
 path reads only its own memory: its acceleration structures, its geometry,

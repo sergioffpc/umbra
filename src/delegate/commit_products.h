@@ -12,7 +12,7 @@
 // include/umbra/device/image.h. Its worldToCamera and worldToNDC, which
 // the file records, come from the camera model; see
 // include/umbra/device/camera_rays.h. What each render var holds is in
-// src/delegate/render_vars.h.
+// include/umbra/render/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
 #define UMBRA_DELEGATE_COMMIT_PRODUCTS_H_

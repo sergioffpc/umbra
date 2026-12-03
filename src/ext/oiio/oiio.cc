@@ -3,7 +3,7 @@
 //
 // The OpenImageIO bridge: its process settings, and the writing and reading
 // of OpenEXR files. The file has no theory of its own; what a render
-// product holds is explained in src/delegate/render_vars.h.
+// product holds is explained in include/umbra/render/render_vars.h.
 //
 // How an OpenEXR file is written:
 //   1. Check that every layer holds one value per channel per pixel of the

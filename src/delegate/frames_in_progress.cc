@@ -311,6 +311,13 @@ void FrameInProgress::AwaitCommitted() {
   FreeHostCopies();
 }
 
+void FramesInProgress::AwaitNewestCommitted() {
+  if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
+      newest != nullptr) {
+    newest->AwaitCommitted();
+  }
+}
+
 void FrameInProgress::FreeHostCopies() {
   const std::scoped_lock lock(host_copies_mutex_);
   if (host_copies_ == HostCopies::kFreed) {

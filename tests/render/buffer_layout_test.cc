@@ -13,7 +13,7 @@
 // var's channels, a var more) makes it differ, so buffers are neither
 // reallocated for nothing nor reused when they no longer fit.
 
-#include "buffer_layout.h"
+#include "umbra/render/buffer_layout.h"
 
 #include <gtest/gtest.h>
 
@@ -22,9 +22,9 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/delegate/render_settings.h"
+#include "umbra/render/render_product.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 // A var of `source` with `channels` channels.
@@ -137,4 +137,4 @@ TEST(LayoutOfTest, ChangesWithTheVars) {
 }
 
 }  // namespace
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

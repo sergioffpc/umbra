@@ -12,8 +12,8 @@
 // its own memory (docs/adr/0013-devices-render-from-their-own-memory.md).
 // See src/delegate/hydra.h. A frame then renders each render product, an
 // image file holding render vars, one quantity per pixel each; see
-// src/delegate/render_vars.h. Two frames overlap: the session syncs the next
-// frame while the devices render one, and each device commits the next
+// include/umbra/render/render_vars.h. Two frames overlap: the session syncs the
+// next frame while the devices render one, and each device commits the next
 // frame, and starts it, as it finds no pass left in the one before
 // (docs/adr/0027-devices-run-one-frame-ahead.md).
 
@@ -35,9 +35,12 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/product_passes.h"
 #include "umbra/render/denoiser.h"
+#include "umbra/render/display.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/hints.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -52,6 +55,14 @@ struct LoadOptions {
   // or empty for the current directory. An absolute productName is
   // written where it says.
   std::string directory;
+  // Where the products' sample passes come from, and their partial films
+  // go, when another machine hands the passes out, as a render node's do
+  // (include/umbra/device/product_passes.h); null for a local render, whose
+  // products take their passes from counters of their own. It outlives the
+  // session. With it, a product is neither denoised nor checked to have
+  // rendered every pass: its devices swap and zero, and it takes their
+  // films as partial films instead.
+  device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
 };
 
 // The time codes a stage's animation spans, both included.
@@ -98,52 +109,14 @@ struct RenderPlan {
   std::optional<TimeCodes> time_codes;
 };
 
-// A render var of a product rendered, and its pixels: float32, `channels`
-// per pixel of the product's data window, the pixels row by row from its top
-// left.
-struct RenderedVar {
-  // The var, in the session's render settings; valid as long as `pixels`.
-  const RenderVar* var;
-  // The pixels, in a render buffer the session owns.
-  std::span<const float> pixels;
-};
+// A product rendered and its vars' pixels, the render module's types, named
+// here as the session gives them.
+using render::RenderedProduct;
+using render::RenderedVar;
 
-// A render product rendered: its vars' pixels, in its order.
-struct RenderedProduct {
-  // The product, in the session's render settings.
-  const RenderProduct* product;
-  // One per var of the product, in its order.
-  std::vector<RenderedVar> vars;
-};
-
-// What shows the products while they render, the whole data window at
-// once, its noise clearing as the sample passes go. The render calls it one
-// call at a time, from a host thread of its own while the devices render:
-// Begin as a product starts, Update for the whole window every few hundred
-// milliseconds, once its render buffers hold the mean of the passes
-// rendered so far, Update once more when they hold the merged product,
-// again once a denoise has filled its denoised vars, and End once it
-// has rendered, failed or not.
-// It never fails a render: a display that cannot show stops on its own.
-class Display {
- public:
-  Display() = default;
-  Display(const Display&) = delete;
-  Display& operator=(const Display&) = delete;
-  Display(Display&&) = delete;
-  Display& operator=(Display&&) = delete;
-  virtual ~Display();
-
-  // `product` starts rendering into `vars`, whose pixels stay valid until
-  // End.
-  virtual void Begin(const RenderProduct& product,
-                     std::span<const RenderedVar> vars) = 0;
-  // The pixels of `region`, within the product's data window, have
-  // changed: the mean of more samples, or final.
-  virtual void Update(const device::PixelWindow& region) = 0;
-  // The product has rendered, or failed.
-  virtual void End() = 0;
-};
+// What shows the products while they render, the render module's, named
+// here as the session takes it.
+using render::Display;
 
 // A layer of the stage, as a digest of its contents reads it.
 struct LayerSource {
@@ -362,6 +335,12 @@ class Session {
   // that fails, finishes the frame started after it too, which then holds
   // what it rendered. Fails as StartFrame says.
   [[nodiscard]] std::expected<FrameEnd, core::Error> FinishFrame();
+
+  // Waits until every device has committed the frame started last, or
+  // never will, as a device that fails does: then FinishFrame fails.
+  // Returns at once with no frame in progress. Fails with kInternal when
+  // no frame was started.
+  [[nodiscard]] std::expected<void, core::Error> AwaitCommitted();
 
   // The checkpoint of the run whose oldest frame not written is `frame`
   // (include/umbra/delegate/checkpoint.h): each frame in progress, up to

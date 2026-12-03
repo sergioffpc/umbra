@@ -30,12 +30,16 @@ namespace umbra::cluster {
 // The version of the protocol this umbra speaks: its frames, its kinds of
 // message and their payloads. A coordinator and a worker of different
 // versions refuse each other when their connections open
-// (include/umbra/cluster/transport.h). It stays 1: the protocol is internal
-// to a build of umbra, every machine of a cluster running the same one, so
-// it changes without a new version, and the handshake refuses a peer of
-// another build by the build its greeting carries
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
-inline constexpr std::uint32_t kProtocolVersion = 1;
+// (include/umbra/cluster/transport.h). The protocol is internal to a build
+// of umbra, every machine of a cluster running the same one, and the
+// handshake refuses a peer of another build by the build its greeting
+// carries (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the version
+// still changes when no message of a run crosses unchanged, so that a
+// refusal names what differs. 2 is the run of a coordinator that hands
+// out passes to render nodes that open the stage themselves
+// (include/umbra/remote/protocol.h), beside the run of the workers it
+// replaces.
+inline constexpr std::uint32_t kProtocolVersion = 2;
 
 // The most bytes of each of the two strings of a build in a greeting, its
 // version and its commit: far above a version's "MAJOR.MINOR.PATCH" and a
@@ -64,9 +68,10 @@ inline constexpr std::uint64_t kTransferPayloadBytes = std::uint64_t{1} << 40U;
 
 // What a message is, the second field of its frame, as a little-endian
 // 32-bit number, the width of the enum. The payloads of the kinds after the
-// greetings are laid out in src/remote/messages.h, and the run of a
-// distributed render that exchanges them is in
-// include/umbra/remote/workers.h.
+// greetings are laid out in src/remote/messages.h for the run of workers
+// (include/umbra/remote/workers.h), and in include/umbra/remote/protocol.h
+// for the run of render nodes, which gives some of the same kinds payloads
+// of its own: a connection carries the messages of one run or the other.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class MessageKind : std::uint32_t {
   // No message: what a Received holds without one. A frame of it is
@@ -84,8 +89,10 @@ enum class MessageKind : std::uint32_t {
   // A worker's first message once its connections are open, on its
   // control connection: its machine and the devices it renders on.
   kJoin = 3,
-  // A sign of life, with no payload, sent every second on the control
-  // connection by both ends.
+  // A sign of life, sent every second on the control connection by both
+  // ends: with no payload from a coordinator or a worker, and with the
+  // passes its devices have finished from a render node
+  // (include/umbra/remote/protocol.h).
   kHeartbeat = 4,
   // A commit's change set, from the coordinator, on the data connection.
   kChangeSet = 5,
@@ -121,6 +128,30 @@ enum class MessageKind : std::uint32_t {
   // merge of its devices' copies, with the ranges of passes it holds, on
   // its data connection.
   kFilmCopy = 15,
+  // The coordinator's run, to a render node it has welcomed: the scene, the
+  // settings, the frames and the partial-film interval.
+  kRun = 16,
+  // The coordinator accepts a render node that joined: it takes part from
+  // the current frame.
+  kAccepted = 17,
+  // The coordinator refuses a render node that joined, with the reason,
+  // before it closes the connection.
+  kRefused = 18,
+  // The coordinator announces a frame: its number, its time code and its
+  // products.
+  kFrame = 19,
+  // The head of a render node's partial film of a product frame: its pass
+  // ranges and its floats, which kFilmChunk messages carry after it.
+  kFilmHeader = 20,
+  // The next bytes of the planes of the partial film whose header came
+  // last for its product frame.
+  kFilmChunk = 21,
+  // A render node has a partial film of a product frame to send, and waits
+  // for the coordinator to let it.
+  kFilmReady = 22,
+  // The coordinator lets a render node send its partial film of a product
+  // frame: the product's film is free to fold it.
+  kFilmSend = 23,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

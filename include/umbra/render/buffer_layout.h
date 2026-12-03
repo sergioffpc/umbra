@@ -2,28 +2,30 @@
 // Copyright The Umbra Authors
 //
 // The layout of the render buffers a product renders into: which buffers
-// the render task creates for it, in each frame, and in which order.
+// the render delegate's render task creates for it, in each frame, and in
+// which order, and which the coordinator of a distributed render folds its
+// films into and writes.
 //
 // A product renders one render buffer per render var (see
-// src/delegate/render_vars.h). Its denoised var is computed from the
+// include/umbra/render/render_vars.h). Its denoised var is computed from the
 // color and from two auxiliary features, the albedo and the normal (see
 // include/umbra/render/denoiser.h), so a product with one renders those three
 // too, into buffers of their own when it has no var of them: no file holds
 // them, but the denoise reads them. The layout says which buffers that
 // makes, with their channels and size.
 
-#ifndef UMBRA_DELEGATE_BUFFER_LAYOUT_H_
-#define UMBRA_DELEGATE_BUFFER_LAYOUT_H_
+#ifndef UMBRA_RENDER_BUFFER_LAYOUT_H_
+#define UMBRA_RENDER_BUFFER_LAYOUT_H_
 
 #include <cstdint>
 #include <vector>
 
 #include "umbra/core/safety.h"
-#include "umbra/delegate/render_settings.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 
 // One render buffer of a product: the AOV of `source` it binds, with
 // `channels` float32 channels per pixel.
@@ -55,8 +57,8 @@ struct BufferLayout {
 // channels of its source.
 [[nodiscard]] BufferLayout LayoutOf(const RenderProduct& product);
 
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_BUFFER_LAYOUT_H_
+#endif  // UMBRA_RENDER_BUFFER_LAYOUT_H_

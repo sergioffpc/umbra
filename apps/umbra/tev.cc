@@ -40,13 +40,13 @@
 #include <system_error>
 #include <utility>
 
-#include "channels.h"
 #include "command_line.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/image.h"
+#include "umbra/render/channels.h"
 
 namespace umbra {
 namespace {
@@ -222,7 +222,7 @@ std::string Endpoint(const TevAddress& address) {
 
 // How many channels of `var` have a name and are shown: its first ones.
 std::size_t ShownChannels(const delegate::RenderedVar& var) {
-  return ChannelNames(var.var->source, var.var->channels).size();
+  return render::ChannelNames(var.var->source, var.var->channels).size();
 }
 
 }  // namespace
@@ -355,7 +355,7 @@ void TevDisplay::Begin(const delegate::RenderProduct& product,
   channels_.clear();
   for (const delegate::RenderedVar& var : vars) {
     for (const std::string_view channel :
-         ChannelNames(var.var->source, var.var->channels)) {
+         render::ChannelNames(var.var->source, var.var->channels)) {
       channels_.push_back(std::format("{}.{}", var.var->name, channel));
     }
   }

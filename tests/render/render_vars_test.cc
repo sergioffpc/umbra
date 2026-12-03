@@ -10,20 +10,23 @@
 // one; its channels size the buffer and the file's layer; and the denoise
 // must read exactly the color and its two auxiliary features, the albedo
 // and the normal. ImageOf must hand a device the product's framing
-// unchanged.
+// unchanged. And a RenderVar prim's sourceType, sourceName and dataType
+// must give the same var whoever reads them, the delegate through Hydra or
+// the coordinator without it.
 
-#include "render_vars.h"
+#include "umbra/render/render_vars.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
-#include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
+#include "umbra/render/render_product.h"
 
-namespace umbra::delegate::internal {
+namespace umbra::render {
 namespace {
 
 TEST(RenderVarOfTest, NamesTheAovOfEachSource) {
@@ -113,5 +116,31 @@ TEST(ImageOfTest, FramesTheImageOfAProduct) {
             AspectRatioConformPolicy::kCropAperture);
 }
 
+TEST(SourceOfTest, ReadsARawVarByItsSourceName) {
+  EXPECT_EQ(SourceOf("raw", "depth"), RenderVarSource::kDepth);
+  EXPECT_EQ(SourceOf("raw", "denoised"), RenderVarSource::kDenoisedColor);
+  EXPECT_EQ(SourceOf("raw", "primId"), std::nullopt);
+}
+
+TEST(SourceOfTest, KeepsLpeAndPrimvarVarsAndNoIntrinsicOne) {
+  EXPECT_EQ(SourceOf("lpe", "C<RD>L"), RenderVarSource::kLpe);
+  EXPECT_EQ(SourceOf("primvar", "st"), RenderVarSource::kPrimvar);
+  EXPECT_EQ(SourceOf("intrinsic", "color"), std::nullopt);
+}
+
+TEST(VarChannelsTest, GivesAPrimvarTheComponentsOfItsDataType) {
+  EXPECT_EQ(VarChannels(RenderVarSource::kColor, "float"), 4U);
+  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "texCoord2f"), 2U);
+  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "quath"), 4U);
+  EXPECT_EQ(VarChannels(RenderVarSource::kPrimvar, "matrix4d"), std::nullopt);
+}
+
+TEST(ChannelTypeOfTest, IsFloatOnlyForAnAuthoredTypeThatIsNotHalf) {
+  EXPECT_EQ(ChannelTypeOf(std::nullopt), ChannelType::kHalf);
+  EXPECT_EQ(ChannelTypeOf("color3h"), ChannelType::kHalf);
+  EXPECT_EQ(ChannelTypeOf("half"), ChannelType::kHalf);
+  EXPECT_EQ(ChannelTypeOf("color3f"), ChannelType::kFloat);
+}
+
 }  // namespace
-}  // namespace umbra::delegate::internal
+}  // namespace umbra::render

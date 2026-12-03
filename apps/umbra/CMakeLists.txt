@@ -9,7 +9,7 @@
 find_package(absl CONFIG REQUIRED)
 
 umbra_add_executable(umbra
-                     SOURCES main.cc bash_completion.cc channels.cc
+                     SOURCES main.cc bash_completion.cc
                              checkpoint_thread.cc
                              command_line.cc
                              commands/command.cc commands/completion.cc
@@ -18,7 +18,7 @@ umbra_add_executable(umbra
                              commands/render.cc commands/version.cc
                              commands/worker.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
-                             frames.cc movies.cc product_file.cc
+                             frames.cc movies.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
                      DEPENDS core cluster delegate device device::cpu device::gpu

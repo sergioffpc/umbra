@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the umbra app writes a render product.
+// How a render writes a render product.
 //
 // 1. Make one OpenEXR layer per render var, in the product's order, viewing
 //    the var's pixels in place: no copy is made.
@@ -14,7 +14,7 @@
 //    which writes a .tmp file beside it and then replaces the file, so a
 //    failed write leaves the previous file as it was.
 
-#include "product_file.h"
+#include "umbra/render/product_file.h"
 
 #include <expected>
 #include <format>
@@ -22,16 +22,15 @@
 #include <string>
 #include <vector>
 
-#include "channels.h"
-#include "frames.h"
 #include "umbra/core/error.h"
 #include "umbra/core/version.h"
-#include "umbra/delegate/render_settings.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/transforms.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/render/channels.h"
+#include "umbra/render/frame_rate.h"
+#include "umbra/render/render_product.h"
 
-namespace umbra {
+namespace umbra::render {
 namespace {
 
 // The stage's `time_codes_per_second` as the file's framesPerSecond, or none
@@ -48,19 +47,18 @@ std::optional<ext::oiio::ExrRational> RationalOf(double time_codes_per_second) {
 }  // namespace
 
 std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
-    const delegate::RenderedProduct& rendered, std::optional<double> frame,
+    const RenderedProduct& rendered, std::optional<double> frame,
     double time_codes_per_second) {
   using ext::oiio::ChannelFormat;
-  const delegate::RenderProduct& product = *rendered.product;
+  const RenderProduct& product = *rendered.product;
   std::vector<ext::oiio::ExrLayer> layers;
   layers.reserve(rendered.vars.size());
-  for (const delegate::RenderedVar& var : rendered.vars) {
+  for (const RenderedVar& var : rendered.vars) {
     layers.push_back({
         .name = var.var->name,
         .channels = ChannelNames(var.var->source, var.var->channels),
-        .format = var.var->type == delegate::ChannelType::kHalf
-                      ? ChannelFormat::kHalf
-                      : ChannelFormat::kFloat,
+        .format = var.var->type == ChannelType::kHalf ? ChannelFormat::kHalf
+                                                      : ChannelFormat::kFloat,
         .pixels = var.pixels,
     });
   }
@@ -83,4 +81,4 @@ std::expected<ext::oiio::ExrWritten, core::Error> WriteProduct(
   });
 }
 
-}  // namespace umbra
+}  // namespace umbra::render

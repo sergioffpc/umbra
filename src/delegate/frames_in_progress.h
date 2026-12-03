@@ -288,6 +288,10 @@ class FramesInProgress {
 
   // The frame begun last; null when no frame is in progress.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Newest() UMBRA_EXCLUDES(mutex_);
+  // Waits until every device has committed the frame begun last, or never
+  // will, and frees the host copies its change set views; returns at once
+  // with no frame in progress.
+  void AwaitNewestCommitted() UMBRA_EXCLUDES(mutex_);
   // How many frames in progress are not finished.
   [[nodiscard]] std::size_t Unfinished() const UMBRA_EXCLUDES(mutex_);
   // Finishes the oldest frame not finished, and gives it, for its products

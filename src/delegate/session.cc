@@ -141,6 +141,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/product_passes.h"
 #include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/denoiser.h"
@@ -192,6 +193,9 @@ struct Session::State {
   render::DenoiseDevice denoise_device;
   // What shows the products while they render, if anything.
   Display* UMBRA_NULLABLE display = nullptr;
+  // Where the products' passes come from, when not from counters of their
+  // own; see LoadOptions::passes.
+  device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
   // What the prims count their syncs into: the phase of the frame syncing.
   internal::SyncCounter counter;
   // What the devices hold after the last commit, which the next commit's
@@ -242,8 +246,6 @@ struct Session::State {
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Session::~Session() = default;
-
-Display::~Display() = default;
 
 const RenderSettings& Session::settings() const {
   const internal::FrameInProgress* const UMBRA_NULLABLE finished =
@@ -481,7 +483,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   phase.SetTotal(state.delegate->PrimCount());
   state.task = std::make_shared<internal::RenderTask>(
       *state.delegate, state.inputs.settings, state.denoise_device,
-      state.display);
+      state.display, state.passes);
   state.task->SetRunControl(state.control);
   state.tasks = {state.task};
   return {};
@@ -837,6 +839,15 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
   return ended;
 }
 
+std::expected<void, Error> Session::AwaitCommitted() {
+  if (state_->in_progress.Newest() == nullptr) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal, "no frame was started to commit"));
+  }
+  state_->in_progress.AwaitNewestCommitted();
+  return {};
+}
+
 std::vector<CheckpointFrame> Session::Checkpoint(std::optional<double> frame,
                                                  const std::stop_token& stop) {
   return state_->in_progress.Checkpoint(frame, stop);
@@ -1001,6 +1012,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   state->stage = std::move(*stage);
   state->denoise_device = render::DenoiseDeviceOf(gpus);
   state->display = display;
+  state->passes = options.passes;
   state->load = load;
   state->render_start = start;
   state->inputs = {

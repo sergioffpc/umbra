@@ -51,6 +51,9 @@ class PassRanges {
   // Makes room for `ranges` ranges, so that adding batches allocates
   // nothing until it holds more.
   void Reserve(std::size_t ranges);
+  // Holds no pass any more, keeping its room for ranges: a device's film
+  // restarted at zero passes gains its next ranges without allocating.
+  void Clear();
 
   // Its ranges, sorted by their first pass, none touching another.
   [[nodiscard]] std::span<const PassBatch> ranges() const UMBRA_LIFETIMEBOUND {

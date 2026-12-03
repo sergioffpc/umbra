@@ -10,7 +10,7 @@
 // its camera and its products, RenderProduct prims, each with its file,
 // camera, framing and orderedVars, RenderVar prims, one quantity per pixel
 // each. Render products and render vars are explained in
-// src/delegate/render_vars.h, and the framing of an image in
+// include/umbra/render/render_vars.h, and the framing of an image in
 // include/umbra/device/image.h.
 //
 // A product inherits each framing attribute it does not author (resolution,

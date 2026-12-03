@@ -84,8 +84,8 @@ enum class AspectRatioConformPolicy : std::uint8_t {
 };
 
 // The quantity a render var of a product holds per pixel, each the mean of
-// the pixel's samples (see src/delegate/render_vars.h for render vars and
-// render products).
+// the pixel's samples (see include/umbra/render/render_vars.h for render vars
+// and render products).
 enum class VarSource : std::uint8_t {
   // The radiance reaching the film (the flux a ray carries per unit projected
   // area and solid angle, in W/(m²·sr); see
