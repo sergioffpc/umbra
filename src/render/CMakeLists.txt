@@ -20,9 +20,11 @@ umbra_add_module(
   outputs.cc
   product_file.cc
   render_vars.cc
+  stage_identity.cc
   DEPENDS
   core
   device
+  ext::ocio
   ext::oidn
   ext::oiio
   LINK

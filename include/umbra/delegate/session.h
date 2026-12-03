@@ -44,6 +44,7 @@
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/hints.h"
 #include "umbra/render/render_product.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -134,16 +135,10 @@ using render::RenderedVar;
 // here as the session takes it.
 using render::Display;
 
-// A layer of the stage, as a digest of its contents reads it.
-struct LayerSource {
-  // Its identifier: its path, or an anonymous layer's tag.
-  std::string identifier;
-  // The file that holds it; empty when no regular file does, as for an
-  // anonymous layer or one inside a package.
-  std::string file;
-  // Its text, when no file holds it; empty otherwise.
-  std::string text;
-};
+// A layer of the stage, as a digest of its contents reads it: the render
+// module's, named here as the session gives it
+// (include/umbra/render/stage_identity.h).
+using render::LayerSource;
 
 // What a render keeps alive while it renders: the stage, its render index
 // and umbra's render delegate, whose prims stay synced from frame to frame,

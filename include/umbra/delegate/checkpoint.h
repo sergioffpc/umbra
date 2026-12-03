@@ -52,6 +52,7 @@
 
 #include "umbra/core/safety.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -154,14 +155,9 @@ struct CheckpointFrame {
   std::vector<FileStamp> files;
 };
 
-// A digest of one layer of the stage.
-struct LayerDigest {
-  // The layer's identifier: its path, or an anonymous layer's tag.
-  std::string identifier;
-  // The SHA-1 of its contents, in hex: of its file's bytes, or of its text
-  // when no file backs it.
-  std::string sha1;
-};
+// A digest of one layer of the stage: the render module's, named here as
+// a checkpoint holds it (include/umbra/render/stage_identity.h).
+using render::LayerDigest;
 
 }  // namespace umbra::delegate
 

@@ -8,6 +8,8 @@ passes of each product frame to the render nodes of `remote`, folds their
 partial films into one film per product frame, and denoises and writes the
 products through `render`. It runs over the connections of `cluster`, and
 depends on `core`, `cluster`, `device`, `remote`, `render` and `ext::usd`.
+It reads the layers of the stage straight through OpenUSD's `SdfLayer`,
+for their digests.
 It reaches OpenUSD's headers, so it is built with exceptions and RTTI, as a
 bridge is; it must reach no Hydra library, no render delegate and no
 device's backend, which `forge lint --only modules` checks.
@@ -15,13 +17,17 @@ device's backend, which `forge lint --only modules` checks.
 Public headers (`include/umbra/coordinator/`):
 
 - `coordinator.h`: `Coordinate`, the run of a distributed render with the
-  render node that connects first: the run, the frames one after another,
+  render nodes that connect to it at any time, each accepted only when the
+  identity of the stage it opened is the coordinator's
+  (`StageIdentityOf`), refused otherwise, naming what differs: the run,
+  the frames one after another,
   the blocks of passes from each product frame's counter, sized by the
   render node's rate measured from its partial films and T, the films let
   go one at a time per product and folded as their chunks arrive, the
   display and the progress lines of the product frames, the denoise and
   the products' files of each frame while the next renders; and
-  the figures of what it folded, and of the render node that joined. Its
+  the figures of what it folded, of the render nodes that joined, and of
+  those turned away. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
 - `film_fold.h`: `FilmFold`, the two films of a product, reserved at the
@@ -38,6 +44,11 @@ Public headers (`include/umbra/coordinator/`):
   coordinator writes them, read from the RenderSettings prim by the same
   rules the render delegate commits them by.
 
-Private headers (`src/coordinator/`): `film_display.h`, `FilmDisplay`, a
+Private headers (`src/coordinator/`): `members.h`, `Members`, the render
+nodes of a run, joining and accepted: the listener's thread that accepts
+their connections, the run each is sent, the check of its join against
+the coordinator's identity, and the round of the connections, one message
+of each at a time, that the coordinator's thread receives by;
+`film_display.h`, `FilmDisplay`, a
 product frame on the display, from its folded film, copied into buffers of
 the display's own between two folds, since the films swap at every fold.

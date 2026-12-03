@@ -92,11 +92,6 @@ struct CheckpointIdentity {
 // cannot be resolved.
 [[nodiscard]] std::string CanonicalScenePath(std::string_view path);
 
-// The digests of `layers`: of each one's file, or of its text. Fails when a
-// file cannot be read.
-[[nodiscard]] std::expected<std::vector<delegate::LayerDigest>, core::Error>
-DigestLayers(std::span<const delegate::LayerSource> layers);
-
 // The frames in progress a checkpoint holds at most.
 inline constexpr std::int32_t kMostFramesInProgress = 2;
 

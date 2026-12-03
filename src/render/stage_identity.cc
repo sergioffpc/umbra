@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a stage's identity is digested and compared. What it is, and why, is
+// in include/umbra/render/stage_identity.h.
+//
+// The layers are compared as sets, by identifier: first a layer of the
+// coordinator's that the render node used with another digest, or not at
+// all, then one the render node used that the coordinator did not; the
+// color configurations last, by the digests of their texts.
+
+#include "umbra/render/stage_identity.h"
+
+#include <expected>
+#include <format>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/error.h"
+#include "umbra/ext/ocio/ocio.h"
+#include "umbra/ext/oiio/oiio.h"
+
+namespace umbra::render {
+namespace {
+
+using ::umbra::core::Error;
+
+// The SHA-1 of `layer`'s contents: of its file, or of its text. Fails when
+// its file cannot be read.
+std::expected<std::string, Error> DigestOf(const LayerSource& layer) {
+  if (layer.file.empty()) {
+    return ext::oiio::Sha1(std::as_bytes(std::span(layer.text)));
+  }
+  return ext::oiio::Sha1OfFile(layer.file);
+}
+
+// The digests of `layers`, by identifier.
+std::map<std::string, std::string> ByIdentifier(
+    std::span<const LayerDigest> layers) {
+  std::map<std::string, std::string> digests;
+  for (const LayerDigest& layer : layers) {
+    digests.emplace(layer.identifier, layer.sha1);
+  }
+  return digests;
+}
+
+}  // namespace
+
+std::expected<std::vector<LayerDigest>, Error> DigestLayers(
+    std::span<const LayerSource> layers) {
+  std::vector<LayerDigest> digests;
+  digests.reserve(layers.size());
+  for (const LayerSource& layer : layers) {
+    auto sha1 = DigestOf(layer);
+    if (!sha1.has_value()) {
+      return std::unexpected(sha1.error());
+    }
+    digests.push_back(
+        {.identifier = layer.identifier, .sha1 = *std::move(sha1)});
+  }
+  return digests;
+}
+
+std::expected<ColorConfig, Error> ThisColorConfig() {
+  return ext::ocio::CurrentConfig().transform(
+      [](const ext::ocio::ConfigText& config) {
+        return ColorConfig{
+            .source = config.source,
+            .sha1 = ext::oiio::Sha1(std::as_bytes(std::span(config.text))),
+        };
+      });
+}
+
+std::expected<StageIdentity, Error> IdentityOf(
+    std::span<const LayerSource> layers) {
+  auto digests = DigestLayers(layers);
+  if (!digests.has_value()) {
+    return std::unexpected(digests.error());
+  }
+  auto color = ThisColorConfig();
+  if (!color.has_value()) {
+    return std::unexpected(color.error());
+  }
+  return StageIdentity{
+      .layers = *std::move(digests),
+      .color_config = *std::move(color),
+  };
+}
+
+std::optional<std::string> IdentityDifference(const StageIdentity& expected,
+                                              const StageIdentity& other) {
+  const std::map<std::string, std::string> theirs = ByIdentifier(other.layers);
+  for (const auto& [identifier, sha1] : ByIdentifier(expected.layers)) {
+    const auto found = theirs.find(identifier);
+    if (found == theirs.end()) {
+      return std::format("another layers' digest: {} is missing", identifier);
+    }
+    if (found->second != sha1) {
+      return std::format("another layers' digest: {} differs", identifier);
+    }
+  }
+  const std::map<std::string, std::string> ours = ByIdentifier(expected.layers);
+  for (const auto& [identifier, sha1] : theirs) {
+    if (!ours.contains(identifier)) {
+      return std::format("another layers' digest: {} is not the coordinator's",
+                         identifier);
+    }
+  }
+  if (expected.color_config.sha1 != other.color_config.sha1) {
+    return std::format(
+        "another $OCIO: the coordinator's is {}, the render node's {}",
+        expected.color_config.source, other.color_config.source);
+  }
+  return std::nullopt;
+}
+
+}  // namespace umbra::render

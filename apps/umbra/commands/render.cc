@@ -63,6 +63,7 @@
 #include "umbra/render/frame_rate.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/product_file.h"
+#include "umbra/render/stage_identity.h"
 #include "umbra/resume/checkpoint_file.h"
 #include "umbra/resume/resume.h"
 #include "umbra/resume/run_directory.h"
@@ -441,7 +442,7 @@ std::expected<void, Error> HandleRunSignals() {
 std::expected<umbra::resume::CheckpointIdentity, Error> CheckpointIdentityOf(
     const RenderRequest& request, const RunPlan& plan,
     const umbra::delegate::Session& session) {
-  auto layers = umbra::resume::DigestLayers(session.Layers());
+  auto layers = umbra::render::DigestLayers(session.Layers());
   if (!layers.has_value()) {
     return std::unexpected(layers.error());
   }

@@ -24,6 +24,7 @@ umbra_add_test(
   DEPENDS
   remote
   device
-  cluster)
+  cluster
+  render)
 target_include_directories(umbra_remote_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/remote")

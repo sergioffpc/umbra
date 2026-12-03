@@ -39,6 +39,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
+#include "umbra/render/stage_identity.h"
 
 namespace umbra::remote {
 namespace {
@@ -111,6 +112,10 @@ class LoggedStage final : public NodeStage {
         products_(std::move(products)),
         finish_(finish),
         sits_out_(sits_out) {}
+
+  std::expected<render::StageIdentity, core::Error> Identity() const override {
+    return render::StageIdentity{};
+  }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> time_code) override {

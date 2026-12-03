@@ -30,7 +30,8 @@ Public headers (`include/umbra/resume/`):
   product of each frame in progress, with the run's identity in every
   header; `WriteCheckpoint`, beside the old file and renamed over it;
   `RemoveCheckpoint`; and the parts of the identity the program gathers,
-  `CanonicalScenePath` and `DigestLayers`.
+  `CanonicalScenePath`; the layers' digests are the render module's
+  `DigestLayers` (`include/umbra/render/stage_identity.h`).
 - `resume.h`: `ReadCheckpoint`; `CheckSameRun`, which compares the
   identity with the run's now, part by part, and the textures' sizes and
   times on the disk; and `FirstFrameToRender`, where the resumed run starts

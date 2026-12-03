@@ -12,6 +12,12 @@
 // each block to be rate × T passes, at least 1, at most those left; a
 // render node with no rate yet gets one pass per device; and a product
 // frame starts from the rate of the same product at the frame before.
+//
+// Several render nodes: whichever asks while the frame has passes gets a
+// block, none kept for another; once the passes run out, every render
+// node is told so, and a request then waits for the next frame. A render
+// node that joins mid-run is sent the frame in progress, and takes part
+// from it.
 
 #include <gtest/gtest.h>
 
@@ -53,6 +59,8 @@ using ::umbra::delegate::StageRender;
 
 // How long the test waits for a message it expects.
 constexpr std::chrono::seconds kPatience{20};
+// How long it waits to see that no message comes.
+constexpr std::chrono::milliseconds kQuiet{300};
 
 // A stage of one product of 2 × 2 pixels, whose color, of 4 channels,
 // a film holds in 16 floats; its samples per pixel are the test's.
@@ -146,15 +154,18 @@ struct Message {
   std::vector<std::byte> payload;
 };
 
-// The render node the test plays, of `devices` devices, the last
-// `sitting_out` of which every frame does not fit, which joins the
+// The render node the test plays, of host `host` and `devices` devices,
+// the last `sitting_out` of which every frame does not fit, which joins the
 // coordinator of `network` and renders nothing: it sends the films the
 // test tells it to.
 class FakeRenderNode {
  public:
   FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
-                 std::uint32_t sitting_out = 0)
-      : network_(&network), devices_(devices), sitting_out_(sitting_out) {}
+                 std::uint32_t sitting_out = 0, std::string host = "render-01")
+      : network_(&network),
+        devices_(devices),
+        sitting_out_(sitting_out),
+        host_(std::move(host)) {}
 
   // Connects, reads the run, joins and is accepted; gives the run, none
   // when one of these fails.
@@ -172,7 +183,15 @@ class FakeRenderNode {
       ADD_FAILURE() << "no run";
       return std::nullopt;
     }
-    remote::NodeJoin join{.host = "render-01", .devices = {}, .load_time = {}};
+    auto identity = StageIdentityOf(read->scene);
+    if (!identity.has_value()) {
+      ADD_FAILURE() << identity.error().message();
+      return std::nullopt;
+    }
+    remote::NodeJoin join{.host = host_,
+                          .devices = {},
+                          .identity = *std::move(identity),
+                          .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back(
           {.name = device::DeviceName(device::DeviceKind::kCpu,
@@ -206,10 +225,32 @@ class FakeRenderNode {
 
   // Asks for passes of frame `frame` and gives the block that answers.
   Passes Ask(std::uint32_t frame) {
-    EXPECT_TRUE(remote::Send(*control(), remote::PassRequest{.frame = frame})
-                    .has_value());
+    AskOnly(frame);
     const device::PassBatch block = NextBlock();
     return {block.first, block.end};
+  }
+
+  // Asks for passes of frame `frame`, and reads no answer.
+  void AskOnly(std::uint32_t frame) {
+    EXPECT_TRUE(remote::Send(*control(), remote::PassRequest{.frame = frame})
+                    .has_value());
+  }
+
+  // Whether it receives no message for a while.
+  bool StaysQuiet() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kQuiet) {
+      const auto received = control()->Receive(std::chrono::milliseconds(20));
+      if (!received.has_value() ||
+          received->status != ReceiveStatus::kTimedOut) {
+        ADD_FAILURE() << (received.has_value() &&
+                                  received->status == ReceiveStatus::kMessage
+                              ? cluster::MessageKindName(received->kind)
+                              : "closed");
+        return false;
+      }
+    }
+    return true;
   }
 
   // The next block it receives: an empty one says the product has no
@@ -266,6 +307,7 @@ class FakeRenderNode {
   cluster::InMemoryNetwork* network_;
   std::uint32_t devices_;
   std::uint32_t sitting_out_;
+  std::string host_;
   cluster::Link link_;
 };
 
@@ -423,6 +465,132 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
 
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   EXPECT_TRUE(run.Result().has_value());
+}
+
+// Two render nodes of 1 device each ask in turn, each getting the next
+// block, whichever asks; once the last pass is handed, both are told the
+// product has no pass left, and their films make the frame whole.
+TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
+  CoordinatorRun run(3, 1, std::chrono::milliseconds(1000));
+  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(first.Join().has_value());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  ASSERT_TRUE(second.Join().has_value());
+  ASSERT_EQ(second.AwaitFrame(), 0U);
+
+  EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(second.Ask(0), (Passes{1, 2}));
+  EXPECT_EQ(second.Ask(0), (Passes{2, 3}));
+  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  EXPECT_TRUE(first.NextBlock().IsEmpty());
+  first.SendFilm(0, 0, 1);
+  second.SendFilm(0, 1, 3);
+
+  EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_EQ(figures->render_nodes.at(0).host, "render-01");
+  EXPECT_EQ(figures->render_nodes.at(1).host, "render-02");
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().passes_folded, 3U);
+  EXPECT_EQ(figures->products.front().films, 2U);
+}
+
+// A render node that asks once every pass of the frame is handed is told
+// that none is left, and its request waits: nothing more answers it until
+// the frame's films are folded and the next frame is announced, whose
+// passes it then gets.
+TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
+  CoordinatorRun run(2, 2, std::chrono::milliseconds(1000));
+  FakeRenderNode node(run.network(), 2);
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.Ask(0), (Passes{0, 2}));
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+
+  node.AskOnly(0);
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_TRUE(node.StaysQuiet());
+  node.SendFilm(0, 0, 2);
+
+  EXPECT_EQ(node.AwaitFrame(), 1U);
+  EXPECT_EQ(node.Ask(1), (Passes{0, 2}));
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  node.SendFilm(1, 0, 2);
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  EXPECT_TRUE(run.Result().has_value());
+}
+
+// A render node that joins while the second of two frames renders is sent
+// that frame in its run, is announced it once accepted, and takes passes
+// of it beside the render node that rendered the first.
+TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
+  CoordinatorRun run(4, 2, std::chrono::milliseconds(1000));
+  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  ASSERT_TRUE(first.Join().has_value());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
+  run.clock().Advance(std::chrono::milliseconds(250));
+  first.SendFilm(0, 0, 1);
+  EXPECT_EQ(first.Ask(0), (Passes{1, 4}));
+  EXPECT_TRUE(first.NextBlock().IsEmpty());
+  first.SendFilm(0, 1, 4);
+  ASSERT_EQ(first.AwaitFrame(), 1U);
+  EXPECT_EQ(first.Ask(1), (Passes{0, 4}));
+  EXPECT_TRUE(first.NextBlock().IsEmpty());
+
+  // The first render node holds every pass of frame 1 but has sent none:
+  // the second joins mid-frame, and is told none is left of it.
+  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  const auto joined = second.Join();
+  ASSERT_TRUE(joined.has_value());
+  EXPECT_EQ(joined->current_frame, 1U);
+  EXPECT_EQ(second.AwaitFrame(), 1U);
+  second.AskOnly(1);
+  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  first.SendFilm(1, 0, 4);
+
+  EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_EQ(figures->render_nodes.at(1).commits.size(), 1U);
+  EXPECT_EQ(figures->render_nodes.at(1).commits.front().frame, 1U);
+}
+
+// A render node that joins mid-frame, while passes are left, gets a block
+// of the frame in progress at its first request.
+TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
+  CoordinatorRun run(4, 1, std::chrono::milliseconds(1000));
+  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  ASSERT_TRUE(first.Join().has_value());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
+
+  FakeRenderNode second(run.network(), 2, 0, "render-02");
+  const auto joined = second.Join();
+  ASSERT_TRUE(joined.has_value());
+  EXPECT_EQ(joined->current_frame, 0U);
+  ASSERT_EQ(second.AwaitFrame(), 0U);
+  EXPECT_EQ(second.Ask(0), (Passes{1, 3}));
+  EXPECT_EQ(first.Ask(0), (Passes{3, 4}));
+  EXPECT_TRUE(first.NextBlock().IsEmpty());
+  EXPECT_TRUE(second.NextBlock().IsEmpty());
+  first.SendFilm(0, 0, 1);
+  second.SendFilm(0, 1, 3);
+  first.SendFilm(0, 3, 4);
+
+  EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->products.size(), 1U);
+  EXPECT_EQ(figures->products.front().folded,
+            device::PassRanges({{.first = 0, .end = 4}}));
 }
 
 }  // namespace

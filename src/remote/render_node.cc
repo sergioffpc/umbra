@@ -5,7 +5,10 @@
 // messages it exchanges, are in include/umbra/remote/render_node.h.
 //
 // 1. Wait for the run, open the stage with the feeds of FrameFeeds as its
-//    products' passes, timing the load, and join; wait to be accepted.
+//    products' passes, timing the load, and join with its identity; wait
+//    to be accepted. A stage that does not open, or whose layers cannot be
+//    digested, leaves the run instead (kLeave). The first frame announced
+//    is the run's frame in progress, synced straight from the load.
 // 2. On a thread of its own, the frames: the calling thread hands it each
 //    frame announced. It syncs the first frame announced, its feeds
 //    prepared, so that the stage's products take theirs as they sync.
@@ -19,7 +22,10 @@
 //    announced, so that it does not cut short the frame rendering.
 // 3. Meanwhile, on the calling thread, hand each block received to its
 //    product frame's feed: a block of a later product, or an empty one,
-//    ends the feeds of the products before it, or its own.
+//    ends the feeds of the products before it, or its own; and a frame
+//    announced ends every feed of the frame before, if the devices are
+//    still on it. A commit that cannot be sent is the connection's
+//    failure, which this thread sees.
 // 4. Each feed is a BlockFeed whose own requests are not sent: FrameFeeds
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
@@ -85,6 +91,7 @@
 #include "umbra/remote/blocks.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -194,7 +201,7 @@ class FrameFeeds final : public device::ProductPasses {
     next_.clear();
     next_films_.clear();
     while (feeds_.size() < products) {
-      feeds_.push_back(std::make_unique<NodeFeed>(*this, feeds_.size()));
+      feeds_.push_back(NewFeed(feeds_.size()));
     }
     films_.resize(feeds_.size());
     given_.assign(feeds_.size(), 0);
@@ -256,12 +263,30 @@ class FrameFeeds final : public device::ProductPasses {
     return heartbeat;
   }
 
-  // Ends every feed at once: the devices take nothing more, and a film
+  // Frame `frame` is announced: the frame begun last, when it is older,
+  // has no pass left for the render node, which the coordinator has moved
+  // on from, so each of its feeds ends, and its devices leave it once they
+  // have rendered what they hold.
+  void Announced(std::uint32_t frame) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    if (frame <= frame_) {
+      return;
+    }
+    for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+      feed->blocks().Give({.first = 0, .end = 0});
+    }
+  }
+
+  // Ends every feed at once, those of the frame syncing and those made
+  // from now on included: the devices take nothing more, and a film
   // waiting to be let go is not sent.
   void Stop() UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
       for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+        feed->blocks().Stop();
+      }
+      for (const std::unique_ptr<NodeFeed>& feed : next_) {
         feed->blocks().Stop();
       }
       stopped_ = Stopped::kYes;
@@ -422,11 +447,22 @@ class FrameFeeds final : public device::ProductPasses {
   // the `index`th product.
   void GrowNext(std::size_t index) UMBRA_REQUIRES(mutex_) {
     while (next_.size() <= index) {
-      next_.push_back(std::make_unique<NodeFeed>(*this, next_.size()));
+      next_.push_back(NewFeed(next_.size()));
     }
     if (next_films_.size() <= index) {
       next_films_.resize(index + 1);
     }
+  }
+
+  // A feed of the `index`th product, which gives nothing once the feeds
+  // are stopped.
+  [[nodiscard]] std::unique_ptr<NodeFeed> NewFeed(std::size_t index)
+      UMBRA_REQUIRES(mutex_) {
+    auto feed = std::make_unique<NodeFeed>(*this, index);
+    if (stopped_ == Stopped::kYes) {
+      feed->blocks().Stop();
+    }
+    return feed;
   }
 
   // The time, as the clock tells it.
@@ -756,6 +792,7 @@ class FrameService {
       connection_->Close();
       return RunEnd::kFailed;
     }
+    feeds_->Announced(frame->frame);
     {
       const std::scoped_lock lock(mutex_);
       announced_.push_back(*std::move(frame));
@@ -846,6 +883,9 @@ class FrameService {
     }
     const auto fit = static_cast<std::uint32_t>(
         std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
+    // A commit that cannot be said is the connection's failure, which the
+    // calling thread sees and ends the run for: the frame goes on until
+    // then.
     if (auto sent = outbox_->Post([&](cluster::Connection& connection) {
           return Send(connection, CommittedFrame{
                                       .frame = number,
@@ -853,7 +893,8 @@ class FrameService {
                                   });
         });
         !sent.has_value()) {
-      return sent;
+      UMBRA_LOG_DEBUG(kCluster, "the commit of frame {} not sent: {}", number,
+                      sent.error().message());
     }
     feeds_->Committed(fit);
     next_ = std::unexpected(
@@ -879,10 +920,16 @@ class FrameService {
   }
 
   // The frames failed, as `message` says: logs it and has the calling
-  // thread end the run.
-  void Fail(const std::string& message) {
+  // thread end the run. Once the run has ended, a frame cut short by its
+  // end is no failure: its message is only a debug line.
+  void Fail(const std::string& message) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    if (ended_ == Ended::kYes) {
+      UMBRA_LOG_DEBUG(kCluster, "after the run's end: {}", message);
+      return;
+    }
     UMBRA_LOG_WARNING(kCluster, "{}", message);
-    SetState(FrameState::kFailed);
+    state_ = FrameState::kFailed;
   }
 
   // Ends the run as `how`: the feeds hand out nothing more, the frame's
@@ -971,16 +1018,32 @@ std::optional<RunEnd> AwaitAcceptance(cluster::Connection& connection) {
   return std::nullopt;
 }
 
+// Leaves the run of the coordinator on `connection` before joining it, for
+// `reason`, which it warns of: says why (kLeave) and closes the connection.
+RunEnd LeaveBeforeJoining(cluster::Connection& connection,
+                          const std::string& reason) {
+  UMBRA_LOG_WARNING(kCluster, "Cannot take part in the run: {}", reason);
+  if (auto sent = Send(connection, NodeLeave{.reason = reason});
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}", sent.error().message());
+  }
+  connection.Close();
+  return RunEnd::kFailed;
+}
+
 // Joins the run `run` of the coordinator of `link`, whose control
-// connection is open, as `node`, whose stage took `load_time` to open, and
-// waits to be accepted; gives how the run ends when it is not.
+// connection is open, as `node`, whose stage, of identity `identity`, took
+// `load_time` to open, and waits to be accepted; gives how the run ends
+// when it is not.
 std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
                            const RunMessage& run,
+                           render::StageIdentity identity,
                            std::chrono::nanoseconds load_time) {
   cluster::Connection& connection = *link.control;
   const NodeJoin join{
       .host = node.host,
       .devices = node.devices,
+      .identity = std::move(identity),
       .load_time = load_time,
   };
   if (!Send(connection, join).has_value()) {
@@ -1013,13 +1076,18 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   auto stage = open(run->scene, run->settings, feeds);
   const auto loaded = clock();
   if (!stage.has_value()) {
-    UMBRA_LOG_WARNING(kCluster, "Cannot open {}: {}", run->scene,
-                      stage.error().message());
-    connection.Close();
-    return RunEnd::kFailed;
+    return LeaveBeforeJoining(
+        connection,
+        std::format("cannot open {}: {}", run->scene, stage.error().message()));
+  }
+  auto identity = (*stage)->Identity();
+  if (!identity.has_value()) {
+    return LeaveBeforeJoining(
+        connection, std::format("cannot digest the layers of {}: {}",
+                                run->scene, identity.error().message()));
   }
   if (const auto refused = Join(
-          link, node, *run,
+          link, node, *run, *std::move(identity),
           std::chrono::duration_cast<std::chrono::nanoseconds>(loaded - start));
       refused.has_value()) {
     return *refused;

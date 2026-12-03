@@ -18,4 +18,5 @@ umbra_add_module(
   DEPENDS
   core
   cluster
-  device)
+  device
+  render)

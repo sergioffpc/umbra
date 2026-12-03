@@ -8,10 +8,16 @@
 // A render node renders on its own machine's devices from a stage it opens
 // itself: no scene crosses the network. Given the run (kRun), it opens the
 // scene's file by the path the coordinator gives, from the same file
-// system, and joins (kJoin) with its host, its devices and how long the
-// load took. Once accepted, it renders each frame the coordinator announces
-// (kFrame): it commits the frame, synced already, on every device, each
-// device that the frame's render data does not fit sitting it out
+// system, and joins (kJoin) with its host, its devices, the identity of the
+// stage it opened and how long the load took; one that cannot open the
+// stage, or digest its layers, leaves (kLeave) instead, saying why. The
+// coordinator accepts it (kAccepted) only when the identity is its own, and
+// refuses it (kRefused) otherwise, saying what differs, which the render
+// node warns of. A render node may join at any time: the run tells it the
+// frame in progress, which it is announced next, and it syncs that frame
+// straight from the load. Once accepted, it renders each frame the coordinator
+// announces (kFrame): it commits the frame, synced already, on every device,
+// each device that the frame's render data does not fit sitting it out
 // (kCommitted), then asks for blocks of passes (kBlockRequest) and feeds them
 // to its devices through one feed per product frame
 // (include/umbra/remote/blocks.h). Its devices take batches from the feeds as
@@ -33,6 +39,11 @@
 //   host      sync N+1 ──┐              sync N+2 ──┐
 //   devices   render N ──────┤ commit N+1, render N+1 ──┤ commit N+2 …
 //                            kFrame N+1                 kFrame N+2
+//
+// A render node that joined at the end of a frame may be on it still,
+// asking for passes it has none left of, when the next is announced: the
+// announcement ends the frame's feeds, and its devices leave it, as the
+// coordinator has.
 //
 // The products the coordinator announces must be those the render node's
 // own sync evaluated, path by path, in order: otherwise the two read
@@ -90,6 +101,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -108,6 +120,13 @@ class NodeStage {
   NodeStage(NodeStage&&) = delete;
   NodeStage& operator=(NodeStage&&) = delete;
   virtual ~NodeStage() = default;
+
+  // The identity of the stage it opened: a digest of each layer it used,
+  // and of the color configuration (include/umbra/render/stage_identity.h),
+  // which the coordinator compares with its own. Fails when a layer cannot
+  // be read.
+  [[nodiscard]] virtual std::expected<render::StageIdentity, core::Error>
+  Identity() const = 0;
 
   // Syncs the stage at `time_code`, none for the default time, on the host
   // alone: the devices, which may render the frame before, are not
@@ -152,8 +171,8 @@ enum class RunEnd : std::uint8_t {
   kRefused,
   // The connection closed or failed before the run ended.
   kCoordinatorLost,
-  // The render node could not open the stage or render a frame: it
-  // closed the connection.
+  // The render node could not open the stage or render a frame: it left
+  // the run, saying why, and closed the connection.
   kFailed,
 };
 

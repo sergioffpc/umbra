@@ -12,6 +12,7 @@ umbra_add_module(
   coordinator.cc
   film_display.cc
   film_fold.cc
+  members.cc
   product_progress.cc
   products.cc
   DEPENDS

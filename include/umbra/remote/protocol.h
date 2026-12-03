@@ -8,9 +8,13 @@
 // run, the frames, the blocks of passes and the partial films do.
 //
 //   coordinator                                  render node
-//   kRun: scene, settings, frames, T     ──────►  opens the stage
-//                                        ◄──────  kJoin: host, devices, load
-//   kAccepted                            ──────►
+//   kRun: scene, settings, frames, T,    ──────►  opens the stage
+//         the current frame
+//                                        ◄──────  kJoin: host, devices,
+//                                                 the stage's identity, load
+//                                                 (or kLeave: why it cannot
+//                                                 open the stage)
+//   kAccepted, or kRefused: why          ──────►
 //   kFrame: number, time code, products  ──────►  commits the frame it
 //                                                 synced while the one
 //                                                 before rendered
@@ -67,6 +71,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -120,6 +125,9 @@ struct NodeJoin {
   std::string host;
   // The devices it renders on, in its order.
   std::vector<NodeDevice> devices;
+  // The identity of the stage it opened, which the coordinator compares
+  // with its own.
+  render::StageIdentity identity;
   // How long opening the stage took it.
   std::chrono::nanoseconds load_time{};
 };

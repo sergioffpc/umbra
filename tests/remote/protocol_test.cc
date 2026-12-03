@@ -65,20 +65,26 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->current_frame, 2U);
 }
 
-TEST(ProtocolTest, AJoinReadsBackWithItsDevices) {
+TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.worker,
-                   NodeJoin{
-                       .host = "render-02",
-                       .devices = {{.name = "cpu0",
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 64},
-                                   {.name = "gpu0",
-                                    .kind = device::DeviceKind::kGpu,
-                                    .memory_bytes = 24}},
-                       .load_time = std::chrono::milliseconds(1500),
-                   })
-                  .has_value());
+  ASSERT_TRUE(
+      Send(*pair.worker,
+           NodeJoin{
+               .host = "render-02",
+               .devices = {{.name = "cpu0",
+                            .kind = device::DeviceKind::kCpu,
+                            .memory_bytes = 64},
+                           {.name = "gpu0",
+                            .kind = device::DeviceKind::kGpu,
+                            .memory_bytes = 24}},
+               .identity =
+                   {.layers = {{.identifier = "/shots/a.usda", .sha1 = "aaaa"},
+                               {.identifier = "anon:0x1", .sha1 = "bbbb"}},
+                    .color_config = {.source = "/ocio/config.ocio",
+                                     .sha1 = "cccc"}},
+               .load_time = std::chrono::milliseconds(1500),
+           })
+          .has_value());
 
   const auto join = ReadJoin(Next(*pair.coordinator, MessageKind::kJoin));
   ASSERT_TRUE(join.has_value()) << join.error().message();
@@ -87,6 +93,11 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevices) {
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, device::DeviceKind::kGpu);
   EXPECT_EQ(join->devices.at(1).memory_bytes, 24U);
+  ASSERT_EQ(join->identity.layers.size(), 2U);
+  EXPECT_EQ(join->identity.layers.at(1).identifier, "anon:0x1");
+  EXPECT_EQ(join->identity.layers.at(1).sha1, "bbbb");
+  EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
+  EXPECT_EQ(join->identity.color_config.sha1, "cccc");
   EXPECT_EQ(join->load_time, std::chrono::milliseconds(1500));
 }
 

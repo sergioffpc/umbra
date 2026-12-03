@@ -133,6 +133,13 @@ on from one coordinator to the next
 docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 _Avoid:_ node, render node, server
 
+**Stage identity**:
+What makes two processes render the same scene: the SHA-1 of each layer of
+the stage, by its identifier, and of the OpenColorIO config its colors
+convert through. A coordinator accepts a render node only when the identity
+of the stage it opened is its own, and a checkpoint records the layers'
+digests (docs/adr/0035-only-the-render-node-renders.md).
+
 **Block of passes**:
 A range of sample passes a worker takes from the coordinator's counter at
 once, large enough to keep its devices busy for about half a second. Its

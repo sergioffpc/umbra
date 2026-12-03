@@ -10,17 +10,43 @@
 // (include/umbra/remote/render_node.h); the messages between them are in
 // include/umbra/remote/protocol.h.
 //
+// Joining. Any number of render nodes take part in a run, and each may
+// join at any time: the coordinator listens for them throughout. As one
+// connects, it is sent the run (kRun), with the frame in progress, and
+// opens the stage itself, which may take minutes, while the others render
+// on. It then joins (kJoin) with the identity of the stage it opened: the
+// digest of each layer it used, and of its color configuration
+// (include/umbra/render/stage_identity.h). The coordinator computed its own
+// as it opened the stage, and accepts the render node (kAccepted) only when
+// the two are the same; otherwise the render node would render another
+// scene, and a film of its passes folded with the others' would be an
+// image of neither. So it refuses it (kRefused), saying what differs, warns
+// naming the render node and the difference, and closes its connection. A
+// render node that cannot open the stage leaves (kLeave), saying why,
+// which the coordinator warns of as of a refusal. One of another build or
+// protocol version is refused before, by the greetings
+// (include/umbra/cluster/transport.h). An accepted render node is
+// announced the current frame (kFrame), which it syncs straight from the
+// load, commits, and asks for passes of, as every other render node does.
+// A render node is named in the coordinator's lines by the number its
+// welcome gave it, and its host once it has joined: "render node 2
+// (render-02)".
+//
 // Handing out passes. Each product frame keeps a pass counter of the
 // passes not yet handed out (include/umbra/device/pass_counter.h). A render
 // node asks for passes while it holds fewer than its devices that fit the
-// frame (kCommitted); the
-// coordinator answers with a block of the oldest product of the current
-// frame that has passes left: a range of consecutive passes, those the
-// render node renders in T at its rate on that product, at least one, at
-// most those left. Once a block takes a product's last pass, an empty
-// block of it follows, which tells the render node to finish what it
-// holds of the product. A request the frame has no pass left for waits
-// for the next frame.
+// frame (kCommitted); the coordinator answers whichever render node asks,
+// in the order the requests come, with a block of the oldest product of
+// the current frame that has passes left: a range of consecutive passes,
+// those the render node renders in T at its rate on that product, at least
+// one, at most those left. No pass is kept for a render node, slow or fast:
+// which ones are slow is for the figures to show. Once a block takes a
+// product's last pass, an empty block of it goes to every render node,
+// which tells each to finish what it holds of the product, and of those
+// before it. A request the frame has no pass left for is answered by an
+// empty block of the frame's last product, so that its render node
+// finishes what it holds, and then waits: the next frame's announcement
+// answers it.
 //
 // The size of a block. The coordinator measures a rate per render node
 // and product, in passes per second, from the partial films the render
@@ -73,8 +99,9 @@
 // second between two films; the lines show in the same order as the
 // display.
 //
-// This is an early slice of the coordinator: one render node, which it
-// waits for; a render node lost fails the run.
+// This is an early slice of the coordinator: it waits for the first render
+// node as long as it takes, and a render node lost, or that leaves once
+// accepted, fails the run.
 
 #ifndef UMBRA_COORDINATOR_COORDINATOR_H_
 #define UMBRA_COORDINATOR_COORDINATOR_H_
@@ -94,6 +121,7 @@
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/render/display.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -159,31 +187,53 @@ struct RenderNodeFigures {
   std::vector<remote::CommittedFrame> commits;
 };
 
+// A render node that took no part in the run: refused, or unable to open
+// the stage.
+struct TurnedAway {
+  // Its number in the run.
+  std::uint32_t number = 0;
+  // Its host, once it said it; empty when it left before joining.
+  std::string host;
+  // Why, as both ends warned of it.
+  std::string reason;
+};
+
 // What a run did.
 struct RunFigures {
   // Every product frame, frame after frame, each in the products' order.
   std::vector<ProductFrameFigures> products;
   // The render nodes that joined, in the order they did.
   std::vector<RenderNodeFigures> render_nodes;
+  // The render nodes refused, or that could not open the stage, in the
+  // order they were.
+  std::vector<TurnedAway> turned_away;
   // The bytes reserved for the two films of each product, by its index:
   // twice its largest frame's.
   std::vector<std::uint64_t> film_bytes;
 };
 
-// Runs `request`'s render with the render node that connects to `listener`
-// first: opens the stage as a render node does, reads the settings at every
-// frame and reserves the products' films, logging the memory at info, waits
-// for the render node, sends it the run and accepts it; then, frame by
-// frame, announces the frame, hands out its passes, folds the films, and
-// denoises and writes its products while the next frame renders, as
-// described above, calling the request's `writing`, if any, as each write
-// starts; ends the run (kEnd) once the last frame is written. `clock`
-// times the films' rates. Logs at info as the render
-// node joins and each product is written. Fails with the error of reading the
-// stage or its settings, as ProductsOf (include/umbra/coordinator/products.h)
-// fails, with kOutOfRange when the films cannot be reserved, with kUnavailable
-// when the render node is lost, sends a malformed message or a film that does
-// not fit its product, and with the denoise's or a write's error.
+// The identity of the stage of the file `scene`, opened as Coordinate opens
+// it, which a render node's must match to take part in its run. Fails as
+// opening the stage does, and when a layer cannot be read.
+[[nodiscard]] std::expected<render::StageIdentity, core::Error> StageIdentityOf(
+    const std::string& scene);
+
+// Runs `request`'s render with the render nodes that connect to `listener`:
+// opens the stage as a render node does and computes its identity, reads
+// the settings at every frame and reserves the products' films, logging the
+// memory at info; then, frame by frame, announces the frame, hands out its
+// passes, folds the films, and denoises and writes its products while the
+// next frame renders, as described above, calling the request's `writing`,
+// if any, as each write starts, and accepting or refusing the render nodes
+// as they join; ends the run (kEnd) once the last frame is written.
+// `clock` times the films' rates. Logs at info as a render node joins and
+// each product is written, and at warning as one is refused or cannot open
+// the stage. Fails with the error of reading the stage or its settings, as
+// ProductsOf (include/umbra/coordinator/products.h) fails, with kOutOfRange
+// when the films cannot be reserved, with kUnavailable when the listener
+// fails, or an accepted render node is lost, leaves, sends a malformed
+// message or a film that does not fit its product, and with the denoise's
+// or a write's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,
     const remote::Clock& clock = remote::SteadyClock());

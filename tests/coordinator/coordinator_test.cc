@@ -37,6 +37,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -70,6 +71,7 @@
 #include "umbra/remote/render_node.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/render_product.h"
+#include "umbra/render/stage_identity.h"
 
 namespace umbra::coordinator {
 namespace {
@@ -181,6 +183,10 @@ class SessionStage final : public remote::NodeStage {
   explicit SessionStage(std::unique_ptr<delegate::Session> session)
       : session_(std::move(session)) {}
 
+  std::expected<render::StageIdentity, core::Error> Identity() const override {
+    return render::IdentityOf(session_->Layers());
+  }
+
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> time_code) override {
     if (auto started = session_->StartFrame(time_code); !started) {
@@ -224,15 +230,18 @@ class SessionStage final : public remote::NodeStage {
   std::unique_ptr<delegate::Session> session_;
 };
 
-// A render node of `devices`, by default one CPU device, cpu0, which runs a
-// run of the coordinator of `network` on a thread of its own until it ends,
-// writing its own product files, if any, in `directory`.
+// A render node of host `host` and `devices`, by default one CPU device,
+// cpu0, which runs a run of the coordinator of `network` on a thread of its
+// own until it ends, writing its own product files, if any, in
+// `directory`.
 class TestRenderNode {
  public:
   TestRenderNode(cluster::InMemoryNetwork& network,
                  std::filesystem::path directory, remote::Clock clock,
-                 std::vector<device::Device*> devices = {})
-      : directory_(std::move(directory)),
+                 std::vector<device::Device*> devices = {},
+                 std::string host = "render-01")
+      : host_(std::move(host)),
+        directory_(std::move(directory)),
         devices_(devices.empty() ? std::vector<device::Device*>{&device_}
                                  : std::move(devices)),
         thread_([this, &network, clock = std::move(clock)] {
@@ -241,7 +250,7 @@ class TestRenderNode {
             ADD_FAILURE() << link.error().message();
             return;
           }
-          remote::RenderNode node{.host = "render-01", .devices = {}};
+          remote::RenderNode node{.host = host_, .devices = {}};
           for (const device::Device* const device : devices_) {
             node.devices.push_back({.name = std::string(device->name()),
                                     .kind = device::DeviceKind::kCpu,
@@ -275,6 +284,7 @@ class TestRenderNode {
   }
 
  private:
+  std::string host_;
   std::filesystem::path directory_;
   device::cpu::CpuDevice device_{0};
   std::vector<device::Device*> devices_;
@@ -739,15 +749,17 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   // Joins with one device, commits the frame, and takes every pass: six of
   // the beauty, three of the aux, a block of one at a time.
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(remote::Send(connection,
-                           remote::NodeJoin{
-                               .host = "scripted",
-                               .devices = {{.name = "cpu0",
-                                            .kind = device::DeviceKind::kCpu,
-                                            .memory_bytes = 0}},
-                               .load_time = {},
-                           })
-                  .has_value());
+  ASSERT_TRUE(
+      remote::Send(connection,
+                   remote::NodeJoin{
+                       .host = "scripted",
+                       .devices = {{.name = "cpu0",
+                                    .kind = device::DeviceKind::kCpu,
+                                    .memory_bytes = 0}},
+                       .identity = *StageIdentityOf((*local)->scene().string()),
+                       .load_time = {},
+                   })
+          .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
   ASSERT_TRUE(remote::Send(connection,
@@ -845,15 +857,17 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   cluster::Connection& connection = *link->control;
 
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(remote::Send(connection,
-                           remote::NodeJoin{
-                               .host = "scripted",
-                               .devices = {{.name = "cpu0",
-                                            .kind = device::DeviceKind::kCpu,
-                                            .memory_bytes = 0}},
-                               .load_time = {},
-                           })
-                  .has_value());
+  ASSERT_TRUE(
+      remote::Send(connection,
+                   remote::NodeJoin{
+                       .host = "scripted",
+                       .devices = {{.name = "cpu0",
+                                    .kind = device::DeviceKind::kCpu,
+                                    .memory_bytes = 0}},
+                       .identity = *StageIdentityOf((*local)->scene().string()),
+                       .load_time = {},
+                   })
+          .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   constexpr std::uint64_t kFloats = 24 * 16 * 4;
   // Frame 0, whole in one film of each product.
@@ -906,6 +920,236 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
 
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->products.size(), 4U);
+}
+
+TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode first(network, (*local)->directory() / "first",
+                       clock.AsClock(), {}, "render-01");
+  TestRenderNode second(network, (*local)->directory() / "second",
+                        clock.AsClock(), {}, "render-02");
+  const auto figures =
+      Coordinate(network, {
+                              .scene = (*local)->scene().string(),
+                              .settings = {},
+                              .directory = out.string(),
+                              .frames = {1.0, 2.0},
+                              .film_interval = std::chrono::seconds(1),
+                              .display = nullptr,
+                              .writing = {},
+                          });
+  EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
+  EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  // Both joined; which rendered what depends on when each did, which the
+  // scripted render nodes of tests/coordinator/blocks_test.cc pin down.
+  EXPECT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->turned_away.empty());
+  ASSERT_EQ(figures->products.size(), 4U);
+  for (const ProductFrameFigures& product : figures->products) {
+    const std::uint32_t samples = product.product == 0 ? 6 : 3;
+    EXPECT_EQ(product.passes_folded, samples) << product.file;
+    EXPECT_EQ(product.folded,
+              device::PassRanges({{.first = 0, .end = samples}}))
+        << product.file;
+  }
+  for (const int frame : {1, 2}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
+  }
+}
+
+// A coordinator of `local`'s stage, writing in `out`, of one frame, on a
+// thread of its own.
+class CoordinatorThread {
+ public:
+  CoordinatorThread(cluster::InMemoryNetwork& network, const StageRender& local,
+                    const std::filesystem::path& out)
+      : thread_([this, &network, scene = local.scene().string(),
+                 directory = out.string()] {
+          figures_ =
+              Coordinate(network, {
+                                      .scene = scene,
+                                      .settings = {},
+                                      .directory = directory,
+                                      .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                  });
+        }) {}
+
+  // Waits for the run to end, and gives what it did.
+  std::expected<RunFigures, core::Error> Join() {
+    thread_.join();
+    return figures_;
+  }
+
+ private:
+  std::expected<RunFigures, core::Error> figures_ =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::thread thread_;
+};
+
+// Joins a coordinator of kStage as a render node whose identity `change`
+// makes another, and expects to be refused for the reason `reason` gives
+// of the coordinator's identity; the coordinator's run then goes on with a
+// render node of the same stage.
+void ExpectRefused(
+    const std::function<void(render::StageIdentity&)>& change,
+    const std::function<std::string(const render::StageIdentity&)>& reason) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  cluster::InMemoryNetwork network;
+  CoordinatorThread coordinating(network, **local, out);
+
+  auto link = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  cluster::Connection& connection = *link->control;
+  Expect(connection, cluster::MessageKind::kRun);
+  auto identity = StageIdentityOf((*local)->scene().string());
+  ASSERT_TRUE(identity.has_value()) << identity.error().message();
+  const std::string refused_for = reason(*identity);
+  change(*identity);
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "render-07",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .identity = *std::move(identity),
+                               .load_time = {},
+                           })
+                  .has_value());
+  const auto refusal =
+      remote::ReadRefusal(Expect(connection, cluster::MessageKind::kRefused));
+  ASSERT_TRUE(refusal.has_value());
+  EXPECT_EQ(refusal->reason, refused_for);
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->turned_away.size(), 1U);
+  EXPECT_EQ(figures->turned_away.front().number, 1U);
+  EXPECT_EQ(figures->turned_away.front().host, "render-07");
+  EXPECT_EQ(figures->turned_away.front().reason, refused_for);
+  ASSERT_EQ(figures->render_nodes.size(), 1U);
+  EXPECT_EQ(figures->render_nodes.front().number, 2U);
+}
+
+TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherLayersDigest) {
+  ExpectRefused(
+      [](render::StageIdentity& identity) {
+        ASSERT_FALSE(identity.layers.empty());
+        identity.layers.front().sha1 = std::string(40, '0');
+      },
+      [](const render::StageIdentity& coordinator) {
+        return "another layers' digest: " +
+               coordinator.layers.front().identifier + " differs";
+      });
+}
+
+TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherColorConfiguration) {
+  const auto config = render::ThisColorConfig();
+  ASSERT_TRUE(config.has_value()) << config.error().message();
+  ExpectRefused(
+      [](render::StageIdentity& identity) {
+        identity.color_config = {.source = "/studio/config.ocio",
+                                 .sha1 = std::string(40, '0')};
+      },
+      [&config](const render::StageIdentity& /*coordinator*/) {
+        return "another $OCIO: the coordinator's is " + config->source +
+               ", the render node's /studio/config.ocio";
+      });
+}
+
+// A render node of another protocol version, or of another build, is
+// refused by the greetings, each end naming both; the run goes on with one
+// of this build.
+TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuildOrProtocolVersion) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  cluster::InMemoryNetwork network;
+  CoordinatorThread coordinating(network, **local, out);
+
+  const std::uint32_t other_version = cluster::kProtocolVersion + 1;
+  testing::internal::CaptureStderr();
+  const auto other =
+      network.ConnectSpeaking(cluster::Endpoint{}, other_version);
+  const std::string version_warning = testing::internal::GetCapturedStderr();
+  ASSERT_FALSE(other.has_value());
+  EXPECT_NE(other.error().message().find(std::to_string(other_version)),
+            std::string_view::npos)
+      << other.error().message();
+  EXPECT_NE(version_warning.find(std::to_string(other_version)),
+            std::string::npos)
+      << version_warning;
+
+  const cluster::Build build{.version = "0.0.1", .commit = "0123456789abcdef"};
+  testing::internal::CaptureStderr();
+  const auto older = network.ConnectSpeaking(cluster::Endpoint{},
+                                             cluster::kProtocolVersion, build);
+  const std::string build_warning = testing::internal::GetCapturedStderr();
+  ASSERT_FALSE(older.has_value());
+  EXPECT_NE(older.error().message().find("0123456789abcdef"),
+            std::string_view::npos)
+      << older.error().message();
+  EXPECT_NE(build_warning.find("0123456789abcdef"), std::string::npos)
+      << build_warning;
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->render_nodes.size(), 1U);
+}
+
+// A render node that cannot open the scene at the run's path leaves,
+// saying why, instead of joining; the coordinator keeps its reason, and
+// the run goes on with one that can.
+TEST_F(CoordinatorTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  cluster::InMemoryNetwork network;
+  CoordinatorThread coordinating(network, **local, out);
+
+  auto link = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  const remote::RunEnd end = remote::ServeRun(
+      *link, {.host = "render-09", .devices = {}},
+      [](std::string_view, std::string_view, device::ProductPasses&)
+          -> std::expected<std::unique_ptr<remote::NodeStage>, core::Error> {
+        return std::unexpected(
+            core::Error(core::ErrorCode::kNotFound, "no such file"));
+      });
+  EXPECT_EQ(end, remote::RunEnd::kFailed);
+
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  const auto figures = coordinating.Join();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->turned_away.size(), 1U);
+  EXPECT_EQ(
+      figures->turned_away.front().reason,
+      std::format("cannot open {}: no such file", (*local)->scene().string()));
+  EXPECT_EQ(figures->render_nodes.size(), 1U);
 }
 
 }  // namespace

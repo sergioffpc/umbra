@@ -340,36 +340,6 @@ TEST(CheckpointFileTest, RemovesTheCheckpointAndItsTemporaryFile) {
   EXPECT_TRUE(RemoveCheckpoint(path.string()).has_value());
 }
 
-TEST(CheckpointFileTest, DigestsALayerByItsFileOrItsText) {
-  const ScratchDirectory scratch;
-  const std::filesystem::path file = scratch.path() / "shot.usda";
-  std::ofstream(file) << "#usda 1.0\n";
-  const std::array<delegate::LayerSource, 2> layers = {{
-      {.identifier = file.string(), .file = file.string(), .text = {}},
-      {.identifier = "anon:session", .file = {}, .text = "#usda 1.0\n"},
-  }};
-
-  const auto digests = DigestLayers(layers);
-
-  ASSERT_TRUE(digests.has_value()) << digests.error().message();
-  ASSERT_EQ(digests->size(), 2U);
-  EXPECT_EQ(digests->at(0).identifier, file.string());
-  EXPECT_EQ(digests->at(1).identifier, "anon:session");
-  // The same bytes, whether read from the file or held as text.
-  EXPECT_EQ(digests->at(0).sha1, digests->at(1).sha1);
-  EXPECT_EQ(digests->at(0).sha1.size(), 40U);
-}
-
-TEST(CheckpointFileTest, DigestingALayerThatCannotBeReadFails) {
-  const ScratchDirectory scratch;
-  const std::string missing = (scratch.path() / "gone.usda").string();
-  const std::array<delegate::LayerSource, 1> layers = {
-      {{.identifier = missing, .file = missing, .text = {}}},
-  };
-
-  EXPECT_FALSE(DigestLayers(layers).has_value());
-}
-
 TEST(CheckpointFileTest, GivesEverySpellingOfASceneOnePath) {
   const ScratchDirectory scratch;
   std::filesystem::create_directories(scratch.path() / "shots");

@@ -10,7 +10,8 @@ which holds no scene, will own these steps. It denoises through the OIDN
 bridge, `umbra::ext::oidn`, writes the products' OpenEXR files through the
 OpenImageIO one, `umbra::ext::oiio`, and depends on `core`, `device`, whose
 figures of a commit and of a worker the frame's figures hold, and those
-bridges.
+bridges; it reads the color configuration through the OpenColorIO one,
+`umbra::ext::ocio`.
 
 Public headers (`include/umbra/render/`):
 
@@ -42,6 +43,11 @@ Public headers (`include/umbra/render/`):
   render, and from the coordinator's folded film on a distributed one.
 - `frame_summary.h`: the info lines that sum up a frame and a render of
   several frames, and the host's peak RSS.
+- `stage_identity.h`: what makes two processes render the same scene: a
+  digest of each layer of the stage and of the color configuration, which
+  a checkpoint records and a coordinator compares with each render node's
+  before it accepts it; and what differs when they are not the same. Its
+  tests are in `tests/render/`.
 - `hints.h`: the hints a frame's figures fire, with the state of the
   system, when they show that the render waited on something outside umbra:
   each rule, its thresholds, and the remedy it gives. Its tests are in

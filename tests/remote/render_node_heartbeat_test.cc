@@ -38,6 +38,7 @@
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
+#include "umbra/render/stage_identity.h"
 
 namespace umbra::remote {
 namespace {
@@ -71,6 +72,10 @@ class SteppedClock {
 class TakingStage final : public NodeStage {
  public:
   explicit TakingStage(device::ProductPasses& passes) : passes_(&passes) {}
+
+  std::expected<render::StageIdentity, core::Error> Identity() const override {
+    return render::StageIdentity{};
+  }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> /*time_code*/) override {

@@ -25,13 +25,11 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/film.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
@@ -226,15 +224,6 @@ ext::oiio::ExrLayer LayerOf(const PartVar& part UMBRA_LIFETIMEBOUND) {
   };
 }
 
-// The digest of `layer`: of its file, or of its text. Fails when the file
-// cannot be read.
-std::expected<std::string, Error> DigestOf(const delegate::LayerSource& layer) {
-  if (layer.file.empty()) {
-    return ext::oiio::Sha1(std::as_bytes(std::span(layer.text)));
-  }
-  return ext::oiio::Sha1OfFile(layer.file);
-}
-
 }  // namespace
 
 std::string CanonicalScenePath(std::string_view path) {
@@ -242,21 +231,6 @@ std::string CanonicalScenePath(std::string_view path) {
   const std::filesystem::path canonical =
       std::filesystem::weakly_canonical(std::filesystem::path(path), error);
   return error ? std::string(path) : canonical.string();
-}
-
-std::expected<std::vector<delegate::LayerDigest>, Error> DigestLayers(
-    std::span<const delegate::LayerSource> layers) {
-  std::vector<delegate::LayerDigest> digests;
-  digests.reserve(layers.size());
-  for (const delegate::LayerSource& layer : layers) {
-    auto sha1 = DigestOf(layer);
-    if (!sha1.has_value()) {
-      return std::unexpected(sha1.error());
-    }
-    digests.push_back(
-        {.identifier = layer.identifier, .sha1 = *std::move(sha1)});
-  }
-  return digests;
 }
 
 std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(

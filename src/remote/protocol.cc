@@ -36,6 +36,7 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/render/stage_identity.h"
 #include "wire.h"
 
 namespace umbra::remote {
@@ -56,6 +57,8 @@ constexpr std::uint64_t kDeviceBytes = 8 + 1 + 8;
 constexpr std::uint64_t kStringBytes = 8;
 // Of a time code: its flag, at least.
 constexpr std::uint64_t kTimeCodeBytes = 1;
+// Of a layer's digest: its identifier's length and its SHA-1's, at least.
+constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
 // Of a device's commit: its fit and its bytes held.
 constexpr std::uint64_t kCommitBytes = 1 + 8;
 // Of a count of passes.
@@ -134,6 +137,13 @@ std::expected<void, Error> Send(cluster::Connection& connection,
     out.Put(device.kind);
     out.Put(device.memory_bytes);
   }
+  out.Put<std::uint64_t>(join.identity.layers.size());
+  for (const render::LayerDigest& layer : join.identity.layers) {
+    out.PutString(layer.identifier);
+    out.PutString(layer.sha1);
+  }
+  out.PutString(join.identity.color_config.source);
+  out.PutString(join.identity.color_config.sha1);
   out.Put<std::int64_t>(join.load_time.count());
   return SendWritten(connection, MessageKind::kJoin, out);
 }
@@ -317,6 +327,14 @@ std::expected<NodeJoin, Error> ReadJoin(std::span<const std::byte> payload) {
     device.kind = wire.GetEnum(device::DeviceKind::kGpu);
     device.memory_bytes = wire.Get<std::uint64_t>();
   }
+  const std::uint64_t layers = wire.GetCount(kLayerBytes);
+  for (std::uint64_t index = 0; index < layers && !wire.HasFailed(); ++index) {
+    render::LayerDigest& layer = join.identity.layers.emplace_back();
+    layer.identifier = wire.GetString();
+    layer.sha1 = wire.GetString();
+  }
+  join.identity.color_config.source = wire.GetString();
+  join.identity.color_config.sha1 = wire.GetString();
   join.load_time = std::chrono::nanoseconds(wire.Get<std::int64_t>());
   return Whole(wire, std::move(join), MessageKind::kJoin);
 }

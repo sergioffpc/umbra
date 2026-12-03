@@ -5,7 +5,8 @@ A distributed render's two ends
 `docs/adr/0024-workers-find-their-coordinator-by-mdns.md`): the coordinator's
 workers, which its render drives as one device, and the worker's service of
 its coordinator. It runs over the connections of `cluster`, and depends on
-`core`, `cluster` and `device`.
+`core`, `cluster`, `device`, and `render`, whose stage identity a render
+node joins with.
 
 Public headers (`include/umbra/remote/`):
 
@@ -70,7 +71,9 @@ Public headers (`include/umbra/remote/`):
   of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`),
   beside the workers' path it is to replace: given the run, it opens the
   stage itself through the `NodeStage` its caller opens with the render
-  delegate, joins, and renders each frame announced, synced on the host
+  delegate, joins with the identity of the stage it opened, or leaves,
+  saying why, when it cannot open it or read a layer, and renders each
+  frame announced, from the frame in progress when it joins mid-run, synced on the host
   while the frame before rendered and committed on its devices once
   announced (`docs/adr/0036-frames-render-one-after-another.md`), its
   products checked against the announcement and its products' passes from
@@ -81,9 +84,12 @@ Public headers (`include/umbra/remote/`):
   (`kFilmReady`, then `kFilmSend`), from the merged planes where they lie;
   and every second a heartbeat with the passes its devices have finished
   of each product frame of the current frame, which its feeds count as
-  each batch renders.
+  each batch renders. A frame announced while its devices are still on
+  the one before, as for a render node that joined at its end, ends that
+  one's feeds, so that its devices leave it.
 - `protocol.h`: the messages of a render node's run, one connection per
-  render node, and their layout: the run, the join, the frames, each
+  render node, and their layout: the run, the join with the stage's
+  identity, the refusal, the frames, each
   device's commit, the leave, the requests and blocks of passes, the
   films' authorization, a render node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
