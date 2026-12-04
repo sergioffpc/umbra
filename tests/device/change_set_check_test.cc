@@ -9,6 +9,15 @@
 // held before; and when its digest of what it holds depends on the prims and
 // their values alone, never on the ids the render delegate gave them, so that
 // two commits of one stage can be compared whatever the order of their ids.
+//
+// Its checks of a prim's content are right when a valid prim of each kind
+// passes and each way of breaking one rule fails with the message that
+// names it: a quad prototype with its points, triangles, source faces,
+// normals, primvars of every rate, materials and instances, and its updates
+// by flag; materials and their nodes, textures, cameras, and lights of
+// every shape with their IES profiles, tilt factors and portals. Each test
+// breaks one member of a change set that otherwise passes, so that the
+// rule it breaks is the one the message names.
 
 #include "umbra/device/change_set_check.h"
 
@@ -17,11 +26,16 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "faulty_change_sets.h"
 #include "umbra/core/error.h"
+#include "umbra/core/log.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 
@@ -155,6 +169,857 @@ TEST(ChangeSetCheckTest, DigestsThePrimsWhateverTheirIds) {
   ASSERT_TRUE(third.Check(Adding(refocused, 2)).has_value());
   EXPECT_EQ(first.HeldDigest(), second.HeldDigest());
   EXPECT_NE(first.HeldDigest(), third.HeldDigest());
+}
+
+// Expects `checked` to have failed with kInternal and `message`.
+void ExpectInconsistent(const std::expected<void, core::Error>& checked,
+                        std::string_view message) {
+  ASSERT_FALSE(checked.has_value()) << "expected: " << message;
+  EXPECT_EQ(checked.error().code(), core::ErrorCode::kInternal);
+  EXPECT_EQ(checked.error().message(), message);
+}
+
+// Expects `checked` to have passed, or shows the inconsistency it found.
+void ExpectPassed(const std::expected<void, core::Error>& checked) {
+  EXPECT_TRUE(checked.has_value()) << checked.error().message();
+}
+
+// A primvar named `name`, at `rate`, of `components` numbers per value:
+// `floats` or `integers`, and `indices` when per corner.
+Primvar PrimvarOf(std::string_view name, PrimvarRate rate,
+                  std::uint32_t components, std::span<const float> floats = {},
+                  std::span<const std::int32_t> integers = {},
+                  std::span<const std::uint32_t> indices = {}) {
+  return {
+      .name = name,
+      .rate = rate,
+      .components = components,
+      .floats = floats,
+      .integers = integers,
+      .indices = indices,
+  };
+}
+
+// A node of one MaterialX surface shader, which reads nothing.
+const std::array<MaterialNode, 1> kSurfaceNode = {
+    MaterialNode{
+        .name = "surface",
+        .kind = ShaderKind::kMaterialX,
+        .shader = "ND_standard_surface_surfaceshader",
+        .parameters = {},
+        .connections = {},
+    },
+};
+
+// The material `id` at `path`, its surface `nodes`' first.
+MaterialNetwork MaterialAt(MaterialId id, std::string_view path,
+                           std::span<const MaterialNode> nodes = kSurfaceNode) {
+  return {
+      .id = id,
+      .path = path,
+      .nodes = nodes,
+      .surface = {.node = 0, .name = "out"},
+  };
+}
+
+// The arrays of a quad, two triangles of one polygon of four points, each
+// aligned to kBufferAlignment as a change set's must be, and the views a
+// prototype makes of them.
+struct Quad {
+  alignas(kBufferAlignment) std::array<Float3, 4> points = {{
+      {.value = Imath::V3f(0.0F, 0.0F, 0.0F)},
+      {.value = Imath::V3f(1.0F, 0.0F, 0.0F)},
+      {.value = Imath::V3f(1.0F, 1.0F, 0.0F)},
+      {.value = Imath::V3f(0.0F, 1.0F, 0.0F)},
+  }};
+  // Three points: another number of points than the quad's.
+  alignas(kBufferAlignment) std::array<Float3, 3> three_points{};
+  // The two triangles, both wound counterclockwise seen from +Z.
+  alignas(kBufferAlignment) std::array<Triangle, 2> triangles = {{
+      {0, 1, 2},
+      {0, 2, 3},
+  }};
+  // Both triangles come from polygon 0.
+  alignas(kBufferAlignment) std::array<std::uint32_t, 2> source_faces = {0, 0};
+  // The one polygon, of four vertices.
+  alignas(kBufferAlignment) std::array<std::uint32_t, 1> face_vertex_counts = {
+      4};
+  // One normal per point, up the Z axis.
+  alignas(kBufferAlignment) std::array<float, 12> normals = {
+      0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 1.0F};
+  // Numbers for the primvars the tests make.
+  alignas(kBufferAlignment) std::array<float, 8> floats{};
+  alignas(kBufferAlignment) std::array<std::int32_t, 4> integers{};
+  // Three indices per triangle, of a per-corner primvar.
+  alignas(kBufferAlignment) std::array<std::uint32_t, 6> corners = {0, 1, 2,
+                                                                    0, 2, 3};
+  // Material 0, which the check holds from SetUp.
+  alignas(kBufferAlignment) std::array<MaterialId, 1> materials = {
+      MaterialId{0}};
+  // Each triangle's material: the first of materials.
+  alignas(kBufferAlignment) std::array<std::uint32_t, 2> triangle_materials = {
+      0, 0};
+  // One transform, the identity.
+  alignas(kBufferAlignment) std::array<Imath::M44d, 1> transforms{};
+  // The one motion sample of the points.
+  std::array<std::span<const Float3>, 1> samples{};
+  // Two motion samples, of four and of three points.
+  std::array<std::span<const Float3>, 2> uneven_samples{};
+  // The one instance, at the identity.
+  std::array<Instance, 1> instances{};
+};
+
+// Tests of the prims a change set adds or updates, each of which breaks one
+// rule of a valid change set. The check starts holding material 0 of two
+// material ids, so that a prototype may read it and material 1 is not
+// held.
+class PrimCheckTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    quad_.samples = {quad_.points};
+    quad_.uneven_samples = {quad_.points, quad_.three_points};
+    quad_.instances = {
+        Instance{.object_to_world = quad_.transforms, .primvars = {}}};
+    const std::array<MaterialNetwork, 1> materials = {
+        MaterialAt(MaterialId{0}, "/Looks/grey")};
+    ChangeSet changes;
+    changes.ids.materials = 2;
+    changes.materials.added = materials;
+    ExpectPassed(check_.Check(changes));
+  }
+
+  // The quad at /quad, as prototype 0: every check passes it.
+  [[nodiscard]] Prototype QuadPrototype() const {
+    return {
+        .id = PrototypeId{0},
+        .path = "/quad",
+        .points = quad_.samples,
+        .triangles = quad_.triangles,
+        .source_faces = quad_.source_faces,
+        .face_vertex_counts = quad_.face_vertex_counts,
+        .normals =
+            {
+                .name = "normals",
+                .rate = PrimvarRate::kPerVertex,
+                .components = 3,
+                .floats = quad_.normals,
+                .integers = {},
+                .indices = {},
+            },
+        .primvars = {},
+        .sidedness = Sidedness::kSingleSided,
+        .materials = quad_.materials,
+        .triangle_materials = quad_.triangle_materials,
+        .instances = quad_.instances,
+        .emission = std::nullopt,
+    };
+  }
+
+  // Checks a change set that adds `prototype`, the one prototype id.
+  [[nodiscard]] std::expected<void, core::Error> Add(
+      const Prototype& prototype) {
+    const std::array<Prototype, 1> added = {prototype};
+    ChangeSet changes;
+    changes.ids.prototypes = 1;
+    changes.ids.materials = 2;
+    changes.prototypes.added = added;
+    return check_.Check(changes);
+  }
+
+  // Checks a change set that adds the quad `primvar` is a primvar of.
+  [[nodiscard]] std::expected<void, core::Error> AddWith(
+      const Primvar& primvar) {
+    const std::array<Primvar, 1> primvars = {primvar};
+    Prototype prototype = QuadPrototype();
+    prototype.primvars = primvars;
+    return Add(prototype);
+  }
+
+  // Checks a change set that updates prototype 0 with `prototype`, its
+  // `flags` naming what changed.
+  [[nodiscard]] std::expected<void, core::Error> Update(
+      const Prototype& prototype, ChangeFlags flags) {
+    const std::array<UpdatedPrototype, 1> updated = {
+        UpdatedPrototype{.prototype = prototype, .changes = flags}};
+    ChangeSet changes;
+    changes.ids.prototypes = 1;
+    changes.ids.materials = 2;
+    changes.prototypes.updated = updated;
+    return check_.Check(changes);
+  }
+
+  // Prototype 0 at /quad, giving no member: what an update fills in.
+  [[nodiscard]] static Prototype EmptyUpdate() {
+    Prototype prototype;
+    prototype.id = PrototypeId{0};
+    prototype.path = "/quad";
+    return prototype;
+  }
+
+  // The arrays the quad's views point into, which a test may break.
+  Quad quad_;
+  // The check under test, holding material 0.
+  ChangeSetCheck check_;
+};
+
+TEST_F(PrimCheckTest, PassesTheQuad) { ExpectPassed(Add(QuadPrototype())); }
+
+TEST_F(PrimCheckTest, FailsAPrototypeWithoutPoints) {
+  Prototype prototype = QuadPrototype();
+  prototype.points = {};
+  ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no points");
+}
+
+TEST_F(PrimCheckTest, FailsMotionSamplesOfOtherCounts) {
+  Prototype prototype = QuadPrototype();
+  prototype.points = quad_.uneven_samples;
+  ExpectInconsistent(Add(prototype),
+                     "prototype 0 (/quad): motion samples of 4 and 3 points");
+}
+
+TEST_F(PrimCheckTest, FailsATriangleOfAPointNotHeld) {
+  quad_.triangles.back() = {0, 2, 4};
+  ExpectInconsistent(
+      Add(QuadPrototype()),
+      "prototype 0 (/quad): a triangle indexes a point not below 4");
+}
+
+TEST_F(PrimCheckTest, FailsASourceFaceMissing) {
+  Prototype prototype = QuadPrototype();
+  prototype.source_faces = std::span(quad_.source_faces).first(1);
+  ExpectInconsistent(Add(prototype),
+                     "prototype 0 (/quad): 1 source faces, for 2 triangles");
+}
+
+TEST_F(PrimCheckTest, FailsASourceFacePastThePolygons) {
+  quad_.source_faces.back() = 1;
+  ExpectInconsistent(Add(QuadPrototype()),
+                     "prototype 0 (/quad): a source face not below 1");
+}
+
+TEST_F(PrimCheckTest, FailsConstantNormals) {
+  Prototype prototype = QuadPrototype();
+  prototype.normals.rate = PrimvarRate::kConstant;
+  ExpectInconsistent(
+      Add(prototype),
+      "prototype 0 (/quad): its normals are not three floats at a "
+      "rate but constant");
+}
+
+TEST_F(PrimCheckTest, FailsNormalsFewerThanThePoints) {
+  Prototype prototype = QuadPrototype();
+  prototype.normals.floats = std::span(quad_.normals).first(9);
+  ExpectInconsistent(
+      Add(prototype),
+      "prototype 0 (/quad): primvar normals has 3 values, 4 needed");
+}
+
+TEST_F(PrimCheckTest, PassesAPrimvarOfEachRate) {
+  ExpectPassed(AddWith(PrimvarOf("st", PrimvarRate::kConstant, 2U,
+                                 std::span(quad_.floats).first(4))));
+  Prototype prototype = QuadPrototype();
+  const std::array<Primvar, 3> primvars = {
+      PrimvarOf("face", PrimvarRate::kPerFace, 1U, {},
+                std::span(quad_.integers).first(1)),
+      PrimvarOf("vertex", PrimvarRate::kPerVertex, 2U, quad_.floats),
+      PrimvarOf("corner", PrimvarRate::kPerCorner, 1U,
+                std::span(quad_.floats).first(4), {}, quad_.corners),
+  };
+  prototype.primvars = primvars;
+  ChangeSetCheck fresh;
+  const std::array<MaterialNetwork, 1> materials = {
+      MaterialAt(MaterialId{0}, "/Looks/grey")};
+  const std::array<Prototype, 1> added = {prototype};
+  ChangeSet changes;
+  changes.ids.prototypes = 1;
+  changes.ids.materials = 1;
+  changes.materials.added = materials;
+  changes.prototypes.added = added;
+  ExpectPassed(fresh.Check(changes));
+}
+
+TEST_F(PrimCheckTest, FailsAPrimvarWithoutComponents) {
+  ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 0U)),
+                     "prototype 0 (/quad): primvar st has no components");
+}
+
+TEST_F(PrimCheckTest, FailsAPrimvarOfFloatsAndIntegers) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
+                        std::span(quad_.floats).first(4), quad_.integers)),
+      "prototype 0 (/quad): primvar st has both floats and integers");
+}
+
+TEST_F(PrimCheckTest, FailsAPrimvarOfPartOfAValue) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 3U, quad_.floats)),
+      "prototype 0 (/quad): primvar st has 8 numbers, not a multiple "
+      "of its 3 components");
+}
+
+TEST_F(PrimCheckTest, FailsAPrimvarNotAligned) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
+                        std::span(quad_.floats).subspan(1, 4))),
+      "prototype 0 (/quad): its primvar st floats are not aligned to "
+      "16 bytes");
+}
+
+TEST_F(PrimCheckTest, FailsIndicesOfAPrimvarNotPerCorner) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerVertex, 1U,
+                        std::span(quad_.floats).first(4), {}, quad_.corners)),
+      "prototype 0 (/quad): primvar st has indices, and is not per "
+      "corner");
+}
+
+TEST_F(PrimCheckTest, FailsCornerIndicesOfOtherTriangles) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerCorner, 1U,
+                        std::span(quad_.floats).first(4), {},
+                        std::span(quad_.corners).first(3))),
+      "prototype 0 (/quad): primvar st has 3 corner indices, for 2 "
+      "triangles");
+}
+
+TEST_F(PrimCheckTest, FailsACornerIndexPastTheValues) {
+  ExpectInconsistent(
+      AddWith(PrimvarOf("st", PrimvarRate::kPerCorner, 1U,
+                        std::span(quad_.floats).first(2), {}, quad_.corners)),
+      "prototype 0 (/quad): primvar st indexes value 2, of 2");
+}
+
+TEST_F(PrimCheckTest, FailsAConstantPrimvarWithoutAValue) {
+  ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kConstant, 1U)),
+                     "prototype 0 (/quad): primvar st has 0 values, 1 needed");
+}
+
+TEST_F(PrimCheckTest, FailsAPerFacePrimvarOfOtherFaces) {
+  ExpectInconsistent(AddWith(PrimvarOf("st", PrimvarRate::kPerFace, 1U,
+                                       std::span(quad_.floats).first(2))),
+                     "prototype 0 (/quad): primvar st has 2 values, 1 needed");
+}
+
+TEST_F(PrimCheckTest, FailsAPrototypeWithoutMaterial) {
+  Prototype prototype = QuadPrototype();
+  prototype.materials = {};
+  ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no material");
+}
+
+TEST_F(PrimCheckTest, FailsAMaterialNotHeld) {
+  quad_.materials.front() = MaterialId{1};
+  ExpectInconsistent(Add(QuadPrototype()),
+                     "prototype 0 (/quad): material 1 is not held");
+}
+
+TEST_F(PrimCheckTest, FailsTriangleMaterialsOfOtherTriangles) {
+  Prototype prototype = QuadPrototype();
+  prototype.triangle_materials = std::span(quad_.triangle_materials).first(1);
+  ExpectInconsistent(
+      Add(prototype),
+      "prototype 0 (/quad): 1 triangle materials, for 2 triangles");
+}
+
+TEST_F(PrimCheckTest, FailsATriangleMaterialPastTheMaterials) {
+  quad_.triangle_materials.back() = 1;
+  ExpectInconsistent(Add(QuadPrototype()),
+                     "prototype 0 (/quad): a triangle's material not below 1");
+}
+
+TEST_F(PrimCheckTest, FailsAPrototypeWithoutInstance) {
+  Prototype prototype = QuadPrototype();
+  prototype.instances = {};
+  ExpectInconsistent(Add(prototype), "prototype 0 (/quad): no instance");
+}
+
+TEST_F(PrimCheckTest, FailsAnInstanceWithoutTransform) {
+  quad_.instances.front().object_to_world = {};
+  ExpectInconsistent(Add(QuadPrototype()),
+                     "prototype 0 (/quad), instance 0: no transform");
+}
+
+TEST_F(PrimCheckTest, FailsAnInstancePrimvarNotConstant) {
+  const std::array<Primvar, 1> primvars = {
+      PrimvarOf("tint", PrimvarRate::kPerVertex, 1U,
+                std::span(quad_.floats).first(1)),
+  };
+  quad_.instances.front().primvars = primvars;
+  ExpectInconsistent(
+      Add(QuadPrototype()),
+      "prototype 0 (/quad), instance 0: primvar tint is not constant");
+}
+
+TEST_F(PrimCheckTest, PassesAnUpdateOfEachMember) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  const std::uint64_t added = check_.HeldDigest();
+  Prototype placed = EmptyUpdate();
+  placed.instances = quad_.instances;
+  ExpectPassed(Update(placed, ChangeFlags::kPlacement));
+  Prototype moved = EmptyUpdate();
+  moved.points = quad_.samples;
+  ExpectPassed(Update(moved, ChangeFlags::kPoints));
+  Prototype shaded = QuadPrototype();
+  shaded.points = {};
+  shaded.triangles = {};
+  shaded.source_faces = {};
+  shaded.face_vertex_counts = {};
+  shaded.triangle_materials = {};
+  shaded.instances = {};
+  ExpectPassed(
+      Update(shaded, ChangeFlags::kPrimvars | ChangeFlags::kMaterials));
+  Prototype emitting = EmptyUpdate();
+  Emission emission;
+  emission.intensity = 10.0F;
+  emitting.emission = emission;
+  ExpectPassed(Update(emitting, ChangeFlags::kEmission));
+  Prototype remeshed = QuadPrototype();
+  remeshed.instances = {};
+  ExpectPassed(Update(remeshed, ChangeFlags::kTopology |
+                                    ChangeFlags::kPrimvars |
+                                    ChangeFlags::kMaterials));
+  EXPECT_NE(check_.HeldDigest(), added);
+}
+
+TEST_F(PrimCheckTest, FailsAnUpdateOfAnotherPath) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  Prototype moved = EmptyUpdate();
+  moved.path = "/other";
+  moved.points = quad_.samples;
+  ExpectInconsistent(Update(moved, ChangeFlags::kPoints),
+                     "prototype 0 (/other): updated, and held as /quad");
+}
+
+TEST_F(PrimCheckTest, FailsAnUpdateWithoutChange) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  ExpectInconsistent(Update(EmptyUpdate(), ChangeFlags::kNone),
+                     "prototype 0 (/quad): updated with no change");
+}
+
+TEST_F(PrimCheckTest, FailsATopologyWithoutItsPrimvarsAndMaterials) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  Prototype remeshed = QuadPrototype();
+  remeshed.instances = {};
+  ExpectInconsistent(Update(remeshed, ChangeFlags::kTopology),
+                     "prototype 0 (/quad): its topology changed, without its "
+                     "primvars and its materials, or with its points alone");
+}
+
+TEST_F(PrimCheckTest, FailsAnUpdateGivingAMemberItsFlagsDoNotName) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  Prototype moved = EmptyUpdate();
+  moved.points = quad_.samples;
+  moved.instances = quad_.instances;
+  ExpectInconsistent(
+      Update(moved, ChangeFlags::kPoints),
+      "prototype 0 (/quad): updated with its instances, which its "
+      "flags do not name");
+}
+
+TEST_F(PrimCheckTest, FailsPointsOfAnotherCountWithoutTopology) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  const std::array<std::span<const Float3>, 1> three = {quad_.three_points};
+  Prototype moved = EmptyUpdate();
+  moved.points = three;
+  ExpectInconsistent(
+      Update(moved, ChangeFlags::kPoints),
+      "prototype 0 (/quad): its points changed from 4 to 3, and its "
+      "topology did not");
+}
+
+TEST_F(PrimCheckTest, FailsAPlacementWithoutInstance) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  ExpectInconsistent(Update(EmptyUpdate(), ChangeFlags::kPlacement),
+                     "prototype 0 (/quad): no instance");
+}
+
+TEST_F(PrimCheckTest, FailsAMaterialRemovedThatAPrototypeKeptReads) {
+  ASSERT_TRUE(Add(QuadPrototype()).has_value());
+  const std::array removed = {MaterialId{0}};
+  ChangeSet changes;
+  changes.ids.prototypes = 1;
+  changes.ids.materials = 2;
+  changes.materials.removed = removed;
+  ExpectInconsistent(check_.Check(changes),
+                     "prototype 0 (/quad): reads material 0, not held");
+}
+
+TEST_F(PrimCheckTest, FailsAMaterialWhoseSurfaceIsNoNode) {
+  MaterialNetwork material = MaterialAt(MaterialId{1}, "/Looks/bad");
+  material.surface.node = 1;
+  const std::array<MaterialNetwork, 1> materials = {material};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.materials.added = materials;
+  ExpectInconsistent(check_.Check(changes),
+                     "material 1 (/Looks/bad): its surface is node 1, of 1");
+}
+
+TEST_F(PrimCheckTest, FailsAnInputFromANodeNotOfTheMaterial) {
+  const std::array<Connection, 1> connections = {
+      Connection{.input = "base_color", .node = 2, .output = "out"}};
+  const std::array<MaterialNode, 1> nodes = {
+      MaterialNode{.name = "surface",
+                   .kind = ShaderKind::kMaterialX,
+                   .shader = "ND_standard_surface_surfaceshader",
+                   .parameters = {},
+                   .connections = connections},
+  };
+  const std::array<MaterialNetwork, 1> materials = {
+      MaterialAt(MaterialId{1}, "/Looks/bad", nodes)};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.materials.added = materials;
+  ExpectInconsistent(
+      check_.Check(changes),
+      "material 1 (/Looks/bad), node surface: input base_color comes "
+      "from node 2, of 1");
+}
+
+TEST_F(PrimCheckTest, FailsAnArrayParameterNotAligned) {
+  const std::array<Parameter, 1> parameters = {
+      Parameter{.name = "weights",
+                .value = std::span<const float>(quad_.floats).subspan(1, 2)}};
+  const std::array<MaterialNode, 1> nodes = {
+      MaterialNode{.name = "surface",
+                   .kind = ShaderKind::kMaterialX,
+                   .shader = "ND_standard_surface_surfaceshader",
+                   .parameters = parameters,
+                   .connections = {}},
+  };
+  const std::array<MaterialNetwork, 1> materials = {
+      MaterialAt(MaterialId{1}, "/Looks/bad", nodes)};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.materials.added = materials;
+  ExpectInconsistent(
+      check_.Check(changes),
+      "material 1 (/Looks/bad), node surface: its parameter weights "
+      "are not aligned to 16 bytes");
+}
+
+// A texture read by a material the same change set adds is held by then.
+TEST_F(PrimCheckTest, PassesAMaterialReadingATextureAddedWithIt) {
+  const std::array<Texture, 1> textures = {Texture{.id = TextureId{0},
+                                                   .file = "/textures/wood.exr",
+                                                   .color_space = "ACEScg"}};
+  const std::array<Parameter, 2> parameters = {
+      Parameter{.name = "file", .value = TextureId{0}},
+      Parameter{.name = "weights",
+                .value = std::span<const float>(quad_.floats)},
+  };
+  const std::array<MaterialNode, 1> nodes = {
+      MaterialNode{.name = "image",
+                   .kind = ShaderKind::kMaterialX,
+                   .shader = "ND_image_color3",
+                   .parameters = parameters,
+                   .connections = {}},
+  };
+  const std::array<MaterialNetwork, 1> materials = {
+      MaterialAt(MaterialId{1}, "/Looks/wood", nodes)};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.ids.textures = 1;
+  changes.materials.added = materials;
+  changes.textures.added = textures;
+  ExpectPassed(check_.Check(changes));
+}
+
+TEST_F(PrimCheckTest, FailsATextureOfARelativeFile) {
+  const std::array<Texture, 1> textures = {
+      Texture{.id = TextureId{0}, .file = "wood.exr", .color_space = "ACEScg"}};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.ids.textures = 1;
+  changes.textures.added = textures;
+  ExpectInconsistent(check_.Check(changes),
+                     "texture 0 (wood.exr): its file is not absolute");
+}
+
+TEST_F(PrimCheckTest, FailsATextureWithoutColorSpace) {
+  const std::array<Texture, 1> textures = {
+      Texture{.id = TextureId{0}, .file = "/wood.exr", .color_space = ""}};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.ids.textures = 1;
+  changes.textures.added = textures;
+  ExpectInconsistent(check_.Check(changes),
+                     "texture 0 (/wood.exr): no color space");
+}
+
+TEST_F(PrimCheckTest, FailsACameraWithoutTransform) {
+  Camera camera;
+  camera.id = CameraId{0};
+  camera.path = "/cam";
+  const std::array<Camera, 1> cameras = {camera};
+  ChangeSet changes;
+  changes.ids.materials = 2;
+  changes.ids.cameras = 1;
+  changes.cameras.added = cameras;
+  ExpectInconsistent(check_.Check(changes), "camera 0 (/cam): no transform");
+}
+
+// A dome light, of no texture, guided by `portals`.
+Light::Dome DomeGuidedBy(std::span<const LightId> portals) {
+  return {
+      .texture = std::nullopt,
+      .format = DomeTextureFormat::kAutomatic,
+      .orientation = Imath::M44d(),
+      .portals = portals,
+  };
+}
+
+// Tests of the lights a change set adds: each light has one instance, at the
+// identity, and its tilt factor.
+class LightCheckTest : public ::testing::Test {
+ protected:
+  // The light `id` at `path`, of `shape`, with one instance.
+  [[nodiscard]] Light LightAt(LightId id, std::string_view path,
+                              Light::Shape shape) const {
+    Light light;
+    light.id = id;
+    light.path = path;
+    light.shape = std::move(shape);
+    light.instances = instances_;
+    light.tilt_factors = tilt_factors_;
+    return light;
+  }
+
+  // Checks a change set that adds `lights`, of `count` light ids.
+  [[nodiscard]] std::expected<void, core::Error> Add(
+      std::span<const Light> lights, std::uint32_t count = 1) {
+    ChangeSet changes;
+    changes.ids.lights = count;
+    changes.lights.added = lights;
+    return check_.Check(changes);
+  }
+
+  // The one instance's transform, the identity.
+  alignas(kBufferAlignment) std::array<Imath::M44d, 1> transforms_{};
+  // Ones, for tilt factors, IES angles and candelas, and primvar values.
+  alignas(kBufferAlignment) std::array<float, 4> numbers_ = {1.0F, 1.0F, 1.0F,
+                                                             1.0F};
+  // One tilt factor, for the one instance: no tilt.
+  std::span<const float> tilt_factors_ = std::span(numbers_).first(1);
+  // Where each light is placed: once, at the identity.
+  std::array<Instance, 1> instances_ = {
+      Instance{.object_to_world = transforms_, .primvars = {}}};
+  // The check under test, which starts holding nothing.
+  ChangeSetCheck check_;
+};
+
+TEST_F(LightCheckTest, PassesALightOfEachShape) {
+  const std::array<Light, 5> lights = {
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5}),
+      LightAt(LightId{1}, "/disk", Light::Disk{.radius = 0.5}),
+      LightAt(LightId{2}, "/cylinder",
+              Light::Cylinder{.length = 1.0, .radius = 0.1}),
+      LightAt(LightId{3}, "/sun", Light::Distant{.angle = 0.53}),
+      LightAt(
+          LightId{4}, "/rect",
+          Light::Rect{.width = 1.0, .height = 1.0, .texture = std::nullopt}),
+  };
+  ExpectPassed(Add(lights, 5));
+}
+
+TEST_F(LightCheckTest, FailsARectWhoseTextureIsNotHeld) {
+  const std::array<Light, 1> lights = {
+      LightAt(
+          LightId{0}, "/rect",
+          Light::Rect{.width = 1.0, .height = 1.0, .texture = TextureId{0}}),
+  };
+  ChangeSet changes;
+  changes.ids.lights = 1;
+  changes.ids.textures = 1;
+  changes.lights.added = lights;
+  ExpectInconsistent(check_.Check(changes),
+                     "light 0 (/rect): texture 0 is not held");
+}
+
+TEST_F(LightCheckTest, FailsAnInstanceWithPrimvars) {
+  const std::array<Primvar, 1> primvars = {
+      PrimvarOf("tint", PrimvarRate::kConstant, 1U, numbers_)};
+  instances_.front().primvars = primvars;
+  const std::array<Light, 1> lights = {
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+  ExpectInconsistent(Add(lights),
+                     "light 0 (/sphere): an instance has primvars");
+}
+
+TEST_F(LightCheckTest, FailsAnIesProfileOfTooFewCandelas) {
+  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  light.ies_profile = IesProfile{
+      .vertical_angles = std::span(numbers_).first(2),
+      .horizontal_angles = std::span(numbers_).first(1),
+      .candelas = std::span(numbers_).first(1),
+  };
+  const std::array<Light, 1> lights = {light};
+  ExpectInconsistent(
+      Add(lights),
+      "light 0 (/spot): its IES profile has 1 candelas for 2 angles");
+}
+
+TEST_F(LightCheckTest, PassesAnIesProfileThatFillsItsAngles) {
+  Light light = LightAt(LightId{0}, "/spot", Light::Sphere{.radius = 0.1});
+  light.ies_profile = IesProfile{
+      .vertical_angles = std::span(numbers_).first(2),
+      .horizontal_angles = std::span(numbers_).first(1),
+      .candelas = std::span(numbers_).first(2),
+  };
+  const std::array<Light, 1> lights = {light};
+  ExpectPassed(Add(lights));
+}
+
+TEST_F(LightCheckTest, FailsATiltFactorMissing) {
+  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  light.tilt_factors = {};
+  const std::array<Light, 1> lights = {light};
+  ExpectInconsistent(Add(lights),
+                     "light 0 (/sphere): 0 tilt factors for 1 instances");
+}
+
+TEST_F(LightCheckTest, FailsALightWithoutInstance) {
+  Light light = LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5});
+  light.instances = {};
+  light.tilt_factors = {};
+  const std::array<Light, 1> lights = {light};
+  ExpectInconsistent(Add(lights), "light 0 (/sphere): no instance");
+}
+
+TEST_F(LightCheckTest, PassesADomeGuidedByAPortal) {
+  const std::array portals = {LightId{1}};
+  const std::array<Light, 2> lights = {
+      LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
+      LightAt(LightId{1}, "/window",
+              Light::Portal{.width = 1.0, .height = 2.0}),
+  };
+  ExpectPassed(Add(lights, 2));
+}
+
+TEST_F(LightCheckTest, FailsADomeGuidedByALightNotAPortal) {
+  const std::array portals = {LightId{1}};
+  const std::array<Light, 2> lights = {
+      LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
+      LightAt(LightId{1}, "/sphere", Light::Sphere{.radius = 0.5}),
+  };
+  ExpectInconsistent(Add(lights, 2),
+                     "light 0 (/dome): its portal 1 is not a portal held");
+}
+
+TEST_F(LightCheckTest, FailsAPortalRemovedThatADomeKeptReads) {
+  const std::array portals = {LightId{1}};
+  const std::array<Light, 2> lights = {
+      LightAt(LightId{0}, "/dome", DomeGuidedBy(portals)),
+      LightAt(LightId{1}, "/window",
+              Light::Portal{.width = 1.0, .height = 2.0}),
+  };
+  ASSERT_TRUE(Add(lights, 2).has_value());
+  ChangeSet changes;
+  changes.ids.lights = 2;
+  changes.lights.removed = std::span(portals);
+  ExpectInconsistent(check_.Check(changes),
+                     "light 0 (/dome): its portal 1 is not a portal held");
+}
+
+TEST_F(LightCheckTest, FailsALightUpdatedTwice) {
+  const std::array<Light, 1> light = {
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+  ASSERT_TRUE(Add(light).has_value());
+  const std::array<Light, 2> twice = {light.front(), light.front()};
+  ChangeSet changes;
+  changes.ids.lights = 1;
+  changes.lights.updated = twice;
+  ExpectInconsistent(check_.Check(changes), "light 0: updated twice");
+}
+
+TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
+  const std::array<Light, 1> light = {
+      LightAt(LightId{0}, "/sphere", Light::Sphere{.radius = 0.5})};
+  ASSERT_TRUE(Add(light).has_value());
+  ChangeSet changes;
+  changes.ids.lights = 0;
+  ExpectInconsistent(
+      check_.Check(changes),
+      "light 0: still held, and its id is not below their count, 0");
+}
+
+// Logs every component at trace while it lives, and at the default
+// thresholds again once destroyed, whatever the test did in between.
+class TraceLogging {
+ public:
+  TraceLogging() {
+    EXPECT_TRUE(core::ConfigureLogging(core::LogFilter(core::LogLevel::kTrace))
+                    .has_value());
+  }
+  TraceLogging(const TraceLogging&) = delete;
+  TraceLogging& operator=(const TraceLogging&) = delete;
+  TraceLogging(TraceLogging&&) = delete;
+  TraceLogging& operator=(TraceLogging&&) = delete;
+  ~TraceLogging() {
+    EXPECT_TRUE(core::ConfigureLogging(core::LogFilter()).has_value());
+  }
+};
+
+// With the device's debug and trace messages on, a check of change sets
+// that add, update and remove prims of every kind passes as without them,
+// and logs each change set it checks, the prims it removes by the paths
+// it held, and that it found it consistent.
+TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
+  ::testing::internal::CaptureStderr();
+  std::optional<TraceLogging> logging(std::in_place);
+  const auto quad = Add(QuadPrototype());
+  const std::array<Texture, 1> textures = {
+      Texture{.id = TextureId{0}, .file = "/a.exr", .color_space = "ACEScg"}};
+  const std::array<Camera, 1> cameras = {
+      Camera{.id = CameraId{0},
+             .path = "/cam",
+             .camera_to_world = quad_.transforms,
+             .focal_length = 0.05}};
+  Light sun;
+  sun.id = LightId{0};
+  sun.path = "/sun";
+  sun.shape = Light::Distant{.angle = 0.53};
+  sun.instances = quad_.instances;
+  sun.tilt_factors = std::span(quad_.floats).first(1);
+  const std::array<Light, 1> lights = {sun};
+  const std::array<MaterialNetwork, 1> materials = {
+      MaterialAt(MaterialId{1}, "/Looks/red")};
+  Prototype placed = EmptyUpdate();
+  placed.instances = quad_.instances;
+  const std::array<UpdatedPrototype, 1> updated = {UpdatedPrototype{
+      .prototype = placed, .changes = ChangeFlags::kPlacement}};
+  ChangeSet changes;
+  changes.ids = {.prototypes = 1,
+                 .lights = 1,
+                 .materials = 2,
+                 .cameras = 1,
+                 .textures = 1};
+  changes.prototypes.updated = updated;
+  changes.lights.added = lights;
+  changes.materials.added = materials;
+  changes.cameras.added = cameras;
+  changes.textures.added = textures;
+  const auto checked = check_.Check(changes);
+  ChangeSet removal;
+  removal.ids = changes.ids;
+  const std::array removed_materials = {MaterialId{1}};
+  const std::array removed_lights = {LightId{0}};
+  const std::array removed_cameras = {CameraId{0}};
+  const std::array removed_textures = {TextureId{0}};
+  removal.materials.removed = removed_materials;
+  removal.lights.removed = removed_lights;
+  removal.cameras.removed = removed_cameras;
+  removal.textures.removed = removed_textures;
+  const auto removed = check_.Check(removal);
+  logging.reset();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ExpectPassed(quad);
+  ExpectPassed(checked);
+  ExpectPassed(removed);
+  for (const std::string_view expected :
+       {"change set check: change set", "is consistent", "/Looks/red", "/sun",
+        "/cam", "/a.exr"}) {
+    EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
+  }
 }
 
 }  // namespace
