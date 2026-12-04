@@ -5,7 +5,7 @@
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
 # mjansson/mdns, Abseil, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL,
-# OpenUSD, Open Image Denoise, libaom, FFmpeg and libsodium),
+# Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg and libsodium),
 # built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
@@ -108,7 +108,8 @@ endif()
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
   yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp libtiff
-  pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX OpenUSD oidn libaom)
+  pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX alembic OpenUSD
+  oidn libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
@@ -119,8 +120,10 @@ set(umbra_deps_depends_OpenImageIO
 set(umbra_deps_depends_OpenSubdiv oneTBB)
 set(umbra_deps_depends_openvdb oneTBB Imath)
 set(umbra_deps_depends_OpenShadingLanguage Imath OpenImageIO pugixml robin-map)
+set(umbra_deps_depends_alembic Imath)
+# OpenUSD's usdAbc file format plugin links Alembic.
 set(umbra_deps_depends_OpenUSD
-  oneTBB Imath OpenSubdiv MaterialX OpenShadingLanguage OpenImageIO)
+  oneTBB Imath OpenSubdiv MaterialX OpenShadingLanguage OpenImageIO alembic)
 set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
 # Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
 # its own, to which patches/oidn hands the CUDA settings.

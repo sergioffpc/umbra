@@ -129,6 +129,7 @@ LAYERS = {
                     "OpenImageIO",
                     "openvdb",
                     "OpenShadingLanguage",
+                    "alembic",
                     "OpenUSD",
                     "oidn",
                     "libaom",

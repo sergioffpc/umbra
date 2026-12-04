@@ -110,6 +110,10 @@
 	path = third_party/abseil-cpp
 	url = https://github.com/abseil/abseil-cpp.git
 	shallow = true
+[submodule "third_party/alembic"]
+	path = third_party/alembic
+	url = https://github.com/alembic/alembic.git
+	shallow = true
 [submodule "third_party/libsodium"]
 	path = third_party/libsodium
 	url = https://github.com/jedisct1/libsodium.git

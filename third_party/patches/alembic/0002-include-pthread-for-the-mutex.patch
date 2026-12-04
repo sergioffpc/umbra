@@ -1,0 +1,21 @@
+Include pthread.h for the mutex of Alembic::Util.
+
+Foundation.h declares its mutex with pthread_mutex_t and calls the
+pthread_mutex_* functions outside Windows, but includes <pthread.h> only
+through the C++ standard headers of libstdc++. libc++'s do not include it,
+so nothing that includes Foundation.h compiles against libc++.
+
+diff --git a/lib/Alembic/Util/Foundation.h b/lib/Alembic/Util/Foundation.h
+index 7924ead..2aed486 100644
+--- a/lib/Alembic/Util/Foundation.h
++++ b/lib/Alembic/Util/Foundation.h
+@@ -75,6 +75,9 @@
+ 
+ // needed for mutex stuff
+ #include <windows.h>
++#else
++// pthread_mutex_t and its functions, for the mutex below
++#include <pthread.h>
+ #endif
+ 
+ // needed for std min/max

@@ -137,6 +137,7 @@ component("^libusd_" OpenUSD)
 component("^libav(codec|format|util)\\." FFmpeg)
 component("^libaom\\." libaom)
 component("^libabsl_" abseil-cpp)
+component("^libAlembic\\." alembic)
 component("^libsodium\\." libsodium)
 
 # nlohmann/json and mjansson/mdns are components without a library:
