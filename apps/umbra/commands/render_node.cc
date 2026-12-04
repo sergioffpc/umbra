@@ -22,6 +22,7 @@
 #include <signal.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -71,12 +72,15 @@ using core::ErrorCode;
 
 // Set by SIGINT and SIGTERM, which stop a render node; read by its search
 // and by the watcher of its run, which then leaves the run cleanly. A
-// signal handler reaches nothing but a global.
+// signal handler reaches nothing but a global. The watcher is another
+// thread, which a volatile sig_atomic_t does not order with the handler: a
+// lock-free atomic is both async-signal-safe and safe across threads.
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
-volatile std::sig_atomic_t stop_requested = 0;
+std::atomic<bool> stop_requested{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
 
 // The handler of SIGINT and SIGTERM: asks the render node to stop.
-extern "C" void RequestStop(int /*signal*/) { stop_requested = 1; }
+extern "C" void RequestStop(int /*signal*/) { stop_requested.store(true); }
 
 // How often the watcher of a run looks for a stop request.
 constexpr std::chrono::milliseconds kStopPoll{50};
@@ -227,7 +231,7 @@ class StopWatch {
   StopWatch()
       : watching_([this](const std::stop_token& stop) {
           while (!stop.stop_requested()) {
-            if (stop_requested != 0) {
+            if (stop_requested.load()) {
               leave_.request_stop();
               return;
             }
@@ -334,8 +338,8 @@ std::expected<void, Error> ServeCoordinator(
 std::expected<void, Error> ServeCoordinators(discovery::Finder& finder,
                                              const NodeDevices& node,
                                              const std::string& host) {
-  while (stop_requested == 0) {
-    const auto found = finder.Next([] { return stop_requested != 0; });
+  while (!stop_requested.load()) {
+    const auto found = finder.Next([] { return stop_requested.load(); });
     if (!found.has_value()) {
       return std::unexpected(found.error());
     }
