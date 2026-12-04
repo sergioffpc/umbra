@@ -168,6 +168,10 @@ class Options:
             --checkout-submodules checks out.
         touch: Whether deps --checkout-submodules gives the files of each
             submodule its commit time.
+        vulnerability_ignores: Whether deps --vulnerability-ignores checks
+            the vulnerabilities the scanners ignore.
+        release_sbom: The file that deps --release-sbom writes the latest
+            release's SBOM to.
         layer: The image layer whose reference image --layer computes.
         arch: The architecture whose platform image image --layer also
             names; for release --assets, that of the platform image the
@@ -236,6 +240,8 @@ class Options:
     pr_label: str = ""
     checkout_submodules: str = ""
     touch: bool = False
+    vulnerability_ignores: bool = False
+    release_sbom: str = ""
     layer: str = ""
     arch: str | None = None
     manifest_list: str = ""
@@ -848,6 +854,22 @@ def bump_submodules(options: Options) -> list[Step]:
         Call(
             "forge.bump_submodules",
             ["--base", options.base, "--label", options.pr_label],
+        )
+    ]
+
+
+def vulnerability_ignores(options: Options) -> list[Step]:
+    """Returns the step that checks the vulnerabilities the scans ignore."""
+    del options  # Unused: --vulnerability-ignores takes no options.
+    return [Call("forge.vulnerability_ignores")]
+
+
+def release_sbom(options: Options) -> list[Step]:
+    """Returns the step that writes the latest release's image SBOM."""
+    return [
+        Call(
+            "forge.release_sbom",
+            ["--output", options.release_sbom, "--arch", options.arch or ""],
         )
     ]
 
@@ -1739,6 +1761,47 @@ DEPS = Command(
                     "NAME",
                     required=True,
                 ),
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Check that every vulnerability the scans ignore says why it does"
+            " not affect umbra, and when that was checked.",
+            vulnerability_ignores,
+            "--vulnerability-ignores",
+            flag=switch(
+                "--vulnerability-ignores",
+                "vulnerability_ignores",
+                "check the ignored vulnerabilities",
+            ),
+            details=(
+                "Reads OSV-Scanner's and Grype's configurations in"
+                " .github/vulnerabilities/: every entry has its"
+                " vulnerability and a reason that starts with the date it"
+                " was checked (YYYY-MM-DD: ...), and every OSV-Scanner entry"
+                " an ignoreUntil."
+            ),
+        ),
+        Flavor(
+            "Write the SBOM of the latest release's image of an architecture,"
+            " for the vulnerability scan.",
+            release_sbom,
+            "--release-sbom sbom.spdx.json --arch amd64",
+            flag=value(
+                "--release-sbom", "release_sbom", "write it to FILE", "FILE"
+            ),
+            args=(
+                Arg(
+                    ("--arch",),
+                    "arch",
+                    "the architecture of the platform image",
+                    choices=tuple(layer_image_module.ARCHES),
+                    required=True,
+                ),
+            ),
+            details=(
+                "Sets the step output found: false, with a notice, until the"
+                " first release, whose scan is then skipped."
             ),
             ci=True,
         ),

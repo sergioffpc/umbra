@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+name: vulnerabilities
+
+# Checks umbra's dependencies against databases of known vulnerabilities,
+# every week and on demand. It gates no pull request: a pull request that
+# changes what is ignored, or this workflow, runs only the check of the
+# ignored vulnerabilities. What it scans:
+#
+# - the submodules of third_party/, by OSV-Scanner, which finds each one's
+#   upstream repository and pinned commit in the repository's git data and
+#   asks OSV.dev for the vulnerabilities that commit carries;
+# - the image of the latest release, by Grype, from the SPDX SBOM its
+#   GitHub Release carries: the Ubuntu packages Chisel cut into it, beside
+#   the submodules. Until the first release there is none, and the job says
+#   so and scans nothing.
+#
+# The findings go to GitHub code scanning, one category per scanner and
+# architecture, which keeps one alert per finding across runs and closes it
+# once a run no longer reports it. A run does not fail on a finding: each is
+# an alert for the maintainer to fix, or to verify that umbra is not
+# affected and ignore in .github/vulnerabilities/, with the reason and the
+# date of the check, which the ignores job requires. The NVIDIA downloads
+# (CUDA, OptiX) are in no open vulnerability database, and are not scanned.
+on:
+  schedule:
+    - cron: '41 5 * * 2'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/vulnerabilities.yml
+      - .github/vulnerabilities/**
+      - forge/vulnerability_ignores.py
+      - forge/release_sbom.py
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Every vulnerability ignored names its reason and when it was checked.
+  ignores:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Ignored vulnerabilities
+        run: python3 -m forge deps --vulnerability-ignores
+
+  # OSV-Scanner's reusable workflow checks out the repository, without the
+  # submodules' content, scans it, and uploads its SARIF to code scanning.
+  # --include-git-root turns on its extractor of git repositories, which
+  # reads each submodule's commit from the repository's index (and reports
+  # umbra's own commit beside them): without it, OSV-Scanner finds a
+  # submodule only by hashing the files of its checkout. Its steps are its own,
+  # not forge commands, and a job that calls a reusable workflow cannot set
+  # timeout-minutes: these are the exceptions CONTRIBUTING.md names.
+  submodules:
+    needs: ignores
+    if: github.event_name != 'pull_request'
+    permissions:
+      # The reusable workflow's upload reads the run's metadata.
+      actions: read
+      contents: read
+      # Uploads the SARIF results to code scanning.
+      security-events: write
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    with:
+      runs-on: ubuntu-26.04
+      scan-args: |-
+        --recursive
+        --include-git-root
+        --config=.github/vulnerabilities/osv-scanner.toml
+        ./
+      upload-sarif: true
+      fail-on-vuln: false
+
+  # The image of each architecture has its own SBOM, and its findings their
+  # own category.
+  release-image:
+    name: release-image (${{ matrix.arch }})
+    needs: ignores
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    permissions:
+      # Reads the checkout and the latest release's assets.
+      contents: read
+      # Uploads the SARIF results to code scanning.
+      security-events: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Release SBOM
+        id: sbom
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: python3 -m forge deps --release-sbom sbom.spdx.json --arch "${ARCH}"
+
+      - name: Scan
+        id: scan
+        if: steps.sbom.outputs.found == 'true'
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: sbom.spdx.json
+          grype-version: v0.122.1
+          config: .github/vulnerabilities/grype.yaml
+          output-format: sarif
+          fail-build: false
+
+      - name: Upload to code scanning
+        if: steps.sbom.outputs.found == 'true'
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: grype-${{ matrix.arch }}
