@@ -1593,9 +1593,10 @@ std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
 
 }  // namespace
 
+// NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
 RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
                 const StageOpener& open, const Clock& clock,
-                std::stop_token leave) {
+                std::stop_token leave, const Clock& silence) {
   if (link.control == nullptr) {
     return RunEnd::kCoordinatorLost;
   }
@@ -1631,7 +1632,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   // it reads go.
   const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
                              std::cref(clock));
-  return FrameService(connection, outbox, *run, node, **stage, feeds, clock,
+  return FrameService(connection, outbox, *run, node, **stage, feeds, silence,
                       std::move(leave))
       .Run();
 }

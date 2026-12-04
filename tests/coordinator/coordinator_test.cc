@@ -396,7 +396,7 @@ class TestRenderNode {
           }
           return std::make_unique<SessionStage>(std::move(*session), meeting);
         },
-        clock);
+        clock, {}, StillClock());
   }
 
   std::string host_;
