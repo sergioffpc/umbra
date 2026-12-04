@@ -691,6 +691,45 @@ warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 
 A render node also ignores a coordinator of another version of umbra's
 protocol, with a warning, once per coordinator.
 
+Give a cluster a token, so that only your machines join it. Every machine
+of the cluster holds the same token, a secret of at least 16 printable
+characters without spaces, such as one `openssl rand -hex 32` prints, in
+`UMBRA_CLUSTER_TOKEN` or in a file named by `--cluster-token-file=<path>`
+that only its owner can read (`chmod 600`); a file that others can read,
+or both at once, is a usage error. The coordinator's own render node holds
+its token too.
+
+```sh
+(umask 077 && openssl rand -hex 32 > "$HOME/.umbra-token")
+umbra render scene.usda --cluster=studio --cluster-token-file="$HOME/.umbra-token"
+umbra render-node --cluster=studio --cluster-token-file="$HOME/.umbra-token"
+```
+
+When a render node connects, it and the coordinator each prove they hold
+the token without sending it: a render node without it, or with another,
+is refused, and a render node never renders for a coordinator that cannot
+prove it holds the token. Each says why, and the render node then ignores
+that coordinator, as one of another build:
+
+```text
+warning: refused a connection from 192.168.1.9:51022: the render node's proof of the cluster token is wrong: it holds another token, or replayed an old answer
+warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator refused this render node's cluster token: the two tokens differ
+```
+
+Without a token, a cluster is open to any machine on the network, and
+both `umbra render --cluster` and `umbra render-node` warn of it when they
+start:
+
+```text
+warning: Cluster 'studio' has no cluster token: any machine that reaches this coordinator can join it as a render node; set UMBRA_CLUSTER_TOKEN or --cluster-token-file on every machine of it, and keep it on a private network or VPN
+```
+
+The token proves who joins; it does not encrypt what the machines send
+each other, the scene's path and the images, nor protect it from a peer
+that can change the traffic in flight. Run a cluster on a private network,
+or across a VPN such as WireGuard or Tailscale, on any network you do not
+trust.
+
 `--interface=<name>`, on either, limits the announcement, the search and
 the socket the coordinator listens on to one network interface, for a
 machine on several networks; by default they use every interface with
@@ -722,8 +761,9 @@ docker run --rm --network host -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
 
 Any program that browses DNS-SD sees the coordinators on the network, such
 as `avahi-browse -r _umbra._tcp`; umbra needs no daemon of its own, and
-shares the mDNS port with `avahi-daemon` when one runs. Nothing in a
-cluster is authenticated: run it on a network its machines trust.
+shares the mDNS port with `avahi-daemon` when one runs. The announcement
+is not authenticated: any machine can see it, or announce the cluster's
+name first.
 
 At the end of a distributed render, after the last frame's summary, the
 coordinator prints the cluster map: which render nodes, and which devices

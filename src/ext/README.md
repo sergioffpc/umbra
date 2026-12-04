@@ -145,6 +145,17 @@ mjansson/mdns is a header of C, so the bridge is compiled into umbra and
 links no library. `umbra::discovery` (`src/discovery/`) finds a cluster
 over its sockets, which `apps/umbra` opens.
 
+## Cryptography
+
+The libsodium bridge, `umbra::ext::sodium`, gives umbra the cryptography it
+does not write itself (`sodium.h`): HMAC-SHA-256 over a message in parts,
+the comparison of two tags in constant time, random bytes from the system's
+secure generator, and the wiping of a secret. Its `Initialize` runs
+libsodium's `sodium_init` once at startup. libsodium is C and throws
+nothing; the bridge only views umbra's spans of bytes as its buffers.
+`umbra::cluster` proves the cluster token with it
+(`include/umbra/cluster/token.h`).
+
 ## Rules
 
 - Bridges and the render delegate (`src/delegate/`) are the only targets

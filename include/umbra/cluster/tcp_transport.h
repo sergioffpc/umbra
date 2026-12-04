@@ -58,9 +58,11 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "umbra/cluster/message.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -93,14 +95,16 @@ class TcpListener final : public Listener {
   };
 
  public:
-  // Listens at `where`, speaking protocol `version`, and on the loopback
+  // Listens at `where`, speaking protocol `version`, holding `token` or
+  // none (include/umbra/cluster/token.h), and on the loopback
   // too, at the same port, when `where` is one address of the machine
   // other than the loopback's: a coordinator always accepts connections on
   // the loopback, from the render nodes of its own machine. A port of 0 has
   // the system choose one; port() says which. Fails with kUnavailable when
   // the address is not the machine's or the port is taken, on either.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>, core::Error>
-  Open(const Endpoint& where, std::uint32_t version = kProtocolVersion);
+  Open(const Endpoint& where, std::uint32_t version = kProtocolVersion,
+       std::optional<ClusterToken> token = std::nullopt);
 
   // The port it listens on, the one the system chose when Open was given 0;
   // render nodes connect to it.
@@ -108,7 +112,7 @@ class TcpListener final : public Listener {
 
   // Takes over the listening `sockets`, each bound to `port`; see Open.
   TcpListener(Key key, std::vector<int> sockets, std::uint16_t port,
-              std::uint32_t version);
+              std::uint32_t version, std::optional<ClusterToken> token);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
   TcpListener(TcpListener&&) = delete;
@@ -148,6 +152,9 @@ class TcpListener final : public Listener {
   // The build it is, which its welcomes carry and each hello is checked
   // against.
   Build build_ = ThisBuild();
+  // The cluster token each render node must prove it holds; none for a
+  // cluster open to any machine.
+  std::optional<ClusterToken> token_;
   // The session id the next render node gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ = 1;
 };
@@ -157,9 +164,10 @@ class TcpListener final : public Listener {
 class TcpDialer final : public Dialer {
  public:
   // A dialer that speaks protocol `version`, kProtocolVersion but in a
-  // check of the refusal of another.
-  explicit TcpDialer(std::uint32_t version = kProtocolVersion)
-      : version_(version) {}
+  // check of the refusal of another, and holds `token`, or none.
+  explicit TcpDialer(std::uint32_t version = kProtocolVersion,
+                     std::optional<ClusterToken> token = std::nullopt)
+      : version_(version), token_(std::move(token)) {}
 
   // See Dialer. The connection must connect within kHandshakeTimeout.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
@@ -170,6 +178,9 @@ class TcpDialer final : public Dialer {
   std::uint32_t version_ = kProtocolVersion;
   // The build it is, which its hellos carry.
   Build build_ = ThisBuild();
+  // The cluster token it proves it holds, and the coordinator must prove
+  // it holds too; none for a cluster open to any machine.
+  std::optional<ClusterToken> token_;
 };
 
 }  // namespace umbra::cluster

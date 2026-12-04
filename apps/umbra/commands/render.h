@@ -5,7 +5,8 @@
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[:host[:port]]]
 // [--root=<dir>] [--overwrite | --resume] [--stats] [--no-checkpoint]
 // [--checkpoint-interval=<duration>] [--film-interval=<loopback>,<network>]
-// [--cluster=<name> [--interface=<name>] [--port=<port>]] <scene>` renders
+// [--cluster=<name> [--interface=<name>] [--port=<port>]
+// [--cluster-token-file=<path>]] <scene>` renders
 // each frame of the scene (apps/umbra/frames.h) into its run directory
 // (include/umbra/resume/run_directory.h), as the coordinator of a
 // distributed render (include/umbra/coordinator/coordinator.h), on one
@@ -38,6 +39,11 @@
 // the announcement and the listening socket to one network interface;
 // --port=<port> names the port the coordinator listens on, which the system
 // chooses otherwise. The coordinator always listens on the loopback too.
+// With a cluster token, of --cluster-token-file or UMBRA_CLUSTER_TOKEN, it
+// accepts only the render nodes that prove they hold the same, and proves
+// it holds it to each (include/umbra/cluster/token.h); its own render node
+// holds it too. With --cluster and no token, it warns that any machine
+// that reaches it can join.
 // --film-interval sets T, how often a render node sends a partial film: 1 s
 // over the loopback and 30 s over a network by default (apps/umbra/
 // intervals.h).
@@ -118,7 +124,7 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
 // PrepareRunDirectory, ParseRunOptions, ParseFilmIntervals,
 // ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 17> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, or none for the "
                      "render nodes of --cluster alone (default: all)"),
@@ -158,6 +164,7 @@ inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
     kClusterOption,
     kInterfaceOption,
     kPortOption,
+    kClusterTokenFileOption,
     kHelpOption,
 };
 

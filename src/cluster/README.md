@@ -6,15 +6,19 @@ The transport between a coordinator and its render nodes
 connections a render node opens to its coordinator, the framing of every message
 on them, and the handshake that opens them and refuses a peer of another
 build of umbra or another protocol version
-(`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`). It runs over TCP
-between machines, or in memory, in one process, with no network. It
-depends only on `core`.
+(`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`), then has each end
+prove it holds the cluster token
+(`docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`). It
+runs over TCP between machines, or in memory, in one process, with no
+network. It depends on `core`, and on `ext::sodium` for the token's
+HMAC-SHA-256 and random nonces.
 
 Public headers (`include/umbra/cluster/`):
 
 - `message.h`: the protocol version, the kinds of message and the largest
   payload of each, checked before a payload is read; the largest greeting
-  and the longest string of its build.
+  and the longest string of its build; the sizes of the token's nonces,
+  proofs and messages.
 - `frame.h`: the frame of a message, its payload's length and its kind,
   little-endian, and the reader that rebuilds messages from a stream of
   bytes.
@@ -27,6 +31,9 @@ Public headers (`include/umbra/cluster/`):
 - `transport.h`: the handshake, the `Build` of umbra each greeting
   carries, a render node's `Link` of one connection, and the interfaces of each
   end: the coordinator's `Listener`, the render node's `Dialer`.
+- `token.h`: the cluster token, how its text is checked and its bytes
+  wiped, and the challenge-response with which both ends prove they hold
+  it.
 - `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY`, and
   socket buffers sized for the bandwidth times the round trip, for the
   films.
@@ -34,7 +41,10 @@ Public headers (`include/umbra/cluster/`):
   never waits; a test closes a connection, or sends nothing, to make a
   network fail.
 
-Private headers (`src/cluster/`): `handshake.h`, the greetings both
-transports exchange; `tcp_connection.h`, a connection over a socket and the
+Private headers (`src/cluster/`): `handshake.h`, the greetings and the
+token's challenge, answer and verdict both transports exchange, read and
+written with no cryptography, so that the fuzz target needs none;
+`authentication.h`, each end's steps of the token's exchange, its proofs
+computed and checked; `tcp_connection.h`, a connection over a socket and the
 socket options of each role; `bytes.h`, the protocol's little-endian
 integers.

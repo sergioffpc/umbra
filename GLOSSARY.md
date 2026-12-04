@@ -125,6 +125,15 @@ renders more frames in an hour but none of them sooner. Its machines may be
 clusters.
 _Avoid:_ cluster, for this
 
+**Cluster token**:
+The secret every machine of a cluster holds, of `UMBRA_CLUSTER_TOKEN` or
+`--cluster-token-file`, with which a coordinator and a render node prove to
+each other, by challenge and response, that both belong to the cluster; it
+never crosses the network
+(docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md). A
+cluster without one is open to any machine on the network.
+_Avoid:_ password, key, secret, for this
+
 **Build**:
 One version of umbra built from one commit. Every machine of a cluster runs
 the same build, and a run is resumed by the build that suspended it

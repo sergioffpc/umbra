@@ -323,7 +323,8 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
                         : cluster::Endpoint().address;
     where.port = options.port.value_or(0);
   }
-  auto listener = cluster::TcpListener::Open(where);
+  auto listener = cluster::TcpListener::Open(where, cluster::kProtocolVersion,
+                                             options.token);
   if (!listener.has_value()) {
     return std::unexpected(listener.error());
   }
@@ -759,7 +760,8 @@ std::expected<std::optional<int>, Error> ForkRenderNode(
   };
   // The coordinator's sockets are its own: the child closes its copies.
   listening.Close();
-  return ServeForkedRenderNode(request.devices, coordinator);
+  return ServeForkedRenderNode(request.devices, coordinator,
+                               request.cluster.token);
 }
 
 }  // namespace
@@ -771,6 +773,7 @@ int Render(const cli::ParsedCommand& global, const cli::ParsedCommand& render) {
   if (!request.has_value()) {
     return UsageError(request.error());
   }
+  WarnOpenCluster(request->cluster, ClusterEnd::kCoordinator);
   auto listening = Listen(request->cluster);
   if (!listening.has_value()) {
     return Failure(listening.error());

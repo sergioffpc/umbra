@@ -1,5 +1,10 @@
 # Workers find their coordinator by mDNS and come and go
 
+Revised by
+docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md:
+discovery stays open, but joining does not; a render node and a coordinator
+that hold a cluster token prove it to each other before any run crosses
+their connection.
 Revised by docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md:
 render nodes take the workers' place, connect over the loopback to a
 coordinator on their own machine, and join without a snapshot, once the

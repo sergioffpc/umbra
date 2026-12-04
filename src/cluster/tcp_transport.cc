@@ -12,11 +12,14 @@
 // 2. Read its hello. A refused one is warned about and closed, and the
 //    wait goes on.
 // 3. The connection gets keepalive, TCP_NODELAY and its buffers, and the
-//    next session id in its welcome: that render node's Link is returned.
+//    next session id in its welcome.
+// 4. The challenge of the cluster token, then its answer, checked: that
+//    render node's Link is returned (include/umbra/cluster/token.h).
 //
 // The render node's Connect: open the connection, keepalive, TCP_NODELAY
 // and its buffers set before the connect; send the hello and wait for the
-// welcome, which gives the session id.
+// welcome, which gives the session id; answer the challenge and check the
+// verdict.
 
 #include "umbra/cluster/tcp_transport.h"
 
@@ -34,10 +37,12 @@
 #include <utility>
 #include <vector>
 
+#include "authentication.h"
 #include "handshake.h"
 #include "tcp_connection.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -81,10 +86,11 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
   return connection;
 }
 
-// Opens a connection to `coordinator` and greets it with `hello`, giving
-// the connection and the session id of its welcome.
+// Opens a connection to `coordinator`, greets it with `hello` and proves
+// `token` to it, giving the connection and the session id of its welcome.
 std::expected<std::pair<std::unique_ptr<Connection>, std::uint32_t>, Error>
-OpenGreeted(const Endpoint& coordinator, const Greeting& hello) {
+OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
+            const std::optional<ClusterToken>& token) {
   auto connection = Dial(coordinator);
   if (!connection.has_value()) {
     return std::unexpected(connection.error());
@@ -97,13 +103,24 @@ OpenGreeted(const Endpoint& coordinator, const Greeting& hello) {
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
+  const auto exchange =
+      AnswerTokenChallenge(**connection, hello, token, kHandshakeTimeout);
+  if (!exchange.has_value()) {
+    return std::unexpected(exchange.error());
+  }
+  if (auto verdict =
+          AwaitTokenVerdict(**connection, *exchange, token, kHandshakeTimeout);
+      !verdict.has_value()) {
+    return std::unexpected(verdict.error());
+  }
   return std::pair(std::move(*connection), *session);
 }
 
 }  // namespace
 
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
-    const Endpoint& where, std::uint32_t version) {
+    const Endpoint& where, std::uint32_t version,
+    std::optional<ClusterToken> token) {
   // Each socket opened so far, closed when one fails.
   std::vector<int> sockets;
   const auto fail = [&sockets](Error error) {
@@ -136,12 +153,16 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
   UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {}",
                   FormatEndpoint({.address = where.address, .port = *port}));
   return std::make_unique<TcpListener>(Key(), std::move(sockets), *port,
-                                       version);
+                                       version, std::move(token));
 }
 
 TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets,
-                         std::uint16_t port, std::uint32_t version)
-    : sockets_(std::move(sockets)), port_(port), version_(version) {}
+                         std::uint16_t port, std::uint32_t version,
+                         std::optional<ClusterToken> token)
+    : sockets_(std::move(sockets)),
+      port_(port),
+      version_(version),
+      token_(std::move(token)) {}
 
 TcpListener::~TcpListener() { std::ranges::for_each(sockets_, close); }
 
@@ -217,6 +238,16 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
+  const auto challenge = SendTokenChallenge(*connection, token_);
+  if (!challenge.has_value()) {
+    return std::unexpected(challenge.error());
+  }
+  if (auto judged = JudgeTokenAnswer(*connection, *challenge, *hello, token_,
+                                     kHandshakeTimeout);
+      !judged.has_value()) {
+    return std::unexpected(judged.error());
+  }
+  // A render node refused for its token leaves its session id to the next.
   ++next_session_;
   UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", session,
                   FormatEndpoint(peer));
@@ -234,12 +265,14 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
               std::format("cannot join the coordinator at {}: {}",
                           FormatEndpoint(coordinator), error.message())));
   };
-  auto control = OpenGreeted(coordinator, {
-                                              .version = version_,
-                                              .role = ConnectionRole::kControl,
-                                              .session = 0,
-                                              .build = build_,
-                                          });
+  auto control = OpenGreeted(coordinator,
+                             {
+                                 .version = version_,
+                                 .role = ConnectionRole::kControl,
+                                 .session = 0,
+                                 .build = build_,
+                             },
+                             token_);
   if (!control.has_value()) {
     return failed(control.error());
   }

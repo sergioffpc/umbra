@@ -1,5 +1,9 @@
 # Devices of other machines are reached over TCP
 
+Revised by
+docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md: a
+coordinator and a render node that hold a cluster token prove it to each
+other when their connection opens; confidentiality stays the network's.
 Revised by docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md:
 render nodes, local or remote, are reached over one TCP connection, which
 no scene crosses, and `umbra render` forks a render node of its own.
