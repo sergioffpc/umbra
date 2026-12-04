@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fake_render_node.h"
@@ -367,7 +368,8 @@ TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFirstFilmIsLost) {
 }
 
 // Without a cluster, losing the last render node fails the run, naming
-// it: here, silent for 5 s.
+// it: here, silent for 5 s while it holds a pass, which a round of the
+// coordinator may find first as no film for over 3·T.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorRun run(2, 1, std::chrono::milliseconds(1000));
   FakeRenderNode silent(run.network(), 1, 0, "render-01");
@@ -382,8 +384,10 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   EXPECT_NE(figures.error().message().find("render node 1 (render-01)"),
             std::string::npos)
       << figures.error().message();
-  EXPECT_NE(figures.error().message().find("sent nothing"), std::string::npos)
-      << figures.error().message();
+  const std::string_view message = figures.error().message();
+  EXPECT_TRUE(message.find("sent nothing") != std::string::npos ||
+              message.find("sent no film") != std::string::npos)
+      << message;
 }
 
 // With a cluster, the run waits for a render node once it has lost the
