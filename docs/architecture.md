@@ -1417,7 +1417,12 @@ ends it. Each build job keeps its preset's compiler cache
 between runs, and the lint job clang-tidy's results, so that a change to
 one file recompiles and re-analyses little more than that file. A push to
 `develop` also measures the coverage of every source file, for information
-and with no minimum. The jobs and their caches are in
+and with no minimum. Every week the vulnerabilities workflow checks the
+submodules' pinned commits (OSV-Scanner) and the latest release image's
+SBOM (Grype) against databases of known vulnerabilities, into GitHub code
+scanning; a vulnerability verified not to affect umbra is ignored with a
+dated reason, which `forge deps --vulnerability-ignores` requires. The jobs
+and their caches are in
 [CONTRIBUTING.md](../CONTRIBUTING.md#daily-commands). The debug and release
 presets also build the Google Benchmark executables of `benchmarks/`, one
 per module, which time public seams on seeded synthetic scenes and gate

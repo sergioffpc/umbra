@@ -10,7 +10,8 @@ Each changed file is of one kind:
   build jobs run: the entry points of BUILD_ENTRIES and every module of
   forge/ and checks/ they import, directly or not, packages included;
 - ``workflows``: the workflows other than ci.yml, which lint checks with
-  actionlint;
+  actionlint, and the scanners' configurations of the vulnerabilities
+  workflow, .github/vulnerabilities/, which only that workflow reads;
 - ``cpp``: everything else, the C++ code and what builds it: its sources,
   tests, CMake files, dependencies, Dockerfiles, sanitizer settings, ci.yml
   and the Python modules the build jobs run. A file of no other kind is of
@@ -127,7 +128,7 @@ def kind_of(path: str) -> Kind:
         return Kind.DOCS
     if path == CI_WORKFLOW or path in build_modules():
         return Kind.CPP
-    if path.startswith(".github/workflows/"):
+    if path.startswith((".github/workflows/", ".github/vulnerabilities/")):
         return Kind.WORKFLOWS
     if path.startswith(LINT_ONLY_DIRS):
         return Kind.PYTHON

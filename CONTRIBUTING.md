@@ -423,8 +423,9 @@ cache instead of compiled again, so switching branches or presets rebuilds
 only what differs. `ccache --show-stats` shows its hits and size.
 
 CI runs through forge too: every step of the workflows that runs a command
-is one forge command, apart from trusting the checkout, pushing an image and
-reporting a read-only token. A step that checks an image runs the forge
+is one forge command, apart from trusting the checkout, pushing an image,
+reporting a read-only token and the scans of the vulnerabilities workflow,
+which the scanners' own actions run. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
 `check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, then
@@ -1175,6 +1176,23 @@ what a target checks.
     dispatches CI on the branch (see below). The workflow needs the
     repository setting "Allow GitHub Actions to create and approve pull
     requests".
+- Known vulnerabilities are looked for by the `vulnerabilities` workflow,
+  every week and on demand; a pull request that changes what it ignores
+  runs only the check of the ignores. OSV-Scanner checks each
+  submodule's pinned commit against OSV.dev, and Grype the SBOM of the latest
+  release's image of each architecture, its Ubuntu packages among it (there
+  is none before the first release). The NVIDIA downloads are in no open
+  database and are not scanned. A run does not fail on a finding: each is a
+  code scanning alert in the Security tab, which closes once a run no longer
+  reports it. Fix it by moving the dependency, or, once you have verified
+  that umbra is not affected, ignore it in the scanner's configuration in
+  `.github/vulnerabilities/` (`osv-scanner.toml`, or `grype.yaml`, written
+  as JSON) with a reason that starts with the date of the check,
+  `YYYY-MM-DD: `, and says why, and for OSV-Scanner an `ignoreUntil` when it
+  is looked at again (an OSV-Scanner package ignored whole, in
+  `[[PackageOverrides]]`, needs the same reason).
+  `python3 -m forge deps --vulnerability-ignores`, a job
+  of the workflow, fails on an entry without them.
 - Dependency images are rebuilt by the deps workflow only when third-party,
   Docker or dependency build inputs change. Each is built twice, natively, on
   an amd64 and on an arm64 runner, each with its own build cache, and
