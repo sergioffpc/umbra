@@ -28,6 +28,16 @@
 // a Blackman-Harris window 1.5 pixels wide, so 0.75 pixels on each side of
 // its center (include/umbra/device/pixel_filter.h).
 //
+// Other tests check what the sync makes of the stage: a face authored as a
+// hole, and meshes of a broken topology, are left out; a point
+// instancer places each copy at its own distance, and blurs a copy that
+// moves; motion blur averages a moving edge over the shutter, by the part
+// of it each pixel is covered; a light whose IES profile is broken, and a
+// dome whose texture does not resolve, warn and render without them; a var
+// umbra does not render is left out with a warning; and the debug lines of the
+// USD component break down the load, the sync and the commit of a stage that
+// holds every kind of prim, with no warning.
+//
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
 // stage's units too. Their camera sits at the origin and looks down -Z.
@@ -55,6 +65,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -65,6 +76,7 @@
 #include <vector>
 
 #include "stage_render.h"
+#include "umbra/core/log.h"
 
 namespace umbra::delegate {
 namespace {
@@ -879,6 +891,509 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
     }
   }
   EXPECT_TRUE(moves) << "frame 1 and frame 3 are the same image";
+}
+
+// The stage of StageText under the orthographic camera, at `samples`
+// samples per pixel, with no plane and `prims` added to /World instead.
+std::string OrthographicStageWith(std::string_view prims, int samples = 4) {
+  std::string stage =
+      StageText(Projection::kOrthographic, std::nullopt, samples);
+  const std::string_view world_end = "\n}\n\ndef Scope \"Render\"";
+  const std::size_t at = stage.find(world_end);
+  EXPECT_NE(at, std::string::npos);
+  stage.insert(at, prims);
+  return stage;
+}
+
+// The orthographic view is 20 tenths of a unit wide, 2 cm: the column
+// `column` is centered at x = -1 + (column + 1/2) · 2/9 cm, and so is a row
+// at y, from the bottom.
+constexpr double kPixelUnits = 2.0 / static_cast<double>(kResolution);
+
+// A plane across the view at kDistanceUnits in two faces, the left one
+// (x < 0) and the right one, with the right one authored as a hole: the
+// columns whose filter lies wholly left of x = 0 (up to column 3) show the
+// plane, and those wholly right of it (from column 5) show nothing.
+TEST(SessionTest, AHoleLeavesItsFaceOut) {
+  const auto render =
+      Rendered(OrthographicStageWith(std::format(R"(
+    def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 1, 4, 5, 2]
+        int[] holeIndices = [1]
+        point3f[] points = [(-1000, -1000, -{0}), (0, -1000, -{0}),
+                            (0, 1000, -{0}), (-1000, 1000, -{0}),
+                            (1000, -1000, -{0}), (1000, 1000, -{0})]
+    }})",
+                                                 kDistanceUnits)));
+  ASSERT_NE(render, nullptr);
+  const std::vector<float> depth = PixelsOf(*render, "depth");
+  ASSERT_EQ(depth.size(), kResolution * kResolution);
+  for (std::size_t row = 0; row < kResolution; ++row) {
+    for (std::size_t column = 0; column < kResolution; ++column) {
+      const float value = depth.at(IndexOf(column, row, 1));
+      if (column < kMiddle) {
+        EXPECT_NEAR(value, kDistance, 1e-5F) << column << ", " << row;
+      } else if (column > kMiddle) {
+        EXPECT_EQ(value, std::numeric_limits<float>::infinity())
+            << column << ", " << row;
+      }
+    }
+  }
+}
+
+// A mesh whose topology cannot be triangulated has no surface: a face of
+// two vertices, face vertex counts that add up to more indices than there
+// are, and an index past the points. Each is left out, the sync warning
+// once for them all with the first one's path and reason, and the render
+// goes on with what else the stage holds, here nothing.
+TEST(SessionTest, MeshesOfABrokenTopologyAreLeftOut) {
+  auto render = StageRender::Open(OrthographicStageWith(R"(
+    def Mesh "a_two_vertices"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [2]
+        int[] faceVertexIndices = [0, 1]
+        point3f[] points = [(-1000, 0, -250), (1000, 0, -250)]
+    }
+    def Mesh "b_counts"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-1000, -1000, -250), (1000, -1000, -250),
+                            (1000, 1000, -250)]
+    }
+    def Mesh "c_index"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 7]
+        point3f[] points = [(-1000, -1000, -250), (1000, -1000, -250),
+                            (1000, 1000, -250)]
+    })"));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  ::testing::internal::CaptureStderr();
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_TRUE(lines.contains("warning: 3 meshes are invalid, dropped"))
+      << lines;
+  for (const float value : PixelsOf(**render, "depth")) {
+    EXPECT_EQ(value, std::numeric_limits<float>::infinity());
+  }
+}
+
+// A point instancer of two copies of a tile 0.6 cm wide, one 250 cm in
+// front of the camera through column 1 and one 300 cm through column 7,
+// both on the middle row: each copy shows at its own distance, and the
+// middle of the view, between them, shows nothing.
+TEST(SessionTest, APointInstancerPlacesEachCopy) {
+  const double left = -1.0 + (1.5 * kPixelUnits);
+  const double right = -1.0 + (7.5 * kPixelUnits);
+  const auto render = Rendered(OrthographicStageWith(std::format(R"(
+    def PointInstancer "copies"
+    {{
+        rel prototypes = [</World/copies/tile>]
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [({0}, 0, -250), ({1}, 0, -300)]
+
+        def Mesh "tile" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {{
+            rel material:binding = </World/gray>
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.3, -0.3, 0), (0.3, -0.3, 0),
+                                (0.3, 0.3, 0), (-0.3, 0.3, 0)]
+        }}
+    }})",
+                                                                 left, right)));
+  ASSERT_NE(render, nullptr);
+  const std::vector<float> depth = PixelsOf(*render, "depth");
+  ASSERT_EQ(depth.size(), kResolution * kResolution);
+  EXPECT_NEAR(depth.at(IndexOf(1, kMiddle, 1)), 2.5F, 1e-5F);
+  EXPECT_NEAR(depth.at(IndexOf(7, kMiddle, 1)), 3.0F, 1e-5F);
+  EXPECT_EQ(depth.at(IndexOf(kMiddle, kMiddle, 1)),
+            std::numeric_limits<float>::infinity());
+}
+
+// An IES profile of type C: one horizontal angle, its candelas falling from
+// 100 straight down to 50 sideways.
+constexpr std::string_view kIesProfile = R"(IESNA:LM-63-2002
+[TEST] umbra
+TILT=NONE
+1 1000 1 3 1 1 2 0 0 0
+1 1 100
+0 45 90
+0
+100 80 50
+)";
+
+// The prims of every kind a stage may hold that this render does not show
+// but syncs and commits: a light of each shape, one shaped by an IES
+// profile and a dome guided by a portal; a mesh light; a material of
+// MaterialX, and one whose inputs are of every type a parameter takes; a
+// subdivision surface, diced; a mesh of no material, which is shaded by its
+// displayColor; a mesh whose faces are bound to two materials by subsets;
+// and a mesh whose texture coordinates are indexed per corner.
+constexpr std::string_view kEveryKindOfPrim = R"(
+    def SphereLight "bulb" (prepend apiSchemas = ["ShapingAPI"])
+    {
+        float inputs:radius = 5
+        asset inputs:shaping:ies:file = @./lamp.ies@
+        double3 xformOp:translate = (0, 500, -250)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def DiskLight "disk"
+    {
+        float inputs:radius = 5
+        float inputs:intensity = 2
+        float inputs:exposure = 1
+        bool inputs:normalize = 1
+    }
+    def CylinderLight "tube"
+    {
+        float inputs:length = 10
+        float inputs:radius = 1
+        bool inputs:enableColorTemperature = 1
+        float inputs:colorTemperature = 3200
+    }
+    def DistantLight "sun"
+    {
+        float inputs:angle = 0.53
+        color3f inputs:color = (1, 0.9, 0.8)
+    }
+    def RectLight "panel"
+    {
+        float inputs:width = 10
+        float inputs:height = 10
+    }
+    def DomeLight "sky"
+    {
+        rel portals = </World/window>
+    }
+    def PortalLight "window"
+    {
+        float inputs:width = 10
+        float inputs:height = 10
+    }
+    def Mesh "glow" (prepend apiSchemas = ["MeshLightAPI"])
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(500, 0, -250), (510, 0, -250), (500, 10, -250)]
+        float inputs:intensity = 5
+    }
+    def Material "standard"
+    {
+        token outputs:mtlx:surface.connect = </World/standard/surface.outputs:out>
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            color3f inputs:base_color = (0.8, 0.2, 0.1)
+            float inputs:specular_roughness = 0.4
+            token outputs:out
+        }
+    }
+    def Mesh "cube" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/standard>
+        uniform token subdivisionScheme = "catmullClark"
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6,
+                                   6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-5, -5, 5), (5, -5, 5), (-5, 5, 5), (5, 5, 5),
+                            (-5, 5, -5), (5, 5, -5), (-5, -5, -5), (5, -5, -5)]
+        double3 xformOp:translate = (500, 500, -250)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Mesh "tinted"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(600, 0, -250), (610, 0, -250), (600, 10, -250)]
+        color3f[] primvars:displayColor = [(0.05, 0.2, 0.6)] (
+            interpolation = "constant"
+        )
+    }
+    def Material "params"
+    {
+        token outputs:mtlx:surface.connect = </World/params/surface.outputs:out>
+        def Shader "surface"
+        {
+            uniform token info:id = "ND_standard_surface_surfaceshader"
+            float inputs:base = 0.5
+            double inputs:metalness = 0.25
+            bool inputs:thin_walled = 1
+            vector3f inputs:normal = (0, 0, 1)
+            float2 inputs:uv = (0.5, 0.5)
+            color4f inputs:tint = (1, 0.5, 0.25, 1)
+            int inputs:priority = 2
+            string inputs:label = "test"
+            float[] inputs:weights = [0.25, 0.75]
+            int[] inputs:levels = [1, 2]
+            string[] inputs:names = ["a", "b"]
+            matrix4d inputs:frame = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+            token outputs:out
+        }
+    }
+    def Mesh "split" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/gray>
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3, 3]
+        int[] faceVertexIndices = [0, 1, 2, 0, 2, 3]
+        point3f[] points = [(700, 0, -250), (710, 0, -250), (710, 10, -250),
+                            (700, 10, -250)]
+        uniform token subsetFamily:materialBind:familyType = "partition"
+        def GeomSubset "first" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </World/standard>
+        }
+        def GeomSubset "second" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </World/params>
+        }
+    }
+    def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1000, -1000, -250), (1000, -1000, -250),
+                            (1000, 1000, -250), (-1000, 1000, -250)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:st:indices = [0, 1, 2, 3]
+        float[] primvars:weight = [0.5] (interpolation = "constant")
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+    })";
+
+// With the USD component's debug lines on, a render of a stage that holds
+// every kind of prim breaks down its load, its sync and its commit, in the
+// lines docs/adr/0023-phases-are-timed-and-reported.md fixes: the prims of
+// each type that synced, the dicing, the host copies, and what the commit
+// added, its lights counted by shape, its materials by kind and the mesh of
+// no material on its displayColor. A stage whose every prim is valid, its
+// IES profile, subsets and indexed texture coordinates among them, syncs
+// with no warning. The plane
+// across the view still shows its albedo: the rest lies out of view.
+TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
+  auto render = StageRender::Open(OrthographicStageWith(kEveryKindOfPrim));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  {
+    std::ofstream ies((*render)->directory() / "lamp.ies");
+    ies << kIesProfile;
+  }
+  core::LogFilter filter;
+  filter.SetThreshold(core::LogComponent::kUsd, core::LogLevel::kDebug);
+  ASSERT_TRUE(core::ConfigureLogging(filter).has_value());
+  ::testing::internal::CaptureStderr();
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(core::ConfigureLogging(core::LogFilter()).has_value());
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  for (const std::string_view expected :
+       {"sync: ", "meshes", "materials", "lights",
+        "dicing: ", "host copies: ", "committed: ", "sphere", "dome", "portal",
+        "MaterialX", "1 mesh on displayColor"}) {
+    EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
+  }
+  EXPECT_FALSE(lines.contains("warning: ")) << lines;
+  const std::vector<float> albedo = PixelsOf(**render, "albedo");
+  ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
+  EXPECT_NEAR(albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels)), kAlbedo,
+              1e-5F);
+}
+
+// A plane whose edge sweeps the whole view during the shutter: at frame 1,
+// with the shutter open from frame 0.5 to 1.5, the edge moves from
+// x = -1 cm, where the plane fills the view, to x = 1 cm, where it leaves
+// it. The plane lies right of its edge, so the pixel centered at x is
+// covered once the edge has passed it, for the part (1 + x) / 2 of the
+// shutter, and its albedo is ρ times that: ρ/2 in the middle column, less
+// to the left and more to the right.
+// At 256 samples per pixel, σ ≤ ρ/32, and the tolerance is 4σ.
+TEST(SessionTest, MotionBlurAveragesAnEdgeOverTheShutter) {
+  std::string stage = OrthographicStageWith(std::format(R"(
+    def Mesh "plane" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {{
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, -1000, -{0}), (1000, -1000, -{0}),
+                            (1000, 1000, -{0}), (0, 1000, -{0})]
+        double3 xformOp:translate.timeSamples = {{
+            0.5: (-1, 0, 0),
+            1.5: (1, 0, 0),
+        }}
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+    def Mesh "breathing"
+    {{
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points.timeSamples = {{
+            0.5: [(800, 0, -250), (810, 0, -250), (800, 10, -250)],
+            1.5: [(800, 0, -250), (820, 0, -250), (800, 20, -250)],
+        }}
+    }})",
+                                                        kDistanceUnits),
+                                            256);
+  const std::string_view camera = "token projection = \"orthographic\"";
+  const std::size_t at = stage.find(camera);
+  ASSERT_NE(at, std::string::npos);
+  stage.insert(at,
+               "double shutter:open = -0.5\n        double shutter:close = "
+               "0.5\n        ");
+  auto render = StageRender::Open(stage);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const auto frame = (*render)->RenderFrame(1.0);
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  const std::vector<float> albedo = PixelsOf(**render, "albedo");
+  ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
+  constexpr float kTolerance = 4.0F * kAlbedo / 32.0F;
+  for (std::size_t column = 0; column < kResolution; ++column) {
+    const double x = -1.0 + ((static_cast<double>(column) + 0.5) * kPixelUnits);
+    const auto expected =
+        static_cast<float>(static_cast<double>(kAlbedo) * (1.0 + x) / 2.0);
+    EXPECT_NEAR(albedo.at(IndexOf(column, kMiddle, kNormalChannels)), expected,
+                kTolerance)
+        << "column " << column;
+  }
+}
+
+// A light shaped by a file that is no IES profile is still a light: the
+// sync warns, naming the file, and the render goes on without the profile.
+TEST(SessionTest, ALightOfABrokenIesProfileWarnsAndRenders) {
+  auto render = StageRender::Open(OrthographicStageWith(R"(
+    def SphereLight "bulb" (prepend apiSchemas = ["ShapingAPI"])
+    {
+        float inputs:radius = 5
+        asset inputs:shaping:ies:file = @./broken.ies@
+    })"));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  {
+    std::ofstream ies((*render)->directory() / "broken.ies");
+    ies << "not a photometric file\n";
+  }
+  ::testing::internal::CaptureStderr();
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_TRUE(lines.contains("warning: ")) << lines;
+  EXPECT_TRUE(lines.contains("broken.ies")) << lines;
+}
+
+// A point instancer whose copy moves across the middle column during the
+// shutter blurs it: the middle pixel is covered for part of the shutter
+// only, so its albedo lies strictly between black and ρ.
+TEST(SessionTest, AMovingCopyOfAnInstancerBlurs) {
+  std::string stage = OrthographicStageWith(R"(
+    def PointInstancer "copies"
+    {
+        rel prototypes = [</World/copies/tile>]
+        int[] protoIndices = [0]
+        point3f[] positions.timeSamples = {
+            0.5: [(-1, 0, -250)],
+            1.5: [(1, 0, -250)],
+        }
+
+        def Mesh "tile" (prepend apiSchemas = ["MaterialBindingAPI"])
+        {
+            rel material:binding = </World/gray>
+            uniform bool doubleSided = 1
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.3, -0.3, 0), (0.3, -0.3, 0),
+                                (0.3, 0.3, 0), (-0.3, 0.3, 0)]
+        }
+    })",
+                                            64);
+  const std::string_view camera = "token projection = \"orthographic\"";
+  const std::size_t at = stage.find(camera);
+  ASSERT_NE(at, std::string::npos);
+  stage.insert(at,
+               "double shutter:open = -0.5\n        double shutter:close = "
+               "0.5\n        ");
+  auto render = StageRender::Open(stage);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const auto frame = (*render)->RenderFrame(1.0);
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  const std::vector<float> albedo = PixelsOf(**render, "albedo");
+  ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
+  const float middle = albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels));
+  EXPECT_GT(middle, 0.1F * kAlbedo);
+  EXPECT_LT(middle, 0.9F * kAlbedo);
+}
+
+// A product var umbra does not render is left out of the product, with a
+// warning that names it, and the vars it renders render as without it.
+TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
+  std::string stage = OrthographicStageWith("");
+  const std::string_view vars = "</Render/normal>, </Render/depth>]";
+  const std::size_t listed = stage.find(vars);
+  ASSERT_NE(listed, std::string::npos);
+  stage.replace(listed, vars.size(),
+                "</Render/normal>, </Render/depth>, </Render/motion>]");
+  const std::string_view depth = "uniform string sourceName = \"depth\"\n    }";
+  const std::size_t defined = stage.find(depth);
+  ASSERT_NE(defined, std::string::npos);
+  stage.insert(defined + depth.size(), R"(
+    def RenderVar "motion"
+    {
+        uniform string sourceName = "motionVector"
+    })");
+  auto render = StageRender::Open(stage);
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  ::testing::internal::CaptureStderr();
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_TRUE(lines.contains("1 render var not supported")) << lines;
+  EXPECT_TRUE(lines.contains("motionVector")) << lines;
+  EXPECT_TRUE((*render)->Pixels("motion").empty());
+  EXPECT_EQ((*render)->Pixels("depth").size(), kResolution * kResolution);
+}
+
+// A dome light whose texture does not resolve still lights the stage: the
+// sync warns that its texture does not resolve, and the render goes on.
+TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
+  auto render = StageRender::Open(OrthographicStageWith(R"(
+    def DomeLight "sky"
+    {
+        asset inputs:texture:file = @./missing.exr@
+        token inputs:texture:format = "latlong"
+    })"));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  ::testing::internal::CaptureStderr();
+  const auto frame = (*render)->RenderFrame();
+  const std::string lines = ::testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(frame.has_value()) << frame.error().message();
+  EXPECT_TRUE(lines.contains("missing.exr does not resolve")) << lines;
 }
 
 }  // namespace
