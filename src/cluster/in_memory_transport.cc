@@ -193,8 +193,9 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_, .port = render_nodes_};
-  Greeting hello = MakeGreeting(version, ConnectionRole::kControl, 0, build);
-  Greeting welcome =
+  const Greeting hello =
+      MakeGreeting(version, ConnectionRole::kControl, 0, build);
+  const Greeting welcome =
       MakeGreeting(coordinator_version_, ConnectionRole::kControl,
                    next_session_, coordinator_build_);
   ConnectionPair control = MakeConnectionPair();
@@ -203,27 +204,15 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
     return std::unexpected(session.error());
   }
   ++next_session_;
-  // The data connection's greetings differ in their role, and the hello in
-  // its session.
-  hello.role = ConnectionRole::kData;
-  hello.session = *session;
-  welcome.role = ConnectionRole::kData;
-  ConnectionPair data = MakeConnectionPair();
-  if (auto paired = Handshake(data, hello, welcome, peer);
-      !paired.has_value()) {
-    return std::unexpected(paired.error());
-  }
   accepted_.push_back({
       .session = *session,
       .peer = peer,
       .control = std::move(control.coordinator),
-      .data = std::move(data.coordinator),
   });
   return Link{
       .session = *session,
       .peer = coordinator,
       .control = std::move(control.render_node),
-      .data = std::move(data.render_node),
   };
 }
 

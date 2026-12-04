@@ -1,37 +1,33 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator and a render node connect: the two connections a render
-// node opens to its coordinator, how they open, and the interfaces of the
-// transports that open them, over TCP (include/umbra/cluster/tcp_transport.h)
+// How a coordinator and a render node connect: the one connection a render
+// node opens to its coordinator, how it opens, and the interfaces of the
+// transports that open it, over TCP (include/umbra/cluster/tcp_transport.h)
 // or in memory (include/umbra/cluster/in_memory_transport.h)
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md, ADR 0024).
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, ADR
+// 0024).
 //
-// Two connections. A render node holds two connections to its coordinator, so
-// that a small message never waits behind a large one: the control
-// connection, for the small ones, and the data connection, for the large
-// transfers (include/umbra/cluster/connection.h). Each carries framed
-// messages (include/umbra/cluster/frame.h).
+// One connection. A render node holds one connection to its coordinator,
+// which carries framed messages (include/umbra/cluster/frame.h): small
+// ones, and films in chunks, between which the small ones go, so that a
+// small message never waits behind a whole film
+// (include/umbra/remote/protocol.h).
 //
-// The handshake. The render node opens both, control first, and the coordinator
-// only listens, so it needs to know no render node in advance. Each connection
+// The handshake. The render node opens it, and the coordinator only
+// listens, so it needs to know no render node in advance. The connection
 // opens with two greetings, the render node's hello and the coordinator's
 // welcome, each the magic "UMBR", the protocol version of the end that
 // sends it (include/umbra/cluster/message.h), the connection's role, a
 // session id and the Build of umbra that sends it:
 //
 //   render node                            coordinator
-//   ── control connection ─────────────────────────────
 //   hello   (version, control, 0,        ───►  checks the version and the
 //            build)                            build, gives the next
 //                                              session id, counting up
 //                                              from 1
 //           ◄───  welcome (version, control, id, build)
 //   checks the version and the build
-//   ── data connection ────────────────────────────────
-//   hello   (version, data, id, build)   ───►  checks them and pairs the
-//                                              connection with control id
-//           ◄───  welcome (version, data, id, build)
 //
 // Both ends check the version and the build. A cluster runs one build of
 // umbra, the same version built from the same commit, since two builds may
@@ -44,9 +40,7 @@
 // then fails with an error that names both versions, or both builds. The
 // frame's header and the greetings are laid out alike in every build, so
 // any two builds get that far. The magic refuses a peer that is
-// not umbra before its bytes are read as a version. A coordinator holds a
-// control connection without its data connection for kHandshakeTimeout at
-// most.
+// not umbra before its bytes are read as a version.
 //
 // A Listener is the coordinator's side, a Dialer the render node's. The logic
 // of a cluster runs over either transport alike: over TCP between machines, and
@@ -71,9 +65,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The longest one end waits on the other while their connections open: to
-// connect, for each greeting, and, on the coordinator, for a render node's data
-// connection after its control connection. Longer than any round trip of a
+// The longest one end waits on the other while their connection opens: to
+// connect, and for each greeting. Longer than any round trip of a
 // network a render runs on, shorter than a person waits to see an error.
 inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 
@@ -129,19 +122,17 @@ struct Build {
 // `build` as people read it, "umbra 0.4.0 built from 1a2b3c...".
 [[nodiscard]] std::string FormatBuild(const Build& build);
 
-// A render node's two connections to its coordinator, once both have opened, as
-// either end holds them. Destroying it closes them.
+// A render node's connection to its coordinator, once it has opened, as
+// either end holds it. Destroying it closes it.
 struct Link {
   // The render node's session id, given by the coordinator, from 1 up, in the
-  // order the render nodes' control connections opened.
+  // order the render nodes' connections opened.
   std::uint32_t session = 0;
   // The other end: the coordinator's endpoint on a render node, the render
   // node's address and port on the coordinator.
   Endpoint peer;
-  // The connection of small messages, sent as soon as written.
+  // The one connection, of every message, a film's in chunks.
   std::unique_ptr<Connection> control;
-  // The connection of large transfers.
-  std::unique_ptr<Connection> data;
 };
 
 // The coordinator's side of a transport: it accepts the render nodes that
@@ -154,7 +145,7 @@ class Listener {
   Listener& operator=(Listener&&) = delete;
   virtual ~Listener() = default;
 
-  // Waits for a render node to open both its connections, and gives its Link;
+  // Waits for a render node to open its connection, and gives its Link;
   // none when no render node finished within `timeout`. A handshake under way
   // when the timeout passes may finish first, so over TCP a call may last up
   // to kHandshakeTimeout longer. A render node whose
@@ -168,7 +159,7 @@ class Listener {
   Listener() = default;
 };
 
-// The render node's side of a transport: it opens the two connections to a
+// The render node's side of a transport: it opens the connection to a
 // coordinator.
 class Dialer {
  public:
@@ -178,8 +169,8 @@ class Dialer {
   Dialer& operator=(Dialer&&) = delete;
   virtual ~Dialer() = default;
 
-  // Opens the control connection to the coordinator at `coordinator`, then
-  // the data connection, each with its greetings, and gives the Link. Fails
+  // Opens the connection to the coordinator at `coordinator`, with its
+  // greetings, and gives the Link. Fails
   // with kFailedPrecondition when the coordinator is of another build or
   // protocol version, which the error names, both its and this umbra's:
   // the render node would be refused on every try. Fails with kUnavailable when

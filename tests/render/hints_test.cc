@@ -33,7 +33,7 @@ constexpr std::uint64_t kGiB = 1024ULL * 1024 * 1024;
 constexpr std::uint64_t kMiB = 1024ULL * 1024;
 constexpr std::uint64_t kKiB = 1024;
 
-// The size umbra wants for a data connection's buffers.
+// The size umbra wants for a connection's buffers.
 constexpr std::uint64_t kWanted = 6'250'000;
 
 // A frame of 40 s with one product, beauty.exr, written in 100 ms:

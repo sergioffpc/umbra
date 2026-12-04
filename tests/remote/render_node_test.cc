@@ -863,10 +863,8 @@ class IdentifiedStage final : public NodeStage {
 
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  cluster::Link link{.session = 2,
-                     .peer = {},
-                     .control = std::move(pair.render_node),
-                     .data = nullptr};
+  cluster::Link link{
+      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
   const render::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
       .color_config = {.source = "ocio://cg-config-latest", .sha1 = "bbbb"},
@@ -892,10 +890,8 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
 
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  cluster::Link link{.session = 2,
-                     .peer = {},
-                     .control = std::move(pair.render_node),
-                     .data = nullptr};
+  cluster::Link link{
+      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
   OpenedBy node(link,
                 [](std::string_view, std::string_view, device::ProductPasses&)
                     -> std::expected<std::unique_ptr<NodeStage>, core::Error> {

@@ -249,7 +249,7 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
 
 // A render node of the listener's version is accepted over TCP: both ends hold
 // a Link of the first session, the render node's peer is the coordinator's
-// endpoint, and each of the two sockets carries messages both ways.
+// endpoint, and its socket carries messages both ways.
 TEST(TcpTransportTest, AcceptsARenderNodeOfItsVersion) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
@@ -271,8 +271,8 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsVersion) {
 
   ExpectCarried(*link->control, *coordinator.control, MessageKind::kJoin);
   ExpectCarried(*coordinator.control, *link->control, MessageKind::kFrame);
-  ExpectCarried(*coordinator.data, *link->data, MessageKind::kRun);
-  ExpectCarried(*link->data, *coordinator.data, MessageKind::kFilmChunk);
+  ExpectCarried(*coordinator.control, *link->control, MessageKind::kRun);
+  ExpectCarried(*link->control, *coordinator.control, MessageKind::kFilmChunk);
 }
 
 // A render node of another version is refused on both ends over TCP, as in

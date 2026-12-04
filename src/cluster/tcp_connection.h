@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// A Connection over a TCP socket, and the socket options of each role:
-// keepalive on both, the control connection's TCP_NODELAY and the data
-// connection's buffers, which include/umbra/cluster/tcp_transport.h
-// explains.
+// A Connection over a TCP socket, and the socket options of a render
+// node's connection: keepalive, TCP_NODELAY and its buffers, which
+// include/umbra/cluster/tcp_transport.h explains.
 
 #ifndef UMBRA_CLUSTER_TCP_CONNECTION_H_
 #define UMBRA_CLUSTER_TCP_CONNECTION_H_
@@ -54,12 +53,10 @@ FirstReadableWithin(std::span<const int> sockets,
 [[nodiscard]] std::expected<void, core::Error> ConnectWithin(
     int socket, const Endpoint& endpoint, std::chrono::milliseconds timeout);
 
-// Sets the options of a `role` connection on `socket`: TCP keepalive on
-// both, TCP_NODELAY on the control connection, the buffers on the data
-// connection, as far as the kernel's limits let it. Before a connect, or once
-// an accepted connection's hello names its role.
-[[nodiscard]] std::expected<void, core::Error> SetRoleOptions(
-    int socket, ConnectionRole role);
+// Sets the options of a render node's connection on `socket`: TCP
+// keepalive, TCP_NODELAY and the buffers, as far as the kernel's limits let
+// it. Before a connect, or once an accepted connection's hello is read.
+[[nodiscard]] std::expected<void, core::Error> SetLinkOptions(int socket);
 
 // The endpoint of the other end of `socket`'s connection.
 [[nodiscard]] std::expected<Endpoint, core::Error> PeerOf(int socket);

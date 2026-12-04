@@ -18,18 +18,18 @@ Public headers (`include/umbra/cluster/`):
 - `frame.h`: the frame of a message, its payload's length and its kind,
   little-endian, and the reader that rebuilds messages from a stream of
   bytes.
-- `connection.h`: one connection, control or data, that sends and receives
+- `connection.h`: a render node's one connection, that sends and receives
   framed messages, from any thread, and counts the messages, bytes and time
   that cross it, the bytes sent as each leaves, so that a send blocked on
   a peer that reads nothing shows; over TCP, it also gives the state of its link: the
   segments sent and sent again, the round trip, and how far this machine
-  lets a data connection's buffers grow.
+  lets a connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting
-  carries, a render node's `Link` of two connections, and the interfaces of each
+  carries, a render node's `Link` of one connection, and the interfaces of each
   end: the coordinator's `Listener`, the render node's `Dialer`.
-- `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY` on the
-  control connection, socket buffers sized for the bandwidth times the
-  round trip on the data connection.
+- `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY`, and
+  socket buffers sized for the bandwidth times the round trip, for the
+  films.
 - `in_memory_transport.h`: the transport in memory, deterministic, which
   never waits; a test closes a connection, or sends nothing, to make a
   network fail.
