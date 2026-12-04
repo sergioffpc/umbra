@@ -176,6 +176,16 @@ struct DeviceWatch {
   // Whether it hands its film over before it waits for passes, as a real
   // device does, rather than only after a batch.
   std::atomic<bool> hands_over_waiting{false};
+  // Whether it waits for each film to go after a batch, as a device slower
+  // than the network does; one that does not renders on meanwhile.
+  std::atomic<bool> waits_for_films{true};
+  // The times it has been about to hand its film over before it waits,
+  // the first before its first pass.
+  std::atomic<std::uint32_t> waits{0};
+  // Where the hand-over before its `held_wait`th wait waits, if set: it
+  // has then said it waits for passes, but holds its film.
+  Gate* UMBRA_NULLABLE hand_over = nullptr;
+  std::uint32_t held_wait = 0;
   // The passes it has rendered so far.
   std::atomic<std::uint32_t> rendered{0};
 };
@@ -262,12 +272,18 @@ class FakeStage final : public NodeStage {
           clock_->Advance(rendering_.pass_time * batch.size());
           watch_->rendered += batch.size();
           auto handed = hand_off.AfterBatch(batch, kFloats, copy);
-          AwaitSent(render.partial);
+          if (watch_->waits_for_films) {
+            AwaitSent(render.partial);
+          }
           return handed;
         },
         [&]() -> std::expected<void, core::Error> {
           if (!watch_->hands_over_waiting) {
             return {};
+          }
+          if (++watch_->waits == watch_->held_wait &&
+              watch_->hand_over != nullptr) {
+            watch_->hand_over->Wait();
           }
           return hand_off.BeforeWait(kFloats, copy);
         });
@@ -520,6 +536,60 @@ class RenderNodeRun {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     EXPECT_GE(watch_.rendered, passes);
+  }
+
+  // Waits until the stage's device has been about to hand its film over
+  // before a wait `waits` times.
+  void AwaitWaits(std::uint32_t waits) {
+    const auto start = std::chrono::steady_clock::now();
+    while (watch_.waits < waits &&
+           std::chrono::steady_clock::now() - start < kPatience) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GE(watch_.waits, waits);
+  }
+
+  // The next message of `kind` within `timeout`, the block requests and
+  // heartbeats meanwhile aside; one of kind kNone when none came.
+  Message NextOf(MessageKind kind, std::chrono::milliseconds timeout) {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < timeout) {
+      Message message = Next(timeout);
+      if (message.kind == kind || message.kind == MessageKind::kNone) {
+        return message;
+      }
+      if (message.kind != MessageKind::kBlockRequest &&
+          message.kind != MessageKind::kHeartbeat) {
+        ADD_FAILURE() << "a " << cluster::MessageKindName(message.kind);
+        return {};
+      }
+    }
+    return {};
+  }
+
+  // Lets the film of the product frame go, and receives it whole; gives
+  // its passes.
+  device::PassRanges GrantAndReceive() {
+    EXPECT_TRUE(
+        Send(*coordinator_, FilmGrant{.product = {.frame = 0, .product = 0}})
+            .has_value());
+    const Message head = NextOf(MessageKind::kFilmHeader, kPatience);
+    auto read = ReadFilmHead(head.payload);
+    if (!read.has_value()) {
+      ADD_FAILURE() << "no film";
+      return {};
+    }
+    std::size_t floats = 0;
+    while (floats < kFloats) {
+      const Message chunk = NextOf(MessageKind::kFilmChunk, kPatience);
+      const auto bytes = ReadFilmChunk(chunk.payload);
+      if (!bytes.has_value()) {
+        ADD_FAILURE() << "no chunk";
+        return {};
+      }
+      floats += bytes->bytes.size() / sizeof(float);
+    }
+    return read->ranges;
   }
 
   // What the stage's device does and counts.
@@ -860,6 +930,50 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
   EXPECT_EQ(RangesOf(films),
             (std::vector<device::PassRanges>{{{.first = 0, .end = 2}}}));
   ExpectMeansOfTheirPasses(films);
+  run.Hand(0, 0);
+  EXPECT_EQ(run.End(), RunEnd::kRunEnded);
+}
+
+// A device that says it waits for passes while a film of its product frame
+// is due, and hands its film over only once that film has gone, still has
+// its film go: the film that went took nothing of it, so the next is due
+// at once. Here the device says it waits, the film before is let go and
+// sent, and only then does the device hand its pass over.
+TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
+  // Before the run, which outlives it.
+  Gate hand_over(false);
+  RenderNodeRun run(
+      1,
+      {.samples = 2, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(10000));
+  // Lets the device through before the run ends, the test failed or not.
+  const struct Opener {
+    Gate* gate;
+    ~Opener() { gate->Open(); }
+  } opener{&hand_over};
+  run.watch().hands_over_waiting = true;
+  run.watch().waits_for_films = false;
+  // Its waits: before pass 0, after it, and after pass 1, held.
+  run.watch().held_wait = 3;
+  run.watch().hand_over = &hand_over;
+  run.Start();
+  ASSERT_EQ(run.NextOf(MessageKind::kBlockRequest, kPatience).kind,
+            MessageKind::kBlockRequest);
+  run.Hand(0, 1);
+  // Pass 0, handed over as the device waits, is due.
+  ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
+            MessageKind::kFilmReady);
+  run.Hand(1, 2);
+  // The device has rendered pass 1 and says it waits, its film held.
+  run.AwaitWaits(3);
+  EXPECT_EQ(run.GrantAndReceive(),
+            device::PassRanges({{.first = 0, .end = 1}}));
+  hand_over.Open();
+  // Pass 1, handed over now, is due at once, T or not.
+  ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
+            MessageKind::kFilmReady);
+  EXPECT_EQ(run.GrantAndReceive(),
+            device::PassRanges({{.first = 1, .end = 2}}));
   run.Hand(0, 0);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
