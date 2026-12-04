@@ -2,12 +2,11 @@
 # Copyright The Umbra Authors
 
 # The coordinator of a distributed render, which holds no scene and creates
-# no device: it reads the render settings through ext::usd, which reaches
-# OpenUSD's headers, so it is built as a bridge is, with exceptions and RTTI,
-# and links no Hydra library.
+# no device: it reads the render settings through ext::usd's Scene, which
+# keeps OpenUSD's headers inside the bridge, so it is built without
+# exceptions and RTTI, and links no Hydra library.
 umbra_add_module(
   coordinator
-  EXCEPTIONS
   SOURCES
   checkpoints.cc
   cluster_map.cc

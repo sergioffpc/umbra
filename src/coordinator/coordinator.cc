@@ -68,9 +68,6 @@
 
 #include "umbra/coordinator/coordinator.h"
 
-#include <pxr/pxr.h>
-#include <pxr/usd/usd/stage.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -80,7 +77,6 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -93,7 +89,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -122,8 +117,8 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
-#include "umbra/ext/usd/render_settings.h"
-#include "umbra/ext/usd/stage.h"
+#include "umbra/ext/usd/scene.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
@@ -419,10 +414,10 @@ std::vector<float> ResumedFilmOf(const ProductFilm& film) {
 // `request`, whose RenderSettings prim on `stage` is at `settings`; fails
 // as reading the settings, ProductsOf or FilmsOf does.
 std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
-    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
   const std::optional<double> time_code = request.frames.at(frame);
-  return ext::usd::ReadRenderSettings(stage, settings, time_code)
+  return stage.ReadSettings(settings, time_code)
       .and_then([&](const ext::usd::SettingsPrim& read) {
         return ProductsOf(read, {
                                     .scene = request.scene,
@@ -442,7 +437,7 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
 // as FrameFilmsOf does, and with kOutOfRange when the memory cannot be
 // had.
 std::expected<std::vector<FilmFold>, Error> ReserveFilms(
-    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request) {
   std::vector<std::uint64_t> largest;
   for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
@@ -476,32 +471,20 @@ std::expected<std::vector<FilmFold>, Error> ReserveFilms(
   return folds;
 }
 
-// The layers `stage` used, as a digest reads them: each one's file, or its
-// text when no regular file holds it, as the render delegate's
-// Session::Layers reads a render node's (include/umbra/delegate/session.h),
-// so that the same stage gives both the same identity.
-std::vector<render::LayerSource> LayersOf(const PXR_NS::UsdStage& stage) {
-  std::vector<render::LayerSource> sources;
-  for (const PXR_NS::SdfLayerHandle& layer : stage.GetUsedLayers()) {
-    render::LayerSource& source = sources.emplace_back();
-    source.identifier = layer->GetIdentifier();
-    const std::string path =
-        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
-    std::error_code error;
-    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
-      source.file = path;
-    } else {
-      layer->ExportToString(&source.text);
-    }
-  }
-  return sources;
-}
-
 // The identity of `stage`, which a render node's must match: see
-// include/umbra/render/stage_identity.h.
+// include/umbra/render/stage_identity.h. Its layers are read as a render
+// node's delegate reads its own (ext::usd::UsedLayersOf).
 std::expected<render::StageIdentity, Error> IdentityOfStage(
-    const PXR_NS::UsdStage& stage) {
-  return render::IdentityOf(LayersOf(stage));
+    const ext::usd::Scene& stage) {
+  std::vector<render::LayerSource> sources;
+  for (ext::usd::UsedLayer& layer : stage.UsedLayers()) {
+    sources.push_back({
+        .identifier = std::move(layer.identifier),
+        .file = std::move(layer.file),
+        .text = std::move(layer.text),
+    });
+  }
+  return render::IdentityOf(sources);
 }
 
 // Which products' films a frame being written still holds: the films of
@@ -2037,7 +2020,7 @@ class Run {
   // checkpoints with `checkpoints`, if any.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      const PXR_NS::UsdStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      const ext::usd::Scene& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const std::string& settings UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<FilmFold> folds,
@@ -2449,7 +2432,7 @@ class Run {
         WrittenFrame{
             .frame = frame,
             .time_code = request_->frames.at(frame),
-            .time_codes_per_second = stage_->GetTimeCodesPerSecond(),
+            .time_codes_per_second = stage_->time_codes_per_second(),
         },
         std::move(films), denoiser_, request_->writing);
   }
@@ -2515,7 +2498,7 @@ class Run {
   }
 
   const RunRequest* request_;
-  const PXR_NS::UsdStage* stage_;
+  const ext::usd::Scene* stage_;
   const std::string* settings_;
   Members* members_;
   // The two films of each product, by its index, reserved for the run.
@@ -2547,11 +2530,11 @@ class Run {
 
 std::expected<render::StageIdentity, Error> StageIdentityOf(
     const std::string& scene) {
-  const auto stage = ext::usd::OpenStage(scene);
+  const auto stage = ext::usd::Scene::Open(scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  return IdentityOfStage(**stage);
+  return IdentityOfStage(*stage);
 }
 
 namespace {
@@ -2625,19 +2608,19 @@ CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
-  const auto stage = ext::usd::OpenStage(request.scene);
+  const auto stage = ext::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings = ext::usd::SettingsPathOf(**stage, request.settings);
+  const auto settings = stage->SettingsPath(request.settings);
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
-  auto folds = ReserveFilms(**stage, *settings, request);
+  auto folds = ReserveFilms(*stage, *settings, request);
   if (!folds.has_value()) {
     return std::unexpected(folds.error());
   }
-  auto identity = IdentityOfStage(**stage);
+  auto identity = IdentityOfStage(*stage);
   if (!identity.has_value()) {
     return std::unexpected(identity.error());
   }
@@ -2661,7 +2644,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                       .current_frame = start.frame,
                   },
                   request.network_film_interval, *std::move(identity), clock);
-  return Run(request, **stage, *settings, members, *std::move(folds), clock,
+  return Run(request, *stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();
 }

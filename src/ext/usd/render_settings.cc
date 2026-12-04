@@ -53,6 +53,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/ext/usd/settings_prim.h"
 
 namespace umbra::ext::usd {
 

@@ -23,9 +23,11 @@
 #include <cstdint>
 #include <expected>
 #include <string>
+#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/ext/usd/scene.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -49,6 +51,13 @@ enum class Payloads : std::uint8_t {
 // when the file cannot be read or its stage does not open or compose.
 [[nodiscard]] std::expected<PXR_NS::UsdStageRefPtr, core::Error> OpenStage(
     const std::string& path, Payloads payloads = Payloads::kLoaded);
+
+// The layers `stage` used, as a digest reads them: each one's file, or its
+// text when no regular file holds it, so that the same stage, opened by a
+// render node's delegate or by its coordinator, gives both the same
+// identity (include/umbra/render/stage_identity.h).
+[[nodiscard]] std::vector<UsedLayer> UsedLayersOf(
+    const PXR_NS::UsdStage& stage);
 
 }  // namespace umbra::ext::usd
 

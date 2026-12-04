@@ -28,6 +28,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/ext/usd/render_settings.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/outputs.h"
 
