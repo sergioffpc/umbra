@@ -192,7 +192,7 @@ class SteppedClock {
 
 // The coordinator's clock in these tests: one that stands still. The
 // coordinator's clock times the render nodes' liveness (silence for
-// kSilence, no film for 3·T, a send stalled for kSilence) and its wait for
+// kSilence, a send stalled for kSilence) and its wait for
 // the last frame's figures: on the steady clock, a machine loaded enough,
 // or a sanitizer's slowdown, would have it lose a render node that is only
 // slow. Standing still, it loses none for time, measures no rate, so that

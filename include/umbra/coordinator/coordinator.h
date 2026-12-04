@@ -124,11 +124,10 @@
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
 // the coordinator sending each a heartbeat every second, when a send to it
-// makes no progress for kSilence, and when it holds passes and has sent no
-// film for max(3·T, 3 passes at its rate): its devices hang while its
-// heartbeat goes on. Before it has a rate it is allowed 3·T, doubled for
-// each render node the run has lost so, lest a first pass longer than 3·T
-// lose every render node handed it. Its connection is closed, and every
+// makes no progress for kSilence. Its films are not watched: a render node
+// heard is alive, a device that fails makes it leave, and one slow to
+// render, a first pass longer than any bound included, is waited for. Its
+// connection is closed, and every
 // pass it held returns, to be handed out again first; a film of it
 // arriving is discarded, intact the product's film, and its finished,
 // unsent passes leave the progress. A render node that leaves (kLeave),
