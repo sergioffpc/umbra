@@ -422,6 +422,25 @@ class EndToEndTest : public testing::Test {
   int renders_ = 0;
 };
 
+// `umbra render` on one machine forks a render node of its own, which joins
+// its coordinator over the loopback and renders every frame; two such
+// renders give the same images. It needs no multicast, so it runs on any
+// machine, the one-machine half of the next test, which needs a cluster.
+TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
+  const auto scene = WriteScene(StageOf(2, 24, 16, 8));
+
+  const Ended first = Render("first", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(first.status, 0) << first.errors;
+  EXPECT_TRUE(first.errors.contains("joined")) << first.errors;
+  const Ended again = Render("again", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(again.status, 0) << again.errors;
+
+  for (const int frame : {1, 2}) {
+    ASSERT_TRUE(std::filesystem::exists(FrameOf("first", frame)));
+    ExpectSameImage(FrameOf("again", frame), FrameOf("first", frame), "color");
+  }
+}
+
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
