@@ -435,7 +435,9 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `lint`, which checks the formatting too, and `lint --only modules`; the
 other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
-`lint --only descriptions`, `ci --gate` and `release --image`.
+`lint --only descriptions`, `ci --gate` and `release --image`; the
+build jobs and the `caches` job and workflow keep the compiler caches with
+`ci --trim-ccache`, `ci --prune-caches` and `ci --drop-caches`.
 
 The build and sanitizer jobs, `lint` and `release-image` run once per
 architecture, as a matrix over an amd64 runner (`ubuntu-26.04`) and an
@@ -477,10 +479,29 @@ Each build job keeps its preset's ccache between runs, with
 starts from the latest cache of its branch, or else of the branch it merges
 into, and saves its own even when it fails, with `ccache --show-stats` in
 its log. A push to `develop` saves the cache that the pull requests start
-from. Each cache holds at most 500 MB, so the eleven, five presets on two
-architectures and the coverage job's on amd64, fit in the repository's
-cache quota
-beside clang-tidy's.
+from. GitHub keeps 10 GB of caches per repository and evicts the least
+recently used beyond that, `develop`'s among them, so each ref keeps one
+ccache per preset and architecture, the size of one build
+(`forge/ci_caches.py`):
+
+- After a successful build, `ci --trim-ccache` evicts every entry the build
+  did not use: ccache touches an entry on each hit, and the job zeroes the
+  statistics just before the build. Without it each cache would be the one
+  before plus this run's misses, growing to `CCACHE_MAXSIZE` (500 MB), which
+  stays only as a ceiling. A failed build saves its cache untrimmed.
+- The `caches` job, after the build jobs, runs `ci --prune-caches`: for
+  each job that passed, it deletes the older ccaches of its preset and
+  architecture on the run's ref, whatever image their keys name. It alone
+  has `actions: write`. A failed job deletes nothing, so the last good cache
+  stays until the next successful run. A fork's or Dependabot's pull request
+  has a read-only token and skips it.
+- When a pull request closes, merged or not, the `caches` workflow runs
+  `ci --drop-caches`, which deletes every cache of its merge ref
+  (`refs/pull/<n>/merge`), since only that pull request restores them.
+
+`develop` then holds eleven ccaches, five presets on two architectures and
+the coverage job's on amd64, about 1 GB in all, and a pull request five,
+about half that, beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
 changes (`forge/changes.py`):
@@ -489,7 +510,7 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
 
 `build-release`, and every job on arm64, run on every push to `develop` and
 on dispatched runs, not on pull requests.
