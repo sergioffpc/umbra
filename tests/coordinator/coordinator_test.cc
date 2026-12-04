@@ -82,7 +82,6 @@
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/channels.h"
 #include "umbra/render/checkpoint.h"
-#include "umbra/render/display.h"
 #include "umbra/render/frame_statistics.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/stage_identity.h"
@@ -1256,34 +1255,51 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
   }
 }
 
-// A display that asks the run to suspend as soon as a film of a product
-// of the frame whose file names hold `frame`, as in "beauty.0002.exr", has
-// folded: in the middle of that frame. It reads the file's name alone: the
-// directory, named after the test's process id, may hold the digits too.
-class SuspendingDisplay final : public render::Display {
+// A CPU device that asks the run to suspend as it starts rendering the
+// second product of the second frame it commits: in the middle of that
+// frame, at a point of the render node's own, whatever the machine's speed.
+// The coordinator hands out a product's passes in the products' order, so
+// by then the first product's passes have all been handed out and
+// rendered, and the second's are at most one block in, while the run, asked
+// to stop, hands out no more (Coordinate). A request from the display, as
+// a film of the frame folds, would come too late on a machine whose write
+// of the frame before is slow: the frame's films wait for that write, and
+// the render node renders every pass of the frame meanwhile.
+class SuspendingDevice final : public device::Device {
  public:
-  SuspendingDisplay(render::RunControl& control, const std::string& frame)
-      : control_(&control), frame_("." + frame + ".") {}
+  // Asks `control`, which outlives it.
+  explicit SuspendingDevice(render::RunControl& control) : control_(&control) {}
 
-  void Begin(const render::RenderProduct& product,
-             std::span<const render::RenderedVar> /*vars*/) override {
-    showing_ = std::filesystem::path(product.file).filename().string();
+  [[nodiscard]] std::string_view name() const override { return inner_.name(); }
+
+  std::expected<void, core::Error> Commit(
+      const device::ChangeSet& changes) override {
+    commits_.fetch_add(1);
+    return inner_.Commit(changes);
   }
 
-  void Update(const device::PixelWindow& /*region*/) override {
-    if (showing_.contains(frame_)) {
+  [[nodiscard]] device::CommitFigures last_commit() const override {
+    return inner_.last_commit();
+  }
+
+  std::expected<void, core::Error> Render(const device::FrameParameters& frame,
+                                          device::PassCounter& passes,
+                                          device::HostFilm& film,
+                                          device::BatchLog& batches) override {
+    // The second product, aux, is the one of 3 samples per pixel.
+    if (commits_.load() == 2 && frame.samples_per_pixel == 3) {
       control_->Request(render::RunStop::kSuspend);
     }
+    return inner_.Render(frame, passes, film, batches);
   }
 
-  void End() override {}
-
  private:
+  // What it asks to suspend.
   render::RunControl* control_;
-  // The frame's part of a file name, between dots.
-  std::string frame_;
-  // The name of the file of the product shown.
-  std::string showing_;
+  // The device that renders, cpu0.
+  device::cpu::CpuDevice inner_{0};
+  // The frames committed so far.
+  std::atomic<int> commits_{0};
 };
 
 // The checkpoints of a run whose products are written in `out`, starting
@@ -1310,9 +1326,9 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     cluster::InMemoryNetwork network;
     SteppedClock clock;
     render::RunControl control;
-    SuspendingDisplay display(control, "0002");
+    SuspendingDevice suspending(control);
     TestRenderNode node(network, (*local)->directory() / "node",
-                        clock.AsClock());
+                        clock.AsClock(), {&suspending});
     const auto figures =
         Coordinate(network,
                    {
@@ -1321,7 +1337,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                        .directory = out.string(),
                        .frames = {1.0, 2.0},
                        .film_interval = std::chrono::seconds(1),
-                       .display = &display,
+                       .display = nullptr,
                        .writing = {},
                        .frame_ended = {},
                        .checkpoints = CheckpointsIn(out, RunStart::kNew),
