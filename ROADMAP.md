@@ -59,7 +59,10 @@ triaged and ordered:
   ([#90](https://github.com/sergioffpc/umbra/issues/90)), LPE render vars
   ([#97](https://github.com/sergioffpc/umbra/issues/97)) and primvar render
   vars ([#550](https://github.com/sergioffpc/umbra/issues/550)).
-- Shading and light transport: normal maps
+- Shading and light transport: hero wavelength sampling
+  ([#586](https://github.com/sergioffpc/umbra/issues/586)), an evaluation
+  of bidirectional transport
+  ([#587](https://github.com/sergioffpc/umbra/issues/587)), normal maps
   ([#582](https://github.com/sergioffpc/umbra/issues/582)), subsurface
   scattering ([#580](https://github.com/sergioffpc/umbra/issues/580)), a
   physical sky for the dome light
@@ -69,7 +72,8 @@ triaged and ordered:
   per-ray-type visibility fits
   [ADR 0009](docs/adr/0009-lights-light-everything.md)
   ([#584](https://github.com/sergioffpc/umbra/issues/584)).
-- Compositing: holdout mattes
+- Compositing: deep OpenEXR output
+  ([#588](https://github.com/sergioffpc/umbra/issues/588)), holdout mattes
   ([#577](https://github.com/sergioffpc/umbra/issues/577)), a shadow
   catcher ([#579](https://github.com/sergioffpc/umbra/issues/579)) and
   render layers ([#578](https://github.com/sergioffpc/umbra/issues/578)).
@@ -98,7 +102,9 @@ triaged and ordered:
   ([#574](https://github.com/sergioffpc/umbra/issues/574)), panoramic
   cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)) and
   stereoscopic rendering
-  ([#576](https://github.com/sergioffpc/umbra/issues/576)).
+  ([#576](https://github.com/sergioffpc/umbra/issues/576)), a rolling
+  shutter ([#589](https://github.com/sergioffpc/umbra/issues/589)) and a
+  tilted lens ([#590](https://github.com/sergioffpc/umbra/issues/590)).
 
 ## What umbra does not intend to do
 
