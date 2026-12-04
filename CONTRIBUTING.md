@@ -879,7 +879,8 @@ double focus_distance = 0.0;
   environment umbra requires, which CTest sets for every test
   (`USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`), and reads back the files it
   wrote. A test that needs mDNS takes the first interface with IPv4
-  multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one. Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
+  multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one.
+- Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
