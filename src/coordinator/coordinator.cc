@@ -37,9 +37,9 @@
 //    frame not yet whole: its line and, on the display, its film, copied
 //    after each fold.
 // 4a. At each round, lose each render node that holds passes and has sent
-//    no film for max(3·T, 3 passes at its rate), once it has a rate and no
-//    film of its waits; Members loses the silent ones and those whose
-//    connection closed. A render node lost, or that leaves (kLeave), is
+//    no film for max(3·T, 3 passes at its rate), 3·T before it has a
+//    rate, while no film of its waits; Members loses the silent ones and those
+//    whose connection closed. A render node lost, or that leaves (kLeave), is
 //    removed: the passes it held return to their ledgers, its film arriving
 //    is dropped and the next film let go, its unsent passes leave the
 //    progress, and the requests that waited are answered again. Without a
@@ -1314,7 +1314,7 @@ class FrameRun {
   // holds), though it may be heard: its devices hang, while its heartbeat
   // goes on. One with a film said ready and not yet folded is not judged:
   // the wait is the coordinator's, or the link's. One with no rate yet on
-  // what it holds is not either: the time of a pass is not known.
+  // what it holds is judged on 3·T alone.
   [[nodiscard]] std::expected<void, Error> WatchFilms() {
     const auto now = (*pace_->clock)();
     for (Member* const member : members_->accepted()) {
@@ -1324,13 +1324,13 @@ class FrameRun {
           ready_[number] > 0 || HeldBy(number) == 0) {
         continue;
       }
-      const std::optional<double> rate = SlowestRate(number);
-      if (!rate.has_value()) {
-        continue;
+      // 3·T, or 3 passes at its slowest rate when that is longer; 3·T
+      // alone before it has a rate on what it holds.
+      std::chrono::duration<double> most = 3.0 * member->film_interval;
+      if (const std::optional<double> rate = SlowestRate(number);
+          rate.has_value()) {
+        most = std::max(most, std::chrono::duration<double>(3.0 / *rate));
       }
-      const std::chrono::duration<double> most =
-          std::max(3.0 * member->film_interval,
-                   std::chrono::duration<double>(3.0 / *rate));
       if (now - since->second <= most) {
         continue;
       }
