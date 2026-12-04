@@ -45,17 +45,9 @@ struct CommitInputs {
   // The scene's file, which names the implicit product, the one a render
   // settings prim with no products writes.
   std::string scene_path;
-  // The directory a product's relative file is resolved against; empty
-  // for the current directory. An absolute file is kept as it is.
-  std::string directory;
   // The frame, or none for the default time; it fills the frame number in
   // the products' file names.
   std::optional<double> frame;
-  // Whether this process writes the products' files, and so prepares
-  // their directories: a render node's session does not, since the
-  // coordinator writes them on its own machine.
-  enum class Output : std::uint8_t { kWritten, kNotWritten };
-  Output output = Output::kWritten;
 };
 
 // Builds the change set of what changed in the synced prims since the

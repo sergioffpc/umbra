@@ -88,7 +88,7 @@ README's Status).
 | OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`); `umbra encode` reads them back. |
 | MP4 movies | `umbra encode`'s movie of each product of a run: HDR10 AV1, its rate from the frames' `framesPerSecond` and spacing ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
-| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a worker's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each worker's two TCP connections to the coordinator: its join and the change sets, blocks of sample passes and frame parameters it renders from, one merged film per render product back, its leave with the passes it returns, and heartbeats both ways ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)). |
+| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a render node's queries for the coordinator ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). Over each render node's one TCP connection to the coordinator: the run, its join with the identity of the stage it opened, the frames, blocks of sample passes, partial films back in chunks, its figures and its leave, and heartbeats both ways ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). No scene crosses it. |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
@@ -101,7 +101,7 @@ own, and other operating systems or GPU vendors.
 | umbra is a Hydra renderer ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)) | Its render delegate syncs the stage's prims into host copies; it has no scene of its own. |
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the delegate hands every device a change set; each device builds its own render data from it, in its own memory. |
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
-| A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md), [0027](adr/0027-devices-run-one-frame-ahead.md), superseded for render nodes by [0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
+| A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
@@ -111,8 +111,7 @@ own, and other operating systems or GPU vendors.
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
 | Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`; every frame is named with its function, in the handler. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
-| Remote devices are reached over TCP ([0022](adr/0022-remote-devices-are-reached-over-tcp.md)) | A coordinator's workers render as one more device of its render: each holds a replica of the render data, built from the change sets it receives, takes blocks of passes from the product's counter, and sends back one merged film; the coordinator merges and denoises. |
-| Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)) | A distributed render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. It runs beside the workers' path, which it is to replace. |
+| Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
 | A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
 | Workers find their coordinator by mDNS ([0024](adr/0024-workers-find-their-coordinator-by-mdns.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a worker browses for it. umbra speaks mDNS itself, with no daemon. |
 | Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` reads a completed run's frames from its run directory, through the stage's render settings, and encodes each product's into one HDR10 AV1 MP4 in two passes, through OpenColorIO's ACES 2.0 HDR view. |
@@ -133,21 +132,22 @@ own, and other operating systems or GPU vendors.
         │                           │         │ mDNS: responder, browser  │
         │                           │         └───────────────────────────┘
         │                           │         ┌───────────────────────────┐
-        │                           ├────────►│ remote  a distributed     │
-        │                           │         │ render: the workers as    │
-        │                           │         │ one device, a worker's    │
-        │                           │         │ service, blocks of passes │
+        │                           ├────────►│ remote  the render node's │
+        │                           │         │ service of its            │
+        │                           │         │ coordinator, the protocol,│
+        │                           │         │ blocks of passes          │
         │                           │         └─────────────┬─────────────┘
-        │                           │◄──────────────────────┤ implements Device,
-        │                           │                       │ drives a worker's
-        │                           │                       │ devices, over cluster
+        │                           │◄──────────────────────┤ drives the render
+        │                           │                       │ node's devices
+        │                           │                       │ through delegate,
+        │                           │                       │ over cluster
         ▼                           ▼
 ┌────────────────────┐   ┌─────────────────────────────────────────────┐
 │ delegate           │   │ device            interface, render data    │
 │ Hydra render       │──►│                   views, change sets,       │
 │ delegate: sync,    │   │                   single-source render code │
 │ commit, render     │   │  ┌───────────────┐   ┌────────────────────┐ │
-│ passes, denoise    │   │  │ device/cpu    │   │ device/gpu         │ │
+│ passes             │   │  │ device/cpu    │   │ device/gpu         │ │
 └──────┬─────────────┘   │  │ one per NUMA  │   │ loader ─ dlopen ─► │ │
        │                 │  │ node, Embree, │   │ libumbra-gpu.so    │ │
        │                 │  │ oneTBB        │   │ CUDA, OptiX        │ │
@@ -189,8 +189,8 @@ own, and other operating systems or GPU vendors.
 │         over the ext bridge oiio                                     │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
-│ cluster  the transport between a coordinator and its workers: two    │
-│          connections each, framed messages, handshake; TCP or memory │
+│ cluster  the transport between a coordinator and its render nodes:   │
+│          framed messages, handshake; TCP or memory                   │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ core  version and build information, errors, log and progress,       │
@@ -213,10 +213,10 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its workers find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the worker's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
-| `delegate` | umbra's Hydra render delegate: its prims sync the stage into host copies, it commits them to every device, renders each product through a render pass and has `render` denoise its color. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
+| `delegate` | umbra's Hydra render delegate, a render node's renderer: its prims sync the stage into host copies, one frame ahead of the devices, it commits them to every device once the render node commits the frame, and renders each product through a render pass, its passes fed by the coordinator's blocks and its devices' films taken as partial films; it merges, denoises and writes nothing. Its `node_stage.h` is the render node's stage over a session, for `remote`'s service, which holds no Hydra. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product not yet folded, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled, sending no film or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It gives each render node its T by where it connected from, the loopback's or the network's. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
-| `remote` | A distributed render's two ends: `Workers`, the coordinator's workers as the last device of its render, which sends them each change set, a snapshot of its copy of the stage to a worker that joins while the run renders, hands them blocks of the product's passes, takes back the passes a worker that leaves did not render, and merges their films in the order of their session ids; and `Serve`, a worker's service of its coordinator, whose devices commit each change set and render from the blocks it asks for, and which leaves the run cleanly when stopped. The messages of a run and the change set's wire format. Beside them, the render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -236,10 +236,11 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
   camera, render       ACEScg; subdivision    what each device
   settings)            surfaces diced)        already holds)
                                                    │
- render task ── per product ─► render pass ─► render buffers ─► denoiser
-                                (frame          (merged         (Open Image
-                                 parameters,     films)          Denoise)
-                                 pass counter)
+ render task ── per product ─► render pass ─► render buffers ─► partial films
+                                (frame          (each partial   to the
+                                 parameters,     film merged)    coordinator
+                                 pass counter                    (ProductPasses)
+                                 fed by blocks)
 ```
 
 - **Prims** convert what Hydra hands them into **host copies**, in umbra's
@@ -256,21 +257,27 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
   ids.
 - The **render task** steers each frame: it has the delegate choose the
   shutter, the dicing view and the lights' placement before the meshes
-  sync, and hands each frame's render products, each through a **render
-  pass**, to the devices, which commit the frame as each moves to it, at
-  most one frame ahead of the oldest frame not written.
+  sync, and prepares each frame's render products, each through a **render
+  pass**, holding the frame from the devices while they render the one
+  before; the render node commits it once its coordinator announces it, and
+  the frame pipeline (`src/delegate/frame_render.h`) has each device commit
+  it and render its products in order, on a host thread of its own for the
+  whole render, frames one after another
+  ([0036](adr/0036-frames-render-one-after-another.md)).
 - A **frame in progress** (`FrameInProgress`,
   `src/delegate/frames_in_progress.h`) owns everything of one frame from its
-  sync to its write: its change set and the host copies it views, its
-  render settings, its render passes and render buffers, its statistics and
-  its progress for a checkpoint. The session, the render task and the
-  checkpoint reach a frame only through `FramesInProgress`, which holds two
-  at most.
+  sync to its finish: its change set and the host copies it views, its
+  render settings, its render passes and render buffers, and its
+  statistics. The session and the render task reach a frame only through
+  `FramesInProgress`, which holds two at most: the one the devices render
+  and the one synced ahead.
 - The render task creates, for the frame, the render buffers of each
   product's render vars. The **render pass** hands every device the frame
-  parameters and a fresh pass counter, merges the devices' films into the
-  render buffers once they have finished, and runs the **denoiser** on
-  them.
+  parameters and a pass counter fed by the product's blocks, which the
+  render node's `ProductPasses` gives it (`include/umbra/device/product_passes.h`),
+  and gives that `ProductPasses` the devices' films as partial films, each
+  merged into the render buffers as it goes. The delegate merges no whole
+  film, denoises nothing and writes no file: the coordinator does.
 
 ### Level 2: inside a device
 
@@ -280,10 +287,10 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
   host copies)  applied)  device's      light shape, one top     │
                           memory)       level)                   ▼
  pass counter ─► render a batch of passes ─► after the last batch (or a
-                 into the film's running       batch after a display or a
-                 means (camera rays,           checkpoint asks): copy the
-                 sampler, trace, integrator)   film and its count of passes
-                                               to the host
+                 into the film's running       batch after a partial film
+                 means (camera rays,           is due): hand the film and
+                 sampler, trace, integrator)   its count of passes over to
+                                               the host, and restart it
 ```
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
@@ -374,8 +381,7 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   due, each device hands its film over after the batch it renders and
   restarts it at zero passes, and `device::PartialFilms` merges the
   hand-overs, weighted by their passes, into the partial film the render
-  node sends, instead of merging and denoising the films as a local
-  render does.
+  node sends.
 - **The block size.** A block holds the passes a render node renders in
   T at its rate on the product: at least one, at most those left. The
   coordinator measures the rate per render node and product, in passes
@@ -485,7 +491,7 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   while N+1 renders: a product's films stay N's until its write ends, and
   no film of N+1 of that product is let go (`kFilmSend`) until then. The
   render node's host syncs N+1 while its devices render N, its session
-  holding the frame from the devices (`delegate::FrameCommit::kWhenAsked`),
+  holding the frame from the devices (`delegate::Session::CommitFrame`),
   and commits it on every device only on N+1's announcement, once it has
   checked the products announced against its own sync's, leaving
   (`kLeave`) on a mismatch. A device the frame's render data does not fit
@@ -494,8 +500,7 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   and only the devices that fit count toward the render node's requests
   and its blocks.
 - **Display and progress, from the coordinator's side alone.** The display
-  (`include/umbra/render/display.h`, the interface tev implements for a
-  local render too) shows the coordinator's own film of one product frame
+  (`include/umbra/render/display.h`, the interface tev implements) shows the coordinator's own film of one product frame
   at a time, the oldest of the frame not yet whole: `Begin` as its turn
   comes, an `Update` after each film of it folds, `End` once it holds every
   pass. The film it folds into swaps at every fold, so between two folds
@@ -705,108 +710,18 @@ suggests.
 ### Suspending, cancelling and checkpoints
 
 `umbra render` suspends, cancels and checkpoints its run on the
-coordinator's side, as the last part of this section says: its signal
-handlers set the run's `RunControl`, which the coordinator reads each
-round, and the render node of its fork ignores the signals. The session's
-own stop and checkpoints, which the first part describes, serve a render
-of the delegate's alone, as its tests run one.
+coordinator's side ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md),
+[0035](adr/0035-only-the-render-node-renders.md)): its signal handlers set
+the run's `RunControl` (`include/umbra/render/checkpoint.h`), which the
+coordinator reads each round, and the render node of its fork ignores the
+signals. The coordinator holds the checkpoint's films itself, and asks no
+render node for one.
 
 ```text
  signal handler ── SIGTERM, SIGTSTP: suspend ─┐   RunControl, one atomic:
                 └─ SIGINT: cancel ────────────┴─► the first request wins
                                                        │
- session: before each frame ◄──────────────────────────┤
- frames' render: a thread polls it every 20 ms ◄───────┘
-                └─► halts both frames: stops every product's pass counter,
-                    no new batch, no product or frame started; ends the
-                    workers' waits for a worker and for a send
- devices ── finish the batch each renders, hand off their films ─► return
-
- checkpoints' thread, every interval:
-   raise the copy request ─► each device copies its film and the ranges
-   of passes it holds after its next batch ─► merge the copies, with their
-   ranges ─► write `checkpoint.tmp`, flush, rename over `checkpoint`
-```
-
-A run is running until it completes, is suspended or is cancelled
-([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), or fails. The
-signal handlers, installed once the run directory exists, only store the
-request in a `RunControl` (`include/umbra/render/checkpoint.h`, named in
-`include/umbra/delegate/checkpoint.h` too), an atomic the session reads; a
-second signal calls `_exit`. The session
-checks it before each frame; while the products render, a thread of the
-frames' render polls it and stops the pass counter of every product of
-both frames in progress, which hands out nothing more, so each device
-returns after the batch it renders and hands off its film as at the end of
-a product, and starts no product, nor frame, it has not started. A product
-stopped is neither denoised nor written, and its frame ends stopped, and
-the frame after it with it: the app writes nothing of them. A frame every
-product of which had rendered whole is still written. Suspended, the app writes the checkpoint once
-more, from the films the devices handed off, and exits with 75; cancelled,
-it deletes the checkpoint and exits with 130.
-
-A checkpoint holds the frames in progress, at most two, each from its own
-`FrameProgress` (`src/delegate/frame_progress.h`), which the frames in
-progress hold (`src/delegate/frames_in_progress.h`) from the frame's commit
-until it is written; of each, the products rendered, from their
-render buffers; those rendering, from their devices' films, a device that
-has not begun a product holding none of it; and those not started, empty.
-The parts of the oldest frame are named after the product and the var; those
-of the frame after it carry the prefix `next/` and the header attribute
-`umbra:frameInProgress`. Every film carries the ranges of passes its means
-average (`PassRanges`, `include/umbra/device/pass_ranges.h`), written with them
-under the film's lock, so a merge of copies taken while the devices render
-knows exactly which passes it holds. A device copies its film when a
-`CopyRequest` (`include/umbra/device/host_film.h`) has been raised since its
-last copy, between two batches, the check one atomic read, so the devices
-never wait for the checkpoint and the hot path allocates nothing for it
-([0003](adr/0003-no-allocations-on-the-hot-path.md)). The display asks
-through the same request, every 250 ms; a request says who raised it, a
-copy answers every request raised before it, the display's and a
-checkpoint's alike, and a device that nothing asks copies its film once,
-after its last batch. The checkpoints'
-thread (`apps/umbra/checkpoint_thread.h`) raises the request, waits until every
-device has copied or returned, woken by a bell each rings as it does
-(`include/umbra/core/bell.h`), merges, and has `resume`
-(`include/umbra/resume/checkpoint_file.h`) write the parts through
-`ext::oiio`, with the run's identity in every header: umbra's version and
-commit, the scene and settings, the SHA-1 of every layer, and the size and
-modification time of every texture. Each write is a phase with no line,
-whose time and bytes go into the frame statistics, and is warned about
-past 5% of its interval.
-
-On a cluster, the coordinator's devices include `Workers`, which answers a
-checkpoint's request as any device does, and a display's not at all, since
-each answer crosses the network. It asks each worker that renders the
-product for its film so far (`kFilmRequest`, on the control connection);
-the worker raises a copy request of its own, its devices copy their films
-after the batch each renders, and it sends their merge with the ranges of
-passes it holds (`kFilmCopy`, on the data connection), while its devices
-render on; a device that has not copied within a second, waiting for a
-block in the product's tail or rendering a long batch, answers with its
-last copy. Once every worker asked has answered, sent its film or is lost,
-`Workers` merges the films it has taken in and the copies of the others
-into its own film, with their ranges, so a periodic checkpoint holds the
-passes the workers have rendered, as it holds those of the coordinator's
-own devices; a worker whose data connection carries nothing for 5 s after
-the request is lost, and the copy is written without it. A copy is no film
-of the product: it holds back none of the worker's passes, and the
-product's end merges the films alone. A worker lost once its copy is in
-`Workers`' film gives its passes back to the others: the film is emptied
-first, so that no pass reaches a checkpoint twice. Stopping the counter stops
-`Workers`' feed, so each worker finishes the blocks it holds and sends its
-film, as when a product ends, and `Workers` merges it with the ranges of
-the blocks the worker rendered, which the checkpoint of a suspend holds.
-As the render returns, `Workers` tells them the run is over, and they look
-for the next coordinator.
-
-The coordinator of a distributed render
-(`include/umbra/coordinator/coordinator.h`,
-[0035](adr/0035-only-the-render-node-renders.md)) holds the checkpoint's
-films itself, and asks no render node for one:
-
-```text
- coordinator's thread, each round (between two folds):
+ coordinator's thread, each round (between two folds): ◄┘
    RunControl: cancel ─► kEnd, close ─► delete `checkpoint`
                suspend ─► no block from now on; kStop to every render
                  node, and to each that joins ─► each sends its films,
@@ -820,74 +735,42 @@ films itself, and asks no render node for one:
      coordinator answers its render nodes
 ```
 
+A run is running until it completes, is suspended or is cancelled, or
+fails. The signal handlers, installed once the run directory exists, only
+store the request in the `RunControl`, an atomic; a second signal calls
+`_exit`. Suspended, the coordinator writes the checkpoint once more and the
+app exits with 75; cancelled, it deletes the checkpoint and the app exits
+with 130. From the moment a suspend is asked, no block goes out, not even
+one the fold that ends a product would answer: render nodes stop on what
+they hold, each device finishing the batch it renders, and leave once
+their films have gone (`kStop`, then `kLeave`).
+
 A checkpoint is each product's current film (`FilmFold`, the passes folded
 into it with their ranges), copied between two folds on the coordinator's
-thread, which alone folds; the render nodes hear nothing of it. Frames
-render one after another ([0036](adr/0036-frames-render-one-after-another.md)),
-and a checkpoint holds one frame, the current one: a periodic one due while
-the frame before is written waits for the write to end, and the
-checkpoints of a suspend and of a run without render nodes are written once
-it has. A product whose films the write still held holds no pass then, or
-its resumed checkpoint's. The run's identity is the coordinator's: the
-digests of the layers it computed as it opened the stage, and no texture,
-since it reads none. `RunRequest::checkpoints` says where and how often,
-and `RunRequest::control` is the `RunControl`
-(`include/umbra/render/checkpoint.h`, the render module's, shared with the
-session); `RunFigures::stopped` says how the run ended, which the app maps
-to 75 or 130 as for a local run, and `RunFigures::checkpoints` holds the
-writes' figures. From the moment a suspend is asked, no block goes out,
-not even one the fold that ends a product would answer: render nodes stop
-on what they hold.
+thread, which alone folds; the render nodes hear nothing of it. Every film
+carries the ranges of passes its means average (`PassRanges`,
+`include/umbra/device/pass_ranges.h`), so a checkpoint knows exactly which
+passes it holds. Frames render one after another
+([0036](adr/0036-frames-render-one-after-another.md)), and a checkpoint
+holds one frame, the current one: a periodic one due while the frame before
+is written waits for the write to end, and the checkpoints of a suspend and
+of a run without render nodes are written once it has. A product whose
+films the write still held holds no pass then, or its resumed checkpoint's.
+`resume` (`include/umbra/resume/checkpoint_file.h`) writes the parts
+through `ext::oiio`, beside the last and renamed over it, with the run's
+identity in every header: umbra's version and commit, the scene and
+settings, and the SHA-1 of every layer the coordinator digested as it
+opened the stage; no texture, since it reads none. `RunRequest::checkpoints`
+says where and how often, and `RunRequest::control` is the `RunControl`;
+`RunFigures::stopped` says how the run ended, which the app maps to 75 or
+130, and `RunFigures::checkpoints` holds the writes' figures.
 
 ### Resuming a run
 
-`umbra render --resume` resumes on the coordinator's side, as the last part
-of this section says; the session's own resume serves a render of the
-delegate's alone.
-
-```text
- resume (resume.h): read `checkpoint` ─► compare its identity with the
-   run's now: version, commit, scene, settings, every layer's SHA-1, every
-   texture's size and mtime ─► first difference: usage error naming it
-   ─► find its oldest frame among the plan's: the frames before it are
-   skipped, and its next frame, if any, must be the plan's next
- session (Session::Resume): holds each checkpoint frame until it syncs it
- render pass, each product of those frames:
-   checkpoint's film ─► one more HostFilm, its watch done, its ranges held
-   PassCounter(spp, held) ─► hands out only the passes not held
-   devices' films + checkpoint's film ─► MergeFilms: count-weighted mean
-```
-
 `umbra render --resume` continues the run whose checkpoint is in the run
 directory ([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md),
-[0030](adr/0030-a-run-writes-into-its-own-directory.md)). `resume`
-(`include/umbra/resume/resume.h`) reads the checkpoint back through
-`ext::oiio`'s multipart reader, and refuses it, with no override, at the first part of the run's identity that
-differs from the run's now, since the films' samples are of the scene as
-it was. A refusal is a usage error; the run directory is left as it was.
-The plan's frames before the checkpoint's are skipped; `--stats` appends
-to the report.
-
-The session hands each of the checkpoint's frames to the frame it syncs at
-the same time (`Session::Resume`), and its render pass seeds each product
-from the product's checkpoint: the means go into one more `HostFilm`, after the
-devices', with the ranges of passes they average, and its `DeviceWatch`
-starts done, so the display, the checkpoints and the final merge take it
-as any device's film. The product's `PassCounter` is built from those
-ranges (`include/umbra/device/pass_counter.h`): when the passes missing are one
-range up to the samples per pixel, as after a suspend, it starts there and
-takes batches with one `fetch_add`, as any counter; when they have gaps,
-as a crash's periodic checkpoint leaves them, a compare-and-swap loop cuts
-each batch at the end of the gap it falls in, so no batch spans a held
-pass. Every pass thus reaches the merge exactly once, and the count-weighted
-mean is the image of a run that never stopped, up to the rounding of the
-merge. On a cluster, `Workers` takes its blocks from the same counter, so
-a resumed coordinator hands its workers only the missing passes.
-
-The coordinator of a distributed render resumes on its own side
-(`RunCheckpoints::start`): it reads the checkpoint, compares its identity
-with its own, as above, and starts at the checkpoint's frame, which the
-`kRun` of every render node names as the current frame.
+[0030](adr/0030-a-run-writes-into-its-own-directory.md)), on the
+coordinator's side (`RunCheckpoints::start`).
 
 ```text
  coordinator: read `checkpoint` ─► CheckSameRun, FirstFrameToRender
@@ -898,28 +781,43 @@ with its own, as above, and starts at the checkpoint's frame, which the
    are the current film ─► the render nodes' films fold into it
 ```
 
+`resume` (`include/umbra/resume/resume.h`) reads the checkpoint back
+through `ext::oiio`'s multipart reader, and the coordinator refuses it, with
+no override, at the first part of the run's identity that differs from the
+run's now, since the films' samples are of the scene as it was. A refusal
+is a usage error; the run directory is left as it was. The plan's frames
+before the checkpoint's are skipped, and the checkpoint's frame is the
+current frame every render node's `kRun` names; `--stats` appends to the
+report.
+
 Each product frame's ledger (`include/umbra/coordinator/pass_ledger.h`)
 starts with the checkpoint's passes folded, so that its counter hands out
-only the others, and its fold
-(`include/umbra/coordinator/film_fold.h`) starts from the checkpoint's
-film, as if one film of those passes had folded; a product the checkpoint
-holds whole ends at once, and its progress starts from them. The render
-nodes that render the rest, their number and the cluster need not be the
-first run's.
+only the others: when the passes missing are one range up to the samples
+per pixel, as after a suspend, it starts there; when they have gaps, as a
+crash's periodic checkpoint leaves them, each block is cut at the end of
+the gap it falls in (`include/umbra/device/pass_counter.h`), so no block
+spans a held pass. Its fold (`include/umbra/coordinator/film_fold.h`)
+starts from the checkpoint's film, as if one film of those passes had
+folded; a product the checkpoint holds whole ends at once, and its progress
+starts from them. Every pass thus reaches the fold exactly once, and the
+count-weighted mean is the image of a run that never stopped, up to the
+rounding of the fold. The render nodes that render the rest, their number
+and the cluster need not be the first run's.
 
 ### A commit
 
 ```text
  delegate                          device (each, on its own host thread,
- ────────                          as it finds no pass left in the frame
-                                   before)
+ ────────                          once the render node commits the
+                                   frame)
                                    ─────────────────────────────────────
  build the change set
    from host copies and ledger
  update the ledger
  the frame in progress takes the
-   change set, and is handed to ─► apply the ids: drop removed, check
-   the devices' frames               updated, add new
+   change set, and holds it until
+   the render node commits it ───► apply the ids: drop removed, check
+                                     updated, add new
                                    copy what changed into its own memory
                                    keep, refit or rebuild each
                                      acceleration structure
@@ -932,9 +830,10 @@ first run's.
    releases them
 ```
 
-Every device commits on a host thread of its own, as it moves to the
-frame: once it finds no pass left in the frame before, while other devices
-may still render that frame from their own render data. The change set is
+Every device commits on a host thread of its own, once the render node
+commits the frame, which it does once the frame before is finished and
+its coordinator announces this one
+([0036](adr/0036-frames-render-one-after-another.md)). The change set is
 read only during the commit: after it, a device holds everything it
 renders from, and reads nothing else while it renders. The change set
 views the host copies, so they live until every device has committed the
@@ -963,38 +862,38 @@ the debug log, one line per device.
 ### Sample passes from one counter
 
 ```text
- render pass: pass counter = 0, up to the product's samples per pixel
+ coordinator: each product frame's ledger hands out blocks of passes,
+   0 up to the product's samples per pixel
 
+ render node: the product's counter, fed by its blocks (BlockFeed)
  cpu0 ── take batch (a few passes) ─► render into its film ─► take batch ─► …
  cpu1 ── take batch (a few passes) ─► render into its film ─► …
  gpu0 ── take batch (one launch) ─► render into its film ─► …
-              │ with a display: after the batch rendering when the display
-              │ asks, copy each film to the host
-              ▼
- display thread: every 250 ms, ask for copies, merge those it holds, send the
-                 whole image to tev
-
- counter exhausted ─► each device hands its film and count of passes to the
-                      host ─► render pass merges them, weighted by count,
-                      in device order, into the render buffers
+              │ a partial film due, or a device waiting for passes:
+              │ after the batch rendering, each hands its film over
+              ▼   and restarts it at zero passes
+ partial film: the hand-overs merged, weighted by count ─► coordinator,
+   which folds it into the product's film
 ```
 
 A sample pass is one sample of every pixel; pass s draws sample s of each
-pixel's sequence, so a pass computes the same on any device. Each device
-takes batches of passes from the same atomic counter until the product's
-samples per pixel are taken, the last batch cut there, so a faster device
-simply takes more. Each film holds the running mean of its device's samples;
-the merge weighs each by its count of passes, which makes the mean of every
-sample. On one device the image is the same bit for bit from run to run.
+pixel's sequence, so a pass computes the same on any device and on any
+render node ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)).
+Each device takes batches of passes from its product's counter, fed by the
+blocks the coordinator hands its render node, so a faster device simply
+takes more. Each film holds the running mean of its device's samples; the
+merge into a partial film, and the coordinator's fold of the partial
+films, weigh each by its count of passes, which makes the mean of every
+sample.
 
-The products of a frame overlap on the devices
-([0027](adr/0027-devices-run-one-frame-ahead.md)):
+The products of a frame overlap on the devices:
 
 ```text
  cpu0 ── product 0 ─────────┐── product 1 ──────────────────┐── product 2 ── …
  gpu0 ── product 0 ───────────────┐── product 1 ─────────────────┐── …
-                                  └─► host: merge and denoise product 0,
-                                      while the devices render product 1
+                                  └─► host: product 0's last partial film
+                                      goes, while the devices render
+                                      product 1
 ```
 
 Each product has its own counter, and each device its own film of it, so
@@ -1002,44 +901,31 @@ a device that finds no pass left in a product moves to the next at once,
 while the devices that hold the product's last batches finish them, rather
 than every device waiting out the product's tail
 (`src/delegate/frame_render.h`). Each device's host thread renders the
-products in order; the render task's thread finishes them in order: once
-every device has returned from a product, it merges and denoises it while
-the devices render the later ones. A product's render phase starts on the
+products in order; the render node finishes them in order: once every
+device has returned from a product, its last partial film goes, while the
+devices render the later ones. A product's render phase starts on the
 first device that reaches it, and its line shows once the products before
 it are finished, so one line is drawn at a time; its time runs from that
-start to the last device's return. A checkpoint copies the films of every
-product rendering. A run asked to stop, or a device that fails, halts the
-frames: every product's counter stops, no device starts a product it has
-not started, and `Workers` stops waiting for its workers' joins and
-sends. `Workers` is one device that renders several products at
-once: each worker moves to the next product on its own (see A distributed
-render).
+start to the last device's return. A device that fails halts the frame:
+every product's counter stops, and no device starts a product it has not
+started; the error names the device.
 
-Frames overlap the same way, at most two at a time
-([0027](adr/0027-devices-run-one-frame-ahead.md)):
+Frames do not overlap on the devices
+([0036](adr/0036-frames-render-one-after-another.md)):
 
 ```text
- host ── sync N+1 ─┐                        ┌─ write N ─ sync N+2 ─┐
+ host ── sync N+1 ───────────────┐            ┌─ sync N+2 ─ …
  cpu0 ── N: product 0 ── product 1 ─┐ commit N+1 ── N+1: product 0 ── …
- gpu0 ── N: product 0 ── product 1 ──────────┐ commit N+1 ── N+1: …
+ gpu0 ── N: product 0 ── product 1 ─┘ commit N+1 ── N+1: …
 ```
 
-The host syncs frame N+1 once frame N-1 is written, while the devices
-render N, and hands it to the frames' render (`FramePipeline`,
-`src/delegate/frame_render.h`), whose device threads persist across the
-frames. A device that finds no pass left in N's last product commits N+1
-on its own thread and renders its products, while the devices that hold
-N's last batches finish them; frame N+2 is synced only once N is written.
-Each frame in progress owns its own passes, films and render buffers,
-created for it and destroyed once it is written
-(`src/delegate/frames_in_progress.h`), and the host finishes the frames in
-order. Since a pass
-computes the same on any device, which frame a device is on changes when a
-pass renders, not what it computes, and the frames are the images of
-frames rendered one at a time, up to the rounding of the merge. A
-device's failure, and its first error, halt both frames; the error names
-the device. Each worker of `Workers` moves to N+1 on its own, once it finds
-no pass left in N.
+The host syncs frame N+1 while the devices render N, and holds it from
+them; once N is finished and the coordinator announces N+1, the render
+node commits it on every device, through the frame pipeline
+(`FramePipeline`, `src/delegate/frame_render.h`), whose device threads
+persist across the frames. No device ever holds two frames. Each frame in
+progress owns its own passes, films and render buffers, created for it and
+destroyed once it is finished (`src/delegate/frames_in_progress.h`).
 
 ### A distributed render
 
@@ -1463,24 +1349,18 @@ oneTBB is the one thread pool: each CPU device renders on an arena bound to
 its node, and OpenImageIO and Open Image Denoise run on oneTBB too
 ([0001](adr/0001-onetbb-thread-pool.md)). Hydra syncs the prims in parallel
 on oneTBB, and the sync of a subdivision mesh refines its faces in parallel
-within it. Every device commits and renders from a host thread of its own;
-`Workers`, which renders several products at once, commits each frame from
-a second and renders each product from a thread of its own. While a run
-renders, the frame pipeline's stop watch polls the run's control every 20
-ms from a thread of its own, and halts the frames once the run is asked to
-stop, and `apps/umbra`'s checkpoint thread writes the checkpoint of the
-frames in progress every interval and as the run suspends. The display runs
-on a thread of its own while a product renders, each phase whose progress
-line is shown has a timer thread that writes it, and a coordinator
-announces its cluster from another. A coordinator accepts workers on a
-thread of its own, sends heartbeats from another and queues the rebuilds of
-workers' render data from a third, and gives each worker three, which read
-its control and data connections and send what is queued for its data
-connection; a worker reads its control connection on its main thread, its
-data connection on a second, sends heartbeats from a third, and renders
-each product from a fourth, which drives its devices' threads, while a
-fifth, as long as the product renders, answers the coordinator's requests
-for its film. Every
+within it. On a render node, every device commits and renders from a host
+thread of its own, which lives for the whole render (`frames` runs them);
+the render node reads its connection on the thread that serves the run,
+syncs and commits each frame from a second (`frame`), sends its partial
+films from a third (`films`) and its heartbeats from a fourth
+(`heartbeat`). The coordinator answers its render nodes from the thread
+that runs the render, accepts them on a thread of its own (`accept`),
+watches its sends from another (`send watch`), writes each frame from
+another while the next renders (`write`) and its periodic checkpoints from
+another (`checkpoint`), and announces its cluster from another
+(`announcer`). Each phase whose progress line is shown has a timer thread
+that writes it (`progress`). Every
 thread, and every oneTBB worker as it enters a device's arena, first
 configures itself (`core`'s `thread_setup.h`): its floating-point
 configuration (flush-to-zero, denormals-are-zero) and the alternate signal

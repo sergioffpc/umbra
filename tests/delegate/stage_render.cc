@@ -15,21 +15,29 @@
 // 2. A scratch directory of its own, under GoogleTest's temporary
 //    directory, gets the stage's text as scene.usda.
 // 3. OpenSession opens it on cpu0, or on the devices given, its products'
-//    relative files resolved against the scratch directory, and shown on
-//    the display given, if any.
+//    passes from a WholePasses: each product's feed hands out its every
+//    pass, once its samples per pixel are known from the frame synced, its
+//    devices hand their films over only once done, and the last partial
+//    film, which holds them all, is kept, plane by plane, by the source of
+//    its var.
 
 #include "stage_render.h"
 
 #include <gtest/gtest.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
+#include <deque>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,11 +47,16 @@
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/pass_ranges.h"
+#include "umbra/device/product_passes.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/usd/usd.h"
+#include "umbra/render/render_vars.h"
 
 // Defined when ThreadSanitizer instruments the build, under which OpenUSD's
 // work runs on one thread (see InitializeLibraries).
@@ -94,11 +107,137 @@ std::expected<std::filesystem::path, Error> MakeScratchDirectory() {
   return directory;
 }
 
+// Every pass of one product, handed out in the batches the devices ask
+// for, from pass 0 to its samples per pixel, once those are known: until
+// then it hands out none, but no device asks before the frame is
+// committed.
+class AllPasses final : public device::PassFeed {
+ public:
+  // Hands out passes 0 to `count`, excluded.
+  void SetCount(std::uint32_t count) {
+    count_.store(count, std::memory_order_release);
+  }
+
+  [[nodiscard]] device::PassBatch Take(std::uint32_t size) override {
+    const std::uint64_t count = count_.load(std::memory_order_acquire);
+    const std::uint64_t first = next_.fetch_add(size);
+    if (first >= count) {
+      return {.first = 0, .end = 0};
+    }
+    return {.first = static_cast<std::uint32_t>(first),
+            .end = static_cast<std::uint32_t>(
+                std::min<std::uint64_t>(first + size, count))};
+  }
+
+ private:
+  // The passes to hand out, and the next one.
+  std::atomic<std::uint32_t> count_{0};
+  std::atomic<std::uint64_t> next_{0};
+};
+
+// A schedule that never asks for a partial film: each device hands its
+// film over once, as it leaves the product.
+class NoPartialFilms final : public device::FilmSchedule {
+ public:
+  void AfterBatch() override {}
+  void AfterHandOver() override {}
+};
+
 }  // namespace
+
+// The planes of one product's film, by the source of their var, and the
+// passes they hold.
+struct ProductPlanes {
+  // See ProductPlanes.
+  std::map<device::VarSource, std::vector<float>> planes;
+  device::PassRanges ranges;
+};
+
+class WholePasses final : public device::ProductPasses {
+ public:
+  // Gives each product of the frame syncing its feed, made on demand.
+  [[nodiscard]] device::PassFeed* UMBRA_NULLABLE
+  FeedOf(std::size_t index) override {
+    const std::scoped_lock lock(mutex_);
+    while (feeds_.size() <= index) {
+      feeds_.emplace_back();
+    }
+    return &feeds_.at(index);
+  }
+
+  [[nodiscard]] device::FilmSchedule& Rendering(
+      std::size_t index, device::PartialFilms& films) override {
+    const std::scoped_lock lock(mutex_);
+    films_[index] = &films;
+    return schedule_;
+  }
+
+  void Finished(std::size_t index) override {
+    device::PartialFilms* films = nullptr;
+    {
+      const std::scoped_lock lock(mutex_);
+      films = films_.at(index);
+    }
+    ProductPlanes kept;
+    static_cast<void>(
+        films->Take([&kept](std::span<const device::FilmVar> planes,
+                            const device::PassRanges& ranges) {
+          for (const device::FilmVar& plane : planes) {
+            kept.planes[plane.source].assign(plane.pixels.begin(),
+                                             plane.pixels.end());
+          }
+          kept.ranges = ranges;
+        }));
+    const std::scoped_lock lock(mutex_);
+    rendered_[index] = std::move(kept);
+  }
+
+  // Has each feed of the frame synced hand out the passes of its product
+  // among `products`, and forgets the films of the frame rendered before.
+  void Begin(std::span<const RenderProduct> products) {
+    const std::scoped_lock lock(mutex_);
+    for (std::size_t index = 0;
+         index < std::min(products.size(), feeds_.size()); ++index) {
+      feeds_.at(index).SetCount(
+          products.subspan(index, 1).front().samples_per_pixel);
+    }
+    rendered_.clear();
+  }
+
+  // Forgets the feeds of the frame rendered, for the next frame's.
+  void End() {
+    const std::scoped_lock lock(mutex_);
+    feeds_.clear();
+    films_.clear();
+  }
+
+  // The planes of the `index`th product of the frame rendered last; null
+  // when it has none.
+  [[nodiscard]] const ProductPlanes* UMBRA_NULLABLE
+  Rendered(std::size_t index) const {
+    const std::scoped_lock lock(mutex_);
+    const auto found = rendered_.find(index);
+    return found != rendered_.end() ? &found->second : nullptr;
+  }
+
+ private:
+  // Guards everything below; the devices' threads call in.
+  mutable std::mutex mutex_;
+  // One feed per product of the frame, made as the frame syncs; a deque,
+  // so that a feed never moves.
+  std::deque<AllPasses> feeds_;
+  // The partial films of each product, from Rendering to Finished.
+  std::map<std::size_t, device::PartialFilms*> films_;
+  // The planes of each product of the frame rendered last.
+  std::map<std::size_t, ProductPlanes> rendered_;
+  NoPartialFilms schedule_;
+};
 
 StageRender::StageRender(std::filesystem::path directory,
                          std::filesystem::path scene)
-    : directory_(std::move(directory)), scene_(std::move(scene)) {}
+    : directory_(std::move(directory)),
+      scene_(std::move(scene)),
+      passes_(std::make_unique<WholePasses>()) {}
 
 StageRender::~StageRender() {
   session_.reset();
@@ -116,8 +255,7 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
 }
 
 std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
-    std::string_view usda, std::span<device::Device* const> devices,
-    Display* UMBRA_NULLABLE display) {
+    std::string_view usda, std::span<device::Device* const> devices) {
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return std::unexpected(initialized.error());
   }
@@ -141,8 +279,8 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
   }
   auto session =
       OpenSession(render->scene_.string(),
-                  LoadOptions{.settings = {}, .directory = directory->string()},
-                  render->devices_, {}, display);
+                  LoadOptions{.settings = {}, .passes = render->passes_.get()},
+                  render->devices_);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
@@ -150,15 +288,16 @@ std::expected<std::unique_ptr<StageRender>, Error> StageRender::Open(
   return render;
 }
 
-std::expected<FrameEnd, Error> StageRender::RenderFrame(
+std::expected<void, Error> StageRender::RenderFrame(
     std::optional<double> frame) {
-  if (std::exchange(finished_, false)) {
-    session().EndFrame();
-  }
+  passes_->End();
   if (auto started = session().StartFrame(frame); !started.has_value()) {
     return std::unexpected(started.error());
   }
-  finished_ = true;
+  passes_->Begin(session().synced().products);
+  if (auto committed = session().CommitFrame(); !committed.has_value()) {
+    return std::unexpected(committed.error());
+  }
   return session().FinishFrame();
 }
 
@@ -167,14 +306,23 @@ std::span<const float> StageRender::Pixels(std::string_view var,
   if (session_ == nullptr) {
     return {};
   }
-  const std::vector<RenderedProduct> rendered = session_->Rendered();
-  if (product >= rendered.size()) {
+  const std::vector<RenderProduct>& products = session_->settings().products;
+  const ProductPlanes* const UMBRA_NULLABLE planes = passes_->Rendered(product);
+  if (product >= products.size() || planes == nullptr) {
     return {};
   }
-  for (const RenderedVar& each : rendered.at(product).vars) {
-    if (each.var->name == var) {
-      return each.pixels;
+  for (const RenderVar& each : products.at(product).vars) {
+    if (each.name != var) {
+      continue;
     }
+    const std::optional<device::VarSource> source =
+        render::RenderVarOf(each.source).rendered;
+    if (!source.has_value()) {
+      return {};
+    }
+    const auto plane = planes->planes.find(*source);
+    return plane != planes->planes.end() ? std::span<const float>(plane->second)
+                                         : std::span<const float>();
   }
   return {};
 }

@@ -1,13 +1,15 @@
 # delegate
 
-umbra's render delegate, through which umbra renders as a Hydra renderer
-(see `docs/adr/0012-umbra-is-a-hydra-renderer.md`): its prims convert what
-they sync into host copies, which it commits to every device
-(`docs/adr/0013-devices-render-from-their-own-memory.md`), and it renders
-each render product through a render pass of its own. No OpenUSD type
-leaves it. It denoises each product, names its files, keeps the frame's
-figures, sums them up and evaluates the hints through `render`
-(`src/render/README.md`), which holds no OpenUSD type.
+umbra's render delegate, through which a render node renders as a Hydra
+renderer (see `docs/adr/0012-umbra-is-a-hydra-renderer.md`,
+`docs/adr/0035-only-the-render-node-renders.md`): its prims convert what
+they sync into host copies, which it commits to every device of the render
+node (`docs/adr/0013-devices-render-from-their-own-memory.md`), and it
+renders each render product through a render pass of its own, its passes
+handed out by the coordinator and its films going back to it as partial
+films. No OpenUSD type leaves it. It merges, denoises and writes nothing:
+the coordinator does. It keeps the frame's figures, which the render node
+reports, in `render`'s types (`src/render/README.md`).
 
 It derives from Hydra's classes, so it is built as the bridges are, with
 RTTI and exceptions, and catches every exception at its edge
@@ -17,21 +19,18 @@ bridge, `umbra::ext::usd`, which opens its stage.
 
 Public headers (`include/umbra/delegate/`):
 
-- `session.h`: the API a render opens: `OpenSession` opens a stage into a
-  `Session`, which renders it frame by frame on the devices, and `Display`
-  is what shows the products while they render, the whole image at once,
-  its noise clearing as the sample passes go.
+- `session.h`: the API a render node opens: `OpenSession` opens a stage
+  into a `Session`, which syncs it frame by frame on the host, one frame
+  ahead of the devices, and renders each frame on them once committed.
+  `ReadRenderPlan` reads what a render writes before anything slow.
 - `node_stage.h`: a render node's stage, the remote module's `NodeStage`
   (`include/umbra/remote/render_node.h`) over a `Session` that takes its
   passes from the coordinator and writes nothing, which `umbra render-node`
-  opens.
+  opens. It lives here, so that the render node's service in `remote`
+  holds no Hydra.
 - `render_settings.h`: the render settings the render uses, as the delegate
   reads them from the stage, whose render products and render vars are the
   render module's types (`include/umbra/render/render_product.h`).
-- `include/umbra/delegate/checkpoint.h`: how the session stops a run and
-  takes its checkpoint from its devices, and how its frames end; the run's
-  stop requests, `RunControl`, and what a checkpoint holds are the render
-  module's (`include/umbra/render/checkpoint.h`), named here.
 
 Sources (`src/delegate/`):
 
@@ -44,13 +43,13 @@ Sources (`src/delegate/`):
 - `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
   gives the frame in progress what the commit gave, has each product's
   render pass prepare it, into the render buffers it creates for the
-  frame, and hands the frame to the devices.
-- `frames_in_progress.h`: the frames in progress, two at most, and the one
-  owner of each from its sync to its write: its change set and the host
-  copies it views, which it frees once every device has committed it, its
-  render settings, its render passes and render buffers, its statistics
-  and its progress for a checkpoint. The session, the render task and the
-  checkpoint reach a frame only through it.
+  frame, and holds the frame for the devices.
+- `frames_in_progress.h`: the frames in progress, two at most, the one the
+  devices render and the one synced ahead, and the one owner of each from
+  its sync to its finish: its change set and the host copies it views,
+  which it frees once every device has committed it, its render settings,
+  its render passes and render buffers, and its statistics. The session
+  and the render task reach a frame only through it.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
@@ -74,21 +73,17 @@ Sources (`src/delegate/`):
   `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
   of each kind, from the synced prims and the ledger.
 - `commit_products.h`: the render products the render settings commit, as
-  the render writes them.
+  the coordinator writes them.
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 - `commit_description.h`: the debug description of a commit.
 - `render_pass.h`: the render pass and the render buffers; it prepares a
-  product's render, then merges its films and runs the denoise of its
-  color once the devices have rendered it.
-- `frame_render.h`: the render of the frames' products on every device at
-  once, each device moving to the next product, and to the next frame, as
-  it finds no pass left, so that two frames are in progress at most, and
-  each product finished in order on the host; it owns the theory of the
-  devices running one frame ahead, and halts the render once the run is
-  asked to stop.
-- `frame_progress.h`: the progress of a frame in progress, product by
-  product, and the checkpoint taken from those of the frames in progress
-  while the devices render.
+  product's render, its counter fed by the coordinator's blocks and its
+  devices' films taken as partial films, which its render buffers hold as
+  each is merged.
+- `frame_render.h`: the render of a frame's products on every device at
+  once, each device moving to the next product as it finds no pass left,
+  frames one after another, and each product finished in order on the
+  host; a device that fails halts the render.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
 - `motion.h`, `motion_samples.h`: motion within the shutter.
 - `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces

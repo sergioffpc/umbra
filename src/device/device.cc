@@ -8,12 +8,9 @@
 #include "umbra/device/device.h"
 
 #include <cstddef>
-#include <vector>
 
-#include "umbra/core/safety.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/worker_figures.h"
 
 namespace umbra::device {
 
@@ -27,13 +24,5 @@ std::size_t Primvar::Count() const {
 Device::~Device() = default;
 
 CommitFigures Device::last_commit() const { return {}; }
-
-std::vector<WorkerFigures> Device::last_commit_workers() const { return {}; }
-
-RemoteWorkers* UMBRA_NULLABLE Device::remote_workers() { return nullptr; }
-
-bool Device::HasOwnFigures() const { return true; }
-
-bool Device::CanCopyOnRequest() const { return true; }
 
 }  // namespace umbra::device

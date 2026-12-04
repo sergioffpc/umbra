@@ -20,9 +20,9 @@
 // times as the session measured them, the figures `umbra render --stats`
 // reports (docs/adr/0023-phases-are-timed-and-reported.md). Each iteration
 // opens a session on a fresh CPU device and renders its first frame with
-// the scene's /Render/open settings, one sample per pixel, so that the
-// commit and the render that follow the sync cost little; neither is in
-// the time.
+// the scene's /Render/open settings, as a render node whose coordinator
+// hands it no pass, so that the commit and the render that follow the sync
+// cost little; neither is in the time.
 //
 // The scenes are those forge/bench_scenes.py generates in
 // build/bench/scenes/, which `forge bench` generates before it runs the
@@ -30,13 +30,14 @@
 
 #include <benchmark/benchmark.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <system_error>
 
 #include "micro.h"
 #include "umbra/core/error.h"
@@ -44,6 +45,10 @@
 #include "umbra/delegate/session.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
+#include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/product_passes.h"
 #include "umbra/ext/embree/embree.h"
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/oidn/oidn.h"
@@ -58,6 +63,29 @@ namespace {
 
 // The settings the case renders, as forge/bench_scenes.py names them.
 constexpr std::string_view kOpenSettings = "/Render/open";
+
+// What a render node's coordinator would hand out, were it to hand out no
+// pass: every product's feed is empty, and no partial film is ever due.
+class NoPasses final : public device::ProductPasses,
+                       device::PassFeed,
+                       device::FilmSchedule {
+ public:
+  [[nodiscard]] device::PassFeed* FeedOf(std::size_t /*index*/) override {
+    return this;
+  }
+  [[nodiscard]] device::FilmSchedule& Rendering(
+      std::size_t /*index*/, device::PartialFilms& /*films*/) override {
+    return *this;
+  }
+  void Finished(std::size_t /*index*/) override {}
+
+ private:
+  [[nodiscard]] device::PassBatch Take(std::uint32_t /*size*/) override {
+    return {};
+  }
+  void AfterBatch() override {}
+  void AfterHandOver() override {}
+};
 
 // Configures the log to show warnings and errors only, and initializes
 // the libraries a session uses, as umbra does at startup; once per
@@ -94,28 +122,26 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
                         " is missing: python3 -m forge bench generates it");
     return;
   }
-  // The products of /Render/open are checked writable in build/bench/tmp,
-  // never written: FinishFrame leaves the writes to its caller.
-  const std::filesystem::path directory =
-      std::filesystem::path(UMBRA_BENCH_SCENES_DIR).parent_path() / "tmp" /
-      "session";
-  std::error_code ignored;
-  std::filesystem::create_directories(directory, ignored);
+  NoPasses passes;
   const LoadOptions options{.settings = std::string(kOpenSettings),
-                            .directory = directory.string()};
+                            .passes = &passes};
   double triangles = 0;
   for (auto _ : state) {
     // A fresh device for each session: one that holds a scene's prims
     // refuses them again.
     device::cpu::CpuDevice device(0);
     device::Device* const devices[] = {&device};
-    auto session = OpenSession(path.string(), options, devices, {});
+    auto session = OpenSession(path.string(), options, devices);
     if (!session.has_value()) {
       state.SkipWithError(std::string(session.error().message()));
       return;
     }
     if (auto started = (*session)->StartFrame(1.0); !started.has_value()) {
       state.SkipWithError(std::string(started.error().message()));
+      return;
+    }
+    if (auto committed = (*session)->CommitFrame(); !committed.has_value()) {
+      state.SkipWithError(std::string(committed.error().message()));
       return;
     }
     if (auto frame = (*session)->FinishFrame(); !frame.has_value()) {

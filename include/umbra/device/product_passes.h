@@ -2,17 +2,16 @@
 // Copyright The Umbra Authors
 //
 // Where the sample passes of a frame's render products come from, and where
-// their films go, when the counter of each product is not on this machine:
-// on a render node of a distributed render, the coordinator hands out every
-// product's passes in blocks, and folds the partial films the render node
-// sends it into one film per product. The render node's devices still
-// render each product as a local render's do, batch by batch from a
-// counter (include/umbra/device/pass_counter.h), but the counter is fed by
-// the product's PassFeed, and their films, which a local render merges,
-// denoises and writes, go back to the coordinator instead, a partial film
-// at a time: each device hands its film over when one is due, swap and
-// zero (include/umbra/device/host_film.h), and PartialFilms merges what
-// they handed over into the partial film.
+// their films go, since the count of each product's passes is not on the
+// render node: the coordinator hands out every product's passes in blocks,
+// and folds the partial films the render node sends it into one film per
+// product, which it denoises and writes. The render node's devices render
+// each product batch by batch from a counter
+// (include/umbra/device/pass_counter.h), fed by the product's PassFeed, and
+// their films go back to the coordinator a partial film at a time: each
+// device hands its film over when one is due, swap and zero
+// (include/umbra/device/host_film.h), and PartialFilms merges what they
+// handed over into the partial film.
 
 #ifndef UMBRA_DEVICE_PRODUCT_PASSES_H_
 #define UMBRA_DEVICE_PRODUCT_PASSES_H_

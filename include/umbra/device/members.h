@@ -6,11 +6,10 @@
 // concept; the lists themselves lie beside the structs, in
 // include/umbra/device/render_data.h and include/umbra/device/change_set.h.
 //
-// Several parts of umbra walk a prim member by member and do the same thing
-// with each, whatever the member is: the wire writes a change set member by
-// member for a worker to read back (src/remote/change_set_wire.h), and the
-// change set check hashes each prim member by member into a digest
-// (include/umbra/device/change_set_check.h). C++23 cannot enumerate the
+// Code that walks a prim member by member does the same thing with each,
+// whatever the member is: the change set check hashes each prim member by
+// member into a digest (include/umbra/device/change_set_check.h). C++23
+// cannot enumerate the
 // members of a struct, so each struct T lists them by hand, in the order
 // they are declared, as a function found by argument-dependent lookup:
 //

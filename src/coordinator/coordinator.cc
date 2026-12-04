@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator runs a distributed render. What it does, and why a
-// fold of the partial films is the local render's image, is in
+// fold of the partial films is the image of every pass rendered, is in
 // include/umbra/coordinator/coordinator.h.
 //
 // 1. Open the stage, with every payload loaded as a render node loads it,

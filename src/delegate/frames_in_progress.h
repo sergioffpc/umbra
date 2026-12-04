@@ -3,20 +3,20 @@
 //
 // The frames in progress of a session (GLOSSARY.md, "Frame in progress"):
 // each is one object, which owns everything the frame holds while it is in
-// progress. The session, the render task and the checkpoint reach a frame
-// only through it.
+// progress. The session and the render task reach a frame only through
+// it.
 //
-// The devices run at most one frame ahead
-// (docs/adr/0027-devices-run-one-frame-ahead.md; the theory is in
+// The frames render one after another, and the host syncs one ahead
+// (docs/adr/0036-frames-render-one-after-another.md; the theory is in
 // src/delegate/frame_render.h): the host syncs frame N+1 while the devices
-// render frame N, and frame N+2 waits until frame N is written. So at most
-// kFramesInProgress frames, two, are in progress, and FramesInProgress
-// refuses to begin a third.
+// render frame N, and holds it from the devices until the session commits
+// it, once N is finished. So at most kFramesInProgress frames, two, are in
+// progress, and FramesInProgress refuses to begin a third.
 //
 // What a frame owns, and for how long. The object is made as the session
 // starts the frame, before its sync, so that the sync and the commit have it
-// to fill, and destroyed once the frame's products are written; what it
-// owns lives exactly that long, but for the host copies:
+// to fill, and destroyed once the frame is finished; what it owns lives
+// exactly that long, but for the host copies:
 //
 // - Its commit (src/delegate/hydra.h): the change set every device commits
 //   as it moves to the frame, the commit's phase and figures, and the host
@@ -36,13 +36,10 @@
 //   The frame is what the frame pipeline tells as each device commits it,
 //   and as each of its products starts, becomes the oldest and is finished
 //   (ProductEvents).
-// - Its statistics, when it started and the system's figures since.
-// - Its progress, which a checkpoint reads from another thread
-//   (src/delegate/frame_progress.h).
+// - Its statistics.
 //
-// The frames are finished, their products merged and denoised, in the order
-// they began, and end in that order too, each once its products are
-// written.
+// The frames are finished in the order they began, each ending as it is
+// finished.
 
 #ifndef UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
 #define UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
@@ -59,18 +56,13 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <stop_token>
-#include <string>
 #include <vector>
 
-#include "frame_progress.h"
 #include "frame_render.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/core/system_figures.h"
-#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
@@ -89,17 +81,18 @@ class FramesInProgress;
 // The commit of one frame on the devices; defined in the source.
 class CommitTally;
 
-// The render buffers of a rendered product: one per var, in its order, then
-// one per input of its denoise (color, normal, albedo) it has no var of,
-// which no file holds.
+// The render buffers of a rendered product, which its partial films are
+// merged into: one per var, in its order, then one per input of its
+// denoise (color, normal, albedo) it has no var of, which the coordinator
+// denoises from.
 using ProductBuffers = std::vector<std::unique_ptr<RenderBuffer>>;
 
 // One render product of a frame in progress, as the render task prepares it.
 struct FrameProduct {
-  // Its render pass, which prepares, merges and denoises it.
+  // Its render pass, which prepares it.
   std::shared_ptr<RenderPass> pass;
-  // Its render buffers, which the merge writes into, set to 0 as they are
-  // created.
+  // Its render buffers, which the partial films' merges write into, set to
+  // 0 as they are created.
   ProductBuffers buffers;
   // The render pass state that binds the buffers to their AOVs.
   std::shared_ptr<pxr::HdRenderPassState> state;
@@ -107,11 +100,10 @@ struct FrameProduct {
   ProductEnd end = ProductEnd::kNotStarted;
 };
 
-// One frame in progress, from the start of its sync to its write; see the
+// One frame in progress, from the start of its sync to its finish; see the
 // file's description. FramesInProgress makes it. Its products are prepared
 // and finished on the calling thread; the devices' threads tell it of its
-// commit and its products through ProductEvents, and a checkpoint's thread
-// reads its progress.
+// commit and its products through ProductEvents.
 class FrameInProgress final : public ProductEvents {
  public:
   // Frame `time`, none for the default time, of `owner`, starting now.
@@ -126,31 +118,17 @@ class FrameInProgress final : public ProductEvents {
 
   // See time_.
   [[nodiscard]] std::optional<double> time() const { return time_; }
-  // See start_.
-  [[nodiscard]] std::chrono::steady_clock::time_point start() const {
-    return start_;
-  }
-  // See statistics_; the caller fills the products' writes.
+  // See statistics_.
   [[nodiscard]] render::FrameStatistics& statistics() { return statistics_; }
   [[nodiscard]] const render::FrameStatistics& statistics() const {
     return statistics_;
   }
 
-  // The frame syncs: the run was not asked to stop before it. Starts
-  // reading the system's figures (system_).
-  void BeginSync();
-  // Whether it synced (BeginSync); a frame that did not renders nothing.
-  [[nodiscard]] bool IsSynced() const { return system_.has_value(); }
-  // See system_.
-  [[nodiscard]] const std::optional<core::SystemMeter>& system() const {
-    return system_;
-  }
-
   // Its change set is built, now, in the commit's `phase`, begun as the
   // build began: from here the frame counts each device as it commits it
   // (Commit). The last device to commit ends the phase, on its thread,
-  // keeps the commit's figures and logs each device's and each worker's
-  // line. Without a phase, it keeps the figures alone.
+  // keeps the commit's figures and logs each device's line. Without a
+  // phase, it keeps the figures alone.
   void StartCommit(std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase);
   // The commit's figures, once every device has committed or sat the
   // frame out; empty otherwise, as when a commit failed or never started.
@@ -180,25 +158,13 @@ class FrameInProgress final : public ProductEvents {
     return products_;
   }
 
-  // Begins its progress, of `products`, in the settings' order, all
-  // pending, which a checkpoint reads from then on; they also become the
-  // products of the frame begun last (FramesInProgress::Checkpoint).
-  void BeginProgress(std::vector<ProgressProduct> products);
-  // See progress_; null before BeginProgress. On the calling thread.
-  [[nodiscard]] FrameProgress* UMBRA_NULLABLE progress() const {
-    return progress_;
-  }
-
-  // Hands the frame to the devices: adds it to `pipeline`, which renders
-  // `renders`, one per product, in their order, and tells the frame as
-  // each device commits it and each product goes (ProductEvents).
-  // `pipeline` outlives the frame. Called at most once, after Adopt.
-  void HandTo(FramePipeline& pipeline UMBRA_LIFETIME_CAPTURE_BY_THIS,
-              std::vector<ProductRender> renders);
-  // HandTo in two steps: Hold keeps `renders` for `pipeline`, and Hand
-  // adds the frame to it, so that the devices commit the frame only when
-  // asked, while the frame before renders. Hand does nothing for a frame
-  // not held, or handed already.
+  // Holds the frame from the devices: keeps `renders`, one per product, in
+  // their order, for `pipeline`, which outlives the frame. Hand then adds
+  // the frame to it, once the frame before is finished, so that the
+  // devices commit the frame only when asked, while the frame before
+  // renders; the pipeline tells the frame as each device commits it and
+  // each product goes (ProductEvents). Hand does nothing for a frame not
+  // held, or handed already. Hold is called at most once, after Adopt.
   void Hold(FramePipeline& pipeline UMBRA_LIFETIME_CAPTURE_BY_THIS,
             std::vector<ProductRender> renders);
   void Hand();
@@ -240,14 +206,9 @@ class FrameInProgress final : public ProductEvents {
   FramesInProgress* owner_;
   // Its time code; none for the default time.
   std::optional<double> time_;
-  // When it began: the start of its whole time (FrameStatistics::time).
-  std::chrono::steady_clock::time_point start_;
   // Its figures, which its phases fill as each ends; see
   // Session::statistics.
   render::FrameStatistics statistics_;
-  // The system's figures since it synced, which the hints read as it ends;
-  // none if it did not sync.
-  std::optional<core::SystemMeter> system_;
   // See StartCommit; null before.
   std::unique_ptr<CommitTally> commit_;
   // The render settings its commit gave, which stay on the host.
@@ -259,12 +220,8 @@ class FrameInProgress final : public ProductEvents {
   std::shared_ptr<const device::ChangeSet> changes_;
   // Its products, in the settings' order.
   std::vector<FrameProduct> products_;
-  // What the frame pipeline renders, one per product; see HandTo.
+  // What the frame pipeline renders, one per product; see Hold.
   std::vector<ProductRender> renders_;
-  // Its progress, which a checkpoint reads; the owner holds it, so that
-  // a checkpoint shares it under the owner's lock. Null before
-  // BeginProgress.
-  FrameProgress* UMBRA_NULLABLE progress_ = nullptr;
   // The pipeline it is held for, or handed to; null until then.
   FramePipeline* UMBRA_NULLABLE pipeline_ = nullptr;
   // Whether it is added to pipeline_.
@@ -278,9 +235,13 @@ class FrameInProgress final : public ProductEvents {
       HostCopies::kHeld;
 };
 
+// The frames in progress at most: the one the devices render, and the one
+// the host syncs ahead, held from the devices until the first is finished.
+inline constexpr std::size_t kFramesInProgress = 2;
+
 // The frames in progress of a session, the oldest first: kFramesInProgress at
 // most. Each is begun, finished and ended in that order on the calling
-// thread, while a checkpoint may be taken from any other.
+// thread.
 class FramesInProgress {
  public:
   // Frames rendered on `devices`, which outlive it, whose host copies
@@ -301,7 +262,8 @@ class FramesInProgress {
   // never will, and frees the host copies its change set views, if they
   // are not yet, so that the sync may rewrite them. Fails with kInternal
   // while kFramesInProgress frames are in progress: the next frame waits
-  // until the oldest has ended (End).
+  // until the oldest has ended (End), and while the frame begun last is
+  // held from the devices.
   [[nodiscard]] std::expected<FrameInProgress*, core::Error> Begin(
       std::optional<double> time) UMBRA_EXCLUDES(mutex_);
 
@@ -317,29 +279,9 @@ class FramesInProgress {
   // to be finished; null when every frame in progress is finished.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE FinishNext()
       UMBRA_EXCLUDES(mutex_);
-  // The oldest frame, once finished: the next whose products are written;
-  // null when there is none.
-  [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Finished() const
-      UMBRA_EXCLUDES(mutex_);
-  // Ends the oldest frame, once finished and its products written (see
-  // Finished): ends its progress, so that a checkpoint leaves it out, then
-  // destroys it, and everything it owns. Does nothing when the oldest frame
-  // is not finished.
+  // Ends the oldest frame, once finished: destroys it, and everything it
+  // owns. Does nothing when the oldest frame is not finished.
   void End() UMBRA_EXCLUDES(mutex_);
-
-  // Keeps `files`, the files the devices hold besides the stage's layers,
-  // for the checkpoints after it.
-  void SetFiles(std::vector<std::string> files) UMBRA_EXCLUDES(mutex_);
-
-  // The checkpoint of the run whose oldest frame not written is `frame`,
-  // from the progress of each frame in progress: waits for the copies of
-  // the devices of the frames in progress (AwaitCopies), then takes it from
-  // the frames in progress then (CheckpointOf). Empty before any frame has
-  // begun its progress. Callable from any thread; the frames may begin and
-  // end meanwhile.
-  [[nodiscard]] std::vector<CheckpointFrame> Checkpoint(
-      std::optional<double> frame, const std::stop_token& stop)
-      UMBRA_EXCLUDES(mutex_);
 
  private:
   friend class FrameInProgress;
@@ -349,22 +291,11 @@ class FramesInProgress {
 
   // A frame in progress and what the frames keep of it under the lock.
   struct Entry {
-    // Its progress, once begun, shared with a checkpoint while it reads it.
-    std::shared_ptr<FrameProgress> progress;
     // See Stage.
     Stage stage = Stage::kRendering;
     // The frame; never null.
     std::unique_ptr<FrameInProgress> frame;
   };
-
-  // Keeps `progress`, of `frame`'s `products`, under the lock.
-  void BeginProgress(const FrameInProgress& frame,
-                     std::shared_ptr<FrameProgress> progress,
-                     std::vector<ProgressProduct> products)
-      UMBRA_EXCLUDES(mutex_);
-  // The progress of each frame in progress, the oldest first, those begun.
-  [[nodiscard]] std::vector<std::shared_ptr<FrameProgress>> ProgressOfEach()
-      const UMBRA_EXCLUDES(mutex_);
 
   // The devices every frame commits to and renders on.
   std::span<device::Device* const> devices_;
@@ -374,11 +305,6 @@ class FramesInProgress {
   mutable std::mutex mutex_;
   // The frames in progress, the oldest first.
   std::deque<Entry> frames_ UMBRA_GUARDED_BY(mutex_);
-  // The products of the frame whose progress began last, in the settings'
-  // order; none before any.
-  std::optional<std::vector<ProgressProduct>> last_ UMBRA_GUARDED_BY(mutex_);
-  // See SetFiles.
-  std::vector<std::string> files_ UMBRA_GUARDED_BY(mutex_);
 };
 
 }  // namespace umbra::delegate::internal

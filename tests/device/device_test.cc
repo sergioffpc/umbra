@@ -165,15 +165,6 @@ TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
   EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
 }
 
-// A CPU device's figures are its own and it copies its film when a copy
-// request is raised: a frame's figures list it by name, and a checkpoint
-// waits for its copy.
-TEST(DeviceQuestionsTest, ACpuDeviceCountsItsOwnWorkAndAnswersCopies) {
-  const cpu::CpuDevice device(0);
-  EXPECT_TRUE(device.HasOwnFigures());
-  EXPECT_TRUE(device.CanCopyOnRequest());
-}
-
 // Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10): each pass
 // once, the last batch cut at the samples per pixel, and every pass taken.
 TEST(PassCounterTest, CutsTheLastBatchAtTheSamplesPerPixel) {
@@ -818,7 +809,7 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
                   .has_value());
 }
 
-// A checkpoint's film, as Session::Resume hands it to the render: the means
+// A checkpoint's film, as a resumed product holds it: the means
 // of `means`, which average the passes of `held`.
 void WriteHeld(HostFilm& film, const std::vector<float>& means,
                const PassRanges& held) {

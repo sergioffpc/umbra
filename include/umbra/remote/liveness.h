@@ -4,8 +4,9 @@
 // How each end of a distributed render knows the other is still there
 // (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
 // the theory of heartbeats and silence; what the coordinator does with a
-// worker it holds failed is in include/umbra/remote/workers.h, and what a
-// worker does when it loses its coordinator in include/umbra/remote/worker.h.
+// render node it holds failed is in src/coordinator/members.h, and what a
+// render node does when it loses its coordinator in
+// include/umbra/remote/render_node.h.
 //
 // A machine can vanish with its connections open: its power cut, its cable
 // pulled, its process stopped by a debugger. TCP says nothing of it until it
@@ -18,7 +19,7 @@
 // five heartbeats, so that one late or lost on a busy link does not fail a
 // peer that is alive, while a dead one is noticed within seconds rather
 // than minutes. A heartbeat is a frame of a few bytes, nothing against the
-// link (src/remote/messages.h).
+// link (include/umbra/remote/protocol.h).
 //
 // An end hears a message only when it reads one, so it judges the silence
 // only when a read has found nothing waiting: a reader that spent longer

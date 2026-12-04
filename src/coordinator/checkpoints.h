@@ -19,8 +19,7 @@
 //
 // Each write is a phase (docs/adr/0023-phases-are-timed-and-reported.md),
 // with no line for a periodic one, which is warned about when it takes
-// more than 5% of the interval, as the local render's are
-// (apps/umbra/checkpoint_thread.h).
+// more than 5% of the interval.
 
 #ifndef UMBRA_SRC_COORDINATOR_CHECKPOINTS_H_
 #define UMBRA_SRC_COORDINATOR_CHECKPOINTS_H_
@@ -46,7 +45,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::coordinator {
 
 // The share of the interval a periodic checkpoint may take before it is
-// warned about: the local render's.
+// warned about.
 inline constexpr double kSlowCheckpointShare = 0.05;
 
 // The checkpoints of a run on the coordinator, as above. Called from the

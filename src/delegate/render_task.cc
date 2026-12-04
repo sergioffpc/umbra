@@ -16,27 +16,19 @@
 // 4. Begin creates a render pass for each of the frame's products, the
 //    frame before possibly still rendering; then, for each product in turn,
 //    Bind makes its buffers, set to 0, and the pass state binding them; the
-//    denoiser is created on the first product that needs it; and the
+//    product's feed is taken from the render node's ProductPasses; and the
 //    product's pass prepares its render into the bound buffers. The first
-//    product that fails to prepare fails the frame before any renders, and
-//    a run asked to stop hands the devices nothing.
-// 5. The frame pipeline, created with the first frame, has each device
-//    commit the frame's change set as it moves to the frame, then render its
-//    products, telling the frame as each product starts, becomes the oldest
-//    and is finished, which tells the product's pass, which keeps its
-//    figures in the product's statistics; with a run control, it halts the
-//    render once the run is asked to stop. Begin returns while the devices
-//    render.
-// 6. FinishOldest finishes the oldest frame handed on, on the calling
-//    thread: each product, in order, once every device has returned from
-//    it. A device's error fails the frame; otherwise the first product that
-//    failed does. A frame with a product stopped or never started, the run
-//    being asked to stop, ends stopped.
-// 7. Begin first begins the frame's progress with its products, each with
-//    the vars its devices render: those of its buffer layout whose AOV a
-//    device renders, named after the product's var, or after their AOV for
-//    the inputs of the denoise it has no var of, in the order the render
-//    pass binds their films.
+//    product that fails to prepare fails the frame before any renders.
+//    The frame is held for the frame pipeline, created with the first
+//    frame, until the session commits it.
+// 5. The frame pipeline has each device commit the frame's change set as it
+//    moves to the frame, then render its products, telling the frame as
+//    each product starts, becomes the oldest and is finished, which tells
+//    the product's pass, which keeps its figures in the product's
+//    statistics.
+// 6. Finish finishes the frame handed on, on the calling thread: each
+//    product, in order, once every device has returned from it. A device's
+//    error fails the frame; otherwise the first product that failed does.
 
 #include "render_task.h"
 
@@ -54,7 +46,6 @@
 #include <pxr/imaging/hd/types.h>
 #include <pxr/usd/sdf/path.h>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -68,20 +59,16 @@
 #include <utility>
 #include <vector>
 
-#include "frame_progress.h"
 #include "frame_render.h"
 #include "frames_in_progress.h"
 #include "hydra.h"
 #include "render_pass.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/render_settings.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/render/buffer_layout.h"
-#include "umbra/render/denoiser.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -92,11 +79,6 @@ namespace {
 const pxr::SdfPath& TaskPath() {
   static const pxr::SdfPath kPath("/__umbraRenderTask");
   return kPath;
-}
-
-// Whether `product` has a var of `source`.
-bool HasVar(const RenderProduct& product, RenderVarSource source) {
-  return std::ranges::contains(product.vars, source, &RenderVar::source);
 }
 
 // A render buffer of `product`, the `index`th, the `slot`th of its buffers,
@@ -156,43 +138,12 @@ pxr::HdRenderPassAovBindingVector BindingsOf(const render::BufferLayout& layout,
   return bindings;
 }
 
-// `product` as its progress follows it: its windows, its samples per
-// pixel and the vars its devices render, in the order of its buffers, which
-// is its film's.
-ProgressProduct ProgressProductOf(const RenderProduct& product) {
-  ProgressProduct out{
-      .file = product.file,
-      .resolution = product.resolution,
-      .data_origin = {product.window.x_min, product.window.y_min},
-      .data_size = {product.window.width(), product.window.height()},
-      .samples_per_pixel = product.samples_per_pixel,
-      .vars = {},
-  };
-  const render::BufferLayout layout = render::LayoutOf(product);
-  for (std::size_t slot = 0; slot < layout.slots.size(); ++slot) {
-    const render::BufferSlot& buffer = layout.slots.at(slot);
-    if (!RenderedSourceOf(AovName(buffer.source)).has_value()) {
-      continue;
-    }
-    out.vars.push_back({
-        .name = slot < product.vars.size() ? product.vars.at(slot).name
-                                           : AovName(buffer.source).GetString(),
-        .channels = buffer.channels,
-    });
-  }
-  return out;
-}
-
-// The feed of the `index`th product, `product`, among `passes`', if any:
-// none without `passes`. Fails with kInvalidArgument when `passes` has no
-// such product.
-std::expected<device::PassFeed * UMBRA_NULLABLE, core::Error> FeedOf(
-    device::ProductPasses* UMBRA_NULLABLE passes, std::size_t index,
+// The feed of the `index`th product, `product`, among `passes`'. Fails
+// with kInvalidArgument when `passes` has no such product.
+std::expected<device::PassFeed*, core::Error> FeedOf(
+    device::ProductPasses& passes, std::size_t index,
     const RenderProduct& product) {
-  if (passes == nullptr) {
-    return nullptr;
-  }
-  device::PassFeed* const UMBRA_NULLABLE feed = passes->FeedOf(index);
+  device::PassFeed* const UMBRA_NULLABLE feed = passes.FeedOf(index);
   if (feed == nullptr) {
     return std::unexpected(core::Error(
         core::ErrorCode::kInvalidArgument,
@@ -206,15 +157,11 @@ std::expected<device::PassFeed * UMBRA_NULLABLE, core::Error> FeedOf(
 }  // namespace
 
 RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
-                       render::DenoiseDevice denoise_device,
-                       Display* UMBRA_NULLABLE display,
-                       device::ProductPasses* UMBRA_NULLABLE passes)
+                       device::ProductPasses& passes)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
       settings_(std::move(settings)),
-      denoise_device_(std::move(denoise_device)),
-      display_(display),
-      passes_(passes) {}
+      passes_(&passes) {}
 
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
@@ -267,86 +214,36 @@ RenderTask::TakeResult() {
   return std::exchange(result_, std::nullopt);
 }
 
-std::expected<render::Denoiser * UMBRA_NULLABLE, core::Error>
-RenderTask::DenoiserOf(const RenderProduct& product) {
-  // Whoever hands out the passes folds the films and denoises them.
-  if (passes_ != nullptr || !HasVar(product, RenderVarSource::kDenoisedColor)) {
-    return nullptr;
-  }
-  if (denoiser_ == nullptr) {
-    auto created = render::Denoiser::Create(denoise_device_);
-    if (!created.has_value()) {
-      return std::unexpected(std::move(created.error()));
-    }
-    denoiser_ = *std::move(created);
-  }
-  return denoiser_.get();
-}
-
-bool RenderTask::IsStopRequested() const {
-  return control_ != nullptr && control_->requested() != RunStop::kNone;
-}
-
-void RenderTask::BeginProgress(FrameInProgress& frame) {
-  const std::vector<RenderProduct>& products = frame.settings().products;
-  std::vector<ProgressProduct> progress;
-  progress.reserve(products.size());
-  for (const RenderProduct& product : products) {
-    progress.push_back(ProgressProductOf(product));
-  }
-  frame.BeginProgress(std::move(progress));
-}
-
 std::expected<void, core::Error> RenderTask::Begin(FrameInProgress& frame) {
   if (index_ == nullptr) {
     return std::unexpected(core::Error(core::ErrorCode::kInternal,
                                        "the render task was not prepared"));
   }
   MakeRoom(frame, *index_);
-  BeginProgress(frame);
-  if (IsStopRequested()) {
-    return {};
-  }
   auto renders = PrepareAll(frame);
   if (!renders.has_value()) {
     return std::unexpected(std::move(renders.error()));
   }
   if (!pipeline_.has_value()) {
-    pipeline_.emplace(delegate_->devices(), control_);
+    pipeline_.emplace(delegate_->devices());
   }
-  if (commit_ == FrameCommit::kWhenAsked) {
-    frame.Hold(*pipeline_, *std::move(renders));
-  } else {
-    frame.HandTo(*pipeline_, *std::move(renders));
-  }
+  frame.Hold(*pipeline_, *std::move(renders));
   return {};
 }
 
-std::expected<FrameEnd, core::Error> RenderTask::FinishOldest(
-    FrameInProgress& frame) {
+std::expected<void, core::Error> RenderTask::Finish(FrameInProgress& frame) {
   if (!frame.IsHanded() || !pipeline_.has_value()) {
-    return FrameEnd::kStopped;
+    return std::unexpected(core::Error(
+        core::ErrorCode::kInternal, "the frame was not handed to the devices"));
   }
-  const auto rendered = pipeline_->FinishOldest();
+  const auto rendered = pipeline_->Finish();
   // A device's error comes first; the passes' results are taken either
   // way, so that none is left behind.
   auto finished = FirstResultOf(frame.products());
-  // A product stopped, or never started, leaves the frame cut short.
-  const bool cut_short =
-      std::ranges::any_of(frame.products(), [](const FrameProduct& product) {
-        return product.end == ProductEnd::kStopped ||
-               product.end == ProductEnd::kNotStarted;
-      });
   if (!rendered.has_value()) {
     return std::unexpected(rendered.error());
   }
-  if (!finished.has_value()) {
-    return std::unexpected(std::move(finished.error()));
-  }
-  // A frame every product of which rendered whole is written, even when
-  // the run was asked to stop as it ended.
-  return cut_short && IsStopRequested() ? FrameEnd::kStopped
-                                        : FrameEnd::kRendered;
+  return finished;
 }
 
 void RenderTask::MakeRoom(FrameInProgress& frame,
@@ -424,26 +321,14 @@ std::expected<void, core::Error> RenderTask::Prepare(FrameInProgress& frame,
   if (auto bound = Bind(into, product, index); !bound.has_value()) {
     return bound;
   }
-  const auto denoiser = DenoiserOf(product);
-  if (!denoiser.has_value()) {
-    return std::unexpected(denoiser.error());
-  }
-  const auto feed = FeedOf(passes_, index, product);
+  const auto feed = FeedOf(*passes_, index, product);
   if (!feed.has_value()) {
     return std::unexpected(feed.error());
   }
   RenderPass& pass = *into.pass;
   pass.SetProduct(product, frame.parameters(),
-                  frame.statistics().products.at(index), *denoiser, display_);
-  pass.SetTracking({
-      .progress = frame.progress(),
-      .index = index,
-      .resumed = resumed_ != nullptr && index < resumed_->products.size()
-                     ? &resumed_->products.at(index)
-                     : nullptr,
-      .passes = passes_,
-      .feed = *feed,
-  });
+                  frame.statistics().products.at(index),
+                  {.passes = passes_, .index = index, .feed = *feed});
   pass.Execute(into.state, render_tags_);
   if (pass.render() != nullptr) {
     return {};

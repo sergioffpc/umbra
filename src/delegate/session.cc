@@ -10,9 +10,8 @@
 //    and the stage's time codes; nothing of Hydra is involved.
 //    OpenSession opens the stage again, through the OpenUSD bridge, as the
 //    phase "Loading stage", reads the IO it waited on and caused
-//    (include/umbra/core/io_wait.h), sums its layers' bytes on disk, finds the
-//    RenderSettings prim, and chooses the denoise device; Hydra is not
-//    built yet.
+//    (include/umbra/core/io_wait.h), sums its layers' bytes on disk and
+//    finds the RenderSettings prim; Hydra is not built yet.
 // 2. The first StartFrame builds the chain of scene indices from the
 //    stage to the render index: usdImaging's at the frame's time, the
 //    scene globals naming the settings and the frame, hdsi's render
@@ -29,9 +28,10 @@
 //    before, if any, and has its host copies freed, if they are not yet.
 //    Then it queues one collection of every rprim and runs HdEngine::Execute
 //    once: the prims sync, the delegate builds the change set, and the task
-//    gives the frame what the commit gave and hands it to the devices,
-//    which commit it as each moves to the frame, while the frame before may
-//    still render (see src/delegate/frame_render.h).
+//    gives the frame what the commit gave and holds it for the devices,
+//    while the frame before may still render (see
+//    src/delegate/frame_render.h). CommitFrame hands it to them, and waits
+//    until each has committed it.
 //    The sync's progress phase counts the prims' syncs and ends as the
 //    commit starts, in the committer, which then starts the commit's phase
 //    in the frame; the last device to commit ends it, on its own thread.
@@ -45,26 +45,11 @@
 // 4. The task's result, which carries the commit's, decides the start:
 //    failing fails it. Every exception from OpenUSD is caught here and
 //    becomes an error, as no exception leaves the render delegate.
-// 5. FinishFrame finishes the oldest frame started: the render task merges
-//    and denoises its products as the devices return from them. A frame
-//    stopped or failed also finishes the frame after it, if any, so that
-//    its products hold what they rendered for the checkpoint.
-// 6. Once the caller has written the products, EndFrame reads the peak RSS
-//    and logs the frame's summary, and EndRender the render's, for more
-//    than one frame (include/umbra/render/frame_summary.h). EndFrame also reads
-//    the system's figures since StartFrame began, and the file systems of the
-//    scene and of the products' files, and evaluates the hints' rules on
-//    them with the frame's statistics (include/umbra/render/hints.h);
-//    EndRender logs each finding once, after the render's summary.
-//    EndFrame then ends the frame in progress, which destroys it; the
-//    session keeps its render settings, frame parameters and statistics, as
-//    those of the frame ended last.
-// 7. A checkpoint is taken from the frames in progress, whose progress
-//    (src/delegate/frame_progress.h) the render task begins with their
-//    products and the render passes tell of their renders; each commit
-//    tells them the textures the devices hold. A run asked to stop
-//    (include/umbra/delegate/checkpoint.h) starts no frame from then on, nor
-//    any product of the frames rendering it has not started.
+// 5. FinishFrame finishes the oldest frame started, as the devices return
+//    from its products, then ends it, which destroys it; the session keeps
+//    its render settings and statistics, as those of the frame finished
+//    last. The render node, not the session, sums up its figures, and the
+//    coordinator the render's.
 
 #include "umbra/delegate/session.h"
 
@@ -97,8 +82,6 @@
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
-#include <algorithm>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -111,7 +94,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -120,7 +102,6 @@
 
 #include "commit.h"
 #include "commit_products.h"
-#include "device_lines.h"
 #include "frames_in_progress.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -136,18 +117,12 @@
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/core/system_figures.h"
-#include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
-#include "umbra/device/frame_parameters.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
-#include "umbra/render/denoiser.h"
 #include "umbra/render/frame_statistics.h"
-#include "umbra/render/frame_summary.h"
-#include "umbra/render/hints.h"
 
 namespace umbra::delegate {
 
@@ -155,12 +130,11 @@ namespace pxr = PXR_NS;
 
 namespace {
 
-// What the session keeps of the frame ended last, once the frame in
-// progress is destroyed: what the report of its line reads.
+// What the session keeps of the frame finished last, once the frame in
+// progress is destroyed: what the render node reports of it.
 struct EndedFrame {
-  // See Session::settings and Session::frame.
+  // See Session::settings.
   RenderSettings settings;
-  device::FrameParameters parameters;
   // See Session::statistics.
   render::FrameStatistics statistics;
 };
@@ -189,15 +163,9 @@ struct Session::State {
   internal::CommitInputs inputs;
   // The devices every frame commits to and renders on; they outlive it.
   std::span<device::Device* const> devices;
-  // Where the products' color is denoised.
-  render::DenoiseDevice denoise_device;
-  // What shows the products while they render, if anything.
-  Display* UMBRA_NULLABLE display = nullptr;
-  // Where the products' passes come from, when not from counters of their
-  // own; see LoadOptions::passes.
+  // Where the products' passes come from and their films go; see
+  // LoadOptions::passes. Set as the session opens.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
-  // When a frame goes to the devices; see LoadOptions::commit.
-  FrameCommit commit = FrameCommit::kOnceSynced;
   // What the prims count their syncs into: the phase of the frame syncing.
   internal::SyncCounter counter;
   // What the devices hold after the last commit, which the next commit's
@@ -205,22 +173,11 @@ struct Session::State {
   internal::Ledger ledger;
   // The frames synced.
   std::size_t frames = 0;
-  // The frames EndFrame ended, which the render's summary counts.
-  std::size_t ended = 0;
   // Ends the sync's phase of the frame syncing, as its commit starts, with
   // the prims it synced; empty outside a frame's sync.
   std::function<void(const internal::SyncedPrims&)> end_sync;
   // See Session::load_statistics.
   render::LoadStatistics load;
-  // The phases of the frames ended, summed for the render's summary.
-  render::PhaseSums sums;
-  // When loading the stage started.
-  std::chrono::steady_clock::time_point render_start;
-  // See Session::hints.
-  std::vector<render::Hint> hints;
-  // Each finding the frames ended fired, once, as the first frame to fire
-  // it measured it; EndRender writes them.
-  std::vector<render::Hint> run_hints;
   // umbra's render delegate; null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
@@ -230,7 +187,7 @@ struct Session::State {
   // them, and before the render index and the delegate, whose render passes
   // and host copies they hold.
   internal::FramesInProgress in_progress;
-  // What the session keeps of the frame ended last.
+  // What the session keeps of the frame finished last.
   EndedFrame ended_frame;
   // The settings synced() gives with no frame in progress: empty.
   RenderSettings no_settings;
@@ -240,11 +197,6 @@ struct Session::State {
   std::shared_ptr<internal::RenderTask> task;
   // The task, as the list HdEngine::Execute takes.
   pxr::HdTaskSharedPtrVector tasks;
-  // What asks the run to stop, if anything; it outlives the session.
-  const RunControl* UMBRA_NULLABLE control = nullptr;
-  // The frames in progress of the checkpoint the run resumes from, each
-  // until it starts. See Session::Resume.
-  std::vector<CheckpointFrame> resumed;
 };
 
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
@@ -252,17 +204,7 @@ Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 Session::~Session() = default;
 
 const RenderSettings& Session::settings() const {
-  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
-      state_->in_progress.Finished();
-  return finished != nullptr ? finished->settings()
-                             : state_->ended_frame.settings;
-}
-
-const device::FrameParameters& Session::frame() const {
-  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
-      state_->in_progress.Finished();
-  return finished != nullptr ? finished->parameters()
-                             : state_->ended_frame.parameters;
+  return state_->ended_frame.settings;
 }
 
 namespace {
@@ -404,18 +346,6 @@ std::string FrameName(std::size_t synced, pxr::UsdTimeCode time) {
   return synced == 0 ? std::string("scene") : TimeName(time);
 }
 
-// The files of the textures `ledger` holds, each once: a file read in two
-// color spaces is one file.
-std::vector<std::string> TextureFilesOf(const internal::Ledger& ledger) {
-  std::vector<std::string> files;
-  for (const auto& [texture, held] : ledger.textures) {
-    if (!std::ranges::contains(files, texture.file)) {
-      files.push_back(texture.file);
-    }
-  }
-  return files;
-}
-
 }  // namespace
 
 namespace {
@@ -423,21 +353,16 @@ namespace {
 // Builds the change set of `prims` for the devices, as the frame's phase
 // "Committing scene" or "Committing frame <frame>", once the sync's phase
 // has ended; the phase ends once every device has committed it, as the
-// frame in progress counts them, and keeps its time, the figures of each
-// device the frame statistics list by name (see internal::IsListedByName)
-// and each remote worker's. Its line counts those devices and ends with the
-// bytes they hold, summed, then the bytes sent to the workers, if any; each
-// device's and each worker's figures then go to the debug log, one line each.
+// frame in progress counts them, and keeps its time and the figures of each
+// device. Its line counts the devices and ends with the bytes they hold,
+// summed; each device's figures then go to the debug log, one line each.
 // While another frame is in progress, its line shows only once it is done.
 std::expected<internal::Committed, Error> CommitPhase(
     Session::State& state, internal::SyncedPrims& prims) {
   if (state.end_sync) {
     state.end_sync(prims);
   }
-  const auto devices = static_cast<std::uint64_t>(
-      std::ranges::count_if(state.devices, [](const device::Device* device) {
-        return internal::IsListedByName(*device);
-      }));
+  const auto devices = static_cast<std::uint64_t>(state.devices.size());
   // The phase ends, failed, before the error is reported.
   auto phase = std::make_unique<core::ProgressPhase>(
       std::format("Committing {}",
@@ -454,7 +379,6 @@ std::expected<internal::Committed, Error> CommitPhase(
       frame != nullptr) {
     frame->StartCommit(std::move(phase));
   }
-  state.in_progress.SetFiles(TextureFilesOf(state.ledger));
   return committed;
 }
 
@@ -485,11 +409,12 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   state.index->InsertSceneIndex(state.chain, pxr::SdfPath::AbsoluteRootPath(),
                                 /*needsPrefixing=*/false);
   phase.SetTotal(state.delegate->PrimCount());
+  if (state.passes == nullptr) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal, "the session has no passes to render"));
+  }
   state.task = std::make_shared<internal::RenderTask>(
-      *state.delegate, state.inputs.settings, state.denoise_device,
-      state.display, state.passes);
-  state.task->SetRunControl(state.control);
-  state.task->SetFrameCommit(state.commit);
+      *state.delegate, state.inputs.settings, *state.passes);
   state.tasks = {state.task};
   return {};
 }
@@ -550,17 +475,7 @@ std::expected<std::string, Error> Sync(Session::State& state,
         Error(ErrorCode::kInternal, "no frame is in progress to sync"));
   }
   state.task->SetFrame(*newest);
-  // A frame a resumed run takes up starts from its checkpoint, once.
-  const auto resumed =
-      std::ranges::find(state.resumed, frame, &CheckpointFrame::frame);
-  const bool resumes = resumed != state.resumed.end();
-  state.task->SetResumed(resumes ? &*resumed : nullptr);
-  auto executed = Execute(state);
-  state.task->SetResumed(nullptr);
-  if (resumes) {
-    state.resumed.erase(resumed);
-  }
-  return executed;
+  return Execute(state);
 }
 
 // Gives `sync` the triangles of the meshes' host copies and the bytes of
@@ -703,41 +618,8 @@ std::vector<PlannedProduct> PlannedProducts(
 
 }  // namespace
 
-double Session::time_codes_per_second() const {
-  return state_->stage->GetTimeCodesPerSecond();
-}
-
-std::vector<RenderedProduct> Session::Rendered() const {
-  const State& state = *state_;
-  std::vector<RenderedProduct> rendered;
-  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
-      state.in_progress.Finished();
-  if (finished == nullptr) {
-    return rendered;
-  }
-  for (const auto& [product, frame_product] :
-       std::views::zip(finished->settings().products, finished->products())) {
-    RenderedProduct& out = rendered.emplace_back(&product);
-    for (const auto& [var, buffer] :
-         std::views::zip(product.vars, frame_product.buffers)) {
-      out.vars.push_back({.var = &var, .pixels = buffer->pixels()});
-    }
-  }
-  return rendered;
-}
-
-render::FrameStatistics& Session::statistics() {
-  internal::FrameInProgress* const UMBRA_NULLABLE finished =
-      state_->in_progress.Finished();
-  return finished != nullptr ? finished->statistics()
-                             : state_->ended_frame.statistics;
-}
-
 const render::FrameStatistics& Session::statistics() const {
-  const internal::FrameInProgress* const UMBRA_NULLABLE finished =
-      state_->in_progress.Finished();
-  return finished != nullptr ? finished->statistics()
-                             : state_->ended_frame.statistics;
+  return state_->ended_frame.statistics;
 }
 
 const render::LoadStatistics& Session::load_statistics() const {
@@ -784,15 +666,9 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
 
 std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
   State& state = *state_;
-  const auto begun = state.in_progress.Begin(frame);
-  if (!begun.has_value()) {
+  if (const auto begun = state.in_progress.Begin(frame); !begun.has_value()) {
     return std::unexpected(begun.error());
   }
-  if (state.control != nullptr &&
-      state.control->requested() != RunStop::kNone) {
-    return {};
-  }
-  (*begun)->BeginSync();
   const std::expected<std::string, Error> committed = SyncPhase(state, frame);
   if (!committed.has_value()) {
     return std::unexpected(committed.error());
@@ -803,29 +679,7 @@ std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
   return {};
 }
 
-namespace {
-
-// Finishes every frame of `state` started after the one it finished last,
-// which ended stopped or failed: they render nothing more, and are finished
-// so that their products hold what they rendered for the checkpoint, and
-// none is left half-rendered. Their ends follow from that frame's.
-void FinishLater(Session::State& state) {
-  while (internal::FrameInProgress* const UMBRA_NULLABLE later =
-             state.in_progress.FinishNext()) {
-    if (!later->IsSynced()) {
-      continue;
-    }
-    if (const auto ended = state.task->FinishOldest(*later);
-        !ended.has_value()) {
-      UMBRA_LOG_DEBUG(kDevice, "a later frame ended: {}",
-                      ended.error().message());
-    }
-  }
-}
-
-}  // namespace
-
-std::expected<FrameEnd, Error> Session::FinishFrame() {
+std::expected<void, Error> Session::FinishFrame() {
   State& state = *state_;
   internal::FrameInProgress* const UMBRA_NULLABLE finished =
       state.in_progress.FinishNext();
@@ -833,14 +687,14 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
     return std::unexpected(
         Error(ErrorCode::kInternal, "no frame is left to finish"));
   }
-  std::expected<FrameEnd, Error> ended = FrameEnd::kStopped;
-  if (finished->IsSynced()) {
-    ended = state.task->FinishOldest(*finished);
-  }
-  finished->statistics().commit = finished->TakeCommitStatistics();
-  if (!ended.has_value() || *ended == FrameEnd::kStopped) {
-    FinishLater(state);
-  }
+  auto ended = state.task->Finish(*finished);
+  render::FrameStatistics& statistics = finished->statistics();
+  statistics.commit = finished->TakeCommitStatistics();
+  state.ended_frame = {
+      .settings = finished->settings(),
+      .statistics = statistics,
+  };
+  state.in_progress.End();
   return ended;
 }
 
@@ -862,28 +716,6 @@ const RenderSettings& Session::synced() const {
   return newest != nullptr ? newest->settings() : state_->no_settings;
 }
 
-std::expected<void, Error> Session::AwaitCommitted() {
-  if (state_->in_progress.Newest() == nullptr) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal, "no frame was started to commit"));
-  }
-  state_->in_progress.AwaitNewestCommitted();
-  return {};
-}
-
-std::vector<CheckpointFrame> Session::Checkpoint(std::optional<double> frame,
-                                                 const std::stop_token& stop) {
-  return state_->in_progress.Checkpoint(frame, stop);
-}
-
-void Session::Resume(std::vector<CheckpointFrame> resumed) {
-  state_->resumed = std::move(resumed);
-}
-
-void Session::SetRunControl(const RunControl& control) {
-  state_->control = &control;
-}
-
 std::vector<LayerSource> Session::Layers() const {
   std::vector<LayerSource> sources;
   for (const pxr::SdfLayerHandle& layer : state_->stage->GetUsedLayers()) {
@@ -901,110 +733,22 @@ std::vector<LayerSource> Session::Layers() const {
   return sources;
 }
 
-namespace {
-
-// What the hint rules read of `frame`, which `state` is ending, besides its
-// statistics: the system since the frame started, the load for the first
-// frame, and the file systems of the scene's file and the products'.
-render::HintContext HintContextOf(const Session::State& state,
-                                  const internal::FrameInProgress& frame) {
-  render::HintContext context;
-  if (frame.system().has_value()) {
-    context.system = frame.system()->Read();
-  }
-  if (state.ended == 0) {
-    context.load = state.load;
-    context.scene_file_system =
-        core::NetworkFileSystemOf(state.inputs.scene_path);
-  }
-  for (const render::ProductStatistics& product : frame.statistics().products) {
-    context.product_file_systems.emplace_back(
-        core::NetworkFileSystemOf(product.file));
-  }
-  return context;
-}
-
-// Whether `kept` holds the finding of `hint`.
-bool HasFinding(std::span<const render::Hint> kept, const render::Hint& hint) {
-  return std::ranges::any_of(kept, [&hint](const render::Hint& other) {
-    return render::IsSameFinding(hint, other);
-  });
-}
-
-// The hints of `run_hints`, then each of `hints` whose finding they do not
-// hold yet.
-std::vector<render::Hint> KeepFindings(std::vector<render::Hint> run_hints,
-                                       std::span<const render::Hint> hints) {
-  for (const render::Hint& hint : hints) {
-    if (!HasFinding(run_hints, hint)) {
-      run_hints.push_back(hint);
-    }
-  }
-  return run_hints;
-}
-
-}  // namespace
-
-const std::vector<render::Hint>& Session::hints() const {
-  return state_->hints;
-}
-
-void Session::EndFrame() {
-  State& state = *state_;
-  internal::FrameInProgress* const UMBRA_NULLABLE frame =
-      state.in_progress.Finished();
-  if (frame == nullptr) {
-    return;
-  }
-  render::FrameStatistics& statistics = frame->statistics();
-  statistics.peak_rss_bytes = render::PeakRssBytes();
-  const auto end = std::chrono::steady_clock::now();
-  statistics.time = end - frame->start();
-  statistics.end = end - state.render_start;
-  UMBRA_LOG_INFO(kUsd, "{}", render::FrameSummary(statistics));
-  state.hints = render::HintsOf(statistics, HintContextOf(state, *frame));
-  state.run_hints = KeepFindings(std::move(state.run_hints), state.hints);
-  render::Accumulate(state.sums, render::SumsOf(statistics));
-  ++state.ended;
-  state.ended_frame = {
-      .settings = frame->settings(),
-      .parameters = frame->parameters(),
-      .statistics = statistics,
-  };
-  state.in_progress.End();
-}
-
-void Session::EndRender() const {
-  const State& state = *state_;
-  if (state.ended >= 2) {
-    const render::PhaseTime total =
-        std::chrono::steady_clock::now() - state.render_start;
-    UMBRA_LOG_INFO(
-        kUsd, "{}",
-        render::RenderSummary(state.ended, total, state.load, state.sums,
-                              statistics().peak_rss_bytes));
-  }
-  for (const render::Hint& hint : state.run_hints) {
-    UMBRA_LOG_INFO(kCore, "{}", render::HintLine(hint));
-  }
-}
-
 std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
-                                                const LoadOptions& options) {
+                                                std::string_view settings) {
   const auto stage =
       ext::usd::OpenStage(std::string(path), ext::usd::Payloads::kUnloaded);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings_path = SettingsPath(**stage, options.settings);
+  const auto settings_path = SettingsPath(**stage, settings);
   if (!settings_path.has_value()) {
     return std::unexpected(settings_path.error());
   }
   // A payload may hold the settings: their prim is loaded, alone.
   (*stage)->Load(*settings_path, pxr::UsdLoadWithoutDescendants);
-  const pxr::UsdRenderSettings settings =
+  const pxr::UsdRenderSettings prim =
       pxr::UsdRenderSettings::Get(*stage, *settings_path);
-  if (!settings) {
+  if (!prim) {
     return std::unexpected(
         Error(ErrorCode::kNotFound, std::format("no RenderSettings prim at {}",
                                                 settings_path->GetString())));
@@ -1012,16 +756,14 @@ std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
   return RenderPlan{
       .settings = settings_path->GetName(),
       .settings_path = settings_path->GetString(),
-      .products = PlannedProducts(**stage, settings),
+      .products = PlannedProducts(**stage, prim),
       .time_codes = TimeCodesOf(**stage),
   };
 }
 
 std::expected<std::unique_ptr<Session>, Error> OpenSession(
     std::string_view path, const LoadOptions& options,
-    std::span<device::Device* const> devices, std::span<const render::Gpu> gpus,
-    Display* UMBRA_NULLABLE display) {
-  const auto start = std::chrono::steady_clock::now();
+    std::span<device::Device* const> devices) {
   render::LoadStatistics load;
   auto stage = LoadStage(path, load);
   if (!stage.has_value()) {
@@ -1033,20 +775,12 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   }
   auto state = std::make_unique<Session::State>(devices);
   state->stage = std::move(*stage);
-  state->denoise_device = render::DenoiseDeviceOf(gpus);
-  state->display = display;
   state->passes = options.passes;
-  state->commit = options.commit;
   state->load = load;
-  state->render_start = start;
   state->inputs = {
       .settings = *settings,
       .scene_path = std::string(path),
-      .directory = options.directory,
       .frame = std::nullopt,
-      .output = options.passes == nullptr
-                    ? internal::CommitInputs::Output::kWritten
-                    : internal::CommitInputs::Output::kNotWritten,
   };
   return std::make_unique<Session>(std::move(state));
 }

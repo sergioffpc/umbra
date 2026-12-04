@@ -37,8 +37,7 @@ namespace umbra::cluster {
 // still changes when no message of a run crosses unchanged, so that a
 // refusal names what differs. 2 is the run of a coordinator that hands
 // out passes to render nodes that open the stage themselves
-// (include/umbra/remote/protocol.h), beside the run of the workers it
-// replaces.
+// (include/umbra/remote/protocol.h).
 inline constexpr std::uint32_t kProtocolVersion = 2;
 
 // The most bytes of each of the two strings of a build in a greeting, its
@@ -56,22 +55,16 @@ inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 inline constexpr std::uint64_t kMaxGreetingBytes =
     16 + (2 * (4 + kMaxBuildFieldBytes));
 
-// The largest payload of a small message, those of the control connection
-// but the greetings: a worker's devices, a render product's frame
-// parameters, a block of passes, an error. 1 MiB, far above any of them.
+// The largest payload of every message but the greetings: a render node's
+// join, a block of passes, a chunk of a partial film, a frame's figures.
+// 1 MiB, far above any of them: a film crosses in chunks.
 inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
-
-// The largest payload of a transfer on the data connection, a change set or
-// a film: 1 TiB, beyond the memory of any machine a render runs on, so that
-// only a peer that is not umbra, or is broken, reaches it.
-inline constexpr std::uint64_t kTransferPayloadBytes = std::uint64_t{1} << 40U;
 
 // What a message is, the second field of its frame, as a little-endian
 // 32-bit number, the width of the enum. The payloads of the kinds after the
-// greetings are laid out in src/remote/messages.h for the run of workers
-// (include/umbra/remote/workers.h), and in include/umbra/remote/protocol.h
-// for the run of render nodes, which gives some of the same kinds payloads
-// of its own: a connection carries the messages of one run or the other.
+// greetings are laid out in include/umbra/remote/protocol.h. The numbers of
+// the kinds of the workers' run it replaced, 5, 7, 10, 11, 14 and 15, are
+// no kind: a frame of one is refused.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class MessageKind : std::uint32_t {
   // No message: what a Received holds without one. A frame of it is
@@ -86,48 +79,26 @@ enum class MessageKind : std::uint32_t {
   // kMaxGreetingBytes; when the versions or the builds differ, the session
   // id is 0 and the coordinator closes the connection after it.
   kWelcome = 2,
-  // A worker's first message once its connections are open, on its
-  // control connection: its machine and the devices it renders on.
+  // A render node's first message once it has the run: its machine, its
+  // devices and the identity of the stage it opened.
   kJoin = 3,
-  // A sign of life, sent every second on the control connection by both
-  // ends: with no payload from a coordinator or a worker, and with the
-  // passes its devices have finished from a render node
-  // (include/umbra/remote/protocol.h).
+  // A sign of life, sent every second by both ends: with no payload from
+  // the coordinator, and with the passes its devices have finished from a
+  // render node (include/umbra/remote/protocol.h).
   kHeartbeat = 4,
-  // A commit's change set, from the coordinator, on the data connection.
-  kChangeSet = 5,
-  // A worker's answer to a change set, on its control connection: its
-  // devices have committed it.
+  // A render node's devices have committed the frame announced, or sat it
+  // out.
   kCommitted = 6,
-  // A render product to render, its frame parameters, from the coordinator
-  // on the control connection.
-  kProduct = 7,
-  // A worker's request for a block of passes of the product, on its
-  // control connection.
+  // A render node's request for a block of passes of the frame.
   kBlockRequest = 8,
   // A block of passes, the answer to a request; an empty block says the
-  // product has no pass left to hand out.
+  // product frame has no pass left to hand out.
   kBlock = 9,
-  // A worker's film of a product, the merge of its devices' films with its
-  // count of passes, on its data connection.
-  kFilm = 10,
-  // A worker's failure to commit or render, on its control connection: the
-  // coordinator's render stops with it.
-  kFailure = 11,
-  // The coordinator's run is over, on the control connection, before it
-  // closes both connections; it also answers a worker's leave, which the
-  // worker waits for before it closes its own.
+  // The coordinator's run is over, before it closes the connection.
   kEnd = 12,
-  // A worker leaves the run, on its control connection, once it has sent
-  // the film of the passes it rendered: the passes it returns.
+  // A render node leaves the run, once it has sent the films of the passes
+  // it rendered: why, and its figures.
   kLeave = 13,
-  // The coordinator asks a worker for its film of a product so far, for a
-  // checkpoint, on the control connection.
-  kFilmRequest = 14,
-  // A worker's film of a product so far, the answer to a film request: the
-  // merge of its devices' copies, with the ranges of passes it holds, on
-  // its data connection.
-  kFilmCopy = 15,
   // The coordinator's run, to a render node it has welcomed: the scene, the
   // settings, the frames and the partial-film interval.
   kRun = 16,

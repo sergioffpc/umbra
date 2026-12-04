@@ -8,9 +8,8 @@
 // clears.
 //
 // The display is umbra's interface for showing render products while they
-// render (include/umbra/delegate/session.h): the render calls it from a
-// host thread of its own each time it has merged the devices' films into
-// the render buffers
+// render (include/umbra/render/display.h): the coordinator calls it each
+// time it has folded a partial film of the product it shows
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 // Sample passes are described in include/umbra/device/pass_counter.h, the data
 // window in include/umbra/device/image.h, render vars in
@@ -30,9 +29,9 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/render_settings.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/image.h"
+#include "umbra/render/display.h"
+#include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -114,7 +113,7 @@ class Packet {
 // product begins; when it cannot, or the connection drops or stalls for
 // kTevTimeoutMs, it warns once and shows nothing more. It never waits longer
 // than kTevTimeoutMs on tev.
-class TevDisplay final : public delegate::Display {
+class TevDisplay final : public render::Display {
  public:
   // A display for the tev at `address`; it connects only at the first Begin.
   explicit TevDisplay(TevAddress address);
@@ -127,8 +126,8 @@ class TevDisplay final : public delegate::Display {
 
   // Creates the product's image in tev, sized to its data window, with a
   // channel "<var>.<channel>" for every named channel of every var.
-  void Begin(const delegate::RenderProduct& product,
-             std::span<const delegate::RenderedVar> vars) override;
+  void Begin(const render::RenderProduct& product,
+             std::span<const render::RenderedVar> vars) override;
   // Sends the pixels of `region` of every var to the product's image.
   void Update(const device::PixelWindow& region) override;
   // Forgets the product, whose pixels are no longer valid; keeps the
@@ -148,7 +147,7 @@ class TevDisplay final : public delegate::Display {
   // Appends to the packet where each channel's values of `region` are.
   void PutLayout(const device::PixelWindow& region);
   // Appends to the packet the values of `var` over `region`.
-  void PutPixels(const delegate::RenderedVar& var,
+  void PutPixels(const render::RenderedVar& var,
                  const device::PixelWindow& region);
 
   // Where tev listens, also named in warnings.
@@ -158,9 +157,9 @@ class TevDisplay final : public delegate::Display {
   // The socket, while the connection is open.
   int socket_ = -1;
   // The product shown, between Begin and End; null outside them.
-  const delegate::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
+  const render::RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   // Its vars, whose pixels the render owns and keeps valid until End.
-  std::span<const delegate::RenderedVar> vars_;
+  std::span<const render::RenderedVar> vars_;
   // The names of the channels shown, "<var>.<channel>", in the order of the
   // vars and of their channels.
   std::vector<std::string> channels_;

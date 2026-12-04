@@ -25,18 +25,19 @@
 // render data (see include/umbra/device/accel_update.h). Then each device
 // renders the frame's render products in order, given each product's frame
 // parameters: the shutter, the camera, the image, the samples per pixel and
-// the render vars to fill. A device that finds no pass of a product left
-// moves to the next while the others finish theirs
-// (docs/adr/0027-devices-run-one-frame-ahead.md; see
+// the render vars to fill, one product after another, and one frame after
+// another (docs/adr/0036-frames-render-one-after-another.md; see
 // src/delegate/frame_render.h).
 //
 // The devices that render the same product take its sample passes, one
 // sample of every pixel each, in batches from one shared counter, which
 // balances the load without measuring anything (see
 // include/umbra/device/pass_counter.h). Each device's film holds the
-// running mean of the samples it rendered, and the render pass merges the
-// devices' films into the render buffers, the mean of all the samples (see
-// include/umbra/device/host_film.h).
+// running mean of the samples it rendered, and the devices' films are
+// merged, each weighted by its passes, into the mean of all the samples
+// (see include/umbra/device/host_film.h): on a render node, into the
+// partial films it sends its coordinator
+// (include/umbra/device/product_passes.h).
 
 #ifndef UMBRA_DEVICE_DEVICE_H_
 #define UMBRA_DEVICE_DEVICE_H_
@@ -56,7 +57,6 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
-#include "umbra/device/worker_figures.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -83,20 +83,11 @@ enum class DeviceKind : std::uint8_t {
   return std::format("{}{}", DeviceKindName(kind), index);
 }
 
-// What a render needs, besides a Device, of the device that drives the
-// workers of a distributed render; see include/umbra/device/remote_workers.h.
-class RemoteWorkers;
-
 // A device: what a render runs on, which renders from its own memory only.
 // The render calls Commit, then Render for each render product of the
 // frame, in order, then the same for the next frame, never two at once on
-// one device, but on the device of remote workers (RemoteWorkers), whose
-// Renders of the products of up to two frames may run at once, each
-// started, in order, once RemoteWorkers::AwaitRoomFor has returned for it,
-// and whose Commit of the next frame may come before the products of the
-// frame before have room; every device commits and renders on host threads
-// of its own at the same time, not always the same product nor the same
-// frame.
+// one device; every device commits and renders on a host thread of its
+// own at the same time, not always the same product.
 class Device {
  public:
   Device() = default;
@@ -127,39 +118,6 @@ class Device {
   // never while it renders. Zeros by default, for a device that counts
   // nothing.
   [[nodiscard]] virtual CommitFigures last_commit() const;
-
-  // What each remote worker it drives did in its last commit, in the order
-  // of their session ids (see
-  // include/umbra/device/worker_figures.h): read once Commit has returned,
-  // never while it runs. Empty by default, for a device of this machine.
-  [[nodiscard]] virtual std::vector<WorkerFigures> last_commit_workers() const;
-
-  // The remote workers it drives, when it stands for those of a distributed
-  // render, which has it render several products at once; null by default,
-  // for a device of this machine. It never changes, and is cheap.
-  [[nodiscard]] virtual RemoteWorkers* UMBRA_NULLABLE remote_workers();
-
-  // Whether the figures it gives, of its commit (last_commit) and of its
-  // part of a product, are those of work it did itself: true by default,
-  // for a device of this machine. False for a device that stands for the
-  // remote workers of a distributed render, as Workers does, which gives
-  // their figures apart, one per worker (last_commit_workers; see
-  // include/umbra/device/worker_figures.h). The session and the render pass
-  // ask as they keep each device's figures (see IsListedByName in
-  // src/delegate/device_lines.h). It never changes, and is cheap.
-  [[nodiscard]] virtual bool HasOwnFigures() const;
-
-  // Whether it answers a copy request (CopyRequest, in
-  // include/umbra/device/host_film.h), copying its film to the host between
-  // two batches when one is raised: true by default, for a device that
-  // hands its film off through a FilmHandOff, and for Workers, which
-  // answers a checkpoint's request with its workers' films so far
-  // (include/umbra/remote/workers.h). False for a device that has no film
-  // to copy. The render pass asks as a product starts: a checkpoint waits
-  // for the copy of each device that answers, once it has begun the
-  // product, and for no other (see DeviceWait in
-  // src/delegate/frame_progress.h). It never changes, and is cheap.
-  [[nodiscard]] virtual bool CanCopyOnRequest() const;
 
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders

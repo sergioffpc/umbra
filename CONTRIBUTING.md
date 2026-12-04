@@ -911,7 +911,7 @@ slower number never does.
 - One directory per module, mirroring `src/` as `tests/` does, and one
   executable each, in `bin/` of the build tree: `umbra_cluster_benchmarks`,
   `umbra_delegate_benchmarks`,
-  `umbra_device_benchmarks`, `umbra_remote_benchmarks` and, with the
+  `umbra_device_benchmarks` and, with the
   GPU module, `umbra_gpu_benchmarks` (`benchmarks/device/gpu/`).
 - `UMBRA_BENCHMARKS` builds them. The debug and release presets keep it on,
   so that they keep compiling; the asan, tsan, rtsan, coverage and fuzz
@@ -1061,11 +1061,8 @@ need a GPU never run in CI.
 
 The cluster's transfers are timed in one process, in memory and over TCP on
 the loopback: `umbra_cluster_benchmarks` times a connection's throughput and
-round trip for messages of 64 B to 64 MiB (beyond 1 MiB in the full suite
-only), and `umbra_remote_benchmarks` a change set's trip, a late worker's
-catch-up from a snapshot and a film's return, through the coordinator's
-`Workers` and a worker's `Serve`. Their
-loopback cases are named and labelled `loopback`: no packet leaves the
+round trip for messages of 64 B to 1 MiB, the largest a message carries.
+Its loopback cases are named and labelled `loopback`: no packet leaves the
 machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
@@ -1082,20 +1079,14 @@ real link, render on two machines with umbra itself:
 
 #### Fuzz targets
 
-The three parsers of bytes from the network, which any machine on the link
+The two parsers of bytes from the network, which any machine on the link
 can reach, have libFuzzer targets in `fuzz/`: the mDNS records
-decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
-connection (`cluster_connection_fuzzer`) and the change set wire format
-(`remote_change_set_fuzzer`). They are the one exception to the rules
-above, granted for these parsers only: they are added unrequested, and they
-call each parser through its decoding entry point even where that is a
-private header of its module (`src/cluster/handshake.h`,
-`src/remote/change_set_wire.h`). No other fuzz target is added. The
-change set wire format also has unit tests, through the same header
-(`tests/remote/change_set_wire_test.cc`): its fuzz target checks that what
-reads writes back the same, not that a worker reads every field the
-coordinator wrote, so they make a round trip of each kind of change set and
-check the refusals. No other parser gets unit tests. `fuzz/fuzz.h` explains
+decoder (`mdns_records_fuzzer`) and the framing and handshake of a cluster
+connection (`cluster_connection_fuzzer`). They are the one exception to the
+rules above, granted for these parsers only: they are added unrequested, and
+they call each parser through its decoding entry point even where that is a
+private header of its module (`src/cluster/handshake.h`). No other fuzz
+target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
 what a target checks.
 
 - They build only in the `fuzz` preset (`UMBRA_FUZZ`, with the asan

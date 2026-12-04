@@ -80,10 +80,6 @@ class ProductConverter {
       const pxr::HdRenderSettings::RenderProduct& product,
       const ProductAttributes& attributes,
       const AuthoredSamples& settings_samples);
-  // Prepares `file` for writing, as render::PrepareOutput does, when this
-  // process writes the products; checks nothing otherwise.
-  [[nodiscard]] std::expected<void, core::Error> Prepare(
-      const std::string& file) const;
   // The product of `settings` without products: one color var.
   [[nodiscard]] std::expected<RenderProduct, core::Error> Implicit(
       const RenderSettingsPrim& settings, device::CameraId camera);

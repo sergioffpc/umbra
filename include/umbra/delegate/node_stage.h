@@ -8,10 +8,16 @@
 //
 // The session it opens takes its products' passes from the coordinator,
 // through the service's ProductPasses, and holds each frame from the
-// devices until the service commits it (FrameCommit::kWhenAsked), so that
-// the host syncs a frame while the devices render the one before. It
-// writes nothing: the coordinator folds the films and writes the files, so
-// the render node prepares no product's directory on its machine.
+// devices until the service commits it, so that the host syncs a frame
+// while the devices render the one before. It writes nothing: the
+// coordinator folds the films and writes the files.
+//
+// It lives in the delegate, which depends on the remote module for it, and
+// not in the remote module, so that the render node's service, which the
+// coordinator's tests drive too, holds no Hydra; nor in the app, so that the
+// tests of a whole run open a render node's stage as `umbra render-node`
+// does. The delegate is a render node's renderer, and this is its face to
+// the service.
 
 #ifndef UMBRA_DELEGATE_NODE_STAGE_H_
 #define UMBRA_DELEGATE_NODE_STAGE_H_

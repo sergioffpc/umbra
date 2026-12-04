@@ -85,9 +85,8 @@ enum class CopyAsker : std::uint8_t {
 // costs each device one copy of its film, between two batches, and a device
 // that nothing asks copies its film only after its last batch. A request
 // says who raised it, for a device whose copy costs more than a copy in
-// memory: the workers of a distributed render, whose films cross the
-// network, answer a checkpoint's requests only (checkpoint_generation;
-// include/umbra/remote/workers.h).
+// memory, which may answer a checkpoint's requests only
+// (checkpoint_generation).
 class CopyRequest {
  public:
   // A request no bell hears answered: its host does not wait for the

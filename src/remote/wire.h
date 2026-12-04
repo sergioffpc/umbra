@@ -4,7 +4,8 @@
 // How the payload of a message of a distributed render is written and read:
 // a sequence of fields, each a little-endian number, a string, or an array,
 // with no padding and no alignment, in the order the writer puts them and
-// the reader takes them (src/remote/messages.h lays out each message).
+// the reader takes them (include/umbra/remote/protocol.h lays out each
+// message).
 // Every number is copied as it lies in memory, little-endian on every host
 // umbra builds for (include/umbra/cluster/frame.h), so neither end swaps
 // bytes.
@@ -27,9 +28,9 @@
 // a payload that is cut short or lies about a count fails its read instead
 // of making it allocate what the payload cannot hold.
 //
-// A change set or a film is gigabytes of arrays that already lie in memory.
-// The writer copies only the small fields, into chunks of its own, and
-// views each large array where it lies, so a message is a list of parts
+// A chunk of a film is an array that already lies in memory. The writer
+// copies only the small fields, into chunks of its own, and views each
+// large array where it lies, so a message is a list of parts
 // that a connection sends one after another without copying them together
 // (include/umbra/cluster/connection.h, SendParts).
 

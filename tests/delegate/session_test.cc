@@ -4,8 +4,9 @@
 // Tests of a render end to end (include/umbra/delegate/session.h): a USD
 // stage, written as text, opened in a Session on cpu0, synced through
 // Hydra, committed to the device, its geometry, material and camera among
-// it, and rendered by the render task into the session's render buffers
-// (tests/delegate/stage_render.h). Each test of one frame compares the
+// it, and rendered by the render task, its every pass handed out at once
+// and its film kept whole (tests/delegate/stage_render.h). Each test of one
+// frame compares the
 // buffers with a value derived from the scene alone, by geometry or by
 // symmetry, never with an image a render once gave.
 //
@@ -64,7 +65,6 @@
 #include <vector>
 
 #include "stage_render.h"
-#include "umbra/delegate/checkpoint.h"
 
 namespace umbra::delegate {
 namespace {
@@ -205,7 +205,6 @@ std::unique_ptr<StageRender> Rendered(std::string_view usda) {
     ADD_FAILURE() << frame.error().message();
     return nullptr;
   }
-  EXPECT_EQ(*frame, FrameEnd::kRendered);
   return std::move(*render);
 }
 
@@ -543,7 +542,6 @@ void ExpectEditedFrameMatchesFreshRender(Edit edit) {
   edit(pxr::UsdStage::Open(layer));
   const auto second = (*edited)->RenderFrame(2.0);
   ASSERT_TRUE(second.has_value()) << second.error().message();
-  EXPECT_EQ(*second, FrameEnd::kRendered);
   const std::vector<std::vector<float>> after = ImageOf(**edited);
 
   auto fresh = StageRender::Open(EditedText(kEditedStage, edit));
@@ -852,7 +850,6 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   for (const double frame : {1.0, 2.0, 3.0}) {
     const auto rendered = (*in_order)->RenderFrame(frame);
     ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-    ASSERT_EQ(*rendered, FrameEnd::kRendered) << "frame " << frame;
     if (frame == 1.0) {
       first = ImageOf(**in_order);
     }
@@ -863,7 +860,6 @@ TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
   ASSERT_TRUE(jumped.has_value()) << jumped.error().message();
   const auto rendered = (*jumped)->RenderFrame(3.0);
   ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
-  ASSERT_EQ(*rendered, FrameEnd::kRendered);
   const std::vector<std::vector<float>> expected = ImageOf(**jumped);
 
   bool moves = false;

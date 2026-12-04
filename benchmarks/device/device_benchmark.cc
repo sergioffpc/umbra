@@ -40,10 +40,9 @@
 // waits: the product's tail. The more devices share a product and the
 // fewer passes it has, the larger the share of its time the tail takes; a
 // device that finds no pass at all, as in a cluster of more devices than
-// the product has passes, waits throughout. Starting the next frame on the
-// devices that wait
-// (docs/adr/0027-a-device-that-runs-out-of-passes-starts-the-next-frame.md)
-// is what fills that time.
+// the product has passes, waits throughout. Moving on to the next product
+// on the devices that wait (src/delegate/frame_render.h) is what fills that
+// time, but for a frame's last product.
 //
 // BM_PassTail has D simulated devices, a thread each, of speeds spread
 // evenly from 1 to 4 times the slowest's, take batches of 4 passes, a CPU

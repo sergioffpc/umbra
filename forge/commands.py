@@ -81,7 +81,6 @@ ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 FUZZ_TARGETS = (
     "mdns_records_fuzzer",
     "cluster_connection_fuzzer",
-    "remote_change_set_fuzzer",
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60

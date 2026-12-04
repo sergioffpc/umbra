@@ -13,8 +13,8 @@
 //    time and film wait against the smaller ceiling of the two kernels';
 //    and the frame's passes against the devices it fit.
 // 2. The line of the report: the objects of the frame statistics as
-//    include/umbra/render/report_json.h writes them, so that a render
-//    node's sync, commit and render read as a local render's do.
+//    include/umbra/render/report_json.h writes them, one owner for each
+//    object.
 
 #include "umbra/coordinator/frame_report.h"
 
