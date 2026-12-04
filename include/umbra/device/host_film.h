@@ -23,6 +23,20 @@
 // the devices for copies of their films every few hundred milliseconds, as
 // a checkpoint does (CopyRequest), and shows the merge of those copies while
 // the passes go.
+//
+// On a render node of a distributed render, the devices' films go to the
+// coordinator as partial films, each of the passes rendered since the one
+// before, every T (include/umbra/remote/render_node.h). A copy of a film
+// that keeps its passes would send them again in the next one, and
+// subtracting the passes sent from a running mean would lose precision, so
+// a render node's devices swap and zero instead: when a partial film is
+// due (FilmSchedule), each device hands its film over after the batch it
+// renders and restarts its film at zero passes, which the running mean
+// needs no clear for (UpdateMean with n = 0 is the batch's own mean). The
+// host adds each hand-over to what it holds of the device, weighted by
+// their passes (HostFilm::Add), and the partial film takes what every
+// device handed over and empties it (TakeFilms): every pass reaches
+// exactly one partial film, whole, and nothing is ever subtracted.
 
 #ifndef UMBRA_DEVICE_HOST_FILM_H_
 #define UMBRA_DEVICE_HOST_FILM_H_
@@ -55,6 +69,9 @@ enum class CopyAsker : std::uint8_t {
   // A periodic checkpoint, every interval, to keep the passes rendered so
   // far (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
   kCheckpoint,
+  // A render node, when a partial film is due, which its devices answer by
+  // handing their films over (FilmSchedule).
+  kPartialFilm,
 };
 
 // How the host asks the devices for copies of their films while they render
@@ -129,6 +146,31 @@ class CopyRequest {
   std::atomic<std::uint64_t> checkpoint_{0};
 };
 
+// What tells a render node's devices when a partial film of the product
+// they render is due (see above), through FrameParameters::partial_films:
+// each device asks it after each batch, before it reads the copy request,
+// and it raises the request when a film is due. So the device that finds a
+// film due hands its film over after that very batch, and the others after
+// the batch each renders then. Each device tells it, too, once it has
+// handed its film over, so that the film can go. Called from the devices'
+// threads, between two batches, off the hot path.
+class FilmSchedule {
+ public:
+  FilmSchedule() = default;
+  FilmSchedule(const FilmSchedule&) = delete;
+  FilmSchedule& operator=(const FilmSchedule&) = delete;
+  FilmSchedule(FilmSchedule&&) = delete;
+  FilmSchedule& operator=(FilmSchedule&&) = delete;
+  virtual ~FilmSchedule() = default;
+
+  // A device has rendered a batch into its film: raises the copy request
+  // of the frame when a partial film is due.
+  virtual void AfterBatch() = 0;
+
+  // A device has handed its film over, and restarted it at zero passes.
+  virtual void AfterHandOver() = 0;
+};
+
 // A film as the host reads it, from a HostFilm: the running mean of every
 // render var, laid out as the product's FilmLayout, and the passes they
 // average.
@@ -169,6 +211,35 @@ class HostFilm {
     return copied;
   }
 
+  // Adds to what it holds a film handed over (swap and zero; see above) of
+  // `floats` floats averaging the passes of `ranges`, which `copy` writes
+  // as Write's does, as the answer to copy request `request`: it then
+  // holds one film of both their passes, each value the mean of both
+  // weighted by their passes. When `copy` fails it keeps what it held, and
+  // the failure is returned. It allocates when it grows, on the device's
+  // thread.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> Add(std::uint64_t floats,
+                                                     const PassRanges& ranges,
+                                                     const Copier& copy,
+                                                     std::uint64_t request = 0)
+      UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    request_ = std::max(request_, request);
+    const bool holds = ranges_.passes() > 0;
+    std::vector<float>& into = holds ? added_ : means_;
+    into.resize(static_cast<std::size_t>(floats));
+    std::expected<void, core::Error> copied = copy(std::span<float>(into));
+    if (!copied.has_value()) {
+      return copied;
+    }
+    if (holds) {
+      AddMeans(means_, ranges_.passes(), added_, ranges.passes());
+    }
+    ranges_.Add(ranges);
+    return copied;
+  }
+
   // Has `read`, callable as void(const FilmView&), read what it holds,
   // under the lock: the view, its ranges included, is valid during the
   // call only.
@@ -180,6 +251,19 @@ class HostFilm {
         .passes = ranges_.passes(),
         .ranges = &ranges_,
     });
+  }
+
+  // As Read, then holds no pass, under the same lock: the films handed
+  // over so far are taken, once, and the next hand-over starts afresh.
+  template <typename Reader>
+  void Take(const Reader& read) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    read(FilmView{
+        .means = means_,
+        .passes = ranges_.passes(),
+        .ranges = &ranges_,
+    });
+    ranges_.Clear();
   }
 
   // The last copy request a copy answered; 0 before one did.
@@ -197,13 +281,25 @@ class HostFilm {
   PassRanges ranges_ UMBRA_GUARDED_BY(mutex_);
   // See request().
   std::uint64_t request_ UMBRA_GUARDED_BY(mutex_) = 0;
+  // Where Add copies a film handed over before it adds it to means_.
+  std::vector<float> added_ UMBRA_GUARDED_BY(mutex_);
+
+  // Takes `added`, the means of `passes` passes, into `means`, those of
+  // `held`: the running mean of include/umbra/device/film.h, as a batch.
+  static void AddMeans(std::span<float> means, std::uint64_t held,
+                       std::span<const float> added, std::uint64_t passes);
 };
 
 // What a device's loop over its batches hands the host: it keeps the
 // passes the device's film holds, batch after batch, and copies the film
 // into the HostFilm after a batch whenever a copy request (CopyRequest) is
-// new, and after the last batch when no copy holds it yet. Every device
-// that renders on this machine drives it the same way:
+// new, and after the last batch when no copy holds it yet. On a render
+// node, whose frame has a FilmSchedule, it asks the schedule after each
+// batch, and hands the film over instead of copying it: the HostFilm adds
+// it (HostFilm::Add), and the device's film restarts at zero passes, so
+// the passes after the last batch go to the host unless a hand-over took
+// them already. Every device that renders on this machine drives it the
+// same way:
 //
 //   FilmHandOff hand_off(frame, host);
 //   passes.ForEachBatch(size, log, [&](PassBatch batch) {
@@ -238,14 +334,18 @@ class FilmHandOff {
   }
 
   // `batch` has been rendered into the device's film, of `floats` floats:
-  // counts its passes, and copies the film with `copy` when a new copy
-  // request has been raised, which the copy then answers
-  // (CopyRequest::Answered). Between two batches, off the hot path:
-  // counting a batch that touches no range held may allocate.
+  // counts its passes, asks the frame's FilmSchedule, if any, and copies
+  // the film with `copy`, or hands it over, when a new copy request has
+  // been raised, which the copy then answers (CopyRequest::Answered).
+  // Between two batches, off the hot path: counting a batch that touches
+  // no range held may allocate.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> AfterBatch(
       PassBatch batch, std::uint64_t floats, const Copier& copy) {
     held_.Add(batch);
+    if (frame_->partial_films != nullptr) {
+      frame_->partial_films->AfterBatch();
+    }
     const std::uint64_t request =
         frame_->copies != nullptr ? frame_->copies->generation() : 0;
     const bool answers = request != served_;
@@ -255,7 +355,9 @@ class FilmHandOff {
     }
     served_ = request;
     std::expected<void, core::Error> written =
-        host_->Write(floats, held_, copy, request);
+        frame_->partial_films != nullptr
+            ? HandOver(floats, copy, request)
+            : host_->Write(floats, held_, copy, request);
     // After the copy, which the host reads once the bell has rung.
     if (answers && frame_->copies != nullptr) {
       frame_->copies->Answered();
@@ -265,10 +367,16 @@ class FilmHandOff {
 
   // The device has rendered its last batch: copies the film with `copy`,
   // unless the copy after the last batch holds it already, or the device
-  // took no pass, which leaves the HostFilm with none.
+  // took no pass, which leaves the HostFilm with none; hands it over
+  // instead on a render node, unless it holds no pass since the last
+  // hand-over.
   template <typename Copier>
   [[nodiscard]] std::expected<void, core::Error> AtTheEnd(std::uint64_t floats,
                                                           const Copier& copy) {
+    if (frame_->partial_films != nullptr) {
+      return held_.passes() == 0 ? std::expected<void, core::Error>()
+                                 : HandOver(floats, copy, served_);
+    }
     if (last_ == LastBatch::kCopied || held_.passes() == 0) {
       return {};
     }
@@ -283,6 +391,20 @@ class FilmHandOff {
   // one that renders the gaps a resumed checkpoint left gains one per gap,
   // so the rest grow, between batches, as the film gains them.
   static constexpr std::size_t kStartRanges = 16;
+
+  // Hands the film over to the host, with `copy`, as the answer to
+  // `request`, and restarts it at zero passes: swap and zero.
+  template <typename Copier>
+  [[nodiscard]] std::expected<void, core::Error> HandOver(
+      std::uint64_t floats, const Copier& copy, std::uint64_t request) {
+    std::expected<void, core::Error> added =
+        host_->Add(floats, held_, copy, request);
+    held_.Clear();
+    if (added.has_value() && frame_->partial_films != nullptr) {
+      frame_->partial_films->AfterHandOver();
+    }
+    return added;
+  }
 
   // What the device renders, and the host's film.
   const FrameParameters* frame_;
@@ -336,6 +458,15 @@ std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,
                          std::span<const FilmVar> vars,
                          PassRanges* UMBRA_NULLABLE ranges = nullptr);
+
+// As MergeFilms, but takes each film as it merges it (HostFilm::Take): the
+// films the devices handed over since the last take, swap and zero, each
+// taken into the merge once. It is what makes a render node's partial
+// film. When none holds a pass, it returns 0 and the render buffers are
+// left as they were. Host code, outside the hot path.
+std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
+                        std::span<const FilmVar> vars,
+                        PassRanges* UMBRA_NULLABLE ranges = nullptr);
 
 }  // namespace umbra::device
 

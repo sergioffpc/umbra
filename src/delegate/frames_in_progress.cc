@@ -60,12 +60,12 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/worker_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 
@@ -107,7 +107,7 @@ class CommitTally {
 
   // The commit's statistics, once every device has committed; empty
   // otherwise, as when a commit failed.
-  [[nodiscard]] CommitStatistics Take() UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] render::CommitStatistics Take() UMBRA_EXCLUDES(mutex_);
 
  private:
   // Ends the phase, once every device has committed.
@@ -126,12 +126,12 @@ class CommitTally {
   std::chrono::steady_clock::duration slowest_ UMBRA_GUARDED_BY(mutex_){};
   // The figures of each device listed by name (IsListedByName), and each
   // device's workers', in the devices' order, as they commit.
-  std::vector<std::optional<DeviceCommitStatistics>> by_device_
+  std::vector<std::optional<render::DeviceCommitStatistics>> by_device_
       UMBRA_GUARDED_BY(mutex_);
   std::vector<std::vector<device::WorkerFigures>> workers_
       UMBRA_GUARDED_BY(mutex_);
   // The commit's statistics, once every device has committed.
-  CommitStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
+  render::CommitStatistics statistics_ UMBRA_GUARDED_BY(mutex_);
 };
 
 namespace {
@@ -141,10 +141,10 @@ namespace {
 // workers took part, the bytes sent to them; gives its time.
 std::chrono::duration<double> FinishCommit(
     core::ProgressPhase& phase, std::chrono::steady_clock::time_point end,
-    std::span<const DeviceCommitStatistics> devices,
+    std::span<const render::DeviceCommitStatistics> devices,
     std::span<const device::WorkerFigures> workers) {
   std::uint64_t held_bytes = 0;
-  for (const DeviceCommitStatistics& commit : devices) {
+  for (const render::DeviceCommitStatistics& commit : devices) {
     held_bytes += commit.figures.held_bytes;
   }
   const core::PhaseSize held{
@@ -178,7 +178,7 @@ CommitTally::Count CommitTally::Add(const device::Device& device,
     return Count::kOthersLeft;
   }
   if (IsListedByName(device)) {
-    by_device_.at(index) = DeviceCommitStatistics{
+    by_device_.at(index) = render::DeviceCommitStatistics{
         .name = std::string(device.name()),
         .figures = device.last_commit(),
     };
@@ -197,8 +197,8 @@ CommitTally::Count CommitTally::Add(const device::Device& device,
 }
 
 void CommitTally::End() {
-  CommitStatistics statistics;
-  for (std::optional<DeviceCommitStatistics>& commit : by_device_) {
+  render::CommitStatistics statistics;
+  for (std::optional<render::DeviceCommitStatistics>& commit : by_device_) {
     if (commit.has_value()) {
       statistics.by_device.push_back(*std::move(commit));
     }
@@ -211,7 +211,7 @@ void CommitTally::End() {
     statistics.time = FinishCommit(*phase_, built_ + slowest_,
                                    statistics.by_device, statistics.workers);
   }
-  for (const DeviceCommitStatistics& commit : statistics.by_device) {
+  for (const render::DeviceCommitStatistics& commit : statistics.by_device) {
     UMBRA_LOG_DEBUG(kDevice, "{}", DeviceCommitLine(commit));
   }
   for (const device::WorkerFigures& worker : statistics.workers) {
@@ -220,7 +220,7 @@ void CommitTally::End() {
   statistics_ = std::move(statistics);
 }
 
-CommitStatistics CommitTally::Take() {
+render::CommitStatistics CommitTally::Take() {
   const std::scoped_lock lock(mutex_);
   return std::exchange(statistics_, {});
 }
@@ -244,8 +244,8 @@ void FrameInProgress::StartCommit(
                                           std::chrono::steady_clock::now());
 }
 
-CommitStatistics FrameInProgress::TakeCommitStatistics() {
-  return commit_ != nullptr ? commit_->Take() : CommitStatistics();
+render::CommitStatistics FrameInProgress::TakeCommitStatistics() {
+  return commit_ != nullptr ? commit_->Take() : render::CommitStatistics();
 }
 
 void FrameInProgress::Adopt(RenderSettings settings,
@@ -309,6 +309,13 @@ void FrameInProgress::AwaitCommitted() {
     pipeline_->AwaitCommitted();
   }
   FreeHostCopies();
+}
+
+void FramesInProgress::AwaitNewestCommitted() {
+  if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
+      newest != nullptr) {
+    newest->AwaitCommitted();
+  }
 }
 
 void FrameInProgress::FreeHostCopies() {

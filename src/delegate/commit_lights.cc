@@ -34,7 +34,7 @@
 #include "hydra.h"
 #include "ledger.h"
 #include "light.h"
-#include "plural.h"
+#include "umbra/core/plural.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::delegate::internal {
@@ -157,15 +157,15 @@ void Lights::Report(Warnings& warnings) const {
     warnings.Warn(std::format(
         "{} {} in no rendered dome light's portals; left out ({})",
         unguided_.count(),
-        Plural(unguided_.count(), "PortalLight is", "PortalLights are"),
+        core::Plural(unguided_.count(), "PortalLight is", "PortalLights are"),
         unguided_.First()));
   }
   if (not_portals_.count() > 0) {
     warnings.Warn(std::format(
         "{} {} a prim that is not a PortalLight as a portal; ignored ({}: {})",
         not_portals_.count(),
-        Plural(not_portals_.count(), "dome light targets",
-               "dome lights target"),
+        core::Plural(not_portals_.count(), "dome light targets",
+                     "dome lights target"),
         not_portals_.First(), not_portals_.detail()));
   }
 }
@@ -181,7 +181,8 @@ void ReportLightLinking(const SyncedPrims& prims, Warnings& warnings) {
     warnings.Warn(std::format(
         "{} {} geometry, which umbra does not: every light lights everything "
         "({})",
-        linked.count(), Plural(linked.count(), "light links", "lights link"),
+        linked.count(),
+        core::Plural(linked.count(), "light links", "lights link"),
         linked.First()));
   }
 }

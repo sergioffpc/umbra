@@ -14,7 +14,7 @@
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 // Sample passes are described in include/umbra/device/pass_counter.h, the data
 // window in include/umbra/device/image.h, render vars in
-// src/delegate/render_vars.h.
+// include/umbra/render/render_vars.h.
 
 #ifndef UMBRA_APPS_UMBRA_TEV_H_
 #define UMBRA_APPS_UMBRA_TEV_H_

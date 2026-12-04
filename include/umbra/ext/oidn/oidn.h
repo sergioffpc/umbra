@@ -5,7 +5,7 @@
 // through: its devices, buffers and filters are owned through `owners.h`,
 // and its errors are returned, never printed, since OIDN's own output is
 // off. What denoising is, and why umbra's runs as it does, is in
-// src/delegate/denoiser.h.
+// include/umbra/render/denoiser.h.
 
 #ifndef UMBRA_EXT_OIDN_OIDN_H_
 #define UMBRA_EXT_OIDN_OIDN_H_

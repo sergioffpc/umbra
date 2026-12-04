@@ -19,7 +19,7 @@
 // passes and render buffers belong to the frame in progress
 // (src/delegate/frames_in_progress.h), which the task fills. Render products
 // and the render vars a buffer holds are explained in
-// src/delegate/render_vars.h.
+// include/umbra/render/render_vars.h.
 
 #ifndef UMBRA_DELEGATE_RENDER_TASK_H_
 #define UMBRA_DELEGATE_RENDER_TASK_H_
@@ -40,7 +40,6 @@
 #include <string>
 #include <vector>
 
-#include "denoiser.h"
 #include "frame_render.h"
 #include "frames_in_progress.h"
 #include "hydra.h"
@@ -49,6 +48,9 @@
 #include "umbra/delegate/checkpoint.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/render/denoiser.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -77,10 +79,14 @@ class RenderTask final : public pxr::HdTask {
  public:
   // Syncs the prims of the render index whose render delegate is
   // `delegate`, denoises on `denoise_device` and shows the products on
-  // `display`, if any; both outlive it.
+  // `display`, if any; both outlive it. With `passes`, which outlives it
+  // too, the products take their passes from its feeds and hand it their
+  // films as partial films, undenoised (see LoadOptions::passes).
   RenderTask(RenderDelegate& delegate UMBRA_LIFETIMEBOUND,
-             pxr::SdfPath settings, DenoiseDevice denoise_device,
-             Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND);
+             pxr::SdfPath settings, render::DenoiseDevice denoise_device,
+             Display* UMBRA_NULLABLE display UMBRA_LIFETIMEBOUND,
+             device::ProductPasses* UMBRA_NULLABLE passes UMBRA_LIFETIMEBOUND =
+                 nullptr);
 
   // Stops once `control`, if any, asks; it outlives it. Nothing stops it
   // until this is called.
@@ -168,7 +174,7 @@ class RenderTask final : public pxr::HdTask {
                                                          std::size_t index);
   // The denoiser of `product`, created if it is not yet: null when it has
   // no denoised var.
-  [[nodiscard]] std::expected<Denoiser * UMBRA_NULLABLE, core::Error>
+  [[nodiscard]] std::expected<render::Denoiser * UMBRA_NULLABLE, core::Error>
   DenoiserOf(const RenderProduct& product);
 
   // The delegate whose prims it syncs and whose commit it reads; outlives
@@ -177,16 +183,19 @@ class RenderTask final : public pxr::HdTask {
   // The path of the RenderSettings prim the render uses.
   pxr::SdfPath settings_;
   // Where the denoiser runs, once created.
-  DenoiseDevice denoise_device_;
+  render::DenoiseDevice denoise_device_;
   // Null until a product with a denoised var renders; then kept for
   // the whole session.
-  std::unique_ptr<Denoiser> denoiser_;
+  std::unique_ptr<render::Denoiser> denoiser_;
   // See GetRenderTags.
   pxr::TfTokenVector render_tags_;
   // The render index, from Prepare; null before.
   pxr::HdRenderIndex* UMBRA_NULLABLE index_ = nullptr;
   // What shows the products, if anything; outlives it.
   Display* UMBRA_NULLABLE display_;
+  // Where the products' passes come from, if not counters of their own;
+  // outlives it.
+  device::ProductPasses* UMBRA_NULLABLE passes_;
   // What asks the run to stop, if anything; it outlives it.
   const RunControl* UMBRA_NULLABLE control_ = nullptr;
   // See SetResumed.

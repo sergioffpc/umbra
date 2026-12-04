@@ -42,6 +42,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -50,9 +51,10 @@
 #include "scene_index.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_vars.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -186,12 +188,6 @@ AuthoredSamples ReadSamplesPerPixel(
   };
 }
 
-// Whether `data_type` has half components: half, half3, color3h, ...;
-// UsdRender spells them with a "half" prefix or an "h" suffix.
-bool IsHalfType(std::string_view data_type) {
-  return data_type.starts_with("half") || data_type.ends_with('h');
-}
-
 // The channel type of `var`: see ProductAttributes::var_types. Whether its
 // prim authors its dataType is read from `stage`, as Hydra does not tell.
 ChannelType ChannelTypeOf(
@@ -201,8 +197,9 @@ ChannelType ChannelTypeOf(
       stage != nullptr && pxr::UsdRenderVar(stage->GetPrimAtPath(var.varPath))
                               .GetDataTypeAttr()
                               .HasAuthoredValue();
-  return authored && !IsHalfType(var.dataType.GetString()) ? ChannelType::kFloat
-                                                           : ChannelType::kHalf;
+  const std::string data_type = var.dataType.GetString();
+  return render::ChannelTypeOf(
+      authored ? std::optional<std::string_view>(data_type) : std::nullopt);
 }
 
 // What the settings read of `product`, whose prim in the terminal scene
@@ -266,7 +263,7 @@ void RenderSettingsPrim::_Sync(
     pxr::HdSceneDelegate* scene_delegate,
     pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
     const pxr::HdDirtyBits* /*dirty_bits*/) {
-  const SyncTimer timer(counter_, PrimType::kSettings);
+  const SyncTimer timer(counter_, render::PrimType::kSettings);
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
   base_ = ReadSettingsBase(prim);

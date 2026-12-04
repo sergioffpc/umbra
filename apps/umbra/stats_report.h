@@ -3,7 +3,7 @@
 //
 // The report of `umbra render --stats`, `stats.jsonl` in the run directory
 // (include/umbra/resume/run_directory.h): the frame statistics
-// (include/umbra/delegate/frame_statistics.h) as JSON Lines, one JSON object
+// (include/umbra/render/frame_statistics.h) as JSON Lines, one JSON object
 // per line and one line per frame, written as the frame ends
 // (docs/adr/0023-phases-are-timed-and-reported.md). This file owns the
 // report's schema; the README documents it for its readers.

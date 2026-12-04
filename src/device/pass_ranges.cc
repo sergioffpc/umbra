@@ -61,6 +61,11 @@ void PassRanges::Add(PassBatch batch) {
 
 void PassRanges::Reserve(std::size_t ranges) { ranges_.reserve(ranges); }
 
+void PassRanges::Clear() {
+  ranges_.clear();
+  passes_ = 0;
+}
+
 void PassRanges::Add(const PassRanges& other) {
   for (const PassBatch& range : other.ranges_) {
     Add(range);

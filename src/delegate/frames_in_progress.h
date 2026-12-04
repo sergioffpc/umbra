@@ -71,11 +71,11 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -131,8 +131,8 @@ class FrameInProgress final : public ProductEvents {
     return start_;
   }
   // See statistics_; the caller fills the products' writes.
-  [[nodiscard]] FrameStatistics& statistics() { return statistics_; }
-  [[nodiscard]] const FrameStatistics& statistics() const {
+  [[nodiscard]] render::FrameStatistics& statistics() { return statistics_; }
+  [[nodiscard]] const render::FrameStatistics& statistics() const {
     return statistics_;
   }
 
@@ -154,7 +154,7 @@ class FrameInProgress final : public ProductEvents {
   void StartCommit(std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase);
   // The commit's figures, once every device has committed; empty
   // otherwise, as when a commit failed or never started.
-  [[nodiscard]] CommitStatistics TakeCommitStatistics();
+  [[nodiscard]] render::CommitStatistics TakeCommitStatistics();
 
   // Keeps what its commit gave: settings_, parameters_ and changes_.
   void Adopt(RenderSettings settings, device::FrameParameters parameters,
@@ -228,7 +228,7 @@ class FrameInProgress final : public ProductEvents {
   std::chrono::steady_clock::time_point start_;
   // Its figures, which its phases fill as each ends; see
   // Session::statistics.
-  FrameStatistics statistics_;
+  render::FrameStatistics statistics_;
   // The system's figures since it synced, which the hints read as it ends;
   // none if it did not sync.
   std::optional<core::SystemMeter> system_;
@@ -288,6 +288,10 @@ class FramesInProgress {
 
   // The frame begun last; null when no frame is in progress.
   [[nodiscard]] FrameInProgress* UMBRA_NULLABLE Newest() UMBRA_EXCLUDES(mutex_);
+  // Waits until every device has committed the frame begun last, or never
+  // will, and frees the host copies its change set views; returns at once
+  // with no frame in progress.
+  void AwaitNewestCommitted() UMBRA_EXCLUDES(mutex_);
   // How many frames in progress are not finished.
   [[nodiscard]] std::size_t Unfinished() const UMBRA_EXCLUDES(mutex_);
   // Finishes the oldest frame not finished, and gives it, for its products

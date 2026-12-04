@@ -13,7 +13,7 @@
 // ("color", "albedo", "normal", "output") and to parameters ("hdr",
 // "cleanAux", "quality"), which take effect when the filter is committed
 // and run when it is executed. What those images and parameters mean for a
-// render is in src/delegate/denoiser.h.
+// render is in include/umbra/render/denoiser.h.
 
 #ifndef UMBRA_EXT_OIDN_OWNERS_H_
 #define UMBRA_EXT_OIDN_OWNERS_H_

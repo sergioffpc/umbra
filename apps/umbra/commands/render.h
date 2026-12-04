@@ -13,9 +13,9 @@
 // them render each render product, denoises the color of the products that ask
 // for it through Open Image Denoise, on the chosen GPU of the lowest CUDA
 // ordinal or else on the CPU, and writes the products as OpenEXR files
-// (apps/umbra/product_file.h); with --stats, it writes each frame's figures
-// to a JSON Lines report (apps/umbra/stats_report.h) in the run directory.
-// With --display, it also shows the frames in tev as they render
+// (include/umbra/render/product_file.h); with --stats, it writes each frame's
+// figures to a JSON Lines report (apps/umbra/stats_report.h) in the run
+// directory. With --display, it also shows the frames in tev as they render
 // (apps/umbra/tev.h).
 //
 // While it renders, it writes a checkpoint of the frame in progress in the
@@ -47,8 +47,8 @@
 // into host copies and commits them to every device (see
 // src/delegate/hydra.h); the devices render each product in sample passes
 // (see include/umbra/device/pass_counter.h), the render vars it holds are
-// described in src/delegate/render_vars.h and the denoise in
-// src/delegate/denoiser.h.
+// described in include/umbra/render/render_vars.h and the denoise in
+// include/umbra/render/denoiser.h.
 //
 // 1. Check its options and scene before anything slow, so a usage error
 //    costs nothing.

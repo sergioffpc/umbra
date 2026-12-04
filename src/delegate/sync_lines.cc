@@ -23,10 +23,10 @@
 #include <string>
 #include <string_view>
 
-#include "plural.h"
 #include "umbra/core/io_wait.h"
 #include "umbra/core/number_format.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/core/plural.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -35,7 +35,7 @@ namespace {
 std::string Counted(std::uint64_t count, std::string_view singular,
                     std::string_view plural) {
   return std::format("{} {}", core::FormatCount(count),
-                     Plural(count, singular, plural));
+                     core::Plural(count, singular, plural));
 }
 
 // A type of prim as the work line names it, with its figures.
@@ -43,34 +43,34 @@ struct NamedSyncs {
   // Its plural, as in "meshes 77.1 s".
   std::string_view name;
   // Its syncs and their work.
-  PrimSyncStatistics syncs;
+  render::PrimSyncStatistics syncs;
 };
 
 }  // namespace
 
-std::string LayersLine(const LoadStatistics& load) {
+std::string LayersLine(const render::LoadStatistics& load) {
   return std::format("layers: {}, {} on disk ({} with no file)",
                      Counted(load.layers, "layer", "layers"),
                      core::FormatBytes(load.layer_bytes),
                      core::FormatCount(load.fileless_layers));
 }
 
-std::string LoadIoLine(const LoadStatistics& load) {
+std::string LoadIoLine(const render::LoadStatistics& load) {
   return std::format("load: {}", core::FormatIoFigures(load.io));
 }
 
-std::string SyncCountsLine(const SyncStatistics& sync) {
+std::string SyncCountsLine(const render::SyncStatistics& sync) {
   std::string line = "sync:";
   std::string_view separator = " ";
-  for (std::size_t type = 0; type < kPrimTypes; ++type) {
-    const PrimTypeName& name = kPrimTypeNames.at(type);
+  for (std::size_t type = 0; type < render::kPrimTypes; ++type) {
+    const render::PrimTypeName& name = render::kPrimTypeNames.at(type);
     const std::uint64_t prims = sync.prim_types.at(type).prims;
-    if (prims == 0 && name.zero == ZeroSyncs::kOmitted) {
+    if (prims == 0 && name.zero == render::ZeroSyncs::kOmitted) {
       continue;
     }
     line += separator;
     line += Counted(prims, name.singular, name.plural);
-    if (static_cast<PrimType>(type) == PrimType::kMesh) {
+    if (static_cast<render::PrimType>(type) == render::PrimType::kMesh) {
       line += std::format(" ({} diced)", core::FormatCount(sync.dicing.meshes));
     }
     separator = ", ";
@@ -78,11 +78,11 @@ std::string SyncCountsLine(const SyncStatistics& sync) {
   return line;
 }
 
-std::string SyncWorkLine(const SyncStatistics& sync) {
-  std::array<NamedSyncs, kPrimTypes> named{};
-  for (std::size_t type = 0; type < kPrimTypes; ++type) {
+std::string SyncWorkLine(const render::SyncStatistics& sync) {
+  std::array<NamedSyncs, render::kPrimTypes> named{};
+  for (std::size_t type = 0; type < render::kPrimTypes; ++type) {
     named.at(type) = {
-        .name = kPrimTypeNames.at(type).plural,
+        .name = render::kPrimTypeNames.at(type).plural,
         .syncs = sync.prim_types.at(type),
     };
   }
@@ -106,7 +106,7 @@ std::string SyncWorkLine(const SyncStatistics& sync) {
   return line;
 }
 
-std::string DicingLine(const DicingStatistics& dicing) {
+std::string DicingLine(const render::DicingStatistics& dicing) {
   return std::format(
       "dicing: {}, {} of work in {}, {} of CPU, {} → {} "
       "triangles",
@@ -117,8 +117,8 @@ std::string DicingLine(const DicingStatistics& dicing) {
       core::FormatCount(dicing.triangles));
 }
 
-std::string HostCopiesLine(const SyncStatistics& sync) {
-  const HostCopyStatistics& bytes = sync.host_copies;
+std::string HostCopiesLine(const render::SyncStatistics& sync) {
+  const render::HostCopyStatistics& bytes = sync.host_copies;
   return std::format(
       "host copies: {}: points {}, indices {}, primvars {}, instances {}, "
       "materials {}, lights {}, cameras {}",

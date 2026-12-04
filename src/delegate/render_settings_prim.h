@@ -13,7 +13,7 @@
 // products it lists; this prim reads, beside them, what Hydra does not
 // give: the settings' own framing, used by the product implied when they
 // list none, and umbra's namespaced attributes. Render products and render
-// vars are explained in src/delegate/render_vars.h; the dicing rate, in
+// vars are explained in include/umbra/render/render_vars.h; the dicing rate, in
 // src/delegate/dicing.h; the samples per pixel, as the N of a pixel's
 // Monte Carlo estimate, in include/umbra/device/sampler.h.
 

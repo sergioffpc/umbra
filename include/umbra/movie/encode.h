@@ -11,8 +11,8 @@
 // A sequence is the frames of one render product: one OpenEXR file per
 // frame, each with the `frame` it was rendered at, a time code, and the
 // stage's rate, `framesPerSecond`, time codes per second (see
-// apps/umbra/product_file.h). The movie shows one picture per file, so its
-// rate is framesPerSecond over the time codes between two files: frames
+// include/umbra/render/product_file.h). The movie shows one picture per file,
+// so its rate is framesPerSecond over the time codes between two files: frames
 // rendered with --step=2 from a stage of 24 time codes per second play at
 // 12 pictures per second, so that the movie lasts as long as the animation.
 // The files must be evenly spaced; a gap is a frame missing, not a pause.

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# A coordinator and a render node against each other in one process, the
+# render node's stage opened through the render delegate on a CPU device,
+# beside a local render of the same stage through the delegate's test
+# harness, tests/delegate/stage_render.h.
+
+umbra_add_test(
+  umbra_coordinator_tests
+  SOURCES
+  blocks_test.cc
+  coordinator_test.cc
+  display_test.cc
+  film_fold_test.cc
+  product_progress_test.cc
+  "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
+  DEPENDS
+  cluster
+  coordinator
+  delegate
+  device
+  device::cpu
+  ext::embree
+  ext::ocio
+  ext::oiio
+  ext::usd
+  remote
+  render)
+# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
+find_package(pxr CONFIG REQUIRED)
+target_link_libraries(umbra_coordinator_tests PRIVATE work)
+target_include_directories(umbra_coordinator_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/tests/delegate")

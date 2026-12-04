@@ -145,6 +145,12 @@ FROM scratch AS release
 COPY --from=chisel /rootfs/ /
 COPY --from=build /out/ /opt/umbra/
 COPY --from=build /completions/umbra /usr/share/bash-completion/completions/
+# umbra requires it: OpenUSD names native instance prototypes alike in every
+# process only with it (Determinism in docs/architecture.md). The second
+# silences the banner OpenUSD prints at every start for a setting the
+# environment overrides, the first included.
+ENV USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1 \
+    TF_ENV_SETTING_ALERTS_ENABLED=0
 USER 65532:65532
 WORKDIR /work
 ENTRYPOINT ["/opt/umbra/bin/umbra"]

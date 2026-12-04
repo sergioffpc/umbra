@@ -16,7 +16,7 @@
 // phase ends with its "done." or "failed." line; the "done." line adds the
 // phase's time and the few sizes that say how much work it was, and the
 // time is handed back to the caller, which keeps it in the frame
-// statistics (include/umbra/delegate/frame_statistics.h). The line, the
+// statistics (include/umbra/render/frame_statistics.h). The line, the
 // summaries and the report thus show one time per phase, measured by two
 // reads of the clock. A phase that writes no line (the merge of the films)
 // is timed the same way.

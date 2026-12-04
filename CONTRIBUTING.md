@@ -119,7 +119,7 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, products, the thread that writes checkpoints, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/` but for the bridges of `src/ext/`, which have no tests of their own: the tests of the modules that call them exercise them |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
@@ -213,6 +213,23 @@ created it:
 
 Your Claude Code and `gh` logins live in the named volumes `umbra-claude` and
 `umbra-gh`, so they survive rebuilds.
+
+umbra requires `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`, without which
+OpenUSD may name a stage's native instance prototypes differently in each
+process and the render nodes of a cluster disagree on them; its working
+commands stop with a usage error otherwise (`apps/umbra/main.cc`). umbra
+cannot set it from `main`: OpenUSD reads each of its settings once, as its
+libraries load, before `main`, and keeps the value, so a `TfSetenv` there
+reaches neither the process nor the child of its fork. The variable is
+therefore set where umbra is started: the devcontainer's `containerEnv`, the
+deps and release images (`ENV`), every test through `umbra_add_test`
+(CTest's `ENVIRONMENT`, `cmake/UmbraModules.cmake`) and the macro benchmarks
+(`forge/bench_macro.py`). A shell outside them needs
+`export USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`. See Determinism in
+[docs/architecture.md](docs/architecture.md#determinism). Beside it, the
+devcontainer, the images and the tests set `TF_ENV_SETTING_ALERTS_ENABLED=0`,
+which silences the banner OpenUSD prints at every start for a setting the
+environment overrides.
 
 VS Code gets clangd (live clang-tidy, background index, no header insertion,
 format on save), lldb-dap and CMake Tools; Microsoft's C/C++ extension is

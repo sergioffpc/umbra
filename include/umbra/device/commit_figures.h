@@ -6,7 +6,7 @@
 // acceleration structures and how long each part took
 // (docs/adr/0023-phases-are-timed-and-reported.md). The render delegate
 // reads them once the device's commit has returned, into the frame
-// statistics (include/umbra/delegate/frame_statistics.h). This file owns
+// statistics (include/umbra/render/frame_statistics.h). This file owns
 // what each figure means.
 //
 // A commit copies the change set into the device's memory, then updates

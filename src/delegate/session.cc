@@ -36,7 +36,7 @@
 //    commit starts, in the committer, which then starts the commit's phase
 //    in the frame; the last device to commit ends it, on its own thread.
 //    Each keeps its time in the frame's statistics
-//    (include/umbra/delegate/frame_statistics.h), and the render task its
+//    (include/umbra/render/frame_statistics.h), and the render task its
 //    products'. As the sync ends, the session reads the prims' work and
 //    dicings from the counter, and counts the triangles and bytes of the
 //    host copies the commit is about to take. A frame started while another
@@ -51,10 +51,10 @@
 //    its products hold what they rendered for the checkpoint.
 // 6. Once the caller has written the products, EndFrame reads the peak RSS
 //    and logs the frame's summary, and EndRender the render's, for more
-//    than one frame (src/delegate/frame_summary.h). EndFrame also reads the
-//    system's figures since StartFrame began, and the file systems of the
+//    than one frame (include/umbra/render/frame_summary.h). EndFrame also reads
+//    the system's figures since StartFrame began, and the file systems of the
 //    scene and of the products' files, and evaluates the hints' rules on
-//    them with the frame's statistics (include/umbra/delegate/hints.h);
+//    them with the frame's statistics (include/umbra/render/hints.h);
 //    EndRender logs each finding once, after the render's summary.
 //    EndFrame then ends the frame in progress, which destroys it; the
 //    session keeps its render settings, frame parameters and statistics, as
@@ -70,6 +70,7 @@
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/dataSource.h>
+#include <pxr/imaging/hd/dependencyForwardingSceneIndex.h>
 #include <pxr/imaging/hd/engine.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/repr.h>
@@ -84,7 +85,6 @@
 #include <pxr/imaging/hdsi/sceneGlobalsSceneIndex.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
-#include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/common.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
@@ -93,7 +93,6 @@
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/product.h>
 #include <pxr/usd/usdRender/settings.h>
-#include <pxr/usd/usdRender/tokens.h>
 #include <pxr/usd/usdRender/var.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
@@ -121,9 +120,7 @@
 
 #include "commit.h"
 #include "commit_products.h"
-#include "denoiser.h"
 #include "device_lines.h"
-#include "frame_summary.h"
 #include "frames_in_progress.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -141,12 +138,16 @@
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
-#include "umbra/delegate/hints.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/stage.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/frame_summary.h"
+#include "umbra/render/hints.h"
 
 namespace umbra::delegate {
 
@@ -161,7 +162,7 @@ struct EndedFrame {
   RenderSettings settings;
   device::FrameParameters parameters;
   // See Session::statistics.
-  FrameStatistics statistics;
+  render::FrameStatistics statistics;
 };
 
 }  // namespace
@@ -189,9 +190,12 @@ struct Session::State {
   // The devices every frame commits to and renders on; they outlive it.
   std::span<device::Device* const> devices;
   // Where the products' color is denoised.
-  internal::DenoiseDevice denoise_device;
+  render::DenoiseDevice denoise_device;
   // What shows the products while they render, if anything.
   Display* UMBRA_NULLABLE display = nullptr;
+  // Where the products' passes come from, when not from counters of their
+  // own; see LoadOptions::passes.
+  device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
   // What the prims count their syncs into: the phase of the frame syncing.
   internal::SyncCounter counter;
   // What the devices hold after the last commit, which the next commit's
@@ -205,16 +209,16 @@ struct Session::State {
   // the prims it synced; empty outside a frame's sync.
   std::function<void(const internal::SyncedPrims&)> end_sync;
   // See Session::load_statistics.
-  LoadStatistics load;
+  render::LoadStatistics load;
   // The phases of the frames ended, summed for the render's summary.
-  internal::PhaseSums sums;
+  render::PhaseSums sums;
   // When loading the stage started.
   std::chrono::steady_clock::time_point render_start;
   // See Session::hints.
-  std::vector<Hint> hints;
+  std::vector<render::Hint> hints;
   // Each finding the frames ended fired, once, as the first frame to fire
   // it measured it; EndRender writes them.
-  std::vector<Hint> run_hints;
+  std::vector<render::Hint> run_hints;
   // umbra's render delegate; null until the first frame.
   std::unique_ptr<internal::RenderDelegate> delegate;
   // Destroyed before the delegate, whose prims it destroys.
@@ -242,8 +246,6 @@ struct Session::State {
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Session::~Session() = default;
-
-Display::~Display() = default;
 
 const RenderSettings& Session::settings() const {
   const internal::FrameInProgress* const UMBRA_NULLABLE finished =
@@ -290,7 +292,7 @@ std::size_t CountPrims(const pxr::UsdStageRefPtr& stage) {
 // anonymous layer, one in memory, or one whose real path is not a regular
 // file, as a layer inside a package is.
 void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
-                     LoadStatistics& load) {
+                     render::LoadStatistics& load) {
   for (const pxr::SdfLayerHandle& layer : layers) {
     const std::string path =
         layer->IsAnonymous() ? std::string() : layer->GetRealPath();
@@ -306,8 +308,8 @@ void CountLayerBytes(const pxr::SdfLayerHandleVector& layers,
 
 // Opens the stage of the file at `path`, as the render's first phase,
 // "Loading stage", whose figures it keeps in `load`.
-std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
-                                                    LoadStatistics& load) {
+std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
+    std::string_view path, render::LoadStatistics& load) {
   // The IO is read over the phase's span: the meter starts before it, and
   // is read as it finishes.
   const core::IoMeter meter;
@@ -339,32 +341,11 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(std::string_view path,
   return stage;
 }
 
-// The RenderSettings prim the render uses: `given` (--settings), else the
-// stage's renderSettingsPrimPath. Fails with kInvalidArgument when there is
-// neither, or the path is not that of a prim.
+// The RenderSettings prim the render uses: see ext::usd::SettingsPathOf.
 std::expected<pxr::SdfPath, Error> SettingsPath(const pxr::UsdStage& stage,
                                                 std::string_view given) {
-  std::string text(given);
-  if (text.empty() &&
-      !stage.GetMetadata(pxr::UsdRenderTokens->renderSettingsPrimPath, &text)) {
-    text.clear();
-  }
-  if (text.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "no render settings: give --settings, or author the stage's "
-              "renderSettingsPrimPath"));
-  }
-  pxr::SdfPath path = pxr::SdfPath::IsValidPathString(text) ? pxr::SdfPath(text)
-                                                            : pxr::SdfPath();
-  if (!path.IsAbsolutePath() || !path.IsPrimPath()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("invalid render settings path '{}': the absolute path "
-                    "of a prim is expected",
-                    text)));
-  }
-  return path;
+  return ext::usd::SettingsPathOf(stage, given)
+      .transform([](const std::string& path) { return pxr::SdfPath(path); });
 }
 
 // The implicit surfaces (capsules, cones, cubes, cylinders, planes and
@@ -386,10 +367,14 @@ pxr::HdSceneIndexBaseRefPtr ImplicitSurfacesToMeshes(
 
 // The scene indices from the stage to the render index: usdImaging's, at
 // `time`, then the scene globals, which name the settings and the frame,
-// hdsi's render settings and light linking filters, and its implicit
-// surfaces, as meshes. The stage is given once the chain is whole: the
-// light linking filter learns the lights' collections only as their prims
-// are added.
+// hdsi's render settings filter, the forwarding of the dependencies the
+// scene indices before it declare, hdsi's light linking filter, and its
+// implicit surfaces, as meshes. The forwarding dirties a prim when one it
+// depends on changes: the flattened render settings, when an attribute of
+// one of their products or vars changes, by an edit or with the time, so
+// that they are synced again at each frame they change. The stage is given once
+// the chain is whole: the light linking filter learns the lights' collections
+// only as their prims are added.
 void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   const pxr::UsdImagingSceneIndices indices = pxr::UsdImagingCreateSceneIndices(
       pxr::UsdImagingCreateSceneIndicesInfo());
@@ -400,10 +385,12 @@ void ChainSceneIndices(Session::State& state, pxr::UsdTimeCode time) {
   if (!time.IsDefault()) {
     state.globals->SetCurrentFrame(time.GetValue());
   }
-  pxr::HdSceneIndexBaseRefPtr chain = state.globals;
-  chain = pxr::HdsiRenderSettingsFilteringSceneIndex::New(chain, nullptr);
-  chain = pxr::HdsiLightLinkingSceneIndex::New(chain, nullptr);
-  state.chain = ImplicitSurfacesToMeshes(chain);
+  const pxr::HdSceneIndexBaseRefPtr filtered =
+      pxr::HdsiRenderSettingsFilteringSceneIndex::New(state.globals, nullptr);
+  const pxr::HdSceneIndexBaseRefPtr forwarded =
+      pxr::HdDependencyForwardingSceneIndex::New(filtered);
+  state.chain = ImplicitSurfacesToMeshes(
+      pxr::HdsiLightLinkingSceneIndex::New(forwarded, nullptr));
   state.stage_index->SetStage(state.stage);
 }
 
@@ -496,7 +483,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
   phase.SetTotal(state.delegate->PrimCount());
   state.task = std::make_shared<internal::RenderTask>(
       *state.delegate, state.inputs.settings, state.denoise_device,
-      state.display);
+      state.display, state.passes);
   state.task->SetRunControl(state.control);
   state.tasks = {state.task};
   return {};
@@ -573,8 +560,9 @@ std::expected<std::string, Error> Sync(Session::State& state,
 
 // Gives `sync` the triangles of the meshes' host copies and the bytes of
 // every host copy of `prims`, by kind, as the commit starts.
-void CountHostCopies(const internal::SyncedPrims& prims, SyncStatistics& sync) {
-  HostCopyStatistics bytes{};
+void CountHostCopies(const internal::SyncedPrims& prims,
+                     render::SyncStatistics& sync) {
+  render::HostCopyStatistics bytes{};
   std::uint64_t triangles = 0;
   for (internal::MeshPrim* const mesh : prims.meshes | std::views::values) {
     triangles += mesh->mesh().triangles.size();
@@ -605,7 +593,7 @@ void CountHostCopies(const internal::SyncedPrims& prims, SyncStatistics& sync) {
 
 // Logs the debug lines of `sync` (src/delegate/sync_lines.h): its prims by
 // type, their work, its dicing when any mesh was diced, and its host copies.
-void LogSync(const SyncStatistics& sync) {
+void LogSync(const render::SyncStatistics& sync) {
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncCountsLine(sync));
   UMBRA_LOG_DEBUG(kUsd, "{}", internal::SyncWorkLine(sync));
   if (sync.dicing.meshes > 0) {
@@ -617,7 +605,7 @@ void LogSync(const SyncStatistics& sync) {
 // Ends the sync's `phase`, its counting ended, as the commit of `prims`
 // starts: keeps its figures in `sync`, the frame's, with the triangles and
 // bytes on its line, and logs them.
-void EndSync(const Session::State& state, SyncStatistics& sync,
+void EndSync(const Session::State& state, render::SyncStatistics& sync,
              const internal::SyncedPrims& prims, core::ProgressPhase& phase) {
   state.counter.Read(sync);
   CountHostCopies(prims, sync);
@@ -655,17 +643,9 @@ class CountingInto {
 
 // The time codes `stage` spans: see RenderPlan::time_codes.
 std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
-  const bool has_start =
-      stage.HasAuthoredMetadata(pxr::SdfFieldKeys->StartTimeCode);
-  const bool has_end =
-      stage.HasAuthoredMetadata(pxr::SdfFieldKeys->EndTimeCode);
-  if (!has_start && !has_end) {
-    return std::nullopt;
-  }
-  const double start =
-      has_start ? stage.GetStartTimeCode() : stage.GetEndTimeCode();
-  const double end = has_end ? stage.GetEndTimeCode() : start;
-  return TimeCodes{.start = start, .end = end};
+  return ext::usd::TimeCodesOf(stage).transform([](ext::usd::TimeCodes codes) {
+    return TimeCodes{.start = codes.start, .end = codes.end};
+  });
 }
 
 // The orderedVars of `product`, each with its source as the render reads
@@ -741,21 +721,23 @@ std::vector<RenderedProduct> Session::Rendered() const {
   return rendered;
 }
 
-FrameStatistics& Session::statistics() {
+render::FrameStatistics& Session::statistics() {
   internal::FrameInProgress* const UMBRA_NULLABLE finished =
       state_->in_progress.Finished();
   return finished != nullptr ? finished->statistics()
                              : state_->ended_frame.statistics;
 }
 
-const FrameStatistics& Session::statistics() const {
+const render::FrameStatistics& Session::statistics() const {
   const internal::FrameInProgress* const UMBRA_NULLABLE finished =
       state_->in_progress.Finished();
   return finished != nullptr ? finished->statistics()
                              : state_->ended_frame.statistics;
 }
 
-const LoadStatistics& Session::load_statistics() const { return state_->load; }
+const render::LoadStatistics& Session::load_statistics() const {
+  return state_->load;
+}
 
 namespace {
 
@@ -857,6 +839,15 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
   return ended;
 }
 
+std::expected<void, Error> Session::AwaitCommitted() {
+  if (state_->in_progress.Newest() == nullptr) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal, "no frame was started to commit"));
+  }
+  state_->in_progress.AwaitNewestCommitted();
+  return {};
+}
+
 std::vector<CheckpointFrame> Session::Checkpoint(std::optional<double> frame,
                                                  const std::stop_token& stop) {
   return state_->in_progress.Checkpoint(frame, stop);
@@ -892,9 +883,9 @@ namespace {
 // What the hint rules read of `frame`, which `state` is ending, besides its
 // statistics: the system since the frame started, the load for the first
 // frame, and the file systems of the scene's file and the products'.
-HintContext HintContextOf(const Session::State& state,
-                          const internal::FrameInProgress& frame) {
-  HintContext context;
+render::HintContext HintContextOf(const Session::State& state,
+                                  const internal::FrameInProgress& frame) {
+  render::HintContext context;
   if (frame.system().has_value()) {
     context.system = frame.system()->Read();
   }
@@ -903,7 +894,7 @@ HintContext HintContextOf(const Session::State& state,
     context.scene_file_system =
         core::NetworkFileSystemOf(state.inputs.scene_path);
   }
-  for (const ProductStatistics& product : frame.statistics().products) {
+  for (const render::ProductStatistics& product : frame.statistics().products) {
     context.product_file_systems.emplace_back(
         core::NetworkFileSystemOf(product.file));
   }
@@ -911,16 +902,17 @@ HintContext HintContextOf(const Session::State& state,
 }
 
 // Whether `kept` holds the finding of `hint`.
-bool HasFinding(std::span<const Hint> kept, const Hint& hint) {
-  return std::ranges::any_of(
-      kept, [&hint](const Hint& other) { return IsSameFinding(hint, other); });
+bool HasFinding(std::span<const render::Hint> kept, const render::Hint& hint) {
+  return std::ranges::any_of(kept, [&hint](const render::Hint& other) {
+    return render::IsSameFinding(hint, other);
+  });
 }
 
 // The hints of `run_hints`, then each of `hints` whose finding they do not
 // hold yet.
-std::vector<Hint> KeepFindings(std::vector<Hint> run_hints,
-                               std::span<const Hint> hints) {
-  for (const Hint& hint : hints) {
+std::vector<render::Hint> KeepFindings(std::vector<render::Hint> run_hints,
+                                       std::span<const render::Hint> hints) {
+  for (const render::Hint& hint : hints) {
     if (!HasFinding(run_hints, hint)) {
       run_hints.push_back(hint);
     }
@@ -930,7 +922,9 @@ std::vector<Hint> KeepFindings(std::vector<Hint> run_hints,
 
 }  // namespace
 
-const std::vector<Hint>& Session::hints() const { return state_->hints; }
+const std::vector<render::Hint>& Session::hints() const {
+  return state_->hints;
+}
 
 void Session::EndFrame() {
   State& state = *state_;
@@ -939,15 +933,15 @@ void Session::EndFrame() {
   if (frame == nullptr) {
     return;
   }
-  FrameStatistics& statistics = frame->statistics();
-  statistics.peak_rss_bytes = internal::PeakRssBytes();
+  render::FrameStatistics& statistics = frame->statistics();
+  statistics.peak_rss_bytes = render::PeakRssBytes();
   const auto end = std::chrono::steady_clock::now();
   statistics.time = end - frame->start();
   statistics.end = end - state.render_start;
-  UMBRA_LOG_INFO(kUsd, "{}", internal::FrameSummary(statistics));
-  state.hints = HintsOf(statistics, HintContextOf(state, *frame));
+  UMBRA_LOG_INFO(kUsd, "{}", render::FrameSummary(statistics));
+  state.hints = render::HintsOf(statistics, HintContextOf(state, *frame));
   state.run_hints = KeepFindings(std::move(state.run_hints), state.hints);
-  internal::Accumulate(state.sums, internal::SumsOf(statistics));
+  render::Accumulate(state.sums, render::SumsOf(statistics));
   ++state.ended;
   state.ended_frame = {
       .settings = frame->settings(),
@@ -960,15 +954,15 @@ void Session::EndFrame() {
 void Session::EndRender() const {
   const State& state = *state_;
   if (state.ended >= 2) {
-    const PhaseTime total =
+    const render::PhaseTime total =
         std::chrono::steady_clock::now() - state.render_start;
     UMBRA_LOG_INFO(
         kUsd, "{}",
-        internal::RenderSummary(state.ended, total, state.load, state.sums,
-                                statistics().peak_rss_bytes));
+        render::RenderSummary(state.ended, total, state.load, state.sums,
+                              statistics().peak_rss_bytes));
   }
-  for (const Hint& hint : state.run_hints) {
-    UMBRA_LOG_INFO(kCore, "{}", HintLine(hint));
+  for (const render::Hint& hint : state.run_hints) {
+    UMBRA_LOG_INFO(kCore, "{}", render::HintLine(hint));
   }
 }
 
@@ -1002,10 +996,10 @@ std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
 
 std::expected<std::unique_ptr<Session>, Error> OpenSession(
     std::string_view path, const LoadOptions& options,
-    std::span<device::Device* const> devices, std::span<const Gpu> gpus,
+    std::span<device::Device* const> devices, std::span<const render::Gpu> gpus,
     Display* UMBRA_NULLABLE display) {
   const auto start = std::chrono::steady_clock::now();
-  LoadStatistics load;
+  render::LoadStatistics load;
   auto stage = LoadStage(path, load);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
@@ -1016,8 +1010,9 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   }
   auto state = std::make_unique<Session::State>(devices);
   state->stage = std::move(*stage);
-  state->denoise_device = internal::DenoiseDeviceOf(gpus);
+  state->denoise_device = render::DenoiseDeviceOf(gpus);
   state->display = display;
+  state->passes = options.passes;
   state->load = load;
   state->render_start = start;
   state->inputs = {

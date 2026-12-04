@@ -68,8 +68,6 @@
 #include <utility>
 #include <vector>
 
-#include "buffer_layout.h"
-#include "denoiser.h"
 #include "frame_progress.h"
 #include "frame_render.h"
 #include "frames_in_progress.h"
@@ -78,9 +76,13 @@
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/render/buffer_layout.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -121,11 +123,11 @@ std::expected<std::unique_ptr<RenderBuffer>, core::Error> CreateBuffer(
 // layout, set to 0: those of its vars, named after them, then those of the
 // inputs of its denoise it has no var of, named after their AOVs.
 std::expected<ProductBuffers, core::Error> CreateBuffers(
-    const RenderProduct& product, const BufferLayout& layout,
+    const RenderProduct& product, const render::BufferLayout& layout,
     std::size_t index) {
   ProductBuffers buffers;
   buffers.reserve(layout.slots.size());
-  for (const BufferSlot& slot : layout.slots) {
+  for (const render::BufferSlot& slot : layout.slots) {
     const std::size_t position = buffers.size();
     auto buffer = CreateBuffer(product, index, position, slot.channels,
                                position < product.vars.size()
@@ -141,7 +143,7 @@ std::expected<ProductBuffers, core::Error> CreateBuffers(
 
 // The AOV bindings of `buffers`, those CreateBuffers gives `layout`, by the
 // names AovName gives their sources.
-pxr::HdRenderPassAovBindingVector BindingsOf(const BufferLayout& layout,
+pxr::HdRenderPassAovBindingVector BindingsOf(const render::BufferLayout& layout,
                                              const ProductBuffers& buffers) {
   pxr::HdRenderPassAovBindingVector bindings;
   bindings.reserve(buffers.size());
@@ -166,9 +168,9 @@ ProgressProduct ProgressProductOf(const RenderProduct& product) {
       .samples_per_pixel = product.samples_per_pixel,
       .vars = {},
   };
-  const BufferLayout layout = LayoutOf(product);
+  const render::BufferLayout layout = render::LayoutOf(product);
   for (std::size_t slot = 0; slot < layout.slots.size(); ++slot) {
-    const BufferSlot& buffer = layout.slots.at(slot);
+    const render::BufferSlot& buffer = layout.slots.at(slot);
     if (!RenderedSourceOf(AovName(buffer.source)).has_value()) {
       continue;
     }
@@ -181,16 +183,38 @@ ProgressProduct ProgressProductOf(const RenderProduct& product) {
   return out;
 }
 
+// The feed of the `index`th product, `product`, among `passes`', if any:
+// none without `passes`. Fails with kInvalidArgument when `passes` has no
+// such product.
+std::expected<device::PassFeed * UMBRA_NULLABLE, core::Error> FeedOf(
+    device::ProductPasses* UMBRA_NULLABLE passes, std::size_t index,
+    const RenderProduct& product) {
+  if (passes == nullptr) {
+    return nullptr;
+  }
+  device::PassFeed* const UMBRA_NULLABLE feed = passes->FeedOf(index);
+  if (feed == nullptr) {
+    return std::unexpected(core::Error(
+        core::ErrorCode::kInvalidArgument,
+        std::format("render product {} has no passes: the frame was "
+                    "announced with fewer products",
+                    product.file)));
+  }
+  return feed;
+}
+
 }  // namespace
 
 RenderTask::RenderTask(RenderDelegate& delegate, pxr::SdfPath settings,
-                       DenoiseDevice denoise_device,
-                       Display* UMBRA_NULLABLE display)
+                       render::DenoiseDevice denoise_device,
+                       Display* UMBRA_NULLABLE display,
+                       device::ProductPasses* UMBRA_NULLABLE passes)
     : pxr::HdTask(TaskPath()),
       delegate_(&delegate),
       settings_(std::move(settings)),
       denoise_device_(std::move(denoise_device)),
-      display_(display) {}
+      display_(display),
+      passes_(passes) {}
 
 void RenderTask::Sync(pxr::HdSceneDelegate* UMBRA_NULLABLE /*delegate*/,
                       pxr::HdTaskContext* /*context*/,
@@ -243,13 +267,14 @@ RenderTask::TakeResult() {
   return std::exchange(result_, std::nullopt);
 }
 
-std::expected<Denoiser * UMBRA_NULLABLE, core::Error> RenderTask::DenoiserOf(
-    const RenderProduct& product) {
-  if (!HasVar(product, RenderVarSource::kDenoisedColor)) {
+std::expected<render::Denoiser * UMBRA_NULLABLE, core::Error>
+RenderTask::DenoiserOf(const RenderProduct& product) {
+  // Whoever hands out the passes folds the films and denoises them.
+  if (passes_ != nullptr || !HasVar(product, RenderVarSource::kDenoisedColor)) {
     return nullptr;
   }
   if (denoiser_ == nullptr) {
-    auto created = Denoiser::Create(denoise_device_);
+    auto created = render::Denoiser::Create(denoise_device_);
     if (!created.has_value()) {
       return std::unexpected(std::move(created.error()));
     }
@@ -323,8 +348,9 @@ std::expected<FrameEnd, core::Error> RenderTask::FinishOldest(
 void RenderTask::MakeRoom(FrameInProgress& frame,
                           pxr::HdRenderIndex& render_index) {
   const std::vector<RenderProduct>& products = frame.settings().products;
-  std::vector<ProductStatistics>& statistics = frame.statistics().products;
-  statistics.assign(products.size(), ProductStatistics());
+  std::vector<render::ProductStatistics>& statistics =
+      frame.statistics().products;
+  statistics.assign(products.size(), render::ProductStatistics());
   for (const auto& [product, figures] : std::views::zip(products, statistics)) {
     figures.file = product.file;
   }
@@ -376,7 +402,7 @@ std::expected<void, core::Error> RenderTask::FirstResultOf(
 std::expected<void, core::Error> RenderTask::Bind(FrameProduct& into,
                                                   const RenderProduct& product,
                                                   std::size_t index) {
-  const BufferLayout layout = LayoutOf(product);
+  const render::BufferLayout layout = render::LayoutOf(product);
   auto buffers = CreateBuffers(product, layout, index);
   if (!buffers.has_value()) {
     return std::unexpected(std::move(buffers.error()));
@@ -398,6 +424,10 @@ std::expected<void, core::Error> RenderTask::Prepare(FrameInProgress& frame,
   if (!denoiser.has_value()) {
     return std::unexpected(denoiser.error());
   }
+  const auto feed = FeedOf(passes_, index, product);
+  if (!feed.has_value()) {
+    return std::unexpected(feed.error());
+  }
   RenderPass& pass = *into.pass;
   pass.SetProduct(product, frame.parameters(),
                   frame.statistics().products.at(index), *denoiser, display_);
@@ -407,6 +437,8 @@ std::expected<void, core::Error> RenderTask::Prepare(FrameInProgress& frame,
       .resumed = resumed_ != nullptr && index < resumed_->products.size()
                      ? &resumed_->products.at(index)
                      : nullptr,
+      .passes = passes_,
+      .feed = *feed,
   });
   pass.Execute(into.state, render_tags_);
   if (pass.render() != nullptr) {

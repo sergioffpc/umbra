@@ -26,8 +26,8 @@
 
 #include "light.h"
 #include "motion_samples.h"
-#include "plural.h"
 #include "umbra/core/log.h"
+#include "umbra/core/plural.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -200,7 +200,7 @@ void MotionTallies::Report(Warnings& warnings) const {
         "{} {} topology within the shutter, rendered without motion blur "
         "({})",
         changing_.count(),
-        Plural(changing_.count(), "prim changes", "prims change"),
+        core::Plural(changing_.count(), "prim changes", "prims change"),
         changing_.First()));
   }
   if (resampled_.count() > 0) {
@@ -208,7 +208,7 @@ void MotionTallies::Report(Warnings& warnings) const {
         std::format("{} {} more than {} motion samples over the "
                     "shutter, resampled down to {} ({})",
                     resampled_.count(),
-                    Plural(resampled_.count(), "prim has", "prims have"),
+                    core::Plural(resampled_.count(), "prim has", "prims have"),
                     kMaxMotionSamples, kMaxMotionSamples, resampled_.First()));
   }
 }
@@ -228,9 +228,9 @@ void ReportLightIssue(LightIssue issue, const Tally& tally, Warnings& warnings,
 
 void ReportUnsupported(std::string_view type, const Tally& tally,
                        Warnings& warnings) {
-  warnings.Warn(
-      std::format("{} {} {} not supported yet; left out ({})", tally.count(),
-                  type, Plural(tally.count(), "prim", "prims"), tally.First()));
+  warnings.Warn(std::format(
+      "{} {} {} not supported yet; left out ({})", tally.count(), type,
+      core::Plural(tally.count(), "prim", "prims"), tally.First()));
 }
 
 }  // namespace umbra::delegate::internal

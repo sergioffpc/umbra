@@ -198,6 +198,26 @@ provenance (`umbra-X.Y.Z.intoto.jsonl`) and the signature
 `umbra help` lists the commands, and `umbra help <command>` every option of
 one. The sections below show the options each task needs.
 
+### The environment umbra needs
+
+umbra needs `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1` in its environment.
+With it, OpenUSD names a stage's native instance prototypes the same way in
+every process, so that the render nodes of a cluster, which each open the
+stage, agree on the prims inside them. OpenUSD reads the variable as its
+libraries load, before umbra runs any code, so umbra cannot set it for
+itself: `umbra devices`, `render`, `worker` and `encode` stop with a usage
+error (exit status 2) when it is unset or holds anything but 1. The release
+image and the devcontainer set it; elsewhere, set it once in the shell:
+
+```sh
+export USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1
+export TF_ENV_SETTING_ALERTS_ENABLED=0
+```
+
+The second is optional: it silences the three lines OpenUSD prints at every
+start for a setting the environment overrides, the first included. The
+release image sets it too.
+
 ### Completing commands in bash
 
 bash completes umbra's commands, their options and the values of an option
@@ -988,7 +1008,7 @@ carries the hints that frame fired, under `hints`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |

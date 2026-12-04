@@ -27,7 +27,6 @@ umbra_add_module(
   delegate
   EXCEPTIONS
   SOURCES
-  buffer_layout.cc
   camera_prim.cc
   commit.cc
   commit_cameras.cc
@@ -38,14 +37,11 @@ umbra_add_module(
   commit_products.cc
   commit_textures.cc
   commit_warnings.cc
-  denoiser.cc
   device_lines.cc
   dicing.cc
   frame_progress.cc
   frame_render.cc
-  frame_summary.cc
   frames_in_progress.cc
-  hints.cc
   host_copy.cc
   hydra.cc
   ies_profile.cc
@@ -57,7 +53,6 @@ umbra_add_module(
   mesh_prim.cc
   motion.cc
   motion_samples.cc
-  outputs.cc
   render_pass.cc
   render_settings_prim.cc
   render_task.cc
@@ -73,8 +68,8 @@ umbra_add_module(
   core
   device
   ext::ocio
-  ext::oidn
   ext::usd
+  render
   LINK
   Imath::Imath
   tf

@@ -13,6 +13,9 @@
 // 2. The passes of each film taken in are read with its means, under its
 //    lock, so the ranges merged are exactly the passes the merged means
 //    average.
+// 3. TakeFilms is MergeFilms that empties each film under the same lock,
+//    and HostFilm::AddMeans folds a hand-over into what a film holds with
+//    the same running mean.
 
 #include "umbra/device/host_film.h"
 
@@ -93,6 +96,14 @@ std::expected<void, core::Error> AddFilm(HostFilm& film,
   });
 }
 
+void HostFilm::AddMeans(std::span<float> means, std::uint64_t held,
+                        std::span<const float> added, std::uint64_t passes) {
+  const PassCounts counts{.before = held, .batch = passes};
+  for (const auto& [value, mean] : std::views::zip(means, added)) {
+    value = UpdateMean(value, mean, counts);
+  }
+}
+
 std::uint64_t MergeFilms(std::span<const HostFilm> films,
                          const FilmLayout& layout,
                          std::span<const FilmVar> vars,
@@ -107,6 +118,23 @@ std::uint64_t MergeFilms(std::span<const HostFilm> films,
   };
   for (const HostFilm& film : films) {
     film.Read(merge);
+  }
+  return merged;
+}
+
+std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
+                        std::span<const FilmVar> vars,
+                        PassRanges* UMBRA_NULLABLE ranges) {
+  std::uint64_t merged = 0;
+  const auto merge = [&](const FilmView& view) {
+    const std::uint64_t taken = MergeFilm(view, merged, layout, vars);
+    merged += taken;
+    if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
+      ranges->Add(*view.ranges);
+    }
+  };
+  for (HostFilm& film : films) {
+    film.Take(merge);
   }
   return merged;
 }

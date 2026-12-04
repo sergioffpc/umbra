@@ -66,8 +66,28 @@ Public headers (`include/umbra/remote/`):
   come back to it as a leave's do.
 - `films.h`: `MergeInSessionOrder`, how the coordinator merges the workers'
   films in the order of their session ids, whatever order they arrived in.
+- `render_node.h`: `ServeRun`, the render node's service of the coordinator
+  of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`),
+  beside the workers' path it is to replace: given the run, it opens the
+  stage itself through the `NodeStage` its caller opens with the render
+  delegate, joins, and renders each frame announced, its products' passes
+  from one `BlockFeed` per product frame, asking for passes while it holds
+  fewer than its devices; it sends a partial film of each product frame
+  every T, which its devices make by swap and zero, and the last at once
+  as they leave the product frame, each once the coordinator lets it
+  (`kFilmReady`, then `kFilmSend`), from the merged planes where they lie;
+  and every second a heartbeat with the passes its devices have finished
+  of each product frame of the current frame, which its feeds count as
+  each batch renders.
+- `protocol.h`: the messages of a render node's run, one connection per
+  render node, and their layout: the run, the join, the frames, the
+  requests and blocks of passes, the films' authorization, a render
+  node's heartbeat, and the partial films, header then chunks of their planes, which `FilmSender`
+  sends a message at a time.
 
-Private headers (`src/remote/`): `messages.h`, the payload of every message
+Private headers (`src/remote/`): `outbox.h`, what a render node sends on
+its one connection, a film at a time, the small messages posted meanwhile
+(block requests, heartbeats) sent between two of its chunks; `messages.h`, the payload of every message
 of a run and which connection carries it, the poll interval of both ends'
 threads, and the heartbeat loop both ends run; `stage_copy.h`, the
 coordinator's copy of the stage, as of the oldest frame in progress, which
@@ -75,7 +95,8 @@ it takes a late worker's snapshot from: the first change set's bytes, until
 a later one applies; `change_set_wire.h`, a change set written to and read
 from the network, read into a view over storage of its own, or apart, each
 prim in storage of its own, as the copy of the stage keeps it;
-`wire.h`, the little-endian writer and reader the payloads are built with,
+`wire.h`, the little-endian writer and reader the payloads of both runs are
+built with,
 which views large arrays in place instead of copying them.
 
 The encoding does not depend on how a compiler lays out a struct, so a

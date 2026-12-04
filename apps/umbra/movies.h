@@ -12,7 +12,7 @@
 // rendered, is told apart from one whose frames are missing: its frames are
 // the files whose names its productName gives for some frame, with $F, $F4
 // and $FF matching any frame number (see ExpandFrame in
-// src/delegate/outputs.h). The movie's name is the product's file name
+// include/umbra/render/outputs.h). The movie's name is the product's file name
 // without its frame token, its extension and the separators the token
 // leaves: `beauty.$F4.exr` makes `beauty.mp4`, in the directory where the
 // product's name stops being fixed. Settings without products render an

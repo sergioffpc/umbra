@@ -213,9 +213,14 @@ function(umbra_add_test name)
   endif()
   umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
   target_link_libraries(${name} PRIVATE umbra_test_main)
-  # Without a TIMEOUT, the test preset's applies.
+  # Without a TIMEOUT, the test preset's applies. Every test runs with the
+  # environment umbra requires, whatever the shell holds: OpenUSD reads
+  # USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY as its libraries load
+  # (Determinism in docs/architecture.md), without the banner OpenUSD prints
+  # for a setting the environment overrides.
   set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
-                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS})
+                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS}
+                 ENVIRONMENT "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1;TF_ENV_SETTING_ALERTS_ENABLED=0")
   if(arg_TIMEOUT)
     list(APPEND properties TIMEOUT ${arg_TIMEOUT})
   endif()

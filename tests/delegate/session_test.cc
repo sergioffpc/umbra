@@ -637,5 +637,253 @@ TEST(SessionTest, PrimAddedAndRemovedBetweenFramesShowInTheNextFrame) {
   });
 }
 
+// The stage whose frames are synced in order and jumped to: kEditedStage's
+// camera, settings and backdrop, with what it holds animated over frames 1
+// to 3, so that each frame a session syncs in order changes what the
+// frame before left on the device. The green rect light moves down the
+// right of the view; the red square moves from the bottom left to the top
+// left; a blue triangle is visible at frame 2 alone; and two native
+// instances of one red tile, which OpenUSD shares through a prototype, sit
+// in the bottom right, the second of them hidden from frame 3.
+constexpr std::string_view kAnimatedStage = R"(#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+    startTimeCode = 1
+    endTimeCode = 3
+    renderSettingsPrimPath = "/Render/settings"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        token projection = "orthographic"
+        float focalLength = 50
+        float horizontalAperture = 200
+        float verticalAperture = 200
+        float2 clippingRange = (1, 100000)
+    }
+
+    def Material "red"
+    {
+        token outputs:surface.connect = </World/red/surface.outputs:surface>
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.8, 0.2, 0.1)
+            token outputs:surface
+        }
+    }
+
+    def Material "blue"
+    {
+        token outputs:surface.connect = </World/blue/surface.outputs:surface>
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.1, 0.3, 0.9)
+            token outputs:surface
+        }
+    }
+
+    def Material "gray"
+    {
+        token outputs:surface.connect = </World/gray/surface.outputs:surface>
+        def Shader "surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.5, 0.5, 0.5)
+            token outputs:surface
+        }
+    }
+
+    def RectLight "lamp"
+    {
+        float inputs:width = 4
+        float inputs:height = 4
+        color3f inputs:color = (0.2, 0.9, 0.3)
+        double3 xformOp:translate.timeSamples = {
+            1: (5, 5, -200),
+            2: (5, 0, -200),
+            3: (5, -5, -200),
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "square" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/red>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-7, -7, -250), (-1, -7, -250), (-1, -1, -250),
+                            (-7, -1, -250)]
+        double3 xformOp:translate.timeSamples = {
+            1: (0, 0, 0),
+            2: (0, 4, 0),
+            3: (0, 8, 0),
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "triangle" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/blue>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(-2, -2, -300), (2, -2, -300), (0, 2, -300)]
+        token visibility.timeSamples = {
+            1: "invisible",
+            2: "inherited",
+            3: "invisible",
+        }
+    }
+
+    def Xform "tiles"
+    {
+        def Xform "first" (
+            instanceable = true
+            prepend references = </Tile>
+        )
+        {
+            double3 xformOp:translate = (2, -8, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Xform "second" (
+            instanceable = true
+            prepend references = </Tile>
+        )
+        {
+            double3 xformOp:translate = (5, -8, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            token visibility.timeSamples = {
+                1: "inherited",
+                3: "invisible",
+            }
+        }
+    }
+
+    def Mesh "backdrop" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/gray>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-20, -20, -500), (20, -20, -500), (20, 20, -500),
+                            (-20, 20, -500)]
+    }
+}
+
+class Xform "Tile"
+{
+    def Mesh "mesh" (prepend apiSchemas = ["MaterialBindingAPI"])
+    {
+        rel material:binding = </World/red>
+        uniform bool doubleSided = 1
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, 0, -260), (2, 0, -260), (2, 2, -260),
+                            (0, 2, -260)]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "settings"
+    {
+        rel camera = </World/camera>
+        int2 resolution = (16, 16)
+        int umbra:samplesPerPixel = 16
+        rel products = </Render/product>
+    }
+
+    def RenderProduct "product"
+    {
+        token productName = "product.$F4.exr"
+        rel orderedVars = [</Render/color>, </Render/albedo>,
+                           </Render/normal>, </Render/depth>]
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+    }
+    def RenderVar "albedo"
+    {
+        uniform string sourceName = "albedo"
+    }
+    def RenderVar "normal"
+    {
+        uniform string sourceName = "normal"
+    }
+    def RenderVar "depth"
+    {
+        uniform string sourceName = "depth"
+    }
+}
+)";
+
+// A frame does not depend on the sync's history: frame 3 of kAnimatedStage,
+// rendered after a session synced and rendered frames 1 and 2 before it, in
+// order, is the frame a fresh session renders when it jumps straight to it.
+// The session in order holds, by frame 3, what the frames before left: ids
+// its ledger gave the triangle that came and went, the hidden instance, a
+// BVH refit around moved prims; the fresh one built all of it once. Nothing
+// a sample computes may depend on that (Determinism in
+// docs/architecture.md): a render node joins a distributed render at any
+// frame, and its passes are merged with those of render nodes that synced
+// every frame before. The images agree up to rounding, as a sample depends
+// on its pixel, its index and the frame alone
+// (include/umbra/device/sampler.h) and only the order of the running means
+// varies. Frame 1 must differ from frame 3, or the test would pass on a
+// stage that does not move.
+TEST(SessionTest, FrameSyncedInOrderMatchesFrameJumpedTo) {
+  auto in_order = StageRender::Open(kAnimatedStage);
+  ASSERT_TRUE(in_order.has_value()) << in_order.error().message();
+  std::vector<std::vector<float>> first;
+  for (const double frame : {1.0, 2.0, 3.0}) {
+    const auto rendered = (*in_order)->RenderFrame(frame);
+    ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
+    ASSERT_EQ(*rendered, FrameEnd::kRendered) << "frame " << frame;
+    if (frame == 1.0) {
+      first = ImageOf(**in_order);
+    }
+  }
+  const std::vector<std::vector<float>> synced = ImageOf(**in_order);
+
+  auto jumped = StageRender::Open(kAnimatedStage);
+  ASSERT_TRUE(jumped.has_value()) << jumped.error().message();
+  const auto rendered = (*jumped)->RenderFrame(3.0);
+  ASSERT_TRUE(rendered.has_value()) << rendered.error().message();
+  ASSERT_EQ(*rendered, FrameEnd::kRendered);
+  const std::vector<std::vector<float>> expected = ImageOf(**jumped);
+
+  bool moves = false;
+  for (std::size_t var = 0; var < kEditedVars.size(); ++var) {
+    const std::string_view name = kEditedVars.at(var);
+    ASSERT_FALSE(expected.at(var).empty()) << name;
+    ASSERT_EQ(synced.at(var).size(), expected.at(var).size()) << name;
+    ASSERT_EQ(first.at(var).size(), expected.at(var).size()) << name;
+    for (std::size_t index = 0; index < expected.at(var).size(); ++index) {
+      const float value = synced.at(var).at(index);
+      const float jumped_value = expected.at(var).at(index);
+      EXPECT_TRUE(AgreeUpToRounding(value, jumped_value))
+          << name << "[" << index << "]: " << value << " synced in order, "
+          << jumped_value << " jumped to";
+      moves =
+          moves || !AgreeUpToRounding(first.at(var).at(index), jumped_value);
+    }
+  }
+  EXPECT_TRUE(moves) << "frame 1 and frame 3 are the same image";
+}
+
 }  // namespace
 }  // namespace umbra::delegate

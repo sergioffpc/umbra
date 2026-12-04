@@ -5,10 +5,13 @@
 # program of apps/umbra/ only glues the modules together and has no tests.
 
 add_subdirectory(cluster)
+add_subdirectory(coordinator)
 add_subdirectory(core)
 add_subdirectory(delegate)
 add_subdirectory(device)
 add_subdirectory(discovery)
+add_subdirectory(ext)
 add_subdirectory(movie)
 add_subdirectory(remote)
+add_subdirectory(render)
 add_subdirectory(resume)

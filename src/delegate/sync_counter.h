@@ -4,7 +4,7 @@
 // What the prims of the render delegate count and time their syncs into:
 // the phase of the frame being synced, which the progress of the render
 // shows, and the work of each type of prim and of the dicings, which the
-// frame's statistics keep (include/umbra/delegate/frame_statistics.h). The
+// frame's statistics keep (include/umbra/render/frame_statistics.h). The
 // prims live for the whole render, and each frame syncs in a phase of its
 // own; so the prims share one counter, and the session points it at each
 // frame's phase in turn. When and how the sync runs is in
@@ -45,7 +45,7 @@
 #include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -82,7 +82,7 @@ class SyncTally {
 
   // The syncs and their work since the last Reset. Not to be called while
   // prims sync.
-  [[nodiscard]] PrimSyncStatistics Read() const noexcept {
+  [[nodiscard]] render::PrimSyncStatistics Read() const noexcept {
     return {
         .prims = syncs_.load(std::memory_order_relaxed),
         .work = std::chrono::steady_clock::duration(
@@ -131,7 +131,7 @@ class SyncCounter {
 
   // What the syncs of prims of `type` are added to, from any thread, as
   // Add.
-  [[nodiscard]] SyncTally& TallyOf(PrimType type) UMBRA_LIFETIMEBOUND {
+  [[nodiscard]] SyncTally& TallyOf(render::PrimType type) UMBRA_LIFETIMEBOUND {
     return types_.at(static_cast<std::size_t>(type));
   }
 
@@ -140,14 +140,14 @@ class SyncCounter {
 
   // Gives `sync` the syncs and work of each type of prim, and the dicings,
   // since Begin. Not to be called while prims sync.
-  void Read(SyncStatistics& sync) const;
+  void Read(render::SyncStatistics& sync) const;
 
  private:
   // The phase counted into, owned by the frame being synced; null between
   // frames.
   core::ProgressPhase* UMBRA_NULLABLE phase_ = nullptr;
   // One per PrimType, by its value.
-  std::array<SyncTally, kPrimTypes> types_;
+  std::array<SyncTally, render::kPrimTypes> types_;
   // The dicings counted since Begin.
   std::atomic<std::uint64_t> diced_{0};
   // Their times summed, in ticks of the clock.
@@ -177,7 +177,7 @@ class SyncTimer {
  public:
   // Starts timing a sync of a prim of `type` into `counter`.
   SyncTimer(SyncCounter* UMBRA_NULLABLE counter UMBRA_LIFETIMEBOUND,
-            PrimType type)
+            render::PrimType type)
       : tally_(counter == nullptr ? nullptr : &counter->TallyOf(type)),
         start_(counter == nullptr ? std::chrono::steady_clock::time_point()
                                   : std::chrono::steady_clock::now()) {}

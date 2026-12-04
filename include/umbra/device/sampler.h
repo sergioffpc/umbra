@@ -85,7 +85,7 @@
 // neighboring pixels' errors are anticorrelated: the error between pixels
 // is blue noise, its energy at high frequencies only. It does not lower
 // any pixel's error, but it looks finer, and a spatial filter such as the
-// denoiser (see src/delegate/denoiser.h) removes more of it.
+// denoiser (see include/umbra/render/denoiser.h) removes more of it.
 //
 // Sources:
 // - Per Christensen, Andrew Kensler and Charlie Kilpatrick, "Progressive

@@ -39,6 +39,8 @@ Public headers (`include/umbra/core/`):
   are found and parsed once, for it and `io_wait.h`, in `src/core/cgroup.h`.
 - `number_format.h`: the durations, rates, sizes and counts umbra shows on
   stderr, whatever the locale.
+- `plural.h`: the words of a count in the messages logged ("1 mesh",
+  "3 meshes").
 - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs (model,
   cores, threads, memory, caches with the cores grouped by cache sizes), and
   the CPU's widest vector ISA. A CPU render device is one NUMA node (see

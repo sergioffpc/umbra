@@ -90,8 +90,8 @@
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/ext/ocio/ocio.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -758,7 +758,7 @@ pxr::HdDirtyBits MaterialPrim::GetInitialDirtyBitsMask() const {
 void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
                         pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
                         pxr::HdDirtyBits* dirty_bits) {
-  const SyncTimer timer(counter_, PrimType::kMaterial);
+  const SyncTimer timer(counter_, render::PrimType::kMaterial);
   *dirty_bits = pxr::HdMaterial::Clean;
   // A fallback prim translates nothing.
   if (counter_ == nullptr) {

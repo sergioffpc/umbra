@@ -122,7 +122,7 @@ void BM_SessionOpen(benchmark::State& state, const std::string& scene) {
       state.SkipWithError(std::string(frame.error().message()));
       return;
     }
-    const FrameStatistics& figures = (*session)->statistics();
+    const render::FrameStatistics& figures = (*session)->statistics();
     state.SetIterationTime((*session)->load_statistics().time.count() +
                            figures.sync.time.count());
     triangles = static_cast<double>(figures.sync.triangles);

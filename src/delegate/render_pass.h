@@ -12,14 +12,14 @@
 // window, created by the delegate rather than as bprims.
 //
 // A render buffer holds one render var of a product, one quantity per pixel
-// (see src/delegate/render_vars.h); Hydra binds it to the pass by its AOV
-// name. The devices split the product's samples per pixel into sample
+// (see include/umbra/render/render_vars.h); Hydra binds it to the pass by its
+// AOV name. The devices split the product's samples per pixel into sample
 // passes, which they take from one shared counter and render into their
 // films as running means; once every device is done, the pass merges the
 // films into the render buffers, each pixel the mean of the devices' means
 // weighted by their passes (see include/umbra/device/host_film.h and
 // include/umbra/device/film.h). The denoise needs the final image, so it
-// runs on the merged buffers (see src/delegate/denoiser.h).
+// runs on the merged buffers (see include/umbra/render/denoiser.h).
 
 #ifndef UMBRA_DELEGATE_RENDER_PASS_H_
 #define UMBRA_DELEGATE_RENDER_PASS_H_
@@ -44,18 +44,20 @@
 #include <span>
 #include <vector>
 
-#include "denoiser.h"
 #include "frame_progress.h"
 #include "frame_render.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/frame_statistics.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/device.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/render/denoiser.h"
+#include "umbra/render/frame_statistics.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -154,6 +156,13 @@ struct ProductTracking {
   // and merges the film with the devices'. Null for a product rendered from
   // nothing. It outlives the render.
   const CheckpointProduct* UMBRA_NULLABLE resumed = nullptr;
+  // Where the passes of the frame's products come from and their merged
+  // films go, when another machine hands the passes out; null for a
+  // product of a counter of its own. It outlives the render.
+  device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
+  // The feed of this product's passes, `passes`' for its index; null when
+  // `passes` is.
+  device::PassFeed* UMBRA_NULLABLE feed = nullptr;
 };
 
 // The source a device renders for the render var whose AOV is `name`; none
@@ -194,7 +203,13 @@ struct ProductTracking {
 // product starts and ends, with the passes its buffers hold, so that a
 // checkpoint can read it, and asks the devices for copies of their films
 // when a checkpoint does. A product whose counter was stopped, as a run
-// asked to stop stops it, is merged, and not denoised.
+// asked to stop stops it, is merged, and not denoised. A product whose
+// tracking gives it a feed, as on a render node, takes its passes from the
+// feed, whatever their number, and its devices swap and zero into their
+// films, which the tracking's ProductPasses takes as partial films while
+// they render and once more as the product ends (device::PartialFilms),
+// instead of merging and denoising them: whoever handed the passes out
+// folds the partial films and denoises them.
 class RenderPass final : public pxr::HdRenderPass {
  public:
   // Renders on `devices`, which outlive it. `collection` is Hydra's and
@@ -215,8 +230,8 @@ class RenderPass final : public pxr::HdRenderPass {
   void SetProduct(
       const RenderProduct& product UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const device::FrameParameters& frame UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      render::ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      render::Denoiser* UMBRA_NULLABLE denoiser UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Display* UMBRA_NULLABLE display UMBRA_LIFETIME_CAPTURE_BY_THIS);
   // How the next Execute's product is followed; nothing follows it until
   // this is called.
@@ -267,10 +282,20 @@ class RenderPass final : public pxr::HdRenderPass {
   // The product's render, as Execute prepares it; defined in the source.
   struct Prepared;
 
+  // Ends the tracking of `prepared`'s product, which ended as `end`, the
+  // last device at `returned`, and, unless it failed or never started,
+  // merges its films and denoises the merge unless the product was
+  // stopped; with the tracking's ProductPasses, it leaves the films to it,
+  // which takes their last partial film as `prepared` goes. Gives the
+  // merge's or the denoise's failure.
+  [[nodiscard]] std::expected<void, core::Error> Conclude(
+      Prepared& prepared, ProductEnd end,
+      std::chrono::steady_clock::time_point returned);
   // Merges the films of `prepared`'s product, which ended as `end`, the
   // last device at `returned`, keeping the render's and the merge's
   // figures in the product's statistics; fails with kUnavailable when no
-  // device took its passes. Gives the passes merged.
+  // device took its passes. Gives the passes merged: none with the
+  // tracking's ProductPasses, which merges the films itself.
   [[nodiscard]] std::expected<device::PassRanges, core::Error> Merge(
       Prepared& prepared, ProductEnd end,
       std::chrono::steady_clock::time_point returned);
@@ -294,8 +319,8 @@ class RenderPass final : public pxr::HdRenderPass {
   // statistics_ must not be null at Execute.
   const RenderProduct* UMBRA_NULLABLE product_ = nullptr;
   const device::FrameParameters* UMBRA_NULLABLE frame_ = nullptr;
-  ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
-  Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
+  render::ProductStatistics* UMBRA_NULLABLE statistics_ = nullptr;
+  render::Denoiser* UMBRA_NULLABLE denoiser_ = nullptr;
   Display* UMBRA_NULLABLE display_ = nullptr;
   ProductTracking tracking_;
   // The product's render, from Execute to Finish.

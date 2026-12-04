@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The coordinator of a distributed render: what orchestrates it, with no
+// devices, no sync and no scene of its own. It reads the render settings
+// without Hydra, hands out the sample passes of each product frame to the
+// render nodes that ask, folds the partial films they send back into one
+// film per product frame, denoises and writes the products. The render
+// nodes open the stage themselves and render on their devices
+// (include/umbra/remote/render_node.h); the messages between them are in
+// include/umbra/remote/protocol.h.
+//
+// Handing out passes. Each product frame keeps a pass counter of the
+// passes not yet handed out (include/umbra/device/pass_counter.h). A render
+// node asks for passes while it holds fewer than its devices; the
+// coordinator answers with a block of the oldest product of the current
+// frame that has passes left: a range of consecutive passes, those the
+// render node renders in T at its rate on that product, at least one, at
+// most those left. Once a block takes a product's last pass, an empty
+// block of it follows, which tells the render node to finish what it
+// holds of the product. A request the frame has no pass left for waits
+// for the next frame.
+//
+// The size of a block. The coordinator measures a rate per render node
+// and product, in passes per second, from the partial films the render
+// node sends, one every T or so (include/umbra/remote/render_node.h): the
+// passes of each film over the time since the last film of the product
+// frame from the render node, or since its first block of it. A block of
+// b = r·T passes keeps a render node of rate r busy about T, so a slow
+// render node takes few passes, and when the passes run out, no render
+// node holds more than about T of work: the tail of a frame stays bounded
+// by about T, plus the error of the rate on the last block. A product
+// frame starts from the rate of the same product at the frame before,
+// since frames of one shot render at much the same rate; a render node
+// that has not sent a film of the product yet has no rate, and gets a
+// first block of one pass per device, which every device starts on at
+// once.
+//
+// Folding films. A partial film holds, per var, the running mean of the
+// passes of its ranges, and a pass computes the same on any device, so
+// folding the films into the product frame's film as they arrive, each
+// weighted by its passes, gives the mean of every pass rendered, the image
+// a local render gives, up to the rounding of the merge, in any order. Each
+// product holds two films for the run, reserved at its start for the
+// product's largest frame, into which the partial films fold chunk by
+// chunk, and a render node sends a film only once the coordinator lets it,
+// one at a time per product (include/umbra/coordinator/film_fold.h). A
+// product frame is done once its film holds every pass; a film that would
+// fold a pass a second time fails the run. Once every product of a frame is
+// done, the next frame is announced, and the done frame is denoised and
+// written from its film.
+//
+// Display and progress. Both follow the render from the coordinator's side
+// alone. The display shows the coordinator's own film of one product frame
+// at a time, the oldest of the frame not yet whole, in the products'
+// order: it begins as the product frame's turn comes, is updated each time
+// a film of it folds, read between two folds, and ends once it holds every
+// pass; it asks nothing of a render node. Each product frame's "Rendering
+// <file>" line counts the passes folded plus those the render nodes'
+// heartbeats say they finished that no folded film holds yet
+// (include/umbra/coordinator/product_progress.h), so that it moves every
+// second between two films; the lines show in the same order as the
+// display.
+//
+// This is an early slice of the coordinator: one render node, which it
+// waits for; a render node lost fails the run.
+
+#ifndef UMBRA_COORDINATOR_COORDINATOR_H_
+#define UMBRA_COORDINATOR_COORDINATOR_H_
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "umbra/cluster/transport.h"
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/pass_ranges.h"
+#include "umbra/remote/liveness.h"
+#include "umbra/remote/protocol.h"
+#include "umbra/render/display.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::coordinator {
+
+// What a run renders.
+struct RunRequest {
+  // The scene's file, which every render node opens by the same path.
+  std::string scene;
+  // The path of the RenderSettings prim to render with, or empty for the
+  // stage's renderSettingsPrimPath.
+  std::string settings;
+  // The directory the products' relative files resolve against, or empty
+  // for the current directory.
+  std::string directory;
+  // The time code of each frame, in the order they render; none for the
+  // default time. At least one.
+  std::vector<std::optional<double>> frames;
+  // T: how often a render node sends a partial film of a product frame,
+  // which blocks are sized to keep it busy for; the loopback's, 1 s, by
+  // default.
+  std::chrono::duration<double> film_interval{1.0};
+  // What shows the products while they render, if anything: see Display
+  // and progress above.
+  render::Display* UMBRA_NULLABLE display = nullptr;
+};
+
+// What the coordinator folded of one product frame.
+struct ProductFrameFigures {
+  // The product's file.
+  std::string file;
+  // The frame's number in the run, and the product's index in the
+  // RenderSettings' order.
+  std::uint32_t frame = 0;
+  std::uint32_t product = 0;
+  // The passes folded, each once: every pass of the product.
+  device::PassRanges folded;
+  // The passes the films folded held, summed: folded's count when no pass
+  // was folded twice.
+  std::uint64_t passes_folded = 0;
+  // The partial films folded.
+  std::uint64_t films = 0;
+};
+
+// A render node that took part in the run.
+struct RenderNodeFigures {
+  // Its number in the run, from 1, which names it in the log.
+  std::uint32_t number = 0;
+  // Its host and devices, as it joined.
+  std::string host;
+  std::vector<remote::NodeDevice> devices;
+  // How long it took to open the stage.
+  std::chrono::nanoseconds load_time{};
+};
+
+// What a run did.
+struct RunFigures {
+  // Every product frame, frame after frame, each in the products' order.
+  std::vector<ProductFrameFigures> products;
+  // The render nodes that joined, in the order they did.
+  std::vector<RenderNodeFigures> render_nodes;
+  // The bytes reserved for the two films of each product, by its index:
+  // twice its largest frame's.
+  std::vector<std::uint64_t> film_bytes;
+};
+
+// Runs `request`'s render with the render node that connects to `listener`
+// first: opens the stage as a render node does, reads the settings at every
+// frame and reserves the products' films, logging the memory at info, waits
+// for the render node, sends it the run and accepts it; then, frame by
+// frame, announces the frame, hands out its passes, folds the films, and
+// denoises and writes its products, as described above; ends the run
+// (kEnd) once the last frame is written. `clock` times the films' rates.
+// Logs at info as the render node joins and each product is written. Fails with
+// the error of reading the stage or its settings, as ProductsOf
+// (include/umbra/coordinator/products.h) fails, with kOutOfRange when the films
+// cannot be reserved, with kUnavailable when the render node is lost, sends a
+// malformed message or a film that does not fit its product, and with the
+// denoise's or a write's error.
+[[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
+    cluster::Listener& listener, const RunRequest& request,
+    const remote::Clock& clock = remote::SteadyClock());
+
+}  // namespace umbra::coordinator
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_COORDINATOR_COORDINATOR_H_

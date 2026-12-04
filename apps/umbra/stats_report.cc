@@ -66,7 +66,7 @@
 // are one entry. A render without workers writes no `workers` member at
 // all, so that its line is the same as before workers existed.
 //
-// The hints the frame fired (include/umbra/delegate/hints.h) come last,
+// The hints the frame fired (include/umbra/render/hints.h) come last,
 // under `hints`, each with its rule, the worker it is about if any, the
 // figures it read, its finding and its remedy:
 //
@@ -101,12 +101,12 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/io_wait.h"
-#include "umbra/delegate/frame_statistics.h"
-#include "umbra/delegate/hints.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/commit_figures.h"
 #include "umbra/device/worker_figures.h"
 #include "umbra/ext/json/json.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/hints.h"
 
 namespace umbra {
 
@@ -127,7 +127,7 @@ Value TextOrNull(const std::string& text) {
 }
 
 // A phase's time, in seconds.
-Value Seconds(delegate::PhaseTime time) { return time.count(); }
+Value Seconds(render::PhaseTime time) { return time.count(); }
 
 // The time a phase was blocked on IO, in seconds; null without PSI.
 Value BlockedOf(const core::IoFigures& figures) {
@@ -183,7 +183,7 @@ Value RunWorkerOf(const device::WorkerFigures& worker) {
 // The workers of `frame`'s commit and renders, each once, in the order
 // they first appear.
 std::vector<device::WorkerFigures> WorkersOf(
-    const delegate::FrameStatistics& frame) {
+    const render::FrameStatistics& frame) {
   std::vector<device::WorkerFigures> workers;
   const auto add = [&workers](const device::WorkerFigures& worker) {
     if (!std::ranges::contains(workers, worker.name,
@@ -192,7 +192,7 @@ std::vector<device::WorkerFigures> WorkersOf(
     }
   };
   std::ranges::for_each(frame.commit.workers, add);
-  for (const delegate::ProductStatistics& product : frame.products) {
+  for (const render::ProductStatistics& product : frame.products) {
     std::ranges::for_each(product.render.workers, add);
   }
   return workers;
@@ -211,7 +211,7 @@ void AddWorkers(Object& members, const std::vector<Item>& items,
 // The run's identity, with the render settings prim of `settings_path`
 // and the workers of `frame`.
 Value RunOf(const RunIdentity& run, const std::string& settings_path,
-            const delegate::FrameStatistics& frame) {
+            const render::FrameStatistics& frame) {
   Object members{
       {.name = "umbra", .value = run.umbra},
       {.name = "commit", .value = TextOrNull(run.commit)},
@@ -225,7 +225,7 @@ Value RunOf(const RunIdentity& run, const std::string& settings_path,
 
 // The load of the stage: its time, its layers and the prims a render
 // traverses, the layers' bytes on disk, and its IO.
-Value LoadOf(const delegate::LoadStatistics& load) {
+Value LoadOf(const render::LoadStatistics& load) {
   return Object{
       {.name = "seconds", .value = Seconds(load.time)},
       {.name = "layers", .value = load.layers},
@@ -240,7 +240,7 @@ Value LoadOf(const delegate::LoadStatistics& load) {
 }
 
 // The syncs of one type of prim: their count and their summed work.
-Value PrimSyncsOf(const delegate::PrimSyncStatistics& syncs) {
+Value PrimSyncsOf(const render::PrimSyncStatistics& syncs) {
   return Object{
       {.name = "prims", .value = syncs.prims},
       {.name = "work_seconds", .value = Seconds(syncs.work)},
@@ -249,12 +249,12 @@ Value PrimSyncsOf(const delegate::PrimSyncStatistics& syncs) {
 
 // The syncs of each type of prim of `sync`, under its key in
 // delegate::kPrimTypeNames.
-Value PrimTypesOf(const delegate::SyncStatistics& sync) {
+Value PrimTypesOf(const render::SyncStatistics& sync) {
   Object types;
-  types.reserve(delegate::kPrimTypes);
-  for (std::size_t type = 0; type < delegate::kPrimTypes; ++type) {
+  types.reserve(render::kPrimTypes);
+  for (std::size_t type = 0; type < render::kPrimTypes; ++type) {
     types.push_back({
-        .name = std::string(delegate::kPrimTypeNames.at(type).key),
+        .name = std::string(render::kPrimTypeNames.at(type).key),
         .value = PrimSyncsOf(sync.prim_types.at(type)),
     });
   }
@@ -263,7 +263,7 @@ Value PrimTypesOf(const delegate::SyncStatistics& sync) {
 
 // The dicings: the meshes, their work, wall and CPU time, and their
 // triangles before and after.
-Value DicingOf(const delegate::DicingStatistics& dicing) {
+Value DicingOf(const render::DicingStatistics& dicing) {
   return Object{
       {.name = "meshes", .value = dicing.meshes},
       {.name = "work_seconds", .value = Seconds(dicing.work)},
@@ -275,7 +275,7 @@ Value DicingOf(const delegate::DicingStatistics& dicing) {
 }
 
 // The bytes of the host copies, by kind.
-Value HostCopiesOf(const delegate::HostCopyStatistics& bytes) {
+Value HostCopiesOf(const render::HostCopyStatistics& bytes) {
   return Object{
       {.name = "points_bytes", .value = bytes.points},
       {.name = "indices_bytes", .value = bytes.indices},
@@ -289,7 +289,7 @@ Value HostCopiesOf(const delegate::HostCopyStatistics& bytes) {
 
 // The sync: its time, the prims it counted, the triangles and bytes of the
 // host copies, each type of prim's syncs, and the dicings.
-Value SyncOf(const delegate::SyncStatistics& sync) {
+Value SyncOf(const render::SyncStatistics& sync) {
   return Object{
       {.name = "seconds", .value = Seconds(sync.time)},
       {.name = "prims", .value = sync.prims},
@@ -303,7 +303,7 @@ Value SyncOf(const delegate::SyncStatistics& sync) {
 
 // One device's commit: its name, its whole time, and its figures (see
 // include/umbra/device/commit_figures.h).
-Value DeviceCommitOf(const delegate::DeviceCommitStatistics& device) {
+Value DeviceCommitOf(const render::DeviceCommitStatistics& device) {
   const device::CommitFigures& figures = device.figures;
   return Object{
       {.name = "name", .value = device.name},
@@ -334,7 +334,7 @@ Value WorkerCommitOf(const device::WorkerFigures& worker) {
 
 // The commit: its time, and each device's, in the devices' order, then
 // each worker's.
-Value CommitOf(const delegate::CommitStatistics& commit) {
+Value CommitOf(const render::CommitStatistics& commit) {
   Object members{
       {.name = "seconds", .value = Seconds(commit.time)},
       {.name = "devices", .value = ArrayOf(commit.by_device, DeviceCommitOf)},
@@ -345,7 +345,7 @@ Value CommitOf(const delegate::CommitStatistics& commit) {
 
 // One device's part of a product's render: its name, its passes and its
 // time rendering.
-Value DeviceRenderOf(const delegate::DeviceRenderStatistics& device) {
+Value DeviceRenderOf(const render::DeviceRenderStatistics& device) {
   return Object{
       {.name = "name", .value = device.name},
       {.name = "passes", .value = device.passes},
@@ -380,7 +380,7 @@ Value WorkerRenderOf(const device::WorkerFigures& worker) {
 
 // A product's render: its time, its samples per pixel, and each device's
 // part, in the devices' order, then each worker's.
-Value RenderOf(const delegate::RenderStatistics& render) {
+Value RenderOf(const render::RenderStatistics& render) {
   Object members{
       {.name = "seconds", .value = Seconds(render.time)},
       {.name = "samples_per_pixel", .value = render.samples_per_pixel},
@@ -392,7 +392,7 @@ Value RenderOf(const delegate::RenderStatistics& render) {
 
 // A product's merge of its films: its time, the films merged and the bytes
 // they hold.
-Value MergeOf(const delegate::MergeStatistics& merge) {
+Value MergeOf(const render::MergeStatistics& merge) {
   return Object{
       {.name = "seconds", .value = Seconds(merge.time)},
       {.name = "films", .value = merge.films},
@@ -401,7 +401,7 @@ Value MergeOf(const delegate::MergeStatistics& merge) {
 }
 
 // A product's denoise: its time and where it ran.
-Value DenoiseOf(const delegate::DenoiseStatistics& denoise) {
+Value DenoiseOf(const render::DenoiseStatistics& denoise) {
   return Object{
       {.name = "seconds", .value = Seconds(denoise.time)},
       {.name = "device", .value = denoise.device},
@@ -410,7 +410,7 @@ Value DenoiseOf(const delegate::DenoiseStatistics& denoise) {
 
 // A product's write: its time, the file's bytes on disk, its vars and
 // channels, how its pixels are compressed, and its IO.
-Value WriteOf(const delegate::WriteStatistics& write) {
+Value WriteOf(const render::WriteStatistics& write) {
   return Object{
       {.name = "seconds", .value = Seconds(write.time)},
       {.name = "bytes", .value = write.bytes},
@@ -425,7 +425,7 @@ Value WriteOf(const delegate::WriteStatistics& write) {
 }
 
 // A product's phases; its denoise only when it denoised.
-Value ProductOf(const delegate::ProductStatistics& product) {
+Value ProductOf(const render::ProductStatistics& product) {
   Object members{
       {.name = "file", .value = product.file},
       {.name = "pixels", .value = product.render.pixels},
@@ -441,7 +441,7 @@ Value ProductOf(const delegate::ProductStatistics& product) {
 }
 
 // The checkpoints written while the frame rendered.
-Value CheckpointsOf(const delegate::CheckpointStatistics& checkpoints) {
+Value CheckpointsOf(const render::CheckpointStatistics& checkpoints) {
   return Object{
       {.name = "seconds", .value = Seconds(checkpoints.time)},
       {.name = "written", .value = checkpoints.written},
@@ -462,10 +462,10 @@ Value HintFigureOf(double value) {
 
 // A hint the frame fired: its rule, the worker it is about when it is
 // about one, the figures it read, its finding and its remedy.
-Value HintOf(const delegate::Hint& hint) {
+Value HintOf(const render::Hint& hint) {
   Object figures;
   figures.reserve(hint.figures.size());
-  for (const delegate::HintFigure& figure : hint.figures) {
+  for (const render::HintFigure& figure : hint.figures) {
     figures.push_back(
         {.name = figure.name, .value = HintFigureOf(figure.value)});
   }
@@ -483,7 +483,7 @@ Value HintOf(const delegate::Hint& hint) {
 // `hints` last, when the frame fired any.
 Value LineOf(const RunIdentity& run, const std::string& settings_path,
              const delegate::Session& session) {
-  const delegate::FrameStatistics& frame = session.statistics();
+  const render::FrameStatistics& frame = session.statistics();
   Object members{
       {.name = "schema", .value = kSchema},
       {.name = "run", .value = RunOf(run, settings_path, frame)},

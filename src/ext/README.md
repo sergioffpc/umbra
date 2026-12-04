@@ -26,8 +26,12 @@ not link core.
 The OpenUSD bridge, `umbra::ext::usd`, initializes OpenUSD and its plugins,
 routes Tf's diagnostics into the log (`usd.h`), and opens stages for the
 render delegate, `umbra::delegate` (`src/delegate/`), with OpenUSD's
-errors and exceptions as `std::expected` (`stage.h`). The render
-delegate reads the scene through OpenUSD's and Hydra's own API.
+errors and exceptions as `std::expected` (`stage.h`). It reads a stage's
+render settings through the UsdRender schema, without Hydra, into umbra's
+plain types: the RenderSettings prim a render uses, its products with the
+framing they inherit, their vars, and the stage's time codes
+(`render_settings.h`), for a render node and a coordinator alike. The
+render delegate reads the scene through OpenUSD's and Hydra's own API.
 
 The OpenSubdiv bridge, `umbra::ext::opensubdiv`, routes OpenSubdiv's
 errors and warnings into the log and logs its version (`opensubdiv.h`).
@@ -148,7 +152,7 @@ over its sockets, which `apps/umbra` opens.
   copy of their type_info.
 - Its public headers expose only umbra types, never the library's, except
   the OpenUSD bridge's `stage.h`, which hands the render delegate the stage
-  it opens, the Embree bridge's `owners.h`, `errors.h`,
+  it opens, and its `render_settings.h`, which reads the stage it is given, the Embree bridge's `owners.h`, `errors.h`,
   `conversions.h` and `nonblocking.h`, which the CPU device builds and
   traces its BVHs with, and the CUDA and OptiX bridges' headers, which take
   and hand the GPU module the types of CUDA and OptiX.
