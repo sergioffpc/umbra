@@ -256,7 +256,11 @@ struct RunRequest {
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;
-  // Called as each frame's write starts, if set.
+  // Called as each frame's write starts, if set. umbra sets none: it is
+  // the tests' seam, which hold a frame's write to see the next frame's
+  // folds of its products wait for their films, a moment nothing else
+  // outside the run can reach, since the write runs on a thread of its
+  // own and takes what time it takes.
   FrameWriting writing;
   // Called with each frame's report, if set.
   FrameEnded frame_ended;
