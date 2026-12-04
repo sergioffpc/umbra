@@ -60,7 +60,14 @@ ADR 0022's control and data pair becomes one connection per render node:
 the films are authorized and sent in chunks, so block requests and
 heartbeats cross between two chunks and never wait behind a film
 (`include/umbra/remote/protocol.h`). The connection carries the run, the
-blocks and the films; no change set, no snapshot and no device state.
+blocks and the films; no change set, no snapshot and no device state. One
+thing of the scene does cross it, toward the coordinator: a render node's
+commit of a frame (`kCommitted`) carries, besides each device's fit, each
+product's view of the frame, its worldToCamera, worldToNDC and file pixel
+aspect ratio, which only a camera model gives and the coordinator, holding
+none, writes into the product's file
+(docs/adr/0035-only-the-render-node-renders.md). It is a few matrices per
+product and frame, not a message of its own.
 
 ## The loopback
 
