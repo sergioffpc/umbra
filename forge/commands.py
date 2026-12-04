@@ -820,6 +820,24 @@ def gate(options: Options) -> list[Step]:
     return [Call("forge.gate")]
 
 
+def trim_ccache(options: Options) -> list[Step]:
+    """Returns the step that evicts what the build did not use from ccache."""
+    del options  # Unused: --trim-ccache takes no options.
+    return [Call("forge.ci_caches", ["--trim"])]
+
+
+def prune_caches(options: Options) -> list[Step]:
+    """Returns the step that deletes the ccaches the run's supersede."""
+    del options  # Unused: --prune-caches takes no options.
+    return [Call("forge.ci_caches", ["--prune"])]
+
+
+def drop_caches(options: Options) -> list[Step]:
+    """Returns the step that deletes a closed pull request's caches."""
+    del options  # Unused: --drop-caches takes no options.
+    return [Call("forge.ci_caches", ["--drop"])]
+
+
 def third_party(options: Options) -> list[Step]:
     """Returns the step that checks the third-party versions manifest."""
     del options  # Unused: --third-party takes no options.
@@ -1659,7 +1677,7 @@ AUDIT = Command(
 CI = Command(
     "ci",
     "Check what CI checks of its run: the pull request, the jobs it needs"
-    " and their results.",
+    " and their results; keep its compiler caches.",
     (
         Flavor(
             "Check the branch name, title and commits of the run's pull"
@@ -1687,6 +1705,43 @@ CI = Command(
             gate,
             "--gate",
             flag=switch("--gate", "", "check the jobs the run needed"),
+            ci=True,
+        ),
+        Flavor(
+            "Evict from the local ccache every entry the build did not use,"
+            " before the cache is saved.",
+            trim_ccache,
+            "--trim-ccache",
+            flag=switch(
+                "--trim-ccache", "", "trim the ccache to what the build used"
+            ),
+            details=(
+                "An entry last used before ccache's statistics were zeroed,"
+                " just before the build, goes (see forge/ci_caches.py)."
+            ),
+        ),
+        Flavor(
+            "Delete the ccaches on the run's ref that its passing build jobs"
+            " saved newer ones of.",
+            prune_caches,
+            "--prune-caches",
+            flag=switch("--prune-caches", "", "delete the superseded ccaches"),
+            details=(
+                "It reads the jobs' results from NEEDS; gh authenticates with"
+                " GH_TOKEN, which needs actions: write."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Delete every cache of the closed pull request's merge ref.",
+            drop_caches,
+            "--drop-caches",
+            flag=switch(
+                "--drop-caches", "", "delete the pull request's caches"
+            ),
+            details=(
+                "gh authenticates with GH_TOKEN, which needs actions: write."
+            ),
             ci=True,
         ),
     ),

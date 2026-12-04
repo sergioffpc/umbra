@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# Deletes every cache of a pull request when it closes, merged or not: CI
+# saves them under the pull request's merge ref, refs/pull/<n>/merge, and
+# only that pull request restores them. Left to GitHub, they would hold part
+# of the repository's cache quota for a week, and could push out develop's,
+# which every new pull request starts from (see CONTRIBUTING.md, Daily
+# commands). The job runs python3 -m forge ci --drop-caches
+# (forge/ci_caches.py). A fork's or Dependabot's pull request gets a
+# read-only token, which cannot delete caches, so it is skipped there.
+name: caches
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  drop:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository
+      && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the pull request's caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge ci --drop-caches

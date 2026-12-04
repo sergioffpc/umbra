@@ -16,12 +16,16 @@ permissions:
   contents: read
 
 # The compiler cache of the build and sanitizer jobs, kept between runs by
-# actions/cache, one per preset and architecture (see CONTRIBUTING.md,
-# Daily commands), and the coverage job's, on amd64. Each holds at most
-# CCACHE_MAXSIZE, so that the eleven fit in the repository's cache quota. A
-# checkout gives every file a new modification time, which ccache would
-# otherwise take as a header changed during the compile, and look up each
-# file through its preprocessed source, more slowly.
+# actions/cache, one per preset, architecture and ref (see CONTRIBUTING.md,
+# Daily commands), and the coverage job's, on amd64. Each run saves a new
+# one: after a successful build, trimmed to the entries the build used, the
+# size of one build; the caches job then deletes the ones it supersedes, and
+# a closed pull request's go with it (caches.yml), so that develop's and
+# the open pull requests' fit in the repository's cache quota.
+# CCACHE_MAXSIZE is only a ceiling. A checkout gives every file a new
+# modification time, which ccache would otherwise take as a header changed
+# during the compile, and look up each file through its preprocessed source,
+# more slowly.
 env:
   CCACHE_MAXSIZE: 500M
   CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime
@@ -248,11 +252,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset debug
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -311,11 +320,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset release
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -462,11 +476,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset asan
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -522,11 +541,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset tsan
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -585,11 +609,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset rtsan
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -641,11 +670,16 @@ jobs:
         run: ccache --zero-stats
 
       - name: Build, test and report
+        id: build
         run: python3 -m forge coverage
 
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
 
       - name: Save the compiler cache
         if: always()
@@ -664,6 +698,47 @@ jobs:
           path: build/coverage/report/html/
           if-no-files-found: error
           retention-days: 14
+
+  # Keeps one compiler cache per preset and architecture on the run's ref:
+  # for each build, sanitizer or coverage job that passed, on every
+  # architecture it ran on, it deletes the older ccaches of its preset on
+  # the ref, of any image, once this run's is saved (see forge/ci_caches.py).
+  # A job that failed or was cancelled saved its cache untrimmed, and the one
+  # before stays until a successful run. It runs on the runner, where gh is, and is the only job of the
+  # workflow that can delete caches. A fork's or Dependabot's pull request
+  # gets a read-only token, so it is skipped there; its caches go when it
+  # closes, or when GitHub evicts them after a week unused.
+  caches:
+    needs:
+      - changes
+      - build-debug
+      - build-release
+      - sanitize-address
+      - sanitize-thread
+      - sanitize-realtime
+      - coverage
+    if: >-
+      always()
+      && needs.changes.outputs.cpp == 'true'
+      && (github.event_name != 'pull_request'
+          || (github.event.pull_request.head.repo.full_name == github.repository
+              && github.actor != 'dependabot[bot]'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the superseded compiler caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m forge ci --prune-caches
 
   # The one check the rulesets of develop and main require for the build and
   # sanitizer jobs, whichever architectures the event runs; it needs lint's

@@ -1422,7 +1422,8 @@ sanitizers for the rest. Every test has a time limit, and one that hangs
 fails with the stacks of its threads, which a debugger prints from inside
 the test process (`tests/main.cc`); every CI job has one too, so that a hang
 ends it. Each build job keeps its preset's compiler cache
-between runs, and the lint job clang-tidy's results, so that a change to
+between runs, trimmed to what the build used, one per preset, architecture
+and ref, so that the caches fit the repository's quota, and the lint job clang-tidy's results, so that a change to
 one file recompiles and re-analyses little more than that file. A push to
 `develop` also measures the coverage of every source file, for information
 and with no minimum. Every week the vulnerabilities workflow checks the
