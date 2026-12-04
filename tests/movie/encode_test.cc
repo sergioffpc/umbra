@@ -115,7 +115,11 @@ class EncodeTest : public ::testing::Test {
     return (directory_ / name).string();
   }
 
-  // Writes `spec` into the file `name`, and returns its path.
+  // Writes `spec` into the file `name`, and returns its path. Its channels
+  // are 32-bit floats, the format the pixels are given in: OpenImageIO
+  // converts them to another on its own thread pool, whose queue lies in a
+  // library ThreadSanitizer does not instrument, and the tsan preset would
+  // report the pool's tasks as races. What Encode reads is the same.
   [[nodiscard]] std::string Write(std::string_view name,
                                   const FrameSpec& spec) const {
     const std::string file = PathOf(name);
@@ -126,7 +130,7 @@ class EncodeTest : public ::testing::Test {
     const std::array<ext::oiio::ExrLayer, 1> layers = {{{
         .name = spec.layer,
         .channels = kChannels,
-        .format = ext::oiio::ChannelFormat::kHalf,
+        .format = ext::oiio::ChannelFormat::kFloat,
         .pixels = pixels,
     }}};
     const auto written = ext::oiio::WriteExr({
