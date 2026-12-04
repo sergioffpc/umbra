@@ -56,8 +56,9 @@ triaged and ordered:
   caches through a USD file format plugin
   ([#415](https://github.com/sergioffpc/umbra/issues/415)).
 - The film: the camera's physical exposure
-  ([#90](https://github.com/sergioffpc/umbra/issues/90)), LPE and primvar
-  render vars ([#97](https://github.com/sergioffpc/umbra/issues/97)).
+  ([#90](https://github.com/sergioffpc/umbra/issues/90)), LPE render vars
+  ([#97](https://github.com/sergioffpc/umbra/issues/97)) and primvar render
+  vars ([#550](https://github.com/sergioffpc/umbra/issues/550)).
 - Sampling: adaptive sampling
   ([#233](https://github.com/sergioffpc/umbra/issues/233)), and an
   evaluation of Open PGL path guiding

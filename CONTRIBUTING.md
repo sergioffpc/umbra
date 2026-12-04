@@ -462,9 +462,11 @@ test ends sooner, at its own time limit (see [Testing
 policy](#testing-policy)).
 
 The rulesets of `develop` and `main` require `gate` in place of those
-jobs: a matrix job that a pull request does not need is reported under its
-unexpanded name, such as `build-debug (${{ matrix.arch }})`, so a ruleset
-that named `build-debug (amd64)` would wait on it forever. `gate` runs on
+jobs and of lint: a matrix job that a pull request does not need is reported
+under its unexpanded name, such as `build-debug (${{ matrix.arch }})` or
+`lint (${{ matrix.arch }})` on a pull request that changes only
+documentation, so a ruleset that named `build-debug (amd64)` or
+`lint (amd64)` would wait on it forever. `gate` runs on
 every pull request, after `changes`, `image`, the build and sanitizer
 jobs and `lint`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
 or was skipped and fails when one failed or was cancelled.
@@ -1384,12 +1386,12 @@ A pull request keeps the documents in step with the code it changes:
   job, a rule), it updates this document.
 - A module's README follows its module.
 
-Every pull request must pass the required CI jobs: conventions, image,
-`lint (amd64)`, which checks the formatting and the target graph too,
-`build-debug (amd64)`, `sanitize-address (amd64)` and
-`sanitize-thread (amd64)`, third-party and,
-on release and hotfix pull requests into `main`, release and release-image
-on both architectures.
+Every pull request must pass the checks the rulesets require:
+conventions, image, third-party and `gate`, which passes only when lint
+(which checks the formatting and the target graph too) and the build and
+sanitizer jobs the pull request needs passed or were skipped (see
+[Daily commands](#daily-commands)). Release and hotfix pull requests into
+`main` must also pass release and release-image on both architectures.
 
 ## Releases
 
