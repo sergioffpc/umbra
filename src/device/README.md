@@ -74,10 +74,8 @@ Public headers (`include/umbra/device/`):
   render pass writes after the render.
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
-  after a batch when a display or a checkpoint raises a `CopyRequest`,
-  which says who raised it (`CopyAsker`), ringing the request's bell as
-  it answers it, and `MergeFilms`
-  merges the devices' films into the render buffers, the mean of their
+  after a batch when a render node's partial film raises a `CopyRequest`,
+  and `MergeFilms` merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
