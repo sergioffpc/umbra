@@ -133,7 +133,7 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
 }
 
 // A render node lost mid-frame sends no figures of it: its entry in the
-// frame's report, and in its line of stats.jsonl, says it was lost and
+// frame's report, and in its stats.<frame>.json, says it was lost and
 // holds what the coordinator measured alone: the passes folded from its
 // films, the bytes it sent, the passes that returned, and why. The other
 // render node's carries the figures it sent as the run ended.

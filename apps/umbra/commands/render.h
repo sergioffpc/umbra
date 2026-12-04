@@ -14,7 +14,7 @@
 // nodes, folds the partial films they send back, denoises the products
 // that ask for it through Open Image Denoise, on the CPU, and writes them
 // as OpenEXR files (include/umbra/render/product_file.h); with --stats, it
-// writes each frame's figures to a JSON Lines report
+// writes each frame's figures to a JSON file of its own
 // (apps/umbra/stats_report.h) in the run directory. With --display, it
 // also shows the frames in tev as they render (apps/umbra/tev.h).
 //
@@ -136,15 +136,16 @@ inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
                      "default port: 14158)"),
     cli::ValueOption('\0', "root", "dir", {},
                      "the directory of the run directories, "
-                     "<dir>/<scene>/<settings> (default: renders)"),
+                     "<dir>/<scene>/<settings>/<frames> (default: "
+                     "renders)"),
     cli::FlagOption('\0', "overwrite",
                     "delete everything in the run directory first"),
     cli::FlagOption('\0', "resume",
                     "continue the suspended or failed run whose "
                     "checkpoint is in the run directory"),
     cli::FlagOption('\0', "stats",
-                    "also write each frame's figures to stats.jsonl "
-                    "in the run directory"),
+                    "also write each frame's figures to "
+                    "stats.<frame>.json in the run directory"),
     cli::FlagOption('\0', "no-checkpoint",
                     "write no checkpoint of the frame in progress"),
     cli::ValueOption('\0', "checkpoint-interval", "duration", {},

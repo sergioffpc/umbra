@@ -55,7 +55,7 @@ Public headers (`include/umbra/render/`):
   before it accepts it; and what differs when they are not the same. Its
   tests are in `tests/render/`.
 - `report_json.h`: the JSON of each struct of the frame statistics and of
-  a hint, as the report of a render, `stats.jsonl`, writes it, local or
+  a hint, as the report of a render, `stats.<frame>.json`, writes it, local or
   distributed, through the JSON bridge, `umbra::ext::json`.
 - `hints.h`: the hints a frame's figures fire, with the state of the
   system, when they show that the render waited on something outside umbra:

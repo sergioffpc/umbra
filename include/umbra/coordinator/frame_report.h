@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // What the coordinator says of each frame of a distributed render, once it
-// is over: its summary line, its line of the report (`stats.jsonl`) and its
-// hints. The coordinator alone writes them, from what it measured itself,
-// the films it folded and the products it wrote, and from each render
-// node's own figures (kFigures, include/umbra/remote/render_node_figures.h)
+// is over: its summary line, its object of the report
+// (`stats.<frame>.json`) and its hints. The coordinator alone writes them, from
+// what it measured itself, the films it folded and the products it wrote, and
+// from each render node's own figures (kFigures,
+// include/umbra/remote/render_node_figures.h)
 // (docs/adr/0023-phases-are-timed-and-reported.md).
 //
 // A frame is over once its products are written and every render node that
@@ -20,7 +21,7 @@
 //   frame N   ──── folds ───┐ kFrame N+1
 //   write N                 └─ denoise, write ─┐
 //   figures of N            ◄── kFigures ──    ├─► the report of N:
-//                                              ┘   summary, line, hints
+//                                              ┘   summary, file, hints
 //
 // The summary line (info) names the render nodes and devices that rendered
 // the frame and its passes, the slowest sync and commit with their render
@@ -150,12 +151,12 @@ struct FrameReport {
 // The summary line of `report`: see the file's description.
 [[nodiscard]] std::string SummaryLine(const FrameReport& report);
 
-// The entry of `node` in `render_nodes` of the report's line: its every
+// The entry of `node` in `render_nodes` of the report's object: its every
 // raw figure, device by device, and what the coordinator measured; for one
 // lost, `lost: true` and what the coordinator measured alone.
 [[nodiscard]] ext::json::Value RenderNodeOf(const RenderNodeFrame& node);
 
-// The members of `report`'s line of the report, which its writer puts
+// The members of `report`'s object in the report, which its writer puts
 // after the schema's version and the run's identity: the frame, its times,
 // the coordinator's peak RSS, the products, `render_nodes`, and `hints`
 // when it fired any.

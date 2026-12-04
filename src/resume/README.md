@@ -20,11 +20,13 @@ writes a local run's checkpoint every interval while it renders
 
 Public headers (`include/umbra/resume/`):
 
-- `run_directory.h`: `RunDirectory`, `<root>/<scene>/<settings>/`; the
-  checks before anything slow, that a new run can start there
-  (`CheckRunDirectory`), that `--resume` finds a checkpoint there
-  (`CheckResumable`) and that `umbra encode` finds a completed run there
-  (`CheckCompletedRun`); `PrepareRunDirectory`, which creates it or, for
+- `run_directory.h`: `RunDirectory`, `<root>/<scene>/<settings>/<frames>/`,
+  its frames named by `FramesName` and read back by `ParseFramesName`
+  (`1-24`, `1-24x2`), under `SettingsDirectory`; the checks before
+  anything slow, that a new run can start there (`CheckRunDirectory`),
+  that `--resume` finds a checkpoint there (`CheckResumable`), and the
+  completed run directories of frames whose frames `umbra encode` joins
+  (`CompletedRuns`); `PrepareRunDirectory`, which creates it or, for
   `--overwrite`, deletes every entry in it and nothing outside it; and
   `CheckFrameTokens`, which refuses a run of several frames whose products
   would write each frame over the last.

@@ -2,7 +2,10 @@
 
 This decision is revised by
 docs/adr/0030-a-run-writes-into-its-own-directory.md, under which `--stats`
-takes no file and writes `stats.jsonl` in the run's directory.
+takes no file and writes one `stats.<frame>.json` per frame in the run's
+directory, beside the frame's images: each file holds the one JSON object
+that was a line of the JSON Lines report below, and is written whole, then
+renamed into place.
 
 This decision settles how umbra measures the phases of a render and reports
 them: on stderr, at the levels of

@@ -6,7 +6,8 @@ the figures of its own report.
 A macro case is a phase of a render of one scene as a user runs it,
 ``umbra render <scene> --stats``, from the process's start to its end: it
 adds no timer of its own and reads only the report that --stats writes,
-stats.jsonl (docs/adr/0023-phases-are-timed-and-reported.md). So what it
+one stats.<frame>.json per frame in the run directory
+(docs/adr/0023-phases-are-timed-and-reported.md). So what it
 measures is what a user's render reports, the cost of starting the
 process, of OpenUSD's plugins and of the devices included.
 
@@ -111,7 +112,7 @@ STEADY = "steady"
 CLUSTER = "cluster"
 CLUSTER_SCENES = ("animated",)
 
-# A report's lines of one run, one per frame.
+# A report's frames of one run, in their order.
 Run = Sequence[Mapping[str, Any]]
 
 
@@ -285,7 +286,7 @@ def fold(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
     Args:
         prefix: The cases' name before the phase: "macro/cloud/cpu".
-        runs: The report's lines of each run kept.
+        runs: The report's frames of each run kept.
     """
     cases = []
     for phase in PHASES:
@@ -339,7 +340,7 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
     Args:
         prefix: The cases' name before cold or warm:
             "macro/forest/gpu/denoise".
-        runs: The report's lines of each run kept, a frame each.
+        runs: The report's frames of each run kept.
 
     Raises:
         MacroError: A frame's product did not denoise.
@@ -407,7 +408,7 @@ def steady(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
     Args:
         prefix: The case's name before ``steady``: "macro/animated/cpu".
-        runs: The report's lines of each run kept.
+        runs: The report's frames of each run kept.
     """
     if not runs or any(len(run) < 2 for run in runs):
         return []
@@ -522,7 +523,8 @@ def render(
 ) -> list[dict[str, Any]]:
     """Renders `scene` once with --stats into a run directory of its own,
     on `devices`, or on a cluster of render nodes on this machine for None
-    (forge/bench_cluster.py), and returns its report's lines.
+    (forge/bench_cluster.py), and returns its report's frames, in their
+    order.
 
     Raises:
         MacroError: umbra failed, or wrote no report.
@@ -559,31 +561,35 @@ def render(
             raise MacroError(
                 f"umbra render {scene.name} exited with status {status}"
             )
-        reports = list(root.glob("*/*/stats.jsonl"))
-        if len(reports) != 1:
-            raise MacroError(f"umbra render {scene.name} wrote no stats.jsonl")
-        return read_report(reports[0])
+        # <root>/<scene>/<settings>/<frames>/: one run directory.
+        runs = list(root.glob("*/*/*/"))
+        if len(runs) != 1:
+            raise MacroError(
+                f"umbra render {scene.name} wrote no run directory"
+            )
+        return read_report(runs[0])
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
 
-def read_report(path: pathlib.Path) -> list[dict[str, Any]]:
-    """Returns the lines of a --stats report.
+def read_report(run: pathlib.Path) -> list[dict[str, Any]]:
+    """Returns the frames of the --stats report in the run directory `run`,
+    in the order of their time codes: each stats.<frame>.json is one frame,
+    a JSON object. A frame of the default time, whose time code is null,
+    comes first.
 
     Raises:
-        MacroError: It holds no line, or a line that is not JSON.
+        MacroError: It holds no frame's file, or one that is not JSON.
     """
-    try:
-        lines = [
-            json.loads(text)
-            for text in path.read_text(encoding="utf-8").splitlines()
-            if text.strip()
-        ]
-    except (OSError, json.JSONDecodeError) as error:
-        raise MacroError(f"{path}: unreadable report: {error}") from error
-    if not lines:
-        raise MacroError(f"{path}: the report holds no frame")
-    return lines
+    frames = []
+    for path in run.glob("stats*.json"):
+        try:
+            frames.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError) as error:
+            raise MacroError(f"{path}: unreadable report: {error}") from error
+    if not frames:
+        raise MacroError(f"{run}: the run wrote no stats.<frame>.json")
+    return sorted(frames, key=lambda frame: frame.get("frame") or 0)
 
 
 def measure(

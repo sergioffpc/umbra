@@ -99,6 +99,15 @@ void LogEncoded(const std::filesystem::path& file,
       core::FormatBytes(encoded.written.bytes));
 }
 
+// `directories`, each quoted, separated by commas: "'a', 'b'".
+std::string QuotedList(std::span<const std::filesystem::path> directories) {
+  std::string list;
+  for (const std::filesystem::path& directory : directories) {
+    list += std::format("{}'{}'", list.empty() ? "" : ", ", directory.string());
+  }
+  return list;
+}
+
 // The sequences of `movies`, each checked by movie::ReadSequence with
 // `layer`, or, when it is empty, the movie's own default layer. Fails
 // naming the product whose frames are refused, or that has no default
@@ -117,9 +126,11 @@ std::expected<std::vector<umbra::movie::Sequence>, Error> ReadSequences(
     }
     auto sequence = umbra::movie::ReadSequence(movie.frames, shown);
     if (!sequence.has_value()) {
-      return std::unexpected(Error(sequence.error().code(),
-                                   std::format("encode: {}: {}", movie.product,
-                                               sequence.error().message())));
+      return std::unexpected(
+          Error(sequence.error().code(),
+                std::format("encode: {}, of the frames in {}: {}",
+                            movie.product, QuotedList(movie.directories),
+                            sequence.error().message())));
     }
     sequences.push_back(std::move(*sequence));
   }
@@ -136,22 +147,23 @@ struct EncodePlan {
 };
 
 // The plan of `request`: reads the scene's render settings, finds its run
-// directory and each product's frames there, and checks all of them before
-// anything is encoded. Reports its error and gives its exit code when it
-// fails: a usage error for a run or frames it refuses, a failure when the
-// scene or a file cannot be read.
+// directories of frames and each product's frames in them, and checks all of
+// them before anything is encoded. Reports its error and gives its exit code
+// when it fails: a usage error for a run or frames it refuses, a failure when
+// the scene or a file cannot be read.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   const auto plan = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!plan.has_value()) {
     return std::unexpected(Failure(plan.error()));
   }
-  const std::filesystem::path directory =
-      resume::RunDirectory(request.root, request.scene, plan->settings);
-  if (auto completed = resume::CheckCompletedRun(directory, request.root);
-      !completed.has_value()) {
-    return std::unexpected(Refused(completed.error()));
+  const std::filesystem::path settings =
+      resume::SettingsDirectory(request.root, request.scene, plan->settings);
+  const auto runs = resume::CompletedRuns(settings, request.root);
+  if (!runs.has_value()) {
+    return std::unexpected(Refused(runs.error()));
   }
-  auto movies = PlanMovies(*plan, request.scene, directory, request.overwrite);
+  auto movies =
+      PlanMovies(*plan, request.scene, settings, *runs, request.overwrite);
   if (!movies.has_value()) {
     return std::unexpected(Refused(movies.error()));
   }
