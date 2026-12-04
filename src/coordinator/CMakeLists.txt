@@ -9,15 +9,23 @@ umbra_add_module(
   coordinator
   EXCEPTIONS
   SOURCES
+  checkpoints.cc
+  cluster_map.cc
   coordinator.cc
   film_display.cc
   film_fold.cc
+  frame_report.cc
+  members.cc
+  pass_ledger.cc
   product_progress.cc
   products.cc
   DEPENDS
   core
   cluster
   device
+  ext::json
+  ext::oiio
   remote
   render
+  resume
   ext::usd)

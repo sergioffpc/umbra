@@ -8,11 +8,18 @@
 // run, the frames, the blocks of passes and the partial films do.
 //
 //   coordinator                                  render node
-//   kRun: scene, settings, frames, T     ──────►  opens the stage
-//                                        ◄──────  kJoin: host, devices, load
-//   kAccepted                            ──────►
-//   kFrame: number, time code, products  ──────►  syncs, commits
-//                                        ◄──────  kCommitted
+//   kRun: scene, settings, frames, T,    ──────►  opens the stage
+//         the current frame
+//                                        ◄──────  kJoin: host, devices,
+//                                                 the stage's identity, load
+//                                                 (or kLeave: why it cannot
+//                                                 open the stage)
+//   kAccepted, or kRefused: why          ──────►
+//   kFrame: number, time code, products  ──────►  commits the frame it
+//                                                 synced while the one
+//                                                 before rendered
+//                                        ◄──────  kCommitted: each device
+//                                                 fit or sat out
 //                                        ◄──────  kBlockRequest: the frame
 //   kBlock: product frame, passes        ──────►  its feed takes them
 //          ...                                    the product's last block
@@ -22,7 +29,19 @@
 //                                        ◄──────  kFilmHeader, kFilmChunk...
 //                                        ◄──────  kHeartbeat, every second:
 //                                                 the passes finished
+//   kHeartbeat, every second             ──────►
+//   kFrame: the next frame               ──────►
+//                                        ◄──────  kFigures: the frame
+//                                                 before's figures
+//   kStop: leave cleanly                 ──────►  sends its films, then
+//                                        ◄──────  kLeave: why, and the
+//                                                 error, when it cannot
+//                                                 go on or is asked to
+//                                                 stop; its figures, when
+//                                                 it leaves cleanly
 //   kEnd, after the last frame           ──────►
+//                                        ◄──────  kFigures: the last
+//                                                 frame's
 //
 // A product frame, one render product at one frame, is named on the wire
 // by the frame's number in the run and the product's index in the
@@ -62,6 +81,8 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -115,6 +136,9 @@ struct NodeJoin {
   std::string host;
   // The devices it renders on, in its order.
   std::vector<NodeDevice> devices;
+  // The identity of the stage it opened, which the coordinator compares
+  // with its own.
+  render::StageIdentity identity;
   // How long opening the stage took it.
   std::chrono::nanoseconds load_time{};
 };
@@ -135,10 +159,29 @@ struct FrameAnnouncement {
   std::vector<std::string> products;
 };
 
+// Whether a frame's render data fit a device's memory.
+enum class DeviceFit : std::uint8_t {
+  // It fit: the device renders the frame.
+  kFits,
+  // It did not: the device sits the frame out, rendering none of its
+  // passes, which is no error.
+  kSatOut,
+};
+
+// One device's commit of a frame, as kCommitted reports it.
+struct DeviceCommit {
+  // See DeviceFit.
+  DeviceFit fit = DeviceFit::kFits;
+  // The bytes it holds after the commit; 0 when unknown.
+  std::uint64_t held_bytes = 0;
+};
+
 // kCommitted: the render node's devices have committed the frame.
 struct CommittedFrame {
   // The frame's number.
   std::uint32_t frame = 0;
+  // Each device's commit, in the order kJoin gave the devices.
+  std::vector<DeviceCommit> devices;
 };
 
 // kBlockRequest: the render node asks for passes of the current frame.
@@ -201,6 +244,18 @@ struct FilmChunk {
   std::span<const std::byte> bytes;
 };
 
+// kLeave: the render node leaves the run.
+struct NodeLeave {
+  // Why, for the coordinator's warning.
+  std::string reason;
+  // The error that made it leave, as a device that failed gave it; empty
+  // for none.
+  std::string message;
+  // The figures of the frame it leaves, when it leaves cleanly, its films
+  // sent; none otherwise.
+  std::optional<RenderNodeFigures> figures;
+};
+
 // Sends the message on `connection`; fails as Connection::Send does.
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const RunMessage& run);
@@ -221,7 +276,11 @@ struct FilmChunk {
 [[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const FilmGrant& grant);
 [[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const NodeLeave& leave);
+[[nodiscard]] std::expected<void, core::Error> Send(
     cluster::Connection& connection, const NodeHeartbeat& heartbeat);
+[[nodiscard]] std::expected<void, core::Error> Send(
+    cluster::Connection& connection, const RenderNodeFigures& figures);
 
 // A partial film going out, one message at a time, so that a sender may
 // send others between two of its messages: its header, then its planes, the
@@ -287,7 +346,11 @@ class FilmSender {
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmGrant, core::Error> ReadFilmGrant(
     std::span<const std::byte> payload);
+[[nodiscard]] std::expected<NodeLeave, core::Error> ReadLeave(
+    std::span<const std::byte> payload);
 [[nodiscard]] std::expected<NodeHeartbeat, core::Error> ReadHeartbeat(
+    std::span<const std::byte> payload);
+[[nodiscard]] std::expected<RenderNodeFigures, core::Error> ReadFigures(
     std::span<const std::byte> payload);
 [[nodiscard]] std::expected<FilmHead, core::Error> ReadFilmHead(
     std::span<const std::byte> payload);

@@ -29,8 +29,10 @@
 #include <expected>
 #include <format>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -95,10 +97,15 @@ colorio::LoggingLevel OcioLoggingLevel() {
   return colorio::LOGGING_LEVEL_WARNING;
 }
 
+// Whether $OCIO names a config.
+bool IsOcioSet() {
+  return colorio::IsEnvVariablePresent("OCIO") &&
+         !std::string_view(colorio::GetEnvVariable("OCIO")).empty();
+}
+
 // The config $OCIO names, or the built-in CG one.
 colorio::ConstConfigRcPtr LoadConfig() {
-  if (colorio::IsEnvVariablePresent("OCIO") &&
-      !std::string_view(colorio::GetEnvVariable("OCIO")).empty()) {
+  if (IsOcioSet()) {
     return colorio::Config::CreateFromEnv();
   }
   return colorio::Config::CreateFromBuiltinConfig(kDefaultConfig);
@@ -155,6 +162,22 @@ std::expected<void, Error> Initialize() {
         std::format("OpenColorIO: cannot load the config: {}", error.what())));
   }
   return {};
+}
+
+std::expected<ConfigText, Error> CurrentConfig() {
+  try {
+    const colorio::ConstConfigRcPtr config = colorio::GetCurrentConfig();
+    std::ostringstream text;
+    config->serialize(text);
+    return ConfigText{
+        .source = IsOcioSet() ? std::string(colorio::GetEnvVariable("OCIO"))
+                              : std::string(kDefaultConfig),
+        .text = std::move(text).str(),
+    };
+  } catch (const std::exception& error) {
+    return std::unexpected(Error(ErrorCode::kUnavailable,
+                                 std::format("OpenColorIO: {}", error.what())));
+  }
 }
 
 std::expected<std::string, Error> ColorSpaceName(std::string_view name) {

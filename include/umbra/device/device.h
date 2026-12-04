@@ -71,10 +71,16 @@ enum class DeviceKind : std::uint8_t {
   kGpu,
 };
 
+// The name of `kind` ("cpu", "gpu"), which its devices' names start with
+// and the reports name it by.
+[[nodiscard]] constexpr std::string_view DeviceKindName(DeviceKind kind) {
+  return kind == DeviceKind::kCpu ? "cpu" : "gpu";
+}
+
 // The name of a device: "cpu<index>" for the CPU device of NUMA node
 // `index`, "gpu<index>" for the device of the GPU of CUDA ordinal `index`.
 [[nodiscard]] inline std::string DeviceName(DeviceKind kind, int index) {
-  return std::format("{}{}", kind == DeviceKind::kCpu ? "cpu" : "gpu", index);
+  return std::format("{}{}", DeviceKindName(kind), index);
 }
 
 // What a render needs, besides a Device, of the device that drives the
@@ -106,8 +112,13 @@ class Device {
 
   // Copies what `changes` gives into its own memory and builds or updates
   // its render data from it, dropping what it built from the prims removed.
-  // It reads `changes` only during the call. Fails with the cause when it
-  // cannot: the render then stops.
+  // It reads `changes` only during the call. Fails with kResourceExhausted
+  // when the frame's render data does not fit its memory: it then sits the
+  // frame out, rendering none of its products, which is no error, and
+  // takes the next frame's change set as the change from this frame's, so
+  // that it keeps the record of what `changes` gave, if not its render
+  // data. Fails with the cause when it cannot otherwise: the render then
+  // stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;
 

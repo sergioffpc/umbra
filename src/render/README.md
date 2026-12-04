@@ -10,13 +10,20 @@ which holds no scene, will own these steps. It denoises through the OIDN
 bridge, `umbra::ext::oidn`, writes the products' OpenEXR files through the
 OpenImageIO one, `umbra::ext::oiio`, and depends on `core`, `device`, whose
 figures of a commit and of a worker the frame's figures hold, and those
-bridges.
+bridges; it reads the color configuration through the OpenColorIO one,
+`umbra::ext::ocio`, and writes the report's JSON through the JSON one,
+`umbra::ext::json`.
 
 Public headers (`include/umbra/render/`):
 
 - `render_product.h`: a render product as a render writes it, its file,
   framing, samples per pixel and render vars, and a product rendered, its
-  vars' pixels.
+  vars' pixels; and a product and its vars as authored, before the render
+  converts them, which the run's plan reads.
+- `checkpoint.h`: a run's states, what asks it to suspend or cancel
+  (`RunControl`), and what its checkpoint holds, each product frame's film
+  with the ranges of its passes, which the render delegate takes from its
+  devices and a coordinator from its folded films, and `resume` writes.
 - `render_vars.h`: what a render var of each source is, in one table: the
   name of its AOV, the source a device renders for it, its channels and
   whether the denoise reads it; how a RenderVar prim's sourceType,
@@ -42,6 +49,14 @@ Public headers (`include/umbra/render/`):
   render, and from the coordinator's folded film on a distributed one.
 - `frame_summary.h`: the info lines that sum up a frame and a render of
   several frames, and the host's peak RSS.
+- `stage_identity.h`: what makes two processes render the same scene: a
+  digest of each layer of the stage and of the color configuration, which
+  a checkpoint records and a coordinator compares with each render node's
+  before it accepts it; and what differs when they are not the same. Its
+  tests are in `tests/render/`.
+- `report_json.h`: the JSON of each struct of the frame statistics and of
+  a hint, as the report of a render, `stats.jsonl`, writes it, local or
+  distributed, through the JSON bridge, `umbra::ext::json`.
 - `hints.h`: the hints a frame's figures fire, with the state of the
   system, when they show that the render waited on something outside umbra:
   each rule, its thresholds, and the remedy it gives. Its tests are in

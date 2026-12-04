@@ -104,6 +104,11 @@ class RenderTask final : public pxr::HdTask {
     resumed_ = resumed;
   }
 
+  // Has each frame it begins go to the devices as `commit` says: at once,
+  // or held until asked (FrameInProgress::Hold); at once until this is
+  // called.
+  void SetFrameCommit(FrameCommit commit) { commit_ = commit; }
+
   // Runs after the sprims sync and before the rprims: reads the render tags
   // of the settings, then has the delegate choose the shutter and the
   // dicing view and place the lights, in that order, as each depends on
@@ -198,6 +203,8 @@ class RenderTask final : public pxr::HdTask {
   device::ProductPasses* UMBRA_NULLABLE passes_;
   // What asks the run to stop, if anything; it outlives it.
   const RunControl* UMBRA_NULLABLE control_ = nullptr;
+  // See SetFrameCommit.
+  FrameCommit commit_ = FrameCommit::kOnceSynced;
   // See SetResumed.
   const CheckpointFrame* UMBRA_NULLABLE resumed_ = nullptr;
   // See SetFrame; null before.

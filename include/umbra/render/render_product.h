@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -92,6 +93,10 @@ using device::MotionBlur;
 
 // An image file the render writes, an EXR whose layers are its vars.
 struct RenderProduct {
+  // The path of its RenderProduct prim ("/Render/beauty"), or of the
+  // RenderSettings prim for the implicit product of settings that name
+  // none: what names it on the wire of a distributed render.
+  std::string path;
   // The file, its productName resolved against the render's directory
   // unless absolute, with its frame expanded
   // ("renders/shot010/final/beauty.0012.exr").
@@ -149,6 +154,26 @@ struct RenderedProduct {
   const RenderProduct* product;
   // One per var of the product, in its order.
   std::vector<RenderedVar> vars;
+};
+
+// A render var as authored, before the render converts it.
+struct PlannedVar {
+  // The RenderVar prim's name, its layer's name in the product's file.
+  std::string name;
+  // What it holds, from its sourceType and sourceName; none for a var
+  // umbra leaves out.
+  std::optional<RenderVarSource> source;
+};
+
+// A render product as authored, before the render converts it.
+struct PlannedProduct {
+  // The RenderProduct prim's path ("/Render/beauty").
+  std::string path;
+  // Its productName, its frame tokens unexpanded (see ExpandFrame in
+  // include/umbra/render/outputs.h); empty when unauthored.
+  std::string name;
+  // Its orderedVars, in their order.
+  std::vector<PlannedVar> vars;
 };
 
 }  // namespace umbra::render

@@ -112,6 +112,20 @@ namespace umbra::ext::ocio {
 // loaded or is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
+// The current config, as two processes compare it.
+struct ConfigText {
+  // Where it was read from: $OCIO's value, or the built-in config's URI
+  // when $OCIO is unset or empty.
+  std::string source;
+  // Its text, as OpenColorIO writes it: the same for the same config,
+  // wherever its file lies.
+  std::string text;
+};
+
+// The current config of the process, as ConfigText holds it. Fails with
+// kUnavailable when OpenColorIO cannot load or write it.
+[[nodiscard]] std::expected<ConfigText, core::Error> CurrentConfig();
+
 // The name in the current config of the color space named, or aliased,
 // `name` ("srgb_texture" gives "sRGB Encoded Rec.709 (sRGB)" in the
 // built-in config). Fails with kNotFound when the config has no such color

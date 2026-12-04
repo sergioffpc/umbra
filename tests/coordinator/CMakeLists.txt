@@ -10,9 +10,14 @@ umbra_add_test(
   umbra_coordinator_tests
   SOURCES
   blocks_test.cc
+  cluster_map_test.cc
+  checkpoints_test.cc
   coordinator_test.cc
   display_test.cc
   film_fold_test.cc
+  frame_report_test.cc
+  losses_test.cc
+  pass_ledger_test.cc
   product_progress_test.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
   DEPENDS
@@ -22,11 +27,13 @@ umbra_add_test(
   device
   device::cpu
   ext::embree
+  ext::json
   ext::ocio
   ext::oiio
   ext::usd
   remote
-  render)
+  render
+  resume)
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_coordinator_tests PRIVATE work)

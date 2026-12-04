@@ -6,7 +6,7 @@
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
 // docs/adr/0030-a-run-writes-into-its-own-directory.md). This file owns its
 // layout. What a checkpoint holds, and why, is in
-// include/umbra/delegate/checkpoint.h.
+// include/umbra/render/checkpoint.h.
 //
 // The file has one part per render var of each product of each frame in
 // progress, at most two (docs/adr/0027-devices-run-one-frame-ahead.md),
@@ -60,9 +60,9 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/session.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/render/checkpoint.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -80,7 +80,7 @@ struct CheckpointIdentity {
   // The render settings prim's path.
   std::string settings;
   // A digest of every layer of the stage.
-  std::vector<delegate::LayerDigest> layers;
+  std::vector<render::LayerDigest> layers;
 };
 
 // The scene at `path`, as the command line gives it, by its canonical path:
@@ -92,11 +92,6 @@ struct CheckpointIdentity {
 // cannot be resolved.
 [[nodiscard]] std::string CanonicalScenePath(std::string_view path);
 
-// The digests of `layers`: of each one's file, or of its text. Fails when a
-// file cannot be read.
-[[nodiscard]] std::expected<std::vector<delegate::LayerDigest>, core::Error>
-DigestLayers(std::span<const delegate::LayerSource> layers);
-
 // The frames in progress a checkpoint holds at most.
 inline constexpr std::int32_t kMostFramesInProgress = 2;
 
@@ -107,7 +102,7 @@ inline constexpr std::int32_t kMostFramesInProgress = 2;
 // ext::oiio::WriteMultipartExr does.
 [[nodiscard]] std::expected<ext::oiio::ExrWritten, core::Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
-    std::span<const delegate::CheckpointFrame> frames);
+    std::span<const render::CheckpointFrame> frames);
 
 // Removes the checkpoint at `path`, if any, with its temporary file: the
 // run has completed or is cancelled. Fails with kUnavailable when a file

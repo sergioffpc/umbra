@@ -152,9 +152,11 @@ class FrameInProgress final : public ProductEvents {
   // keeps the commit's figures and logs each device's and each worker's
   // line. Without a phase, it keeps the figures alone.
   void StartCommit(std::unique_ptr<core::ProgressPhase> UMBRA_NULLABLE phase);
-  // The commit's figures, once every device has committed; empty
-  // otherwise, as when a commit failed or never started.
+  // The commit's figures, once every device has committed or sat the
+  // frame out; empty otherwise, as when a commit failed or never started.
+  // Take leaves them empty; Read leaves them as they are.
   [[nodiscard]] render::CommitStatistics TakeCommitStatistics();
+  [[nodiscard]] render::CommitStatistics ReadCommitStatistics() const;
 
   // Keeps what its commit gave: settings_, parameters_ and changes_.
   void Adopt(RenderSettings settings, device::FrameParameters parameters,
@@ -193,11 +195,24 @@ class FrameInProgress final : public ProductEvents {
   // `pipeline` outlives the frame. Called at most once, after Adopt.
   void HandTo(FramePipeline& pipeline UMBRA_LIFETIME_CAPTURE_BY_THIS,
               std::vector<ProductRender> renders);
-  // Whether HandTo has handed it: the devices commit and render it.
-  [[nodiscard]] bool IsHanded() const { return pipeline_ != nullptr; }
+  // HandTo in two steps: Hold keeps `renders` for `pipeline`, and Hand
+  // adds the frame to it, so that the devices commit the frame only when
+  // asked, while the frame before renders. Hand does nothing for a frame
+  // not held, or handed already.
+  void Hold(FramePipeline& pipeline UMBRA_LIFETIME_CAPTURE_BY_THIS,
+            std::vector<ProductRender> renders);
+  void Hand();
+  // Whether it is handed: the devices commit and render it.
+  [[nodiscard]] bool IsHanded() const { return handed_ == Handed::kYes; }
+  // Whether it is held and not handed yet.
+  [[nodiscard]] bool IsHeld() const {
+    return pipeline_ != nullptr && handed_ == Handed::kNo;
+  }
 
   // `device` moves to the frame: it commits the change set, which is
-  // timed and counted. On the device's thread.
+  // timed and counted, or sits the frame out when its render data does not
+  // fit it (kResourceExhausted, counted as committed). On the device's
+  // thread.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       device::Device& device) override;
   // ProductEvents': each tells the product's render pass. Finished also
@@ -214,8 +229,9 @@ class FrameInProgress final : public ProductEvents {
   enum class HostCopies : std::uint8_t { kHeld, kFreed };
 
   // Waits until every device has committed the frame, or never will, then
-  // frees the host copies if it has not. Only for the frame begun last:
-  // the frame pipeline waits on the frame it was given last.
+  // frees the host copies if it has not; does nothing for a frame held and
+  // not handed, whose change set no device has yet. Only for the frame
+  // begun last: the frame pipeline waits on the frame it was given last.
   void AwaitCommitted();
   // Frees the host copies, once: further calls do nothing.
   void FreeHostCopies() UMBRA_EXCLUDES(host_copies_mutex_);
@@ -249,8 +265,11 @@ class FrameInProgress final : public ProductEvents {
   // a checkpoint shares it under the owner's lock. Null before
   // BeginProgress.
   FrameProgress* UMBRA_NULLABLE progress_ = nullptr;
-  // The pipeline HandTo handed it to; null until then.
+  // The pipeline it is held for, or handed to; null until then.
   FramePipeline* UMBRA_NULLABLE pipeline_ = nullptr;
+  // Whether it is added to pipeline_.
+  enum class Handed : std::uint8_t { kNo, kYes };
+  Handed handed_ = Handed::kNo;
   // Guards host_copies_: the last device to commit frees the host copies
   // on its thread, the calling thread when no device will.
   std::mutex host_copies_mutex_;

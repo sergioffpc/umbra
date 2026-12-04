@@ -24,8 +24,9 @@
 // any, right after the first, or the resumed run would have no frame to
 // take them up in. The frames before the oldest were written, and are
 // skipped. What the resumed run then does with the frames in progress, at
-// most two, is the render delegate's (include/umbra/delegate/session.h,
-// Session::Resume).
+// most two, is the render's: the render delegate's
+// (include/umbra/delegate/session.h, Session::Resume), or the coordinator's
+// (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 
 #ifndef UMBRA_RESUME_RESUME_H_
 #define UMBRA_RESUME_RESUME_H_
@@ -39,7 +40,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/checkpoint.h"
+#include "umbra/render/checkpoint.h"
 #include "umbra/resume/checkpoint_file.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -52,7 +53,7 @@ struct StoredCheckpoint {
   CheckpointIdentity identity;
   // Its frames in progress, the oldest first, one or two, each with the
   // textures the devices held.
-  std::vector<delegate::CheckpointFrame> frames;
+  std::vector<render::CheckpointFrame> frames;
 };
 
 // Reads the checkpoint at `path`, written by WriteCheckpoint. Fails with

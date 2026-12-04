@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the checkpoint of the frames in progress is taken; what it holds is in
-// include/umbra/delegate/checkpoint.h.
+// include/umbra/render/checkpoint.h.
 //
 // 1. Under each frame's lock in turn, it raises a copy request of every
 //    product rendering, of every frame in progress.

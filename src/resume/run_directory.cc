@@ -29,7 +29,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
-#include "umbra/delegate/session.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra::resume {
 namespace {
@@ -134,11 +134,11 @@ std::filesystem::path RunDirectory(std::string_view root,
 }
 
 std::expected<void, Error> CheckFrameTokens(
-    std::span<const delegate::PlannedProduct> products, std::uint64_t frames) {
+    std::span<const render::PlannedProduct> products, std::uint64_t frames) {
   if (frames < 2) {
     return {};
   }
-  for (const delegate::PlannedProduct& product : products) {
+  for (const render::PlannedProduct& product : products) {
     if (!product.name.contains("$F")) {
       return std::unexpected(
           Error(ErrorCode::kInvalidArgument,

@@ -41,7 +41,7 @@
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
 //     CheckpointStatistics  written, bytes            while it rendered
 //
-// The checkpoints of a run (include/umbra/delegate/checkpoint.h) are written
+// The checkpoints of a run (include/umbra/render/checkpoint.h) are written
 // by a thread of their own while the frame renders, so the caller that
 // writes the products keeps theirs in the frame's statistics too, as it
 // ends the frame.
@@ -271,11 +271,21 @@ struct SyncStatistics {
 
 // The commit of one device, as the device counted it: what each figure
 // means is in include/umbra/device/commit_figures.h.
+// Whether a frame's render data fit a device's memory.
+enum class CommitFit : std::uint8_t {
+  // It fit: the device renders the frame.
+  kFits,
+  // It did not: the device sits the frame out, rendering none of it.
+  kSatOut,
+};
+
 struct DeviceCommitStatistics {
   // The device's name ("cpu0", "gpu0").
   std::string name;
   // What its commit did, read once its commit returned.
   device::CommitFigures figures;
+  // See CommitFit.
+  CommitFit fit = CommitFit::kFits;
 };
 
 // The commit of a frame: the change set copied into every device's memory,
@@ -308,6 +318,11 @@ struct DeviceRenderStatistics {
   // batch taken to its film handed to the host, the slowest device's being
   // about the render's.
   PhaseTime time{};
+  // Of that time, how long it waited for passes it did not have yet: on a
+  // render node, for a block from the coordinator, or for the product's
+  // end (include/umbra/remote/render_node.h); none on a local render,
+  // whose counter never keeps a device waiting.
+  PhaseTime waiting{};
 };
 
 // The render of a product: its sample passes, taken by every device from

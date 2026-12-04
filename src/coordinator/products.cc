@@ -170,6 +170,7 @@ std::expected<RenderProduct, Error> Convert(
   if (!framed.has_value()) {
     return std::unexpected(framed.error());
   }
+  framed->path = product.path;
   framed->vars = VarsOf(product);
   if (framed->vars.empty()) {
     return std::unexpected(
@@ -200,6 +201,7 @@ std::expected<RenderProduct, Error> Implicit(
   if (!framed.has_value()) {
     return std::unexpected(framed.error());
   }
+  framed->path = settings.path;
   framed->vars.push_back({
       .name = "color",
       .source = render::RenderVarSource::kColor,

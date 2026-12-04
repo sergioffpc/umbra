@@ -16,6 +16,7 @@ umbra_add_test(
   frames_ahead_test.cc
   late_worker_test.cc
   protocol_test.cc
+  render_node_frames_test.cc
   render_node_heartbeat_test.cc
   render_node_test.cc
   checkpoint_copies_test.cc
@@ -23,6 +24,7 @@ umbra_add_test(
   DEPENDS
   remote
   device
-  cluster)
+  cluster
+  render)
 target_include_directories(umbra_remote_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/remote")

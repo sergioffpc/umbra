@@ -190,26 +190,32 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                       .settings = {},
                                       .directory = out.string(),
                                       .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
                                       .display = &display,
+                                      .writing = {},
+                                      .frame_ended = {},
                                   });
   });
   auto link = network.Connect(cluster::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
   cluster::Connection& connection = *link->control;
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(remote::Send(connection,
-                           remote::NodeJoin{
-                               .host = "scripted",
-                               .devices = {{.name = "cpu0",
-                                            .kind = device::DeviceKind::kCpu,
-                                            .memory_bytes = 0}},
-                               .load_time = {},
-                           })
-                  .has_value());
+  ASSERT_TRUE(
+      remote::Send(connection,
+                   remote::NodeJoin{
+                       .host = "scripted",
+                       .devices = {{.name = "cpu0",
+                                    .kind = device::DeviceKind::kCpu,
+                                    .memory_bytes = 0}},
+                       .identity = *StageIdentityOf((*local)->scene().string()),
+                       .load_time = {},
+                   })
+          .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
-  ASSERT_TRUE(
-      remote::Send(connection, remote::CommittedFrame{.frame = 0}).has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::CommittedFrame{.frame = 0, .devices = {{}}})
+                  .has_value());
 
   // The beauty in two films, 1 then 3 everywhere: its mean goes from 1 to
   // 2.5. The aux, whose film folds while the beauty shows, in one.
@@ -219,6 +225,9 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   SendFilm(connection, aux, {{.first = 0, .end = 2}}, kAuxFloats, 7.0F);
   SendFilm(connection, beauty, {{.first = 1, .end = 4}}, kBeautyFloats, 3.0F);
   Expect(connection, cluster::MessageKind::kEnd);
+  // A render node that sends no figures and closes: the coordinator waits
+  // for none.
+  connection.Close();
   coordinating.join();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 

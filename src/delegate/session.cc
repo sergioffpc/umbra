@@ -196,6 +196,8 @@ struct Session::State {
   // Where the products' passes come from, when not from counters of their
   // own; see LoadOptions::passes.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
+  // When a frame goes to the devices; see LoadOptions::commit.
+  FrameCommit commit = FrameCommit::kOnceSynced;
   // What the prims count their syncs into: the phase of the frame syncing.
   internal::SyncCounter counter;
   // What the devices hold after the last commit, which the next commit's
@@ -230,6 +232,8 @@ struct Session::State {
   internal::FramesInProgress in_progress;
   // What the session keeps of the frame ended last.
   EndedFrame ended_frame;
+  // The settings synced() gives with no frame in progress: empty.
+  RenderSettings no_settings;
   // What runs a frame's sync, commit and tasks.
   pxr::HdEngine engine;
   // The task, the only one Execute runs.
@@ -485,6 +489,7 @@ std::expected<void, Error> BuildRenderIndex(Session::State& state,
       *state.delegate, state.inputs.settings, state.denoise_device,
       state.display, state.passes);
   state.task->SetRunControl(state.control);
+  state.task->SetFrameCommit(state.commit);
   state.tasks = {state.task};
   return {};
 }
@@ -839,6 +844,24 @@ std::expected<FrameEnd, Error> Session::FinishFrame() {
   return ended;
 }
 
+std::expected<render::CommitStatistics, Error> Session::CommitFrame() {
+  internal::FrameInProgress* const UMBRA_NULLABLE newest =
+      state_->in_progress.Newest();
+  if (newest == nullptr) {
+    return std::unexpected(
+        Error(ErrorCode::kInternal, "no frame was started to commit"));
+  }
+  newest->Hand();
+  state_->in_progress.AwaitNewestCommitted();
+  return newest->ReadCommitStatistics();
+}
+
+const RenderSettings& Session::synced() const {
+  const internal::FrameInProgress* const UMBRA_NULLABLE newest =
+      state_->in_progress.Newest();
+  return newest != nullptr ? newest->settings() : state_->no_settings;
+}
+
 std::expected<void, Error> Session::AwaitCommitted() {
   if (state_->in_progress.Newest() == nullptr) {
     return std::unexpected(
@@ -1013,6 +1036,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
   state->denoise_device = render::DenoiseDeviceOf(gpus);
   state->display = display;
   state->passes = options.passes;
+  state->commit = options.commit;
   state->load = load;
   state->render_start = start;
   state->inputs = {

@@ -11,12 +11,13 @@
 //    one when it has left every frame added. Unless the render is halted,
 //    it commits the frame (ProductEvents::Commit), then counts itself
 //    committed, with what it does in the frame: render its products, leave
-//    them unstarted, once halted or its commit failed, or nothing, for a
-//    frame with none. It then enters the frame, taking what it does there,
-//    and does it, so that no wait for its commit lasts. One that leaves the
-//    products unstarted leaves them all without looking at the frame: it
-//    may have read that the render is halted before the halt, which marks
-//    the frames one by one, has reached this one.
+//    them unstarted, once halted, its commit failed or the frame does not
+//    fit it (kResourceExhausted: it sits the frame out, halting nothing),
+//    or nothing, for a frame with none. It then enters the frame, taking what
+//    it does there, and does it, so that no wait for its commit lasts. One that
+//    leaves the products unstarted leaves them all without looking at the
+//    frame: it may have read that the render is halted before the halt, which
+//    marks the frames one by one, has reached this one.
 // 1a. With remote workers, a device that renders one product at a time
 //    waits for the next frame on their bell
 //    (device::RemoteWorkers::return_bell), which they ring as passes come
@@ -1002,7 +1003,13 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, std::size_t index,
     return;
   }
   if (auto committed = frame.events().Commit(device); !committed.has_value()) {
-    Fail(index, std::move(committed.error()));
+    // A device the frame does not fit sits it out, which is no failure.
+    if (committed.error().code() == ErrorCode::kResourceExhausted) {
+      UMBRA_LOG_INFO(kDevice, "{} sits the frame out: {}", device.name(),
+                     committed.error().message());
+    } else {
+      Fail(index, std::move(committed.error()));
+    }
     frame.CountCommitted(index, FrameSchedule::Entry::kLeaves);
     return;
   }

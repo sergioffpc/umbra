@@ -35,6 +35,10 @@
 // wait, in the order they asked, keeping their passes in the film they will
 // send, so that no film waits whole in memory on either side and films fold
 // in the order they arrive.
+//
+// A run resumed from its checkpoint starts a product frame from the
+// checkpoint's film: it is the current film, holding its passes, and the
+// films of the passes it lacks fold into it as into any other.
 
 #ifndef UMBRA_COORDINATOR_FILM_FOLD_H_
 #define UMBRA_COORDINATOR_FILM_FOLD_H_
@@ -75,6 +79,14 @@ class FilmFold {
   // no film arriving, and no render node waiting. Fails with
   // kInvalidArgument for more floats than were reserved.
   [[nodiscard]] std::expected<void, core::Error> Start(std::uint64_t floats);
+
+  // Has the product frame just started hold `film`, the film of its
+  // checkpoint, of the passes of `folded`, as if one film of them had
+  // folded: a run resumed takes up its product frame there. Fails with
+  // kInvalidArgument, holding nothing, unless `film` is of the frame's
+  // floats and nothing is folded or arriving yet.
+  [[nodiscard]] std::expected<void, core::Error> Resume(
+      const device::PassRanges& folded, std::span<const float> film);
 
   // What a render node with a film ready is told.
   enum class Answer : std::uint8_t {

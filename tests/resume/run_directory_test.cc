@@ -23,8 +23,8 @@
 
 #include "scratch_directory.h"
 #include "umbra/core/error.h"
-#include "umbra/delegate/checkpoint.h"
-#include "umbra/delegate/session.h"
+#include "umbra/render/checkpoint.h"
+#include "umbra/render/render_product.h"
 #include "umbra/resume/checkpoint_file.h"
 #include "umbra/resume/resume.h"
 
@@ -137,7 +137,7 @@ TEST(RunDirectoryTest, ResumesOnlyADirectoryWithACheckpoint) {
 TEST(RunDirectoryTest, ADirectoryWithACheckpointIsWhatAResumeContinues) {
   const ScratchDirectory scratch;
   const std::filesystem::path checkpoint = scratch.path() / kCheckpointFile;
-  delegate::CheckpointProduct product{
+  render::CheckpointProduct product{
       .file = "beauty.1001.exr",
       .resolution = {1, 1},
       .data_origin = {0, 0},
@@ -146,7 +146,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointIsWhatAResumeContinues) {
       .ranges = {{.first = 0, .end = 2}},
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
-  const std::array<delegate::CheckpointFrame, 1> frames = {{
+  const std::array<render::CheckpointFrame, 1> frames = {{
       {.frame = 1001.0, .products = {product}, .files = {}},
   }};
   const CheckpointIdentity identity{
@@ -182,7 +182,7 @@ TEST(RunDirectoryTest, ACompletedRunHasNoCheckpoint) {
 }
 
 TEST(CheckFrameTokensTest, NeedsATokenInEveryProductOfSeveralFrames) {
-  const std::array<delegate::PlannedProduct, 2> products = {{
+  const std::array<render::PlannedProduct, 2> products = {{
       {.path = "/Render/beauty", .name = "beauty.$F4.exr", .vars = {}},
       {.path = "/Render/depth", .name = "depth.exr", .vars = {}},
   }};

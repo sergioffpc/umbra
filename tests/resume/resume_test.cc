@@ -31,7 +31,7 @@
 
 #include "scratch_directory.h"
 #include "umbra/core/error.h"
-#include "umbra/delegate/checkpoint.h"
+#include "umbra/render/checkpoint.h"
 #include "umbra/resume/checkpoint_file.h"
 
 namespace umbra::resume {
@@ -58,7 +58,7 @@ CheckpointIdentity RunIdentity() {
 
 // The size and modification time of the file at `path`, as a checkpoint
 // stamps it.
-delegate::FileStamp StampOf(const std::filesystem::path& path) {
+render::FileStamp StampOf(const std::filesystem::path& path) {
   struct stat status{};
   EXPECT_EQ(stat(path.c_str(), &status), 0) << path;
   constexpr std::int64_t kNanosecondsPerSecond = 1'000'000'000;
@@ -75,7 +75,7 @@ delegate::FileStamp StampOf(const std::filesystem::path& path) {
 // `frames`, the oldest first, the devices holding `files`.
 StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
                               const std::vector<std::optional<double>>& frames,
-                              const std::vector<delegate::FileStamp>& files) {
+                              const std::vector<render::FileStamp>& files) {
   StoredCheckpoint stored{.identity = identity, .frames = {}};
   for (const std::optional<double> frame : frames) {
     stored.frames.push_back({.frame = frame, .products = {}, .files = files});

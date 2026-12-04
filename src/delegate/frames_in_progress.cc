@@ -97,17 +97,21 @@ class CommitTally {
         by_device_(devices.size()),
         workers_(devices.size()) {}
 
-  // `device` has committed the frame, in `time`: counts it into the phase,
-  // and keeps its figures and its workers'; the last device ends the
-  // phase, keeps the commit's statistics and logs each device's and each
-  // worker's line. On the device's thread.
+  // `device` has committed the frame, in `time`, or sat it out, as `fit`
+  // says: counts it into the phase, and keeps its figures and its
+  // workers'; the last device ends the phase, keeps the commit's
+  // statistics and logs each device's and each worker's line. On the
+  // device's thread.
   [[nodiscard]] Count Add(const device::Device& device,
-                          std::chrono::steady_clock::duration time)
+                          std::chrono::steady_clock::duration time,
+                          render::CommitFit fit = render::CommitFit::kFits)
       UMBRA_EXCLUDES(mutex_);
 
   // The commit's statistics, once every device has committed; empty
-  // otherwise, as when a commit failed.
+  // otherwise, as when a commit failed. Take leaves it empty; Read leaves
+  // it as it is.
   [[nodiscard]] render::CommitStatistics Take() UMBRA_EXCLUDES(mutex_);
+  [[nodiscard]] render::CommitStatistics Read() UMBRA_EXCLUDES(mutex_);
 
  private:
   // Ends the phase, once every device has committed.
@@ -170,7 +174,8 @@ std::chrono::duration<double> FinishCommit(
 }  // namespace
 
 CommitTally::Count CommitTally::Add(const device::Device& device,
-                                    std::chrono::steady_clock::duration time) {
+                                    std::chrono::steady_clock::duration time,
+                                    render::CommitFit fit) {
   const auto index = static_cast<std::size_t>(std::ranges::distance(
       devices_.begin(), std::ranges::find(devices_, &device)));
   const std::scoped_lock lock(mutex_);
@@ -181,6 +186,7 @@ CommitTally::Count CommitTally::Add(const device::Device& device,
     by_device_.at(index) = render::DeviceCommitStatistics{
         .name = std::string(device.name()),
         .figures = device.last_commit(),
+        .fit = fit,
     };
     if (phase_ != nullptr) {
       phase_->Add(1);
@@ -225,6 +231,11 @@ render::CommitStatistics CommitTally::Take() {
   return std::exchange(statistics_, {});
 }
 
+render::CommitStatistics CommitTally::Read() {
+  const std::scoped_lock lock(mutex_);
+  return statistics_;
+}
+
 FrameInProgress::FrameInProgress(FramesInProgress& owner,
                                  std::optional<double> time)
     : owner_(&owner), time_(time), start_(std::chrono::steady_clock::now()) {
@@ -248,6 +259,10 @@ render::CommitStatistics FrameInProgress::TakeCommitStatistics() {
   return commit_ != nullptr ? commit_->Take() : render::CommitStatistics();
 }
 
+render::CommitStatistics FrameInProgress::ReadCommitStatistics() const {
+  return commit_ != nullptr ? commit_->Read() : render::CommitStatistics();
+}
+
 void FrameInProgress::Adopt(RenderSettings settings,
                             device::FrameParameters parameters,
                             std::shared_ptr<const device::ChangeSet> changes) {
@@ -264,11 +279,24 @@ void FrameInProgress::BeginProgress(std::vector<ProgressProduct> products) {
 
 void FrameInProgress::HandTo(FramePipeline& pipeline,
                              std::vector<ProductRender> renders) {
+  Hold(pipeline, std::move(renders));
+  Hand();
+}
+
+void FrameInProgress::Hold(FramePipeline& pipeline,
+                           std::vector<ProductRender> renders) {
   renders_ = std::move(renders);
   pipeline_ = &pipeline;
+}
+
+void FrameInProgress::Hand() {
+  if (pipeline_ == nullptr || handed_ == Handed::kYes) {
+    return;
+  }
+  handed_ = Handed::kYes;
   // A frame with no product is handed on too: the devices still commit it,
   // so that the next frame's change set finds them holding it.
-  pipeline.Add(renders_, *this);
+  pipeline_->Add(renders_, *this);
 }
 
 std::expected<void, core::Error> FrameInProgress::Commit(
@@ -280,10 +308,17 @@ std::expected<void, core::Error> FrameInProgress::Commit(
   const auto start = std::chrono::steady_clock::now();
   auto committed = device.Commit(*changes_);
   const auto time = std::chrono::steady_clock::now() - start;
+  // A device the frame does not fit sits it out: it counts as committed.
+  const bool sits_out =
+      !committed.has_value() &&
+      committed.error().code() == core::ErrorCode::kResourceExhausted;
   // The last device to commit frees the host copies: nothing reads them
   // from then on.
-  if (committed.has_value() && commit_ != nullptr &&
-      commit_->Add(device, time) == CommitTally::Count::kLast) {
+  if ((committed.has_value() || sits_out) && commit_ != nullptr &&
+      commit_->Add(
+          device, time,
+          sits_out ? render::CommitFit::kSatOut : render::CommitFit::kFits) ==
+          CommitTally::Count::kLast) {
     FreeHostCopies();
   }
   return committed;
@@ -305,6 +340,10 @@ void FrameInProgress::Finished(std::size_t index, ProductEnd end,
 }
 
 void FrameInProgress::AwaitCommitted() {
+  if (pipeline_ != nullptr && handed_ == Handed::kNo) {
+    // Held: no device has its change set yet, which views the host copies.
+    return;
+  }
   if (pipeline_ != nullptr) {
     pipeline_->AwaitCommitted();
   }
@@ -340,6 +379,11 @@ std::expected<FrameInProgress*, core::Error> FramesInProgress::Begin(
   // The frame before's change set views the host copies the sync rewrites.
   if (FrameInProgress* const UMBRA_NULLABLE newest = Newest();
       newest != nullptr) {
+    if (newest->IsHeld()) {
+      return std::unexpected(core::Error(
+          core::ErrorCode::kInternal,
+          "a frame begun while the frame before is held from the devices"));
+    }
     newest->AwaitCommitted();
   }
   const std::scoped_lock lock(mutex_);

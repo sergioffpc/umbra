@@ -24,9 +24,10 @@ Public headers (`include/umbra/delegate/`):
 - `render_settings.h`: the render settings the render uses, as the delegate
   reads them from the stage, whose render products and render vars are the
   render module's types (`include/umbra/render/render_product.h`).
-- `include/umbra/delegate/checkpoint.h`: how a run is asked to suspend or
-  cancel, `RunControl`, how its frames end, and what a checkpoint holds of
-  its frames in progress, at most two.
+- `include/umbra/delegate/checkpoint.h`: how the session stops a run and
+  takes its checkpoint from its devices, and how its frames end; the run's
+  stop requests, `RunControl`, and what a checkpoint holds are the render
+  module's (`include/umbra/render/checkpoint.h`), named here.
 
 Sources (`src/delegate/`):
 

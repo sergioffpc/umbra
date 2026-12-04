@@ -7,7 +7,7 @@
 // films. Several products render at once when a device that finds no pass
 // left in one moves to the next, of its frame or of the next frame, while
 // the others finish it (src/delegate/frame_render.h). What a checkpoint
-// holds, and why, is in include/umbra/delegate/checkpoint.h. Each frame in
+// holds, and why, is in include/umbra/render/checkpoint.h. Each frame in
 // progress owns its progress (src/delegate/frames_in_progress.h).
 //
 // The render tells a frame's progress as the frame goes: its products as it

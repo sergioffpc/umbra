@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Hamilton's method, as include/umbra/core/apportion.h describes it: each
+// part rounded down first, in whole seats, then the seats left given in
+// the order of the remainders, the largest first, a stable sort keeping a
+// tie in the parts' order. The remainders are kept exact, in units of
+// 1/whole of a seat, so that no float decides a tie.
+
+#include "umbra/core/apportion.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <numeric>
+#include <span>
+#include <vector>
+
+namespace umbra::core {
+
+std::vector<std::uint64_t> Apportion(std::span<const std::uint64_t> parts,
+                                     std::uint64_t whole, std::uint64_t seats) {
+  std::vector<std::uint64_t> given(parts.size(), 0);
+  if (whole == 0) {
+    return given;
+  }
+  // What each part loses in the rounding down, in 1/whole of a seat.
+  std::vector<std::uint64_t> remainders;
+  remainders.reserve(parts.size());
+  std::uint64_t handed = 0;
+  std::size_t index = 0;
+  for (const std::uint64_t part : parts) {
+    const std::uint64_t scaled = part * seats;
+    given.at(index) = scaled / whole;
+    remainders.push_back(scaled % whole);
+    handed += given.at(index);
+    ++index;
+  }
+  std::vector<std::size_t> order(parts.size());
+  std::ranges::iota(order, std::size_t{0});
+  std::ranges::stable_sort(order,
+                           [&remainders](std::size_t left, std::size_t right) {
+                             return remainders.at(left) > remainders.at(right);
+                           });
+  for (const std::size_t next : order) {
+    if (handed >= seats || remainders.at(next) == 0) {
+      break;
+    }
+    ++given.at(next);
+    ++handed;
+  }
+  return given;
+}
+
+}  // namespace umbra::core

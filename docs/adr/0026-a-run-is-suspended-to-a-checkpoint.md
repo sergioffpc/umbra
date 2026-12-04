@@ -7,6 +7,14 @@ checkpoint is the file `checkpoint` in the run's directory,
 `--checkpoint=none` is `--no-checkpoint`. It is revised by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which a checkpoint
 holds up to two frames in progress.
+It is revised by the distributed render of
+docs/adr/0035-only-the-render-node-renders.md and
+docs/adr/0036-frames-render-one-after-another.md, as **The checkpoint of a
+distributed render** below says: the coordinator writes the checkpoint from
+its own films, asks no render node for a copy, and holds one frame in it;
+a suspend stops every render node and waits for their films; and a run
+without a cluster that loses its last render node writes the checkpoint
+before it fails.
 
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred
@@ -179,6 +187,50 @@ docs/adr/0024-workers-find-their-coordinator-by-mdns.md. Pass `s` is the
 same computation wherever and whenever it runs, so the images of a resumed
 run are those of a run that never stopped, up to the rounding of the merge.
 The report of ADR 0023 appends to its file instead of truncating it.
+
+## The checkpoint of a distributed render
+
+In a distributed render (docs/adr/0035-only-the-render-node-renders.md) the
+coordinator holds one film per product frame, into which the render nodes'
+partial films fold as they arrive, every T or so. Everything a checkpoint
+needs is therefore on the coordinator: it writes each product's current
+film with the ranges of the passes folded into it, read between two folds,
+and asks no render node for a copy; a render node holds nothing a
+checkpoint needs beyond what its next film carries. The periodic
+checkpoint is written on a thread of the coordinator's own, with no
+message to any render node. What a render node rendered and had not sent
+when the coordinator crashed is lost, at most about T of its work. The
+format is unchanged.
+
+Frames render one after another
+(docs/adr/0036-frames-render-one-after-another.md): frame N is denoised and
+written while N+1 renders. The checkpoint holds one frame, the current
+one: a periodic checkpoint due while the frame before is written waits for
+its write to end, so that each frame is in its files or in the checkpoint,
+never half in each.
+
+The signals reach the coordinator alone:
+
+- **A suspend** hands out no more blocks, from the moment it is asked, and
+  sends every render node `kStop`. Each finishes the batches its devices
+  hold, sends its films, and leaves. Once every render node has left or is
+  lost, every film it sent folded, the coordinator writes the checkpoint
+  and the run ends, suspended. A render node that joins meanwhile is asked
+  to stop at once.
+- **A cancel** ends the run for every render node (`kEnd`) at once, and
+  deletes the checkpoint.
+- **The last render node lost**, in a run without a cluster to wait on for
+  another, writes the checkpoint before the run fails, so that `--resume`
+  takes it up.
+
+A resumed run starts at the checkpoint's frame, each product frame's film
+from the checkpoint's, and its ledger with the checkpoint's passes folded
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). The
+render nodes that render the passes it lacks, their number, and the
+cluster, may all differ from the first run's: a pass computes the same on
+any of them. The coordinator holds no device and reads no texture, so its
+checkpoint lists no file besides the layers, whose digests the coordinator
+computes as it opens the stage.
 
 ## Considered options
 

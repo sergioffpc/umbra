@@ -17,16 +17,21 @@
 // 3. load-io and write-io: the cgroup was stalled on IO (io.pressure) for
 //    a share of the phase, while umbra itself read or wrote (getrusage), or
 //    its file is on a network mount (statfs).
-// 4. network-buffer: for each worker of the commit and of each product's
-//    render, the time its connections spent moving bytes is a share of the
-//    phase, and this machine's kernel caps the data connection's buffer in
-//    that direction below the size umbra wants: the commit sends the change
-//    set, the render receives the film. A sender may have at most a
-//    receive window of bytes unacknowledged, so a buffer below the link's
-//    bandwidth-delay product caps the rate at buffer / round trip
+// 4. network-buffer: a render node's devices waited for passes while a
+//    film of theirs was still being sent, a share of their render time,
+//    and a kernel caps the connection's buffer below the size umbra wants.
+//    A film goes one at a time per product frame, and a product ends only
+//    once every pass of it is folded, so a film that crawls holds the
+//    devices up. A sender may have at most a receive window of bytes
+//    unacknowledged, so a buffer below the link's bandwidth-delay product
+//    caps the rate at buffer / round trip
 //    (include/umbra/cluster/tcp_transport.h).
-// 5. retransmissions: for each worker of each phase, the share of the TCP
-//    segments sent to it that were sent again.
+// 5. retransmissions: the share of the TCP segments sent to a render node
+//    over the frame that were sent again.
+// 6. too-few-passes: with P passes and D devices that fit, D − P devices
+//    get none, and each pass waits on one device alone: fewer devices,
+//    those of fewer render nodes, render the frame as fast. The remedy
+//    counts the render nodes that suffice, those of the most devices first.
 
 #include "umbra/render/hints.h"
 
@@ -35,8 +40,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,7 +51,6 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/system_figures.h"
-#include "umbra/device/worker_figures.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::render {
@@ -65,10 +69,6 @@ constexpr double kThrottledShare = 0.1;
 
 // The share of a phase blocked on IO from which it is a hint.
 constexpr double kBlockedShare = 0.5;
-
-// The share of a phase a worker's connections took from which a capped
-// buffer is a hint.
-constexpr double kNetworkShare = 0.5;
 
 // The share of segments sent again from which a link is a hint, and the
 // least count of them: a few in a short phase are noise.
@@ -140,7 +140,7 @@ std::optional<Hint> MemoryLimitHint(std::uint64_t peak_rss_bytes,
       kGibibyte));
   Hint hint{
       .rule = "memory-limit",
-      .worker = {},
+      .render_node = {},
       .figures =
           {
               CountFigure("major_faults", system.major_faults),
@@ -173,7 +173,7 @@ std::optional<Hint> CpuLimitHint(PhaseTime time,
   }
   return Hint{
       .rule = "cpu-limit",
-      .worker = {},
+      .render_node = {},
       .figures =
           {
               SecondsFigure("throttled_seconds", system.throttled),
@@ -262,7 +262,7 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
                         phase.file_system);
   return Hint{
       .rule = std::string(phase.rule),
-      .worker = {},
+      .render_node = {},
       .figures =
           {
               SecondsFigure("blocked_seconds", *phase.io.blocked),
@@ -281,145 +281,108 @@ std::optional<Hint> IoHint(const IoPhase& phase) {
   };
 }
 
-// Whether a phase of a distributed render sends to the workers or
-// receives from them, as most of its bytes go.
-enum class Flow : std::uint8_t {
-  // It sends: the commit's change set.
-  kSend,
-  // It receives: a product's films.
-  kReceive,
-};
+// The share of the render time, from which a render node's devices waiting
+// for their films on a capped buffer is a hint.
+constexpr double kFilmWaitShare = 0.1;
 
-// A phase in which workers took part, as the network rules read it.
-struct WorkerPhase {
-  // Its name in a sentence ("the commit").
-  std::string name;
-  // Which way most of its bytes go.
-  Flow flow = Flow::kSend;
-  // Its time.
-  PhaseTime time{};
-  // The workers' parts of it.
-  std::span<const device::WorkerFigures> workers;
-};
-
-// The bytes of `worker`'s part of `phase` that went the phase's way.
-std::uint64_t FlowBytesOf(const WorkerPhase& phase,
-                          const device::WorkerFigures& worker) {
-  return phase.flow == Flow::kSend ? worker.sent_bytes : worker.received_bytes;
-}
-
-// What the network-buffer hint of `worker`'s part of `phase` found, its
-// buffer capped at `ceiling`.
-std::string NetworkFinding(const WorkerPhase& phase,
-                           const device::WorkerFigures& worker,
-                           std::uint64_t ceiling) {
-  const bool sends = phase.flow == Flow::kSend;
-  const PhaseTime network = worker.network;
-  const std::uint64_t bytes = FlowBytesOf(phase, worker);
-  const auto rate = static_cast<std::uint64_t>(
-      ShareOf(static_cast<double>(bytes), network.count()));
-  return std::format(
-      "the connections to {} took {} of {}'s {} ({}%) {} {}, at {}/s; umbra "
-      "wants {} for the data connection's {} buffer, and this machine's "
-      "kernel caps it at {}.",
-      worker.name, core::FormatDuration(network), phase.name,
-      core::FormatDuration(phase.time),
-      PercentOf(ShareOf(network.count(), phase.time.count())),
-      sends ? "sending" : "receiving", core::FormatBytes(bytes),
-      core::FormatBytes(rate), core::FormatBytes(worker.buffer_wanted),
-      sends ? "send" : "receive", core::FormatBytes(ceiling));
-}
-
-// The network-buffer hint of `worker`'s part of `phase`; none when it does
-// not fire.
-std::optional<Hint> NetworkBufferHint(const WorkerPhase& phase,
-                                      const device::WorkerFigures& worker) {
-  const auto ceiling = phase.flow == Flow::kSend
-                           ? worker.send_buffer_ceiling
-                           : worker.receive_buffer_ceiling;
-  const PhaseTime network = worker.network;
-  if (phase.time < kShortestPhase ||
-      network.count() < kNetworkShare * phase.time.count() ||
-      !ceiling.has_value() || *ceiling >= worker.buffer_wanted) {
+// The network-buffer hint of `link`; none when it does not fire.
+std::optional<Hint> NetworkBufferHint(const NodeLink& link) {
+  if (link.rendering < kShortestPhase ||
+      link.film_wait.count() < kFilmWaitShare * link.rendering.count() ||
+      !link.buffer_ceiling.has_value() ||
+      *link.buffer_ceiling >= link.buffer_wanted) {
     return std::nullopt;
   }
   return Hint{
       .rule = "network-buffer",
-      .worker = worker.name,
+      .render_node = link.render_node,
       .figures =
           {
-              SecondsFigure("network_seconds", network),
-              SecondsFigure("phase_seconds", phase.time),
-              CountFigure("bytes", FlowBytesOf(phase, worker)),
-              CountFigure("buffer_wanted_bytes", worker.buffer_wanted),
-              CountFigure("buffer_ceiling_bytes", *ceiling),
+              SecondsFigure("film_wait_seconds", link.film_wait),
+              SecondsFigure("render_seconds", link.rendering),
+              CountFigure("received_bytes", link.received_bytes),
+              CountFigure("buffer_wanted_bytes", link.buffer_wanted),
+              CountFigure("buffer_ceiling_bytes", *link.buffer_ceiling),
           },
-      .finding = NetworkFinding(phase, worker, *ceiling),
+      .finding = std::format(
+          "the devices of {} waited {} of their {} of render ({}%) for a "
+          "film still being sent, {} received from it in the frame; umbra "
+          "wants {} for the connection's buffers, and a kernel caps them at "
+          "{}.",
+          link.render_node, core::FormatDuration(link.film_wait),
+          core::FormatDuration(link.rendering),
+          PercentOf(ShareOf(link.film_wait.count(), link.rendering.count())),
+          core::FormatBytes(link.received_bytes),
+          core::FormatBytes(link.buffer_wanted),
+          core::FormatBytes(*link.buffer_ceiling)),
       .remedy = std::format(
           "Raise the kernel's limits to the size umbra asks for, on this "
           "machine and on {}:\nsysctl -w net.core.rmem_max={} "
           "net.core.wmem_max={}",
-          worker.name, worker.buffer_wanted, worker.buffer_wanted),
+          link.render_node, link.buffer_wanted, link.buffer_wanted),
   };
 }
 
-// The retransmissions hint of `worker`'s part of `phase`; none when it
-// does not fire.
-std::optional<Hint> RetransmissionsHint(const WorkerPhase& phase,
-                                        const device::WorkerFigures& worker) {
-  const double share =
-      ShareOf(static_cast<double>(worker.segments_retransmitted),
-              static_cast<double>(worker.segments_sent));
-  if (worker.segments_retransmitted < kRetransmitted ||
+// The retransmissions hint of `link`; none when it does not fire.
+std::optional<Hint> RetransmissionsHint(const NodeLink& link) {
+  const double share = ShareOf(static_cast<double>(link.segments_retransmitted),
+                               static_cast<double>(link.segments_sent));
+  if (link.segments_retransmitted < kRetransmitted ||
       share < kRetransmittedShare) {
     return std::nullopt;
   }
   return Hint{
       .rule = "retransmissions",
-      .worker = worker.name,
+      .render_node = link.render_node,
       .figures =
           {
-              CountFigure("segments_sent", worker.segments_sent),
+              CountFigure("segments_sent", link.segments_sent),
               CountFigure("segments_retransmitted",
-                          worker.segments_retransmitted),
+                          link.segments_retransmitted),
           },
       .finding = std::format(
-          "{:.1f}% of the TCP segments sent to {} during {} were sent again "
-          "({} of {}); a healthy link sends almost none again.",
-          share * 100.0, worker.name, phase.name,
-          core::FormatCount(worker.segments_retransmitted),
-          core::FormatCount(worker.segments_sent)),
+          "{:.1f}% of the TCP segments sent to {} during the frame were "
+          "sent again ({} of {}); a healthy link sends almost none again.",
+          share * 100.0, link.render_node,
+          core::FormatCount(link.segments_retransmitted),
+          core::FormatCount(link.segments_sent)),
       .remedy =
           std::format("Check the link and its MTU, on this machine and on {}:\n"
                       "ethtool -S <interface> | grep -iE 'err|drop'\n"
                       "ip link show <interface>\ntracepath {}",
-                      worker.name, worker.name),
+                      link.render_node, link.render_node),
   };
 }
 
-// The phases of `frame` in which workers took part: the commit, then each
-// product's render; none without workers.
-std::vector<WorkerPhase> WorkerPhasesOf(const FrameStatistics& frame) {
-  std::vector<WorkerPhase> phases;
-  if (!frame.commit.workers.empty()) {
-    phases.push_back({
-        .name = "the commit",
-        .flow = Flow::kSend,
-        .time = frame.commit.time,
-        .workers = frame.commit.workers,
-    });
-  }
-  for (const ProductStatistics& product : frame.products) {
-    if (!product.render.workers.empty()) {
-      phases.push_back({
-          .name = std::format("the render of {}", product.file),
-          .flow = Flow::kReceive,
-          .time = product.render.time,
-          .workers = product.render.workers,
-      });
+// The fewest render nodes of `spread` whose devices, as they announced
+// them, are as many as its passes: those of the most devices first; at
+// least one.
+std::uint64_t RenderNodesThatSuffice(const PassSpread& spread) {
+  std::vector<std::uint64_t> devices = spread.announced;
+  std::ranges::sort(devices, std::greater<>());
+  std::uint64_t taken = 0;
+  std::uint64_t nodes = 0;
+  for (const std::uint64_t count : devices) {
+    if (taken >= spread.passes && nodes > 0) {
+      break;
     }
+    taken += count;
+    ++nodes;
   }
-  return phases;
+  return std::max<std::uint64_t>(nodes, 1);
+}
+
+// The remedy of the too-few-passes hint of `spread`.
+std::string TooFewPassesRemedy(const PassSpread& spread) {
+  const std::uint64_t nodes = RenderNodesThatSuffice(spread);
+  return std::format(
+      "Join fewer render nodes to --cluster: {} {} of the most devices "
+      "{} for {} {};\nor spread the frames over machines, with "
+      "--frames=A..B on each.",
+      core::FormatCount(nodes),
+      core::Plural(nodes, "render node", "render nodes"),
+      nodes == 1 ? "suffices" : "suffice", core::FormatCount(spread.passes),
+      core::Plural(spread.passes, "pass", "passes"));
 }
 
 // Appends `hint` to `hints`, when there is one.
@@ -468,22 +431,43 @@ std::vector<Hint> HintsOf(const FrameStatistics& frame,
   Add(hints, MemoryLimitHint(frame.peak_rss_bytes, context.system));
   Add(hints, CpuLimitHint(frame.time, context.system));
   AddIoHints(frame, context, hints);
-  const std::vector<WorkerPhase> phases = WorkerPhasesOf(frame);
-  for (const WorkerPhase& phase : phases) {
-    for (const device::WorkerFigures& worker : phase.workers) {
-      Add(hints, NetworkBufferHint(phase, worker));
-    }
-  }
-  for (const WorkerPhase& phase : phases) {
-    for (const device::WorkerFigures& worker : phase.workers) {
-      Add(hints, RetransmissionsHint(phase, worker));
-    }
-  }
   return hints;
 }
 
+std::vector<Hint> LinkHintsOf(const NodeLink& link) {
+  std::vector<Hint> hints;
+  Add(hints, NetworkBufferHint(link));
+  Add(hints, RetransmissionsHint(link));
+  return hints;
+}
+
+std::optional<Hint> TooFewPassesHint(const PassSpread& spread) {
+  if (spread.passes >= spread.devices || spread.render < kShortestPhase) {
+    return std::nullopt;
+  }
+  const std::uint64_t idle = spread.devices - spread.passes;
+  return Hint{
+      .rule = "too-few-passes",
+      .render_node = {},
+      .figures =
+          {
+              CountFigure("passes", spread.passes),
+              CountFigure("devices", spread.devices),
+              CountFigure("idle_devices", idle),
+          },
+      .finding = std::format(
+          "the frame has {} {} for {} devices that fit it: {} {} had none "
+          "to render.",
+          core::FormatCount(spread.passes),
+          core::Plural(spread.passes, "pass", "passes"),
+          core::FormatCount(spread.devices), core::FormatCount(idle),
+          core::Plural(idle, "device", "devices")),
+      .remedy = TooFewPassesRemedy(spread),
+  };
+}
+
 bool IsSameFinding(const Hint& hint, const Hint& other) {
-  return hint.rule == other.rule && hint.worker == other.worker;
+  return hint.rule == other.rule && hint.render_node == other.render_node;
 }
 
 std::string HintLine(const Hint& hint) {

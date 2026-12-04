@@ -133,6 +133,13 @@ on from one coordinator to the next
 docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
 _Avoid:_ node, render node, server
 
+**Stage identity**:
+What makes two processes render the same scene: the SHA-1 of each layer of
+the stage, by its identifier, and of the OpenColorIO config its colors
+convert through. A coordinator accepts a render node only when the identity
+of the stage it opened is its own, and a checkpoint records the layers'
+digests (docs/adr/0035-only-the-render-node-renders.md).
+
 **Block of passes**:
 A range of sample passes a worker takes from the coordinator's counter at
 once, large enough to keep its devices busy for about half a second. Its
@@ -165,7 +172,12 @@ coordinator takes one once the counter has no new pass, coming back to the
 product for it when it has already left it, its render data rebuilt to the
 product's frame when no device holds that frame any more
 (docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
-docs/adr/0027-devices-run-one-frame-ahead.md).
+docs/adr/0027-devices-run-one-frame-ahead.md). In a run of render nodes
+(docs/adr/0035-only-the-render-node-renders.md), every pass a render node
+lost or gone held, handed to it and in no film folded, returns to its
+product frame's ledger, and the next block asked for takes it first; a
+product frame ends on the render nodes only once every pass of it is
+folded, so that one of them is still there to take it.
 
 **Stint**:
 A worker's return to a product it has left, to render passes returned to
@@ -295,7 +307,9 @@ _Avoid:_ snapshot (a worker's snapshot is a change set)
 
 **Suspend**:
 Stopping a running run so that it can be resumed: its devices finish the
-batch each renders, and its frames in progress are written to its checkpoint
+batch each renders, and its frames in progress are written to its checkpoint;
+in a distributed render, every render node is asked to stop and sends its
+films, and the coordinator writes the checkpoint from its own
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
 

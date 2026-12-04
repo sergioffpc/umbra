@@ -39,6 +39,9 @@ Public headers (`include/umbra/core/`):
   are found and parsed once, for it and `io_wait.h`, in `src/core/cgroup.h`.
 - `number_format.h`: the durations, rates, sizes and counts umbra shows on
   stderr, whatever the locale.
+- `apportion.h`: shares of a whole rounded to whole numbers that still add
+  up, by Hamilton's method: the devices' percentages of a product's passes
+  and the cluster map's percentages.
 - `plural.h`: the words of a count in the messages logged ("1 mesh",
   "3 meshes").
 - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs (model,

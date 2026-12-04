@@ -3,6 +3,7 @@
 
 umbra_add_module(core
   SOURCES
+    apportion.cc
     cgroup.cc
     cpu_topology.cc
     error.cc

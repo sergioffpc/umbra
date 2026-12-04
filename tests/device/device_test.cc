@@ -94,6 +94,69 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
   EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
+// A feed that hands out `passes` passes one batch at a time, and before
+// every batch but the first waits `wait` for it, calling the device's idle
+// first, as a render node's feed waits for a block.
+class WaitingFeed final : public PassFeed {
+ public:
+  WaitingFeed(std::uint32_t passes, std::chrono::milliseconds wait)
+      : passes_(passes), wait_(wait) {}
+
+  PassBatch Take(std::uint32_t size) override {
+    const std::uint32_t first = next_;
+    next_ = std::min(passes_, next_ + size);
+    return {.first = first, .end = next_};
+  }
+
+  PassBatch TakeOrIdle(std::uint32_t size, FeedIdle& idle) override {
+    if (next_ > 0 && next_ < passes_) {
+      idle.BeforeWait();
+      std::this_thread::sleep_for(wait_);
+    }
+    return Take(size);
+  }
+
+ private:
+  std::uint32_t passes_;
+  std::chrono::milliseconds wait_;
+  std::uint32_t next_ = 0;
+};
+
+// A log that records no batch still counts the passes its device rendered
+// and the time it waited for its feed: a render node reports both for
+// every device, traced or not.
+TEST(BatchLogTest, CountsThePassesAndTheWaitsForTheFeedWithoutRecording) {
+  constexpr std::chrono::milliseconds kWait{20};
+  WaitingFeed feed(6, kWait);
+  PassCounter passes(6, feed);
+  BatchLog unrecorded;
+  int idles = 0;
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      2, unrecorded,
+      [](PassBatch /*batch*/) { return std::expected<void, std::string>(); },
+      [&idles] {
+        ++idles;
+        return std::expected<void, std::string>();
+      });
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_EQ(idles, 2);
+  EXPECT_EQ(unrecorded.passes(), 6U);
+  EXPECT_GE(unrecorded.waited(), 2 * kWait);
+  EXPECT_TRUE(unrecorded.records().empty());
+}
+
+// A counter of its own makes no device wait.
+TEST(BatchLogTest, CountsNoWaitWithoutAFeed) {
+  PassCounter passes(5);
+  BatchLog unrecorded;
+  const std::expected<void, std::string> rendered = passes.ForEachBatch(
+      2, unrecorded,
+      [](PassBatch /*batch*/) { return std::expected<void, std::string>(); });
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_EQ(unrecorded.passes(), 5U);
+  EXPECT_EQ(unrecorded.waited(), std::chrono::steady_clock::duration{});
+}
+
 TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {
   EXPECT_EQ(DeviceName(DeviceKind::kCpu, 1), "cpu1");
 }

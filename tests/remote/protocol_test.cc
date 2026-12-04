@@ -26,6 +26,8 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::remote {
 namespace {
@@ -65,20 +67,26 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->current_frame, 2U);
 }
 
-TEST(ProtocolTest, AJoinReadsBackWithItsDevices) {
+TEST(ProtocolTest, AJoinReadsBackWithItsDevicesAndItsIdentity) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  ASSERT_TRUE(Send(*pair.worker,
-                   NodeJoin{
-                       .host = "render-02",
-                       .devices = {{.name = "cpu0",
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 64},
-                                   {.name = "gpu0",
-                                    .kind = device::DeviceKind::kGpu,
-                                    .memory_bytes = 24}},
-                       .load_time = std::chrono::milliseconds(1500),
-                   })
-                  .has_value());
+  ASSERT_TRUE(
+      Send(*pair.worker,
+           NodeJoin{
+               .host = "render-02",
+               .devices = {{.name = "cpu0",
+                            .kind = device::DeviceKind::kCpu,
+                            .memory_bytes = 64},
+                           {.name = "gpu0",
+                            .kind = device::DeviceKind::kGpu,
+                            .memory_bytes = 24}},
+               .identity =
+                   {.layers = {{.identifier = "/shots/a.usda", .sha1 = "aaaa"},
+                               {.identifier = "anon:0x1", .sha1 = "bbbb"}},
+                    .color_config = {.source = "/ocio/config.ocio",
+                                     .sha1 = "cccc"}},
+               .load_time = std::chrono::milliseconds(1500),
+           })
+          .has_value());
 
   const auto join = ReadJoin(Next(*pair.coordinator, MessageKind::kJoin));
   ASSERT_TRUE(join.has_value()) << join.error().message();
@@ -87,6 +95,11 @@ TEST(ProtocolTest, AJoinReadsBackWithItsDevices) {
   EXPECT_EQ(join->devices.at(1).name, "gpu0");
   EXPECT_EQ(join->devices.at(1).kind, device::DeviceKind::kGpu);
   EXPECT_EQ(join->devices.at(1).memory_bytes, 24U);
+  ASSERT_EQ(join->identity.layers.size(), 2U);
+  EXPECT_EQ(join->identity.layers.at(1).identifier, "anon:0x1");
+  EXPECT_EQ(join->identity.layers.at(1).sha1, "bbbb");
+  EXPECT_EQ(join->identity.color_config.source, "/ocio/config.ocio");
+  EXPECT_EQ(join->identity.color_config.sha1, "cccc");
   EXPECT_EQ(join->load_time, std::chrono::milliseconds(1500));
 }
 
@@ -116,6 +129,142 @@ TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {
   ASSERT_TRUE(beat.has_value()) << beat.error().message();
   EXPECT_EQ(beat->frame, 3U);
   EXPECT_EQ(beat->finished, (std::vector<std::uint64_t>{12, 0, 5}));
+}
+
+TEST(ProtocolTest, ALeaveCarriesItsReasonAndTheError) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.worker, NodeLeave{.reason = "it failed to render frame 2",
+                                   .message = "gpu0: an illegal memory access",
+                                   .figures = {}})
+          .has_value());
+  const auto left = ReadLeave(Next(*pair.coordinator, MessageKind::kLeave));
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  EXPECT_EQ(left->reason, "it failed to render frame 2");
+  EXPECT_EQ(left->message, "gpu0: an illegal memory access");
+}
+
+// A render node's figures of frame 3: a load, a sync, a commit and two
+// devices, one that sat the frame out, with every kind of field set to a
+// value of its own, so that one read in the place of another shows.
+RenderNodeFigures SomeFigures() {
+  RenderNodeFigures figures;
+  figures.frame = 3;
+  render::LoadStatistics load;
+  load.time = std::chrono::duration<double>(1.5);
+  load.layers = 4;
+  load.prims = 1204;
+  load.io.blocked = std::chrono::duration<double>(0.25);
+  load.io.read_bytes = 4096;
+  figures.load = load;
+  figures.sync.time = std::chrono::duration<double>(2.25);
+  figures.sync.prims = 1180;
+  figures.sync.host_copies.cameras = 77;
+  figures.sync.prim_types.at(2).prims = 9;
+  figures.sync.dicing.triangles = 18'400'000;
+  figures.commit = std::chrono::duration<double>(0.5);
+  DeviceFigures cpu{
+      .name = "cpu0",
+      .fit = render::CommitFit::kFits,
+      .commit = {},
+      .products = {{.passes = 12,
+                    .time = std::chrono::duration<double>(3.0),
+                    .waiting = std::chrono::duration<double>(0.125)},
+                   {.passes = 4,
+                    .time = std::chrono::duration<double>(1.0),
+                    .waiting = {}}},
+      .waiting = std::chrono::duration<double>(0.375)};
+  cpu.commit.held_bytes = 1'288'490'188;
+  cpu.commit.top_level_time = std::chrono::duration<double>(0.004);
+  figures.devices = {cpu, DeviceFigures{.name = "gpu0",
+                                        .fit = render::CommitFit::kSatOut,
+                                        .commit = {},
+                                        .products = {},
+                                        .waiting = {}}};
+  figures.film_wait = std::chrono::duration<double>(0.0625);
+  figures.send_buffer_ceiling = 212'992;
+  figures.time = std::chrono::duration<double>(9.5);
+  figures.peak_rss_bytes = 10'522'669'875;
+  figures.system.major_faults = 1200;
+  figures.system.memory_limit = 8ULL << 30U;
+  figures.system.cpu_limit = 2.5;
+  figures.system.cpus = 32;
+  figures.scene_file_system = "nfs";
+  return figures;
+}
+
+// Expects `read` to be SomeFigures().
+void ExpectSomeFigures(const RenderNodeFigures& read) {
+  const RenderNodeFigures sent = SomeFigures();
+  EXPECT_EQ(read.frame, 3U);
+  ASSERT_TRUE(read.load.has_value());
+  EXPECT_EQ(read.load->time, sent.load->time);
+  EXPECT_EQ(read.load->prims, 1204U);
+  EXPECT_EQ(read.load->io.blocked, sent.load->io.blocked);
+  EXPECT_EQ(read.load->io.read_bytes, 4096U);
+  EXPECT_EQ(read.sync.time, sent.sync.time);
+  EXPECT_EQ(read.sync.prims, 1180U);
+  EXPECT_EQ(read.sync.host_copies.cameras, 77U);
+  EXPECT_EQ(read.sync.prim_types.at(2).prims, 9U);
+  EXPECT_EQ(read.sync.dicing.triangles, 18'400'000U);
+  EXPECT_EQ(read.commit, sent.commit);
+  ASSERT_EQ(read.devices.size(), 2U);
+  const DeviceFigures& cpu = read.devices.at(0);
+  EXPECT_EQ(cpu.name, "cpu0");
+  EXPECT_EQ(cpu.fit, render::CommitFit::kFits);
+  EXPECT_EQ(cpu.commit.held_bytes, 1'288'490'188U);
+  EXPECT_EQ(cpu.commit.top_level_time,
+            sent.devices.at(0).commit.top_level_time);
+  ASSERT_EQ(cpu.products.size(), 2U);
+  EXPECT_EQ(cpu.products.at(0).passes, 12U);
+  EXPECT_EQ(cpu.products.at(0).waiting,
+            sent.devices.at(0).products.at(0).waiting);
+  EXPECT_EQ(cpu.products.at(1).time, sent.devices.at(0).products.at(1).time);
+  EXPECT_EQ(cpu.waiting, sent.devices.at(0).waiting);
+  EXPECT_EQ(read.devices.at(1).name, "gpu0");
+  EXPECT_EQ(read.devices.at(1).fit, render::CommitFit::kSatOut);
+  EXPECT_EQ(read.film_wait, sent.film_wait);
+  EXPECT_EQ(read.send_buffer_ceiling, 212'992U);
+  EXPECT_EQ(read.time, sent.time);
+  EXPECT_EQ(read.peak_rss_bytes, 10'522'669'875U);
+  EXPECT_EQ(read.system.major_faults, 1200U);
+  EXPECT_FALSE(read.system.memory_stalled.has_value());
+  EXPECT_EQ(read.system.memory_limit, 8ULL << 30U);
+  EXPECT_EQ(read.system.cpu_limit, 2.5);
+  EXPECT_EQ(read.system.cpus, 32U);
+  EXPECT_EQ(read.scene_file_system, "nfs");
+}
+
+TEST(ProtocolTest, FiguresReadBackAsSent) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.worker, SomeFigures()).has_value());
+  const auto figures =
+      ReadFigures(Next(*pair.coordinator, MessageKind::kFigures));
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectSomeFigures(*figures);
+}
+
+// A clean leave carries the figures of the frame it leaves.
+TEST(ProtocolTest, ACleanLeaveCarriesItsFigures) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(
+      Send(*pair.worker, NodeLeave{.reason = "the coordinator asked it to stop",
+                                   .message = {},
+                                   .figures = SomeFigures()})
+          .has_value());
+  const auto left = ReadLeave(Next(*pair.coordinator, MessageKind::kLeave));
+  ASSERT_TRUE(left.has_value()) << left.error().message();
+  ASSERT_TRUE(left->figures.has_value());
+  ExpectSomeFigures(*left->figures);
+}
+
+TEST(ProtocolTest, FiguresCutShortAreRefused) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.worker, SomeFigures()).has_value());
+  const std::vector<std::byte> payload =
+      Next(*pair.coordinator, MessageKind::kFigures);
+  EXPECT_FALSE(
+      ReadFigures(std::span(payload).first(payload.size() - 1)).has_value());
 }
 
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {

@@ -142,6 +142,37 @@ TEST(FilmFoldTest, AFilmCutShortLeavesTheFoldIntactAndItsPassesToRedo) {
   }
 }
 
+TEST(FilmFoldTest, AResumedFilmFoldsTheRestAsOneFilmOfItsPasses) {
+  auto fold = FilmFold::Reserve(6);
+  ASSERT_TRUE(fold.has_value());
+  ASSERT_TRUE(fold->Start(6).has_value());
+  const TestFilm checkpoint = FilmOf({{.first = 0, .end = 5}}, 4.0F);
+  ASSERT_TRUE(fold->Resume(checkpoint.ranges, checkpoint.means).has_value());
+  EXPECT_EQ(fold->folded(), checkpoint.ranges);
+  EXPECT_TRUE(std::ranges::equal(fold->film(), checkpoint.means));
+  EXPECT_EQ(fold->films(), 0U);
+
+  const TestFilm rest = FilmOf({{.first = 5, .end = 8}}, -1.0F);
+  ASSERT_EQ(fold->Ready(1), FilmFold::Answer::kSend);
+  SendWhole(*fold, 1, rest, 6);
+  const std::vector<double> expected =
+      WeightedMean(std::vector<TestFilm>{checkpoint, rest});
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    EXPECT_NEAR(static_cast<double>(fold->film()[index]), expected.at(index),
+                1e-5);
+  }
+}
+
+TEST(FilmFoldTest, RefusesAResumedFilmOfAnotherSize) {
+  auto fold = FilmFold::Reserve(6);
+  ASSERT_TRUE(fold.has_value());
+  ASSERT_TRUE(fold->Start(6).has_value());
+  const std::vector<float> short_film(4, 1.0F);
+  EXPECT_FALSE(
+      fold->Resume(PassRanges{{.first = 0, .end = 1}}, short_film).has_value());
+  EXPECT_EQ(fold->folded(), PassRanges());
+}
+
 TEST(FilmFoldTest, AuthorizesOneFilmAtATimeInTheOrderAsked) {
   auto fold = FilmFold::Reserve(6);
   ASSERT_TRUE(fold.has_value());

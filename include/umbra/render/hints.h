@@ -11,17 +11,17 @@
 // that show the problem (include/umbra/render/frame_statistics.h); what
 // explains it, the state of the system they point at, read from the system
 // itself (include/umbra/core/system_figures.h, and for a distributed
-// render the link of each worker's connections,
-// include/umbra/device/worker_figures.h); and the remedy, the setting to
+// render the link of each render node's connection,
+// include/umbra/cluster/connection.h); and the remedy, the setting to
 // change, as a command the user can run.
 //
 // A rule fires only when a figure of the run and a figure of the system
-// agree on the cause: a slow commit alone is no hint, a slow commit whose
-// connection's buffer the kernel capped is. Where a rule needs a threshold,
-// it is a constant of umbra's, chosen to stay quiet on a healthy machine:
-// no phase shorter than a second fires one, since its time is too short to
-// be worth a change of the system. The rules, by the name the report gives
-// them:
+// agree on the cause: devices waiting for their films alone are no hint,
+// devices waiting for their films on a connection whose buffer the kernel
+// capped are. Where a rule needs a threshold, it is a constant of umbra's,
+// chosen to stay quiet on a healthy machine: no phase shorter than a
+// second fires one, since its time is too short to be worth a change of
+// the system. The rules, by the name the report gives them:
 //
 //   memory-limit     1,000 major page faults or more in the frame, while
 //                    the cgroup reached its memory limit
@@ -31,12 +31,21 @@
 //                    while umbra read from the disk or a network mount
 //   write-io         writing a product blocked on IO half its time or more,
 //                    while umbra wrote to the disk or a network mount
-//   network-buffer   a worker's connections took half of the commit or of
-//                    a product's render or more, while this machine's
-//                    kernel caps the data connection's buffer below the
+//   network-buffer   a render node's devices waited for a film of theirs
+//                    still being sent 10% of their render time or more,
+//                    while a kernel caps the connection's buffer below the
 //                    size umbra wants for it
-//   retransmissions  1% or more of the TCP segments sent to a worker in a
-//                    phase, and 100 or more, were sent again
+//   retransmissions  1% or more of the TCP segments sent to a render node
+//                    in the frame, and 100 or more, were sent again
+//   too-few-passes   the frame had fewer passes than devices it fit, and
+//                    its render took a second or more: some devices had
+//                    nothing to render
+//
+// On a distributed render the coordinator evaluates them all
+// (include/umbra/coordinator/coordinator.h): the first four once for
+// itself and once per render node, on that render node's own figures and
+// system, network-buffer and retransmissions once per render node's
+// connection, and too-few-passes once per frame.
 //
 // A remedy gives a value only when the value follows from what umbra
 // measured: a memory limit from the peak RSS and the limit reached, a CPU
@@ -50,6 +59,7 @@
 #ifndef UMBRA_RENDER_HINTS_H_
 #define UMBRA_RENDER_HINTS_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -77,9 +87,9 @@ struct Hint {
   // The rule that fired ("memory-limit"); the list is in the file's
   // description.
   std::string rule;
-  // The worker it is about, by its host's name; empty for one about this
-  // machine.
-  std::string worker;
+  // The render node it is about, by its host's name; empty for one about
+  // this machine, or about the whole frame.
+  std::string render_node;
   // The figures it read, of the run and of the system.
   std::vector<HintFigure> figures;
   // What was measured and what explains it, as a sentence or two.
@@ -106,11 +116,64 @@ struct HintContext {
   std::vector<std::string> product_file_systems;
 };
 
-// The hints `frame`'s figures fire, with those of `context`, in the order
-// of the rules in the file's description, then of the products and the
-// workers; none on a healthy machine.
+// The hints `frame`'s figures fire, with those of `context`: memory-limit,
+// cpu-limit, load-io and write-io, in that order, then of the products;
+// none on a healthy machine. Each is about this machine: the caller that
+// evaluates them on a render node's figures names it in each.
 [[nodiscard]] std::vector<Hint> HintsOf(const FrameStatistics& frame,
                                         const HintContext& context);
+
+// A render node's connection over a frame, as the network rules read it.
+struct NodeLink {
+  // The render node, by its host's name.
+  std::string render_node;
+  // Its devices' time rendering the frame, summed over its devices.
+  PhaseTime rendering{};
+  // Of that, the time its devices waited for passes while a film of theirs
+  // was still being sent, summed over its devices: a film still going
+  // holds the next one up, and the product's end with it.
+  PhaseTime film_wait{};
+  // The bytes the coordinator received from it over the frame: its films,
+  // mostly.
+  std::uint64_t received_bytes = 0;
+  // The TCP segments the coordinator sent it over the frame, those sent
+  // again included, and of those the segments sent again; 0 over a
+  // transport in memory.
+  std::uint64_t segments_sent = 0;
+  std::uint64_t segments_retransmitted = 0;
+  // The size umbra wants for each buffer of the connection, the
+  // bandwidth-delay product it sizes them for, in bytes.
+  std::uint64_t buffer_wanted = 0;
+  // The smaller of the largest the render node's kernel lets the
+  // connection's send buffer grow and the largest the coordinator's lets
+  // its receive buffer grow, as far as either is known; none over a
+  // transport in memory, or when neither kernel's limits can be read.
+  std::optional<std::uint64_t> buffer_ceiling;
+};
+
+// The hints `link` fires: network-buffer, then retransmissions; none on a
+// healthy link.
+[[nodiscard]] std::vector<Hint> LinkHintsOf(const NodeLink& link);
+
+// A frame's passes against the devices that rendered it, as the
+// too-few-passes rule reads them.
+struct PassSpread {
+  // The frame's passes: each product's samples per pixel, summed.
+  std::uint64_t passes = 0;
+  // The devices the frame's render data fit, over every render node.
+  std::uint64_t devices = 0;
+  // The time the frame took to render, from its announcement to its last
+  // film folded.
+  PhaseTime render{};
+  // The devices each render node of the frame announced as it joined, in
+  // the order they joined: what the remedy counts the render nodes that
+  // suffice from.
+  std::vector<std::uint64_t> announced;
+};
+
+// The too-few-passes hint of `spread`; none when the frame has as many
+// passes as devices, or took less than a second.
+[[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
 
 // Whether `hint` is the same finding as `other`, about the same thing,
 // though its figures may differ: the run writes each finding once.

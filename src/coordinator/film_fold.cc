@@ -88,6 +88,22 @@ std::expected<void, Error> FilmFold::Start(std::uint64_t floats) {
   return {};
 }
 
+std::expected<void, Error> FilmFold::Resume(const device::PassRanges& folded,
+                                            std::span<const float> film) {
+  if (film.size() != floats_) {
+    return std::unexpected(
+        Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
+                            film.size(), floats_)));
+  }
+  if (folded_.passes() > 0 || arriving_.has_value()) {
+    return std::unexpected(
+        Refused("a checkpoint's film after the frame's first film"));
+  }
+  std::ranges::copy(film, buffers_.at(current_).begin());
+  folded_ = folded;
+  return {};
+}
+
 FilmFold::Answer FilmFold::Ready(std::uint32_t sender) {
   if (!granted_.has_value() && waiting_.empty()) {
     granted_ = sender;
