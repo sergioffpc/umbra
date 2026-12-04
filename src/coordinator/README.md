@@ -10,11 +10,12 @@ products through `render`. It runs over the connections of `cluster`, and
 depends on `core`, `cluster`, `device`, `remote`, `render`, `resume`,
 `ext::usd`, `ext::json`, for the report's line, and `ext::oiio`, for the
 compression its writes report.
-It reads the layers of the stage straight through OpenUSD's `SdfLayer`,
-for their digests.
-It reaches OpenUSD's headers, so it is built with exceptions and RTTI, as a
-bridge is; it must reach no Hydra library, no render delegate and no
-device's backend, which `forge lint --only modules` checks.
+It opens the stage, reads its render settings and the layers it used, for
+their digests, through `ext::usd`'s `Scene`, which keeps OpenUSD's headers
+inside the bridge, so it is built without exceptions and RTTI, as every
+module but the bridges and the render delegate; it must reach no Hydra
+library, no render delegate and no device's backend, which
+`forge lint --only modules` checks.
 
 Public headers (`include/umbra/coordinator/`):
 

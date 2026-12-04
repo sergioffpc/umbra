@@ -121,6 +121,8 @@
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
 #include "umbra/ext/usd/render_settings.h"
+#include "umbra/ext/usd/scene.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/frame_statistics.h"
 
@@ -718,17 +720,12 @@ const RenderSettings& Session::synced() const {
 
 std::vector<LayerSource> Session::Layers() const {
   std::vector<LayerSource> sources;
-  for (const pxr::SdfLayerHandle& layer : state_->stage->GetUsedLayers()) {
-    LayerSource& source = sources.emplace_back();
-    source.identifier = layer->GetIdentifier();
-    const std::string path =
-        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
-    std::error_code error;
-    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
-      source.file = path;
-    } else {
-      layer->ExportToString(&source.text);
-    }
+  for (ext::usd::UsedLayer& layer : ext::usd::UsedLayersOf(*state_->stage)) {
+    sources.push_back({
+        .identifier = std::move(layer.identifier),
+        .file = std::move(layer.file),
+        .text = std::move(layer.text),
+    });
   }
   return sources;
 }

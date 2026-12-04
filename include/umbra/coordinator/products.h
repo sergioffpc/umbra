@@ -27,7 +27,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/ext/usd/render_settings.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
