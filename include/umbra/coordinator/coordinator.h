@@ -72,7 +72,8 @@
 // passes of its ranges, and a pass computes the same on any device, so
 // folding the films into the product frame's film as they arrive, each
 // weighted by its passes, gives the mean of every pass rendered, the image
-// a local render gives, up to the rounding of the merge, in any order. Each
+// one render node rendering every pass gives, up to the rounding of the
+// merge, in any order. Each
 // product holds two films for the run, reserved at its start for the
 // product's largest frame, into which the partial films fold chunk by
 // chunk, and a render node sends a film only once the coordinator lets it,

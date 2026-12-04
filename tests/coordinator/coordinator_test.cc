@@ -315,12 +315,7 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<void, core::Error> FinishFrame() override {
-    const auto finished = session_->FinishFrame();
-    if (!finished.has_value()) {
-      return std::unexpected(finished.error());
-    }
-    session_->EndFrame();
-    return {};
+    return session_->FinishFrame();
   }
 
   render::FrameStatistics FrameFigures() const override {
@@ -394,12 +389,8 @@ class TestRenderNode {
             -> std::expected<std::unique_ptr<remote::NodeStage>, core::Error> {
           const std::scoped_lock lock(OpenUsdWork());
           auto session = delegate::OpenSession(
-              scene,
-              {.settings = std::string(settings),
-               .directory = directory_.string(),
-               .passes = &passes,
-               .commit = delegate::FrameCommit::kWhenAsked},
-              devices_, {});
+              scene, {.settings = std::string(settings), .passes = &passes},
+              devices_);
           if (!session.has_value()) {
             return std::unexpected(session.error());
           }

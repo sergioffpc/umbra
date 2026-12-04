@@ -101,7 +101,7 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
 // A worker of this umbra's version is accepted: both ends hold a Link of
 // the same session, the first, and each of its two connections carries
 // messages both ways. The kinds sent are those each connection carries in
-// a render: small ones on the control connection, a film on the data one.
+// a render.
 TEST(InMemoryTransportTest, AcceptsAWorkerOfItsVersion) {
   InMemoryNetwork network;
   auto worker = network.Connect(kCoordinator);
@@ -117,9 +117,9 @@ TEST(InMemoryTransportTest, AcceptsAWorkerOfItsVersion) {
   EXPECT_EQ(worker->peer, kCoordinator);
 
   ExpectCarried(*worker->control, *coordinator.control, MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *worker->control, MessageKind::kProduct);
-  ExpectCarried(*coordinator.data, *worker->data, MessageKind::kChangeSet);
-  ExpectCarried(*worker->data, *coordinator.data, MessageKind::kFilm);
+  ExpectCarried(*coordinator.control, *worker->control, MessageKind::kFrame);
+  ExpectCarried(*coordinator.data, *worker->data, MessageKind::kRun);
+  ExpectCarried(*worker->data, *coordinator.data, MessageKind::kFilmChunk);
 }
 
 // The coordinator gives each worker the next session id, counting up from

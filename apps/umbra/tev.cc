@@ -43,10 +43,9 @@
 #include "command_line.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
-#include "umbra/delegate/render_settings.h"
-#include "umbra/delegate/session.h"
 #include "umbra/device/image.h"
 #include "umbra/render/channels.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra {
 namespace {
@@ -221,7 +220,7 @@ std::string Endpoint(const TevAddress& address) {
 }
 
 // How many channels of `var` have a name and are shown: its first ones.
-std::size_t ShownChannels(const delegate::RenderedVar& var) {
+std::size_t ShownChannels(const render::RenderedVar& var) {
   return render::ChannelNames(var.var->source, var.var->channels).size();
 }
 
@@ -348,12 +347,12 @@ void TevDisplay::Close() {
   connection_ = Connection::kClosed;
 }
 
-void TevDisplay::Begin(const delegate::RenderProduct& product,
-                       std::span<const delegate::RenderedVar> vars) {
+void TevDisplay::Begin(const render::RenderProduct& product,
+                       std::span<const render::RenderedVar> vars) {
   product_ = &product;
   vars_ = vars;
   channels_.clear();
-  for (const delegate::RenderedVar& var : vars) {
+  for (const render::RenderedVar& var : vars) {
     for (const std::string_view channel :
          render::ChannelNames(var.var->source, var.var->channels)) {
       channels_.push_back(std::format("{}.{}", var.var->name, channel));
@@ -399,11 +398,11 @@ void TevDisplay::Update(const device::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t values = 0;
-  for (const delegate::RenderedVar& var : vars_) {
+  for (const render::RenderedVar& var : vars_) {
     values += count * var.var->channels;
   }
   packet_.Reserve(values * sizeof(float));
-  for (const delegate::RenderedVar& var : vars_) {
+  for (const render::RenderedVar& var : vars_) {
     PutPixels(var, region);
   }
   Send();
@@ -418,27 +417,27 @@ void TevDisplay::PutLayout(const device::PixelWindow& region) {
   const auto count = static_cast<std::size_t>(region.width()) *
                      static_cast<std::size_t>(region.height());
   std::size_t first_value = 0;
-  for (const delegate::RenderedVar& var : vars_) {
+  for (const render::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(first_value + channel));
     }
     first_value += count * var.var->channels;
   }
-  for (const delegate::RenderedVar& var : vars_) {
+  for (const render::RenderedVar& var : vars_) {
     for (std::size_t channel = 0; channel < ShownChannels(var); ++channel) {
       packet_.Put(static_cast<std::int64_t>(var.var->channels));
     }
   }
 }
 
-void TevDisplay::PutPixels(const delegate::RenderedVar& var,
+void TevDisplay::PutPixels(const render::RenderedVar& var,
                            const device::PixelWindow& region) {
   const device::PixelWindow& window = product_->window;
   const auto window_width = static_cast<std::size_t>(window.width());
   const std::size_t channels = var.var->channels;
   const std::size_t values =
       static_cast<std::size_t>(region.width()) * channels;
-  const bool is_half = var.var->type == delegate::ChannelType::kHalf;
+  const bool is_half = var.var->type == render::ChannelType::kHalf;
   // The render buffer covers the whole data window, so each row of the
   // region is a contiguous run of `values` floats, found from the row's
   // and the region's offsets in the window.

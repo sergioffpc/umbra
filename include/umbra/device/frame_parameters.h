@@ -100,8 +100,9 @@ struct FrameParameters {
   // partial film of the product is due, which raises `copies` when it is;
   // with it, a device answers a copy request by handing its film over and
   // restarting it at zero passes, swap and zero, rather than by copying
-  // it (see include/umbra/device/host_film.h). Null for a local render. It
-  // outlives the render.
+  // it (see include/umbra/device/host_film.h). Null for a counter of its
+  // own, as the tests and benchmarks of a device render. It outlives the
+  // render.
   FilmSchedule* UMBRA_NULLABLE partial_films = nullptr;
 };
 

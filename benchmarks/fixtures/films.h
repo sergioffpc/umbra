@@ -4,11 +4,11 @@
 // The films the merge benchmarks fold together, and the roofline they are
 // read against. A film is the running mean a device renders a product
 // into, one float32 plane per render var (see include/umbra/device/film.h);
-// at the end of a product the render pass merges the devices' films into
-// the render buffers, and the coordinator of a distributed render merges
-// its workers' films (include/umbra/device/host_film.h,
-// include/umbra/remote/films.h). A merge reads every film once and reads
-// and writes the buffers once per film, with a subtraction and a
+// a render node merges its devices' films into the render buffers of a
+// partial film, and the coordinator folds the render nodes' partial films
+// into one (include/umbra/device/host_film.h,
+// include/umbra/coordinator/film_fold.h). A merge reads every film once and
+// reads and writes the buffers once per film, with a subtraction and a
 // multiply-add per float: it does too little arithmetic per byte to be
 // bound by anything but the memory's bandwidth.
 //

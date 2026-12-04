@@ -39,7 +39,6 @@ umbra_add_module(
   commit_warnings.cc
   device_lines.cc
   dicing.cc
-  frame_progress.cc
   frame_render.cc
   frames_in_progress.cc
   host_copy.cc

@@ -9,9 +9,11 @@
 // include/umbra/render/checkpoint.h.
 //
 // The file has one part per render var of each product of each frame in
-// progress, at most two (docs/adr/0027-devices-run-one-frame-ahead.md),
-// named "<product>/<var>" for the oldest frame and "next/<product>/<var>"
-// for the one after it, the product by its index in the render settings
+// progress, at most two, though the coordinator, whose frames render one
+// after another, writes one
+// (docs/adr/0036-frames-render-one-after-another.md), named "<product>/<var>"
+// for the oldest frame and "next/<product>/<var>" for the one after it, the
+// product by its index in the render settings
 // ("0/color"), each a float32 image of the var's channels over the
 // product's data window, compressed with ZIP. OpenEXR requires the parts of
 // one file to share their display window, and the products may each have a

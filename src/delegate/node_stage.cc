@@ -9,7 +9,8 @@
 // 2. Views gives each product's camera transforms and file pixel aspect
 //    ratio, as the sync's commit of the products found them.
 // 3. CommitFrame hands the frame to the devices and gives each one's fit
-//    and memory held; FinishFrame waits for its products and ends it.
+//    and memory held; FinishFrame waits for its products and ends it, and
+//    FrameFigures gives the figures the session kept of it.
 
 #include "umbra/delegate/node_stage.h"
 
@@ -90,12 +91,7 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<void, core::Error> FinishFrame() override {
-    const auto finished = session_->FinishFrame();
-    if (!finished.has_value()) {
-      return std::unexpected(finished.error());
-    }
-    session_->EndFrame();
-    return {};
+    return session_->FinishFrame();
   }
 
   [[nodiscard]] render::FrameStatistics FrameFigures() const override {
@@ -116,14 +112,8 @@ class SessionStage final : public remote::NodeStage {
 std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
     std::string_view scene, std::string_view settings,
     device::ProductPasses& passes, std::span<device::Device* const> devices) {
-  auto session = OpenSession(scene,
-                             {
-                                 .settings = std::string(settings),
-                                 .directory = {},
-                                 .passes = &passes,
-                                 .commit = FrameCommit::kWhenAsked,
-                             },
-                             devices, {});
+  auto session = OpenSession(
+      scene, {.settings = std::string(settings), .passes = &passes}, devices);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }

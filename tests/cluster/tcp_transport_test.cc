@@ -269,9 +269,9 @@ TEST(TcpTransportTest, AcceptsAWorkerOfItsVersion) {
   EXPECT_EQ(coordinator.peer.address, kLoopback);
 
   ExpectCarried(*link->control, *coordinator.control, MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *link->control, MessageKind::kProduct);
-  ExpectCarried(*coordinator.data, *link->data, MessageKind::kChangeSet);
-  ExpectCarried(*link->data, *coordinator.data, MessageKind::kFilm);
+  ExpectCarried(*coordinator.control, *link->control, MessageKind::kFrame);
+  ExpectCarried(*coordinator.data, *link->data, MessageKind::kRun);
+  ExpectCarried(*link->data, *coordinator.data, MessageKind::kFilmChunk);
 }
 
 // A worker of another version is refused on both ends over TCP, as in

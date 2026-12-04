@@ -424,9 +424,7 @@ struct RunPlan {
 // cannot be read, its frames are invalid, or the run directory cannot be
 // used.
 std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
-  delegate::LoadOptions options;
-  options.settings = request.settings;
-  const auto read = delegate::ReadRenderPlan(request.scene, options);
+  const auto read = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!read.has_value()) {
     return std::unexpected(Failure(read.error()));
   }

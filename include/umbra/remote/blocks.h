@@ -39,7 +39,7 @@
 // batches and finish those they hold, so the passes it rendered are the
 // first passes of its blocks, in the order they arrived, and the rest of
 // its blocks go back to the coordinator as returned ranges
-// (include/umbra/remote/returned_passes.h), which the next block takes
+// (include/umbra/coordinator/pass_ledger.h), which the next block takes
 // before new passes. Until the coordinator knows a worker holds nothing,
 // some of its passes may still come back, so the coordinator does not end
 // the product on a request it cannot answer: it keeps the request until a
