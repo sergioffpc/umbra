@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the Alembic files umbra reads, through OpenUSD's usdAbc file
-// format plugin, which turns an Alembic archive into a layer: the plugin is
-// registered, and a checked-in .abc, data/animated.abc, opens as a stage of
-// its own and as a layer that a .usda references, its transform and its
-// points animated over the time codes the source data/animated.usda gives.
-// Without the plugin no file format reads .abc, and every test here fails.
+// Tests of how a stage is opened, include/umbra/ext/usd/stage.h, on the
+// Alembic files umbra reads through OpenUSD's usdAbc file format plugin,
+// which turns an Alembic archive into a layer: a checked-in .abc,
+// data/animated.abc, opens as a stage of its own and as a layer that a
+// .usda references, its transform and its points animated over the time
+// codes its source, data/animated.usda, authors. Without the plugin no file
+// format reads .abc, OpenStage fails, and so does every test here.
 //
 // Alembic stores time in seconds and USD in time codes: usdAbc maps one to
 // the other at the archive's time codes per second, 24 here, so the
 // archive's samples at 1/24, 2/24 and 3/24 s are time codes 1, 2 and 3.
 
+#include "umbra/ext/usd/stage.h"
+
 #include <gtest/gtest.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/vt/array.h>
-#include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/usd/sdf/layer.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
@@ -27,16 +29,17 @@
 
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <string>
 
-#include "umbra/ext/usd/stage.h"
-
-// Defined when ThreadSanitizer instruments the build, as in
-// render_settings_test.cc: OpenUSD's work then runs on one thread.
+// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
+// plugins on oneTBB through synchronization TSan cannot see in the
+// uninstrumented OpenUSD libraries, so under it OpenUSD's work runs on one
+// thread, as in tests/ext/usd/render_settings_test.cc.
 #ifdef __has_feature
 #if __has_feature(thread_sanitizer)
 #include <pxr/base/work/threadLimits.h>
-#define UMBRA_ALEMBIC_TEST_UNDER_TSAN
+#define UMBRA_STAGE_TEST_UNDER_TSAN
 #endif
 #endif
 
@@ -45,14 +48,16 @@ namespace {
 
 namespace pxr = PXR_NS;
 
-// The checked-in archive, written from data/animated.usda by usdAbc.
+// The checked-in archive, written from data/animated.usda by usdAbc;
+// UMBRA_TEST_DATA_DIR is this directory's data/, which the test's CMake
+// target defines.
 const std::filesystem::path kArchive =
     std::filesystem::path(UMBRA_TEST_DATA_DIR) / "animated.abc";
 
-class AlembicTest : public testing::Test {
+class StageTest : public testing::Test {
  protected:
   void SetUp() override {
-#ifdef UMBRA_ALEMBIC_TEST_UNDER_TSAN
+#ifdef UMBRA_STAGE_TEST_UNDER_TSAN
     // Before OpenUSD's first parallel work, which loads its plugins.
     static const bool kOneThread = [] {
       pxr::WorkSetConcurrencyLimit(1);
@@ -80,8 +85,9 @@ class AlembicTest : public testing::Test {
     return local.ExtractTranslation()[0];
   }
 
-  // The y of the mesh `prim`'s third point at `time`.
-  static float ThirdPointYAt(const pxr::UsdPrim& prim, double time) {
+  // The y of the top right corner of the quad `prim` at `time`, its third
+  // point, the one data/animated.usda moves.
+  static float MovingCornerYAt(const pxr::UsdPrim& prim, double time) {
     pxr::VtArray<pxr::GfVec3f> points;
     EXPECT_TRUE(pxr::UsdGeomMesh(prim).GetPointsAttr().Get(
         &points, pxr::UsdTimeCode(time)));
@@ -105,18 +111,13 @@ class AlembicTest : public testing::Test {
     EXPECT_NEAR(TranslationXAt(rig, 1.0), -0.5, 1e-6);
     EXPECT_NEAR(TranslationXAt(rig, 2.0), 0.0, 1e-6);
     EXPECT_NEAR(TranslationXAt(rig, 3.0), 0.5, 1e-6);
-    EXPECT_NEAR(ThirdPointYAt(sheet, 1.0), 1.0F, 1e-6F);
-    EXPECT_NEAR(ThirdPointYAt(sheet, 2.0), 1.25F, 1e-6F);
-    EXPECT_NEAR(ThirdPointYAt(sheet, 3.0), 1.5F, 1e-6F);
+    EXPECT_NEAR(MovingCornerYAt(sheet, 1.0), 1.0F, 1e-6F);
+    EXPECT_NEAR(MovingCornerYAt(sheet, 2.0), 1.25F, 1e-6F);
+    EXPECT_NEAR(MovingCornerYAt(sheet, 3.0), 1.5F, 1e-6F);
   }
 };
 
-TEST_F(AlembicTest, AFileFormatReadsAbcFiles) {
-  EXPECT_TRUE(pxr::SdfFileFormat::FindByExtension("abc"))
-      << "OpenUSD has no usdAbc plugin";
-}
-
-TEST_F(AlembicTest, OpensAsAStage) {
+TEST_F(StageTest, OpensAnAlembicFileAsAStage) {
   const pxr::UsdStageRefPtr stage = Open(kArchive);
   ASSERT_TRUE(stage);
   EXPECT_EQ(stage->GetDefaultPrim().GetPath().GetString(), "/World");
@@ -126,12 +127,18 @@ TEST_F(AlembicTest, OpensAsAStage) {
   ExpectAnimatedRig(*stage, "/World");
 }
 
-TEST_F(AlembicTest, OpensAsALayerAUsdaReferences) {
+TEST_F(StageTest, OpensAnAlembicFileAUsdaReferences) {
   const auto* info = testing::UnitTest::GetInstance()->current_test_info();
   const std::filesystem::path directory =
       std::filesystem::temp_directory_path() /
       std::format("umbra-alembic-{}-{}", getpid(), info->name());
   std::filesystem::create_directories(directory);
+  // Removes the directory however the test ends.
+  const std::unique_ptr<const std::filesystem::path,
+                        decltype([](const std::filesystem::path* path) {
+                          std::filesystem::remove_all(*path);
+                        })>
+      remove(&directory);
   const std::filesystem::path scene = directory / "scene.usda";
   {
     const pxr::SdfLayerRefPtr layer = pxr::SdfLayer::CreateNew(scene.string());
@@ -155,7 +162,6 @@ def Xform "Shot"
   const pxr::UsdStageRefPtr stage = Open(scene);
   ASSERT_TRUE(stage);
   ExpectAnimatedRig(*stage, "/Shot/geometry");
-  std::filesystem::remove_all(directory);
 }
 
 }  // namespace

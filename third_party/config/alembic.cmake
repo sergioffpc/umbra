@@ -9,8 +9,8 @@
 # Ogawa has been Alembic's default archive format since Alembic 1.5; HDF5
 # archives are legacy, and leaving HDF5 out keeps a C library and its global
 # lock out of usdAbc (config/OpenUSD.cmake turns its HDF5 support off too).
-# Alembic reports errors by throwing, so umbra code that calls it directly
-# would belong in src/ext/; umbra reads Alembic only through usdAbc.
+# Alembic reports errors by throwing; umbra calls it only through usdAbc,
+# inside OpenUSD, never directly (docs/adr/0032-a-bridge-is-not-a-gateway.md).
 
 set(USE_HDF5 OFF CACHE BOOL "")
 set(USE_PYALEMBIC OFF CACHE BOOL "")

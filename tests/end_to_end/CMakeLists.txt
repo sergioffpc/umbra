@@ -14,6 +14,8 @@ umbra_add_test(
   ext::oiio
   TIMEOUT
   900)
+# The executable, and the Alembic archive of the OpenUSD bridge's tests,
+# tests/ext/usd/data/animated.abc, which a stage of these tests references.
 target_compile_definitions(
   umbra_end_to_end_tests
   PRIVATE

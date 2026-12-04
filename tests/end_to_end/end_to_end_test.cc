@@ -538,15 +538,16 @@ def Scope "Render"
   const Ended ended = Render("abc", scene, {"--devices=cpu0"})->Wait();
   ASSERT_EQ(ended.status, 0) << ended.errors;
 
-  const std::vector<float> first = VarOf(FrameOf("abc", 1), "color");
-  const std::vector<float> last = VarOf(FrameOf("abc", 3), "color");
+  const std::vector<float> first = VarOf(FrameOf("abc", "1-3", 1), "color");
+  const std::vector<float> last = VarOf(FrameOf("abc", "1-3", 3), "color");
   ASSERT_EQ(first.size(), last.size());
   ASSERT_FALSE(first.empty());
-  float most = 0.0F;
+  float largest_difference = 0.0F;
   for (std::size_t index = 0; index < first.size(); ++index) {
-    most = std::max(most, std::abs(first[index] - last[index]));
+    largest_difference =
+        std::max(largest_difference, std::abs(first[index] - last[index]));
   }
-  EXPECT_GT(most, 0.1F) << "the archive's quad did not move";
+  EXPECT_GT(largest_difference, 0.1F) << "the archive's quad did not move";
 }
 
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
