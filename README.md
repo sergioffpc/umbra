@@ -205,7 +205,7 @@ With it, OpenUSD names a stage's native instance prototypes the same way in
 every process, so that the render nodes of a cluster, which each open the
 stage, agree on the prims inside them. OpenUSD reads the variable as its
 libraries load, before umbra runs any code, so umbra cannot set it for
-itself: `umbra devices`, `render`, `worker` and `encode` stop with a usage
+itself: `umbra devices`, `render`, `render-node` and `encode` stop with a usage
 error (exit status 2) when it is unset or holds anything but 1. The release
 image and the devcontainer set it; elsewhere, set it once in the shell:
 
@@ -308,6 +308,14 @@ A device is a CPU NUMA node (`cpu0`, `cpu1`, …) or an NVIDIA GPU (`gpu0`,
 `gpu1`, …). `umbra devices` lists every CPU node and every GPU, and says
 which GPUs umbra can use. By default a render uses every CPU node and every
 usable GPU, and they share each frame's work.
+
+`umbra render` renders as two processes: a coordinator, which reads the
+render settings, hands out each frame's samples, gathers what was rendered,
+denoises and writes the images, and a render node, which it starts itself
+and which opens the scene and renders on the devices `--devices` names. The
+two talk over TCP on the machine's loopback, as the render nodes of a
+cluster talk over the network (see [Clusters](#clusters)), and share no
+memory.
 
 ### Rendering a range of frames
 
@@ -416,9 +424,12 @@ instead.
 
 Each render product of each frame opens as an image in tev, named after its
 file and with the channels of its OpenEXR file, one layer per render var
-(`color`, `albedo`, `normal`, …). It shows the whole image a few times a
-second, the mean of the samples rendered so far, until every sample is in.
-The OpenEXR files are written as usual.
+(`color`, `albedo`, `normal`, …). It shows the whole image about once a
+second, each time the coordinator gathers what its render nodes rendered,
+the mean of the samples gathered so far, until every sample is in; on a
+cluster, as often as the render nodes send theirs (`--film-interval`). A
+denoised var shows black until the frame is written. The OpenEXR files are
+written as usual.
 
 A tev that listens elsewhere is named in full, as `--display=tev:<host>` or
 `--display=tev:<host>:<port>`. An IPv6 host goes in brackets, as
@@ -440,24 +451,25 @@ is cancelled or fails. Signals end it early:
 
 | Signal | The render is | What happens | Exit status |
 | --- | --- | --- | --- |
-| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The devices finish the batch of samples each renders, and the frames in progress are written to the checkpoint. | 75 |
-| SIGINT (Ctrl-C) | cancelled | The devices finish the batch of samples each renders, nothing of the frames in progress is written, and the checkpoint is deleted. | 130 |
-| A second one of any | ended at once | umbra exits without waiting for the devices, and the last checkpoint written every interval stays. | 1 |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The coordinator hands out no more samples and asks every render node to stop: each finishes the batch of samples its devices render and sends what it rendered, and the frame in progress is written to the checkpoint. | 75 |
+| SIGINT (Ctrl-C) | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
+| A second one of any | ended at once | umbra exits without waiting for the render nodes, and the last checkpoint written every interval stays. | 1 |
 
-The frames written before those in progress stay either way. A frame is in
-progress from its start until it is written; the devices that run out of
-samples of a frame start the next, so up to two frames are in progress at
-a time. A render
-that completes deletes its checkpoint; one that fails keeps the last one it
-wrote. Until the run directory is ready, a signal ends umbra as it does any
-program, with nothing written.
+The coordinator alone acts on these signals: the render node `umbra
+render` starts ignores them, though a terminal sends Ctrl-C and Ctrl-Z to
+both. The frames written before the one in progress stay either way.
+Frames render one after another, so one frame is in progress at a time,
+from its start until every sample of it is rendered, and the frame before
+it until it is written. A render that completes deletes its checkpoint;
+one that fails keeps the last one it wrote. Until the run directory is
+ready, a signal ends umbra as it does any program, with nothing written.
 
-While it renders, umbra writes the frames in progress to `checkpoint` in the
+While it renders, umbra writes the frame in progress to `checkpoint` in the
 run directory every 10 minutes, so that a crash loses at most that much of
 it. `--checkpoint-interval=<duration>` writes it as often as a whole number
 with its unit says, `s`, `m` or `h` (`90s`, `10m`, `2h`; a number alone is
 seconds), and `--no-checkpoint` writes none, so that a suspended render
-keeps nothing of its frames in progress.
+keeps nothing of its frame in progress.
 
 ```sh
 umbra render scene.usda --checkpoint-interval=30m
@@ -485,18 +497,18 @@ oiiotool --info -v renders/scene/final/checkpoint    # its parts and their heade
 
 A checkpoint is written next to the last one and renamed over it once it is
 on the disk, so a crash while it writes leaves the last one whole. The
-devices never wait for it: each copies its image for it between two batches
-of samples. A checkpoint that takes more than 5% of the interval is warned
+coordinator writes it from the images it gathered, which lag the render by
+at most a second on one machine; no render node waits for it. A
+checkpoint that takes more than 5% of the interval is warned
 about; a longer interval costs the render less. The run directory holds the
 checkpoint after a suspend or a failure, so the next render into it needs
 `--resume` or `--overwrite`.
 
-On a cluster, each checkpoint written while the products render holds what
-the workers have rendered of them too: each worker sends the coordinator a
-copy of its image between two batches of samples. When the render
-suspends, the workers finish the samples they hold, send the coordinator
-what they rendered, which goes into its checkpoint, and look for the next
-coordinator, as at the end of any render.
+On a cluster, the checkpoint holds what every render node has sent the
+coordinator, up to 30 s behind the render by default (`--film-interval`).
+When the render suspends, every render node finishes the samples it holds,
+sends the coordinator what it rendered, which goes into its checkpoint, and
+looks for the next coordinator, as at the end of any render.
 
 ### Resuming a render
 
@@ -514,8 +526,8 @@ the frames in progress from the samples the checkpoint holds, renders only
 those it does not hold, and goes on to the frames after them. Its images are
 those of a render that never stopped, up to the rounding of the mean of
 their samples. `--stats` adds the lines of its frames after those of the
-frames already in `stats.jsonl`. The devices, their number and the cluster
-may differ from the first render's.
+frames already in `stats.jsonl`. The render nodes, their devices, their
+number and the cluster may differ from the first render's.
 
 The checkpoint's samples are of the scene as it was, so umbra resumes only
 the same render: it refuses, with a usage error that names what changed,
@@ -532,21 +544,33 @@ cancelled, has nothing to resume, which is a usage error too, and so is
 
 ### Clusters
 
-A cluster is one coordinator, the machine that renders the scene, and its
-workers, other machines that find it on the network and render it with it. Both name the cluster
+A cluster is one coordinator, the `umbra render` that reads the scene's
+render settings and writes its images, and the render nodes that find it on
+the network and render it: `umbra render-node` on other machines, beside
+the render node `umbra render` starts on its own. Both name the cluster
 with `--cluster=<name>`, which neither has by default, so a machine never
 joins a cluster nobody chose for it. Several clusters can share a network.
 
 ```sh
 umbra render scene.usda --cluster=studio    # the coordinator of 'studio'
-umbra worker --cluster=studio               # a worker of 'studio'
+umbra render-node --cluster=studio          # a render node of 'studio'
 ```
+
+`umbra render-node` replaces `umbra worker`, which is gone.
+
+Every render node opens the scene itself, by the path the coordinator
+gives it: the scene and every file it reads must be at the same paths on
+every machine, on a file system they share. Nothing of the scene crosses
+the network, only the samples to render and the images rendered. A render
+node whose scene is not the coordinator's, a layer that differs or another
+`$OCIO` color configuration, is refused, saying what differs; one that
+cannot open the scene leaves, saying why.
 
 The coordinator announces its cluster on the local network by multicast DNS
 as a DNS-SD service, `studio._umbra._tcp.local`, with the port it listens on
-for its workers. Before it announces the name it asks the network whether
-another machine has it, and if one does it refuses to start, naming that
-machine:
+for its render nodes. Before it announces the name it asks the network
+whether another machine has it, and if one does it refuses to start,
+naming that machine:
 
 ```text
 fatal: the cluster 'studio' has a coordinator already, on render-01 (192.168.1.7); stop it, or give this cluster another name
@@ -556,8 +580,8 @@ Stop that coordinator, or choose another name. Names are 1 to 63 bytes,
 without a dot, and compare without regard to case: `Studio` is `studio`.
 When the render ends, the coordinator withdraws its announcement.
 
-A worker searches the network for the coordinator of its cluster, joins
-it, and renders the coordinator's scene on its own devices until the
+A render node searches the network for the coordinator of its cluster,
+joins it, and renders the coordinator's scene on its own devices until the
 coordinator's render ends; then it frees what it held of the scene and
 searches for the next coordinator, until it is stopped with Ctrl-C or
 SIGTERM:
@@ -565,123 +589,105 @@ SIGTERM:
 ```text
 Looking for the coordinator of cluster 'studio'
 Found the coordinator of cluster 'studio': render-01 (192.168.1.7:41234)
-Joined render-01 (192.168.1.7:41234) as worker 1
+Joined render-01 (192.168.1.7:41234) as render node 2
 The run of render-01 (192.168.1.7:41234) ended
 The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```
 
-A worker renders on every device of its machine, or on those
+A render node renders on every device of its machine, or on those
 `--devices` names, as `umbra render` does:
 
 ```sh
-umbra worker --cluster=studio --devices=gpu0,gpu1
+umbra render-node --cluster=studio --devices=gpu0,gpu1
 ```
 
-A worker that hears nothing from its coordinator for 5 s, or loses its
-connection, gives up on the run and searches again:
+A render node may join at any time: it opens the scene, which may take
+minutes while the others render on, then renders the frame in progress and
+those after it. The coordinator says when each joins, with its devices:
 
 ```text
-warning: The coordinator sent nothing for 5.00 s
-warning: Lost render-01 (192.168.1.7:41234) before its run ended
+Render node 2 (render-02) joined, with 2 devices
 ```
 
-The coordinator likewise gives up on a worker that sends it nothing for
-5 s, or whose connection closes, and the render goes on without it: the
-samples it was rendering go to the other machines, so the image still gets
-every sample, and none twice. A worker that comes back joins again as a
-new one. Should it fail after the other machines have finished the image,
-its last samples have nobody left to render them, and the image has fewer
-samples than it asks for, with a warning.
+Each render node asks the coordinator for samples as its devices need
+them, and sends back what they rendered every second when it is on the
+coordinator's machine, every 30 seconds when it is on another, which
+`--film-interval=<this machine>,<another>` on `umbra render` changes, in
+seconds (`--film-interval=2,60`; one value sets both). A shorter interval
+on a network keeps tev and the checkpoint closer behind the render, and
+spends more of the network on images. The coordinator gathers each image
+from them, then denoises and writes it; the images are those one machine
+renders, up to the rounding of the last bits of a float. A render node
+started by hand on the coordinator's machine connects to it over the
+loopback, as the one `umbra render` starts does.
 
-```text
-warning: worker 2 (render-02) failed: it sent nothing for 5.00 s; it renders nothing more of the run, and 88 passes of its products go to the others
-```
-
-The coordinator says when each worker joins, with its devices. A worker
-may join at any time: one that joins while the coordinator renders first
-receives the whole scene as of the oldest frame still rendering, then takes
-its share of the first image with samples left to hand out. Each worker
-moves on to the next image, of the same frame or the next, as soon as it
-finds no sample left of its own, while the others finish theirs, so no
-worker waits for the slowest. The coordinator renders on its own devices too,
-splitting every image's samples with its workers, merges what they
-rendered, then denoises and writes each image itself; the images are
-those one machine renders, up to the rounding of the last bits of a float,
-which varies from run to run as the samples split differently. With
-`--devices=none` the coordinator renders on none of its own devices, and
-waits for a worker before its first frame:
+With `--devices=none` the coordinator starts no render node of its own,
+and renders with the render nodes that join it alone; without `--cluster`
+none can, so that is an error:
 
 ```sh
 umbra render scene.usda --cluster=studio --devices=none
 ```
 
+The coordinator gives up on a render node that sends it nothing for 5 s,
+whose connection closes, or that holds samples and sends nothing it
+rendered for long, and the render goes on without it: the samples it held
+go to the others, so the image still gets every sample, and none twice. A
+render node whose coordinator is gone gives up on the run, frees its
+devices and searches again:
+
 ```text
-Waiting for a worker to join: the coordinator renders on no device of its own
-worker 1 (render-02) joined from 192.168.1.8:52000, with cpu0, gpu0
+warning: Lost render node 2 (render-02): its connection closed
 ```
 
-Ctrl-C or SIGTERM stops a worker that is rendering by leaving the
+Without `--cluster`, a render that loses its last render node writes its
+checkpoint and fails, to be resumed with `--resume`; with it, the
+coordinator waits for another to join:
+
+```text
+Waiting for a render node to join
+```
+
+Ctrl-C or SIGTERM stops a render node that is rendering by leaving the
 render cleanly: its devices finish the batch of samples each holds, it
-sends the coordinator what it rendered and hands back the samples it did
-not, which the coordinator's other devices and workers render instead, so
-the image loses nothing. Then it exits:
-
-```text
-Leaving the run: the devices finish the batches they hold; interrupt again to end at once
-Left the run of render-01 (192.168.1.7:41234)
-```
-
-The coordinator says so too:
-
-```text
-worker 1 (render-02) left the run, returning 1,180 passes
-```
-
-A second Ctrl-C or SIGTERM, while it leaves, ends the worker at once, as
-a failure. A worker that left renders nothing more of that render. If a
-coordinator renders on none of its own devices and its last worker
-leaves in the middle of an image, the samples handed back are not
-rendered, and the coordinator warns that the image has fewer samples than
-it asks for.
-
-A worker whose own devices fail, as they take in the scene or render it,
-reports it to the coordinator, and the render fails with an error that
-names the worker. One that fails so while it receives the scene on joining
-renders nothing of the run instead, with a warning, and the render goes on
-without it. A worker that goes silent, or whose connection drops, does not
-fail the render, as above.
+sends the coordinator what it rendered, and the coordinator hands out the
+rest again, so the image loses nothing. Then it exits. A second Ctrl-C or
+SIGTERM, while it leaves, ends it at once. A render node whose device fails
+leaves the same way, and the render goes on without it, with a warning that
+names the render node, the device and the error.
 
 Every machine of a cluster runs the same build of umbra: the same
 version, built from the same commit, which `umbra version --build-options`
 shows. Its machines render the passes of one image, and two builds may
-compute a pass differently, so a coordinator and a worker of two builds
-refuse each other when the worker connects, each naming both builds. The
-worker then ignores that coordinator, with one warning, until it says
-goodbye, its announcement expires or another takes its place; the coordinator warns of each worker
-it refuses:
+compute a pass differently, so a coordinator and a render node of two
+builds refuse each other when the render node connects, each naming both
+builds. The render node then ignores that coordinator, with one warning,
+until it says goodbye, its announcement expires or another takes its
+place; the coordinator warns of each render node it refuses:
 
 ```text
 warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 192.168.1.7:41234: the coordinator is umbra 0.4.0 built from 8bf805a4c1e2d3f4a5b6c7d8e9f0a1b2c3d4e5f6 and this one is umbra 0.4.0 built from b3b881c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6; every machine of a cluster runs the same build of umbra
 ```
 
-A worker also ignores a coordinator of another version of umbra's
+A render node also ignores a coordinator of another version of umbra's
 protocol, with a warning, once per coordinator.
 
 `--interface=<name>`, on either, limits the announcement, the search and
 the socket the coordinator listens on to one network interface, for a
 machine on several networks; by default they use every interface with
-IPv4 multicast. Only IPv4 is used.
+IPv4 multicast. Only IPv4 is used. The coordinator listens on the
+loopback too, for the render nodes of its own machine.
 
 ```sh
 umbra render scene.usda --cluster=studio --interface=eth1
-umbra worker --cluster=studio --interface=eth1
+umbra render-node --cluster=studio --interface=eth1
 ```
 
-The coordinator listens for its workers on a TCP port the system chooses,
-and announces it. `--port=<port>`, on `umbra render` with `--cluster`,
-names that port instead, from 1 to 65535, for a firewall to open; a port
-already in use fails the render. Workers find the port by mDNS, so
-`umbra worker` takes no `--port`.
+The coordinator listens for its render nodes on a TCP port the system
+chooses, and announces it. `--port=<port>`, on `umbra render` with
+`--cluster`, names that port instead, from 1 to 65535, for a firewall to
+open; a port already in use fails the render. Render nodes find the port
+by mDNS, so `umbra render-node` takes no `--port`.
 
 ```sh
 umbra render scene.usda --cluster=studio --port=7300
@@ -692,7 +698,7 @@ takes part in a cluster only on the host's network, with `--network host`:
 
 ```sh
 docker run --rm --network host -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
-  worker --cluster=studio
+  render-node --cluster=studio
 ```
 
 Any program that browses DNS-SD sees the coordinators on the network, such
@@ -802,11 +808,9 @@ bytes it copied into its memory, its acceleration structures kept, refitted
 and rebuilt, and its top level, each with its time. Each product's render
 gives each device's sample passes, its share of them and its time, then the
 merge of the devices' films, and the write the file's vars, channels and
-compression, and the same IO figures as the load's. On a cluster's
-coordinator, each worker has a line for the commit and one for each
-product's render: the bytes sent to it and received from it, the time they
-took on the network, and apart from it the worker's own work on its
-machine, which a faster link would not shorten:
+compression, and the same IO figures as the load's. These are a render
+node's lines, which the render node `umbra render` starts writes beside the
+coordinator's:
 
 ```text
 debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures kept, 0 refit, 8 rebuilt in 0 ms; top level 8 instances in 0 ms
@@ -828,14 +832,11 @@ debug: device: change set check: change set 1: 7 prototypes (7 instances, 30 tri
 debug: device: change set check: change set 1 is consistent; it holds 7 prototypes, 1 light, 3 materials, 1 camera, 0 textures (state d33c103d7089f303)
 ```
 
-On a coordinator rendering with `--devices=none` and one worker, render02,
-the commit's line ends with the bytes sent to the workers:
-
-```text
-Committing scene: 100% (0/0 devices), 8 ms, 0 B, 4.8 KiB sent, done.
-debug: device: commit render02: sent 4.8 KiB in 0 ms; worker 6 ms
-debug: device: render renders/cornell_box/final/cornell_box.exr render02: 256 passes, worker 4.71 s; sent 423 B, received 11.0 MiB in 89 ms
-```
+The coordinator's `cluster` component says at `debug` how each render node
+joins, with its host, address and devices, and whether it was accepted or
+why it was refused; each block of passes it assigns, with the rate that
+sized it and the passes left to hand out; each render node's commit, what
+fit and what sat out; and each leave, with the passes returned.
 
 At `trace`, each device's line is followed by each batch of passes it
 rendered: its first pass, its passes and its time, and each commit's line
@@ -852,61 +853,59 @@ one JSON object per line, one line per frame.
 
 ```sh
 umbra render scene.usda --settings=/Render/final --frames=1..24 --stats
-jq '.products[].render.seconds' renders/scene/final/stats.jsonl   # each frame's render time
+jq '.render_seconds' renders/scene/final/stats.jsonl   # each frame's render time
 ```
 
-A file that cannot be opened stops umbra before the first frame. Each line
-is written as its frame ends, so the lines of the frames done survive a
-render that is interrupted, and the file can be read while the render goes
-on. The option changes nothing on stderr, and writes nothing to stdout. A render of several frames has no line
-of totals: its frames' lines add up to it.
+A file that cannot be opened stops umbra before the first frame. The
+coordinator writes the report: a frame's line comes once its products are
+written and every render node that rendered it, the one `umbra render`
+forks included, has sent its figures of it, while the next frame renders.
+So the lines of the frames done survive a render that is interrupted, and
+the file can be read while the render goes on. The option changes nothing
+on stderr, and writes nothing to stdout. A render of several frames has no
+line of totals: its frames' lines add up to it.
 
-Each line stands alone: it says which run it measured, and carries the
-stage's load, which happens once per render. One line, wrapped here for
+Each line stands alone: it says which run it measured. Each render node
+sends the coordinator its own figures of each frame once the frame is
+over, and the line carries them, raw, under `render_nodes`, its load of the
+stage with the first frame it rendered. One line, wrapped here for
 reading:
 
 ```json
-{"schema": 1,
- "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "examples/cornell_box.usda",
-         "settings": "/Render/final",
-         "devices": [{"name": "cpu0", "model": "AMD Ryzen Threadripper PRO 3975WX 32-Cores"},
-                     {"name": "gpu0", "model": "NVIDIA GeForce RTX 5070 Ti"}]},
- "load": {"seconds": 0.008, "layers": 1, "prims": 27, "layer_bytes": 6492,
-          "fileless_layers": 0, "blocked_seconds": 0, "major_faults": 0,
-          "read_bytes": 0, "written_bytes": 0},
- "frame": 1, "seconds": 2.61, "end_seconds": 2.63, "peak_rss_bytes": 920674304,
- "sync": {"seconds": 0.014, "prims": 13, "triangles": 30, "host_copy_bytes": 4691,
-          "host_copies": {"points_bytes": 576, "indices_bytes": 540, "primvars_bytes": 432,
-                          "instances_bytes": 1024, "materials_bytes": 1471,
-                          "lights_bytes": 512, "cameras_bytes": 136},
-          "prim_types": {"meshes": {"prims": 7, "work_seconds": 0.005},
-                         "materials": {"prims": 3, "work_seconds": 0.001}, ...},
-          "dicing": {"meshes": 0, "work_seconds": 0, "seconds": 0, "cpu_seconds": 0,
-                     "cage_triangles": 0, "triangles": 0}},
- "commit": {"seconds": 0.004,
-            "devices": [{"name": "cpu0", "seconds": 0.0007, "held_bytes": 39322,
-                         "copied_bytes": 4608, "copy_seconds": 0.0002,
-                         "structures_kept": 0, "structures_refit": 0,
-                         "structures_rebuilt": 8, "structures_seconds": 0.0004,
-                         "top_level_instances": 8, "top_level_seconds": 0.0001},
-                        {"name": "gpu0", "seconds": 0.0029, "held_bytes": 24883,
-                         "copied_bytes": 2560, "copy_seconds": 0.0008,
-                         "structures_kept": 0, "structures_refit": 0,
-                         "structures_rebuilt": 8, "structures_seconds": 0.0013,
-                         "top_level_instances": 8, "top_level_seconds": 0.0008}]},
- "products": [{"file": "renders/cornell_box/final/cornell_box.exr", "pixels": 262144,
-               "render": {"seconds": 1.68, "samples_per_pixel": 256,
-                          "devices": [{"name": "cpu0", "passes": 144, "seconds": 1.68,
-                                       "waiting_seconds": 0},
-                                      {"name": "gpu0", "passes": 112, "seconds": 1.61,
-                                       "waiting_seconds": 0}]},
-               "merge": {"seconds": 0.031, "films": 2, "bytes": 23068672},
-               "denoise": {"seconds": 0.174, "device": "gpu0"},
-               "write": {"seconds": 0.393, "bytes": 420977, "vars": 5, "channels": 15,
+{"schema": 2,
+ "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "shot.usda",
+         "settings": "/Render/final"},
+ "frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
+ "peak_rss_bytes": 1073741824,
+ "products": [{"file": "renders/shot/final/beauty.1001.exr", "pixels": 2073600,
+               "render": {"samples_per_pixel": 512, "films": 61},
+               "denoise": {"seconds": 0.845, "device": "cpu"},
+               "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,
                          "compression": "zip", "blocked_seconds": 0.001,
                          "major_faults": 0, "read_bytes": 0,
-                         "written_bytes": 421888}}],
- "checkpoints": {"seconds": 0, "written": 0, "bytes": 0}}
+                         "written_bytes": 33185792}}],
+ "render_nodes": [
+   {"number": 1, "host": "render-01", "passes": 384, "films": 31,
+    "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
+    "load": {"seconds": 0.412, "layers": 3, "prims": 1204, "layer_bytes": 1288490,
+             "fileless_layers": 1, "blocked_seconds": 0.002, "major_faults": 12,
+             "read_bytes": 0, "written_bytes": 0},
+    "seconds": 33.4, "peak_rss_bytes": 10522669875,
+    "sync": {"seconds": 2.31, "prims": 1204, "triangles": 18400000, ...},
+    "commit_seconds": 3.12,
+    "devices": [{"name": "gpu0", "kind": "gpu", "fit": "fits",
+                 "commit": {"name": "gpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
+                 "passes": 384,
+                 "products": [{"passes": 384, "seconds": 29.9, "waiting_seconds": 0.4}],
+                 "waiting_seconds": 0.7}],
+    "film_wait_seconds": 0.02,
+    "system": {"major_faults": 12, "memory_stalled_seconds": 0,
+               "memory_limit_bytes": null, "memory_limit_reached": 0,
+               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32},
+    "scene_file_system": null},
+   {"number": 2, "host": "render-02", "passes": 128, "films": 9,
+    "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
+    "lost": true, "reason": "its connection closed"}]}
 ```
 
 Sizes and counts are integers, and times are seconds as numbers. A field's
@@ -914,69 +913,73 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | The version of these fields: 1. |
+| `schema` | The version of these fields: 2. Version 1, before every render went through a coordinator, had the local render's figures at the top of the line. |
 | `run.umbra` | umbra's version. |
 | `run.commit` | The commit umbra was built from, ending in `-dirty` when its tree had changes; null when unknown. |
 | `run.scene` | The scene, as given on the command line. |
 | `run.settings` | The path of the RenderSettings prim rendered with. |
-| `run.devices` | The devices rendered on, in order: each one's `name` (`cpu0`, `gpu0`) and `model`, the CPU's model or the GPU's name (null when unknown). |
-| `run.workers` | The remote workers of the frame's commit and renders, each once: each one's `name`, its host's (two workers of one host are one entry), and its `devices`, each with its `name` and a `model` of null. Absent without a cluster. |
-| `load.seconds` | The time of loading the stage. |
-| `load.layers` | The layers composed into the stage. |
-| `load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
-| `load.layer_bytes` | The on-disk sizes of the stage's layers backed by a file, summed. |
-| `load.fileless_layers` | The layers backed by no file (anonymous, in memory), which count 0 in `layer_bytes`. |
-| `load.blocked_seconds` | The time of the load during which umbra's cgroup was blocked on IO, from its pressure stall information; null when it cannot be read. See below. |
-| `load.major_faults` | The page faults of the load that read their page from the disk: OpenUSD memory-maps `.usdc` layers, so these are its reads of them. |
-| `load.read_bytes` | The bytes the load read from the disk; those the page cache served count 0. |
-| `load.written_bytes` | The bytes the load wrote to the disk. |
 | `frame` | The frame's time code; null for the default time of a stage without one. |
-| `seconds` | The frame's whole time, from the start of its sync to the end of its last write. |
-| `end_seconds` | When the frame ended, the end of its last write, in seconds from the start of the stage's load. The difference of two frames' is the wall time between their ends. |
-| `peak_rss_bytes` | The peak memory umbra held since it started, at the frame's end. |
-| `sync.seconds` | The time of syncing the stage's prims into umbra. |
-| `sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
-| `sync.triangles` | The triangles of the meshes synced, a subdivided mesh's after dicing. |
-| `sync.host_copy_bytes` | The bytes umbra's copies of the synced prims hold, before they go to the devices: the sum of `sync.host_copies`. |
-| `sync.host_copies` | Those bytes by kind: `points_bytes`, the meshes' points; `indices_bytes`, their triangles and other indices; `primvars_bytes`, the values of their primvars and normals, and of their instances' primvars; `instances_bytes`, the transforms of the meshes' and lights' instances; `materials_bytes`, `lights_bytes` and `cameras_bytes`. |
-| `sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
-| `sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
-| `commit.seconds` | The time of committing what changed to every device. |
-| `commit.devices` | Each device's commit, in the devices' order: its `name` and the `seconds` its commit took, then the parts of that time below. Its length is the count of devices committed to. |
-| `commit.devices[].held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
-| `commit.devices[].copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
-| `commit.devices[].copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
-| `commit.devices[].structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |
-| `commit.devices[].structures_refit` | Those it refitted to points that moved. |
-| `commit.devices[].structures_rebuilt` | Those it built anew, for the first time or again. |
-| `commit.devices[].structures_seconds` | The time of the refits and builds. |
-| `commit.devices[].top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
-| `commit.devices[].top_level_seconds` | The time of that rebuild. |
-| `commit.workers` | Each remote worker's part of the commit, in the order they joined: its `name`; the `sent_bytes` and `received_bytes` that crossed its connections and the `network_seconds` they took, sending and receiving, not waiting; and the `work_seconds` of its devices' commits, on its machine. Absent without a cluster. |
+| `seconds` | The frame's whole time on the coordinator, from its announcement to the end of its last write. |
+| `end_seconds` | When the frame ended, the end of its last write, in seconds from the start of the run. The difference of two frames' is the wall time between their ends. |
+| `render_seconds` | The frame's render, from its announcement to its last film folded. |
+| `peak_rss_bytes` | The peak memory the coordinator held since it started, at the frame's end. |
 | `products` | The frame's render products, in the render settings' order. |
 | `products[].file` | The product's file. |
 | `products[].pixels` | The pixels of the product's data window: those it renders, and those its denoise, when it has one, denoises, every one. |
-| `products[].render.seconds` | The time of rendering the product on every device. |
 | `products[].render.samples_per_pixel` | The samples rendered for each pixel. |
-| `products[].render.devices` | Each device's part of the render, in the devices' order: its `name`, the sample `passes` it rendered, which add up, with the workers', to `samples_per_pixel`, the `seconds` it spent rendering, and of those the `waiting_seconds` it waited for passes it did not have yet, 0 on a local render, whose devices take their passes from one counter and never wait. |
-| `products[].render.workers` | Each remote worker's part of the render, in the order they joined: its `name`, the sample `passes` its devices rendered, which add up with the devices' to `samples_per_pixel`, the bytes and network time as in `commit.workers`, and the `work_seconds` its devices spent rendering, on its machine; then its `devices`, each with its `name` and the `seconds` it spent rendering batches, which leave out its waits for passes, as when another device renders the last ones. Absent without a cluster. |
-| `products[].merge.seconds` | The time of merging the devices' images into the product's. |
-| `products[].merge.films` | The devices' images merged: those of the devices that rendered a pass. |
-| `products[].merge.bytes` | The bytes those images hold. |
+| `products[].render.films` | The partial films folded into the product's image. |
 | `products[].denoise.seconds` | The time of denoising the product; `denoise` is absent for a product that does not denoise. |
-| `products[].denoise.device` | Where the product was denoised: a GPU's name (`gpu0`), or `cpu`. |
+| `products[].denoise.device` | Where the product was denoised: `cpu`, on the coordinator. |
 | `products[].write.seconds` | The time of writing the product's file: each product writes one. |
 | `products[].write.bytes` | The size of the file written, on disk. |
 | `products[].write.vars` | The product's render vars, each a layer of the file. |
 | `products[].write.channels` | The channels of every layer of the file. |
 | `products[].write.compression` | How the file's pixels are compressed: `zip`. |
-| `products[].write.blocked_seconds` | The time of the write during which umbra's cgroup was blocked on IO, as `load.blocked_seconds`. |
+| `products[].write.blocked_seconds` | The time of the write during which umbra's cgroup was blocked on IO, from its pressure stall information; null when it cannot be read. See below. |
 | `products[].write.major_faults` | The page faults of the write that read their page from the disk. |
 | `products[].write.read_bytes` | The bytes the write read from the disk. |
 | `products[].write.written_bytes` | The bytes the write wrote, counted as they reach the page cache, before the kernel writes them to the disk: about the file's size. |
-| `checkpoints.seconds` | The time of writing the checkpoints written while the frame rendered, since the frame before ended, summed: each waits for the devices' images, then writes, flushes and renames its file. |
-| `checkpoints.written` | How many were written. |
-| `checkpoints.bytes` | Their sizes on disk, summed. |
+| `render_nodes` | Each render node that took part in the frame, in the order they joined. |
+| `render_nodes[].number`, `host` | The render node, by its number in the run and its host's name. |
+| `render_nodes[].passes`, `films` | The passes the coordinator folded from its films of the frame, and those films. |
+| `render_nodes[].received_bytes` | The bytes the coordinator received from it over the frame: its films, mostly. |
+| `render_nodes[].rate` | Its passes per second, as its films measured it; null before one did. |
+| `render_nodes[].passes_returned` | The passes it held that returned as it went, to be rendered again. |
+| `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, its connection closed or silent: `true`, and why. Such an entry holds only the fields above, the coordinator's measures, since the render node sent no figures of the frame. |
+| `render_nodes[].left` | Why it left during the frame, cleanly; absent when it stayed. |
+| `render_nodes[].load.seconds` | The time of its loading the stage; `load` comes with the first frame the render node rendered only. |
+| `render_nodes[].load.layers` | The layers composed into the stage. |
+| `render_nodes[].load.prims` | The prims a render traverses: active, loaded, defined and not abstract. |
+| `render_nodes[].load.layer_bytes` | The on-disk sizes of the stage's layers backed by a file, summed. |
+| `render_nodes[].load.fileless_layers` | The layers backed by no file (anonymous, in memory), which count 0 in `layer_bytes`. |
+| `render_nodes[].load.blocked_seconds` | The time of the load during which its cgroup was blocked on IO, as `products[].write.blocked_seconds`. |
+| `render_nodes[].load.major_faults` | The page faults of the load that read their page from the disk: OpenUSD memory-maps `.usdc` layers, so these are its reads of them. |
+| `render_nodes[].load.read_bytes` | The bytes the load read from the disk; those the page cache served count 0. |
+| `render_nodes[].load.written_bytes` | The bytes the load wrote to the disk. |
+| `render_nodes[].seconds` | Its frame, from the start of its sync, which ran while the frame before rendered, to the frame's end. |
+| `render_nodes[].peak_rss_bytes` | Its own peak memory since it started. |
+| `render_nodes[].sync.seconds` | The time of syncing the stage's prims into umbra. |
+| `render_nodes[].sync.prims` | The prims synced: every prim on the first frame, those that changed on a later one. |
+| `render_nodes[].sync.triangles` | The triangles of the meshes synced, a subdivided mesh's after dicing. |
+| `render_nodes[].sync.host_copy_bytes` | The bytes its copies of the synced prims hold, before they go to the devices: the sum of `sync.host_copies`. |
+| `render_nodes[].sync.host_copies` | Those bytes by kind: `points_bytes`, the meshes' points; `indices_bytes`, their triangles and other indices; `primvars_bytes`, the values of their primvars and normals, and of their instances' primvars; `instances_bytes`, the transforms of the meshes' and lights' instances; `materials_bytes`, `lights_bytes` and `cameras_bytes`. |
+| `render_nodes[].sync.prim_types` | The syncs of each type of prim, `meshes`, `materials`, `lights`, `cameras`, `instancers`, `settings` (the RenderSettings prims) and `unsupported` (the rprims of the types umbra does not take): the `prims` synced, and their `work_seconds`, their times summed across the threads that sync in parallel, which can exceed `sync.seconds`. |
+| `render_nodes[].sync.dicing` | The subdivided meshes diced: their count, `meshes`; their `work_seconds`, summed as above; `seconds`, from the first dicing's start to the last one's end; `cpu_seconds`, the CPU time umbra used over those seconds, on every thread, which shows how many cores diced; and their `cage_triangles` before dicing and `triangles` after. |
+| `render_nodes[].commit_seconds` | Its commit of the frame: the change set's build, then its slowest device's. |
+| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), whether the frame's data `fit` it or it `sat_out` the frame, its `commit`, below, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
+| `render_nodes[].devices[].commit` | The device's commit: its `name` and the `seconds` its commit took, then the parts of that time below. |
+| `render_nodes[].devices[].commit.held_bytes` | The bytes the device's own allocations hold after the commit: its copies of the scene, its acceleration structures and its image, those Embree or CUDA allocate for it included. |
+| `render_nodes[].devices[].commit.copied_bytes` | The bytes the commit copied or uploaded into the device's memory: almost none for a scene that did not change. |
+| `render_nodes[].devices[].commit.copy_seconds` | The time of the rest of the commit: the copies or uploads, and the waits for them. |
+| `render_nodes[].devices[].commit.structures_kept` | The acceleration structures of meshes and lights the device kept as they were. |
+| `render_nodes[].devices[].commit.structures_refit` | Those it refitted to points that moved. |
+| `render_nodes[].devices[].commit.structures_rebuilt` | Those it built anew, for the first time or again. |
+| `render_nodes[].devices[].commit.structures_seconds` | The time of the refits and builds. |
+| `render_nodes[].devices[].commit.top_level_instances` | The instances of the top-level structure, which the device rebuilds at every commit. |
+| `render_nodes[].devices[].commit.top_level_seconds` | The time of that rebuild. |
+| `render_nodes[].film_wait_seconds` | The time its devices waited for passes while a film of theirs was still being sent, summed over its devices: what `network-buffer` reads. |
+| `render_nodes[].system` | Its machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them; null where it cannot be read. |
+| `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`); null on a local one. |
 | `hints` | The hints the frame fired (see [Hints at the end of a run](#hints-at-the-end-of-a-run)), each with its `rule`, the `render_node` it is about when it is about one, by its host's name, the `figures` it read, by name, its `finding` and its `remedy`, as the log writes them. Absent when the frame fired none. |
 
 The time blocked on IO tells a load or a write that waited on the disk from
@@ -995,69 +998,6 @@ wherever it runs.
 Adding a field keeps `schema` at its version; renaming or removing one, or
 changing what it holds, bumps it. A script that ignores the fields it does
 not know reads every line of the same `schema`.
-
-#### A distributed render's line
-
-On a distributed render the coordinator writes the report: it has no
-devices and syncs nothing, so its line has no `sync`, `commit` or
-`checkpoints`, and its products no `render.devices` or `merge`. Each render
-node sends the coordinator its own figures of each frame once the frame is
-over, and the line carries them, raw, under `render_nodes`. So a frame's
-line comes once its products are written and every render node that
-rendered it has sent its figures, while the next frame renders. Its fields
-besides `schema`, `run` and `hints`, wrapped here for reading:
-
-```json
-{"frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
- "peak_rss_bytes": 1073741824,
- "products": [{"file": "renders/shot/final/beauty.1001.exr", "pixels": 2073600,
-               "render": {"samples_per_pixel": 512, "films": 61},
-               "denoise": {"seconds": 0.845, "device": "cpu"},
-               "write": {"seconds": 0.096, "bytes": 33182510, ...}}],
- "render_nodes": [
-   {"number": 1, "host": "render-01", "passes": 384, "films": 31,
-    "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
-    "load": {"seconds": 0.412, ...},
-    "seconds": 33.4, "peak_rss_bytes": 10522669875,
-    "sync": {"seconds": 2.31, "prims": 1204, ...},
-    "commit_seconds": 3.12,
-    "devices": [{"name": "gpu0", "kind": "gpu", "fit": "fits",
-                 "commit": {"name": "gpu0", "seconds": 3.1, "held_bytes": 1288490188, ...},
-                 "passes": 384,
-                 "products": [{"passes": 384, "seconds": 29.9, "waiting_seconds": 0.4}],
-                 "waiting_seconds": 0.7}],
-    "film_wait_seconds": 0.02,
-    "system": {"major_faults": 12, "memory_stalled_seconds": 0,
-               "memory_limit_bytes": null, "memory_limit_reached": 0,
-               "cpu_limit": null, "throttled_seconds": 0, "cpus": 32},
-    "scene_file_system": null},
-   {"number": 2, "host": "render-02", "passes": 128, "films": 9,
-    "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
-    "lost": true, "reason": "its connection closed"}]}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `frame`, `seconds`, `end_seconds`, `peak_rss_bytes` | As above, on the coordinator: its frame runs from its announcement to the end of its last write. |
-| `render_seconds` | The frame's render, from its announcement to its last film folded. |
-| `products[].render.films` | The partial films folded into the product's image. |
-| `render_nodes` | Each render node that took part in the frame, in the order they joined. |
-| `render_nodes[].number`, `host` | The render node, by its number in the run and its host's name. |
-| `render_nodes[].passes`, `films` | The passes the coordinator folded from its films of the frame, and those films. |
-| `render_nodes[].received_bytes` | The bytes the coordinator received from it over the frame: its films, mostly. |
-| `render_nodes[].rate` | Its passes per second, as its films measured it; null before one did. |
-| `render_nodes[].passes_returned` | The passes it held that returned as it went, to be rendered again. |
-| `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, its connection closed or silent: `true`, and why. Such an entry holds only the fields above, the coordinator's measures, since the render node sent no figures of the frame. |
-| `render_nodes[].left` | Why it left during the frame, cleanly; absent when it stayed. |
-| `render_nodes[].load` | Its load of the stage, as `load`, with the first frame it rendered only. |
-| `render_nodes[].seconds` | Its frame, from the start of its sync, which ran while the frame before rendered, to the frame's end. |
-| `render_nodes[].peak_rss_bytes` | Its own peak memory since it started. |
-| `render_nodes[].sync` | Its sync of the frame, as `sync`. |
-| `render_nodes[].commit_seconds` | Its commit of the frame: the change set's build, then its slowest device's. |
-| `render_nodes[].devices` | Each of its devices: its `name`, `kind` (`cpu` or `gpu`), whether the frame's data `fit` it or it `sat_out` the frame, its `commit`, as `commit.devices[]`, the `passes` it rendered, its render of each product, in their order (`passes`, `seconds` and, of those, `waiting_seconds`), and its `waiting_seconds` over the frame: the time it had no pass to render while the frame was current, waiting for a block of passes or for a product to end, and, once it left the frame's last product, until the frame ended. The sync, the commit and a frame it sat out are no waits. |
-| `render_nodes[].film_wait_seconds` | The time its devices waited for passes while a film of theirs was still being sent, summed over its devices: what `network-buffer` reads. |
-| `render_nodes[].system` | Its machine over the frame: `major_faults`, `memory_stalled_seconds`, `memory_limit_bytes`, `memory_limit_reached`, `cpu_limit`, `throttled_seconds` and `cpus`, as the hints read them; null where it cannot be read. |
-| `render_nodes[].scene_file_system` | The network file system the scene's file is on, as the render node sees it (`nfs`, `smb`); null on a local one. |
 
 ### Hints at the end of a run
 

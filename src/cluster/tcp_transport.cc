@@ -7,7 +7,9 @@
 // The coordinator's Accept:
 // 1. Drop the control connections that waited too long for their data
 //    connection.
-// 2. Poll the listening socket until the deadline; accept a connection.
+// 2. Poll the listening sockets, at the address given and, for one address
+//    of the machine's other than the loopback's, on the loopback too, until
+//    the deadline; accept a connection on the first with one waiting.
 // 3. Read its hello. A refused one is warned about and closed, and the
 //    wait goes on.
 // 4. A control connection gets keepalive and TCP_NODELAY, the next session
@@ -38,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "handshake.h"
 #include "tcp_connection.h"
@@ -111,25 +114,51 @@ OpenGreeted(const Endpoint& coordinator, const Greeting& hello) {
 
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
     const Endpoint& where, std::uint32_t version) {
-  const auto socket = OpenSocket();
-  if (!socket.has_value()) {
-    return std::unexpected(socket.error());
-  }
-  const auto port = Listen(*socket, where);
+  // Each socket opened so far, closed when one fails.
+  std::vector<int> sockets;
+  const auto fail = [&sockets](Error error) {
+    std::ranges::for_each(sockets, close);
+    return std::unexpected(std::move(error));
+  };
+  const auto listen_at =
+      [&sockets](
+          const Endpoint& address) -> std::expected<std::uint16_t, Error> {
+    const auto socket = OpenSocket();
+    if (!socket.has_value()) {
+      return std::unexpected(socket.error());
+    }
+    sockets.push_back(*socket);
+    return Listen(*socket, address);
+  };
+  const auto port = listen_at(where);
   if (!port.has_value()) {
-    close(*socket);
-    return std::unexpected(port.error());
+    return fail(port.error());
   }
-  UMBRA_LOG_DEBUG(kCluster, "listening for workers on {}",
+  // Every address, 0.0.0.0, holds the loopback's already.
+  const Endpoint loopback{.address = kLoopback, .port = *port};
+  if (where.address != Endpoint{}.address && !IsLoopback(where)) {
+    if (auto also = listen_at(loopback); !also.has_value()) {
+      return fail(also.error());
+    }
+    UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {} too",
+                    FormatEndpoint(loopback));
+  }
+  UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {}",
                   FormatEndpoint({.address = where.address, .port = *port}));
-  return std::make_unique<TcpListener>(Key(), *socket, *port, version);
+  return std::make_unique<TcpListener>(Key(), std::move(sockets), *port,
+                                       version);
 }
 
-TcpListener::TcpListener(Key /*key*/, int socket, std::uint16_t port,
-                         std::uint32_t version)
-    : socket_(socket), port_(port), version_(version) {}
+TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets,
+                         std::uint16_t port, std::uint32_t version)
+    : sockets_(std::move(sockets)), port_(port), version_(version) {}
 
-TcpListener::~TcpListener() { close(socket_); }
+TcpListener::~TcpListener() { std::ranges::for_each(sockets_, close); }
+
+std::expected<std::optional<int>, Error> TcpListener::ReadyWithin(
+    std::chrono::nanoseconds wait) const {
+  return FirstReadableWithin(sockets_, wait);
+}
 
 std::expected<std::optional<Link>, Error> TcpListener::Accept(
     std::chrono::milliseconds timeout) {
@@ -138,11 +167,11 @@ std::expected<std::optional<Link>, Error> TcpListener::Accept(
     DropStale();
     const auto left =
         std::max(Clock::duration::zero(), deadline - Clock::now());
-    const auto ready = IsReadableWithin(socket_, left);
+    const auto ready = ReadyWithin(left);
     if (!ready.has_value()) {
       return std::unexpected(ready.error());
     }
-    auto link = *ready ? AcceptOne() : std::optional<Link>();
+    auto link = ready->has_value() ? AcceptOne(**ready) : std::optional<Link>();
     if (!link.has_value() || link->has_value()) {
       return link;
     }
@@ -152,9 +181,10 @@ std::expected<std::optional<Link>, Error> TcpListener::Accept(
   }
 }
 
-std::expected<std::optional<Link>, Error> TcpListener::AcceptOne() {
+std::expected<std::optional<Link>, Error> TcpListener::AcceptOne(
+    int listening) {
   const int socket =
-      accept4(socket_, nullptr, nullptr,
+      accept4(listening, nullptr, nullptr,
               static_cast<int>(static_cast<unsigned int>(SOCK_NONBLOCK) |
                                static_cast<unsigned int>(SOCK_CLOEXEC)));
   if (socket < 0) {

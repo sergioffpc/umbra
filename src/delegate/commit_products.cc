@@ -249,6 +249,14 @@ std::expected<void, Error> Frame(RenderProduct& product,
 
 }  // namespace
 
+std::expected<void, Error> ProductConverter::Prepare(
+    const std::string& file) const {
+  if (inputs_->output == CommitInputs::Output::kNotWritten) {
+    return {};
+  }
+  return render::PrepareOutput(file);
+}
+
 void ProductConverter::Report(Warnings& warnings) const {
   ReportVars(unsupported_, "not supported", "left out", warnings);
   ReportVars(zero_, "rendered as 0",
@@ -271,7 +279,7 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
   std::string file = render::InDirectory(
       inputs_->directory,
       render::ExpandFrame(product.name.GetString(), inputs_->frame));
-  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
+  if (auto prepared = Prepare(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
   RenderProduct converted =
@@ -303,7 +311,7 @@ std::expected<RenderProduct, Error> ProductConverter::Implicit(
   std::string file = render::InDirectory(
       inputs_->directory,
       render::ImplicitProductFile(inputs_->scene_path, inputs_->frame));
-  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
+  if (auto prepared = Prepare(file); !prepared.has_value()) {
     return std::unexpected(prepared.error());
   }
   RenderProduct product = Framed(std::move(file), camera, settings.base());

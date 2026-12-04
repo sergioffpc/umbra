@@ -10,9 +10,12 @@
 // include/umbra/render/outputs.h): its file, its data window, its samples
 // per pixel and its vars.
 //
-// What only the camera gives is not read: the coordinator has no camera
-// model. A product's worldToCamera and worldToNDC are left the identity,
-// and its file's pixel aspect ratio its own, as if its aperture fitted it.
+// What only the camera gives is not read here: the coordinator has no
+// camera model. A product's worldToCamera, worldToNDC and file pixel
+// aspect ratio come from the render nodes, whose sync evaluated the
+// cameras, with their commit of each frame (kCommitted,
+// include/umbra/remote/protocol.h); until then they are the identity and
+// the product's own.
 
 #ifndef UMBRA_COORDINATOR_PRODUCTS_H_
 #define UMBRA_COORDINATOR_PRODUCTS_H_

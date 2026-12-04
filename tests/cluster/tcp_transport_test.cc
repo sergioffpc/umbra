@@ -21,6 +21,8 @@
 #include "umbra/cluster/tcp_transport.h"
 
 #include <gtest/gtest.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
@@ -276,6 +278,63 @@ TEST(TcpTransportTest, AcceptsAWorkerOfItsVersion) {
 // memory: its Connect fails with kFailedPrecondition naming both versions,
 // which the coordinator's welcome told it, and the coordinator gives no
 // Link, warning with both versions named.
+// An IPv4 address of this machine other than the loopback's, of an
+// interface that is up; none when it has none.
+std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
+  ifaddrs* interfaces = nullptr;
+  if (getifaddrs(&interfaces) != 0) {
+    return std::nullopt;
+  }
+  std::optional<std::array<std::uint8_t, 4>> found;
+  for (const ifaddrs* entry = interfaces; entry != nullptr && !found;
+       entry = entry->ifa_next) {
+    if (entry->ifa_addr == nullptr || entry->ifa_addr->sa_family != AF_INET ||
+        (entry->ifa_flags & IFF_UP) == 0U) {
+      continue;
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): POSIX API.
+    const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    const std::uint32_t host = ntohl(address->sin_addr.s_addr);
+    const std::array<std::uint8_t, 4> bytes = {
+        static_cast<std::uint8_t>(host >> 24U),
+        static_cast<std::uint8_t>(host >> 16U),
+        static_cast<std::uint8_t>(host >> 8U),
+        static_cast<std::uint8_t>(host),
+    };
+    if (!IsLoopback({.address = bytes, .port = 0})) {
+      found = bytes;
+    }
+  }
+  freeifaddrs(interfaces);
+  return found;
+}
+
+TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
+  EXPECT_TRUE(IsLoopback({.address = kLoopback, .port = 7300}));
+  EXPECT_TRUE(IsLoopback({.address = {127, 1, 2, 3}, .port = 0}));
+  EXPECT_FALSE(IsLoopback({.address = {10, 0, 0, 5}, .port = 7300}));
+  EXPECT_FALSE(IsLoopback({.address = {0, 0, 0, 0}, .port = 0}));
+}
+
+// A coordinator that listens on one interface's address listens on the
+// loopback too, at the same port, so that a render node on its machine
+// connects over the loopback.
+TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  auto listener = TcpListener::Open({.address = *other, .port = 0});
+  ASSERT_TRUE(listener.has_value()) << listener.error().message();
+  auto worker = Dial((*listener)->port(), kProtocolVersion);
+  const auto accepted = (*listener)->Accept(kStep);
+  ASSERT_TRUE(IsReadyInTime(worker));
+  const auto link = worker.get();
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  ASSERT_TRUE(accepted.has_value() && accepted->has_value());
+  EXPECT_TRUE(IsLoopback((*accepted)->peer));
+}
+
 TEST(TcpTransportTest, RefusesAWorkerOfAnotherVersion) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);

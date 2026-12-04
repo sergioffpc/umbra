@@ -78,7 +78,10 @@
 // chunk, and a render node sends a film only once the coordinator lets it,
 // one at a time per product (include/umbra/coordinator/film_fold.h). A
 // product frame is done once its film holds every pass; a film that would
-// fold a pass a second time fails the run.
+// fold a pass a second time fails the run. Its file records how its camera
+// saw the frame, worldToCamera and worldToNDC, as the first render node to
+// commit the frame gave them (kCommitted): the coordinator, which holds no
+// scene, evaluates no camera.
 //
 // Frames one after another. Once every product of frame N is done, frame
 // N+1 is announced (kFrame), with its products' paths, and N is denoised
@@ -239,9 +242,14 @@ struct RunRequest {
   // default time. At least one.
   std::vector<std::optional<double>> frames;
   // T: how often a render node sends a partial film of a product frame,
-  // which blocks are sized to keep it busy for; the loopback's, 1 s, by
-  // default.
+  // which blocks are sized to keep it busy for: `film_interval` for one
+  // that connects over the loopback, from the coordinator's machine, 1 s
+  // by default, and `network_film_interval` for one beyond it, 30 s by
+  // default. A film costs the network more than the loopback, and a short
+  // T on a network spends it on films; on the loopback, a short T keeps
+  // the display and the checkpoints close behind the render.
   std::chrono::duration<double> film_interval{1.0};
+  std::chrono::duration<double> network_film_interval{30.0};
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;

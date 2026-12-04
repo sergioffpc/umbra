@@ -19,7 +19,8 @@
 //   4. Raise the multicast TTL from the library's 1 to 255.
 // A message is sent with the library, to the group of the socket's family;
 // a datagram is received with recvfrom(2), which the library would only
-// hand to its own parser.
+// hand to its own parser. Whether an address is this machine's is read
+// from the same list of interfaces, every one of them.
 
 #include "umbra/ext/mdns/socket.h"
 
@@ -204,6 +205,27 @@ std::expected<void, Error> SetUp(int descriptor, const Interface& interface) {
 }
 
 }  // namespace
+
+std::expected<bool, Error> IsOwnAddress(Ipv4Address address) {
+  ifaddrs* UMBRA_NULLABLE head = nullptr;
+  if (getifaddrs(&head) != 0) {
+    return std::unexpected(SystemError("list the interfaces", "this machine"));
+  }
+  const InterfaceList list(head);
+  for (const ifaddrs* UMBRA_NULLABLE entry = list.get(); entry != nullptr;
+       entry = entry->ifa_next) {
+    if (entry->ifa_addr == nullptr || entry->ifa_addr->sa_family != AF_INET) {
+      continue;
+    }
+    // An AF_INET address is a sockaddr_in behind the generic sockaddr.
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* own = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    if (AddressOf(*own) == address) {
+      return true;
+    }
+  }
+  return false;
+}
 
 Socket::Socket(int descriptor, std::string interface_name, Ipv4Address address)
     : descriptor_(descriptor),

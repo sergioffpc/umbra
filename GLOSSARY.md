@@ -109,9 +109,10 @@ distributed render, the coordinator's folded film, after each fold.
 ## Distributed renders
 
 **Cluster**:
-One coordinator and the workers that render for it, named by a string that
-both take with `--cluster`
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+One coordinator and the render nodes that render for it, named by a string
+that both take with `--cluster`
+(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
 **Build**:
 One version of umbra built from one commit. Every machine of a cluster runs
@@ -119,19 +120,23 @@ the same build, and a run is resumed by the build that suspended it
 (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 
 **Coordinator**:
-The machine of a cluster that runs Hydra, the render pass and the render
-buffers, holds the counter of sample passes and merges the films; it
+What orchestrates a render, `umbra render`: it reads the render settings,
+hands out blocks of sample passes, folds the films, denoises and writes. It
+has no devices, runs no sync and holds no scene; with `--cluster` it
 announces its cluster by mDNS
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
-docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
-**Worker**:
-A process of umbra, `umbra worker`, that renders on its machine's devices
-for the coordinator of its cluster, from the change sets it sends; it lives
-on from one coordinator to the next
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
-docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
-_Avoid:_ node, render node, server
+**Render node**:
+A process of umbra that opens the stage itself and renders the blocks of
+sample passes its coordinator hands it on its machine's devices, sending
+back partial films: `umbra render-node`, which lives on from one
+coordinator of its cluster to the next, or the child of `umbra render`'s
+fork, which serves its parent's run alone
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+"Node" is never written alone.
+_Avoid:_ worker, node, server
 
 **Stage identity**:
 What makes two processes render the same scene: the SHA-1 of each layer of

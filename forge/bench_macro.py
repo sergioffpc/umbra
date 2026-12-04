@@ -23,21 +23,24 @@ file system, a run whose figures are dropped, then 3 times (quick) or 7
 (full); smoke renders it once and keeps it. Each run renders into a run
 directory of its own under build/bench/tmp, deleted after it. Without a
 label the scene renders on the CPU devices, and with --label gpu on the
-GPUs. Without a label, ``animated`` also renders on a cluster of workers
-on this machine, each on a CPU set of its own (forge/bench_cluster.py), the
-devices ``cluster``.
+GPUs. Without a label, ``animated`` also renders on a cluster of render
+nodes on this machine, each on a CPU set of its own (forge/bench_cluster.py),
+the devices ``cluster``.
 
 The cases of a scene are named ``macro/<scene>/<devices>/<phase>``, a
 production scene's ``macro/external/<scene>/<devices>/<phase>``, and hold
 the seconds of the phase in each run, summed over its frames (the load is
 once per run):
 
-- ``load``: with the layers' bytes, the prims, and the time blocked on IO,
-  the major faults and the bytes read;
-- ``sync``: with its triangles and their rate, in millions a second;
-- ``commit``: with the sync's triangles committed a second, in millions,
-  and the bytes the devices hold after the last commit;
-- ``render``, ``merge``, ``denoise`` (only when a product denoises);
+- ``load``: the slowest render node's, with the layers' bytes, the prims,
+  and the time blocked on IO, the major faults and the bytes read;
+- ``sync``: each frame's slowest render node's, with its triangles and
+  their rate, in millions a second;
+- ``commit``: each frame's slowest render node's, with the sync's
+  triangles committed a second, in millions, and the bytes the devices of
+  every render node hold after the last commit;
+- ``render``: from a frame's first pass handed out to its last folded;
+- ``denoise`` (only when a product denoises), on the coordinator;
 - ``write``: with the bytes written, the time blocked on IO and the major
   faults;
 - ``frame``: the frames' whole time, with the frames and the peak RSS;
@@ -47,9 +50,9 @@ once per run):
 
 The denoise has cases of its own, on the Cornell box and the forest:
 their ``/Render/denoise`` settings render frames 1 to 5 of a 1920 x 1080
-image (1536 x 1536 for the box) whose color is denoised, on the CPU
-without a label and on the GPU with --label gpu, as a render denoises on a
-GPU when it has one. ``macro/<scene>/<devices>/denoise/cold`` holds the
+image (1536 x 1536 for the box) whose color the coordinator denoises on
+its CPU, rendered on the CPU without a label and on the GPU with --label
+gpu. ``macro/<scene>/<devices>/denoise/cold`` holds the
 first frame's denoise, which pays for setting the denoiser up in a new
 process; ``.../denoise/warm``, the mean of the later frames', the cost
 each further frame of a shot pays. Both hold the frames and the pixels
@@ -77,7 +80,7 @@ from forge import bench_scenes
 UMBRA = git.REPO_ROOT / "build" / "release" / "bin" / "umbra"
 TMP_DIR = git.REPO_ROOT / "build" / "bench" / "tmp"
 # The variable umbra requires to be 1 (Determinism in docs/architecture.md),
-# set for every umbra a benchmark runs, the cluster's workers included.
+# set for every umbra a benchmark runs, the cluster's render nodes included.
 DETERMINISTIC_PROTOTYPES = "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY"
 # The variable that names the user's production scenes.
 SCENES_VARIABLE = "UMBRA_BENCH_SCENES"
@@ -91,7 +94,6 @@ PHASES = (
     "sync",
     "commit",
     "render",
-    "merge",
     "denoise",
     "write",
     "frame",
@@ -104,7 +106,7 @@ DENOISE_FRAMES = 5
 MILLION = 1e6
 # The case of the frames after the first.
 STEADY = "steady"
-# The devices of the renders on a cluster of workers on this machine, and
+# The devices of the renders on a cluster of render nodes on this machine, and
 # the scenes rendered so.
 CLUSTER = "cluster"
 CLUSTER_SCENES = ("animated",)
@@ -121,6 +123,26 @@ def products(run: Run) -> Iterator[Mapping[str, Any]]:
     """Returns the products of every frame of a run."""
     for frame in run:
         yield from frame.get("products", [])
+
+
+def nodes(frame: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Returns the render nodes of a frame that sent their figures of it:
+    those with a sync, which a lost one has not."""
+    return [node for node in frame.get("render_nodes", []) if "sync" in node]
+
+
+def slowest(frame: Mapping[str, Any], seconds: Any) -> Mapping[str, Any]:
+    """Returns the render node of a frame whose `seconds` of it are the
+    most: the one the frame waited for.
+
+    Raises:
+        MacroError: No render node sent its figures of the frame.
+    """
+    sent = nodes(frame)
+    if not sent:
+        number = frame["frame"]
+        raise MacroError(f"no render node's figures of frame {number}")
+    return max(sent, key=seconds)
 
 
 def total(values: Iterator[float | None]) -> float | None:
@@ -145,8 +167,12 @@ Figures = tuple[float, dict[str, Any]] | None
 
 
 def load_figures(run: Run) -> Figures:
-    """Returns the load's figures: once per run, on every line."""
-    load = run[0]["load"]
+    """Returns the load's figures: once per render node, with the first
+    frame it rendered; the slowest of the first frame's."""
+    loaded = [node["load"] for node in nodes(run[0]) if "load" in node]
+    if not loaded:
+        return None
+    load = max(loaded, key=lambda load: load["seconds"])
     counters = ("layer_bytes", "prims", "blocked_seconds", "major_faults")
     return load["seconds"], {
         name: load.get(name) for name in (*counters, "read_bytes")
@@ -154,9 +180,14 @@ def load_figures(run: Run) -> Figures:
 
 
 def sync_figures(run: Run) -> Figures:
-    """Returns the sync's figures: its triangles and their rate."""
-    seconds = sum(frame["sync"]["seconds"] for frame in run)
-    triangles = sum(frame["sync"]["triangles"] for frame in run)
+    """Returns the sync's figures, each frame's slowest render node's: its
+    triangles and their rate."""
+    syncs = [
+        slowest(frame, lambda node: node["sync"]["seconds"])["sync"]
+        for frame in run
+    ]
+    seconds = sum(sync["seconds"] for sync in syncs)
+    triangles = sum(sync["triangles"] for sync in syncs)
     return seconds, {
         "triangles": triangles,
         "mtris_per_second": rate(triangles, seconds),
@@ -164,15 +195,29 @@ def sync_figures(run: Run) -> Figures:
 
 
 def commit_figures(run: Run) -> Figures:
-    """Returns the commit's figures: the sync's triangles committed a
-    second, and the bytes every device holds after the last commit."""
-    seconds = sum(frame["commit"]["seconds"] for frame in run)
-    triangles = sum(frame["sync"]["triangles"] for frame in run)
-    devices = run[-1]["commit"]["devices"]
+    """Returns the commit's figures, each frame's slowest render node's: the
+    sync's triangles committed a second, and the bytes every device holds
+    after the last commit."""
+    commits = [
+        slowest(frame, lambda node: node["commit_seconds"]) for frame in run
+    ]
+    seconds = sum(node["commit_seconds"] for node in commits)
+    triangles = sum(node["sync"]["triangles"] for node in commits)
+    held = sum(
+        device["commit"]["held_bytes"]
+        for node in nodes(run[-1])
+        for device in node["devices"]
+    )
     return seconds, {
         "mtris_per_second": rate(triangles, seconds),
-        "held_bytes": sum(device["held_bytes"] for device in devices),
+        "held_bytes": held,
     }
+
+
+def render_figures(run: Run) -> Figures:
+    """Returns the render's figures: each frame's, from its first pass
+    handed out to its last folded."""
+    return sum(frame["render_seconds"] for frame in run), {}
 
 
 def frame_figures(run: Run) -> Figures:
@@ -184,8 +229,8 @@ def frame_figures(run: Run) -> Figures:
 
 
 def product_figures(phase: str, run: Run) -> Figures:
-    """Returns the figures of a phase of the products: render, merge,
-    denoise or write, with the bytes and the IO of the writes."""
+    """Returns the figures of a phase of the products: denoise or write,
+    with the bytes and the IO of the writes."""
     parts = [product[phase] for product in products(run) if phase in product]
     if not parts:
         return None
@@ -204,6 +249,7 @@ FRAME_PHASES = {
     "load": load_figures,
     "sync": sync_figures,
     "commit": commit_figures,
+    "render": render_figures,
     "frame": frame_figures,
 }
 
@@ -320,21 +366,17 @@ def fold_denoise(prefix: str, runs: Sequence[Run]) -> list[dict[str, Any]]:
 
 
 def device_seconds(frame: Mapping[str, Any]) -> tuple[int, float] | None:
-    """Returns the devices that rendered a frame, its workers' included,
-    and the seconds they spent rendering it, summed over its products; None
-    when a worker's devices are not timed, as by an umbra before they were.
-    """
+    """Returns the devices that rendered a frame, every render node's, and
+    the seconds they spent rendering it, summed over its products; None
+    when a render node of the frame sent no figures of it."""
+    if any("sync" not in node for node in frame.get("render_nodes", [])):
+        return None
     devices = 0
     seconds = 0.0
-    for product in frame.get("products", []):
-        rendered = product["render"]
-        timed = list(rendered.get("devices", []))
-        for worker in rendered.get("workers", []):
-            if "devices" not in worker:
-                return None
-            timed += worker["devices"]
-        devices = max(devices, len(timed))
-        seconds += sum(device["seconds"] for device in timed)
+    for node in nodes(frame):
+        for device in node["devices"]:
+            devices += 1
+            seconds += sum(product["seconds"] for product in device["products"])
     return devices, seconds
 
 
@@ -479,7 +521,7 @@ def render(
     scene: pathlib.Path, options: Sequence[str], devices: str | None
 ) -> list[dict[str, Any]]:
     """Renders `scene` once with --stats into a run directory of its own,
-    on `devices`, or on a cluster of workers on this machine for None
+    on `devices`, or on a cluster of render nodes on this machine for None
     (forge/bench_cluster.py), and returns its report's lines.
 
     Raises:

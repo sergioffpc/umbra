@@ -1,5 +1,8 @@
 # Devices of other machines are reached over TCP
 
+Revised by docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md:
+render nodes, local or remote, are reached over one TCP connection, which
+no scene crosses, and `umbra render` forks a render node of its own.
 Revised by docs/adr/0031-a-cluster-runs-one-build-of-umbra.md, on which
 coordinator and worker pair and on what the protocol's version means.
 Extended by docs/adr/0024-workers-find-their-coordinator-by-mdns.md, on how

@@ -1,0 +1,556 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// End-to-end tests of the umbra executable (apps/umbra/), each running it as
+// a user does, in processes of its own, on a small stage the test writes:
+// `umbra render` on one machine, which forks a render node of its own, and a
+// coordinator with two `umbra render-node`s that find it by mDNS and join it
+// over TCP on the loopback, the same machine's.
+//
+// A pass computes the same on any CPU device and in any process, and a
+// film is a running mean weighted by its passes, so two renders of one
+// stage, however their passes were spread over render nodes, give the same
+// images up to the rounding of the films' merges. So does a render
+// suspended, its frame in progress kept in its checkpoint, then resumed.
+//
+// The signals a terminal sends go to its whole foreground process group,
+// the render node of the fork included: each run here has a process group
+// of its own, and the test signals the group, as a terminal does. The
+// render node ignores them, so that its coordinator alone decides; one that
+// did not would be lost to its coordinator, which says so.
+//
+// These are the only tests of apps/umbra, which glues the modules together
+// and has no tests of its own (CONTRIBUTING.md, Testing): they test the
+// glue, the fork, the signals and the command line, against the binary.
+// Its path comes from the build, as UMBRA_EXECUTABLE, and every process
+// inherits the environment umbra requires, which CTest sets.
+
+#include <fcntl.h>
+#include <gtest/gtest.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <signal.h>  // NOLINT(modernize-deprecated-headers): POSIX's kill.
+#include <spawn.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <charconv>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <span>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "umbra/ext/oiio/oiio.h"
+
+namespace umbra::end_to_end {
+namespace {
+
+// The longest a process of a test may take before the test gives up on it.
+constexpr std::chrono::seconds kPatience{240};
+
+// How often a test looks at what it waits for.
+constexpr std::chrono::milliseconds kPoll{20};
+
+// A stage of one product, of floats, so that its file holds the floats the
+// films folded: a sphere lit by a distant light, seen by a perspective
+// camera, each pixel's samples different, at the sphere's edges above all,
+// so that every pass counts. The sphere moves over the frames, which the
+// product's file names, so that each frame is an image of its own.
+// `{resolution}` and `{samples}` are filled in by StageOf.
+constexpr std::string_view kStage = R"(#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = 1
+    endTimeCode = {frames}
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Xform "World"
+{
+    def Camera "camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 1000)
+        double3 xformOp:translate = (0, 0, 4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "ball"
+    {
+        double radius = 1
+        color3f[] primvars:displayColor = [(0.8, 0.5, 0.2)]
+        double3 xformOp:translate.timeSamples = {1: (-0.5, 0, 0), 100: (0.5, 0, 0)}
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DistantLight "sun"
+    {
+        float inputs:intensity = 3
+        float3 xformOp:rotateXYZ = (-30, 20, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "final"
+    {
+        rel camera = </World/camera>
+        int2 resolution = ({resolution})
+        int umbra:samplesPerPixel = {samples}
+        rel products = </Render/beauty>
+    }
+
+    def RenderProduct "beauty"
+    {
+        token productName = "beauty.$F4.exr"
+        rel orderedVars = [</Render/color>, </Render/depth>]
+    }
+
+    def RenderVar "color"
+    {
+        uniform string sourceName = "color"
+        uniform token dataType = "color4f"
+    }
+
+    def RenderVar "depth"
+    {
+        uniform string sourceName = "depth"
+        uniform token dataType = "float"
+    }
+}
+)";
+
+// The stage of kStage with `frames` frames of `width` × `height` pixels,
+// of `samples` samples per pixel.
+std::string StageOf(int frames, int width, int height, int samples) {
+  std::string stage(kStage);
+  const auto fill = [&stage](std::string_view field, const std::string& with) {
+    stage.replace(stage.find(field), field.size(), with);
+  };
+  fill("{frames}", std::to_string(frames));
+  fill("{resolution}", std::format("{}, {}", width, height));
+  fill("{samples}", std::to_string(samples));
+  return stage;
+}
+
+// What a process of umbra did: how it ended and what it wrote on stderr.
+struct Ended {
+  // Its exit status, or 128 plus the signal that ended it.
+  int status = -1;
+  // Its stderr.
+  std::string errors;
+};
+
+// The contents of the file at `path`; empty when it cannot be read.
+std::string Contents(const std::filesystem::path& path) {
+  std::ifstream file(path);
+  std::stringstream contents;
+  contents << file.rdbuf();
+  return contents.str();
+}
+
+// A process of umbra, started with its arguments, in a process group of
+// its own, its stderr in a file; killed, with its group, if the test ends
+// before it does.
+class Umbra {
+ public:
+  // Starts umbra with `arguments`, its stderr in `errors`.
+  Umbra(std::vector<std::string> arguments, std::filesystem::path errors)
+      : errors_(std::move(errors)) {
+    std::vector<char*> argv;
+    std::string program = UMBRA_EXECUTABLE;
+    argv.push_back(program.data());
+    for (std::string& argument : arguments) {
+      argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, errors_.c_str(),
+                                     O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    posix_spawnattr_t attributes;
+    posix_spawnattr_init(&attributes);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&attributes, 0);
+    if (posix_spawn(&pid_, argv.front(), &actions, &attributes, argv.data(),
+                    environ) != 0) {
+      ADD_FAILURE() << "cannot start " << program;
+      pid_ = -1;
+    }
+    posix_spawnattr_destroy(&attributes);
+    posix_spawn_file_actions_destroy(&actions);
+  }
+  Umbra(const Umbra&) = delete;
+  Umbra& operator=(const Umbra&) = delete;
+  Umbra(Umbra&&) = delete;
+  Umbra& operator=(Umbra&&) = delete;
+  // Kills the process's group, if it still runs.
+  ~Umbra() {
+    if (pid_ > 0) {
+      kill(-pid_, SIGKILL);
+      waitpid(pid_, nullptr, 0);
+    }
+  }
+
+  // Sends `signal` to the process's group, as a terminal does.
+  void Signal(int signal) const { kill(-pid_, signal); }
+
+  // Waits for the process to end, at most kPatience, and gives how it did;
+  // kills it when it takes longer.
+  Ended Wait() {
+    Ended ended;
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (pid_ > 0) {
+      int status = 0;
+      const pid_t done = waitpid(pid_, &status, WNOHANG);
+      if (done == pid_) {
+        ended.status =
+            WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+        pid_ = -1;
+        break;
+      }
+      if (std::chrono::steady_clock::now() > deadline) {
+        ADD_FAILURE() << "umbra took longer than " << kPatience.count()
+                      << " s; killed";
+        kill(-pid_, SIGKILL);
+        waitpid(pid_, nullptr, 0);
+        pid_ = -1;
+        break;
+      }
+      std::this_thread::sleep_for(kPoll);
+    }
+    ended.errors = Contents(errors_);
+    return ended;
+  }
+
+ private:
+  std::filesystem::path errors_;
+  pid_t pid_ = -1;
+};
+
+// Waits until `path` exists, at most kPatience: whether it does.
+bool AwaitFile(const std::filesystem::path& path) {
+  const auto deadline = std::chrono::steady_clock::now() + kPatience;
+  while (!std::filesystem::exists(path)) {
+    if (std::chrono::steady_clock::now() > deadline) {
+      return false;
+    }
+    std::this_thread::sleep_for(kPoll);
+  }
+  return true;
+}
+
+// The name of a network interface with IPv4 multicast, other than the
+// loopback, for mDNS: UMBRA_TEST_INTERFACE when it is set; none when the
+// machine has none.
+std::optional<std::string> MulticastInterface() {
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): read before any thread.
+  if (const char* given = std::getenv("UMBRA_TEST_INTERFACE")) {
+    return std::string(given);
+  }
+  ifaddrs* interfaces = nullptr;
+  if (getifaddrs(&interfaces) != 0) {
+    return std::nullopt;
+  }
+  std::optional<std::string> found;
+  constexpr unsigned kNeeded = IFF_UP | IFF_MULTICAST;
+  for (const ifaddrs* entry = interfaces; entry != nullptr && !found;
+       entry = entry->ifa_next) {
+    if (entry->ifa_addr != nullptr && entry->ifa_addr->sa_family == AF_INET &&
+        (entry->ifa_flags & kNeeded) == kNeeded &&
+        (entry->ifa_flags & IFF_LOOPBACK) == 0U) {
+      found = entry->ifa_name;
+    }
+  }
+  freeifaddrs(interfaces);
+  return found;
+}
+
+// The floats of the var `var`, of its channels, read back from the file
+// at `file`; empty when it cannot be read.
+std::vector<float> VarOf(const std::filesystem::path& file,
+                         std::string_view var) {
+  const auto parts = ext::oiio::ReadMultipartExr(file.string());
+  EXPECT_TRUE(parts.has_value())
+      << file << ": " << (parts ? "" : parts.error().message());
+  if (!parts.has_value() || parts->empty()) {
+    return {};
+  }
+  const ext::oiio::ExrReadPart& part = parts->front();
+  std::vector<std::size_t> columns;
+  for (std::size_t index = 0; index < part.channels.size(); ++index) {
+    if (part.channels.at(index).starts_with(std::string(var) + ".")) {
+      columns.push_back(index);
+    }
+  }
+  const std::size_t width = part.channels.size();
+  std::vector<float> values;
+  for (std::size_t pixel = 0; pixel < part.pixels.size() / width; ++pixel) {
+    for (const std::size_t column : columns) {
+      values.push_back(part.pixels.at((pixel * width) + column));
+    }
+  }
+  return values;
+}
+
+// Expects the var `var` of the files `rendered` and `reference` to hold
+// the same image up to the rounding of the films' merges, and an image, not
+// one value everywhere, which any render would match.
+void ExpectSameImage(const std::filesystem::path& rendered,
+                     const std::filesystem::path& reference,
+                     std::string_view var) {
+  const std::vector<float> written = VarOf(rendered, var);
+  const std::vector<float> expected = VarOf(reference, var);
+  ASSERT_EQ(written.size(), expected.size()) << rendered;
+  ASSERT_FALSE(expected.empty()) << reference;
+  const auto [least, most] = std::ranges::minmax(expected);
+  EXPECT_GT(most - least, 0.1F) << reference << " " << var << " is flat";
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    const float tolerance = 1e-4F * std::max(1.0F, std::abs(expected[index]));
+    ASSERT_NEAR(written[index], expected[index], tolerance)
+        << rendered << " " << var << " at " << index;
+  }
+}
+
+class EndToEndTest : public testing::Test {
+ protected:
+  void SetUp() override {
+    const auto* info = testing::UnitTest::GetInstance()->current_test_info();
+    directory_ = std::filesystem::temp_directory_path() /
+                 std::format("umbra-end-to-end-{}-{}", getpid(), info->name());
+    std::filesystem::remove_all(directory_);
+    std::filesystem::create_directories(directory_);
+  }
+
+  void TearDown() override {
+    if (!HasFailure()) {
+      std::filesystem::remove_all(directory_);
+    }
+  }
+
+  // Writes `stage` as the scene, and gives its path.
+  std::filesystem::path WriteScene(const std::string& stage) {
+    const std::filesystem::path scene = directory_ / "scene.usda";
+    std::ofstream(scene) << stage;
+    return scene;
+  }
+
+  // The run directory of the scene under `root`.
+  [[nodiscard]] std::filesystem::path RunOf(std::string_view root) const {
+    return directory_ / root / "scene" / "final";
+  }
+
+  // The file of frame `frame` under `root`.
+  [[nodiscard]] std::filesystem::path FrameOf(std::string_view root,
+                                              int frame) const {
+    return RunOf(root) / std::format("beauty.{:04}.exr", frame);
+  }
+
+  // `umbra render <options> <scene>`, writing under `root`, its stderr in
+  // a file named after `root`.
+  std::unique_ptr<Umbra> Render(std::string_view root,
+                                const std::filesystem::path& scene,
+                                std::vector<std::string> options) {
+    std::vector<std::string> arguments{
+        "render", std::format("--root={}", (directory_ / root).string())};
+    std::ranges::move(options, std::back_inserter(arguments));
+    arguments.push_back(scene.string());
+    return std::make_unique<Umbra>(
+        std::move(arguments),
+        directory_ / std::format("{}-{}.log", root, renders_++));
+  }
+
+  // `umbra render-node <options>`, its stderr in a file named after
+  // `name`.
+  std::unique_ptr<Umbra> RenderNode(std::string_view name,
+                                    std::vector<std::string> options) {
+    std::vector<std::string> arguments{"render-node"};
+    std::ranges::move(options, std::back_inserter(arguments));
+    return std::make_unique<Umbra>(std::move(arguments),
+                                   directory_ / std::format("{}.log", name));
+  }
+
+  // Renders `scene` on a coordinator with no render node of its own, under
+  // `root`, with `options`, and two render nodes that join its cluster on
+  // `interface`, each on cpu0; gives how the coordinator ended. The render
+  // nodes are stopped once it has.
+  Ended RenderOnACluster(std::string_view root,
+                         const std::filesystem::path& scene,
+                         const std::string& interface,
+                         std::vector<std::string> options = {}) {
+    const std::string cluster = std::format("e2e-{}", getpid());
+    std::vector<std::string> coordinator{
+        "--devices=none", std::format("--cluster={}", cluster),
+        std::format("--interface={}", interface)};
+    std::ranges::move(options, std::back_inserter(coordinator));
+    auto run = Render(root, scene, coordinator);
+    const std::vector<std::string> node{
+        std::format("--cluster={}", cluster),
+        std::format("--interface={}", interface), "--devices=cpu0"};
+    auto first = RenderNode("first", node);
+    auto second = RenderNode("second", node);
+    const Ended ended = run->Wait();
+    for (Umbra* const one : {first.get(), second.get()}) {
+      one->Signal(SIGTERM);
+      const Ended stopped = one->Wait();
+      EXPECT_EQ(stopped.status, 0) << stopped.errors;
+    }
+    return ended;
+  }
+
+  std::filesystem::path directory_;
+  int renders_ = 0;
+};
+
+TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
+  const auto interface = MulticastInterface();
+  if (!interface.has_value()) {
+    GTEST_SKIP() << "no interface with multicast for mDNS";
+  }
+  const auto scene = WriteScene(StageOf(2, 24, 16, 8));
+
+  const Ended local = Render("local", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(local.status, 0) << local.errors;
+  const Ended cluster = RenderOnACluster("cluster", scene, *interface);
+  ASSERT_EQ(cluster.status, 0) << cluster.errors;
+  EXPECT_TRUE(cluster.errors.contains("joined")) << cluster.errors;
+
+  for (const int frame : {1, 2}) {
+    ExpectSameImage(FrameOf("cluster", frame), FrameOf("local", frame),
+                    "color");
+    ExpectSameImage(FrameOf("cluster", frame), FrameOf("local", frame),
+                    "depth");
+  }
+}
+
+// P = 1 pass, on D = 2 devices that fit the frame: one sits idle, which the
+// hint says, when the frame took long enough to matter.
+TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
+  const auto interface = MulticastInterface();
+  if (!interface.has_value()) {
+    GTEST_SKIP() << "no interface with multicast for mDNS";
+  }
+  const auto scene = WriteScene(StageOf(1, 640, 480, 1));
+
+  const Ended ended =
+      RenderOnACluster("cluster", scene, *interface, {"--stats"});
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+
+  const std::string stats = Contents(RunOf("cluster") / "stats.jsonl");
+  ASSERT_FALSE(stats.empty());
+  constexpr std::string_view kRender = "\"render_seconds\":";
+  const std::size_t at = stats.find(kRender);
+  ASSERT_NE(at, std::string::npos) << stats;
+  const std::string_view seconds =
+      std::string_view(stats).substr(at + kRender.size());
+  double render = 0.0;
+  std::from_chars(std::to_address(seconds.begin()),
+                  std::to_address(seconds.end()), render);
+  const bool fired = stats.contains("\"too-few-passes\"");
+  if (render < 1.0) {
+    EXPECT_FALSE(fired) << stats;
+    GTEST_SKIP() << "the frame rendered in " << render
+                 << " s: under the 1 s the hint waits for";
+  }
+  EXPECT_TRUE(fired) << stats;
+  EXPECT_TRUE(ended.errors.contains("the frame has 1 pass for 2 devices"))
+      << ended.errors;
+}
+
+// A render suspended by SIGTERM keeps its frame in progress in its
+// checkpoint and exits with 75; resumed, it renders the images a render
+// never suspended does. The render node of the fork ignores the signal.
+TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
+  constexpr int kFrames = 12;
+  const auto scene = WriteScene(StageOf(kFrames, 24, 16, 64));
+  const Ended reference =
+      Render("reference", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(reference.status, 0) << reference.errors;
+
+  auto run = Render("run", scene, {"--devices=cpu0"});
+  ASSERT_TRUE(AwaitFile(FrameOf("run", 1)));
+  run->Signal(SIGTERM);
+  const Ended suspended = run->Wait();
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  EXPECT_FALSE(suspended.errors.contains("Lost render node"))
+      << suspended.errors;
+  EXPECT_FALSE(std::filesystem::exists(FrameOf("run", kFrames)));
+
+  const Ended resumed =
+      Render("run", scene, {"--devices=cpu0", "--resume"})->Wait();
+  ASSERT_EQ(resumed.status, 0) << resumed.errors;
+  EXPECT_FALSE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  for (int frame = 1; frame <= kFrames; ++frame) {
+    ExpectSameImage(FrameOf("run", frame), FrameOf("reference", frame),
+                    "color");
+  }
+}
+
+// A render cancelled by SIGINT exits with 130 and leaves no checkpoint;
+// the render node of the fork ignores the signal.
+TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
+  const auto scene = WriteScene(StageOf(12, 24, 16, 64));
+  auto run = Render("run", scene, {"--devices=cpu0"});
+  ASSERT_TRUE(AwaitFile(FrameOf("run", 1)));
+  run->Signal(SIGINT);
+  const Ended cancelled = run->Wait();
+  ASSERT_EQ(cancelled.status, 130) << cancelled.errors;
+  EXPECT_FALSE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  EXPECT_FALSE(cancelled.errors.contains("Lost render node"))
+      << cancelled.errors;
+}
+
+TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended ended = Render("run", scene, {"--devices=none"})->Wait();
+  EXPECT_EQ(ended.status, 2);
+  EXPECT_TRUE(ended.errors.contains(
+      "--devices=none needs --cluster: without devices of its own, the "
+      "coordinator renders only with render nodes that join it"))
+      << ended.errors;
+}
+
+// The render node of the fork would refuse it, and never join: the
+// coordinator, which would wait for it, refuses it first.
+TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended ended = Render("run", scene, {"--devices=cpu99"})->Wait();
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("cpu99")) << ended.errors;
+}
+
+TEST_F(EndToEndTest, AnInvalidFilmIntervalIsAUsageErrorNamingTheOrder) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  for (const std::string_view value : {"0", "1,", "x", "1,2,3", "-1,30"}) {
+    const Ended ended =
+        Render("run", scene, {std::format("--film-interval={}", value)})
+            ->Wait();
+    EXPECT_EQ(ended.status, 2) << value;
+    EXPECT_TRUE(ended.errors.contains("<loopback>,<network>"))
+        << value << ": " << ended.errors;
+  }
+}
+
+}  // namespace
+}  // namespace umbra::end_to_end

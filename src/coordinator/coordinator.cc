@@ -152,13 +152,11 @@ using ::umbra::core::ErrorCode;
 // the rate of the same product at the frame before.
 using Rates = std::map<std::pair<std::uint32_t, std::uint32_t>, double>;
 
-// What sizes the render nodes' blocks: their rates, T, and the clock that
-// times their films.
+// What sizes the render nodes' blocks: their rates, and the clock that
+// times their films; each render node's T is its own (Member).
 struct Pace {
   // Kept from frame to frame.
   Rates rates;
-  // T.
-  std::chrono::duration<double> film_interval{1.0};
   // Outlives the run.
   const remote::Clock* clock;
 };
@@ -1024,9 +1022,11 @@ class FrameRun {
     }
   }
 
-  // Keeps `member`'s commit of the frame, each device's fit, and logs it.
+  // Keeps `member`'s commit of the frame, each device's fit, and logs it;
+  // the first commit of the frame that carries its products' views gives
+  // them to the products, for their files.
   [[nodiscard]] std::expected<void, Error> Committed(
-      Member& member, std::span<const std::byte> payload) const {
+      Member& member, std::span<const std::byte> payload) {
     auto committed = remote::ReadCommitted(payload);
     if (!committed.has_value()) {
       return std::unexpected(Lost(committed.error().message()));
@@ -1051,9 +1051,28 @@ class FrameRun {
       member.fit = static_cast<std::uint32_t>(
           std::ranges::count(committed->devices, remote::DeviceFit::kFits,
                              &remote::DeviceCommit::fit));
+      View(committed->views);
     }
     member.figures.commits.push_back(*std::move(committed));
     return {};
+  }
+
+  // Gives each product of the frame its view, from `views`, a render
+  // node's of the frame, once: every render node's sync evaluates the same
+  // cameras of the same stage. Views of another count of products are not
+  // the frame's, and are left.
+  void View(const std::vector<remote::ProductView>& views) {
+    if (viewed_ == Viewed::kYes || views.size() != films_->size()) {
+      return;
+    }
+    for (std::size_t index = 0; index < views.size(); ++index) {
+      render::RenderProduct& product = films_->at(index)->product;
+      const remote::ProductView& view = views.at(index);
+      product.world_to_camera = view.world_to_camera;
+      product.world_to_ndc = view.world_to_ndc;
+      product.file_pixel_aspect_ratio = view.file_pixel_aspect_ratio;
+    }
+    viewed_ = Viewed::kYes;
   }
 
   // Keeps `member`'s figures of a frame, for the frame's report.
@@ -1211,7 +1230,7 @@ class FrameRun {
     }
   }
 
-  // The passes `member` renders in T at its rate on `film`'s product, at
+  // The passes `member` renders in its T at its rate on `film`'s product, at
   // least 1; without a rate, one per device that fit the frame, as its
   // kCommitted says, or per device before it says. The ledger cuts it to
   // the passes left.
@@ -1226,7 +1245,7 @@ class FrameRun {
           1);
     }
     const double passes =
-        std::floor(rate->second * pace_->film_interval.count());
+        std::floor(rate->second * member.film_interval.count());
     constexpr auto kMost =
         static_cast<double>(std::numeric_limits<std::uint32_t>::max());
     return static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost));
@@ -1310,7 +1329,7 @@ class FrameRun {
         continue;
       }
       const std::chrono::duration<double> most =
-          std::max(3.0 * pace_->film_interval,
+          std::max(3.0 * member->film_interval,
                    std::chrono::duration<double>(3.0 / *rate));
       if (now - since->second <= most) {
         continue;
@@ -1606,6 +1625,10 @@ class FrameRun {
   FrameBook* book_;
   const Settle* settle_;
   render::Display* UMBRA_NULLABLE display_;
+  // Whether the products have their views of the frame, from a render
+  // node's commit of it.
+  enum class Viewed : std::uint8_t { kNo, kYes };
+  Viewed viewed_ = Viewed::kNo;
   // Whether the run is suspending: every render node has been asked to
   // stop, and no block goes out.
   enum class Suspending : std::uint8_t { kNo, kYes };
@@ -1985,7 +2008,6 @@ class Run {
         folds_(std::move(folds)),
         pace_{
             .rates = {},
-            .film_interval = request.film_interval,
             .clock = &clock,
         },
         from_(std::move(from)),
@@ -2596,7 +2618,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                       .film_interval = request.film_interval,
                       .current_frame = start.frame,
                   },
-                  *std::move(identity), clock);
+                  request.network_film_interval, *std::move(identity), clock);
   return Run(request, **stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();

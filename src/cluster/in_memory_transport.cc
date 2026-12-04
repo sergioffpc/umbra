@@ -20,6 +20,7 @@
 #include "umbra/cluster/in_memory_transport.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -191,7 +192,7 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
     const Endpoint& coordinator, std::uint32_t version, const Build& build) {
   const std::scoped_lock lock(mutex_);
   ++workers_;
-  const Endpoint peer{.address = {127, 0, 0, 1}, .port = workers_};
+  const Endpoint peer{.address = peer_address_, .port = workers_};
   Greeting hello = MakeGreeting(version, ConnectionRole::kControl, 0, build);
   Greeting welcome =
       MakeGreeting(coordinator_version_, ConnectionRole::kControl,
@@ -224,6 +225,12 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
       .control = std::move(control.worker),
       .data = std::move(data.worker),
   };
+}
+
+void InMemoryNetwork::SetPeerAddress(
+    const std::array<std::uint8_t, 4>& address) {
+  const std::scoped_lock lock(mutex_);
+  peer_address_ = address;
 }
 
 std::expected<std::optional<Link>, Error> InMemoryNetwork::Accept(

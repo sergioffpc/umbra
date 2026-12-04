@@ -9,6 +9,8 @@
 
 #include "umbra/remote/protocol.h"
 
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -117,6 +119,35 @@ TEST(ProtocolTest, AFilmIsAuthorizedForItsProductFrame) {
   const auto grant = ReadFilmGrant(Next(*pair.worker, MessageKind::kFilmSend));
   ASSERT_TRUE(grant.has_value()) << grant.error().message();
   EXPECT_EQ(grant->product, product);
+}
+
+TEST(ProtocolTest, ACommitCarriesEachDevicesFitAndEachProductsView) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  Imath::M44d world_to_camera;
+  world_to_camera.setTranslation(Imath::V3d(0.0, 0.0, -4.0));
+  Imath::M44d world_to_ndc = world_to_camera;
+  world_to_ndc.scale(Imath::V3d(2.5, 1.0, 1.0));
+  const CommittedFrame sent{
+      .frame = 2,
+      .devices = {{.fit = DeviceFit::kFits, .held_bytes = 4096},
+                  {.fit = DeviceFit::kSatOut, .held_bytes = 0}},
+      .views = {{.world_to_camera = world_to_camera,
+                 .world_to_ndc = world_to_ndc,
+                 .file_pixel_aspect_ratio = 1.25F}},
+  };
+  ASSERT_TRUE(Send(*pair.worker, sent).has_value());
+
+  const auto committed =
+      ReadCommitted(Next(*pair.coordinator, MessageKind::kCommitted));
+  ASSERT_TRUE(committed.has_value()) << committed.error().message();
+  EXPECT_EQ(committed->frame, 2U);
+  ASSERT_EQ(committed->devices.size(), 2U);
+  EXPECT_EQ(committed->devices.at(0).held_bytes, 4096U);
+  EXPECT_EQ(committed->devices.at(1).fit, DeviceFit::kSatOut);
+  ASSERT_EQ(committed->views.size(), 1U);
+  EXPECT_EQ(committed->views.at(0).world_to_camera, world_to_camera);
+  EXPECT_EQ(committed->views.at(0).world_to_ndc, world_to_ndc);
+  EXPECT_EQ(committed->views.at(0).file_pixel_aspect_ratio, 1.25F);
 }
 
 TEST(ProtocolTest, AHeartbeatCarriesThePassesFinishedOfEachProductFrame) {

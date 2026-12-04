@@ -65,6 +65,8 @@
 #ifndef UMBRA_REMOTE_PROTOCOL_H_
 #define UMBRA_REMOTE_PROTOCOL_H_
 
+#include <Imath/ImathMatrix.h>
+
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -176,12 +178,31 @@ struct DeviceCommit {
   std::uint64_t held_bytes = 0;
 };
 
+// How a product's camera saw the frame, as the render node's sync
+// evaluated it: what the product's file records of it, so that a
+// compositor can find where a world point lands in the image
+// (include/umbra/render/product_file.h). The coordinator has no camera
+// model and holds no scene, so it writes these as a render node gives them.
+struct ProductView {
+  // From world space to the camera's, for row vectors.
+  Imath::M44d world_to_camera;
+  // From world space to the image's NDC, for row vectors
+  // (device::CameraToNdc).
+  Imath::M44d world_to_ndc;
+  // The pixel aspect ratio of the file, the camera's aperture conformed
+  // to the image.
+  float file_pixel_aspect_ratio = 1.0F;
+};
+
 // kCommitted: the render node's devices have committed the frame.
 struct CommittedFrame {
   // The frame's number.
   std::uint32_t frame = 0;
   // Each device's commit, in the order kJoin gave the devices.
   std::vector<DeviceCommit> devices;
+  // Each product's view of the frame, in the RenderSettings' order; empty
+  // for a render node whose stage gives none.
+  std::vector<ProductView> views;
 };
 
 // kBlockRequest: the render node asks for passes of the current frame.

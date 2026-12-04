@@ -53,6 +53,7 @@ umbra_add_module(
   mesh_prim.cc
   motion.cc
   motion_samples.cc
+  node_stage.cc
   render_pass.cc
   render_settings_prim.cc
   render_task.cc
@@ -69,6 +70,7 @@ umbra_add_module(
   device
   ext::ocio
   ext::usd
+  remote
   render
   LINK
   Imath::Imath

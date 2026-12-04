@@ -1258,9 +1258,9 @@ class FrameService {
   }
 
   // Renders frame `number`, synced, of `products` products: commits it on
-  // the devices, says so, syncs the next frame of the run, if any, into
-  // next_ while the devices render it, then finishes it, each product's
-  // film sent as it is merged.
+  // the devices, says so, with its products' views, syncs the next frame of the
+  // run, if any, into next_ while the devices render it, then finishes it, each
+  // product's film sent as it is merged.
   [[nodiscard]] std::expected<void, core::Error> Render(std::uint32_t number,
                                                         std::size_t products) {
     span_ = std::move(next_span_);
@@ -1271,6 +1271,9 @@ class FrameService {
       return std::unexpected(committed.error());
     }
     committed_ = *committed;
+    // The frame committed is still the one synced last: the next syncs
+    // once it is said.
+    std::vector<ProductView> views = stage_->Views();
     const auto fit = static_cast<std::uint32_t>(
         std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
     // A commit that cannot be said is the connection's failure, which the
@@ -1280,6 +1283,7 @@ class FrameService {
           return Send(connection, CommittedFrame{
                                       .frame = number,
                                       .devices = *committed,
+                                      .views = views,
                                   });
         });
         !sent.has_value()) {

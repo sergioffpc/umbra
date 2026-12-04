@@ -3,7 +3,7 @@
 """Runs a command in a network namespace of its own, with a network for mDNS.
 
 The macro benchmark of a cluster (forge.bench_cluster) runs a coordinator
-and workers as umbra processes, which find one another by mDNS. mDNS needs
+and render nodes as umbra processes, which find one another by mDNS. mDNS needs
 an interface with multicast other than loopback, and the benchmark must not
 touch the host's network, so this enters a new network namespace, where
 only loopback exists, and creates one there:
