@@ -442,8 +442,15 @@ arm64 runner (`ubuntu-26.04-arm`), each in the deps image of its
 architecture, natively
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): each is
 named after its job and its architecture, such as `build-debug (amd64)`
-and `build-debug (arm64)`. On arm64, `audit` checks no GPU module, which
-arm64 does not build. `lint` runs on both so that the code only arm64
+and `build-debug (arm64)`. A pull request runs them on amd64 only, and
+`build-release` not at all; every push to `develop`, and every dispatched
+run, runs them all on both architectures. A failure only arm64 or the
+release build catches shows on `develop` and is fixed with a `bugfix/` pull
+request. The architecture-dependent code is written and tested once, so
+such failures grow rarer, and the pre-push hook builds and tests the debug
+preset on the developer's machine, which is arm64 for the maintainer.
+On arm64, `audit` checks no GPU module, which
+arm64 does not build. `lint` runs on both, on `develop`, so that the code only arm64
 compiles, such as its CPU check, is linted too; each architecture keeps its
 own clang-tidy cache, and only amd64 checks the target graph, of which
 arm64's is a part. `conventions` and the other jobs run on amd64 only.
@@ -479,8 +486,10 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | every job but `sanitize-realtime`, `coverage` and `bench` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits and the module check, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
 
+`build-release`, and every job on arm64, run on every push to `develop` and
+on dispatched runs, not on pull requests.
 `sanitize-realtime`, the RTSan build, is not a required check: it runs on
 every push to `develop`, not on pull requests. Nor is `coverage`, which runs
 on every push to `develop` and on dispatched runs, never on pull requests,
@@ -1376,10 +1385,9 @@ A pull request keeps the documents in step with the code it changes:
 - A module's README follows its module.
 
 Every pull request must pass the required CI jobs: conventions, image,
-`lint (amd64)` and `lint (arm64)`, which check the formatting and the
-target graph too, build-debug, build-release, sanitize-address and
-sanitize-thread, each on amd64 and on arm64 (`build-debug (amd64)`,
-`build-debug (arm64)`, ...), third-party and,
+`lint (amd64)`, which checks the formatting and the target graph too,
+`build-debug (amd64)`, `sanitize-address (amd64)` and
+`sanitize-thread (amd64)`, third-party and,
 on release and hotfix pull requests into `main`, release and release-image
 on both architectures.
 
