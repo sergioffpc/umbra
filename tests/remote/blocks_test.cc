@@ -5,7 +5,7 @@
 // include/umbra/remote/blocks.h). A distributed render renders exactly its
 // samples per pixel only if every pass of the product's counter goes to
 // exactly one device of one machine: the coordinator's devices take
-// batches straight from the counter, while each worker's devices take
+// batches straight from the counter, while each render node's devices take
 // theirs from the blocks its feed asks the coordinator for, cut from the
 // same counter.
 
@@ -50,12 +50,12 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   return passes;
 }
 
-// A worker, without the network: its feed's requests go straight to the
+// A render node, without the network: its feed's requests go straight to the
 // coordinator's counter, whose block goes straight back to the feed.
-class Worker {
+class RenderNode {
  public:
-  // A worker of the coordinator whose counter is `passes`.
-  explicit Worker(device::PassCounter& passes)
+  // A render node of the coordinator whose counter is `passes`.
+  explicit RenderNode(device::PassCounter& passes)
       : feed_(kDevicesPerMachine,
               [this, &passes](std::uint32_t wanted, std::uint64_t /*taken*/) {
                 feed_.Give(passes.Take(std::max(wanted, 1U)));
@@ -88,12 +88,12 @@ class Worker {
   device::PassCounter passes_;
 };
 
-TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndWorkers) {
+TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
   device::PassCounter passes(kSamplesPerPixel);
-  Worker first(passes);
-  Worker second(passes);
+  RenderNode first(passes);
+  RenderNode second(passes);
   // Per machine, the batches each device took: the coordinator's, then
-  // worker 1's and worker 2's.
+  // render node 1's and render node 2's.
   std::array<std::array<std::vector<PassBatch>, kDevicesPerMachine>, 3> taken;
 
   {

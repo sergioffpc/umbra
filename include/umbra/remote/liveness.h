@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How each end of a distributed render knows the other is still there
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
+// (ADR 0024). This file owns
 // the theory of heartbeats and silence; what the coordinator does with a
 // render node it holds failed is in src/coordinator/members.h, and what a
 // render node does when it loses its coordinator in
@@ -34,9 +34,9 @@
 // stopped. What is sent to it then fills the socket's buffers and stops,
 // and a send blocks until TCP gives up, which, with the peer's
 // acknowledgements still coming, it never does. So the coordinator also
-// watches what it sends a worker: once something is to go out on the
-// worker's data connection and no byte of it has left for kSilence, the
-// worker is held failed, as a silent one is. Progress counts, not
+// watches what it sends a render node: once something is to go out on the
+// render node's data connection and no byte of it has left for kSilence, the
+// render node is held failed, as a silent one is. Progress counts, not
 // completion: a change set of gigabytes on a slow link that keeps moving
 // fails no one, however long it takes.
 //

@@ -111,7 +111,7 @@ the coordinator's folded film after each fold: tev, with `--display`
 **Cluster**:
 One coordinator and the render nodes that render for it, named by a string
 that both take with `--cluster`
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
+(ADR 0024,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
 **Build**:
@@ -465,9 +465,9 @@ contributor signs off on each commit, with `git commit -s`.
 
 **DNS-SD**:
 DNS-based service discovery (RFC 6763): finding the instances of a service
-through their PTR, SRV and TXT records. Over mDNS, a worker finds its
+through their PTR, SRV and TXT records. Over mDNS, a render node finds its
 coordinator by it
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+(ADR 0024).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved
@@ -589,7 +589,7 @@ of its frames, in cd/m², which an HDR10 player reads to tone-map it.
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
 the local link, with no DNS server. A coordinator announces its cluster by
-it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+it (ADR 0024).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several

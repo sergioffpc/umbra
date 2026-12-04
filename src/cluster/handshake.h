@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The greetings that open each connection between a worker and its
+// The greetings that open each connection between a render node and its
 // coordinator, written once for every transport; the handshake they make
 // is in include/umbra/cluster/transport.h. Each step is a function of its
 // own, so that a transport in memory runs both ends' steps in turn, in one
@@ -33,7 +33,7 @@ struct Greeting {
   std::uint32_t version = kProtocolVersion;
   // The connection it opens.
   ConnectionRole role = ConnectionRole::kControl;
-  // The worker's session id: 0 in a control connection's hello, which asks
+  // The render node's session id: 0 in a control connection's hello, which asks
   // for one, and in a welcome that refuses; the id the control connection's
   // welcome gave otherwise.
   std::uint32_t session = 0;
@@ -49,7 +49,7 @@ struct Greeting {
 [[nodiscard]] std::expected<void, core::Error> SendGreeting(
     Connection& connection, MessageKind kind, const Greeting& greeting);
 
-// The worker's second step, after it sent `hello`: waits at most `timeout`
+// The render node's second step, after it sent `hello`: waits at most `timeout`
 // for the coordinator's welcome and checks it, giving the session id. Fails
 // with kFailedPrecondition when its version or its build is not hello's,
 // naming both; with kUnavailable when none comes, when it is not a
@@ -58,7 +58,7 @@ struct Greeting {
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
-// The coordinator's step: waits at most `timeout` for a worker's hello and
+// The coordinator's step: waits at most `timeout` for a render node's hello and
 // checks it against `version` and `build`, the coordinator's own, giving
 // it. When either differs, it sends a welcome of its own version and build
 // and of session 0, closes the connection and fails with
@@ -69,7 +69,7 @@ struct Greeting {
     std::chrono::milliseconds timeout);
 
 // Warns that the coordinator refused the connection from `peer`, for
-// `reason`. A refused worker does not stop the coordinator, so the warning
+// `reason`. A refused render node does not stop the coordinator, so the warning
 // is the error's only report.
 void WarnRefused(const Endpoint& peer, const core::Error& reason);
 

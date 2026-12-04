@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// What a coordinator and its workers share to find each other: the name of
+// What a coordinator and its render nodes share to find each other: the name of
 // their cluster, which is the instance label the coordinator announces by
-// mDNS, the strings of its TXT record, and the coordinator as a worker
+// mDNS, the strings of its TXT record, and the coordinator as a render node
 // finds it. This file owns umbra's account of discovery; mDNS and DNS-SD
 // themselves, the records and the messages, are explained in
 // include/umbra/ext/mdns/records.h.
 //
-// A cluster is one coordinator and the workers that render for it, named by
-// a string both take with `--cluster` (docs/adr/0024-workers-find-their-
-// coordinator-by-mdns.md). The coordinator owns the DNS-SD instance
+// A cluster is one coordinator and the render nodes that render for it, named
+// by a string both take with `--cluster` (ADR 0024). The coordinator owns the
+// DNS-SD instance
 // `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
 // control connections and the host that serves them, and its TXT record
 // holds `proto=<version>`, the version of the protocol of
 // docs/adr/0022-remote-devices-are-reached-over-tcp.md, and
-// `umbra=<version>`, umbra's own, for people to read. A worker looks for
+// `umbra=<version>`, umbra's own, for people to read. A render node looks for
 // the instance whose label is its cluster's.
 //
 // Discovery has two halves, each a state machine that takes the time and
@@ -26,7 +26,7 @@
 //   coordinator: Responder (responder.h), driven over the network by
 //                Announcer (announcer.h): probe for the name, announce it,
 //                answer the queries for it, withdraw it.
-//   worker:      Browser (browser.h), driven by Finder (finder.h): query
+//   render node: Browser (browser.h), driven by Finder (finder.h): query
 //                for the instances, keep the cluster's coordinator, choose
 //                when to connect to it, back off when that fails.
 //
@@ -63,7 +63,7 @@ namespace umbra::discovery {
 // a change of the wall clock neither fires nor delays a probe or a query.
 using Clock = std::chrono::steady_clock;
 
-// The TXT key of the protocol version of ADR 0022, which a worker compares
+// The TXT key of the protocol version of ADR 0022, which a render node compares
 // with its own: a decimal number.
 inline constexpr std::string_view kProtocolKey = "proto";
 
@@ -77,13 +77,13 @@ inline constexpr std::string_view kVersionKey = "umbra";
 [[nodiscard]] std::expected<void, core::Error> CheckClusterName(
     std::string_view name);
 
-// The coordinator of a cluster, as a worker finds it.
+// The coordinator of a cluster, as a render node finds it.
 struct Coordinator {
   // The label of the machine that serves it, from its SRV record:
   // "render-01" for `render-01.local.`. For messages to people.
   std::string host;
-  // The address a worker connects to: the source of the first announcement
-  // it heard, which is the coordinator's address on the link the worker
+  // The address a render node connects to: the source of the first announcement
+  // it heard, which is the coordinator's address on the link the render node
   // shares with it.
   ext::mdns::Ipv4Address address;
   // The TCP port of its control connections, from its SRV record.
@@ -99,8 +99,8 @@ struct Coordinator {
 
 // The machine's host name up to its first dot, "render-01" of
 // "render-01.example.com": the host a coordinator's SRV record names, and
-// the name a worker gives its coordinator. Fails with kUnavailable when the
-// system cannot say it, and kInvalidArgument when it is no label of 1 to 63
+// the name a render node gives its coordinator. Fails with kUnavailable when
+// the system cannot say it, and kInvalidArgument when it is no label of 1 to 63
 // bytes.
 [[nodiscard]] std::expected<std::string, core::Error> HostLabel();
 

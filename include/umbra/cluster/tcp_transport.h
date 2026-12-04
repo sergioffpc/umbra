@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The transport between machines: a coordinator's TcpListener and a
-// worker's TcpDialer, over TCP on IPv4
+// render node's TcpDialer, over TCP on IPv4
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md). The handshake and
 // the two connections are in include/umbra/cluster/transport.h.
 //
@@ -82,8 +82,8 @@ inline constexpr int kDataBufferBytes = static_cast<int>(
     kDataLinkBytesPerSecond * kDataRoundTrip.count() / 1'000'000);
 
 // The coordinator's side over TCP: a socket listening on one address, or
-// every address, of the machine, that accepts the workers' connections and
-// pairs each worker's two.
+// every address, of the machine, that accepts the render nodes' connections and
+// pairs each render node's two.
 class TcpListener final : public Listener {
   // What only Open can make, so that only Open calls the constructor.
   struct Key {
@@ -101,7 +101,7 @@ class TcpListener final : public Listener {
   Open(const Endpoint& where, std::uint32_t version = kProtocolVersion);
 
   // The port it listens on, the one the system chose when Open was given 0;
-  // workers connect to it.
+  // render nodes connect to it.
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
   // Takes over the listening `sockets`, each bound to `port`; see Open.
@@ -120,12 +120,12 @@ class TcpListener final : public Listener {
       std::chrono::milliseconds timeout) override;
 
  private:
-  // A worker's control connection, welcomed, whose data connection has
+  // A render node's control connection, welcomed, whose data connection has
   // not arrived yet.
   struct Pending {
     // The session id its welcome gave.
     std::uint32_t session = 0;
-    // The worker's address and port.
+    // The render node's address and port.
     Endpoint peer;
     // The control connection, welcomed; it moves into the Link.
     std::unique_ptr<Connection> control;
@@ -134,7 +134,7 @@ class TcpListener final : public Listener {
   };
 
   // Accepts one connection on the listening socket `listening` and runs its
-  // handshake: the worker's Link, once its data connection pairs with its
+  // handshake: the render node's Link, once its data connection pairs with its
   // control connection; none otherwise, with a warning when the connection
   // is refused. Fails only when accept itself fails.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> AcceptOne(
@@ -144,7 +144,7 @@ class TcpListener final : public Listener {
   [[nodiscard]] std::expected<std::optional<int>, core::Error> ReadyWithin(
       std::chrono::nanoseconds wait) const;
   // Runs the handshake of `connection`, accepted on `socket` from `peer`:
-  // the worker's Link once it is whole, none while it waits for its data
+  // the render node's Link once it is whole, none while it waits for its data
   // connection. Fails when the connection is refused.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> Admit(
       std::unique_ptr<Connection> connection, int socket, const Endpoint& peer);
@@ -153,7 +153,7 @@ class TcpListener final : public Listener {
   [[nodiscard]] std::expected<void, core::Error> WelcomeControl(
       std::unique_ptr<Connection> control, const Endpoint& peer);
   // Welcomes the data connection of `session` from `peer` and pairs it with
-  // its control connection, giving the worker's Link.
+  // its control connection, giving the render node's Link.
   [[nodiscard]] std::expected<Link, core::Error> WelcomeData(
       std::unique_ptr<Connection> data, std::uint32_t session,
       const Endpoint& peer);
@@ -172,14 +172,14 @@ class TcpListener final : public Listener {
   // The build it is, which its welcomes carry and each hello is checked
   // against.
   Build build_ = ThisBuild();
-  // The session id the next worker gets, from 1 up; 0 is no session.
+  // The session id the next render node gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ = 1;
-  // The workers whose control connection is open and data connection is
+  // The render nodes whose control connection is open and data connection is
   // not, in the order they came.
   std::vector<Pending> pending_;
 };
 
-// The worker's side over TCP: it holds nothing between connects, so one
+// The render node's side over TCP: it holds nothing between connects, so one
 // dialer may connect to a coordinator again after a Link closes.
 class TcpDialer final : public Dialer {
  public:

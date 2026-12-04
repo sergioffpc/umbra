@@ -45,7 +45,7 @@ struct Accounts {
 };
 
 // The process's accounts, never destroyed: Embree may free on a oneTBB
-// worker as the process exits, after the static objects are destroyed.
+// pool thread as the process exits, after the static objects are destroyed.
 Accounts& LiveAccounts() {
   // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): never freed, as above.
   static auto* const kAccounts = new Accounts();

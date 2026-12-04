@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a worker's feed hands the passes of its blocks to its devices; blocks
-// are explained in include/umbra/remote/blocks.h.
+// How a render node's feed hands the passes of its blocks to its devices;
+// blocks are explained in include/umbra/remote/blocks.h.
 //
 // 1. BlockFeed::Take, under its lock, cuts a batch from the front of its
 //    first block, dropping the block once it is empty (Next). Holding

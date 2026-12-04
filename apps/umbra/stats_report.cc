@@ -35,7 +35,7 @@
 //
 // The schema's version is 2: a frame's figures are the coordinator's and
 // its render nodes', each render node's under `render_nodes`, where version
-// 1 had the local render's, its `workers` beside them. A render node lost
+// 1 had the local render's, and its remote ones beside them. A render node lost
 // during the frame carries `lost: true` and only what the coordinator
 // measured of it. The hints the frame fired come last, under `hints`, each
 // with its rule, the render node it is about, if any, the figures it read,

@@ -9,7 +9,7 @@ render delegate uses it today, and the coordinator of a distributed render,
 which holds no scene, will own these steps. It denoises through the OIDN
 bridge, `umbra::ext::oidn`, writes the products' OpenEXR files through the
 OpenImageIO one, `umbra::ext::oiio`, and depends on `core`, `device`, whose
-figures of a commit and of a worker the frame's figures hold, and those
+figures of a commit and of a render node the frame's figures hold, and those
 bridges; it reads the color configuration through the OpenColorIO one,
 `umbra::ext::ocio`, and writes the report's JSON through the JSON one,
 `umbra::ext::json`.

@@ -74,7 +74,7 @@ using core::Error;
 using core::ErrorCode;
 
 // The connections a listening socket queues before it accepts them: a
-// cluster's workers may all connect at once.
+// cluster's render nodes may all connect at once.
 constexpr int kBacklog = 128;
 
 // The value of a socket option that is on.

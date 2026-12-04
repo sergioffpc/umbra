@@ -85,24 +85,24 @@ constexpr std::size_t kMaxTrips = std::size_t{1} << 20U;
 
 // The two ends of one connection, and what keeps them open.
 struct Ends {
-  // The end a case sends from, a worker's data connection.
+  // The end a case sends from, a render node's data connection.
   std::unique_ptr<Connection> own;
   // The end that drains or echoes, the coordinator's.
   std::unique_ptr<Connection> peer;
   // Over TCP, the listener and both Links' control connections, kept open
   // beside the data connections the case uses.
   std::unique_ptr<TcpListener> listener;
-  std::optional<Link> worker;
+  std::optional<Link> render_node;
   std::optional<Link> coordinator;
 };
 
 // Opens a connection over `medium`: in memory, a bare pair; over the
-// loopback, the data connection of a worker's Link, with its handshake.
+// loopback, the data connection of a render node's Link, with its handshake.
 std::expected<Ends, Error> Open(Medium medium) {
   Ends ends;
   if (medium == Medium::kMemory) {
     ConnectionPair pair = MakeConnectionPair();
-    ends.own = std::move(pair.worker);
+    ends.own = std::move(pair.render_node);
     ends.peer = std::move(pair.coordinator);
     return ends;
   }
@@ -117,9 +117,9 @@ std::expected<Ends, Error> Open(Medium medium) {
     return dialer.Connect({.address = kLoopbackAddress, .port = port});
   });
   auto accepted = ends.listener->Accept(kHandshakeWait);
-  auto worker = dialed.get();
-  if (!worker.has_value()) {
-    return std::unexpected(worker.error());
+  auto render_node = dialed.get();
+  if (!render_node.has_value()) {
+    return std::unexpected(render_node.error());
   }
   if (!accepted.has_value()) {
     return std::unexpected(accepted.error());
@@ -128,9 +128,9 @@ std::expected<Ends, Error> Open(Medium medium) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable, "the loopback handshake timed out"));
   }
-  ends.worker = std::move(*worker);
+  ends.render_node = std::move(*render_node);
   ends.coordinator = std::move(**accepted);
-  ends.own = std::move(ends.worker->data);
+  ends.own = std::move(ends.render_node->data);
   ends.peer = std::move(ends.coordinator->data);
   return ends;
 }

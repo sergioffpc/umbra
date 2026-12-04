@@ -4,11 +4,11 @@
 // Tests of how a CPU device's Embree account outlives it on the threads
 // that charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's
 // observer of a thread leaving the arena only while the observer is alive:
-// the workers still in a CPU device's arena as the device goes stay
+// the pool threads still in a CPU device's arena as the device goes stay
 // charged to its account. Their next Embree allocation, in another arena
 // or none, must charge no account, not write into the gone device's.
 // AddressSanitizer catches the write into freed memory; without it, the
-// write corrupts the heap, which aborts later. Workers linger in an arena
+// write corrupts the heap, which aborts later. Pool threads linger in an arena
 // longest on a loaded machine, where the test catches the write on every
 // run; idle, they often leave in time.
 
@@ -82,9 +82,9 @@ struct Grid {
   Prototype prototype;
 };
 
-// Devices made and gone, each after a commit its arena's workers build, and
-// Embree allocations on the workers after each: none is charged to a gone
-// device's account.
+// Devices made and gone, each after a commit its arena's pool threads build,
+// and Embree allocations on the pool threads after each: none is charged to a
+// gone device's account.
 TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
   ASSERT_TRUE(ext::embree::Initialize().has_value());
   const RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
@@ -99,7 +99,7 @@ TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
       changes.prototypes.added = prototypes;
       ASSERT_TRUE(device.Commit(changes).has_value());
     }
-    // Embree allocations on the workers, out of any device's arena: a
+    // Embree allocations on the pool threads, out of any device's arena: a
     // scene of one geometry, committed and released.
     tbb::parallel_for(0, 64, [embree](int /*task*/) {
       const RTCScene scene = rtcNewScene(embree);

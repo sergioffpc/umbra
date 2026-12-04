@@ -6,7 +6,7 @@
 // include/umbra/cluster/transport.h). Two ends of a protocol must agree on
 // it before either reads the other's messages: a message's kind and its
 // payload's layout mean something only to the version that wrote them, so
-// a coordinator and a worker of different versions would misread each
+// a coordinator and a render node of different versions would misread each
 // other in silence. The handshake makes that loud and early: each end
 // tells its version in its greeting, both check it, and a mismatch fails
 // both ends with an error that names both versions, so that a person
@@ -47,7 +47,7 @@ namespace {
 
 using core::ErrorCode;
 
-// The coordinator's endpoint, as a worker would know it; the transport in
+// The coordinator's endpoint, as a render node would know it; the transport in
 // memory has one coordinator whatever it says.
 constexpr Endpoint kCoordinator{.address = {10, 0, 0, 1}, .port = 7300};
 
@@ -98,34 +98,36 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// A worker of this umbra's version is accepted: both ends hold a Link of
+// A render node of this umbra's version is accepted: both ends hold a Link of
 // the same session, the first, and each of its two connections carries
 // messages both ways. The kinds sent are those each connection carries in
 // a render.
-TEST(InMemoryTransportTest, AcceptsAWorkerOfItsVersion) {
+TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsVersion) {
   InMemoryNetwork network;
-  auto worker = network.Connect(kCoordinator);
-  ASSERT_TRUE(worker.has_value()) << worker.error().message();
+  auto render_node = network.Connect(kCoordinator);
+  ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
-    FAIL() << "the worker's connections were not accepted";
+    FAIL() << "the render node's connections were not accepted";
   }
   Link& coordinator = **accepted;
 
-  EXPECT_EQ(worker->session, 1U);
-  EXPECT_EQ(coordinator.session, worker->session);
-  EXPECT_EQ(worker->peer, kCoordinator);
+  EXPECT_EQ(render_node->session, 1U);
+  EXPECT_EQ(coordinator.session, render_node->session);
+  EXPECT_EQ(render_node->peer, kCoordinator);
 
-  ExpectCarried(*worker->control, *coordinator.control, MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *worker->control, MessageKind::kFrame);
-  ExpectCarried(*coordinator.data, *worker->data, MessageKind::kRun);
-  ExpectCarried(*worker->data, *coordinator.data, MessageKind::kFilmChunk);
+  ExpectCarried(*render_node->control, *coordinator.control,
+                MessageKind::kJoin);
+  ExpectCarried(*coordinator.control, *render_node->control,
+                MessageKind::kFrame);
+  ExpectCarried(*coordinator.data, *render_node->data, MessageKind::kRun);
+  ExpectCarried(*render_node->data, *coordinator.data, MessageKind::kFilmChunk);
 }
 
-// The coordinator gives each worker the next session id, counting up from
-// 1, so that each worker's two connections pair by it and no two workers
-// share one.
-TEST(InMemoryTransportTest, GivesEachWorkerItsOwnSession) {
+// The coordinator gives each render node the next session id, counting up from
+// 1, so that each render node's two connections pair by it and no two render
+// nodes share one.
+TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
   InMemoryNetwork network;
   const auto first = network.Connect(kCoordinator);
   const auto second = network.Connect(kCoordinator);
@@ -135,20 +137,20 @@ TEST(InMemoryTransportTest, GivesEachWorkerItsOwnSession) {
   EXPECT_EQ(second->session, 2U);
 }
 
-// A worker of another version is refused on both ends. The worker's
+// A render node of another version is refused on both ends. The render node's
 // Connect fails with kFailedPrecondition, since trying again changes
 // nothing, naming its version and the
 // coordinator's, which the coordinator's welcome told it. The coordinator
 // gives no Link for it, and warns, naming both versions too.
-TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherVersion) {
+TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherVersion) {
   InMemoryNetwork network;
   testing::internal::CaptureStderr();
-  const auto worker = network.ConnectSpeaking(kCoordinator, kOtherVersion);
+  const auto render_node = network.ConnectSpeaking(kCoordinator, kOtherVersion);
   const std::string warning = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
-  const std::string_view error = worker.error().message();
+  ASSERT_FALSE(render_node.has_value());
+  EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = render_node.error().message();
   EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
   EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;
 
@@ -159,17 +161,17 @@ TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherVersion) {
   EXPECT_FALSE(accepted->has_value());
 }
 
-// A coordinator of another version refuses a worker of this one alike: the
+// A coordinator of another version refuses a render node of this one alike: the
 // check does not depend on which end is the newer.
 TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherVersion) {
   InMemoryNetwork network(kOtherVersion);
   testing::internal::CaptureStderr();
-  const auto worker = network.Connect(kCoordinator);
+  const auto render_node = network.Connect(kCoordinator);
   const std::string warning = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
-  const std::string_view error = worker.error().message();
+  ASSERT_FALSE(render_node.has_value());
+  EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = render_node.error().message();
   EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
   EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;
   EXPECT_TRUE(ContainsVersion(warning, kOtherVersion)) << warning;
@@ -179,55 +181,55 @@ TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherVersion) {
   EXPECT_FALSE(accepted->has_value());
 }
 
-// A refusal costs the coordinator one worker, not its listening: a worker
-// of its version that comes after is accepted, with the first session, as
+// A refusal costs the coordinator one render node, not its listening: a render
+// node of its version that comes after is accepted, with the first session, as
 // the refused one took none.
-TEST(InMemoryTransportTest, AcceptsAWorkerAfterRefusingOne) {
+TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   InMemoryNetwork network;
   testing::internal::CaptureStderr();
   const auto refused = network.ConnectSpeaking(kCoordinator, kOtherVersion);
   testing::internal::GetCapturedStderr();
   ASSERT_FALSE(refused.has_value());
 
-  const auto worker = network.Connect(kCoordinator);
-  ASSERT_TRUE(worker.has_value()) << worker.error().message();
-  EXPECT_EQ(worker->session, 1U);
+  const auto render_node = network.Connect(kCoordinator);
+  ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
+  EXPECT_EQ(render_node->session, 1U);
   const auto accepted = network.Accept(kNow);
   if (!accepted.has_value() || !accepted->has_value()) {
-    FAIL() << "the worker's connections were not accepted";
+    FAIL() << "the render node's connections were not accepted";
   }
-  EXPECT_EQ((*accepted)->session, worker->session);
+  EXPECT_EQ((*accepted)->session, render_node->session);
 }
 
-// A worker of this umbra's build pairs with a coordinator of the same
+// A render node of this umbra's build pairs with a coordinator of the same
 // build, which is what every other test of this file connects; here both
 // builds are named, so that the check compares them rather than finding
 // one end's missing.
-TEST(InMemoryTransportTest, PairsAWorkerOfItsBuild) {
+TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
   InMemoryNetwork network(kProtocolVersion, ThisBuild());
-  const auto worker =
+  const auto render_node =
       network.ConnectSpeaking(kCoordinator, kProtocolVersion, ThisBuild());
-  ASSERT_TRUE(worker.has_value()) << worker.error().message();
+  ASSERT_TRUE(render_node.has_value()) << render_node.error().message();
   const auto accepted = network.Accept(kNow);
   ASSERT_TRUE(accepted.has_value()) << accepted.error().message();
   EXPECT_TRUE(accepted->has_value());
 }
 
-// A worker of another build, built from another commit, is refused on both
+// A render node of another build, built from another commit, is refused on both
 // ends, though its protocol version is the coordinator's: its passes might
 // not be the coordinator's passes. Its Connect fails with
 // kFailedPrecondition, naming both builds, the coordinator's from its
 // welcome; the coordinator gives no Link for it, and warns, naming both.
-TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherBuild) {
+TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   InMemoryNetwork network;
   testing::internal::CaptureStderr();
-  const auto worker =
+  const auto render_node =
       network.ConnectSpeaking(kCoordinator, kProtocolVersion, OtherCommit());
   const std::string warning = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
-  const std::string_view error = worker.error().message();
+  ASSERT_FALSE(render_node.has_value());
+  EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = render_node.error().message();
   EXPECT_TRUE(NamesBuild(error, OtherCommit())) << error;
   EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
 
@@ -239,17 +241,17 @@ TEST(InMemoryTransportTest, RefusesAWorkerOfAnotherBuild) {
 }
 
 // A coordinator of another build, of another version from the same commit,
-// refuses a worker of this one alike: a build is its version and its
+// refuses a render node of this one alike: a build is its version and its
 // commit, and either differing makes another build.
 TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   InMemoryNetwork network(kProtocolVersion, OtherVersion());
   testing::internal::CaptureStderr();
-  const auto worker = network.Connect(kCoordinator);
+  const auto render_node = network.Connect(kCoordinator);
   const std::string warning = testing::internal::GetCapturedStderr();
 
-  ASSERT_FALSE(worker.has_value());
-  EXPECT_EQ(worker.error().code(), ErrorCode::kFailedPrecondition);
-  const std::string_view error = worker.error().message();
+  ASSERT_FALSE(render_node.has_value());
+  EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = render_node.error().message();
   EXPECT_TRUE(NamesBuild(error, OtherVersion())) << error;
   EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
   EXPECT_TRUE(NamesBuild(warning, OtherVersion())) << warning;

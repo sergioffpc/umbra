@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The worker's search for its coordinator over the network, declared in
+// The render node's search for its coordinator over the network, declared in
 // include/umbra/discovery/finder.h.
 //
 // How Next searches:
@@ -116,7 +116,7 @@ void Finder::Report(const BrowseEvent& event) const {
     case BrowseEventKind::kMismatch:
       UMBRA_LOG_WARNING(kCluster,
                         "ignoring the coordinator of cluster '{}' on {}: it "
-                        "speaks protocol {}, this worker {}",
+                        "speaks protocol {}, this render node {}",
                         cluster_, coordinator,
                         event.protocol.empty() ? "unknown" : event.protocol,
                         protocol_);

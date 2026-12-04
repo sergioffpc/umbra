@@ -7,7 +7,7 @@
 // include/umbra/device/host_film.h). A device's answers are right when the
 // render counts only work it did and waits only for copies it makes: a
 // device renders unless it only checks the commits, its figures are its own
-// unless it stands for remote workers, and it answers a copy request when
+// unless it stands for remote render nodes, and it answers a copy request when
 // it hands its film off between batches. The counter balances
 // devices only if every pass is taken exactly once, in batches, whatever the
 // batch size, and a product renders exactly its samples per pixel only if
@@ -369,7 +369,7 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
 }
 
 // Every request numbers the copies that answer it, whoever raised it, but
-// only a checkpoint's moves the number the workers of a distributed render
+// only a checkpoint's moves the number the render nodes of a distributed render
 // answer, whose copies cross the network: a display's asks nothing of them.
 TEST(CopyRequestTest, NumbersEveryRequestAndKeepsTheCheckpointsApart) {
   CopyRequest copies;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The worker's search for its coordinator, as a state machine; querying,
+// The render node's search for its coordinator, as a state machine; querying,
 // the coordinator's records, the version and the backoff are explained in
 // include/umbra/discovery/browser.h.
 //
@@ -63,7 +63,7 @@ constexpr int kFirstRefreshPercent = 80;
 constexpr int kRefreshStepPercent = 5;
 constexpr int kPercent = 100;
 // The wait after the first failed try to connect, which doubles up to the
-// longest (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// longest (ADR 0024).
 constexpr seconds kFirstBackoff{1};
 constexpr seconds kMaxBackoff{30};
 

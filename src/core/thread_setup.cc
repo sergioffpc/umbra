@@ -6,10 +6,10 @@
 // then its alternate signal stack, then its name, with
 // pthread_setname_np(3), which writes /proc/self/task/<tid>/comm.
 //
-// The oneTBB workers are named by an observer (tbb::task_scheduler_observer)
-// of the main thread's implicit arena, which oneTBB calls on each thread as
-// it enters the arena: the first time a worker enters it, the observer
-// names it.
+// The oneTBB pool threads are named by an observer
+// (tbb::task_scheduler_observer) of the main thread's implicit arena, which
+// oneTBB calls on each thread as it enters the arena: the first time a pool
+// thread enters it, the observer names it.
 
 #include "umbra/core/thread_setup.h"
 
@@ -42,7 +42,7 @@ void NameThread(std::string_view name) {
   static_cast<void>(pthread_setname_np(pthread_self(), text.data()));
 }
 
-// Names the oneTBB workers that enter the arena it observes.
+// Names the oneTBB pool threads that enter the arena it observes.
 class WorkerNames final : public tbb::task_scheduler_observer {
  public:
   // Starts observing the arena of the calling thread.

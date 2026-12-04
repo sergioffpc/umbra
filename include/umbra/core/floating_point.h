@@ -71,8 +71,8 @@ namespace umbra::core {
 //
 // ConfigureThread (thread_setup.h) calls it first on every umbra thread:
 // the state is the thread's own register, and a thread started by a library
-// (a oneTBB worker, say) is not guaranteed to start with it set. Cheap: two
-// read-modify-writes of MXCSR, one of FPCR; calling it again is harmless.
+// (a oneTBB pool thread, say) is not guaranteed to start with it set. Cheap:
+// two read-modify-writes of MXCSR, one of FPCR; calling it again is harmless.
 void ConfigureThreadFloatingPoint();
 
 }  // namespace umbra::core

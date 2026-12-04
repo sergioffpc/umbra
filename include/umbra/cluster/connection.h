@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One connection between a coordinator and a worker: messages in both
+// One connection between a coordinator and a render node: messages in both
 // directions, each framed by its length and its kind
 // (include/umbra/cluster/frame.h), over a stream of bytes that a subclass
 // moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or memory
