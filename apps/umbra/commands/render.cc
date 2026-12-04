@@ -369,7 +369,9 @@ class ForkedRenderNode {
   }
 
  private:
-  // How often Reap looks at the child.
+  // How often Reap looks at the child: waitpid has no timeout, so Reap
+  // polls it with WNOHANG, once per run, as the child ends on its own
+  // within moments of its connection's close.
   static constexpr std::chrono::milliseconds kReapPoll{10};
 
   // Kills the child, if any, and reaps it.
