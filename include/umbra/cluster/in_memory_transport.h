@@ -39,6 +39,7 @@
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -72,21 +73,34 @@ class InMemoryNetwork final : public Listener, public Dialer {
       : coordinator_version_(coordinator_version),
         coordinator_build_(std::move(coordinator_build)) {}
 
-  // A render node of kProtocolVersion and of this build connects; see
-  // ConnectSpeaking.
+  // A network whose coordinator holds `coordinator_token`
+  // (include/umbra/cluster/token.h), and whose render nodes, connecting
+  // with Connect, hold it too.
+  explicit InMemoryNetwork(ClusterToken coordinator_token)
+      : coordinator_token_(std::move(coordinator_token)) {}
+
+  // A render node of kProtocolVersion and of this build connects, holding
+  // the coordinator's token, if any; see ConnectSpeaking.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) override;
+
+  // A render node of kProtocolVersion and of this build connects, holding
+  // `token`, or none, whatever the coordinator's; see ConnectSpeaking.
+  [[nodiscard]] std::expected<Link, core::Error> ConnectHolding(
+      const Endpoint& coordinator, const std::optional<ClusterToken>& token);
   // A render node of protocol `version` and of `build` connects to the
   // network's coordinator, whatever `coordinator` says, which becomes its
   // Link's peer: both its connections open, control first, and the
   // coordinator's end of its Link waits for Accept. The coordinator's end has
   // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
-  // render nodes that tried to connect, this one included, as the port. Fails
-  // as Dialer::Connect, when the versions or the builds differ, naming both,
-  // and the coordinator warns as Listener::Accept does.
+  // render nodes that tried to connect, this one included, as the port. It
+  // holds `token`, or none. Fails as Dialer::Connect, when the versions or
+  // the builds differ, naming both, or the cluster tokens do not prove each
+  // other, saying why, and the coordinator warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectSpeaking(
       const Endpoint& coordinator, std::uint32_t version,
-      const Build& build = ThisBuild());
+      const Build& build = ThisBuild(),
+      const std::optional<ClusterToken>& token = std::nullopt);
 
   // Has the render nodes that connect from now on seem to the coordinator to
   // connect from `address`, 127.0.0.1 until then: a machine beyond the
@@ -102,9 +116,11 @@ class InMemoryNetwork final : public Listener, public Dialer {
   // Guards the session ids and the Links waiting for Accept.
   std::mutex mutex_;
   // See the constructor.
-  std::uint32_t coordinator_version_;
+  std::uint32_t coordinator_version_ = kProtocolVersion;
   // See the constructor.
-  Build coordinator_build_;
+  Build coordinator_build_ = ThisBuild();
+  // The cluster token the coordinator holds, if any.
+  std::optional<ClusterToken> coordinator_token_;
   // The session id the next render node gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
   // The address of the next render node's peer.

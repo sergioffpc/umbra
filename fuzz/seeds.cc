@@ -12,9 +12,12 @@
 //    addresses, and of one with neither.
 // 2. cluster_connection_fuzzer: what a connection carries from its first
 //    byte, recorded through a connection in memory
-//    (fuzz/replay_connection.h): each end's greetings, a refusal of
+//    (fuzz/replay_connection.h): each end's greetings, the render node's
+//    followed by its answer to the token's challenge and the coordinator's
+//    by its challenge and its verdict, accepted or refused, a refusal of
 //    another protocol version and one of another build, and a control
-//    connection's hello followed by the first messages of a run.
+//    connection's hello and answer followed by the first messages of a
+//    run.
 //
 // Usage: umbra_fuzz_seeds DIR
 
@@ -121,6 +124,19 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
     MessageKind kind;
     Greeting greeting;
   };
+  // The token's messages, as two ends holding one send them; their bytes,
+  // not their proofs, are what the parsers read.
+  cluster::Nonce nonce{};
+  nonce.fill(std::byte{0x5a});
+  cluster::Proof proof{};
+  proof.fill(std::byte{0xa5});
+  const cluster::Challenge challenge{.token = cluster::TokenHeld::kYes,
+                                     .nonce = nonce};
+  const cluster::Answer answer{
+      .token = cluster::TokenHeld::kYes, .nonce = nonce, .proof = proof};
+  const auto sent = [](const std::expected<void, core::Error>& result) {
+    Require(result.has_value(), "a message of the token is sent");
+  };
   for (const Stream& stream : {
            Stream{"hello-control",
                   MessageKind::kHello,
@@ -149,14 +165,34 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
        }) {
     ReplayConnection connection;
     Greet(connection, stream.kind, stream.greeting);
+    if (stream.kind == MessageKind::kHello) {
+      sent(cluster::SendAnswer(connection, answer));
+    } else if (stream.greeting.session != 0) {
+      sent(cluster::SendChallenge(connection, challenge));
+      sent(cluster::SendVerdict(
+          connection,
+          {.verdict = cluster::Verdict::kAccepted, .proof = proof}));
+    }
     WriteStream(dir, stream.name, connection);
   }
+  ReplayConnection refused;
+  Greet(refused, MessageKind::kWelcome,
+        {.version = kVersion,
+         .role = ConnectionRole::kControl,
+         .session = 1,
+         .build = build});
+  sent(cluster::SendChallenge(
+      refused, {.token = cluster::TokenHeld::kNo, .nonce = nonce}));
+  sent(cluster::SendVerdict(refused,
+                            {.verdict = cluster::Verdict::kTokenUnexpected}));
+  WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
         {.version = kVersion,
          .role = ConnectionRole::kControl,
          .session = 0,
          .build = build});
+  sent(cluster::SendAnswer(run, answer));
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
   Send(run, MessageKind::kBlockRequest, small);

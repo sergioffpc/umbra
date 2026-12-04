@@ -37,8 +37,9 @@ namespace umbra::cluster {
 // still changes when no message of a run crosses unchanged, so that a
 // refusal names what differs. 2 is the run of a coordinator that hands
 // out passes to render nodes that open the stage themselves
-// (include/umbra/remote/protocol.h).
-inline constexpr std::uint32_t kProtocolVersion = 2;
+// (include/umbra/remote/protocol.h); 3 adds the proofs of the cluster
+// token after the greetings (include/umbra/cluster/token.h).
+inline constexpr std::uint32_t kProtocolVersion = 3;
 
 // The most bytes of each of the two strings of a build in a greeting, its
 // version and its commit: far above a version's "MAJOR.MINOR.PATCH" and a
@@ -55,9 +56,30 @@ inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 inline constexpr std::uint64_t kMaxGreetingBytes =
     16 + (2 * (4 + kMaxBuildFieldBytes));
 
-// The largest payload of every message but the greetings: a render node's
-// join, a block of passes, a chunk of a partial film, a frame's figures.
-// 1 MiB, far above any of them: a film crosses in chunks.
+// The bytes of a nonce of the token's challenge and answer: 256 bits from
+// the system's random generator, far beyond the 128 that make two of a
+// cluster's connections never draw the same one
+// (include/umbra/cluster/token.h).
+inline constexpr std::uint64_t kNonceBytes = 32;
+
+// The bytes of a proof of the cluster token: an HMAC-SHA-256 tag.
+inline constexpr std::uint64_t kProofBytes = 32;
+
+// The payload of a challenge: whether the coordinator holds a token, a
+// little-endian 32-bit 0 or 1, then its nonce (src/cluster/handshake.h).
+inline constexpr std::uint64_t kChallengeBytes = 4 + kNonceBytes;
+
+// The payload of an answer: whether the render node holds a token, its
+// nonce, and its proof.
+inline constexpr std::uint64_t kAnswerBytes = 4 + kNonceBytes + kProofBytes;
+
+// The payload of a verdict: the coordinator's verdict on the answer, a
+// little-endian 32-bit number, then its own proof.
+inline constexpr std::uint64_t kVerdictBytes = 4 + kProofBytes;
+
+// The largest payload of every message but the greetings and the token's: a
+// render node's join, a block of passes, a chunk of a partial film, a frame's
+// figures. 1 MiB, far above any of them: a film crosses in chunks.
 inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
 
 // What a message is, the second field of its frame, as a little-endian
@@ -129,6 +151,18 @@ enum class MessageKind : std::uint32_t {
   // A render node's figures of a frame, once the frame is over: as the
   // next frame is announced, or the run ends.
   kFigures = 25,
+  // The coordinator's challenge, after its welcome: whether it holds a
+  // cluster token, and a nonce for the render node to prove it holds the
+  // same one over. kChallengeBytes exactly.
+  kChallenge = 26,
+  // The render node's answer to the challenge: whether it holds a token, a
+  // nonce of its own, and its proof over the challenge's nonce and its
+  // hello. kAnswerBytes exactly.
+  kAnswer = 27,
+  // The coordinator's verdict on the answer: accepted, with its own proof
+  // over the render node's nonce, or refused, and why. kVerdictBytes
+  // exactly.
+  kVerdict = 28,
 };
 
 // The largest payload, in bytes, a message of `kind` may carry; none for

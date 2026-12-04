@@ -709,5 +709,42 @@ TEST_F(EndToEndTest, AnInvalidFilmIntervalIsAUsageErrorNamingTheOrder) {
   }
 }
 
+// The render node of the fork holds its coordinator's cluster token, here
+// of UMBRA_CLUSTER_TOKEN, which it inherits: it proves it, and joins.
+TEST_F(EndToEndTest, TheRenderNodeOfTheForkHoldsTheClusterToken) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): no other thread runs here.
+  ASSERT_EQ(
+      setenv("UMBRA_CLUSTER_TOKEN", "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c", 1), 0);
+  const Ended ended = Render("run", scene, {"--devices=cpu0"})->Wait();
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): as above.
+  unsetenv("UMBRA_CLUSTER_TOKEN");
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("joined")) << ended.errors;
+}
+
+// A token file that others than its owner may read is a usage error, which
+// says how to fix it; so is a token too short to be one.
+TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
+  const std::filesystem::path file = directory_ / "token";
+  std::ofstream(file) << "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c\n";
+  std::filesystem::permissions(file, std::filesystem::perms::owner_read |
+                                         std::filesystem::perms::owner_write |
+                                         std::filesystem::perms::group_read);
+  const std::vector<std::string> options{
+      "--cluster=e2e-token",
+      std::format("--cluster-token-file={}", file.string())};
+  const Ended readable = RenderNode("readable", options)->Wait();
+  EXPECT_EQ(readable.status, 2) << readable.errors;
+  EXPECT_TRUE(readable.errors.contains("chmod 600")) << readable.errors;
+
+  std::filesystem::permissions(file, std::filesystem::perms::owner_read |
+                                         std::filesystem::perms::owner_write);
+  std::ofstream(file, std::ios::trunc) << "short\n";
+  const Ended short_token = RenderNode("short", options)->Wait();
+  EXPECT_EQ(short_token.status, 2) << short_token.errors;
+  EXPECT_TRUE(short_token.errors.contains("at least 16")) << short_token.errors;
+}
+
 }  // namespace
 }  // namespace umbra::end_to_end

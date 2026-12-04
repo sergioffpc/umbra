@@ -4,6 +4,7 @@
 umbra_add_module(
   cluster
   SOURCES
+  authentication.cc
   build.cc
   connection.cc
   frame.cc
@@ -12,6 +13,8 @@ umbra_add_module(
   message.cc
   tcp_connection.cc
   tcp_transport.cc
+  token.cc
   transport.cc
   DEPENDS
-  core)
+  core
+  ext::sodium)

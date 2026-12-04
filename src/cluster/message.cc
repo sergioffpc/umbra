@@ -20,6 +20,12 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kHello:
     case MessageKind::kWelcome:
       return kMaxGreetingBytes;
+    case MessageKind::kChallenge:
+      return kChallengeBytes;
+    case MessageKind::kAnswer:
+      return kAnswerBytes;
+    case MessageKind::kVerdict:
+      return kVerdictBytes;
     case MessageKind::kEnd:
     case MessageKind::kAccepted:
     case MessageKind::kStop:
@@ -86,6 +92,12 @@ std::string_view MessageKindName(MessageKind kind) {
       return "stop";
     case MessageKind::kFigures:
       return "figures";
+    case MessageKind::kChallenge:
+      return "challenge";
+    case MessageKind::kAnswer:
+      return "answer";
+    case MessageKind::kVerdict:
+      return "verdict";
   }
   return "unknown";
 }

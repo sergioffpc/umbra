@@ -33,14 +33,19 @@
 // umbra, the same version built from the same commit, since two builds may
 // compute a sample pass differently and a film of passes from two builds
 // is an image of neither
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the protocol
-// version stays 1, and only the build tells two builds apart. A
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the build, more
+// than the protocol version, tells two builds apart. A
 // coordinator that finds the render node's version or build differs answers
 // with its own and a session id of 0, and closes the connection; each end
 // then fails with an error that names both versions, or both builds. The
 // frame's header and the greetings are laid out alike in every build, so
 // any two builds get that far. The magic refuses a peer that is
 // not umbra before its bytes are read as a version.
+//
+// After the welcome, each end proves it holds the cluster token, or both
+// agree that neither has one: the coordinator's challenge, the render
+// node's answer and the coordinator's verdict
+// (include/umbra/cluster/token.h). Only then is the Link given.
 //
 // A Listener is the coordinator's side, a Dialer the render node's. The logic
 // of a cluster runs over either transport alike: over TCP between machines, and
@@ -149,9 +154,10 @@ class Listener {
   // none when no render node finished within `timeout`. A handshake under way
   // when the timeout passes may finish first, so over TCP a call may last up
   // to kHandshakeTimeout longer. A render node whose
-  // handshake fails, such as one of another build, is refused with a
-  // warning, and the wait goes on. Fails with kUnavailable only when
-  // the listener itself fails. Called from one thread at a time.
+  // handshake fails, such as one of another build or without the
+  // cluster's token, is refused with a warning, and the wait goes on.
+  // Fails with kUnavailable only when the listener itself fails. Called
+  // from one thread at a time.
   [[nodiscard]] virtual std::expected<std::optional<Link>, core::Error> Accept(
       std::chrono::milliseconds timeout) = 0;
 
@@ -172,7 +178,8 @@ class Dialer {
   // Opens the connection to the coordinator at `coordinator`, with its
   // greetings, and gives the Link. Fails
   // with kFailedPrecondition when the coordinator is of another build or
-  // protocol version, which the error names, both its and this umbra's:
+  // protocol version, which the error names, both its and this umbra's, or
+  // when the two ends' cluster tokens do not prove each other, saying why:
   // the render node would be refused on every try. Fails with kUnavailable when
   // the coordinator cannot be reached, does not answer within
   // kHandshakeTimeout, or refuses the render node otherwise.

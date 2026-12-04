@@ -44,6 +44,7 @@
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 
@@ -186,13 +187,23 @@ std::unique_ptr<TcpListener> OpenListener(
 }
 
 // A render node of `version` connecting to the loopback at `port`, in a thread
-// of its own; its Link or its error comes in the future.
-std::future<std::expected<Link, Error>> Dial(std::uint16_t port,
-                                             std::uint32_t version) {
-  return std::async(std::launch::async, [port, version] {
-    TcpDialer dialer(version);
-    return dialer.Connect({.address = kLoopback, .port = port});
-  });
+// of its own, holding `token` or none; its Link or its error comes in the
+// future.
+std::future<std::expected<Link, Error>> Dial(
+    std::uint16_t port, std::uint32_t version,
+    std::optional<ClusterToken> token = std::nullopt) {
+  return std::async(
+      std::launch::async, [port, version, token = std::move(token)] {
+        TcpDialer dialer(version, token);
+        return dialer.Connect({.address = kLoopback, .port = port});
+      });
+}
+
+// The token of `text`, which must be one.
+ClusterToken TokenOf(std::string_view text) {
+  auto token = ClusterToken::FromText(text);
+  EXPECT_TRUE(token.has_value()) << token.error().message();
+  return std::move(*token);
 }
 
 // Whether `future` is ready within kStep.
@@ -421,6 +432,40 @@ TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
+}
+
+// Over TCP, a render node that holds the listener's cluster token proves
+// it and joins; one of another token is refused, its Connect failing with
+// kFailedPrecondition, and the listener gives no Link for it and goes on
+// listening (include/umbra/cluster/token.h).
+TEST(TcpTransportTest, ProvesTheClusterToken) {
+  constexpr std::string_view kToken = "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c";
+  auto listener = TcpListener::Open({.address = kLoopback, .port = 0},
+                                    kProtocolVersion, TokenOf(kToken));
+  ASSERT_TRUE(listener.has_value()) << listener.error().message();
+
+  testing::internal::CaptureStderr();
+  auto stranger = Dial((*listener)->port(), kProtocolVersion,
+                       TokenOf("d41d8cd98f00b204e9800998ecf8427e"));
+  const bool has_accepted_stranger = HasAcceptedWhile(**listener, stranger);
+  testing::internal::GetCapturedStderr();
+  ASSERT_TRUE(IsReadyInTime(stranger));
+  const auto refused = stranger.get();
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error().code(), ErrorCode::kFailedPrecondition);
+  EXPECT_TRUE(refused.error().message().contains("tokens differ"))
+      << refused.error().message();
+  EXPECT_FALSE(has_accepted_stranger);
+
+  auto member = Dial((*listener)->port(), kProtocolVersion, TokenOf(kToken));
+  const auto accepted = (*listener)->Accept(kStep);
+  ASSERT_TRUE(IsReadyInTime(member));
+  const auto link = member.get();
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  if (!accepted.has_value() || !accepted->has_value()) {
+    FAIL() << "the render node's connections were not accepted";
+  }
+  EXPECT_EQ((*accepted)->session, link->session);
 }
 
 }  // namespace

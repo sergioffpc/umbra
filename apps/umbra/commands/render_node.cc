@@ -46,6 +46,7 @@
 #include "devices.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/cpu_topology.h"
@@ -264,17 +265,19 @@ cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
   };
 }
 
-// Connects to `coordinator`, which `finder` found, and tells `finder` how
-// it went: joined, failed, or refused as of another build, which `finder`
-// then ignores. Says so on stderr. Gives the Link; none when the render
-// node did not join.
-std::optional<cluster::Link> Join(const discovery::Coordinator& coordinator,
-                                  discovery::Finder& finder) {
-  cluster::TcpDialer dialer;
+// Connects to `coordinator`, which `finder` found, holding `token`, and
+// tells `finder` how it went: joined, failed, or refused as of another
+// build or cluster token, which `finder` then ignores. Says so on stderr.
+// Gives the Link; none when the render node did not join.
+std::optional<cluster::Link> Join(
+    const discovery::Coordinator& coordinator, discovery::Finder& finder,
+    const std::optional<cluster::ClusterToken>& token) {
+  cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
   auto link = dialer.Connect(EndpointOf(coordinator));
   if (!link.has_value()) {
-    // A coordinator of another build refuses every try: it is ignored, and
-    // warned about once, until it is replaced.
+    // A coordinator of another build, or of another cluster token, refuses
+    // every try: it is ignored, and warned about once, until it is
+    // replaced.
     if (link.error().code() == ErrorCode::kFailedPrecondition) {
       UMBRA_LOG_WARNING(kCluster, "Ignoring {}: {}",
                         discovery::Describe(coordinator),
@@ -293,14 +296,15 @@ std::optional<cluster::Link> Join(const discovery::Coordinator& coordinator,
   return std::move(*link);
 }
 
-// Joins `coordinator`, which `finder` found, and serves its run on the
-// devices of `node`, from `host`. Tells `finder` how it went: a
-// coordinator that refused the render node is not offered again. Fails
-// only when the devices cannot be created.
+// Joins `coordinator`, which `finder` found, holding `token`, and serves
+// its run on the devices of `node`, from `host`. Tells `finder` how it
+// went: a coordinator that refused the render node is not offered again.
+// Fails only when the devices cannot be created.
 std::expected<void, Error> ServeCoordinator(
     const discovery::Coordinator& coordinator, const NodeDevices& node,
-    const std::string& host, discovery::Finder& finder) {
-  auto link = Join(coordinator, finder);
+    const std::string& host, discovery::Finder& finder,
+    const std::optional<cluster::ClusterToken>& token) {
+  auto link = Join(coordinator, finder, token);
   if (!link.has_value()) {
     return {};
   }
@@ -333,11 +337,11 @@ std::expected<void, Error> ServeCoordinator(
 }
 
 // Searches with `finder` for each coordinator in turn, and serves its run
-// on the devices of `node`, from `host`, until SIGINT or SIGTERM. Fails
-// when the search fails or the devices cannot be created.
-std::expected<void, Error> ServeCoordinators(discovery::Finder& finder,
-                                             const NodeDevices& node,
-                                             const std::string& host) {
+// on the devices of `node`, from `host`, holding `token`, until SIGINT or
+// SIGTERM. Fails when the search fails or the devices cannot be created.
+std::expected<void, Error> ServeCoordinators(
+    discovery::Finder& finder, const NodeDevices& node, const std::string& host,
+    const std::optional<cluster::ClusterToken>& token) {
   while (!stop_requested.load()) {
     const auto found = finder.Next([] { return stop_requested.load(); });
     if (!found.has_value()) {
@@ -346,7 +350,7 @@ std::expected<void, Error> ServeCoordinators(discovery::Finder& finder,
     if (!found->has_value()) {
       return {};
     }
-    if (auto served = ServeCoordinator(**found, node, host, finder);
+    if (auto served = ServeCoordinator(**found, node, host, finder, token);
         !served.has_value()) {
       return served;
     }
@@ -374,19 +378,42 @@ std::expected<discovery::Finder, Error> OpenFinder(
   return finder;
 }
 
+// The options of `umbra render-node`: its cluster options, and the name of
+// the cluster they must give.
+struct RenderNodeOptions {
+  // --cluster, --interface and the cluster token.
+  ClusterOptions options;
+  // The cluster's name, of --cluster. Viewing argv.
+  std::string_view cluster;
+};
+
+// The options of `render_node`, which must name a cluster. Fails as
+// ParseClusterOptions, and when --cluster is missing.
+std::expected<RenderNodeOptions, Error> ParseRenderNodeOptions(
+    const cli::ParsedCommand& render_node) {
+  auto options = ParseClusterOptions(render_node);
+  if (!options.has_value()) {
+    return std::unexpected(options.error());
+  }
+  if (!options->cluster.has_value()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 "render-node: missing --cluster=<name>; see "
+                                 "'umbra render-node -h'"));
+  }
+  const std::string_view cluster = *options->cluster;
+  return RenderNodeOptions{.options = std::move(*options), .cluster = cluster};
+}
+
 }  // namespace
 
 int RenderNode(const cli::ParsedCommand& global,
                const cli::ParsedCommand& render_node) {
-  const auto options = ParseClusterOptions(render_node);
-  if (!options.has_value()) {
-    return UsageError(options.error());
+  const auto parsed = ParseRenderNodeOptions(render_node);
+  if (!parsed.has_value()) {
+    return UsageError(parsed.error());
   }
-  if (!options->cluster.has_value()) {
-    return UsageError(Error(ErrorCode::kInvalidArgument,
-                            "render-node: missing --cluster=<name>; see "
-                            "'umbra render-node -h'"));
-  }
+  const ClusterOptions& options = parsed->options;
+  WarnOpenCluster(options, ClusterEnd::kRenderNode);
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
@@ -399,13 +426,13 @@ int RenderNode(const cli::ParsedCommand& global,
     return Failure(host.error());
   }
   PrintDevices(global, *node);
-  auto finder = OpenFinder(*options->cluster, options->interface);
+  auto finder = OpenFinder(parsed->cluster, options.interface);
   if (!finder.has_value()) {
     return Failure(finder.error());
   }
   UMBRA_LOG_INFO(kCluster, "Looking for the coordinator of cluster '{}'",
-                 *options->cluster);
-  if (auto served = ServeCoordinators(*finder, *node, *host);
+                 parsed->cluster);
+  if (auto served = ServeCoordinators(*finder, *node, *host, options.token);
       !served.has_value()) {
     return Failure(served.error());
   }
@@ -413,7 +440,8 @@ int RenderNode(const cli::ParsedCommand& global,
 }
 
 int ServeForkedRenderNode(std::string_view devices,
-                          const cluster::Endpoint& coordinator) {
+                          const cluster::Endpoint& coordinator,
+                          const std::optional<cluster::ClusterToken>& token) {
   if (auto ignored = IgnoreTerminalSignals(); !ignored.has_value()) {
     return Failure(ignored.error());
   }
@@ -432,7 +460,7 @@ int ServeForkedRenderNode(std::string_view devices,
   if (!host.has_value()) {
     return Failure(host.error());
   }
-  cluster::TcpDialer dialer;
+  cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
     // Its coordinator stopped before its run started, and said why.

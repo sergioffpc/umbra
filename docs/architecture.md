@@ -88,7 +88,7 @@ README's Status).
 | OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`); `umbra encode` reads them back. |
 | MP4 movies | `umbra encode`'s movie of each product of the runs of a scene and settings, their frames joined: HDR10 AV1, its rate from the frames' `framesPerSecond` and spacing ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |
 | tev | Each product's whole image every few hundred milliseconds as its samples come in, over tev's TCP protocol. |
-| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a render node's queries for the coordinator (ADR 0024). Over each render node's one TCP connection to the coordinator: the run, its join with the identity of the stage it opened, the frames, blocks of sample passes, partial films back in chunks, its figures and its leave, and heartbeats both ways ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). No scene crosses it. |
+| Other machines of a cluster | With `--cluster`, by multicast DNS on the local network: the coordinator's probes for its cluster's name, its announcement and answers, and its goodbye; a render node's queries for the coordinator (ADR 0024). Over each render node's one TCP connection to the coordinator: the proofs of the cluster token, which never crosses ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)), the run, its join with the identity of the stage it opened, the frames, blocks of sample passes, partial films back in chunks, its figures and its leave, and heartbeats both ways ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). No scene crosses it. |
 | CPUs and GPUs | The devices: one per NUMA node, one per usable GPU. |
 
 Out of scope: an interactive viewport, a scene format or editor of umbra's
@@ -113,7 +113,8 @@ own, and other operating systems or GPU vendors.
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
 | A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
-| Render nodes find their coordinator by mDNS (ADR 0024, revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a render node browses for it. umbra speaks mDNS itself, with no daemon. |
+| Render nodes and coordinators prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end of a connection proves it holds it by challenge and response, through libsodium's HMAC-SHA-256, before any run crosses; the token never crosses the network, and confidentiality stays the network's. |
+| Render nodes find their coordinator by mDNS (ADR 0024, revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md) and [0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a render node browses for it. umbra speaks mDNS itself, with no daemon. |
 | Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` reads the frames of every completed run directory of a scene and settings, joined, through the stage's render settings, and encodes each product's into one HDR10 AV1 MP4 in two passes, through OpenColorIO's ACES 2.0 HDR view. |
 
 ## 5. Building block view
@@ -190,7 +191,7 @@ own, and other operating systems or GPU vendors.
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ cluster  the transport between a coordinator and its render nodes:   │
-│          framed messages, handshake; TCP or memory                   │
+│          framed messages, handshake, cluster token; TCP or memory    │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
 │ core  version and build information, errors, log and progress,       │
@@ -221,7 +222,7 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
-| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra or another protocol version, naming both; over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
+| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra or another protocol version, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr and the number formats they show, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the bell a thread waits past, and the safety macros. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
@@ -947,6 +948,10 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
    and the loopback; announce studio          (see Finding the coordinator); one at an
                                                 address of its own: connect to 127.0.0.1
  accept: welcome, number 1, 2, ...  ◄──────── hello: protocol version, build
+ challenge: has a token, nonce Nc   ────────► answer: has a token, nonce Nr,
+ check the proof in constant time   ◄────────   HMAC(token, Nc ‖ Nr ‖ hello)
+ verdict: accepted, HMAC(token,     ────────► check the coordinator's proof
+   Nr ‖ Nc); or refused, saying why
  kRun: scene, settings, frames, T,  ────────► open the stage by the same path [load]
    the frame in progress
  accept when its stage is the       ◄─kJoin── host, devices, the stage's identity
@@ -977,6 +982,20 @@ the films and their fold, losses and leaving, figures and progress, is in
 *Level 2: a coordinator and its render nodes*; the messages are in
 `include/umbra/remote/protocol.h`.
 
+Before the run, a cluster with a token admits only the machines that hold
+it ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)):
+after the welcome, each end proves it holds the cluster token by the
+HMAC-SHA-256 of the other's nonce, drawn for this connection, so the token
+never crosses the network and an answer recorded on one connection is
+worthless on the next (`include/umbra/cluster/token.h`). A token on one end
+alone, or a wrong proof, is refused by both, each naming why; without a
+token on either end, the cluster is open, and both commands warn of it at
+startup. The token comes from `UMBRA_CLUSTER_TOKEN` or from the file of
+`--cluster-token-file`, which only its owner may access; `umbra render`
+reads it before its fork, and its render node holds it too. The traffic
+after the handshake is neither encrypted nor authenticated per message: a
+cluster on an untrusted network runs inside a private network or VPN.
+
 `umbra render-node` (`apps/umbra/commands/render_node.h`) runs until
 SIGINT or SIGTERM. For each coordinator it finds, it connects, creates its
 devices, opens the stage through the render delegate
@@ -984,7 +1003,8 @@ devices, opens the stage through the render delegate
 (`include/umbra/remote/render_node.h`); then it destroys its devices, with
 the stage, which frees the run's render data, and searches again, whether
 the run ended, it left, or its coordinator was lost. A coordinator that
-refused it, as of another build or another stage, is not offered again
+refused it, as of another build, another cluster token or another stage,
+is not offered again
 until it withdraws, expires or another takes its place. A signal during a
 run asks it to leave cleanly: its films go out first, and the coordinator
 hands out again what no film holds; a second signal ends it at once.
@@ -1397,8 +1417,9 @@ The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
 explicit conversions, and sanitizers in CI. The parsers of bytes from the
-network, the mDNS records decoder and the framing, handshake and change
-sets of a cluster's connections, are fuzzed by ClusterFuzzLite. The rules
+network, the mDNS records decoder and the framing, handshake, cluster
+token's messages and change sets of a cluster's connections, are fuzzed by
+ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
 requirements they serve, the threat model and the assurance case are in
 [docs/security.md](security.md).

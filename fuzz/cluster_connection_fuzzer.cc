@@ -10,21 +10,26 @@
 //
 // The stream is read as each end reads it, through a connection in memory
 // (fuzz/replay_connection.h): by a coordinator, which waits for a
-// hello and then reads every message after it, and by a render node, which
-// waits for the welcome to its hello. On any stream:
+// hello and the answer to its challenge of the cluster token, then reads
+// every message after them, and by a render node, which waits for the
+// welcome to its hello, the challenge and the verdict
+// (include/umbra/cluster/token.h). On any stream:
 // - the handshake gives a greeting that passes its checks or fails with
 //   kUnavailable, or with kFailedPrecondition for another version or
 //   build: the coordinator's hello is of its version, its build and a
 //   role, and encodes back into the bytes it came from; the render node's
 //   session is not 0;
+// - the token's challenge, answer and verdict each decode or fail with
+//   kUnavailable, and each that decodes encodes back into the bytes it came
+//   from; the proofs are not checked, since the parsers are the target;
 // - every message Receive gives has a kind and a payload within the kind's
 //   MaxPayload, and its header, encoded again, is the 12 bytes that framed
 //   it in the stream;
 // - a Receive that fails fails with kUnavailable or kOutOfRange.
 //
-// 1. Read the stream as a coordinator: the hello, then the messages after
-//    it until the stream ends or a frame is refused.
-// 2. Read it as a render node.
+// 1. Read the stream as a coordinator: the hello, the answer, then the
+//    messages after them until the stream ends or a frame is refused.
+// 2. Read it as a render node: the welcome, the challenge, the verdict.
 
 #include <algorithm>
 #include <chrono>
@@ -58,6 +63,28 @@ constexpr std::chrono::milliseconds kNow{0};
 bool IsHandshakeFailure(ErrorCode code) {
   return code == ErrorCode::kUnavailable ||
          code == ErrorCode::kFailedPrecondition;
+}
+
+// Checks that `decoded`, read from `stream` by `connection` and sent again
+// with `send`, encodes back into the bytes it was read from, or that it
+// failed with kUnavailable, saying so as `what`. Gives whether it decoded.
+template <typename T, typename Send>
+bool CheckTokenMessage(ReplayConnection& connection,
+                       std::span<const std::byte> stream, std::size_t start,
+                       const std::expected<T, core::Error>& decoded, Send send,
+                       const char* what) {
+  if (!decoded.has_value()) {
+    Require(decoded.error().code() == ErrorCode::kUnavailable, what);
+    return false;
+  }
+  const std::size_t end = connection.consumed();
+  const std::size_t before = connection.sent().size();
+  Require(send(connection, *decoded).has_value(),
+          "a decoded message of the token can be sent back");
+  Require(std::ranges::equal(connection.sent().subspan(before),
+                             stream.subspan(start, end - start)),
+          "a decoded message of the token encodes back into its bytes");
+  return true;
 }
 
 // Checks the messages of `connection` after the handshake, until the
@@ -117,6 +144,12 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
           "an accepted hello can be sent back");
   Require(std::ranges::equal(connection.sent(), stream.first(greeting_end)),
           "an accepted hello encodes back into its bytes");
+  const auto answer = cluster::AwaitAnswer(connection, kNow);
+  if (!CheckTokenMessage(connection, stream, greeting_end, answer,
+                         cluster::SendAnswer,
+                         "a refused answer fails with kUnavailable")) {
+    return;
+  }
   ReadMessages(connection, stream);
 }
 
@@ -132,6 +165,18 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
     return;
   }
   Require(*session != 0, "a welcome gives a session");
+  const std::size_t welcome_end = connection.consumed();
+  const auto challenge = cluster::AwaitChallenge(connection, kNow);
+  if (!CheckTokenMessage(connection, stream, welcome_end, challenge,
+                         cluster::SendChallenge,
+                         "a refused challenge fails with kUnavailable")) {
+    return;
+  }
+  const std::size_t challenge_end = connection.consumed();
+  const auto verdict = cluster::AwaitVerdict(connection, kNow);
+  CheckTokenMessage(connection, stream, challenge_end, verdict,
+                    cluster::SendVerdict,
+                    "a refused verdict fails with kUnavailable");
 }
 
 }  // namespace

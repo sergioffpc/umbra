@@ -2,13 +2,18 @@
 // Copyright The Umbra Authors
 //
 // `umbra render-node --cluster=<name> [--devices=<list>]
-// [--interface=<name>]` searches the network for the coordinator of its
+// [--interface=<name>] [--cluster-token-file=<path>]` searches the network
+// for the coordinator of its
 // cluster (include/umbra/discovery/finder.h), joins it and renders its run
 // on its devices (include/umbra/remote/render_node.h), then searches for
 // the next, until SIGINT or SIGTERM stops it: in a run, it first leaves it
 // cleanly, its films sent, and a second signal ends it at once.
 // --interface limits the search and the connection to one network
-// interface. A coordinator found at one of the machine's own addresses is
+// interface. With a cluster token (--cluster-token-file or
+// UMBRA_CLUSTER_TOKEN), it joins only a coordinator that proves it holds
+// the same, and proves it holds it (include/umbra/cluster/token.h);
+// without one, it warns that any machine may pose as its coordinator. A
+// coordinator found at one of the machine's own addresses is
 // reached over the loopback, as `umbra render`'s own render node reaches
 // it. It says on stderr when it finds a coordinator, joins it or ignores
 // it, as one of another build or one that refused it, and when the run
@@ -33,10 +38,12 @@
 #define UMBRA_APPS_UMBRA_COMMANDS_RENDER_NODE_H_
 
 #include <array>
+#include <optional>
 #include <string_view>
 
 #include "command_line.h"
 #include "commands/command.h"
+#include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/safety.h"
 
@@ -46,13 +53,14 @@ namespace umbra::commands {
 
 // The options of `umbra render-node`; --devices is checked by
 // ResolveDevices.
-inline constexpr std::array<cli::OptionSpec, 4> kRenderNodeOptions = {
+inline constexpr std::array<cli::OptionSpec, 5> kRenderNodeOptions = {
     cli::ValueOption('\0', "cluster", "name", {},
                      "the cluster whose coordinator to render for "
                      "(required)"),
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices to render on (default: all)"),
     kInterfaceOption,
+    kClusterTokenFileOption,
     kHelpOption,
 };
 
@@ -73,12 +81,14 @@ int RenderNode(const cli::ParsedCommand& global,
 
 // Runs the render node of `umbra render` in the child of its fork, on the
 // devices `devices` names, as --devices does, for the coordinator at
-// `coordinator`, on the loopback: ignores SIGINT, SIGTERM and SIGTSTP,
+// `coordinator`, on the loopback, holding its parent's `token`, if any
+// (include/umbra/cluster/token.h): ignores SIGINT, SIGTERM and SIGTSTP,
 // hides the progress, starts oneTBB's named pool threads and initializes the
 // libraries, connects, and serves the one run, until its connection
 // closes. Its parent shows its devices. Gives the child's exit status.
 int ServeForkedRenderNode(std::string_view devices,
-                          const cluster::Endpoint& coordinator);
+                          const cluster::Endpoint& coordinator,
+                          const std::optional<cluster::ClusterToken>& token);
 
 }  // namespace umbra::commands
 

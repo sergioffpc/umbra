@@ -28,8 +28,18 @@ how umbra is built in [docs/architecture.md](architecture.md).
   are checked before they are used, and refused with an error that names
   what is wrong. A checkpoint is read back only when it matches the run
   that resumes it.
-- **It uses no cryptography and handles no credentials.** There are no
-  keys, passwords or tokens to protect.
+- **It authenticates the machines of a cluster that has a token.** With a
+  cluster token, of `UMBRA_CLUSTER_TOKEN` or of a file only its owner may
+  access (`--cluster-token-file`), a coordinator admits only the render
+  nodes that prove they hold it, and a render node renders only for a
+  coordinator that proves it too, by challenge and response with
+  HMAC-SHA-256 over nonces drawn for each connection; the token never
+  crosses the network, and a recorded answer is worthless on a later
+  connection
+  ([ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
+  The cryptography is libsodium's; umbra writes none. The token is the one
+  secret umbra handles: it is read once at startup, never logged, and its
+  bytes are wiped when it is freed.
 - **Its releases can be verified.** Each release image is signed with
   cosign, keyless through Sigstore, and carries SLSA build provenance and
   an SPDX SBOM; the README explains how to verify them
@@ -37,17 +47,25 @@ how umbra is built in [docs/architecture.md](architecture.md).
 
 ### What umbra does not provide
 
-- **A cluster is not authenticated or encrypted.** Its discovery (mDNS)
-  and its connections (TCP) are plain: any machine on the network can see
-  a coordinator, join it as a render node and learn the path of its scene
-  and its settings, or answer as a coordinator and have a render node open
-  and render a scene of its naming; and the films a render node returns
-  are trusted. Run a cluster only on a network its machines trust
+- **A cluster without a token is not authenticated, and no cluster is
+  encrypted.** Without a token, any machine on the network can join a
+  coordinator as a render node and learn the path of its scene and its
+  settings, or answer as a coordinator and have a render node open and
+  render a scene of its naming; both commands warn of it at startup. With
+  one, the token authenticates the two ends when their connection opens,
+  but the messages after it are neither encrypted nor authenticated one by
+  one: anyone who reads the network sees the scene's path and the images,
+  and a peer that can change the traffic in flight can relay a handshake
+  and alter what follows it. The films a render node returns are trusted.
+  mDNS is never authenticated: any machine can see a coordinator, or
+  announce a cluster's name first. Run a cluster on a private network or
+  inside a VPN on any network its machines do not trust
   ([ADR 0022](adr/0022-remote-devices-are-reached-over-tcp.md),
   ADR 0024,
-  [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). A
-  coordinator refuses a peer of another build of umbra, but that is a
-  check of compatibility, not of identity
+  [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md),
+  [ADR 0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)).
+  A coordinator also refuses a peer of another build of umbra, a check of
+  compatibility, not of identity
   ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)).
 - **The images streamed to tev are not encrypted**, over tev's TCP
   protocol.
@@ -76,7 +94,7 @@ how umbra is built in [docs/architecture.md](architecture.md).
 | Adversary | What it can do |
 | --- | --- |
 | The author of a scene | Craft a USD stage, its layers, textures and shaders, to exploit a parser or to exhaust memory and time. |
-| A host on the local network | Send bytes to a coordinator or a worker, answer mDNS queries, or join a cluster. |
+| A host on the local network | Send bytes to a coordinator or a worker, answer mDNS queries, or join a cluster that has no token. |
 | A compromised dependency or build tool | Put code into umbra through a submodule, a GitHub Action or a base image. |
 | A malicious contribution | Hide a weakness in a pull request. |
 
@@ -103,8 +121,9 @@ how umbra is built in [docs/architecture.md](architecture.md).
    one that does not match its run.
 3. **The network**: every byte from a peer crosses through the framing,
    the handshake and the decoders of `cluster`, `remote` and `discovery`,
-   which check it before use. The peer itself is trusted once it has joined
-   (see above).
+   which check it before use. With a cluster token, a peer joins only once
+   it has proven it holds it; once joined, the peer is trusted (see
+   above).
 4. **The supply chain**: dependencies, actions and images enter through
    pinned versions that CI checks (see below).
 
@@ -117,15 +136,17 @@ The principles of Saltzer and Schroeder, as umbra applies them:
   `contents: read`, and grants a job only the permissions it needs.
 - **Fail-safe defaults.** No network unless asked; a render node joins no
   cluster unless named; a full run directory is refused; a checkpoint of
-  another run is refused; a peer of another build is refused at the
-  handshake; a message whose kind is unknown or whose length is beyond its
+  another run is refused; a peer of another build, or without the
+  cluster's token, is refused at the handshake; a token file others can
+  read is refused; a message whose kind is unknown or whose length is beyond its
   kind's limit is refused before its payload is read.
 - **Economy of mechanism.** One protocol, with fixed little-endian framing
-  and a size limit per message kind; no cryptography of its own.
+  and a size limit per message kind; no cryptography of its own: three
+  functions of libsodium prove the cluster token.
 - **Complete mediation.** Every frame header and every message is checked
   on every connection, not only at the handshake.
 - **Open design.** Everything, the protocol included, is public; nothing
-  relies on being secret.
+  relies on being secret but the cluster token itself.
 - **Separation of privilege.** A change reaches `develop` and `main` only
   through a pull request that passes the required CI jobs, which the
   branch rulesets enforce, and that the maintainer merges (see

@@ -3,9 +3,9 @@
 //
 // What umbra's commands share (apps/umbra/commands/): the exit statuses
 // and how an error becomes one, the options more than one command takes,
-// the scene a command works on, the cluster of --cluster, and the
-// libraries a command initializes before it touches the hardware or a
-// scene.
+// the scene a command works on, the cluster of --cluster and its token,
+// and the libraries a command initializes before it touches the hardware
+// or a scene.
 //
 // Errors go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md): a
 // command line or environment umbra cannot accept is a usage error, shown
@@ -24,6 +24,7 @@
 #include <string_view>
 
 #include "command_line.h"
+#include "umbra/cluster/token.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 
@@ -54,6 +55,16 @@ inline constexpr std::array<cli::OptionSpec, 1> kHelpOnly = {kHelpOption};
 inline constexpr cli::OptionSpec kInterfaceOption =
     cli::ValueOption('\0', "interface", "name", {},
                      "the network interface of the cluster (default: all)");
+
+// --cluster-token-file, taken by `render` and `render-node`.
+inline constexpr cli::OptionSpec kClusterTokenFileOption = cli::ValueOption(
+    '\0', "cluster-token-file", "path", {},
+    "the file of the cluster token, readable by its owner alone "
+    "(default: UMBRA_CLUSTER_TOKEN)");
+
+// The environment variable of the cluster token, which
+// --cluster-token-file replaces.
+inline constexpr const char* kClusterTokenVariable = "UMBRA_CLUSTER_TOKEN";
 
 // Reports a usage error and returns its exit code.
 int UsageError(const core::Error& error);
@@ -91,13 +102,33 @@ struct ClusterOptions {
   // The TCP port of --port, from 1 to 65535, that the coordinator listens
   // on, or none for one the system chooses.
   std::optional<std::uint16_t> port;
+  // The cluster token (include/umbra/cluster/token.h), of
+  // --cluster-token-file or UMBRA_CLUSTER_TOKEN; none for a cluster open to
+  // any machine. The child of `umbra render`'s fork holds its parent's.
+  std::optional<cluster::ClusterToken> token;
 };
 
-// The --cluster, --interface and --port of `command`. Fails when the name is
-// no cluster's, --interface or --port comes without --cluster, or the port
-// is out of range.
+// The --cluster, --interface, --port and --cluster-token-file of `command`,
+// and the token of UMBRA_CLUSTER_TOKEN. Fails with kInvalidArgument when
+// the name is no cluster's, --interface, --port or --cluster-token-file
+// comes without --cluster, the port is out of range, both the variable and
+// the file give a token, the file cannot be read or can be by others than
+// its owner, or the token is not one.
 [[nodiscard]] std::expected<ClusterOptions, core::Error> ParseClusterOptions(
     const cli::ParsedCommand& command);
+
+// The end of a cluster a command is.
+enum class ClusterEnd : std::uint8_t {
+  // `umbra render --cluster`.
+  kCoordinator,
+  // `umbra render-node`.
+  kRenderNode,
+};
+
+// Warns that the cluster of `options` holds no token, so that, for `end`,
+// any machine that reaches it can join it, or pose as its coordinator.
+// Warns nothing without --cluster or with a token. Called once, at startup.
+void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end);
 
 }  // namespace umbra::commands
 
