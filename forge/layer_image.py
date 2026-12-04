@@ -133,6 +133,7 @@ LAYERS = {
                     "oidn",
                     "libaom",
                     "FFmpeg",
+                    "libsodium",
                 )
                 for path in dependency(name)
             ),

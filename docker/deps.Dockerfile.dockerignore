@@ -88,4 +88,7 @@
 !third_party/config/FFmpeg.cmake
 !third_party/patches/FFmpeg/
 !third_party/FFmpeg/
+!third_party/config/libsodium.cmake
+!third_party/patches/libsodium/
+!third_party/libsodium/
 **/.git

@@ -45,6 +45,7 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | Open Image Denoise | `third_party/oidn` | `v2.5.1` | `6602ee2ca38a1a2a02135beed8f6e68eed630180` | `Apache-2.0` |
 | libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
 | FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
+| libsodium | `third_party/libsodium` | `1.0.22-RELEASE` | `77e1ce5d6dee871c49ef211222ba18ef0c486bda` | `ISC` |
 
 libaom carries, besides its license, the Alliance for Open Media Patent
 License 1.0 (`PATENTS`), which the install ships with it. FFmpeg is the one

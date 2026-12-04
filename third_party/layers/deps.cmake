@@ -5,7 +5,7 @@
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
 # pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
 # mjansson/mdns, Abseil, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL,
-# OpenUSD, Open Image Denoise, libaom and FFmpeg),
+# OpenUSD, Open Image Denoise, libaom, FFmpeg and libsodium),
 # built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
 # for umbra's target CPU, without exceptions where the project allows it,
@@ -155,17 +155,21 @@ endforeach()
 # compiler's kind from the command it is given, which a launcher in front
 # would hide. It writes no compile database, and stays out of the clangd
 # index below.
+#
+# The dependencies built with make, FFmpeg and libsodium below, share its
+# jobs, one per logical core, and the environment of its install, which
+# stages it under the staging directory when there is one.
 find_program(UMBRA_MAKE make REQUIRED)
-cmake_host_system_information(RESULT umbra_ffmpeg_jobs
+cmake_host_system_information(RESULT umbra_make_jobs
                               QUERY NUMBER_OF_LOGICAL_CORES)
+set(umbra_make_install_env "")
+if(UMBRA_STAGING_DIR)
+  set(umbra_make_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
+endif()
 if(UMBRA_BUILD_CACHE_DIR)
   set(umbra_ffmpeg_binary_dir "${UMBRA_BUILD_CACHE_DIR}/FFmpeg")
 else()
   set(umbra_ffmpeg_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/FFmpeg")
-endif()
-set(umbra_ffmpeg_install_env "")
-if(UMBRA_STAGING_DIR)
-  set(umbra_ffmpeg_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
 endif()
 ExternalProject_Add(FFmpeg
   SOURCE_DIR "${UMBRA_THIRD_PARTY_DIR}/FFmpeg"
@@ -188,8 +192,8 @@ ExternalProject_Add(FFmpeg
                     "-DNM=${CMAKE_NM}"
                     "-DARCH_FLAG=${umbra_deps_arch_flag}"
                     -P "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake"
-  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_ffmpeg_jobs}
-  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_ffmpeg_install_env}
+  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_make_jobs}
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_make_install_env}
                   ${UMBRA_MAKE} install
   DEPENDS libaom
   EXCLUDE_FROM_ALL TRUE
@@ -199,6 +203,51 @@ ExternalProject_Add(FFmpeg
 # Its options are in that script, so a change to it configures FFmpeg again.
 ExternalProject_Add_StepDependencies(FFmpeg configure
   "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake")
+
+# libsodium, whose build is its own configure script and make, as FFmpeg's:
+# its configure step is config/libsodium.cmake, which holds its options. It
+# is the configure script of the release tarball, which the release tag
+# carries, so the build needs no autotools; maintainer mode, off by default,
+# keeps make from regenerating it from the checkout's timestamps. It builds
+# in its own tree, out of the source, and without ccache, which would save
+# little: the whole library compiles in seconds. It writes no compile
+# database, and stays out of the clangd index below.
+find_program(UMBRA_LLD ld.lld REQUIRED)
+if(UMBRA_BUILD_CACHE_DIR)
+  set(umbra_sodium_binary_dir "${UMBRA_BUILD_CACHE_DIR}/libsodium")
+else()
+  set(umbra_sodium_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/libsodium")
+endif()
+ExternalProject_Add(libsodium
+  SOURCE_DIR "${UMBRA_THIRD_PARTY_DIR}/libsodium"
+  BINARY_DIR "${umbra_sodium_binary_dir}"
+  STAMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/stamps/libsodium"
+  TMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/tmp/libsodium"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/libsodium"
+                "-DPATCH_DIR=${UMBRA_THIRD_PARTY_DIR}/patches/libsodium"
+                -P "${UMBRA_THIRD_PARTY_DIR}/cmake/ApplyPatches.cmake"
+  CONFIGURE_COMMAND ${CMAKE_COMMAND}
+                    "-DSOURCE_DIR=<SOURCE_DIR>"
+                    "-DPREFIX=${CMAKE_INSTALL_PREFIX}"
+                    "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                    "-DAR=${CMAKE_AR}"
+                    "-DRANLIB=${CMAKE_RANLIB}"
+                    "-DNM=${CMAKE_NM}"
+                    "-DLD=${UMBRA_LLD}"
+                    "-DARCH_FLAG=${umbra_deps_arch_flag}"
+                    -P "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake"
+  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_make_jobs}
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_make_install_env}
+                  ${UMBRA_MAKE} install
+  EXCLUDE_FROM_ALL TRUE
+  USES_TERMINAL_CONFIGURE TRUE
+  USES_TERMINAL_BUILD TRUE
+  USES_TERMINAL_INSTALL TRUE)
+ExternalProject_Add_StepDependencies(libsodium configure
+  "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake")
 
 # A second libtbb, instrumented with ThreadSanitizer, for the tsan preset of
 # umbra, in its own prefix <prefix>/tsan (include/, lib/, lib/cmake/TBB/).
@@ -295,4 +344,5 @@ add_custom_target(deps-clangd-index
   VERBATIM)
 add_dependencies(deps-clangd-index ${umbra_deps})
 
-umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg deps-clangd-index)
+umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg libsodium
+                deps-clangd-index)

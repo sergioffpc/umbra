@@ -33,6 +33,7 @@ LICENSES = frozenset(
         "BSD-2-Clause",
         "BSD-3-Clause",
         "MIT",
+        "ISC",
         "Zlib",
         "BSL-1.0",
         "Unlicense",
