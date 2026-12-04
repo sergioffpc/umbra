@@ -12,7 +12,7 @@
 // that fetch_add becomes a round trip, tens of microseconds or more, and a
 // device would wait for it before each batch. So the counter stays on the
 // coordinator, and a render node takes a block of passes from it at once, over
-// its control connection: a range of consecutive passes [first, end), a
+// its connection: a range of consecutive passes [first, end), a
 // batch of the counter cut by the same PassCounter::Take the coordinator's
 // devices take their batches with, at least one pass, fewer at the end. The
 // coordinator's own devices go on taking batches from the same counter, so a

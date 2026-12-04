@@ -99,9 +99,8 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
 }
 
 // A render node of this umbra's version is accepted: both ends hold a Link of
-// the same session, the first, and each of its two connections carries
-// messages both ways. The kinds sent are those each connection carries in
-// a render.
+// the same session, the first, and its connection carries messages both
+// ways. The kinds sent are those it carries in a render.
 TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsVersion) {
   InMemoryNetwork network;
   auto render_node = network.Connect(kCoordinator);
@@ -120,13 +119,13 @@ TEST(InMemoryTransportTest, AcceptsARenderNodeOfItsVersion) {
                 MessageKind::kJoin);
   ExpectCarried(*coordinator.control, *render_node->control,
                 MessageKind::kFrame);
-  ExpectCarried(*coordinator.data, *render_node->data, MessageKind::kRun);
-  ExpectCarried(*render_node->data, *coordinator.data, MessageKind::kFilmChunk);
+  ExpectCarried(*coordinator.control, *render_node->control, MessageKind::kRun);
+  ExpectCarried(*render_node->control, *coordinator.control,
+                MessageKind::kFilmChunk);
 }
 
 // The coordinator gives each render node the next session id, counting up from
-// 1, so that each render node's two connections pair by it and no two render
-// nodes share one.
+// 1, so that no two render nodes share one.
 TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
   InMemoryNetwork network;
   const auto first = network.Connect(kCoordinator);

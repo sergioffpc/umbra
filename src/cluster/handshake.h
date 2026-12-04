@@ -33,9 +33,8 @@ struct Greeting {
   std::uint32_t version = kProtocolVersion;
   // The connection it opens.
   ConnectionRole role = ConnectionRole::kControl;
-  // The render node's session id: 0 in a control connection's hello, which asks
-  // for one, and in a welcome that refuses; the id the control connection's
-  // welcome gave otherwise.
+  // The render node's session id: 0 in a hello, which asks for one, and in
+  // a welcome that refuses; the id the welcome gives otherwise.
   std::uint32_t session = 0;
   // The build of umbra of the end that sends it, ThisBuild but in a test
   // of the refusal of another; each of its strings printable ASCII of at

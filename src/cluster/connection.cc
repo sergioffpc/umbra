@@ -107,13 +107,7 @@ Received Without(ReceiveStatus status) {
 }  // namespace
 
 std::string_view ConnectionRoleName(ConnectionRole role) {
-  switch (role) {
-    case ConnectionRole::kControl:
-      return "control";
-    case ConnectionRole::kData:
-      return "data";
-  }
-  return "unknown";
+  return role == ConnectionRole::kControl ? "control" : "unknown";
 }
 
 std::expected<void, Error> Connection::Send(

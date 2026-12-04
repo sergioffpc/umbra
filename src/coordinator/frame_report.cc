@@ -111,7 +111,7 @@ render::NodeLink LinkOf(const RenderNodeFrame& node,
       .received_bytes = node.measures.received_bytes,
       .segments_sent = node.measures.segments_sent,
       .segments_retransmitted = node.measures.segments_retransmitted,
-      .buffer_wanted = static_cast<std::uint64_t>(cluster::kDataBufferBytes),
+      .buffer_wanted = static_cast<std::uint64_t>(cluster::kBufferBytes),
       .buffer_ceiling = SmallerOf(figures.send_buffer_ceiling,
                                   node.measures.receive_buffer_ceiling),
   };

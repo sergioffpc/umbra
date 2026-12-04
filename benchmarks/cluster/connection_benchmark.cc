@@ -85,19 +85,19 @@ constexpr std::size_t kMaxTrips = std::size_t{1} << 20U;
 
 // The two ends of one connection, and what keeps them open.
 struct Ends {
-  // The end a case sends from, a render node's data connection.
+  // The end a case sends from, a render node's connection.
   std::unique_ptr<Connection> own;
   // The end that drains or echoes, the coordinator's.
   std::unique_ptr<Connection> peer;
-  // Over TCP, the listener and both Links' control connections, kept open
-  // beside the data connections the case uses.
+  // Over TCP, the listener and both Links, emptied of the connection the
+  // case uses.
   std::unique_ptr<TcpListener> listener;
   std::optional<Link> render_node;
   std::optional<Link> coordinator;
 };
 
 // Opens a connection over `medium`: in memory, a bare pair; over the
-// loopback, the data connection of a render node's Link, with its handshake.
+// loopback, the connection of a render node's Link, with its handshake.
 std::expected<Ends, Error> Open(Medium medium) {
   Ends ends;
   if (medium == Medium::kMemory) {
@@ -130,8 +130,8 @@ std::expected<Ends, Error> Open(Medium medium) {
   }
   ends.render_node = std::move(*render_node);
   ends.coordinator = std::move(**accepted);
-  ends.own = std::move(ends.render_node->data);
-  ends.peer = std::move(ends.coordinator->data);
+  ends.own = std::move(ends.render_node->control);
+  ends.peer = std::move(ends.coordinator->control);
   return ends;
 }
 

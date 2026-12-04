@@ -44,18 +44,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// What a connection is for
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md). Its value crosses
+// What a connection is for. A render node has one connection to its
+// coordinator
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md), so
+// there is one role left; the greetings still carry it, since their layout
+// must stay the same in every build for two builds to refuse each other
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md). Its value crosses
 // the network in the hello, as a little-endian 32-bit number, the width of
 // the enum.
+//
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class ConnectionRole : std::uint32_t {
-  // Small messages that must not wait behind large ones; over TCP, it sends
-  // each as soon as it is written.
+  // The render node's one connection: small messages and films in chunks;
+  // over TCP, it sends each message as soon as it is written, and its socket
+  // buffers are sized for the bandwidth of the link times its round trip.
   kControl = 1,
-  // The large transfers; over TCP, its socket buffers are sized for the
-  // bandwidth of the link times its round trip.
-  kData = 2,
 };
 
 // The name of `role` for diagnostics ("control"); the view is of a string
@@ -121,11 +124,11 @@ struct LinkFigures {
   std::uint64_t segments_retransmitted = 0;
   // The kernel's smoothed round trip.
   std::chrono::microseconds round_trip{0};
-  // The largest a data connection's send buffer may grow on this machine,
+  // The largest a connection's send buffer may grow on this machine,
   // in bytes, under the kernel's limits (include/umbra/cluster/
   // tcp_transport.h says which); none when they cannot be read.
   std::optional<std::uint64_t> send_buffer_ceiling;
-  // The largest a data connection's receive buffer may grow, likewise.
+  // The largest a connection's receive buffer may grow, likewise.
   std::optional<std::uint64_t> receive_buffer_ceiling;
 };
 

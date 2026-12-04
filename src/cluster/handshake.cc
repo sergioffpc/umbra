@@ -154,9 +154,7 @@ std::span<std::byte> PutBuildField(std::string_view field,
 }
 
 // Whether `role` is a role, rather than another number off the wire.
-bool IsRole(ConnectionRole role) {
-  return role == ConnectionRole::kControl || role == ConnectionRole::kData;
-}
+bool IsRole(ConnectionRole role) { return role == ConnectionRole::kControl; }
 
 // The greeting whose payload is `payload`; none when it is not a
 // greeting's: too short, without the magic, with a string of the build
