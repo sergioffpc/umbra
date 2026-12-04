@@ -36,25 +36,32 @@
 // that and the block on its way; or, holding nothing, it asks once more
 // (see below), and holds the two blocks that answer its requests.
 //
-// A render node may leave in the middle of a product. Its devices take no more
-// batches and finish those they hold, so the passes it rendered are the
-// first passes of its blocks, in the order they arrived, and the rest of
-// its blocks go back to the coordinator as returned ranges
+// A render node may leave in the middle of a product. Its devices take no
+// more batches and finish those they hold, so the passes it rendered are
+// the first passes of its blocks, in the order they arrived, and the rest
+// of its blocks go back to the coordinator as returned ranges
 // (include/umbra/coordinator/pass_ledger.h), which the next block takes
-// before new passes. Until the coordinator knows a render node holds nothing,
-// some of its passes may still come back, so the coordinator does not end
-// the product on a request it cannot answer: it keeps the request until a
-// range is returned, or until every pass handed out is reported taken, and
-// only then answers it with an empty block. A feed that holds nothing while
-// its request waits therefore asks again, saying how many passes its
-// devices have taken: all it was given, which tells the coordinator it
-// holds none.
+// before new passes.
+//
+// A frame has several products, each fed by its own feed, and the
+// coordinator hands out the passes of the oldest product that has passes
+// to hand out. Once a product's passes are all handed out, the next
+// request takes the next product's, while the first product's last films
+// are still on their way: so a device whose feed holds nothing does not
+// wait there while another feed of the frame holds passes, but leaves it
+// for that one (FeedBoard). Passes of a product may yet come back, from a
+// render node lost or leaving, until the coordinator has folded the
+// product whole, so the feed it left stays open, and a block of it
+// reopens it: the device goes back to it. Only the coordinator's empty
+// block, sent once every pass of the product is folded, ends a feed for
+// good (IsOver).
 
 #ifndef UMBRA_REMOTE_BLOCKS_H_
 #define UMBRA_REMOTE_BLOCKS_H_
 
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -83,6 +90,25 @@ inline constexpr std::chrono::milliseconds kBlockTime{500};
 using BlockRequester =
     std::function<void(std::uint32_t wanted, std::uint64_t taken)>;
 
+// The passes each feed of one frame of a render node holds and has not
+// handed out, by the index of its product: what tells a device whose feed
+// holds nothing whether another feed holds passes it could render instead.
+// Its lock is the last any feed takes. Thread-safe.
+class FeedBoard {
+ public:
+  // The feed of the `index`th product holds `held` passes.
+  void Set(std::size_t index, std::uint64_t held) UMBRA_EXCLUDES(mutex_);
+
+  // Whether a feed other than the `index`th's holds passes.
+  [[nodiscard]] bool HasPassesBesides(std::size_t index) const
+      UMBRA_EXCLUDES(mutex_);
+
+ private:
+  mutable std::mutex mutex_;
+  // The passes each feed holds, by index; 0 for a feed never set.
+  std::vector<std::uint64_t> held_ UMBRA_GUARDED_BY(mutex_);
+};
+
 // The render node's side: the blocks the coordinator hands it for one render
 // product, which its devices take their batches from (see
 // device::PassCounter's constructor from a feed). It asks for a block as
@@ -97,8 +123,15 @@ using BlockRequester =
 class BlockFeed final : public device::PassFeed {
  public:
   // A feed that asks through `request` for blocks of `first_wanted` passes,
-  // at least 1, until it has measured its devices' rate.
-  BlockFeed(std::uint32_t first_wanted, BlockRequester request);
+  // at least 1, until it has measured its devices' rate. With `board`,
+  // which outlives it, it is the feed of the `index`th product of a frame
+  // whose feeds share the board: a Take that finds it holding nothing
+  // gives nothing, rather than wait, while another feed of the board
+  // holds passes.
+  BlockFeed(
+      std::uint32_t first_wanted, BlockRequester request,
+      FeedBoard* UMBRA_NULLABLE board UMBRA_LIFETIME_CAPTURE_BY_THIS = nullptr,
+      std::size_t index = 0);
 
   // Asks for the first block. Call it once, before the devices take.
   void Start() UMBRA_EXCLUDES(mutex_);
@@ -117,6 +150,17 @@ class BlockFeed final : public device::PassFeed {
   // dropped: the coordinator returns it itself.
   void Leave() UMBRA_EXCLUDES(mutex_);
 
+  // Has a Take that waits look again: another feed of its board may have
+  // been given passes.
+  void Nudge() UMBRA_EXCLUDES(mutex_);
+
+  // See device::PassFeed: once it has been ended, by an empty block, Stop
+  // or Leave, and holds nothing it hands out.
+  [[nodiscard]] bool IsOver() const override UMBRA_EXCLUDES(mutex_);
+
+  // See device::PassFeed: whether it holds passes it hands out.
+  [[nodiscard]] bool HasAtHand() const override UMBRA_EXCLUDES(mutex_);
+
   // The passes it holds and has not handed out, as ranges in the order
   // their blocks arrived: once it has left, and its devices are done, what
   // the render node returns.
@@ -124,7 +168,8 @@ class BlockFeed final : public device::PassFeed {
       UMBRA_EXCLUDES(mutex_);
 
   // See device::PassFeed: from the first block it holds; when it holds
-  // none, waits for one, or for the feed to end.
+  // none, waits for one, or for the feed to end, or gives none while
+  // another feed of its board holds passes.
   [[nodiscard]] device::PassBatch Take(std::uint32_t size) override
       UMBRA_EXCLUDES(mutex_);
   // Take, which has `idle` hand the device's film over before it waits.
@@ -171,6 +216,8 @@ class BlockFeed final : public device::PassFeed {
     kAskAgain,
     // Wait for a block, or for the feed to end, then look again.
     kWait,
+    // Give nothing for now: another feed of the board holds passes.
+    kMoveOn,
   };
 
   // What Next decided, under the lock, for Take to carry out without it.
@@ -202,8 +249,15 @@ class BlockFeed final : public device::PassFeed {
   [[nodiscard]] device::PassBatch TakeFromFront(std::uint32_t size)
       UMBRA_REQUIRES(mutex_);
 
+  // Tells the board, if any, the passes it holds now.
+  void Post() UMBRA_REQUIRES(mutex_);
+
   // Sends its requests.
   BlockRequester request_;
+  // The board of its frame's feeds, and its product's index on it; null
+  // for a feed alone.
+  FeedBoard* UMBRA_NULLABLE board_;
+  std::size_t index_;
   // Guards everything below.
   mutable std::mutex mutex_;
   // Woken when a block arrives or the feed ends.

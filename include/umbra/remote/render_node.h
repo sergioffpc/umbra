@@ -53,9 +53,13 @@
 // The render node asks for passes while the passes it holds, received and
 // not yet taken by a device, are fewer than its devices that fit the
 // frame, one request at a time, so that no device waits for a round trip
-// while the frame has passes. Blocks come oldest product first: a block of
-// a later product, or an empty block, tells the render node that a product
-// has no pass left for it, and it finishes what it holds of it.
+// while the frame has passes. Blocks come oldest product with passes to
+// hand out first, so a block of a later product comes while the films of
+// an earlier one are on their way: a device whose feed holds nothing
+// leaves it for a feed that holds passes, and goes back to it if a block
+// of it comes later (include/umbra/remote/blocks.h). An empty block tells
+// the render node that the product has no pass left at all, every pass of
+// it folded, and it finishes the product.
 //
 // A partial film of a product frame holds the passes its devices rendered
 // since the last one, whole passes only, made by swap and zero

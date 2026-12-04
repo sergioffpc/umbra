@@ -214,7 +214,7 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/`, the checks that a new run may start there, that `--resume` finds a checkpoint there and that `umbra encode` finds a completed run there, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its render nodes find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate, a render node's renderer: its prims sync the stage into host copies, one frame ahead of the devices, it commits them to every device once the render node commits the frame, and renders each product through a render pass, its passes fed by the coordinator's blocks and its devices' films taken as partial films; it merges, denoises and writes nothing. Its `node_stage.h` is the render node's stage over a session, for `remote`'s service, which holds no Hydra. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product not yet folded, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled, sending no film or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It gives each render node its T by where it connected from, the loopback's or the network's. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
+| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product with passes to hand out, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled, sending no film or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It gives each render node its T by where it connected from, the loopback's or the network's. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
 | `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
@@ -393,22 +393,24 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   bounded by about T. The render node asks while the passes at hand in its
   feeds are fewer than its devices, one request at a time. Whichever render
   node asks while the frame has passes gets a block, of the oldest product
-  some render node may still render, returned passes first: no pass is
-  kept for anyone. When that product has none left to hand out, the
-  request waits, since a pass handed out may still come back; once every
-  pass of the product is folded, none can, and every render node is sent
-  an empty block of it, which ends its feeds of that product and those
-  before it, and the requests that waited are answered from the next. A
-  device that waits for passes hands its film over first
-  (`device::FeedIdle`), and that film goes at once, whatever T says, so
-  that the product's last passes fold without waiting for T. A request
-  once every product is folded waits for the next frame's `kFrame`. A
-  render node announced a frame while still on the one before, as one
-  that joined at its end is, gives that one up: its feeds end, and its
-  devices leave it. A product's end thus waits for its last films, up to
-  about T on every render node at each product's end: the price of being
-  able to hand a lost render node's passes to the others, whose devices
-  cannot go back to a product they have left.
+  that has passes to hand out, returned passes first: no pass is kept for
+  anyone. A product whose passes are all handed out holds up no request,
+  which takes the next product's, so that the devices move on while the
+  product's last films come. A device whose feed holds nothing leaves it,
+  without waiting, while another feed of the frame holds passes
+  (`remote::FeedBoard`), and goes back to it when passes of it come later,
+  as a lost render node's return: a product's feed ends only once every
+  pass of it is folded, when every render node is sent an empty block of
+  it (`device::PassFeed::IsOver`), and the render node finishes the
+  product only then. A device that leaves a product, or waits for passes,
+  hands its film over first (`device::FeedIdle`), and that film goes at
+  once, whatever T says, so that the product's last passes fold without
+  waiting for T. A request once the frame has no pass to hand out waits,
+  since a pass handed out may still come back, for returned passes or the
+  next frame's `kFrame`. A render node that joins after a product ended is
+  told of that end as it first asks. A render node announced a frame while
+  still on the one before, as one that joined at its end is, gives that
+  one up: its feeds end, and its devices leave it.
 - **The film interval, T**, is the coordinator's, given in `kRun` to
   each render node by where it connected from: 1 s over the loopback
   (`RunRequest::film_interval`) and 30 s over a network
@@ -903,9 +905,11 @@ a device that finds no pass left in a product moves to the next at once,
 while the devices that hold the product's last batches finish them, rather
 than every device waiting out the product's tail
 (`src/delegate/frame_render.h`). Each device's host thread renders the
-products in order; the render node finishes them in order: once every
-device has returned from a product, its last partial film goes, while the
-devices render the later ones. A product's render phase starts on the
+products in order, and leaves a product whose feed holds nothing for one
+whose feed holds passes, coming back to it when it is given passes again,
+as a lost render node's return; the render node finishes the products in
+order: once every device has left a product for good, its feed ended,
+its last partial film goes, while the devices render the later ones. A product's render phase starts on the
 first device that reaches it, and its line shows once the products before
 it are finished, so one line is drawn at a time; its time runs from that
 start to the last device's return. A device that fails halts the frame:

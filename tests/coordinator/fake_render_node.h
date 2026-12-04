@@ -112,13 +112,27 @@ def Scope "Render"
 // The floats of a film of the stage's product.
 inline constexpr std::size_t kFloats = 2 * 2 * 4;
 
-// The stage with `samples` samples per pixel.
-inline std::string StageOf(std::uint32_t samples) {
+// The stage with `samples` samples per pixel, of `products` products,
+// 1 or 2: the second, "second.exr", sees what the first sees.
+inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1) {
   std::string usda(kStage);
   const std::string_view anchor = "int2 resolution = (2, 2)";
   usda.insert(
       usda.find(anchor) + anchor.size(),
       "\n        int umbra:samplesPerPixel = " + std::to_string(samples));
+  if (products > 1) {
+    const std::string_view rel = "rel products = </Render/beauty>";
+    usda.replace(usda.find(rel), rel.size(),
+                 "rel products = [</Render/beauty>, </Render/second>]");
+    const std::string_view product = "    def RenderVar \"color\"";
+    usda.insert(usda.find(product), R"(    def RenderProduct "second"
+    {
+        token productName = "second.exr"
+        rel orderedVars = </Render/color>
+    }
+
+)");
+  }
   return usda;
 }
 
@@ -269,16 +283,44 @@ class FakeRenderNode {
                             : device::PassBatch{.first = 0, .end = 0};
   }
 
+  // The next block it receives, with its product frame.
+  remote::PassBlock NextProductBlock() {
+    const Message block = Next();
+    EXPECT_EQ(block.kind, MessageKind::kBlock);
+    const auto read = remote::ReadBlock(block.payload);
+    EXPECT_TRUE(read.has_value());
+    return read.value_or(remote::PassBlock{
+        .product = {.frame = 0, .product = 0},
+        .passes = {.first = 0, .end = 0},
+    });
+  }
+
+  // Asks for passes of frame `frame` and gives the block that answers,
+  // with its product frame.
+  remote::PassBlock AskProduct(std::uint32_t frame) {
+    AskOnly(frame);
+    return NextProductBlock();
+  }
+
   // Says a partial film of frame `frame` holding passes [first, end) is
   // due, and sends it once the coordinator lets it.
   void SendFilm(std::uint32_t frame, std::uint32_t first, std::uint32_t end) {
     SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}});
   }
 
+  // As SendFilm, of the `product`th product of the frame.
+  void SendProductFilm(std::uint32_t frame, std::uint32_t product,
+                       std::uint32_t first, std::uint32_t end) {
+    SendFilmOf(frame, device::PassRanges{{.first = first, .end = end}},
+               product);
+  }
+
   // Says a partial film of frame `frame` holding the passes of `ranges` is
-  // due, and sends it once the coordinator lets it.
-  void SendFilmOf(std::uint32_t frame, const device::PassRanges& ranges) {
-    const remote::ProductFrame product{.frame = frame, .product = 0};
+  // due, of its `index`th product, and sends it once the coordinator lets
+  // it.
+  void SendFilmOf(std::uint32_t frame, const device::PassRanges& ranges,
+                  std::uint32_t index = 0) {
+    const remote::ProductFrame product{.frame = frame, .product = index};
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);

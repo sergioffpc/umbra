@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -34,6 +35,7 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -62,6 +64,9 @@ using ::umbra::core::ErrorCode;
 // never to fail a correct render, short enough that a wrong one fails
 // rather than hangs.
 constexpr std::chrono::seconds kPatience{10};
+
+// A batch's first pass and end, as a test compares them.
+using Range = std::pair<std::uint32_t, std::uint32_t>;
 
 // A flag one thread raises and another waits for.
 class Signal {
@@ -403,6 +408,157 @@ TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
   EXPECT_TRUE(overlapped);
   ExpectEveryPassOnce(products.at(0), 4);
   ExpectEveryPassOnce(products.at(1), 8);
+}
+
+// The feeds of a render node's products, which the test hands passes to
+// and ends: a device whose feed holds nothing gives it up for now while
+// another feed holds passes, as include/umbra/remote/blocks.h's do, and
+// waits in it otherwise, until it is given passes or ended.
+class ScriptedFeeds {
+ public:
+  // The feed of the `index`th product.
+  class Feed final : public device::PassFeed {
+   public:
+    Feed(ScriptedFeeds& feeds, std::size_t index)
+        : feeds_(&feeds), index_(index) {}
+
+    [[nodiscard]] device::PassBatch Take(std::uint32_t size) override {
+      return feeds_->Take(index_, size);
+    }
+    [[nodiscard]] bool IsOver() const override {
+      return feeds_->IsOver(index_);
+    }
+    [[nodiscard]] bool HasAtHand() const override {
+      return feeds_->HasAtHand(index_);
+    }
+
+   private:
+    ScriptedFeeds* feeds_;
+    std::size_t index_;
+  };
+
+  explicit ScriptedFeeds(std::size_t products) : held_(products) {
+    for (std::size_t index = 0; index < products; ++index) {
+      feeds_.push_back(std::make_unique<Feed>(*this, index));
+    }
+  }
+
+  // The `index`th product's feed.
+  [[nodiscard]] Feed& feed(std::size_t index) { return *feeds_.at(index); }
+
+  // Hands `batch` to the `index`th product's feed.
+  void Give(std::size_t index, device::PassBatch batch) {
+    {
+      const std::scoped_lock lock(mutex_);
+      held_.at(index).push_back(batch);
+    }
+    changed_.notify_all();
+  }
+
+  // Ends every feed: no pass comes any more.
+  void End() {
+    {
+      const std::scoped_lock lock(mutex_);
+      ended_ = true;
+    }
+    changed_.notify_all();
+  }
+
+ private:
+  device::PassBatch Take(std::size_t index, std::uint32_t size) {
+    std::unique_lock lock(mutex_);
+    while (true) {
+      std::deque<device::PassBatch>& held = held_.at(index);
+      if (!held.empty()) {
+        device::PassBatch& front = held.front();
+        const device::PassBatch batch{
+            .first = front.first,
+            .end = std::min(front.end, front.first + size)};
+        front.first = batch.end;
+        if (front.IsEmpty()) {
+          held.pop_front();
+        }
+        return batch;
+      }
+      if (ended_ || std::ranges::any_of(held_, [](const auto& other) {
+            return !other.empty();
+          })) {
+        return {};
+      }
+      changed_.wait(lock);
+    }
+  }
+  bool IsOver(std::size_t index) const {
+    const std::scoped_lock lock(mutex_);
+    return ended_ && held_.at(index).empty();
+  }
+  bool HasAtHand(std::size_t index) const {
+    const std::scoped_lock lock(mutex_);
+    return !held_.at(index).empty();
+  }
+
+  mutable std::mutex mutex_;
+  std::condition_variable changed_;
+  std::vector<std::deque<device::PassBatch>> held_;
+  bool ended_ = false;
+  std::vector<std::unique_ptr<Feed>> feeds_;
+};
+
+// On a render node, a device leaves a product whose feed holds nothing for
+// a later one that holds passes, and goes back to the first when it is
+// given passes again, as passes a lost render node held return: a product
+// is finished only once its feed is over, every pass it was given
+// rendered.
+TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
+  PassDevice device("cpu0", 4);
+  const std::array<device::Device*, 1> devices{&device};
+  ScriptedFeeds feeds(2);
+  std::array<device::PassCounter, 2> counters{
+      device::PassCounter(2, feeds.feed(0)),
+      device::PassCounter(2, feeds.feed(1))};
+  std::array<device::FrameParameters, 2> frames;
+  std::array<std::vector<device::HostFilm>, 2> films{
+      std::vector<device::HostFilm>(1), std::vector<device::HostFilm>(1)};
+  std::array<std::vector<DeviceRun>, 2> runs{std::vector<DeviceRun>(1),
+                                             std::vector<DeviceRun>(1)};
+  std::vector<ProductRender> renders;
+  for (std::size_t index = 0; index < 2; ++index) {
+    renders.push_back({.frame = &frames.at(index),
+                       .passes = &counters.at(index),
+                       .films = films.at(index),
+                       .runs = runs.at(index)});
+  }
+  std::mutex mutex;
+  std::vector<std::pair<std::size_t, Range>> batches;
+  std::array<Signal, 3> rendered;
+  device.AfterEachBatch(
+      [&](const device::FrameParameters& frame, device::PassBatch batch) {
+        const std::size_t index = &frame == frames.data() ? 0 : 1;
+        std::size_t count = 0;
+        {
+          const std::scoped_lock lock(mutex);
+          batches.emplace_back(index, Range{batch.first, batch.end});
+          count = batches.size();
+        }
+        rendered.at(count - 1).Raise();
+      });
+  RecordedEvents events(2);
+  FramePipeline pipeline(devices);
+  feeds.Give(0, {.first = 0, .end = 1});
+  pipeline.Add(renders, events);
+
+  EXPECT_TRUE(rendered.at(0).IsRaisedInTime());
+  feeds.Give(1, {.first = 0, .end = 2});
+  EXPECT_TRUE(rendered.at(1).IsRaisedInTime());
+  feeds.Give(0, {.first = 1, .end = 2});
+  const bool went_back = rendered.at(2).IsRaisedInTime();
+  feeds.End();
+  ASSERT_TRUE(pipeline.Finish().has_value());
+
+  EXPECT_TRUE(went_back);
+  EXPECT_EQ(batches, (std::vector<std::pair<std::size_t, Range>>{
+                         {0, {0, 1}}, {1, {0, 2}}, {0, {1, 2}}}));
+  EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1}));
 }
 
 // gpu0 fails product 1 once cpu0 has left product 0 too, which is then

@@ -47,10 +47,10 @@
 // by the frame's number in the run and the product's index in the
 // RenderSettings' order. A block is a range of its passes (see
 // include/umbra/remote/blocks.h), and an empty block of a product frame
-// says that it has no pass left for the render node, which then finishes
-// what it holds of it. A partial film is the merge of the render node's
-// devices' films of a product frame, the running mean of each var over the
-// passes of its ranges (include/umbra/device/film.h): its header first,
+// says that it has no pass left at all, every pass of it folded, which
+// ends the render node's feed of it. A partial film is the merge of the render
+// node's devices' films of a product frame, the running mean of each var over
+// the passes of its ranges (include/umbra/device/film.h): its header first,
 // then its planes, raw float32 as the film lays them out, in chunks of at
 // most kFilmChunkBytes, so that no message on the connection waits behind
 // a whole film. A render node sends a film only once the coordinator has
@@ -212,7 +212,7 @@ struct PassRequest {
 };
 
 // kBlock: passes of a product frame handed to a render node, or, empty,
-// none left of it for the render node.
+// none left of it, every pass folded.
 struct PassBlock {
   // The product frame.
   ProductFrame product;
