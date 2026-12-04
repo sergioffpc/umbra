@@ -1044,6 +1044,9 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
       .scene_path = std::string(path),
       .directory = options.directory,
       .frame = std::nullopt,
+      .output = options.passes == nullptr
+                    ? internal::CommitInputs::Output::kWritten
+                    : internal::CommitInputs::Output::kNotWritten,
   };
   return std::make_unique<Session>(std::move(state));
 }

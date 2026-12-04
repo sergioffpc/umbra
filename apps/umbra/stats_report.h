@@ -2,24 +2,24 @@
 // Copyright The Umbra Authors
 //
 // The report of `umbra render --stats`, `stats.jsonl` in the run directory
-// (include/umbra/resume/run_directory.h): the frame statistics
-// (include/umbra/render/frame_statistics.h) as JSON Lines, one JSON object
-// per line and one line per frame, written as the frame ends
-// (docs/adr/0023-phases-are-timed-and-reported.md). This file owns the
+// (include/umbra/resume/run_directory.h): the coordinator's report of each
+// frame (include/umbra/coordinator/frame_report.h) as JSON Lines, one JSON
+// object per line and one line per frame, written as the frame's report is
+// made (docs/adr/0023-phases-are-timed-and-reported.md). This file owns the
 // report's schema; the README documents it for its readers.
 //
 // A line stands alone: besides its frame's figures it carries the schema's
-// version, the run's identity (umbra's version and commit, the scene, the
-// render settings prim and the devices) and the load of the stage, which
-// happens once per render, so that a line cut from the file, or the lines of
-// several runs concatenated, still say what they measured and how long the
-// render took to reach the frame. Sizes and counts are integers and times
-// are seconds as numbers; a field's name gives its unit (`…_bytes`,
-// `seconds`). Adding a field keeps the schema's version; renaming or
-// removing one, or changing its type, bumps it.
+// version and the run's identity (umbra's version and commit, the scene and
+// the render settings prim), so that a line cut from the file, or the lines
+// of several runs concatenated, still say what they measured. Each render
+// node's entry carries its own load of the stage with the first frame it
+// rendered. Sizes and counts are integers and times are seconds as
+// numbers; a field's name gives its unit (`…_bytes`, `seconds`). Adding a
+// field keeps the schema's version; renaming or removing one, or changing
+// its type, bumps it.
 //
-// The line is built and written on the host once the frame has ended, its
-// products written, never while a device renders. It reaches the file in one
+// The line is built and written on the coordinator's thread once the
+// frame's report is made, its products written. It reaches the file in one
 // write(2), with no buffer in umbra between, so the lines of the frames
 // already done survive a render that is interrupted, and a script can read
 // the file while the render goes on.
@@ -31,11 +31,10 @@
 #include <expected>
 #include <string>
 #include <string_view>
-#include <vector>
 
+#include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
-#include "umbra/delegate/session.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -44,18 +43,7 @@ namespace umbra {
 // The name of the report in the run directory.
 inline constexpr std::string_view kStatsFile = "stats.jsonl";
 
-// A device of the render, as the report names it.
-struct ReportDevice {
-  // umbra's name of it ("cpu0", "gpu0").
-  std::string name;
-  // The hardware behind it: a CPU node's model, a GPU's product name; empty
-  // when unknown.
-  std::string model;
-};
-
-// What a render is, the same on each of its lines: the part of the run's
-// identity known before the stage loads. The render settings prim, known
-// once a frame has committed, is read from the session.
+// What a render is, the same on each of its lines.
 struct RunIdentity {
   // umbra's version ("0.1.0").
   std::string umbra;
@@ -64,8 +52,8 @@ struct RunIdentity {
   std::string commit;
   // The scene's path, as the command line gave it.
   std::string scene;
-  // The devices the render commits to, in their order.
-  std::vector<ReportDevice> devices;
+  // The path of the RenderSettings prim it renders with.
+  std::string settings;
 };
 
 // What opening a report does with the lines a file holds already.
@@ -95,12 +83,11 @@ class StatsReport {
   // Closes the file.
   ~StatsReport();
 
-  // Writes the line of the frame `session` ended last, once its EndFrame has
-  // run: `run`, the session's render settings prim, its load and its frame
-  // statistics. Fails with kUnavailable, naming the file and the cause, when
-  // the line cannot be built or written.
+  // Writes the line of the frame `report` reports, of the run `run`. Fails
+  // with kUnavailable, naming the file and the cause, when the line cannot
+  // be built or written.
   [[nodiscard]] std::expected<void, core::Error> Write(
-      const RunIdentity& run, const delegate::Session& session);
+      const RunIdentity& run, const coordinator::FrameReport& report);
 
  private:
   // Takes `file`, open for writing on `path`.

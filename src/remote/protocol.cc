@@ -22,6 +22,8 @@
 
 #include "umbra/remote/protocol.h"
 
+#include <Imath/ImathMatrix.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -72,6 +74,8 @@ constexpr std::uint64_t kTimeCodeBytes = 1;
 constexpr std::uint64_t kLayerBytes = 2 * kStringBytes;
 // Of a device's commit: its fit and its bytes held.
 constexpr std::uint64_t kCommitBytes = 1 + 8;
+// Of a product's view: two 4x4 matrices of doubles and a float.
+constexpr std::uint64_t kViewBytes = (2 * 16 * 8) + 4;
 // Of a count of passes.
 constexpr std::uint64_t kCountBytes = 8;
 // Of a device's figures: its name's length, its fit, its commit's nine
@@ -113,6 +117,25 @@ ProductFrame GetProduct(WireReader& wire) {
   product.frame = wire.Get<std::uint32_t>();
   product.product = wire.Get<std::uint32_t>();
   return product;
+}
+
+// A 4x4 matrix: its sixteen doubles, row after row.
+void PutMatrix(WireWriter& out, const Imath::M44d& matrix) {
+  for (const auto& row : std::span(matrix.x)) {
+    for (const double value : std::span(row)) {
+      out.Put(value);
+    }
+  }
+}
+
+Imath::M44d GetMatrix(WireReader& wire) {
+  Imath::M44d matrix;
+  for (auto& row : std::span(matrix.x)) {
+    for (double& value : std::span(row)) {
+      value = wire.Get<double>();
+    }
+  }
+  return matrix;
 }
 
 // A time of the figures: its seconds.
@@ -452,6 +475,12 @@ std::expected<void, Error> Send(cluster::Connection& connection,
     out.Put(device.fit);
     out.Put(device.held_bytes);
   }
+  out.Put<std::uint64_t>(committed.views.size());
+  for (const ProductView& view : committed.views) {
+    PutMatrix(out, view.world_to_camera);
+    PutMatrix(out, view.world_to_ndc);
+    out.Put(view.file_pixel_aspect_ratio);
+  }
   return SendWritten(connection, MessageKind::kCommitted, out);
 }
 
@@ -658,6 +687,13 @@ std::expected<CommittedFrame, Error> ReadCommitted(
     DeviceCommit& device = committed.devices.emplace_back();
     device.fit = wire.GetEnum(DeviceFit::kSatOut);
     device.held_bytes = wire.Get<std::uint64_t>();
+  }
+  const std::uint64_t views = wire.GetCount(kViewBytes);
+  for (std::uint64_t index = 0; index < views && !wire.HasFailed(); ++index) {
+    ProductView& view = committed.views.emplace_back();
+    view.world_to_camera = GetMatrix(wire);
+    view.world_to_ndc = GetMatrix(wire);
+    view.file_pixel_aspect_ratio = wire.Get<float>();
   }
   return Whole(wire, std::move(committed), MessageKind::kCommitted);
 }

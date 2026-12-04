@@ -210,7 +210,8 @@ class FakeRenderNode {
     EXPECT_TRUE(announced.has_value());
     const std::uint32_t number = announced.has_value() ? announced->frame : 0;
     frame_ = number;
-    remote::CommittedFrame committed{.frame = number, .devices = {}};
+    remote::CommittedFrame committed{
+        .frame = number, .devices = {}, .views = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       committed.devices.push_back({
           .fit = index + sitting_out_ < devices_ ? remote::DeviceFit::kFits

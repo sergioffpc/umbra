@@ -21,6 +21,10 @@ Public headers (`include/umbra/delegate/`):
   `Session`, which renders it frame by frame on the devices, and `Display`
   is what shows the products while they render, the whole image at once,
   its noise clearing as the sample passes go.
+- `node_stage.h`: a render node's stage, the remote module's `NodeStage`
+  (`include/umbra/remote/render_node.h`) over a `Session` that takes its
+  passes from the coordinator and writes nothing, which `umbra render-node`
+  opens.
 - `render_settings.h`: the render settings the render uses, as the delegate
   reads them from the stage, whose render products and render vars are the
   render module's types (`include/umbra/render/render_product.h`).

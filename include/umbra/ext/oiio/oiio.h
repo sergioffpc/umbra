@@ -203,8 +203,9 @@ struct ExrPart {
 struct ExrReadAttribute {
   // Its name ("umbra:passes").
   std::string name;
-  // Its value.
-  std::variant<std::string, std::int32_t, double> value;
+  // Its value: the floats of a float, a vector or a matrix in theirs, a
+  // matrix row after row.
+  std::variant<std::string, std::int32_t, double, std::vector<float>> value;
 };
 
 // One part of a multipart OpenEXR file, as ReadMultipartExr reads it back:
@@ -222,8 +223,8 @@ struct ExrReadPart {
   // Its pixels, every channel of a pixel together, in the order of
   // `channels`, the pixels row by row from the top left of the data window.
   std::vector<float> pixels;
-  // The attributes of its header that are strings, integers or doubles,
-  // in no particular order.
+  // The attributes of its header that are strings, integers, doubles or
+  // made of floats, in no particular order.
   std::vector<ExrReadAttribute> attributes;
 };
 

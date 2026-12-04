@@ -24,6 +24,7 @@
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
@@ -50,6 +51,11 @@ struct CommitInputs {
   // The frame, or none for the default time; it fills the frame number in
   // the products' file names.
   std::optional<double> frame;
+  // Whether this process writes the products' files, and so prepares
+  // their directories: a render node's session does not, since the
+  // coordinator writes them on its own machine.
+  enum class Output : std::uint8_t { kWritten, kNotWritten };
+  Output output = Output::kWritten;
 };
 
 // Builds the change set of what changed in the synced prims since the

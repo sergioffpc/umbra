@@ -399,7 +399,7 @@ std::expected<std::vector<float>, Error> ReadRgb(OIIO::ImageInput& input,
   return PickRgb(channels, run, first, *indices);
 }
 
-// The attributes of `spec` that are strings, ints or doubles, as
+// The attributes of `spec` that are strings, ints, doubles or floats, as
 // ReadMultipartExr gives them.
 std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec) {
   std::vector<ExrReadAttribute> attributes;
@@ -414,6 +414,12 @@ std::vector<ExrReadAttribute> ReadAttributesOf(const OIIO::ImageSpec& spec) {
     } else if (type == OIIO::TypeDesc::DOUBLE) {
       attributes.push_back(
           {.name = value.name().string(), .value = value.get<double>()});
+    } else if (type.basetype == OIIO::TypeDesc::FLOAT) {
+      const auto floats = value.as_cspan<float>();
+      attributes.push_back({
+          .name = value.name().string(),
+          .value = std::vector<float>(floats.begin(), floats.end()),
+      });
     }
   }
   return attributes;

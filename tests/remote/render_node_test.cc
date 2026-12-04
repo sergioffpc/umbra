@@ -208,7 +208,16 @@ class FakeStage final : public NodeStage {
     synced_.feed = passes_->FeedOf(0);
     synced_.render = std::make_unique<ProductRender>();
     synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
+    ++syncs_;
     return std::vector<std::string>{"/Render/product"};
+  }
+
+  // Its product's view of the frame synced last: its file's pixel aspect
+  // ratio counts the frames synced, so that each frame's view is its own.
+  std::vector<ProductView> Views() const override {
+    return {{.world_to_camera = {},
+             .world_to_ndc = {},
+             .file_pixel_aspect_ratio = static_cast<float>(syncs_)}};
   }
 
   std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
@@ -287,6 +296,8 @@ class FakeStage final : public NodeStage {
   Gate* gate_;
   std::uint32_t devices_;
   DeviceWatch* watch_;
+  // The frames synced so far.
+  std::uint32_t syncs_ = 0;
   // A frame's product: its feed, what it renders into and its films'
   // schedule; null before its sync.
   struct Frame {
@@ -658,7 +669,8 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 // A render node whose frame has no pass left for it, its request
 // unanswered, gives the frame up once the next is announced: its device,
 // waiting for passes of the frame before, leaves it, and it commits the
-// frame announced, which the coordinator moved on to without it.
+// frame announced, which the coordinator moved on to without it, with its
+// product's view of that frame, synced while the frame before rendered.
 TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/false,
@@ -681,6 +693,8 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   const auto read = ReadCommitted(committed.payload);
   ASSERT_TRUE(read.has_value());
   EXPECT_EQ(read->frame, 1U);
+  ASSERT_EQ(read->views.size(), 1U);
+  EXPECT_EQ(read->views.front().file_pixel_aspect_ratio, 2.0F);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 

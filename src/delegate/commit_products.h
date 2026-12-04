@@ -23,6 +23,7 @@
 
 #include <expected>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -56,14 +57,15 @@ class ProductConverter {
 
   // The products of `settings`, or their implicit one, of one color var,
   // seen through `camera`, the settings' camera: each with its file
-  // prepared, its framing, its vars and its samples per pixel, as the
-  // settings read them, and its camera's transforms at the frame, its camera
-  // given an id by the cameras. The vars umbra does not render are left out,
-  // and the lpe and primvar vars rendered as 0. Fails with kInvalidArgument
-  // when a product has no orderedVars, no camera or one that is not a Camera,
-  // no var umbra renders, a data window that holds no pixel, a file that is
-  // not .exr, or an umbra:samplesPerPixel, its own or the settings', that is
-  // not an int above 0; kUnavailable when a file cannot be written.
+  // prepared, when this process writes it, its framing, its vars and its
+  // samples per pixel, as the settings read them, and its camera's transforms
+  // at the frame, its camera given an id by the cameras. The vars umbra does
+  // not render are left out, and the lpe and primvar vars rendered as 0. Fails
+  // with kInvalidArgument when a product has no orderedVars, no camera or one
+  // that is not a Camera, no var umbra renders, a data window that holds no
+  // pixel, a file that is not .exr, or an umbra:samplesPerPixel, its own or the
+  // settings', that is not an int above 0; kUnavailable when a file cannot be
+  // written.
   [[nodiscard]] std::expected<std::vector<RenderProduct>, core::Error> Products(
       const RenderSettingsPrim& settings, device::CameraId camera);
 
@@ -78,6 +80,10 @@ class ProductConverter {
       const pxr::HdRenderSettings::RenderProduct& product,
       const ProductAttributes& attributes,
       const AuthoredSamples& settings_samples);
+  // Prepares `file` for writing, as render::PrepareOutput does, when this
+  // process writes the products; checks nothing otherwise.
+  [[nodiscard]] std::expected<void, core::Error> Prepare(
+      const std::string& file) const;
   // The product of `settings` without products: one color var.
   [[nodiscard]] std::expected<RenderProduct, core::Error> Implicit(
       const RenderSettingsPrim& settings, device::CameraId camera);

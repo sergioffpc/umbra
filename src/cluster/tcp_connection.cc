@@ -59,6 +59,7 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/tcp_transport.h"
@@ -320,6 +321,30 @@ std::expected<bool, Error> IsReadableWithin(int socket,
     return std::unexpected(SocketError("poll", ready.error()));
   }
   return *ready;
+}
+
+std::expected<std::optional<int>, Error> FirstReadableWithin(
+    std::span<const int> sockets, std::chrono::nanoseconds wait) {
+  std::vector<pollfd> ready;
+  ready.reserve(sockets.size());
+  for (const int socket : sockets) {
+    ready.push_back({.fd = socket, .events = POLLIN, .revents = 0});
+  }
+  for (;;) {
+    const int count = poll(ready.data(), ready.size(), PollMilliseconds(wait));
+    if (count > 0) {
+      break;
+    }
+    if (count == 0) {
+      return std::nullopt;
+    }
+    if (errno != EINTR) {
+      return std::unexpected(SocketError("poll", errno));
+    }
+  }
+  const auto first = std::ranges::find_if(
+      ready, [](const pollfd& socket) { return socket.revents != 0; });
+  return first == ready.end() ? std::nullopt : std::optional(first->fd);
 }
 
 std::expected<void, Error> ConnectWithin(int socket, const Endpoint& endpoint,

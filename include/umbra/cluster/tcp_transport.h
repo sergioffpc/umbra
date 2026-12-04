@@ -91,9 +91,12 @@ class TcpListener final : public Listener {
   };
 
  public:
-  // Listens at `where`, speaking protocol `version`. A port of 0 has the
-  // system choose one; port() says which. Fails with kUnavailable when the
-  // address is not the machine's or the port is taken.
+  // Listens at `where`, speaking protocol `version`, and on the loopback
+  // too, at the same port, when `where` is one address of the machine
+  // other than the loopback's: a coordinator always accepts connections on
+  // the loopback, from the render nodes of its own machine. A port of 0 has
+  // the system choose one; port() says which. Fails with kUnavailable when
+  // the address is not the machine's or the port is taken, on either.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>, core::Error>
   Open(const Endpoint& where, std::uint32_t version = kProtocolVersion);
 
@@ -101,8 +104,9 @@ class TcpListener final : public Listener {
   // workers connect to it.
   [[nodiscard]] std::uint16_t port() const { return port_; }
 
-  // Takes over the listening `socket`, bound to `port`; see Open.
-  TcpListener(Key key, int socket, std::uint16_t port, std::uint32_t version);
+  // Takes over the listening `sockets`, each bound to `port`; see Open.
+  TcpListener(Key key, std::vector<int> sockets, std::uint16_t port,
+              std::uint32_t version);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
   TcpListener(TcpListener&&) = delete;
@@ -129,11 +133,16 @@ class TcpListener final : public Listener {
     std::chrono::steady_clock::time_point welcomed;
   };
 
-  // Accepts one connection and runs its handshake: the worker's Link, once
-  // its data connection pairs with its control connection; none otherwise,
-  // with a warning when the connection is refused. Fails only when accept
-  // itself fails.
-  [[nodiscard]] std::expected<std::optional<Link>, core::Error> AcceptOne();
+  // Accepts one connection on the listening socket `listening` and runs its
+  // handshake: the worker's Link, once its data connection pairs with its
+  // control connection; none otherwise, with a warning when the connection
+  // is refused. Fails only when accept itself fails.
+  [[nodiscard]] std::expected<std::optional<Link>, core::Error> AcceptOne(
+      int listening);
+  // The first listening socket with a connection waiting, waiting at most
+  // `wait`; none when none has one by then. Fails when poll fails.
+  [[nodiscard]] std::expected<std::optional<int>, core::Error> ReadyWithin(
+      std::chrono::nanoseconds wait) const;
   // Runs the handshake of `connection`, accepted on `socket` from `peer`:
   // the worker's Link once it is whole, none while it waits for its data
   // connection. Fails when the connection is refused.
@@ -152,8 +161,9 @@ class TcpListener final : public Listener {
   // kHandshakeTimeout for their data connection.
   void DropStale();
 
-  // The listening socket's descriptor, closed by the destructor.
-  int socket_ = -1;
+  // The listening sockets' descriptors, at `where` and maybe on the
+  // loopback, closed by the destructor.
+  std::vector<int> sockets_;
   // See port().
   std::uint16_t port_ = 0;
   // The protocol version it speaks, kProtocolVersion but in a check of the

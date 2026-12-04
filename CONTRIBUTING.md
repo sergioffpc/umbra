@@ -118,7 +118,7 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, products, the thread that writes checkpoints, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
@@ -861,8 +861,16 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
-  only glues what they offer together, so it has no tests, and no
-  benchmarks of its own parts. Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
+  only glues what they offer together, so it has no unit tests, and no
+  benchmarks of its own parts. What only the glue does, the fork of
+  `umbra render`'s render node, the signals, the command line and a
+  cluster's processes finding each other, is tested end to end, against
+  the built executable, by `tests/end_to_end/` (`umbra_end_to_end_tests`):
+  each test starts `bin/umbra` in processes of its own, with the
+  environment umbra requires, which CTest sets for every test
+  (`USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`), and reads back the files it
+  wrote. A test that needs mDNS takes the first interface with IPv4
+  multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one. Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
@@ -1011,8 +1019,9 @@ The macro cases (`forge/bench_macro.py`) render whole scenes with
   they rendered over the devices times that wall time.
 - Without a label, `animated` also renders on a cluster on this machine,
   as `macro/animated/cluster/...` (`forge/bench_cluster.py`): a
-  coordinator with no device of its own and four workers, each on a CPU
-  device pinned to a CPU set of its own. It runs in a network namespace of
+  coordinator with no render node of its own (`--devices=none`) and four
+  `umbra render-node`s, each on a CPU device pinned to a CPU set of its
+  own. It runs in a network namespace of
   its own (`forge/cluster_network.py`), with a veth pair for mDNS, which
   needs unprivileged user namespaces or CAP_SYS_ADMIN and CAP_NET_ADMIN as
   root.
@@ -1052,16 +1061,15 @@ machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
 1. On the coordinator, `umbra render scene.usda --cluster=bench
-   --devices=none --stats`, so that every pass is the worker's and every
-   byte crosses the link.
-2. On the worker, `umbra worker --cluster=bench`, on the same network.
-3. Read `stats.jsonl` in the run directory: `commit.workers` gives the
-   change set's `sent_bytes` and `network_seconds`, and
-   `products[].render.workers` the film's `received_bytes` and
-   `network_seconds`; bytes over seconds is the link's throughput, and
-   `work_seconds` the worker's own part, which a faster link does not
-   shorten. Note both machines and the link (`ethtool <interface>`) beside
-   the numbers.
+   --devices=none --stats`, so that every pass is the render node's and
+   every byte crosses the link.
+2. On the render node, `umbra render-node --cluster=bench`, on the same
+   network.
+3. Read `stats.jsonl` in the run directory: `render_nodes[]` gives the
+   films' `received_bytes` and the render node's `film_wait_seconds`, the
+   time its devices waited for a film still being sent, which a faster
+   link shortens. Note both machines and the link (`ethtool <interface>`)
+   beside the numbers.
 
 #### Fuzz targets
 
@@ -1391,13 +1399,14 @@ Umbra is pre-1.0. **The API may break in any release before 1.0.0.** Breaking
 changes bump the minor version until then; see
 [Versioning and releases](#versioning-and-releases).
 
-The protocol between a coordinator and its workers is internal to a build
+The protocol between a coordinator and its render nodes is internal to a build
 of umbra: every machine of a cluster runs the same build, since two builds
 may compute a sample pass differently
 ([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). A change to
 its frames, messages or payloads is therefore not a breaking change, before
-1.0.0 or after, and its version (`kProtocolVersion` in
-`include/umbra/cluster/message.h`) stays 1.
+1.0.0 or after. Its version (`kProtocolVersion` in
+`include/umbra/cluster/message.h`), 2 since render nodes replaced workers,
+changes only when no message of a run crosses unchanged.
 
 ### Versioning and releases
 

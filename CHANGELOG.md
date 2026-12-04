@@ -8,6 +8,17 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `umbra worker` became `umbra render-node`, with no alias:
+  run `umbra render-node --cluster=<name>` where `umbra worker
+  --cluster=<name>` ran. `umbra render` now renders through a coordinator
+  and a render node of its own, two processes over the loopback, on one
+  machine as on a cluster; `--film-interval=<loopback>,<network>` sets how
+  often a render node sends what it rendered, and `--devices=none` needs
+  `--cluster`. `stats.jsonl` lines follow schema 2: each render node's
+  figures under `render_nodes`.
+
 ## [0.1.0] - 2026-11-25
 
 ### Added

@@ -94,6 +94,17 @@ struct Endpoint {
   [[nodiscard]] bool operator==(const Endpoint&) const = default;
 };
 
+// The loopback's address, 127.0.0.1, on which a coordinator always
+// listens, so that a render node on its machine connects without leaving
+// it.
+inline constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
+
+// Whether `endpoint` is on the loopback, 127.0.0.0/8: a peer on the same
+// machine (R. Braden (ed.), "Requirements for Internet Hosts --
+// Communication Layers", RFC 1122, IETF, 1989,
+// https://www.rfc-editor.org/rfc/rfc1122, section 3.2.1.3).
+[[nodiscard]] bool IsLoopback(const Endpoint& endpoint);
+
 // `endpoint` as people write it, "10.0.0.5:7300".
 [[nodiscard]] std::string FormatEndpoint(const Endpoint& endpoint);
 

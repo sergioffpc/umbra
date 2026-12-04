@@ -79,6 +79,37 @@ TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
 // With no rate yet, the first block is one pass per device that fit the
 // frame: a render node of 3 devices, one of which sits the frame out, gets
 // 2 passes.
+// T is the loopback's for a render node on the coordinator's machine, and
+// the network's for one beyond it: its films come less often, and its
+// blocks are sized to keep it busy that long.
+TEST_F(BlocksTest, ARenderNodeBeyondTheLoopbackIsGivenTheNetworksT) {
+  CoordinatorRun run(20, 1, std::chrono::milliseconds(2000), Cluster::kNo,
+                     [](RunRequest& request) {
+                       request.network_film_interval = std::chrono::seconds(4);
+                     });
+  run.network().SetPeerAddress({10, 0, 0, 5});
+  FakeRenderNode node(run.network(), 2);
+  const auto joined = node.Join();
+  ASSERT_TRUE(joined.has_value());
+  EXPECT_EQ(joined->film_interval, std::chrono::seconds(4));
+  const std::uint32_t frame = node.AwaitFrame();
+
+  EXPECT_EQ(node.Ask(frame), (Passes{0, 2}));
+  run.clock().Advance(std::chrono::milliseconds(1000));
+  node.SendFilm(frame, 0, 2);
+  EXPECT_EQ(node.Ask(frame), (Passes{2, 10}));
+  node.SendFilm(frame, 2, 10);
+  for (std::uint32_t first = 10; first < 20;) {
+    const Passes block = node.Ask(frame);
+    ASSERT_EQ(block.first, first);
+    node.SendFilm(frame, block.first, block.second);
+    first = block.second;
+  }
+  EXPECT_TRUE(node.NextBlock().IsEmpty());
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  ASSERT_TRUE(run.Result().has_value());
+}
+
 TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
   CoordinatorRun run(4, 1, std::chrono::milliseconds(1000));
   FakeRenderNode node(run.network(), 3, 1);

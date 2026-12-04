@@ -85,7 +85,8 @@ struct RenderDevice {
 
 // The devices a --devices value names ("cpu0,gpu0"), in its order, among
 // `devices`; every device when `spec` is empty, and none for "none", which
-// only a coordinator takes, to render on its workers alone. Fails with
+// only `umbra render` takes, to fork no render node of its own and render
+// with the render nodes of its cluster alone. Fails with
 // kInvalidArgument on an empty, unknown or repeated name, and on arm64 on
 // the name of a GPU, which the build cannot have.
 [[nodiscard]] std::expected<std::vector<RenderDevice>, core::Error>

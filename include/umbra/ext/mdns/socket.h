@@ -126,6 +126,12 @@ class UMBRA_OWNER Socket {
 [[nodiscard]] std::expected<std::vector<Socket>, core::Error> OpenSockets(
     std::optional<std::string_view> interface_name);
 
+// Whether `address` is one of this machine's, on any interface, the
+// loopback's included: a coordinator found there runs on this machine.
+// Fails with kUnavailable when the system cannot list the interfaces.
+[[nodiscard]] std::expected<bool, core::Error> IsOwnAddress(
+    Ipv4Address address);
+
 // Waits until a datagram has arrived on any of `sockets`, or `timeout` has
 // passed, or a signal interrupted the wait; then each socket's Receive
 // returns what it has. Fails with kUnavailable when the system fails to

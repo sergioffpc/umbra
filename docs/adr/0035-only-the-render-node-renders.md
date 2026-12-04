@@ -32,8 +32,10 @@ of a product, so that a render node's film and the coordinator's agree
 plane for plane.
 
 What only the camera model gives, a product's worldToCamera and worldToNDC
-and its file's pixel aspect ratio under a conform policy, is not read by
-the coordinator yet.
+and its file's pixel aspect ratio under a conform policy, the coordinator
+does not compute: each render node's sync evaluates its cameras, and its
+commit of a frame (`kCommitted`) carries each product's view of it, which
+the coordinator writes into the product's file.
 
 ## No scene crosses the network
 

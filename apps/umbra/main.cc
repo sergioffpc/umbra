@@ -8,8 +8,9 @@
 // Each command has a file of its own in apps/umbra/commands/, with its
 // options, its help and its run: `umbra devices` lists the devices it can
 // render on (list_devices.h); `umbra render` renders a scene on them,
-// alone or as the coordinator of a cluster (render.h); `umbra worker`
-// renders for the coordinator of a cluster (worker.h); `umbra encode`
+// as the coordinator of its own render node and of a cluster's
+// (render.h); `umbra render-node` renders for the coordinator of a cluster
+// (render_node.h); `umbra encode`
 // encodes the frames of a run into movies (encode.h); `umbra version`, or
 // `umbra --version`, shows the version (version.h); and `umbra help
 // [<command>]`, or -h before or after a command, the help (help.h); and
@@ -46,7 +47,9 @@
 //    umbra stops with a usage error (Determinism in docs/architecture.md).
 // 7. Have oneTBB's workers named as they start, which starts oneTBB, then
 //    run the command, which initializes the libraries it needs once its
-//    options are checked, and exit with its status.
+//    options are checked, and exit with its status. `umbra render` starts
+//    oneTBB itself, in each of its two processes, since it forks its render
+//    node before anything starts a thread (render.h).
 
 #include <algorithm>
 #include <cstddef>
@@ -65,8 +68,8 @@
 #include "commands/help.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
+#include "commands/render_node.h"
 #include "commands/version.h"
-#include "commands/worker.h"
 #include "crash_report.h"
 #include "program.h"
 #include "thread_stacks.h"
@@ -200,19 +203,20 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     return umbra::commands::kExitSuccess;
   }
   // The commands that do work: the environment they need first, before any
-  // touches OpenUSD, then the names of oneTBB's workers, before any starts.
+  // touches OpenUSD, then the names of oneTBB's workers, before any starts;
+  // a render forks first, and names them in each process.
   if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
     return umbra::commands::UsageError(checked.error());
   }
+  if (command.name() == "render") {
+    return umbra::commands::Render(global, command);
+  }
   umbra::core::NameThreadPoolWorkers();
-  if (command.name() == "worker") {
-    return umbra::commands::Worker(command);
+  if (command.name() == "render-node") {
+    return umbra::commands::RenderNode(global, command);
   }
   if (command.name() == "encode") {
     return umbra::commands::Encode(command);
-  }
-  if (command.name() == "render") {
-    return umbra::commands::Render(global, command);
   }
   return umbra::commands::ListDevices();
 }

@@ -166,6 +166,12 @@ class NodeStage {
   [[nodiscard]] virtual std::expected<std::vector<std::string>, core::Error>
   SyncFrame(std::optional<double> time_code) = 0;
 
+  // How each product's camera sees the frame synced last, in the
+  // RenderSettings' order, which the render node gives the coordinator with
+  // its commit of the frame (kCommitted), for the products' files. A stage
+  // that evaluates no camera gives none, as this does.
+  [[nodiscard]] virtual std::vector<ProductView> Views() const { return {}; }
+
   // Commits the frame synced last on every device, once the frame before
   // is finished, and returns once each has committed it or sat it out, with
   // each device's commit, in their order.

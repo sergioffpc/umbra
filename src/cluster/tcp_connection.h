@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -41,6 +42,12 @@ namespace umbra::cluster {
 // listening socket, a connection to accept: whether it has.
 [[nodiscard]] std::expected<bool, core::Error> IsReadableWithin(
     int socket, std::chrono::nanoseconds wait);
+
+// Waits at most `wait` for one of `sockets`, listening, to have a
+// connection to accept: the first that has, or none when none has by then.
+[[nodiscard]] std::expected<std::optional<int>, core::Error>
+FirstReadableWithin(std::span<const int> sockets,
+                    std::chrono::nanoseconds wait);
 
 // Connects `socket`, nonblocking, to `endpoint`, waiting at most
 // `timeout`.

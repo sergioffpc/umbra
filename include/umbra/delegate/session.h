@@ -75,7 +75,8 @@ struct LoadOptions {
   // (include/umbra/device/product_passes.h); null for a local render, whose
   // products take their passes from counters of their own. It outlives the
   // session. With it, a product is neither denoised nor checked to have
-  // rendered every pass: its devices swap and zero, and it takes their
+  // rendered every pass, nor is its file's directory prepared, since the
+  // coordinator writes it: its devices swap and zero, and it takes their
   // films as partial films instead.
   device::ProductPasses* UMBRA_NULLABLE passes = nullptr;
   // When each frame started goes to the devices.
