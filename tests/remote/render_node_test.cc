@@ -371,7 +371,7 @@ class RenderNodeRun {
             return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
                                                devices, watch_);
           },
-          clock_.AsClock());
+          clock_.AsClock(), {}, clock_.AsClock());
     });
   }
 

@@ -235,17 +235,20 @@ enum class RunEnd : std::uint8_t {
 // Serves the coordinator of `link`, whose greetings are done, until its
 // run ends: opens the stage with `open`, renders every frame it is given
 // on `node`'s devices, and sends back the films. `clock` times the load,
-// the partial films' interval, the heartbeats and the coordinator's
-// silence. Leaves the run cleanly,
+// the partial films' interval and the heartbeats; `silence` the
+// coordinator's silence, a clock of its own, since a test steps the first
+// past T at will. Leaves the run cleanly,
 // as kStop does, once `leave` is requested, as SIGINT or SIGTERM on
 // `umbra render-node` request it.
 // Logs at info as it joins and leaves, and at warning why it ends early.
 // Called on the thread that receives; it renders on threads of its own,
 // joined before it returns.
+// NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
 [[nodiscard]] RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
                               const StageOpener& open,
                               const Clock& clock = SteadyClock(),
-                              std::stop_token leave = {});
+                              std::stop_token leave = {},
+                              const Clock& silence = SteadyClock());
 
 }  // namespace umbra::remote
 
