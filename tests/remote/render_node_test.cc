@@ -525,6 +525,23 @@ class RenderNodeRun {
   // What the stage's device does and counts.
   [[nodiscard]] DeviceWatch& watch() { return watch_; }
 
+  // The clock the render node and its stage read.
+  [[nodiscard]] ManualClock& clock() { return clock_; }
+
+  // Whether the render node closes the connection within kPatience,
+  // whatever it sends meanwhile.
+  bool AwaitClosed() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kPatience) {
+      const auto received =
+          coordinator_->Receive(std::chrono::milliseconds(20));
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // The block requests FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
   // What the stage's devices wait on.
@@ -881,6 +898,21 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   EXPECT_EQ(left->figures->devices.front().name, "cpu0");
   run.Close();
   EXPECT_EQ(run.Ended(), RunEnd::kLeft);
+}
+
+// A render node that hears nothing from its coordinator for kSilence of
+// its clock, not even a heartbeat, holds it lost: it closes the
+// connection, and its run ends.
+TEST(RenderNodeTest, LosesACoordinatorSilentForFiveSeconds) {
+  RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
+                    std::chrono::milliseconds(1000), /*gated=*/true);
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.clock().Advance(std::chrono::milliseconds(6000));
+
+  EXPECT_TRUE(run.AwaitClosed());
+  run.gate().Open();
+  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
 }
 
 }  // namespace
