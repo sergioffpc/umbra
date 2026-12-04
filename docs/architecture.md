@@ -459,8 +459,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   the error, and logs any other at info; the render goes on. Once the last
   render node is gone, the run waits for another with `--cluster`
   (`RunRequest::cluster`), saying so, and fails without. A render node
-  whose coordinator is gone ends its run (`RunEnd::kCoordinatorLost`); its
-  caller destroys its devices with the stage, and searches again.
+  whose coordinator is gone, its connection closed or the coordinator
+  silent for 5 s of its clock, heartbeats included, ends its run
+  (`RunEnd::kCoordinatorLost`); its caller destroys its devices with the
+  stage, and searches again.
 - **A film's authorization.** A render node whose film of a product frame
   is due says so (`kFilmReady`) and sends it only once the coordinator
   answers `kFilmSend`, which it gives when no other film of the product is

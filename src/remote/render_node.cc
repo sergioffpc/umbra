@@ -886,7 +886,8 @@ void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
 class FrameService {
  public:
   // Renders the frames of `run`, announced on `connection`, on `stage`, its
-  // products' passes from `feeds`; all outlive it.
+  // products' passes from `feeds`, judging the coordinator's silence on
+  // `clock`; all outlive it.
   // It leaves the run cleanly once `leave` is requested.
   // NOLINTNEXTLINE(readability-function-size): the service's inputs.
   FrameService(cluster::Connection& connection UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -895,6 +896,7 @@ class FrameService {
                const RenderNode& node UMBRA_LIFETIME_CAPTURE_BY_THIS,
                NodeStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
                FrameFeeds& feeds UMBRA_LIFETIME_CAPTURE_BY_THIS,
+               const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
                std::stop_token leave)
       : connection_(&connection),
         outbox_(&outbox),
@@ -902,6 +904,7 @@ class FrameService {
         node_(&node),
         stage_(&stage),
         feeds_(&feeds),
+        silence_(clock),
         leave_(std::move(leave)) {}
 
   // Receives and acts on the coordinator's messages until the run ends.
@@ -919,7 +922,8 @@ class FrameService {
 
  private:
   // Receives the next message, if one arrives within kPoll, and acts on
-  // it; gives how the run ends, when it does.
+  // it; gives how the run ends, when it does: kCoordinatorLost, the
+  // connection closed, once the coordinator has been silent for kSilence.
   [[nodiscard]] std::optional<RunEnd> Step() {
     if (leave_.stop_requested()) {
       StartLeaving("it was asked to stop");
@@ -933,6 +937,9 @@ class FrameService {
       return RunEnd::kCoordinatorLost;
     }
     const std::optional<RunEnd> left = Left();
+    if (!left.has_value() && IsSilent(received->status)) {
+      return RunEnd::kCoordinatorLost;
+    }
     if (received->status == ReceiveStatus::kMessage && !left.has_value()) {
       if (const auto ended = Handle(received->kind, received->payload)) {
         return ended;
@@ -943,6 +950,23 @@ class FrameService {
       return std::nullopt;
     }
     return AwaitClose(*left);
+  }
+
+  // Whether the coordinator, as a receive of `status` heard it, has been
+  // silent for kSilence: then it is lost, said so, and the connection
+  // closed. A message heard restarts the silence.
+  [[nodiscard]] bool IsSilent(ReceiveStatus status) {
+    if (status == ReceiveStatus::kMessage) {
+      silence_.Heard();
+      return false;
+    }
+    if (!silence_.IsLong()) {
+      return false;
+    }
+    UMBRA_LOG_WARNING(kCluster, "Lost the coordinator: it was silent for {} s",
+                      kSilence.count());
+    connection_->Close();
+    return true;
   }
 
   // The render node has left, its leave sent, which ends the run as
@@ -1429,6 +1453,9 @@ class FrameService {
   std::vector<DeviceCommit> committed_;
   enum class Load : std::uint8_t { kToSend, kSent };
   Load load_ = Load::kToSend;
+  // How long the coordinator has been silent, its heartbeats included:
+  // judged only when a receive found nothing waiting (see liveness.h).
+  SilenceWatch silence_;
   // Requested when the render node is to leave the run.
   std::stop_token leave_;
   // When the calling thread found that the render node had left, its
@@ -1575,7 +1602,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   // it reads go.
   const std::jthread beating(Beat, std::ref(outbox), std::cref(feeds),
                              std::cref(clock));
-  return FrameService(connection, outbox, *run, node, **stage, feeds,
+  return FrameService(connection, outbox, *run, node, **stage, feeds, clock,
                       std::move(leave))
       .Run();
 }
