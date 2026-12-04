@@ -2,10 +2,11 @@
 (
     doc = """The source of animated.abc, the Alembic file of the tests: a
     quad under an Xform, both animated over time codes 1 to 3, at 24 time
-    codes per second. Write it again after a change to this file with
-    OpenUSD's sdffilter, through its usdAbc file format plugin:
+    codes per second. Write it again after a change to this file through
+    OpenUSD's usdAbc file format plugin, which writes an Xform's transform
+    as one matrix only, with usdcat or SdfLayer::Export:
 
-        sdffilter --outputType layer -o animated.abc animated.usda
+        usdcat animated.usda -o animated.abc
     """
     defaultPrim = "World"
     startTimeCode = 1
@@ -20,15 +21,20 @@ def Xform "World"
 {
     def Xform "rig"
     {
-        double3 xformOp:translate.timeSamples = {
-            1: (-0.5, 0, 0),
-            2: (0, 0, 0),
-            3: (0.5, 0, 0),
+        matrix4d xformOp:transform.timeSamples = {
+            1: ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (-0.5, 0, 0, 1)),
+            2: ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1)),
+            3: ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0.5, 0, 0, 1)),
         }
-        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform token[] xformOpOrder = ["xformOp:transform"]
 
         def Mesh "sheet"
         {
+            float3[] extent.timeSamples = {
+                1: [(-1, -1, 0), (1, 1, 0)],
+                2: [(-1, -1, 0), (1, 1.25, 0)],
+                3: [(-1, -1, 0), (1, 1.5, 0)],
+            }
             int[] faceVertexCounts = [4]
             int[] faceVertexIndices = [0, 1, 2, 3]
             point3f[] points.timeSamples = {
