@@ -54,7 +54,7 @@ code and the GitHub issues:
 | Path regularisation | Raises lobe roughness along a path, or blurs indirect speculars, trading bias for less caustic noise. | [✓][M] §4 | [✓][rm-unified] (`specularCurvatureFilter`) | [✓][a-adv] (Indirect Specular Blur) | MISSING |
 | Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | MISSING |
 | NaN and infinity suppression | Drops samples that are NaN or infinite before they reach the image, and reports them. | — | [✓][rm-unified] (`suppressNaNs`), [✓][rm-sanitizer] | — | MISSING |
-| Per-object caustics control | Turns caustics on or off for one object. | — | [✓][rm-272] | — | RULED OUT ([ADR 0009][adr9]: no per-object transport exceptions) |
+| Per-object caustics control | Turns caustics on or off for one object. | — | [✓][rm-272] | — | RULED OUT (as [ADR 0009][adr9]: an artistic control with no physical counterpart; confirmed by the maintainer) |
 | Baking to textures or point clouds | Renders patterns or illumination into textures instead of an image. | — | [✓][rm-bake], [✓][rm-bakeillum] | [✓][a-gpu] (`uv_camera`) | MISSING |
 
 ## 2. Sampling and noise
