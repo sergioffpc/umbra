@@ -59,6 +59,20 @@ triaged and ordered:
   ([#90](https://github.com/sergioffpc/umbra/issues/90)), LPE render vars
   ([#97](https://github.com/sergioffpc/umbra/issues/97)) and primvar render
   vars ([#550](https://github.com/sergioffpc/umbra/issues/550)).
+- Shading and light transport: normal maps
+  ([#582](https://github.com/sergioffpc/umbra/issues/582)), subsurface
+  scattering ([#580](https://github.com/sergioffpc/umbra/issues/580)), a
+  physical sky for the dome light
+  ([#581](https://github.com/sergioffpc/umbra/issues/581)), manifold next
+  event estimation for caustics through glass
+  ([#583](https://github.com/sergioffpc/umbra/issues/583)), and whether
+  per-ray-type visibility fits
+  [ADR 0009](docs/adr/0009-lights-light-everything.md)
+  ([#584](https://github.com/sergioffpc/umbra/issues/584)).
+- Compositing: holdout mattes
+  ([#577](https://github.com/sergioffpc/umbra/issues/577)), a shadow
+  catcher ([#579](https://github.com/sergioffpc/umbra/issues/579)) and
+  render layers ([#578](https://github.com/sergioffpc/umbra/issues/578)).
 - Sampling: adaptive sampling
   ([#233](https://github.com/sergioffpc/umbra/issues/233)), and an
   evaluation of Open PGL path guiding
@@ -79,6 +93,12 @@ triaged and ordered:
   ([#429](https://github.com/sergioffpc/umbra/issues/429)).
 - Have a periodic checkpoint hold what the render nodes render
   ([#437](https://github.com/sergioffpc/umbra/issues/437)).
+- What needs only the first hit, so it need not wait for the path tracer:
+  Cryptomatte render vars
+  ([#574](https://github.com/sergioffpc/umbra/issues/574)), panoramic
+  cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)) and
+  stereoscopic rendering
+  ([#576](https://github.com/sergioffpc/umbra/issues/576)).
 
 ## What umbra does not intend to do
 
