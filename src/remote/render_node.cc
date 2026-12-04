@@ -44,7 +44,13 @@
 //    they lie, through the Outbox, so that block requests go out between
 //    its chunks; the devices render on meanwhile. T runs again from the
 //    take, so the next film may be asked for while this one goes; one
-//    handed over meanwhile is said due as soon as this one is out.
+//    handed over meanwhile is said due as soon as this one is out. A
+//    device about to wait for passes makes its product frame's film
+//    urgent, due at once, before it hands its film over, and again once
+//    it has: the take of a film let go in between clears the urgency, yet
+//    takes nothing the device hands over after it, which would otherwise
+//    stay unsent while the device waits for passes the coordinator keeps
+//    until that film comes.
 // 6. Once every device has left a product frame, the frame's thread waits
 //    for the film in flight, if any, then has what was handed over since,
 //    if anything, go the same way, as the product frame's last film.
@@ -354,6 +360,28 @@ class FrameFeeds final : public device::ProductPasses {
     if (index < films_.size()) {
       films_.at(index).urgent = Urgent::kYes;
     }
+  }
+
+  // A device of the `index`th product about to wait for passes has handed
+  // its film over: as Waiting, and says the film due now if no film of
+  // the product frame is due yet, else leaves it to the film's thread once
+  // that film is out. A film let go between Waiting and the hand-over
+  // took nothing of it, and cleared the urgency as it was taken.
+  void HandedOverWaiting(std::size_t index) UMBRA_EXCLUDES(mutex_) {
+    {
+      const std::scoped_lock lock(mutex_);
+      if (index >= films_.size()) {
+        return;
+      }
+      ProductFilms& films = films_.at(index);
+      films.urgent = Urgent::kYes;
+      if (films.films == nullptr || films.due != Due::kNo ||
+          films.films->HandedOver() == 0) {
+        return;
+      }
+      films.due = Due::kAsked;
+    }
+    PostReady(index);
   }
 
   // Ends every feed at once, those of the frame syncing and those made
@@ -769,7 +797,7 @@ device::PassBatch NodeFeed::Take(std::uint32_t size) {
 device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
                                        device::FeedIdle& idle) {
   // Says the film due before the device hands it over, so that the hand-over
-  // finds it wanted.
+  // finds it wanted, and again once it has: see HandedOverWaiting.
   // It also marks where the wait began, once the film is handed over, on
   // the clock of the films' sends, so that the part of the wait a film of
   // the render node's spent going out counts as a wait for it.
@@ -780,6 +808,7 @@ device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
     void BeforeWait() override {
       owner_->Waiting(index_);
       idle_->BeforeWait();
+      owner_->HandedOverWaiting(index_);
       if (!start_.has_value()) {
         start_ = owner_->SendMark();
       }
