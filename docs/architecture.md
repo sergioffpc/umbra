@@ -917,7 +917,9 @@ As it commits, each device counts its own figures
 after the commit, those it copied, its structures kept, refitted and
 rebuilt, its top level's instances, and the time of each part. A CPU device
 counts what Embree allocates for it through Embree's memory monitor, which
-charges each allocation to the device whose arena makes it; a GPU device
+charges each allocation to the device whose arena makes it, and to none
+once that device has gone, though a oneTBB worker of its arena lingers; a
+GPU device
 counts the CUDA memory umbra allocates on its GPU, and hands its figures
 back across the module's ABI as plain data. As each device commits, the
 frame in progress keeps its figures, and the last device to commit reads

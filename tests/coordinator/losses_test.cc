@@ -314,9 +314,10 @@ TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFilmIsLost) {
     other.Beat(0);
   }
   EXPECT_TRUE(hung.StaysQuiet());
-  // Beyond it: lost.
+  // Beyond it: lost, though heard 1.5 s ago. It sends nothing more: the
+  // coordinator may lose it, and close its connection, as soon as the
+  // clock moves.
   run.clock().Advance(std::chrono::milliseconds(1500));
-  hung.Beat(0);
   other.Beat(0);
   EXPECT_EQ(hung.Next().kind, MessageKind::kNone);
   EXPECT_EQ(other.Ask(0), (Passes{1, 2}));

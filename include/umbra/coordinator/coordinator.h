@@ -112,8 +112,8 @@
 // summary line at info, its hints, and the report the request's
 // `frame_ended` writes as a line of `stats.jsonl`
 // (include/umbra/coordinator/frame_report.h). After kEnd it waits for the
-// last frame's figures, at most kSilence, before it closes the
-// connections.
+// last frame's figures, at most kSilence of its clock, before it closes
+// the connections.
 //
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),

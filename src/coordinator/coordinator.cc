@@ -61,7 +61,7 @@
 //    summary line, its hints, and the request's frame_ended.
 // 7. Once the last write has ended, end the run (kEnd) for every render
 //    node accepted, wait for their figures of the last frame, at most
-//    kSilence, report it, log the cluster map
+//    kSilence of the clock, report it, log the cluster map
 //    (include/umbra/coordinator/cluster_map.h), then each finding of the
 //    run's hints once, and close every connection.
 
@@ -2209,11 +2209,12 @@ class Run {
   }
 
   // Waits for the render nodes' figures of the last frame, which they send
-  // as the run ends, at most kSilence, then reports it.
+  // as the run ends, at most kSilence of the clock that judges a render
+  // node silent, then reports it.
   [[nodiscard]] std::expected<void, Error> AwaitLastFigures() {
-    const auto until = std::chrono::steady_clock::now() + remote::kSilence;
-    while (pending_.has_value() && members_->HasLive() &&
-           std::chrono::steady_clock::now() < until) {
+    const remote::Clock& clock = *pace_.clock;
+    const auto until = clock() + remote::kSilence;
+    while (pending_.has_value() && members_->HasLive() && clock() < until) {
       if (auto settled = SettleReport(Force::kNo); !settled.has_value()) {
         return settled;
       }

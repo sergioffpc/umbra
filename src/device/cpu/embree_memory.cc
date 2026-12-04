@@ -6,13 +6,17 @@
 //
 // How:
 //
-// 1. Each thread has one account pointer, null until an arena's observer
-//    points it at its device's account.
-// 2. Embree calls the monitor with the bytes of each allocation, before it
+// 1. Every account alive is in one table, by its number, which a new
+//    account takes from a counter that never goes back; an account leaves
+//    the table as it goes, under the table's lock.
+// 2. Each thread has one account number, 0 for none until an arena's
+//    observer sets it to its device's account's.
+// 3. Embree calls the monitor with the bytes of each allocation, before it
 //    allocates, and with their negative when it frees them or the
-//    allocation fails; the monitor adds them to the calling thread's
-//    account, if any, and never refuses an allocation.
-// 3. The monitor is set once, by the first CPU device made with Embree
+//    allocation fails; the monitor looks the calling thread's account up
+//    in the table, under its lock, and adds them to it, if it is still
+//    there; it never refuses an allocation.
+// 4. The monitor is set once, by the first CPU device made with Embree
 //    initialized.
 
 #include "embree_memory.h"
@@ -24,33 +28,69 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <unordered_map>
 
 #include "umbra/core/safety.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
 
-// An account Embree's allocations may be charged to: none when null.
-using Account = EmbreeMemory* UMBRA_NULLABLE;
+// The accounts alive, by number.
+struct Accounts {
+  // Guards the table.
+  std::mutex mutex;
+  std::unordered_map<std::uint64_t, EmbreeMemory*> live UMBRA_GUARDED_BY(mutex);
+  // The number the next account takes.
+  std::uint64_t next UMBRA_GUARDED_BY(mutex) = 1;
+};
 
-// The account the calling thread's Embree allocations are charged to.
-Account& ThreadAccount() {
-  thread_local Account account = nullptr;
+// The process's accounts, never destroyed: Embree may free on a oneTBB
+// worker as the process exits, after the static objects are destroyed.
+Accounts& LiveAccounts() {
+  // NOLINTNEXTLINE(cppcoreguidelines-owning-memory): never freed, as above.
+  static auto* const kAccounts = new Accounts();
+  return *kAccounts;
+}
+
+// The number of the account the calling thread's Embree allocations are
+// charged to; 0 for none.
+std::uint64_t& ThreadAccount() {
+  thread_local std::uint64_t account = 0;
   return account;
 }
 
 // Embree's memory monitor: charges `bytes`, allocated or freed when
-// negative, to the calling thread's account, and lets every allocation go
-// ahead.
+// negative, to the calling thread's account, if it is still alive, and
+// lets every allocation go ahead.
 // NOLINTNEXTLINE(umbra-predicate-name, umbra-bool-parameter): Embree's API.
 bool Charge(void* /*user*/, ssize_t bytes, bool /*post*/) {
-  if (const Account account = ThreadAccount(); account != nullptr) {
-    account->Add(bytes);
+  const std::uint64_t account = ThreadAccount();
+  if (account == 0) {
+    return true;
+  }
+  Accounts& accounts = LiveAccounts();
+  const std::scoped_lock lock(accounts.mutex);
+  if (const auto found = accounts.live.find(account);
+      found != accounts.live.end()) {
+    found->second->Add(bytes);
   }
   return true;
 }
 
 }  // namespace
+
+EmbreeMemory::EmbreeMemory() {
+  Accounts& accounts = LiveAccounts();
+  const std::scoped_lock lock(accounts.mutex);
+  id_ = accounts.next++;
+  accounts.live.emplace(id_, this);
+}
+
+EmbreeMemory::~EmbreeMemory() {
+  Accounts& accounts = LiveAccounts();
+  const std::scoped_lock lock(accounts.mutex);
+  accounts.live.erase(id_);
+}
 
 std::uint64_t EmbreeMemory::bytes() const {
   return static_cast<std::uint64_t>(
@@ -62,7 +102,7 @@ void EmbreeMemory::Add(std::int64_t bytes) {
 }
 
 void ChargeThreadTo(EmbreeMemory* UMBRA_NULLABLE account) {
-  ThreadAccount() = account;
+  ThreadAccount() = account == nullptr ? 0 : account->id();
 }
 
 void MonitorEmbreeMemory(RTCDevice UMBRA_NULLABLE device) {

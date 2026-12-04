@@ -242,7 +242,9 @@ TEST_F(CheckpointsTest,
   }
   EXPECT_TRUE(first.NextBlock().IsEmpty());
   EXPECT_TRUE(second.NextBlock().IsEmpty());
+  // Each answers the end with its figures, which the run waits for.
   EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(second.Next().kind, MessageKind::kEnd);
   const auto figures = resumed.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);

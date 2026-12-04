@@ -7,7 +7,10 @@
 // one render node (include/umbra/remote/render_node.h), which opens the same
 // stage through the render delegate, renders the passes it is handed on its
 // device and sends back its films, over an InMemoryNetwork, with the clock
-// the test steps.
+// the test steps. The coordinator's clock stands still, so that no render
+// node is lost for being slow on a loaded machine, and render nodes that
+// must all take part meet before any renders a pass: what is checked does
+// not hang on how fast each runs.
 //
 // A pass computes the same whichever device renders it, and a film is a
 // running mean weighted by its passes, so the images the coordinator writes
@@ -38,6 +41,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -182,13 +186,77 @@ class SteppedClock {
   std::atomic<std::int64_t> steps_{0};
 };
 
+// The coordinator's clock in these tests: one that stands still. The
+// coordinator's clock times the render nodes' liveness (silence for
+// kSilence, no film for 3·T, a send stalled for kSilence) and its wait for
+// the last frame's figures: on the steady clock, a machine loaded enough,
+// or a sanitizer's slowdown, would have it lose a render node that is only
+// slow. Standing still, it loses none for time, measures no rate, so that
+// each block is a pass per device, and sends no heartbeat: what these tests
+// check does not hang on time, and tests/coordinator/losses_test.cc steps
+// a clock of its own through those rules.
+remote::Clock StillClock() {
+  return [] { return std::chrono::steady_clock::time_point{}; };
+}
+
+// Where the render nodes of a test meet before any renders a pass: each
+// that arrives waits until all `count` have, so that a run's render nodes
+// have all joined before the first of them can render every pass and end
+// the run, however late the others load the stage.
+class Rendezvous {
+ public:
+  explicit Rendezvous(int count) : waiting_(count) {}
+
+  // Waits until every render node has arrived; fails the test after a
+  // minute, a guard against a render node that never comes.
+  void Arrive() {
+    std::unique_lock lock(mutex_);
+    if (--waiting_ == 0) {
+      all_.notify_all();
+      return;
+    }
+    if (!all_.wait_for(lock, std::chrono::minutes(1),
+                       [this] { return waiting_ <= 0; })) {
+      ADD_FAILURE() << waiting_ << " render node(s) never came";
+    }
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable all_;
+  // The render nodes yet to arrive.
+  int waiting_;
+};
+
+// Serializes the OpenUSD work of the render nodes of a test: opening the
+// stage, syncing a frame, and closing it. Outside the tests a render node
+// runs alone in its process; two in one process would sync at once, and
+// OpenUSD guards its registries and statics inside its uninstrumented
+// libraries, where ThreadSanitizer does not see the guards and reports
+// races of its own. Their devices still commit and render side by side.
+std::mutex& OpenUsdWork() {
+  static std::mutex work;
+  return work;
+}
+
 // The stage the render node opens through the render delegate, on its
 // devices, its products' passes from the coordinator, each frame held from
 // the devices until the render node commits it.
 class SessionStage final : public remote::NodeStage {
  public:
-  explicit SessionStage(std::unique_ptr<delegate::Session> session)
-      : session_(std::move(session)) {}
+  // The stage of `session`, whose first commit waits at `meeting`, unless
+  // it is null.
+  SessionStage(std::unique_ptr<delegate::Session> session, Rendezvous* meeting)
+      : session_(std::move(session)), meeting_(meeting) {}
+  SessionStage(const SessionStage&) = delete;
+  SessionStage& operator=(const SessionStage&) = delete;
+  SessionStage(SessionStage&&) = delete;
+  SessionStage& operator=(SessionStage&&) = delete;
+  // Closes the session as OpenUsdWork() says.
+  ~SessionStage() override {
+    const std::scoped_lock lock(OpenUsdWork());
+    session_.reset();
+  }
 
   std::expected<render::StageIdentity, core::Error> Identity() const override {
     return render::IdentityOf(session_->Layers());
@@ -196,6 +264,7 @@ class SessionStage final : public remote::NodeStage {
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
       std::optional<double> time_code) override {
+    const std::scoped_lock lock(OpenUsdWork());
     if (auto started = session_->StartFrame(time_code); !started) {
       return std::unexpected(started.error());
     }
@@ -208,6 +277,11 @@ class SessionStage final : public remote::NodeStage {
 
   std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
       override {
+    // A frame is committed once announced, after the render node has
+    // joined, and before it asks for a pass.
+    if (meeting_ != nullptr) {
+      std::exchange(meeting_, nullptr)->Arrive();
+    }
     const auto committed = session_->CommitFrame();
     if (!committed.has_value()) {
       return std::unexpected(committed.error());
@@ -243,53 +317,30 @@ class SessionStage final : public remote::NodeStage {
 
  private:
   std::unique_ptr<delegate::Session> session_;
+  // Where the first commit waits for the other render nodes; null once it
+  // has, or when it waits for none.
+  Rendezvous* meeting_;
 };
 
 // A render node of host `host` and `devices`, by default one CPU device,
 // cpu0, which runs a run of the coordinator of `network` on a thread of its
 // own until it ends, writing its own product files, if any, in
-// `directory`.
+// `directory`. It waits at `meeting`, if set, before its first commit, and
+// connects only once `after`'s run, if set, has ended.
 class TestRenderNode {
  public:
   TestRenderNode(cluster::InMemoryNetwork& network,
                  std::filesystem::path directory, remote::Clock clock,
                  std::vector<device::Device*> devices = {},
-                 std::string host = "render-01")
+                 std::string host = "render-01", Rendezvous* meeting = nullptr,
+                 const TestRenderNode* after = nullptr)
       : host_(std::move(host)),
         directory_(std::move(directory)),
         devices_(devices.empty() ? std::vector<device::Device*>{&device_}
                                  : std::move(devices)),
-        thread_([this, &network, clock = std::move(clock)] {
-          auto link = network.Connect(cluster::Endpoint{});
-          if (!link.has_value()) {
-            ADD_FAILURE() << link.error().message();
-            return;
-          }
-          remote::RenderNode node{.host = host_, .devices = {}};
-          for (const device::Device* const device : devices_) {
-            node.devices.push_back({.name = std::string(device->name()),
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 0});
-          }
-          end_ = remote::ServeRun(
-              *link, node,
-              [this](std::string_view scene, std::string_view settings,
-                     device::ProductPasses& passes)
-                  -> std::expected<std::unique_ptr<remote::NodeStage>,
-                                   core::Error> {
-                auto session = delegate::OpenSession(
-                    scene,
-                    {.settings = std::string(settings),
-                     .directory = directory_.string(),
-                     .passes = &passes,
-                     .commit = delegate::FrameCommit::kWhenAsked},
-                    devices_, {});
-                if (!session.has_value()) {
-                  return std::unexpected(session.error());
-                }
-                return std::make_unique<SessionStage>(std::move(*session));
-              },
-              clock);
+        thread_([this, &network, clock = std::move(clock), meeting, after] {
+          Serve(network, clock, meeting, after);
+          ended_.set_value();
         }) {}
 
   // Waits for the run to end, and gives how it ended.
@@ -298,12 +349,57 @@ class TestRenderNode {
     return end_;
   }
 
+  // Waits for the run to end, from another thread than the one that joins
+  // it.
+  void AwaitEnd() const { ended_future_.wait(); }
+
  private:
+  // Serves the run, as the class says.
+  void Serve(cluster::InMemoryNetwork& network, const remote::Clock& clock,
+             Rendezvous* meeting, const TestRenderNode* after) {
+    if (after != nullptr) {
+      after->AwaitEnd();
+    }
+    auto link = network.Connect(cluster::Endpoint{});
+    if (!link.has_value()) {
+      ADD_FAILURE() << link.error().message();
+      return;
+    }
+    remote::RenderNode node{.host = host_, .devices = {}};
+    for (const device::Device* const device : devices_) {
+      node.devices.push_back({.name = std::string(device->name()),
+                              .kind = device::DeviceKind::kCpu,
+                              .memory_bytes = 0});
+    }
+    end_ = remote::ServeRun(
+        *link, node,
+        [this, meeting](std::string_view scene, std::string_view settings,
+                        device::ProductPasses& passes)
+            -> std::expected<std::unique_ptr<remote::NodeStage>, core::Error> {
+          const std::scoped_lock lock(OpenUsdWork());
+          auto session = delegate::OpenSession(
+              scene,
+              {.settings = std::string(settings),
+               .directory = directory_.string(),
+               .passes = &passes,
+               .commit = delegate::FrameCommit::kWhenAsked},
+              devices_, {});
+          if (!session.has_value()) {
+            return std::unexpected(session.error());
+          }
+          return std::make_unique<SessionStage>(std::move(*session), meeting);
+        },
+        clock);
+  }
+
   std::string host_;
   std::filesystem::path directory_;
   device::cpu::CpuDevice device_{0};
   std::vector<device::Device*> devices_;
   remote::RunEnd end_ = remote::RunEnd::kCoordinatorLost;
+  // Set once the run has ended; see AwaitEnd().
+  std::promise<void> ended_;
+  std::shared_future<void> ended_future_ = ended_.get_future().share();
   std::thread thread_;
 };
 
@@ -365,17 +461,18 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {std::nullopt},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -404,17 +501,18 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {std::nullopt, 1.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt, 1.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -475,17 +573,18 @@ TEST_F(CoordinatorTest, RendersEachOfSeveralFramesAsALocalRenderDoes) {
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {1.0, 2.0, 3.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0, 3.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 6U);
@@ -514,20 +613,21 @@ TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
   std::vector<std::uint32_t> ended;
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {1.0, 2.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended =
-                                  [&ended](const FrameReport& report) {
-                                    ended.push_back(report.frame);
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended =
+                                          [&ended](const FrameReport& report) {
+                                            ended.push_back(report.frame);
+                                          },
                                   },
-                          });
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(ended, (std::vector<std::uint32_t>{0, 1}));
@@ -623,17 +723,18 @@ TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
   TightDevice tight(1);
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
                       {&first, &tight});
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {1.0, 2.0, 3.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0, 3.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -669,17 +770,18 @@ TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {std::nullopt},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -707,17 +809,18 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {1.0, 2.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
@@ -830,16 +933,18 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   std::expected<RunFigures, core::Error> figures =
       std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
   std::thread coordinating([&] {
-    figures = Coordinate(network, {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .frames = {std::nullopt},
-                                      .film_interval = std::chrono::seconds(1),
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  });
+    figures = Coordinate(network,
+                         {
+                             .scene = (*local)->scene().string(),
+                             .settings = {},
+                             .directory = out.string(),
+                             .frames = {std::nullopt},
+                             .film_interval = std::chrono::seconds(1),
+                             .display = nullptr,
+                             .writing = {},
+                             .frame_ended = {},
+                         },
+                         StillClock());
   });
   auto link = network.Connect(cluster::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
@@ -943,16 +1048,18 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   std::expected<RunFigures, core::Error> figures =
       std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
   std::thread coordinating([&] {
-    figures = Coordinate(network, {
-                                      .scene = (*local)->scene().string(),
-                                      .settings = {},
-                                      .directory = out.string(),
-                                      .frames = {1.0, 2.0},
-                                      .film_interval = std::chrono::seconds(1),
-                                      .display = nullptr,
-                                      .writing = hold,
-                                      .frame_ended = {},
-                                  });
+    figures = Coordinate(network,
+                         {
+                             .scene = (*local)->scene().string(),
+                             .settings = {},
+                             .directory = out.string(),
+                             .frames = {1.0, 2.0},
+                             .film_interval = std::chrono::seconds(1),
+                             .display = nullptr,
+                             .writing = hold,
+                             .frame_ended = {},
+                         },
+                         StillClock());
   });
   auto link = network.Connect(cluster::Endpoint{});
   ASSERT_TRUE(link.has_value()) << link.error().message();
@@ -1039,27 +1146,30 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
 
   cluster::InMemoryNetwork network;
   SteppedClock clock;
+  Rendezvous meeting(2);
   TestRenderNode first(network, (*local)->directory() / "first",
-                       clock.AsClock(), {}, "render-01");
+                       clock.AsClock(), {}, "render-01", &meeting);
   TestRenderNode second(network, (*local)->directory() / "second",
-                        clock.AsClock(), {}, "render-02");
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {1.0, 2.0},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                          });
+                        clock.AsClock(), {}, "render-02", &meeting);
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
   EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
-  // Both joined; which rendered what depends on when each did, which the
-  // scripted render nodes of tests/coordinator/blocks_test.cc pin down.
+  // Both joined, before either rendered a pass; which rendered what depends
+  // on when each asked, which the scripted render nodes of
+  // tests/coordinator/blocks_test.cc pin down.
   EXPECT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_TRUE(figures->turned_away.empty());
   ASSERT_EQ(figures->products.size(), 4U);
@@ -1077,16 +1187,17 @@ TEST_F(CoordinatorTest, TwoRenderNodesRenderTheImagesOfALocalRender) {
 }
 
 // A display that asks the run to suspend as soon as a film of a product
-// of the frame whose files hold `frame` has folded: in the middle of
-// that frame.
+// of the frame whose file names hold `frame`, as in "beauty.0002.exr", has
+// folded: in the middle of that frame. It reads the file's name alone: the
+// directory, named after the test's process id, may hold the digits too.
 class SuspendingDisplay final : public render::Display {
  public:
-  SuspendingDisplay(render::RunControl& control, std::string frame)
-      : control_(&control), frame_(std::move(frame)) {}
+  SuspendingDisplay(render::RunControl& control, const std::string& frame)
+      : control_(&control), frame_("." + frame + ".") {}
 
   void Begin(const render::RenderProduct& product,
              std::span<const render::RenderedVar> /*vars*/) override {
-    showing_ = product.file;
+    showing_ = std::filesystem::path(product.file).filename().string();
   }
 
   void Update(const device::PixelWindow& /*region*/) override {
@@ -1099,8 +1210,9 @@ class SuspendingDisplay final : public render::Display {
 
  private:
   render::RunControl* control_;
+  // The frame's part of a file name, between dots.
   std::string frame_;
-  // The file of the product shown.
+  // The name of the file of the product shown.
   std::string showing_;
 };
 
@@ -1131,19 +1243,21 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     SuspendingDisplay display(control, "0002");
     TestRenderNode node(network, (*local)->directory() / "node",
                         clock.AsClock());
-    const auto figures = Coordinate(
-        network, {
-                     .scene = (*local)->scene().string(),
-                     .settings = {},
-                     .directory = out.string(),
-                     .frames = {1.0, 2.0},
-                     .film_interval = std::chrono::seconds(1),
-                     .display = &display,
-                     .writing = {},
-                     .frame_ended = {},
-                     .checkpoints = CheckpointsIn(out, RunStart::kNew),
-                     .control = &control,
-                 });
+    const auto figures =
+        Coordinate(network,
+                   {
+                       .scene = (*local)->scene().string(),
+                       .settings = {},
+                       .directory = out.string(),
+                       .frames = {1.0, 2.0},
+                       .film_interval = std::chrono::seconds(1),
+                       .display = &display,
+                       .writing = {},
+                       .frame_ended = {},
+                       .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                       .control = &control,
+                   },
+                   StillClock());
     EXPECT_EQ(node.Join(), remote::RunEnd::kLeft);
     ASSERT_TRUE(figures.has_value()) << figures.error().message();
     EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
@@ -1165,23 +1279,26 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
 
   cluster::InMemoryNetwork network;
   SteppedClock clock;
+  Rendezvous meeting(2);
   TestRenderNode first(network, (*local)->directory() / "first",
-                       clock.AsClock(), {}, "render-01");
+                       clock.AsClock(), {}, "render-01", &meeting);
   TestRenderNode second(network, (*local)->directory() / "second",
-                        clock.AsClock(), {}, "render-02");
-  const auto figures = Coordinate(
-      network, {
-                   .scene = (*local)->scene().string(),
-                   .settings = {},
-                   .directory = out.string(),
-                   .frames = {1.0, 2.0},
-                   .film_interval = std::chrono::seconds(1),
-                   .display = nullptr,
-                   .writing = {},
-                   .frame_ended = {},
-                   .checkpoints = CheckpointsIn(out, RunStart::kResume),
-                   .control = nullptr,
-               });
+                        clock.AsClock(), {}, "render-02", &meeting);
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .frames = {1.0, 2.0},
+                     .film_interval = std::chrono::seconds(1),
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                     .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                     .control = nullptr,
+                 },
+                 StillClock());
   EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -1244,22 +1361,26 @@ TEST_F(CoordinatorTest, ARenderNodeWhoseDeviceFailsLeavesAndTheRenderGoesOn) {
   FailingDevice failing_device;
   TestRenderNode failing(network, (*local)->directory() / "failing",
                          clock.AsClock(), {&failing_device}, "render-01");
+  // It joins once the first has left, so that the first, alone, is handed
+  // a pass, which fails: had it joined with the first, it could render
+  // every pass before the first had asked for one.
   TestRenderNode other(network, (*local)->directory() / "other",
-                       clock.AsClock(), {}, "render-02");
-  // With a cluster, so that the run waits for the second render node if
-  // the first leaves before it joins.
-  const auto figures =
-      Coordinate(network, {
-                              .scene = (*local)->scene().string(),
-                              .settings = {},
-                              .directory = out.string(),
-                              .frames = {std::nullopt},
-                              .film_interval = std::chrono::seconds(1),
-                              .display = nullptr,
-                              .writing = {},
-                              .frame_ended = {},
-                              .cluster = Cluster::kYes,
-                          });
+                       clock.AsClock(), {}, "render-02", nullptr, &failing);
+  // With a cluster, so that the run waits for the second render node once
+  // the first has left.
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                      .cluster = Cluster::kYes,
+                                  },
+                                  StillClock());
   EXPECT_EQ(failing.Join(), remote::RunEnd::kFailed);
   EXPECT_EQ(other.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
@@ -1293,17 +1414,18 @@ class CoordinatorThread {
                     const std::filesystem::path& out)
       : thread_([this, &network, scene = local.scene().string(),
                  directory = out.string()] {
-          figures_ =
-              Coordinate(network, {
-                                      .scene = scene,
-                                      .settings = {},
-                                      .directory = directory,
-                                      .frames = {std::nullopt},
-                                      .film_interval = std::chrono::seconds(1),
-                                      .display = nullptr,
-                                      .writing = {},
-                                      .frame_ended = {},
-                                  });
+          figures_ = Coordinate(network,
+                                {
+                                    .scene = scene,
+                                    .settings = {},
+                                    .directory = directory,
+                                    .frames = {std::nullopt},
+                                    .film_interval = std::chrono::seconds(1),
+                                    .display = nullptr,
+                                    .writing = {},
+                                    .frame_ended = {},
+                                },
+                                StillClock());
         }) {}
 
   // Waits for the run to end, and gives what it did.

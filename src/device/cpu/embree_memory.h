@@ -13,6 +13,13 @@
 // arena at a time, so the monitor charges each allocation to the device
 // whose arena the calling thread is in: the arena's observer points the
 // thread at the device's account as it enters, and away as it leaves.
+//
+// oneTBB tells an observer of a thread leaving its arena only while it
+// observes: a worker still in a device's arena as the device goes is never
+// told, and stays pointed at the account. So a thread names its account by
+// a number, not an address, and an allocation is charged only to an account
+// still alive: a gone device's is never written, though a worker of its
+// arena allocates through Embree later, in another arena or none.
 
 #ifndef UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_
 #define UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_
@@ -32,6 +39,19 @@ namespace umbra::device::cpu::internal {
 // arena allocated through Embree, less what they freed.
 class EmbreeMemory {
  public:
+  // An account of no bytes, among those Embree may charge until it goes.
+  EmbreeMemory();
+  EmbreeMemory(const EmbreeMemory&) = delete;
+  EmbreeMemory& operator=(const EmbreeMemory&) = delete;
+  EmbreeMemory(EmbreeMemory&&) = delete;
+  EmbreeMemory& operator=(EmbreeMemory&&) = delete;
+  // No longer charged, by any thread, once it returns.
+  ~EmbreeMemory();
+
+  // The number that names it to the threads charged to it: never 0, and
+  // never another account's, even a gone one's.
+  [[nodiscard]] std::uint64_t id() const { return id_; }
+
   // The bytes held now; 0 should frees outnumber allocations, as when a
   // BVH built before the account existed is freed.
   [[nodiscard]] std::uint64_t bytes() const;
@@ -41,13 +61,15 @@ class EmbreeMemory {
   void Add(std::int64_t bytes);
 
  private:
+  // See id().
+  std::uint64_t id_;
   // The sum of what Add counted. Relaxed: it orders nothing else.
   std::atomic<std::int64_t> bytes_{0};
 };
 
 // Charges what Embree allocates and frees on the calling thread to
-// `account`, from now on; to no account when null, and Embree's memory is
-// then not counted.
+// `account`, from now on, for as long as it lives; to no account when null
+// or once it has gone, and Embree's memory is then not counted.
 void ChargeThreadTo(EmbreeMemory* UMBRA_NULLABLE account);
 
 // Sets the memory monitor of Embree's `device`, the process's, once for
