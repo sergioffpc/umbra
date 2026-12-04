@@ -20,17 +20,17 @@ of a release branch), ``changes`` (which jobs a pull request needs), ``image``
 by ``elf``) and ``modules`` (an acyclic target graph). Those of the deps and
 submodules workflows: ``no_sve`` (the SVE instructions of arm64 ELF files),
 ``layer_image`` (the reference of a layer image), ``published`` (whether an
-image is published), ``checkout_submodules``,
-``buildkit_cache`` (BuildKit cache mounts), ``verify_toolchain`` (the toolchain
-image), ``pin_devcontainer`` (the pin commit) and ``bump_submodules`` (the
-submodule bump pull requests). Those of the release workflow: ``release_tag``
-(the release tag), ``release_image`` (the release image's contract), ``sbom``
-(its SBOM), ``release_assets`` (the GitHub Release's assets and notes) and
-``github_release`` (the GitHub Release). Those of the vulnerabilities
-workflow: ``vulnerability_ignores`` (the vulnerabilities its scans ignore)
-and ``release_sbom`` (the SBOM of the latest release's image). ``github``
-writes the annotations and step outputs of GitHub Actions, reads the event
-and runs gh.
+image is published), ``checkout_submodules``, ``buildkit_cache`` (BuildKit
+cache mounts), ``verify_toolchain`` (the toolchain image), ``pin_devcontainer``
+(the pin commit), ``bump_submodules`` (the submodule bump pull requests) and
+``check_downloads`` (the report of the pinned downloads behind upstream). Those
+of the release workflow: ``release_tag`` (the release tag), ``release_image``
+(the release image's contract), ``sbom`` (its SBOM), ``release_assets`` (the
+GitHub Release's assets and notes) and ``github_release`` (the GitHub
+Release). Those of the vulnerabilities workflow: ``vulnerability_ignores``
+(the vulnerabilities its scans ignore) and ``release_sbom`` (the SBOM of the
+latest release's image). ``github`` writes the annotations and step outputs of
+GitHub Actions, reads the event and runs gh.
 
 Only the Python 3 standard library is used, so that the commands that need
 no toolchain also run directly on a CI runner. ``fuzz --oss-fuzz`` runs on

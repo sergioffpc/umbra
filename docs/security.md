@@ -149,7 +149,7 @@ sanitizers or the fuzzers, and CI fails on any finding:
 | Use of uninitialized memory (CWE-457, CWE-908) | Uninitialized-variable warnings are errors; ASan and UBSan. |
 | Uncontrolled resource consumption (CWE-400) | A size limit per message kind and per greeting; timeouts and heartbeats on every connection. |
 | Improper input validation (CWE-20) | Inputs are checked at the boundaries above; errors are values (`std::expected`), so a failure cannot be ignored silently. |
-| Vulnerable or malicious dependencies (CWE-1104, CWE-1357) | Every dependency is a submodule pinned to a release tag and commit, listed with its license in [third_party/versions.md](../third_party/versions.md), which CI checks; GitHub Actions are pinned by commit; the submodules workflow and Dependabot propose updates weekly; OpenSSF Scorecard runs weekly. |
+| Vulnerable or malicious dependencies (CWE-1104, CWE-1357) | Every dependency is a submodule pinned to a release tag and commit, listed with its license in [third_party/versions.md](../third_party/versions.md), which CI checks; GitHub Actions are pinned by commit; the submodules workflow and Dependabot propose updates weekly, and the submodules workflow reports the pinned toolchain downloads (CUDA, OptiX, ISPC, the prebuilt tools) that have a newer release; OpenSSF Scorecard runs weekly. |
 
 The tools and the rules are listed in *Safety rules* of
 [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules) and in *Safety* of

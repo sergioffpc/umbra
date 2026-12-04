@@ -1171,6 +1171,26 @@ what a target checks.
     one, so pre-releases are skipped) and updates its manifest row in the same
     commit, on a `feature/bump-<dep>-<tag>` branch. Dependabot is not used
     for submodules because it follows branch heads, not release tags.
+  - The downloads that the Dockerfiles pin by version and SHA-256 (the
+    NVIDIA stack: CUDA, its components, CCCL, the cuRAND and OptiX headers;
+    ISPC; and the prebuilt tools: git-cliff, git-flow-next, actionlint,
+    ShellCheck, ctcache, tev) get no pull request. The `submodules`
+    workflow's weekly `downloads` job runs
+    `python3 -m forge deps --check-downloads`, which reads each pinned
+    version from its Dockerfile `ARG` and compares it with the newest stable
+    release upstream: GitHub releases (tags for ctcache), and for CUDA the
+    newest `redistrib_<version>.json` of NVIDIA's redist site. It keeps one
+    issue, "Newer toolchain downloads available", labelled `dependencies`:
+    opened when a download is behind, updated in place, closed once all are
+    current. It lists each download's pinned and newest versions with the
+    release notes, and the minimum driver of OptiX, or a link to CUDA's. Run
+    it by hand to see the same report, without the issue. Bump a download by
+    hand: its version and every architecture's SHA-256 in the Dockerfile
+    (`sha256sum` of the downloaded archives), with its row of
+    `third_party/versions.md`, then run the deps workflow on the branch. A
+    newer CUDA or OptiX is a deliberate decision: it raises the minimum
+    NVIDIA driver of every GPU host, and CI has no GPU, so a green pull
+    request proves only that the GPU module compiles.
   - Pull requests opened by the workflow start no workflow runs. Run the
     deps workflow on the branch: it builds and pins the image, then
     dispatches CI on the branch (see below). The workflow needs the

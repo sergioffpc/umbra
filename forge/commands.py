@@ -164,6 +164,8 @@ class Options:
         base: The base branch of the pull requests of deps
             --bump-submodules.
         pr_label: Their label.
+        issue_label: The label of the report issue that deps
+            --check-downloads keeps; empty to only print the report.
         checkout_submodules: The image layer whose submodules deps
             --checkout-submodules checks out.
         touch: Whether deps --checkout-submodules gives the files of each
@@ -238,6 +240,7 @@ class Options:
     branch: str | None = None
     base: str = ""
     pr_label: str = ""
+    issue_label: str = ""
     checkout_submodules: str = ""
     touch: bool = False
     vulnerability_ignores: bool = False
@@ -872,6 +875,14 @@ def release_sbom(options: Options) -> list[Step]:
             ["--output", options.release_sbom, "--arch", options.arch or ""],
         )
     ]
+
+
+def check_downloads(options: Options) -> list[Step]:
+    """Returns the step that reports the pinned downloads behind upstream."""
+    issue = (
+        ["--issue-label", options.issue_label] if options.issue_label else []
+    )
+    return [Call("forge.check_downloads", issue)]
 
 
 def checkout_submodules(options: Options) -> list[Step]:
@@ -1694,8 +1705,8 @@ CI = Command(
 
 DEPS = Command(
     "deps",
-    "Check and update the dependencies: the third-party submodules and the"
-    " deps image pin.",
+    "Check and update the dependencies: the third-party submodules, the"
+    " pinned downloads and the deps image pin.",
     (
         Flavor(
             "Check the third-party versions manifest against the submodules,"
@@ -1804,6 +1815,30 @@ DEPS = Command(
                 " first release, whose scan is then skipped."
             ),
             ci=True,
+        ),
+        Flavor(
+            "Report the pinned toolchain downloads that have a newer stable"
+            " release upstream.",
+            check_downloads,
+            "--check-downloads",
+            flag=switch(
+                "--check-downloads", "", "compare the pinned downloads"
+            ),
+            args=(
+                value(
+                    "--issue-label",
+                    "issue_label",
+                    "also open, update or close the report issue, labelled"
+                    " NAME, created when missing",
+                    "NAME",
+                ),
+            ),
+            details="The downloads are those that docker/toolchain.Dockerfile"
+            " and docker/deps.Dockerfile pin by version and SHA-256: CUDA, its"
+            " components, OptiX, ISPC and the prebuilt tools. It only"
+            " reports, and exits 0 whether or not one is behind; 1 when an"
+            " upstream cannot be read. --issue-label needs"
+            " GITHUB_REPOSITORY and gh.",
         ),
         Flavor(
             "Check out the submodules of a layer image.",

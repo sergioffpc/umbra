@@ -5,6 +5,17 @@ CI checks that each row matches the submodule commit recorded in the
 repository and that each license is on the allow-list. Update the row in the
 same commit that moves a submodule.
 
+The downloads below that the Dockerfiles pin by version and SHA-256 (the
+build-time downloads, the NVIDIA stack and the prebuilt tools, with the
+toolchain image's own tools: git-cliff, git-flow-next, actionlint, ShellCheck
+and ctcache) are watched, not bumped: the `submodules` workflow's weekly
+`python3 -m forge deps --check-downloads` compares each Dockerfile `ARG` with
+the newest stable release upstream and reports those behind in one issue
+labelled `dependencies`. Each is bumped by hand, its version and SHA-256 in
+the Dockerfile in the same commit as its row here; CUDA and OptiX only by a
+deliberate decision, since each raises the minimum NVIDIA driver of the GPU
+hosts. The Ubuntu packages follow the image's Ubuntu release.
+
 Columns: `Path` is the submodule path, `Tag` the upstream release tag,
 `Commit` the full commit the tag points to, and `License` an SPDX license
 expression.
