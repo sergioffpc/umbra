@@ -2,5 +2,6 @@
 # Copyright The Umbra Authors
 
 umbra_add_test(umbra_render_tests SOURCES buffer_layout_test.cc hints_test.cc
-               render_vars_test.cc stage_identity_test.cc DEPENDS
+               outputs_test.cc render_vars_test.cc stage_identity_test.cc
+               DEPENDS
                render)
