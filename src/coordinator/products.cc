@@ -31,7 +31,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/device/image.h"
-#include "umbra/ext/usd/render_settings.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/render/outputs.h"
 #include "umbra/render/render_product.h"
 #include "umbra/render/render_vars.h"

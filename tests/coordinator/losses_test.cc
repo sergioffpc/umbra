@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fake_render_node.h"
@@ -330,8 +331,45 @@ TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFilmIsLost) {
   ExpectFoldedOnce(*figures, 3);
 }
 
+// A render node that has sent no film yet, so has no rate, is lost all
+// the same once it holds passes and sends no film for longer than 3·T,
+// though it heartbeats: its passes return.
+TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFirstFilmIsLost) {
+  CoordinatorRun run(2, 1, std::chrono::milliseconds(1000));
+  FakeRenderNode hung(run.network(), 1, 0, "render-01");
+  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(hung.Join().has_value());
+  ASSERT_EQ(hung.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(hung.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  other.SendFilm(0, 1, 2);
+  // Within 3·T: still in the run.
+  for (int second = 0; second < 3; ++second) {
+    run.clock().Advance(std::chrono::milliseconds(1000));
+    hung.Beat(0);
+    other.Beat(0);
+  }
+  EXPECT_TRUE(hung.StaysQuiet());
+  // Beyond it: lost, though heard a moment ago.
+  run.clock().Advance(std::chrono::milliseconds(500));
+  other.Beat(0);
+  EXPECT_EQ(hung.Next().kind, MessageKind::kNone);
+  EXPECT_EQ(other.Ask(0), (Passes{0, 1}));
+  other.SendFilm(0, 0, 1);
+  EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+}
+
 // Without a cluster, losing the last render node fails the run, naming
-// it: here, silent for 5 s.
+// it: here, silent for 5 s while it holds a pass, which a round of the
+// coordinator may find first as no film for over 3·T.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorRun run(2, 1, std::chrono::milliseconds(1000));
   FakeRenderNode silent(run.network(), 1, 0, "render-01");
@@ -346,8 +384,10 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   EXPECT_NE(figures.error().message().find("render node 1 (render-01)"),
             std::string::npos)
       << figures.error().message();
-  EXPECT_NE(figures.error().message().find("sent nothing"), std::string::npos)
-      << figures.error().message();
+  const std::string_view message = figures.error().message();
+  EXPECT_TRUE(message.find("sent nothing") != std::string::npos ||
+              message.find("sent no film") != std::string::npos)
+      << message;
 }
 
 // With a cluster, the run waits for a render node once it has lost the

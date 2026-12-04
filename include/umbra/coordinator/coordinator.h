@@ -38,17 +38,19 @@
 // passes while it holds fewer than its devices that fit the frame
 // (kCommitted); the coordinator answers whichever render node asks, in the
 // order the requests come, with a block of the oldest product of the
-// current frame not yet folded whole: a range of consecutive passes,
-// returned ones first, those the render node renders in T at its rate on
-// that product, at least one, at most those left. No pass is kept for a
-// render node, slow or fast: which ones are slow is for the figures to
-// show. When that product has no pass left to hand out, the request waits:
-// a render node holding passes of it may be lost, and its passes then
-// answer it. Once every pass of the product is folded, none can come back,
-// and an empty block of it goes to every render node, which ends the
-// product, and those before it, there; the requests that waited are then
-// answered from the next product, or wait for the next frame's
-// announcement once every product is folded. A render node's device that
+// current frame that has passes to hand out: a range of consecutive
+// passes, returned ones first, those the render node renders in T at its
+// rate on that product, at least one, at most those left. No pass is kept
+// for a render node, slow or fast: which ones are slow is for the figures
+// to show. A product whose passes are all handed out holds up no request:
+// its render node's devices move on to the next product while its last
+// films come, and go back to it if passes of it return. When the frame has
+// no pass left to hand out, the request waits: a render node holding
+// passes may be lost, and its passes then answer it, or the next frame's
+// announcement does. Once every pass of a product is folded, none can come
+// back, and an empty block of it goes to every render node, which ends
+// that product alone there; a render node that joins after it is told as
+// it first asks. A render node's device that
 // waits for passes sends what it rendered at once
 // (include/umbra/remote/render_node.h), so that a product's end waits for
 // its last batches only.
@@ -72,13 +74,17 @@
 // passes of its ranges, and a pass computes the same on any device, so
 // folding the films into the product frame's film as they arrive, each
 // weighted by its passes, gives the mean of every pass rendered, the image
-// a local render gives, up to the rounding of the merge, in any order. Each
+// one render node rendering every pass gives, up to the rounding of the
+// merge, in any order. Each
 // product holds two films for the run, reserved at its start for the
 // product's largest frame, into which the partial films fold chunk by
 // chunk, and a render node sends a film only once the coordinator lets it,
 // one at a time per product (include/umbra/coordinator/film_fold.h). A
 // product frame is done once its film holds every pass; a film that would
-// fold a pass a second time fails the run.
+// fold a pass a second time fails the run. Its file records how its camera
+// saw the frame, worldToCamera and worldToNDC, as the first render node to
+// commit the frame gave them (kCommitted): the coordinator, which holds no
+// scene, evaluates no camera.
 //
 // Frames one after another. Once every product of frame N is done, frame
 // N+1 is announced (kFrame), with its products' paths, and N is denoised
@@ -239,13 +245,22 @@ struct RunRequest {
   // default time. At least one.
   std::vector<std::optional<double>> frames;
   // T: how often a render node sends a partial film of a product frame,
-  // which blocks are sized to keep it busy for; the loopback's, 1 s, by
-  // default.
+  // which blocks are sized to keep it busy for: `film_interval` for one
+  // that connects over the loopback, from the coordinator's machine, 1 s
+  // by default, and `network_film_interval` for one beyond it, 30 s by
+  // default. A film costs the network more than the loopback, and a short
+  // T on a network spends it on films; on the loopback, a short T keeps
+  // the display and the checkpoints close behind the render.
   std::chrono::duration<double> film_interval{1.0};
+  std::chrono::duration<double> network_film_interval{30.0};
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;
-  // Called as each frame's write starts, if set.
+  // Called as each frame's write starts, if set. umbra sets none: it is
+  // the tests' seam, which hold a frame's write to see the next frame's
+  // folds of its products wait for their films, a moment nothing else
+  // outside the run can reach, since the write runs on a thread of its
+  // own and takes what time it takes.
   FrameWriting writing;
   // Called with each frame's report, if set.
   FrameEnded frame_ended;

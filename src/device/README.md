@@ -59,19 +59,12 @@ Public headers (`include/umbra/device/`):
   with, which counts each batch in the product's progress phase and, when
   the device's `BatchLog` records, keeps its first pass, passes and time
   there. The counter takes no lock: a device that finds every pass taken
-  is done. `Stop` ends the product early, as a run suspends or is
-  cancelled. A `PassFeed` can stand between the counter and the devices: a
-  counter made over one hands out the feed's passes instead of its own,
-  which is how a worker of a distributed render feeds its devices the
-  blocks of passes it receives (`include/umbra/remote/blocks.h`). A
-  `PassFeed` can also follow the counter, `ContinueWith`, for the devices
-  to take from once every pass is taken: on a coordinator, the returned
-  ranges of the workers that left, which live in the `remote` module's
-  `ReturnedPasses` (`include/umbra/remote/returned_passes.h`), not in the
-  counter. The counter keeps the feed that follows it until it is
-  destroyed, since a device may take from it until it has left the
-  product. A counter made from the passes a checkpoint holds hands out
-  only the others. A feed about to wait for passes first has the device
+  is done. `Stop` ends the product early, as a device's failure does. A
+  `PassFeed` can stand between the counter and the devices: a counter made
+  over one hands out the feed's passes instead of its own, which is how a
+  render node feeds its devices the blocks of passes it receives
+  (`include/umbra/remote/blocks.h`). A counter made from the passes a
+  checkpoint holds hands out only the others. A feed about to wait for passes first has the device
   hand its film over (`FeedIdle`, `FilmHandOff::BeforeWait`), so that on
   a render node the passes it rendered go while it waits.
 - `pass_ranges.h`: `PassRanges`, the passes a film holds, as sorted,
@@ -81,29 +74,22 @@ Public headers (`include/umbra/device/`):
   render pass writes after the render.
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
-  after a batch when a display or a checkpoint raises a `CopyRequest`,
-  which says who raised it (`CopyAsker`), ringing the request's bell as
-  it answers it, and `MergeFilms`
-  merges the devices' films into the render buffers, the mean of their
+  after a batch when a render node's partial film raises a `CopyRequest`,
+  and `MergeFilms` merges the devices' films into the render buffers, the mean of their
   means weighted by their passes, in the devices' order, with the ranges
   of the passes merged
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
   `MergeFilm` merges one film into render buffers already holding a merge
-  of others, the step `MergeFilms` repeats, and which the coordinator of a
-  distributed render folds its workers' films with. On a render node, a
+  of others, the step `MergeFilms` repeats, and which the coordinator folds
+  the render nodes' partial films with. On a render node, a
   `FilmSchedule` in the frame parameters makes the hand-off swap and zero:
   the device hands its film over when a partial film is due and restarts
   it at zero passes, `HostFilm::Add` adds each hand-over to what the host
   holds, and `TakeFilms` merges and empties them.
-- `remote_workers.h`: `RemoteWorkers`, what a render needs, besides a
-  `Device`, of the device that drives the workers of a distributed render
-  (`include/umbra/remote/workers.h`), which renders several products at
-  once, and the bell it rings as passes come back.
 - `device_threads.h`: `OnEachDevice`, how every device commits and
   renders at the same time, each on a host thread of its own, with the
   first failure in the devices' order reported after every device has
-  finished. The render delegate drives its devices with it, and a worker
-  of a distributed render its own.
+  finished. The render delegate drives a render node's devices with it.
 - `commit_figures.h`: `CommitFigures`, what a device counts of its own
   commit: the bytes its allocations hold after it, those it copied, its
   bottom-level structures kept, refitted and rebuilt, its top level's

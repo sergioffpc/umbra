@@ -8,9 +8,9 @@
 // 1. A settings prim with no products renders one implicit product, named
 //    after the scene's file, of one half-float color var.
 // 2. Every other product needs orderedVars and a Camera; its camera is
-//    indexed, so that the devices hold it, and its file, the frame number
-//    expanded and resolved against the render's directory unless
-//    absolute, is prepared for writing.
+//    indexed, so that the devices hold it, and its file, which names it in
+//    the render's lines, has the frame number expanded; the coordinator
+//    writes it, on its own machine.
 // 3. Each var is matched to the quantity umbra renders for it by its
 //    sourceType and sourceName; a var with none is left out, and an lpe or
 //    primvar var is kept but stays 0. A primvar var takes as many channels
@@ -268,12 +268,8 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
   if (!camera.has_value()) {
     return std::unexpected(camera.error());
   }
-  std::string file = render::InDirectory(
-      inputs_->directory,
-      render::ExpandFrame(product.name.GetString(), inputs_->frame));
-  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
-    return std::unexpected(prepared.error());
-  }
+  std::string file =
+      render::ExpandFrame(product.name.GetString(), inputs_->frame);
   RenderProduct converted =
       Framed(std::move(file), *camera, ProductBase(product));
   converted.path = product.productPath.GetString();
@@ -300,12 +296,8 @@ std::expected<RenderProduct, Error> ProductConverter::Convert(
 
 std::expected<RenderProduct, Error> ProductConverter::Implicit(
     const RenderSettingsPrim& settings, device::CameraId camera) {
-  std::string file = render::InDirectory(
-      inputs_->directory,
-      render::ImplicitProductFile(inputs_->scene_path, inputs_->frame));
-  if (auto prepared = render::PrepareOutput(file); !prepared.has_value()) {
-    return std::unexpected(prepared.error());
-  }
+  std::string file =
+      render::ImplicitProductFile(inputs_->scene_path, inputs_->frame);
   RenderProduct product = Framed(std::move(file), camera, settings.base());
   product.path = inputs_->settings.GetString();
   product.vars.push_back({

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a message crosses a connection between a coordinator and a worker: as
-// a frame, a header of the payload's length and the message's kind followed
+// How a message crosses a connection between a coordinator and a render node:
+// as a frame, a header of the payload's length and the message's kind followed
 // by the payload (docs/adr/0022-remote-devices-are-reached-over-tcp.md).
 //
 // A TCP connection is a stream of bytes, not of messages (RFC 9293,

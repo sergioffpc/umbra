@@ -17,17 +17,18 @@ the buffers its kernels shade from, in its own memory
 _Avoid:_ scene
 
 **Render delegate**:
-umbra's Hydra render delegate, `src/delegate`: its prims sync the stage into
-host copies, it commits them to every device, and it renders each render
-product through a render pass of its own
+umbra's Hydra render delegate, `src/delegate`, a render node's renderer: its
+prims sync the stage into host copies, it commits them to every device of
+the render node, and it renders each render product through a render pass
+of its own
 (docs/adr/0012-umbra-is-a-hydra-renderer.md,
-docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
+docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
+docs/adr/0035-only-the-render-node-renders.md).
 
 **Session**:
-A stage opened for rendering: the render delegate rendering it frame by
-frame on the devices, from the stage's load to its last frame written
-(docs/adr/0012-umbra-is-a-hydra-renderer.md).
-_Avoid:_ session for a worker's place in a cluster (its session id)
+A stage a render node opened for rendering: the render delegate rendering
+it frame by frame on the render node's devices, from the stage's load to
+the run's end (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
 **Host copy**:
 What a prim of the render delegate converts its sync into, in umbra's
@@ -41,9 +42,10 @@ what changed in each (docs/adr/0013-devices-render-from-their-own-memory.md).
 
 **Commit**:
 The hand-off of a frame's change set to a device, which applies it to its
-render data when it moves to that frame
+render data once the render node commits the frame, as its coordinator
+announces it
 (docs/adr/0013-devices-render-from-their-own-memory.md,
-docs/adr/0027-devices-run-one-frame-ahead.md).
+docs/adr/0036-frames-render-one-after-another.md).
 
 **Ledger**:
 The render delegate's record of what the devices hold after the last
@@ -88,9 +90,9 @@ and what it does between two batches, is not on it
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
-render product's data window, with the ranges of passes it holds. Once the
-devices are done, the films are merged into the render buffers, weighted by
-their counts of passes
+render product's data window, with the ranges of passes it holds. The
+devices' films are merged into partial films, and the coordinator folds
+those into the product's film, each weighted by its count of passes
 (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 **Pass ranges**:
@@ -100,18 +102,28 @@ copied while the devices render knows exactly the passes it holds.
 _Avoid:_ pass count, for which passes
 
 **Display**:
-What shows the render products while they render, the whole data window
-every few hundred milliseconds, merged from copies of the devices' films,
-from a host thread of its own: tev, with `--display`
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md). On a
-distributed render, the coordinator's folded film, after each fold.
+What shows the render products while they render, the whole data window,
+the coordinator's folded film after each fold: tev, with `--display`
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
 
 ## Distributed renders
 
 **Cluster**:
-One coordinator and the workers that render for it, named by a string that
-both take with `--cluster`
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+One coordinator and the render nodes that render for it, named by a string
+that both take with `--cluster`
+(ADR 0024,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). Its
+machines are one resource, as the literature's cluster is (Pfister, *In
+Search of Clusters*): they share each frame's sample passes, so that each
+frame renders sooner.
+_Avoid:_ farm, for this
+
+**Render farm**:
+Machines that each render frames of their own, in runs of their own, with
+`--frames=A..B` on each: a task farm (Cole, *Algorithmic Skeletons*), which
+renders more frames in an hour but none of them sooner. Its machines may be
+clusters.
+_Avoid:_ cluster, for this
 
 **Build**:
 One version of umbra built from one commit. Every machine of a cluster runs
@@ -119,19 +131,23 @@ the same build, and a run is resumed by the build that suspended it
 (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
 
 **Coordinator**:
-The machine of a cluster that runs Hydra, the render pass and the render
-buffers, holds the counter of sample passes and merges the films; it
+What orchestrates a render, `umbra render`: it reads the render settings,
+hands out blocks of sample passes, folds the films, denoises and writes. It
+has no devices, runs no sync and holds no scene; with `--cluster` it
 announces its cluster by mDNS
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
-docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 
-**Worker**:
-A process of umbra, `umbra worker`, that renders on its machine's devices
-for the coordinator of its cluster, from the change sets it sends; it lives
-on from one coordinator to the next
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md,
-docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
-_Avoid:_ node, render node, server
+**Render node**:
+A process of umbra that opens the stage itself and renders the blocks of
+sample passes its coordinator hands it on its machine's devices, sending
+back partial films: `umbra render-node`, which lives on from one
+coordinator of its cluster to the next, or the child of `umbra render`'s
+fork, which serves its parent's run alone
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+"Node" is never written alone.
+_Avoid:_ worker, node, server
 
 **Stage identity**:
 What makes two processes render the same scene: the SHA-1 of each layer of
@@ -141,49 +157,11 @@ of the stage it opened is its own, and a checkpoint records the layers'
 digests (docs/adr/0035-only-the-render-node-renders.md).
 
 **Block of passes**:
-A range of sample passes a worker takes from the coordinator's counter at
-once, large enough to keep its devices busy for about half a second. Its
-devices take their batches from its blocks, and it asks for the next block
-before they run out
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md).
-
-**Session id**:
-A worker's number in its coordinator's run, given as it connects, from 1
-up; 0 stands for the coordinator's own devices. The films of a product
-merge in its order
-(docs/adr/0022-remote-devices-are-reached-over-tcp.md).
-
-**Snapshot**:
-The change set of the whole stage as of the oldest frame in progress, every
-prim added, that a worker joining a run in progress commits first; the
-change sets of later frames and commits follow it. The coordinator takes
-it from its own copy of the stage, kept by the device that stands for its
-workers (docs/adr/0024-workers-find-their-coordinator-by-mdns.md): the
-first change set as it was sent, until a later one applies.
-
-**Returned range**:
-Sample passes of a block the coordinator handed out and must hand out
-again: the passes a worker that leaves did not render, the rest of the
-block it was rendering and every block after it, and those of a worker
-that fails that are in no film taken in. They join a list the
-coordinator keeps beside the product's counter. A worker that asks for a
-block takes a returned range before new passes, and a device of the
-coordinator takes one once the counter has no new pass, coming back to the
-product for it when it has already left it, its render data rebuilt to the
-product's frame when no device holds that frame any more
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md,
-docs/adr/0027-devices-run-one-frame-ahead.md). In a run of render nodes
-(docs/adr/0035-only-the-render-node-renders.md), every pass a render node
-lost or gone held, handed to it and in no film folded, returns to its
-product frame's ledger, and the next block asked for takes it first; a
-product frame ends on the render nodes only once every pass of it is
-folded, so that one of them is still there to take it.
-
-**Stint**:
-A worker's return to a product it has left, to render passes returned to
-that product: a product of a number of its own that shares the earlier one's
-passes, whose film joins the worker's earlier film of that product before
-the merge (docs/adr/0027-devices-run-one-frame-ahead.md).
+A range of sample passes of one product frame that the coordinator hands
+one render node at once, as many as the render node renders in its
+partial-film interval at the rate measured from its films. Its devices take
+their batches from its blocks, and it asks for the next block before they
+run out (docs/adr/0035-only-the-render-node-renders.md).
 
 ## What umbra renders
 
@@ -291,11 +269,11 @@ belongs to umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ output directory, render folder
 
 **Frame in progress**:
-A frame of a run that a device has committed and that is not finished,
-its products not all merged and written: the oldest such frame, and the
-next, which the devices that found no pass left in the oldest have moved
-to, so a run has two at most
-(docs/adr/0027-devices-run-one-frame-ahead.md).
+A frame of a run that is started and not finished: on the coordinator, the
+frame whose passes it hands out and folds, and which a checkpoint holds;
+on a render node, the frame its devices render, and the next, synced on
+the host ahead of them, so a render node has two at most
+(docs/adr/0036-frames-render-one-after-another.md).
 _Avoid:_ frame in flight
 
 **Checkpoint**:
@@ -303,12 +281,11 @@ The one file that holds a run's frames in progress, their films and the
 passes they hold, with the run's identity, from which a suspended or
 failed run is resumed
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
-_Avoid:_ snapshot (a worker's snapshot is a change set)
+_Avoid:_ snapshot
 
 **Suspend**:
-Stopping a running run so that it can be resumed: its devices finish the
-batch each renders, and its frames in progress are written to its checkpoint;
-in a distributed render, every render node is asked to stop and sends its
+Stopping a running run so that it can be resumed: every render node is
+asked to stop, its devices finish the batch each renders and it sends its
 films, and the coordinator writes the checkpoint from its own
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ pause, for a run that ends its process
@@ -499,9 +476,9 @@ contributor signs off on each commit, with `git commit -s`.
 
 **DNS-SD**:
 DNS-based service discovery (RFC 6763): finding the instances of a service
-through their PTR, SRV and TXT records. Over mDNS, a worker finds its
+through their PTR, SRV and TXT records. Over mDNS, a render node finds its
 coordinator by it
-(docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+(ADR 0024).
 
 **DOI**:
 Digital object identifier: the persistent identifier of a paper, resolved
@@ -623,7 +600,7 @@ of its frames, in cd/m², which an HDR10 player reads to tone-map it.
 **mDNS**:
 Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
 the local link, with no DNS server. A coordinator announces its cluster by
-it (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+it (ADR 0024).
 
 **MIS**:
 Multiple importance sampling: combining samples drawn from several

@@ -39,7 +39,6 @@ umbra_add_module(
   commit_warnings.cc
   device_lines.cc
   dicing.cc
-  frame_progress.cc
   frame_render.cc
   frames_in_progress.cc
   host_copy.cc
@@ -53,6 +52,7 @@ umbra_add_module(
   mesh_prim.cc
   motion.cc
   motion_samples.cc
+  node_stage.cc
   render_pass.cc
   render_settings_prim.cc
   render_task.cc
@@ -69,6 +69,7 @@ umbra_add_module(
   device
   ext::ocio
   ext::usd
+  remote
   render
   LINK
   Imath::Imath

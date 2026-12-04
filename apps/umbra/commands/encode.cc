@@ -37,8 +37,9 @@ using core::ErrorCode;
 struct EncodeRequest {
   // The path of the USD file the run rendered, as given; viewing argv.
   std::string_view scene;
-  // The RenderSettings prim of --settings, or the stage's.
-  delegate::LoadOptions options;
+  // The RenderSettings prim of --settings, or empty for the stage's;
+  // viewing argv.
+  std::string_view settings;
   // The root of the run directories, of --root, or kDefaultRoot; viewing
   // argv or static.
   std::string_view root = resume::kDefaultRoot;
@@ -57,11 +58,7 @@ std::expected<EncodeRequest, Error> ParseEncode(
   }
   EncodeRequest request{
       .scene = *scene,
-      .options =
-          {
-              .settings = std::string(encode.Value("settings")),
-              .directory = {},
-          },
+      .settings = encode.Value("settings"),
       .root = encode.Count("root") > 0 ? encode.Value("root")
                                        : resume::kDefaultRoot,
       .overwrite = encode.Count("overwrite") > 0 ? resume::Overwrite::kYes
@@ -144,7 +141,7 @@ struct EncodePlan {
 // fails: a usage error for a run or frames it refuses, a failure when the
 // scene or a file cannot be read.
 std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
-  const auto plan = delegate::ReadRenderPlan(request.scene, request.options);
+  const auto plan = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!plan.has_value()) {
     return std::unexpected(Failure(plan.error()));
   }

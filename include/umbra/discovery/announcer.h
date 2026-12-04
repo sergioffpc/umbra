@@ -11,7 +11,7 @@
 // include/umbra/discovery/cluster.h.
 //
 // Each socket sends the instance with its own interface's address as the A
-// record, the address a worker on that link reaches the coordinator at
+// record, the address a render node on that link reaches the coordinator at
 // (RFC 6762, section 15).
 //
 // Sources:
@@ -45,7 +45,7 @@ namespace umbra::discovery {
 struct Service {
   // The cluster's name, which CheckClusterName accepts.
   std::string_view cluster;
-  // The TCP port the coordinator listens on for its workers' control
+  // The TCP port the coordinator listens on for its render nodes' control
   // connections, from 1 to 65535.
   std::uint16_t port = 0;
   // The version of the protocol of

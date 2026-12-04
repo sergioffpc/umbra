@@ -20,20 +20,20 @@
 // 2. Only when it holds nothing, poll for at most the wait, then take what
 //    arrived. A read of 0 bytes is the end of the stream.
 //
-// The data connection's buffers, each in turn:
+// The connection's buffers, each in turn:
 // 1. Read the kernel's limits: how far Linux grows the buffer by itself,
 //    the last value of net.ipv4.tcp_wmem or tcp_rmem, and how large a
 //    program may set it, net.core.wmem_max or rmem_max.
-// 2. When Linux grows it to kDataBufferBytes by itself, leave it: a buffer
+// 2. When Linux grows it to kBufferBytes by itself, leave it: a buffer
 //    a program sets no longer grows, so setting it could only cap it.
-// 3. Otherwise set it to kDataBufferBytes when the program's limit allows
+// 3. Otherwise set it to kBufferBytes when the program's limit allows
 //    it, and leave it to Linux when not, or when a limit cannot be read.
 // 4. Log the sizes the socket ends with.
 //
 // The link's state reads the socket's TCP_INFO, and the same limits again:
-// the ceiling of a data connection's buffer is kDataBufferBytes when step 3
+// the ceiling of a connection's buffer is kBufferBytes when step 3
 // sets it, and else as far as Linux grows it by itself. Below
-// kDataBufferBytes, the kernel caps what umbra wants.
+// kBufferBytes, the kernel caps what umbra wants.
 
 #include "tcp_connection.h"
 
@@ -59,6 +59,7 @@
 #include <span>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/tcp_transport.h"
@@ -73,7 +74,7 @@ using core::Error;
 using core::ErrorCode;
 
 // The connections a listening socket queues before it accepts them: a
-// cluster's workers may all connect at once.
+// cluster's render nodes may all connect at once.
 constexpr int kBacklog = 128;
 
 // The value of a socket option that is on.
@@ -185,14 +186,14 @@ std::optional<BufferLimits> ReadLimits(std::string_view settable,
   return BufferLimits{.settable = *most, .grown = *tuned};
 }
 
-// Whether a data connection sets a buffer under `limits` itself: Linux
-// would not grow it to kDataBufferBytes by itself, and lets a program set
+// Whether a connection sets a buffer under `limits` itself: Linux
+// would not grow it to kBufferBytes by itself, and lets a program set
 // it that large.
 bool IsSetByUmbra(const BufferLimits& limits) {
-  return limits.grown < kDataBufferBytes && limits.settable >= kDataBufferBytes;
+  return limits.grown < kBufferBytes && limits.settable >= kBufferBytes;
 }
 
-// The largest a data connection's buffer grows under `limits`: what umbra
+// The largest a connection's buffer grows under `limits`: what umbra
 // sets it to, or else as far as Linux grows it by itself; none when the
 // limits cannot be read.
 std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
@@ -200,20 +201,20 @@ std::optional<std::uint64_t> Ceiling(std::optional<BufferLimits> limits) {
     return std::nullopt;
   }
   const std::int64_t ceiling =
-      IsSetByUmbra(*limits) ? kDataBufferBytes : limits->grown;
+      IsSetByUmbra(*limits) ? kBufferBytes : limits->grown;
   return ceiling < 0 ? 0 : static_cast<std::uint64_t>(ceiling);
 }
 
 // Sets the buffer `option` (SO_SNDBUF or SO_RCVBUF) of `socket` to
-// kDataBufferBytes when Linux would not grow it that far by itself and lets
+// kBufferBytes when Linux would not grow it that far by itself and lets
 // a program set it that large; see the file's description.
 std::expected<void, Error> SizeBuffer(int socket, int option,
                                       std::optional<BufferLimits> limits) {
   if (!limits.has_value() || !IsSetByUmbra(*limits)) {
     return {};
   }
-  if (setsockopt(socket, SOL_SOCKET, option, &kDataBufferBytes,
-                 sizeof(kDataBufferBytes)) != 0) {
+  if (setsockopt(socket, SOL_SOCKET, option, &kBufferBytes,
+                 sizeof(kBufferBytes)) != 0) {
     return std::unexpected(SocketError("setsockopt", errno));
   }
   return {};
@@ -230,8 +231,8 @@ int BufferSize(int socket, int option) {
   return size;
 }
 
-// Sizes the data connection's buffers; see the file's description.
-std::expected<void, Error> SizeDataBuffers(int socket) {
+// Sizes the connection's buffers; see the file's description.
+std::expected<void, Error> SizeBuffers(int socket) {
   if (auto sized = SizeBuffer(socket, SO_SNDBUF,
                               ReadLimits("core/wmem_max", "ipv4/tcp_wmem"));
       !sized.has_value()) {
@@ -243,7 +244,7 @@ std::expected<void, Error> SizeDataBuffers(int socket) {
     return sized;
   }
   UMBRA_LOG_DEBUG(kCluster,
-                  "data connection buffers: {} bytes to send, {} to "
+                  "connection buffers: {} bytes to send, {} to "
                   "receive, as the kernel reports them, its bookkeeping "
                   "included",
                   BufferSize(socket, SO_SNDBUF), BufferSize(socket, SO_RCVBUF));
@@ -322,6 +323,30 @@ std::expected<bool, Error> IsReadableWithin(int socket,
   return *ready;
 }
 
+std::expected<std::optional<int>, Error> FirstReadableWithin(
+    std::span<const int> sockets, std::chrono::nanoseconds wait) {
+  std::vector<pollfd> ready;
+  ready.reserve(sockets.size());
+  for (const int socket : sockets) {
+    ready.push_back({.fd = socket, .events = POLLIN, .revents = 0});
+  }
+  for (;;) {
+    const int count = poll(ready.data(), ready.size(), PollMilliseconds(wait));
+    if (count > 0) {
+      break;
+    }
+    if (count == 0) {
+      return std::nullopt;
+    }
+    if (errno != EINTR) {
+      return std::unexpected(SocketError("poll", errno));
+    }
+  }
+  const auto first = std::ranges::find_if(
+      ready, [](const pollfd& socket) { return socket.revents != 0; });
+  return first == ready.end() ? std::nullopt : std::optional(first->fd);
+}
+
 std::expected<void, Error> ConnectWithin(int socket, const Endpoint& endpoint,
                                          std::chrono::milliseconds timeout) {
   const sockaddr_in address = ToSockaddr(endpoint);
@@ -341,14 +366,15 @@ std::expected<void, Error> ConnectWithin(int socket, const Endpoint& endpoint,
   return {};
 }
 
-std::expected<void, Error> SetRoleOptions(int socket, ConnectionRole role) {
+std::expected<void, Error> SetLinkOptions(int socket) {
   if (auto kept = KeepAlive(socket); !kept.has_value()) {
     return kept;
   }
-  if (role == ConnectionRole::kData) {
-    return SizeDataBuffers(socket);
+  if (auto set = SetOption(socket, IPPROTO_TCP, TCP_NODELAY, kOn);
+      !set.has_value()) {
+    return set;
   }
-  return SetOption(socket, IPPROTO_TCP, TCP_NODELAY, kOn);
+  return SizeBuffers(socket);
 }
 
 std::expected<Endpoint, Error> PeerOf(int socket) {

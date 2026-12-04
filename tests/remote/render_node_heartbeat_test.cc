@@ -128,7 +128,7 @@ cluster::Received Next(cluster::Connection& connection) {
 TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{
-      .session = 1, .peer = {}, .control = std::move(pair.worker), .data = {}};
+      .session = 1, .peer = {}, .control = std::move(pair.render_node)};
   SteppedClock clock;
   RunEnd end = RunEnd::kCoordinatorLost;
   std::thread serving([&] {

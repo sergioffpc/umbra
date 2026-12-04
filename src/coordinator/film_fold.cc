@@ -7,7 +7,9 @@
 //
 // 1. The films are allocated whole at Reserve, and zeroed, so that their
 //    pages are the process's before the run starts; a size beyond what a
-//    vector can hold, or memory the system refuses, fails there.
+//    vector can hold, or beyond the machine's memory, fails there, before
+//    any allocation: built without exceptions, the coordinator cannot catch
+//    an allocation the system refuses, which ends it.
 // 2. A chunk's bytes lie in a received message, at whatever alignment its
 //    header left them: each float is copied out of them before it is read.
 // 3. A chunk folds into the second film the floats it carries, at the
@@ -16,6 +18,8 @@
 
 #include "umbra/coordinator/film_fold.h"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -23,11 +27,10 @@
 #include <cstdint>
 #include <expected>
 #include <format>
-#include <new>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <span>
-#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,6 +45,17 @@ namespace {
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 
+// The machine's physical memory, in bytes; the largest number when it
+// cannot be read.
+std::uint64_t MachineMemoryBytes() {
+  const std::int64_t pages = sysconf(_SC_PHYS_PAGES);
+  const std::int64_t page = sysconf(_SC_PAGE_SIZE);
+  if (pages <= 0 || page <= 0) {
+    return std::numeric_limits<std::uint64_t>::max();
+  }
+  return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
+}
+
 // A refusal of what a film of the product cannot be: kInvalidArgument.
 Error Refused(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
@@ -53,20 +67,15 @@ std::expected<FilmFold, Error> FilmFold::Reserve(std::uint64_t floats) {
   const Error refused(
       ErrorCode::kOutOfRange,
       std::format("cannot reserve two films of {} floats", floats));
-  if (floats > std::vector<float>{}.max_size()) {
+  if (floats > std::vector<float>{}.max_size() / 2 ||
+      2 * floats * sizeof(float) > MachineMemoryBytes()) {
     return std::unexpected(refused);
   }
-  try {
-    const auto size = static_cast<std::size_t>(floats);
-    return FilmFold({
-        std::vector<float>(size, 0.0F),
-        std::vector<float>(size, 0.0F),
-    });
-  } catch (const std::bad_alloc&) {
-    return std::unexpected(refused);
-  } catch (const std::length_error&) {
-    return std::unexpected(refused);
-  }
+  const auto size = static_cast<std::size_t>(floats);
+  return FilmFold({
+      std::vector<float>(size, 0.0F),
+      std::vector<float>(size, 0.0F),
+  });
 }
 
 std::uint64_t FilmFold::reserved_bytes() const {

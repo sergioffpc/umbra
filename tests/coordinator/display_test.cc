@@ -214,7 +214,8 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
   ASSERT_TRUE(remote::Send(connection,
-                           remote::CommittedFrame{.frame = 0, .devices = {{}}})
+                           remote::CommittedFrame{
+                               .frame = 0, .devices = {{}}, .views = {}})
                   .has_value());
 
   // The beauty in two films, 1 then 3 everywhere: its mean goes from 1 to

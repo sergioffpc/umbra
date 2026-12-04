@@ -30,8 +30,12 @@ errors and exceptions as `std::expected` (`stage.h`). It reads a stage's
 render settings through the UsdRender schema, without Hydra, into umbra's
 plain types: the RenderSettings prim a render uses, its products with the
 framing they inherit, their vars, and the stage's time codes
-(`render_settings.h`), for a render node and a coordinator alike. The
-render delegate reads the scene through OpenUSD's and Hydra's own API.
+(`render_settings.h`, its values in `settings_prim.h`), and the layers a
+stage used, as its identity's digest reads them (`stage.h`), for a render
+node and a coordinator alike. The coordinator, built without exceptions and
+RTTI, reaches them through `scene.h`, a stage whose handle stays inside the
+bridge. The render delegate reads the scene through OpenUSD's and Hydra's
+own API.
 
 The OpenSubdiv bridge, `umbra::ext::opensubdiv`, routes OpenSubdiv's
 errors and warnings into the log and logs its version (`opensubdiv.h`).
@@ -152,7 +156,8 @@ over its sockets, which `apps/umbra` opens.
   copy of their type_info.
 - Its public headers expose only umbra types, never the library's, except
   the OpenUSD bridge's `stage.h`, which hands the render delegate the stage
-  it opens, and its `render_settings.h`, which reads the stage it is given, the Embree bridge's `owners.h`, `errors.h`,
+  it opens, and its `render_settings.h`, which reads the stage it is given
+  (its `scene.h` and `settings_prim.h` name no OpenUSD type), the Embree bridge's `owners.h`, `errors.h`,
   `conversions.h` and `nonblocking.h`, which the CPU device builds and
   traces its BVHs with, and the CUDA and OptiX bridges' headers, which take
   and hand the GPU module the types of CUDA and OptiX.

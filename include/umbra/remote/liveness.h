@@ -2,10 +2,11 @@
 // Copyright The Umbra Authors
 //
 // How each end of a distributed render knows the other is still there
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md). This file owns
+// (ADR 0024). This file owns
 // the theory of heartbeats and silence; what the coordinator does with a
-// worker it holds failed is in include/umbra/remote/workers.h, and what a
-// worker does when it loses its coordinator in include/umbra/remote/worker.h.
+// render node it holds failed is in src/coordinator/members.h, and what a
+// render node does when it loses its coordinator in
+// include/umbra/remote/render_node.h.
 //
 // A machine can vanish with its connections open: its power cut, its cable
 // pulled, its process stopped by a debugger. TCP says nothing of it until it
@@ -18,7 +19,7 @@
 // five heartbeats, so that one late or lost on a busy link does not fail a
 // peer that is alive, while a dead one is noticed within seconds rather
 // than minutes. A heartbeat is a frame of a few bytes, nothing against the
-// link (src/remote/messages.h).
+// link (include/umbra/remote/protocol.h).
 //
 // An end hears a message only when it reads one, so it judges the silence
 // only when a read has found nothing waiting: a reader that spent longer
@@ -29,17 +30,17 @@
 // seconds to test.
 //
 // A peer may also be heard and yet read nothing: its heartbeat runs on a
-// thread of its own, while whatever should read its data connection has
-// stopped. What is sent to it then fills the socket's buffers and stops,
-// and a send blocks until TCP gives up, which, with the peer's
+// thread of its own, while whatever should read the rest of its
+// connection has stopped. What is sent to it then fills the socket's buffers
+// and stops, and a send blocks until TCP gives up, which, with the peer's
 // acknowledgements still coming, it never does. So the coordinator also
-// watches what it sends a worker: once something is to go out on the
-// worker's data connection and no byte of it has left for kSilence, the
-// worker is held failed, as a silent one is. Progress counts, not
-// completion: a change set of gigabytes on a slow link that keeps moving
-// fails no one, however long it takes.
+// watches what it sends a render node: once something is to go out on the
+// render node's connection and no byte of it has left for kSilence, the
+// render node is held failed, as a silent one is. Progress counts, not
+// completion: a send on a slow link that keeps moving fails no one, however
+// long it takes.
 //
-// TCP keepalive is on as a backstop under both connections
+// TCP keepalive is on as a backstop under the connection
 // (include/umbra/cluster/tcp_transport.h): it ends a connection whose peer
 // has gone even while nothing reads it.
 //
@@ -61,7 +62,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote {
 
-// How often each end sends a heartbeat on its control connection: a
+// How often each end sends a heartbeat on its connection: a
 // constant of umbra's, not an option.
 inline constexpr std::chrono::seconds kHeartbeatInterval{1};
 

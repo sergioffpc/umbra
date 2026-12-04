@@ -50,7 +50,7 @@ inline constexpr cli::OptionSpec kHelpOption =
 // The options of a command that has no options of its own.
 inline constexpr std::array<cli::OptionSpec, 1> kHelpOnly = {kHelpOption};
 
-// --interface, taken by `render` and `worker`.
+// --interface, taken by `render` and `render-node`.
 inline constexpr cli::OptionSpec kInterfaceOption =
     cli::ValueOption('\0', "interface", "name", {},
                      "the network interface of the cluster (default: all)");
@@ -79,7 +79,8 @@ int Refused(const core::Error& error);
 [[nodiscard]] std::expected<std::string_view, core::Error> SceneOf(
     const cli::ParsedCommand& command);
 
-// The cluster a render coordinates, or a worker works for, and where.
+// The cluster a render coordinates, or a render node renders for, and
+// where.
 struct ClusterOptions {
   // The cluster's name, of --cluster, which CheckClusterName accepts; none
   // for a render of the machine's own devices alone. Viewing argv.

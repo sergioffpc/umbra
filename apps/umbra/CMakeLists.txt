@@ -10,19 +10,19 @@ find_package(absl CONFIG REQUIRED)
 
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
-                             checkpoint_thread.cc
                              command_line.cc
                              commands/command.cc commands/completion.cc
                              commands/encode.cc
                              commands/help.cc commands/list_devices.cc
-                             commands/render.cc commands/version.cc
-                             commands/worker.cc
+                             commands/render.cc commands/render_node.cc
+                             commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
-                             frames.cc movies.cc
+                             frames.cc intervals.cc movies.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
-                     DEPENDS core cluster delegate device device::cpu device::gpu
-                             discovery movie remote render resume ext::mdns ext::ocio
+                     DEPENDS core cluster coordinator delegate device device::cpu
+                             device::gpu discovery movie remote render resume
+                             ext::mdns ext::ocio
                              ext::oidn ext::oiio ext::openvdb ext::opensubdiv
                              ext::embree ext::usd ext::osl ext::json
                              ext::ffmpeg)

@@ -19,10 +19,7 @@
 // render buffers: each value the mean of the devices' means weighted by
 // their counts, which is the mean of all the samples. It merges them in a
 // fixed order, so the same counts give the same image; one device gives the
-// same image bit for bit from run to run. A display, when there is one, asks
-// the devices for copies of their films every few hundred milliseconds, as
-// a checkpoint does (CopyRequest), and shows the merge of those copies while
-// the passes go.
+// same image bit for bit from run to run.
 //
 // On a render node of a distributed render, the devices' films go to the
 // coordinator as partial films, each of the passes rendered since the one
@@ -50,7 +47,6 @@
 #include <span>
 #include <vector>
 
-#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/film.h"
@@ -61,57 +57,22 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// Who raises a copy request (CopyRequest).
-enum class CopyAsker : std::uint8_t {
-  // A display, every few hundred milliseconds, to show the films while the
-  // passes go.
-  kDisplay,
-  // A periodic checkpoint, every interval, to keep the passes rendered so
-  // far (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
-  kCheckpoint,
-  // A render node, when a partial film is due, which its devices answer by
-  // handing their films over (FilmSchedule).
-  kPartialFilm,
-};
-
-// How the host asks the devices for copies of their films while they render
-// a product, as a display does every few hundred milliseconds and a periodic
-// checkpoint does (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): it
-// raises the request, and each device copies its film to the host after the
-// batch it is rendering, stamping the copy with the request it answers,
-// then rings the bell the host waits on, if any (include/umbra/core/bell.h).
-// A copy answers every request raised before it, whoever raised them. The
-// devices never wait for the host, and the host never stops them: a request
-// costs each device one copy of its film, between two batches, and a device
-// that nothing asks copies its film only after its last batch. A request
-// says who raised it, for a device whose copy costs more than a copy in
-// memory: the workers of a distributed render, whose films cross the
-// network, answer a checkpoint's requests only (checkpoint_generation;
-// include/umbra/remote/workers.h).
+// How the host asks the devices for their films while they render a
+// product: on a render node, when a partial film is due (FilmSchedule), it
+// raises the request, and each device hands its film over to the host after
+// the batch it is rendering (FilmHandOff), stamping the hand-over with the
+// request it answers; a device without a FilmSchedule copies its film
+// instead, keeping its passes. A film answers every request raised before
+// it. The devices never wait for the host, and the host never stops them: a
+// request costs each device one hand-over of its film, between two batches,
+// and a device that nothing asks hands its film over only before it waits
+// for passes and after its last batch.
 class CopyRequest {
  public:
-  // A request no bell hears answered: its host does not wait for the
-  // copies.
-  CopyRequest() = default;
-  // A request whose answers ring `answers`, which outlives it.
-  explicit CopyRequest(
-      core::Bell* UMBRA_NULLABLE answers UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : answers_(answers) {}
-
-  // Asks for a copy of every film, for `asker`, and gives the request's
-  // number, which the copies that answer it carry: 1 for the first.
-  std::uint64_t Raise(CopyAsker asker) {
-    const std::uint64_t number =
-        generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
-    if (asker == CopyAsker::kCheckpoint) {
-      // The largest number a checkpoint raised: a display may raise between
-      // two raises of a checkpoint's, from another thread.
-      std::uint64_t seen = checkpoint_.load(std::memory_order_acquire);
-      while (seen < number && !checkpoint_.compare_exchange_weak(
-                                  seen, number, std::memory_order_acq_rel)) {
-      }
-    }
-    return number;
+  // Asks every device for its film, and gives the request's number, which
+  // the films that answer it carry: 1 for the first.
+  std::uint64_t Raise() {
+    return generation_.fetch_add(1, std::memory_order_acq_rel) + 1;
   }
 
   // The number of the last request raised: 0 before the first. A device
@@ -120,30 +81,9 @@ class CopyRequest {
     return generation_.load(std::memory_order_acquire);
   }
 
-  // A device has answered the requests raised so far: it has copied its
-  // film for the last, or its render has returned, and it copies nothing
-  // more. Rings the bell, if any, without a lock, so the device never
-  // waits.
-  void Answered() const {
-    if (answers_ != nullptr) {
-      answers_->Ring();
-    }
-  }
-
-  // The number of the last request a checkpoint raised: 0 before the first.
-  // A copy stamped with it answers that request, and every request raised
-  // before it.
-  [[nodiscard]] std::uint64_t checkpoint_generation() const {
-    return checkpoint_.load(std::memory_order_acquire);
-  }
-
  private:
   // See generation().
   std::atomic<std::uint64_t> generation_{0};
-  // What the answers ring; null for none.
-  core::Bell* UMBRA_NULLABLE answers_ = nullptr;
-  // See checkpoint_generation().
-  std::atomic<std::uint64_t> checkpoint_{0};
 };
 
 // What tells a render node's devices when a partial film of the product
@@ -186,7 +126,7 @@ struct FilmView {
 };
 
 // A device's film in host memory, which the device writes from its own
-// thread and the render pass, or the display's thread, reads: a GPU's
+// thread and the render pass, or a render node's films' thread, reads: a GPU's
 // through a device-to-host copy. A lock guards it, which a device takes
 // once per copy of its film, outside the hot path, so a reader never sees
 // half a copy. One serves one device for one render product.
@@ -336,7 +276,7 @@ class FilmHandOff {
   // `batch` has been rendered into the device's film, of `floats` floats:
   // counts its passes, asks the frame's FilmSchedule, if any, and copies
   // the film with `copy`, or hands it over, when a new copy request has
-  // been raised, which the copy then answers (CopyRequest::Answered).
+  // been raised, which the copy then answers.
   // Between two batches, off the hot path: counting a batch that touches
   // no range held may allocate.
   template <typename Copier>
@@ -354,15 +294,9 @@ class FilmHandOff {
       return {};
     }
     served_ = request;
-    std::expected<void, core::Error> written =
-        frame_->partial_films != nullptr
-            ? HandOver(floats, copy, request)
-            : host_->Write(floats, held_, copy, request);
-    // After the copy, which the host reads once the bell has rung.
-    if (answers && frame_->copies != nullptr) {
-      frame_->copies->Answered();
-    }
-    return written;
+    return frame_->partial_films != nullptr
+               ? HandOver(floats, copy, request)
+               : host_->Write(floats, held_, copy, request);
   }
 
   // The device's feed is about to wait for passes (FeedIdle): on a render

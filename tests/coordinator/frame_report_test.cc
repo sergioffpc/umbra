@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,6 +115,20 @@ TEST(FrameReportTest, FewerPassesThanDevicesThatFitFireTooFewPasses) {
   EXPECT_EQ(hints.front().figures.at(0).value, 1.0);
   EXPECT_EQ(hints.front().figures.at(1).value, 4.0);
   EXPECT_EQ(hints.front().figures.at(2).value, 3.0);
+}
+
+// A render node whose kCommitted came after the frame's last pass: its
+// devices count from its own figures, and the hint still fires.
+TEST(FrameReportTest, ARenderNodeStillCommittingCountsItsDevicesThatFit) {
+  RenderNodeFrame late = NodeOf(2, "render-02", 1, 0, PhaseTime(3.0));
+  late.fit = std::nullopt;
+  const FrameReport report =
+      ReportOf(1, {NodeOf(1, "render-01", 1, 1, PhaseTime(2.0)), late});
+  const std::vector<render::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "too-few-passes");
+  ASSERT_EQ(hints.front().figures.size(), 3U);
+  EXPECT_EQ(hints.front().figures.at(1).value, 2.0);
 }
 
 // A render node whose devices waited for its films a tenth of their

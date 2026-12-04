@@ -53,9 +53,13 @@
 // The render node asks for passes while the passes it holds, received and
 // not yet taken by a device, are fewer than its devices that fit the
 // frame, one request at a time, so that no device waits for a round trip
-// while the frame has passes. Blocks come oldest product first: a block of
-// a later product, or an empty block, tells the render node that a product
-// has no pass left for it, and it finishes what it holds of it.
+// while the frame has passes. Blocks come oldest product with passes to
+// hand out first, so a block of a later product comes while the films of
+// an earlier one are on their way: a device whose feed holds nothing
+// leaves it for a feed that holds passes, and goes back to it if a block
+// of it comes later (include/umbra/remote/blocks.h). An empty block tells
+// the render node that the product has no pass left at all, every pass of
+// it folded, and it finishes the product.
 //
 // A partial film of a product frame holds the passes its devices rendered
 // since the last one, whole passes only, made by swap and zero
@@ -82,8 +86,10 @@
 // and, for a failure, the error. So no pass it rendered is lost; the
 // coordinator hands out again the passes it held and sent in no film, and
 // the run goes on without it. A render node whose coordinator is gone, its
-// connection closed, ends the run (kCoordinatorLost): its caller destroys
-// its devices with the stage, and searches again.
+// connection closed, or silent for kSilence of the clock, its heartbeats
+// included (include/umbra/remote/liveness.h), closes the connection and
+// ends the run (kCoordinatorLost): its caller destroys its devices with
+// the stage, and searches again.
 //
 // A device that waits for passes, while a block it asked for is on its
 // way, or until the coordinator ends the product frame, first hands its
@@ -166,6 +172,12 @@ class NodeStage {
   [[nodiscard]] virtual std::expected<std::vector<std::string>, core::Error>
   SyncFrame(std::optional<double> time_code) = 0;
 
+  // How each product's camera sees the frame synced last, in the
+  // RenderSettings' order, which the render node gives the coordinator with
+  // its commit of the frame (kCommitted), for the products' files. A stage
+  // that evaluates no camera gives none, as this does.
+  [[nodiscard]] virtual std::vector<ProductView> Views() const { return {}; }
+
   // Commits the frame synced last on every device, once the frame before
   // is finished, and returns once each has committed it or sat it out, with
   // each device's commit, in their order.
@@ -227,16 +239,20 @@ enum class RunEnd : std::uint8_t {
 // Serves the coordinator of `link`, whose greetings are done, until its
 // run ends: opens the stage with `open`, renders every frame it is given
 // on `node`'s devices, and sends back the films. `clock` times the load,
-// the partial films' interval and the heartbeats. Leaves the run cleanly,
+// the partial films' interval and the heartbeats; `silence` the
+// coordinator's silence, a clock of its own, since a test steps the first
+// past T at will. Leaves the run cleanly,
 // as kStop does, once `leave` is requested, as SIGINT or SIGTERM on
 // `umbra render-node` request it.
 // Logs at info as it joins and leaves, and at warning why it ends early.
 // Called on the thread that receives; it renders on threads of its own,
 // joined before it returns.
+// NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
 [[nodiscard]] RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
                               const StageOpener& open,
                               const Clock& clock = SteadyClock(),
-                              std::stop_token leave = {});
+                              std::stop_token leave = {},
+                              const Clock& silence = SteadyClock());
 
 }  // namespace umbra::remote
 

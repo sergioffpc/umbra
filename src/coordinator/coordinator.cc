@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the coordinator runs a distributed render. What it does, and why a
-// fold of the partial films is the local render's image, is in
+// fold of the partial films is the image of every pass rendered, is in
 // include/umbra/coordinator/coordinator.h.
 //
 // 1. Open the stage, with every payload loaded as a render node loads it,
@@ -20,15 +20,16 @@
 //    products; give each a ledger of passes and a progress line. Announce
 //    the frame with its products' paths to every render node, and to each
 //    as it is accepted, then answer each block request, whichever render
-//    node's, from the oldest product not yet folded whole, returned passes
-//    first, a block sized by the render node's rate on the product and T,
-//    or of one pass per device that fit the frame (kCommitted) without a
-//    rate; a request that product has none left for waits. Let each film
+//    node's, from the oldest product with passes to hand out, returned
+//    passes first, a block sized by the render node's rate on the product and
+//    T, or of one pass per device that fit the frame (kCommitted) without a
+//    rate; a request the frame has none left for waits. Let each film
 //    due go once its product's films are free (kFilmReady, kFilmSend), and
 //    fold it chunk by chunk as it arrives; once whole, its passes are no
 //    more its render node's to hold, and the rate is measured from it.
 //    Once a product holds every pass, send every render node an empty
-//    block of it, and answer the requests that waited. Until every product
+//    block of it, which ends that product alone, and one that joined
+//    later as it asks, and answer the requests that waited. Until every product
 //    holds every pass. Rates carry from frame to frame. A product's films
 //    start on the frame only once the frame before's write has freed them
 //    (FilmRelease): until then its films due wait, and the loop looks again
@@ -37,9 +38,9 @@
 //    frame not yet whole: its line and, on the display, its film, copied
 //    after each fold.
 // 4a. At each round, lose each render node that holds passes and has sent
-//    no film for max(3·T, 3 passes at its rate), once it has a rate and no
-//    film of its waits; Members loses the silent ones and those whose
-//    connection closed. A render node lost, or that leaves (kLeave), is
+//    no film for max(3·T, 3 passes at its rate), 3·T before it has a
+//    rate, while no film of its waits; Members loses the silent ones and those
+//    whose connection closed. A render node lost, or that leaves (kLeave), is
 //    removed: the passes it held return to their ledgers, its film arriving
 //    is dropped and the next film let go, its unsent passes leave the
 //    progress, and the requests that waited are answered again. Without a
@@ -67,9 +68,6 @@
 
 #include "umbra/coordinator/coordinator.h"
 
-#include <pxr/pxr.h>
-#include <pxr/usd/usd/stage.h>
-
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -79,7 +77,6 @@
 #include <cstdint>
 #include <cstring>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -88,10 +85,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -120,8 +117,8 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/ext/oiio/oiio.h"
-#include "umbra/ext/usd/render_settings.h"
-#include "umbra/ext/usd/stage.h"
+#include "umbra/ext/usd/scene.h"
+#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
@@ -152,13 +149,11 @@ using ::umbra::core::ErrorCode;
 // the rate of the same product at the frame before.
 using Rates = std::map<std::pair<std::uint32_t, std::uint32_t>, double>;
 
-// What sizes the render nodes' blocks: their rates, T, and the clock that
-// times their films.
+// What sizes the render nodes' blocks: their rates, and the clock that
+// times their films; each render node's T is its own (Member).
 struct Pace {
   // Kept from frame to frame.
   Rates rates;
-  // T.
-  std::chrono::duration<double> film_interval{1.0};
   // Outlives the run.
   const remote::Clock* clock;
 };
@@ -419,10 +414,10 @@ std::vector<float> ResumedFilmOf(const ProductFilm& film) {
 // `request`, whose RenderSettings prim on `stage` is at `settings`; fails
 // as reading the settings, ProductsOf or FilmsOf does.
 std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
-    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
   const std::optional<double> time_code = request.frames.at(frame);
-  return ext::usd::ReadRenderSettings(stage, settings, time_code)
+  return stage.ReadSettings(settings, time_code)
       .and_then([&](const ext::usd::SettingsPrim& read) {
         return ProductsOf(read, {
                                     .scene = request.scene,
@@ -442,7 +437,7 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
 // as FrameFilmsOf does, and with kOutOfRange when the memory cannot be
 // had.
 std::expected<std::vector<FilmFold>, Error> ReserveFilms(
-    const PXR_NS::UsdStage& stage, const std::string& settings,
+    const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request) {
   std::vector<std::uint64_t> largest;
   for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
@@ -476,32 +471,20 @@ std::expected<std::vector<FilmFold>, Error> ReserveFilms(
   return folds;
 }
 
-// The layers `stage` used, as a digest reads them: each one's file, or its
-// text when no regular file holds it, as the render delegate's
-// Session::Layers reads a render node's (include/umbra/delegate/session.h),
-// so that the same stage gives both the same identity.
-std::vector<render::LayerSource> LayersOf(const PXR_NS::UsdStage& stage) {
-  std::vector<render::LayerSource> sources;
-  for (const PXR_NS::SdfLayerHandle& layer : stage.GetUsedLayers()) {
-    render::LayerSource& source = sources.emplace_back();
-    source.identifier = layer->GetIdentifier();
-    const std::string path =
-        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
-    std::error_code error;
-    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
-      source.file = path;
-    } else {
-      layer->ExportToString(&source.text);
-    }
-  }
-  return sources;
-}
-
 // The identity of `stage`, which a render node's must match: see
-// include/umbra/render/stage_identity.h.
+// include/umbra/render/stage_identity.h. Its layers are read as a render
+// node's delegate reads its own (ext::usd::UsedLayersOf).
 std::expected<render::StageIdentity, Error> IdentityOfStage(
-    const PXR_NS::UsdStage& stage) {
-  return render::IdentityOf(LayersOf(stage));
+    const ext::usd::Scene& stage) {
+  std::vector<render::LayerSource> sources;
+  for (ext::usd::UsedLayer& layer : stage.UsedLayers()) {
+    sources.push_back({
+        .identifier = std::move(layer.identifier),
+        .file = std::move(layer.file),
+        .text = std::move(layer.text),
+    });
+  }
+  return render::IdentityOf(sources);
 }
 
 // Which products' films a frame being written still holds: the films of
@@ -1024,9 +1007,11 @@ class FrameRun {
     }
   }
 
-  // Keeps `member`'s commit of the frame, each device's fit, and logs it.
+  // Keeps `member`'s commit of the frame, each device's fit, and logs it;
+  // the first commit of the frame that carries its products' views gives
+  // them to the products, for their files.
   [[nodiscard]] std::expected<void, Error> Committed(
-      Member& member, std::span<const std::byte> payload) const {
+      Member& member, std::span<const std::byte> payload) {
     auto committed = remote::ReadCommitted(payload);
     if (!committed.has_value()) {
       return std::unexpected(Lost(committed.error().message()));
@@ -1051,9 +1036,28 @@ class FrameRun {
       member.fit = static_cast<std::uint32_t>(
           std::ranges::count(committed->devices, remote::DeviceFit::kFits,
                              &remote::DeviceCommit::fit));
+      View(committed->views);
     }
     member.figures.commits.push_back(*std::move(committed));
     return {};
+  }
+
+  // Gives each product of the frame its view, from `views`, a render
+  // node's of the frame, once: every render node's sync evaluates the same
+  // cameras of the same stage. Views of another count of products are not
+  // the frame's, and are left.
+  void View(const std::vector<remote::ProductView>& views) {
+    if (viewed_ == Viewed::kYes || views.size() != films_->size()) {
+      return;
+    }
+    for (std::size_t index = 0; index < views.size(); ++index) {
+      render::RenderProduct& product = films_->at(index)->product;
+      const remote::ProductView& view = views.at(index);
+      product.world_to_camera = view.world_to_camera;
+      product.world_to_ndc = view.world_to_ndc;
+      product.file_pixel_aspect_ratio = view.file_pixel_aspect_ratio;
+    }
+    viewed_ = Viewed::kYes;
   }
 
   // Keeps `member`'s figures of a frame, for the frame's report.
@@ -1167,16 +1171,48 @@ class FrameRun {
   }
 
   // Answers a block request of `member` with passes of the oldest product
-  // that some render node may still render, returned passes first, as many
-  // as BlockSize gives. When that product has none left to hand out, the
-  // request waits: until the product's passes are all folded, which ends
-  // it, or until passes of it return. Once every product is folded, it
-  // waits for the next frame. A run asked to stop answers none, from the
-  // moment it is asked.
+  // that has passes to hand out, returned passes first, as many as
+  // BlockSize gives: a product whose passes are all handed out, but not
+  // yet folded, holds up no request, and the render node's devices move
+  // on to the next, to come back to it if passes of it return. A product
+  // folded whole that `member` was not told of, as it joined after it
+  // ended, is told first (an empty block). When no product has passes to
+  // hand out, the request waits: for passes returned by a render node
+  // lost or leaving, or for the next frame. A run asked to stop answers
+  // none, from the moment it is asked.
   void Serve(Member& member) {
     if (IsStopping()) {
       return;
     }
+    TellEnded(member);
+    if (HandBlock(member) != nullptr) {
+      return;
+    }
+    const std::uint32_t number = member.figures.number;
+    UMBRA_LOG_DEBUG(kCluster,
+                    "assign: {}, frame {}, no pass left; the request waits",
+                    member.Name(), frame_);
+    if (std::ranges::find(waiting_requests_, number) ==
+        waiting_requests_.end()) {
+      waiting_requests_.push_back(number);
+    }
+  }
+
+  // Tells `member` of each product of the frame ended that it was not told
+  // of, as it joined after the end went to every render node.
+  void TellEnded(Member& member) {
+    for (const std::unique_ptr<ProductFilm>& film : *films_) {
+      if (film->ended == ProductFilm::Told::kYes &&
+          told_ended_.emplace(member.figures.number, film->figures.product)
+              .second) {
+        SendEnd(member, *film);
+      }
+    }
+  }
+
+  // Hands `member` a block of the oldest product with passes to hand out;
+  // gives that product's film, null when none has passes.
+  ProductFilm* UMBRA_NULLABLE HandBlock(Member& member) {
     for (const std::unique_ptr<ProductFilm>& film : *films_) {
       if (film->ended == ProductFilm::Told::kYes) {
         continue;
@@ -1185,18 +1221,23 @@ class FrameRun {
           film->ledger->Take(member.figures.number, BlockSize(member, *film));
       if (!passes.IsEmpty()) {
         Hand(member, *film, passes);
-        return;
+        return film.get();
       }
-      UMBRA_LOG_DEBUG(kCluster,
-                      "assign: {}, frame {}, product {}, no pass left; the "
-                      "request waits",
-                      member.Name(), frame_, film->figures.product);
-      break;
     }
-    if (std::ranges::find(waiting_requests_, member.figures.number) ==
-        waiting_requests_.end()) {
-      waiting_requests_.push_back(member.figures.number);
-    }
+    return nullptr;
+  }
+
+  // Tells `member` that `film`'s product frame has no pass left: an empty
+  // block of it, which ends its feed there.
+  void SendEnd(Member& member, const ProductFilm& film) {
+    members_->Send(member, remote::PassBlock{
+                               .product =
+                                   {
+                                       .frame = frame_,
+                                       .product = film.figures.product,
+                                   },
+                               .passes = {.first = 0, .end = 0},
+                           });
   }
 
   // Serves the requests that waited, in the order they came; those it
@@ -1211,7 +1252,7 @@ class FrameRun {
     }
   }
 
-  // The passes `member` renders in T at its rate on `film`'s product, at
+  // The passes `member` renders in its T at its rate on `film`'s product, at
   // least 1; without a rate, one per device that fit the frame, as its
   // kCommitted says, or per device before it says. The ledger cuts it to
   // the passes left.
@@ -1226,7 +1267,7 @@ class FrameRun {
           1);
     }
     const double passes =
-        std::floor(rate->second * pace_->film_interval.count());
+        std::floor(rate->second * member.film_interval.count());
     constexpr auto kMost =
         static_cast<double>(std::numeric_limits<std::uint32_t>::max());
     return static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost));
@@ -1264,18 +1305,18 @@ class FrameRun {
 
   // Every pass of `film`'s product frame is folded, so none can come back:
   // tells every render node that it has none left of it (an empty block),
-  // which ends it, and those before it, there, and serves the requests
-  // that waited for it.
+  // which ends its feed of that product alone, and serves the requests
+  // that waited. A render node that has not committed the frame yet may
+  // drop the block, its feeds not begun: Serve tells it again as it asks.
   void End(ProductFilm& film) {
     film.ended = ProductFilm::Told::kYes;
     for (Member* const member : members_->accepted()) {
-      if (member->IsLive()) {
-        members_->Send(
-            *member,
-            remote::PassBlock{
-                .product = {.frame = frame_, .product = film.figures.product},
-                .passes = {.first = 0, .end = 0},
-            });
+      if (!member->IsLive()) {
+        continue;
+      }
+      SendEnd(*member, film);
+      if (FitOf(*member).has_value()) {
+        told_ended_.emplace(member->figures.number, film.figures.product);
       }
     }
     AnswerWaitingRequests();
@@ -1295,7 +1336,7 @@ class FrameRun {
   // holds), though it may be heard: its devices hang, while its heartbeat
   // goes on. One with a film said ready and not yet folded is not judged:
   // the wait is the coordinator's, or the link's. One with no rate yet on
-  // what it holds is not either: the time of a pass is not known.
+  // what it holds is judged on 3·T alone.
   [[nodiscard]] std::expected<void, Error> WatchFilms() {
     const auto now = (*pace_->clock)();
     for (Member* const member : members_->accepted()) {
@@ -1305,13 +1346,13 @@ class FrameRun {
           ready_[number] > 0 || HeldBy(number) == 0) {
         continue;
       }
-      const std::optional<double> rate = SlowestRate(number);
-      if (!rate.has_value()) {
-        continue;
+      // 3·T, or 3 passes at its slowest rate when that is longer; 3·T
+      // alone before it has a rate on what it holds.
+      std::chrono::duration<double> most = 3.0 * member->film_interval;
+      if (const std::optional<double> rate = SlowestRate(number);
+          rate.has_value()) {
+        most = std::max(most, std::chrono::duration<double>(3.0 / *rate));
       }
-      const std::chrono::duration<double> most =
-          std::max(3.0 * pace_->film_interval,
-                   std::chrono::duration<double>(3.0 / *rate));
       if (now - since->second <= most) {
         continue;
       }
@@ -1606,6 +1647,10 @@ class FrameRun {
   FrameBook* book_;
   const Settle* settle_;
   render::Display* UMBRA_NULLABLE display_;
+  // Whether the products have their views of the frame, from a render
+  // node's commit of it.
+  enum class Viewed : std::uint8_t { kNo, kYes };
+  Viewed viewed_ = Viewed::kNo;
   // Whether the run is suspending: every render node has been asked to
   // stop, and no block goes out.
   enum class Suspending : std::uint8_t { kNo, kYes };
@@ -1622,6 +1667,9 @@ class FrameRun {
   // The render nodes whose block request waits, by number, in the order
   // they asked.
   std::vector<std::uint32_t> waiting_requests_;
+  // The products, by index, whose end a render node, by number, was told
+  // of once its feeds of the frame had begun.
+  std::set<std::pair<std::uint32_t, std::uint32_t>> told_ended_;
   // The films each render node has said ready and that have not folded
   // yet, by its number.
   std::map<std::uint32_t, std::uint32_t> ready_;
@@ -1972,7 +2020,7 @@ class Run {
   // checkpoints with `checkpoints`, if any.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      const PXR_NS::UsdStage& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      const ext::usd::Scene& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const std::string& settings UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<FilmFold> folds,
@@ -1985,7 +2033,6 @@ class Run {
         folds_(std::move(folds)),
         pace_{
             .rates = {},
-            .film_interval = request.film_interval,
             .clock = &clock,
         },
         from_(std::move(from)),
@@ -2385,7 +2432,7 @@ class Run {
         WrittenFrame{
             .frame = frame,
             .time_code = request_->frames.at(frame),
-            .time_codes_per_second = stage_->GetTimeCodesPerSecond(),
+            .time_codes_per_second = stage_->time_codes_per_second(),
         },
         std::move(films), denoiser_, request_->writing);
   }
@@ -2451,7 +2498,7 @@ class Run {
   }
 
   const RunRequest* request_;
-  const PXR_NS::UsdStage* stage_;
+  const ext::usd::Scene* stage_;
   const std::string* settings_;
   Members* members_;
   // The two films of each product, by its index, reserved for the run.
@@ -2483,11 +2530,11 @@ class Run {
 
 std::expected<render::StageIdentity, Error> StageIdentityOf(
     const std::string& scene) {
-  const auto stage = ext::usd::OpenStage(scene);
+  const auto stage = ext::usd::Scene::Open(scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  return IdentityOfStage(**stage);
+  return IdentityOfStage(*stage);
 }
 
 namespace {
@@ -2561,19 +2608,19 @@ CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
-  const auto stage = ext::usd::OpenStage(request.scene);
+  const auto stage = ext::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings = ext::usd::SettingsPathOf(**stage, request.settings);
+  const auto settings = stage->SettingsPath(request.settings);
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
-  auto folds = ReserveFilms(**stage, *settings, request);
+  auto folds = ReserveFilms(*stage, *settings, request);
   if (!folds.has_value()) {
     return std::unexpected(folds.error());
   }
-  auto identity = IdentityOfStage(**stage);
+  auto identity = IdentityOfStage(*stage);
   if (!identity.has_value()) {
     return std::unexpected(identity.error());
   }
@@ -2596,8 +2643,8 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                       .film_interval = request.film_interval,
                       .current_frame = start.frame,
                   },
-                  *std::move(identity), clock);
-  return Run(request, **stage, *settings, members, *std::move(folds), clock,
+                  request.network_film_interval, *std::move(identity), clock);
+  return Run(request, *stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();
 }

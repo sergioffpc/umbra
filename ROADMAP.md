@@ -12,7 +12,7 @@ compatibility (see *Compatibility policy* in
 
 The pipeline from a USD stage to the files is complete: umbra reads a scene
 through Hydra, commits it to every CPU NUMA node and NVIDIA GPU of the
-machine and to the workers of a cluster, renders it in sample passes, and
+machine, or of each render node of a cluster, renders it in sample passes, and
 writes its render products as OpenEXR files, denoised, with checkpoints to
 suspend and resume a run. What it does not have yet is an integrator that
 shades light: `color` holds the unlit base color of what each camera ray
@@ -74,9 +74,9 @@ triaged and ordered:
 - Resolve the findings of the architecture review
   ([#423](https://github.com/sergioffpc/umbra/issues/423)).
 - Give the scheduling of products and frames one interface that devices
-  and the workers of a cluster both satisfy
+  and the render nodes of a cluster both satisfy
   ([#429](https://github.com/sergioffpc/umbra/issues/429)).
-- Have a periodic checkpoint hold what the workers render
+- Have a periodic checkpoint hold what the render nodes render
   ([#437](https://github.com/sergioffpc/umbra/issues/437)).
 
 ## What umbra does not intend to do

@@ -2,22 +2,21 @@
 // Copyright The Umbra Authors
 //
 // The fuzz target of the framing and the handshake of the connections
-// between a coordinator and its workers (include/umbra/cluster/frame.h,
+// between a coordinator and its render nodes (include/umbra/cluster/frame.h,
 // include/umbra/cluster/transport.h). Its input is a stream of bytes from a
 // peer nobody vouches for: a coordinator accepts any machine that connects,
-// and a worker reads whatever answers at its coordinator's address. See
+// and a render node reads whatever answers at its coordinator's address. See
 // fuzz/fuzz.h for fuzzing.
 //
 // The stream is read as each end reads it, through a connection in memory
 // (fuzz/replay_connection.h): by a coordinator, which waits for a
-// hello and then reads every message after it, and by a worker, which
-// waits for the welcome to its hello, once for a control connection and
-// once for a data connection. On any stream:
+// hello and then reads every message after it, and by a render node, which
+// waits for the welcome to its hello. On any stream:
 // - the handshake gives a greeting that passes its checks or fails with
 //   kUnavailable, or with kFailedPrecondition for another version or
 //   build: the coordinator's hello is of its version, its build and a
-//   role, and encodes back into the bytes it came from; the worker's
-//   session is not 0, and is its hello's for a data connection;
+//   role, and encodes back into the bytes it came from; the render node's
+//   session is not 0;
 // - every message Receive gives has a kind and a payload within the kind's
 //   MaxPayload, and its header, encoded again, is the 12 bytes that framed
 //   it in the stream;
@@ -25,8 +24,7 @@
 //
 // 1. Read the stream as a coordinator: the hello, then the messages after
 //    it until the stream ends or a frame is refused.
-// 2. Read it as a worker of a control connection, then of a data
-//    connection.
+// 2. Read it as a render node.
 
 #include <algorithm>
 #include <chrono>
@@ -110,8 +108,7 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
           "an accepted hello is of the coordinator's version");
   Require(hello->build == RecordedBuild(),
           "an accepted hello is of the coordinator's build");
-  Require(hello->role == ConnectionRole::kControl ||
-              hello->role == ConnectionRole::kData,
+  Require(hello->role == ConnectionRole::kControl,
           "an accepted hello is for a connection of a role");
   // The greeting, sent again, is the frame it was read from.
   const std::size_t greeting_end = connection.consumed();
@@ -123,8 +120,9 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
   ReadMessages(connection, stream);
 }
 
-// Reads `stream` as a worker that sent `hello`, waiting for the welcome.
-void ReadAsWorker(std::span<const std::byte> stream, const Greeting& hello) {
+// Reads `stream` as a render node that sent `hello`, waiting for the welcome.
+void ReadAsRenderNode(std::span<const std::byte> stream,
+                      const Greeting& hello) {
   ReplayConnection connection(stream);
   const auto session = cluster::AwaitWelcome(connection, hello, kNow);
   if (!session.has_value()) {
@@ -134,8 +132,6 @@ void ReadAsWorker(std::span<const std::byte> stream, const Greeting& hello) {
     return;
   }
   Require(*session != 0, "a welcome gives a session");
-  Require(hello.session == 0 || *session == hello.session,
-          "the welcome of a data connection gives its control's session");
 }
 
 }  // namespace
@@ -148,13 +144,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   using umbra::cluster::kProtocolVersion;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
   umbra::fuzz::ReadAsCoordinator(stream);
-  umbra::fuzz::ReadAsWorker(stream, {.version = kProtocolVersion,
-                                     .role = ConnectionRole::kControl,
-                                     .session = 0,
-                                     .build = umbra::fuzz::RecordedBuild()});
-  umbra::fuzz::ReadAsWorker(stream, {.version = kProtocolVersion,
-                                     .role = ConnectionRole::kData,
-                                     .session = 1,
-                                     .build = umbra::fuzz::RecordedBuild()});
+  umbra::fuzz::ReadAsRenderNode(stream,
+                                {.version = kProtocolVersion,
+                                 .role = ConnectionRole::kControl,
+                                 .session = 0,
+                                 .build = umbra::fuzz::RecordedBuild()});
   return 0;
 }

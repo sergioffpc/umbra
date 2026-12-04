@@ -21,6 +21,7 @@
 #include <string_view>
 
 #include "umbra/core/error.h"
+#include "umbra/ext/usd/settings_prim.h"
 
 // Defined when ThreadSanitizer instruments the build. OpenUSD registers its
 // plugins on oneTBB through synchronization TSan cannot see in the

@@ -1,5 +1,10 @@
 # Workers find their coordinator by mDNS and come and go
 
+Revised by docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md:
+render nodes take the workers' place, connect over the loopback to a
+coordinator on their own machine, and join without a snapshot, once the
+coordinator has checked their stage's identity.
+
 This decision extends docs/adr/0022-remote-devices-are-reached-over-tcp.md,
 which settles how a coordinator and its workers talk, with what that ADR
 leaves out: how a worker finds its coordinator, how a group of machines is

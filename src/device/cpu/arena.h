@@ -31,8 +31,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Configures every thread that enters a CPU device's arena, its workers and
-// the external thread alike: its floating-point state, and its memory
+// Configures every thread that enters a CPU device's arena, its pool threads
+// and the external thread alike: its floating-point state, and its memory
 // policy, bound to the device's NUMA node, so that every page first touched
 // in the arena lies on the node, and the account its Embree allocations are
 // charged to, the device's. A thread leaving the arena gets its own policy
@@ -92,7 +92,7 @@ class Arena {
   ~Arena() = default;
 
   // Runs `work` in the arena, on the calling thread and the arena's
-  // workers, and waits for it.
+  // pool threads, and waits for it.
   template <typename Work>
   void Execute(const Work& work) {
     arena_.execute(work);

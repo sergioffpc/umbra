@@ -27,12 +27,9 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kJoin:
     case MessageKind::kHeartbeat:
     case MessageKind::kCommitted:
-    case MessageKind::kProduct:
     case MessageKind::kBlockRequest:
     case MessageKind::kBlock:
-    case MessageKind::kFailure:
     case MessageKind::kLeave:
-    case MessageKind::kFilmRequest:
     case MessageKind::kRun:
     case MessageKind::kRefused:
     case MessageKind::kFrame:
@@ -42,10 +39,6 @@ std::optional<std::uint64_t> MaxPayload(MessageKind kind) {
     case MessageKind::kFilmSend:
     case MessageKind::kFigures:
       return kSmallPayloadBytes;
-    case MessageKind::kChangeSet:
-    case MessageKind::kFilm:
-    case MessageKind::kFilmCopy:
-      return kTransferPayloadBytes;
   }
   return std::nullopt;
 }
@@ -63,28 +56,16 @@ std::string_view MessageKindName(MessageKind kind) {
       return "join";
     case MessageKind::kHeartbeat:
       return "heartbeat";
-    case MessageKind::kChangeSet:
-      return "change set";
     case MessageKind::kCommitted:
       return "committed";
-    case MessageKind::kProduct:
-      return "product";
     case MessageKind::kBlockRequest:
       return "block request";
     case MessageKind::kBlock:
       return "block";
-    case MessageKind::kFilm:
-      return "film";
-    case MessageKind::kFailure:
-      return "failure";
     case MessageKind::kEnd:
       return "end";
     case MessageKind::kLeave:
       return "leave";
-    case MessageKind::kFilmRequest:
-      return "film request";
-    case MessageKind::kFilmCopy:
-      return "film copy";
     case MessageKind::kRun:
       return "run";
     case MessageKind::kAccepted:

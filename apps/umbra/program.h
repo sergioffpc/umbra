@@ -19,8 +19,8 @@
 #include "commands/help.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
+#include "commands/render_node.h"
 #include "commands/version.h"
-#include "commands/worker.h"
 #include "umbra/core/safety.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -46,7 +46,7 @@ inline constexpr cli::CommandSpec kProgram = {
 
 // umbra's commands, in the order its help lists them.
 inline constexpr std::array<cli::CommandSpec, 7> kCommands = {
-    kDevicesCommand, kRenderCommand, kEncodeCommand,     kWorkerCommand,
+    kDevicesCommand, kRenderCommand, kEncodeCommand,     kRenderNodeCommand,
     kVersionCommand, kHelpCommand,   kCompletionCommand,
 };
 

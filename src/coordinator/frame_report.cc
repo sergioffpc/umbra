@@ -13,8 +13,8 @@
 //    time and film wait against the smaller ceiling of the two kernels';
 //    and the frame's passes against the devices it fit.
 // 2. The line of the report: the objects of the frame statistics as
-//    include/umbra/render/report_json.h writes them, so that a render
-//    node's sync, commit and render read as a local render's do.
+//    include/umbra/render/report_json.h writes them, one owner for each
+//    object.
 
 #include "umbra/coordinator/frame_report.h"
 
@@ -111,7 +111,7 @@ render::NodeLink LinkOf(const RenderNodeFrame& node,
       .received_bytes = node.measures.received_bytes,
       .segments_sent = node.measures.segments_sent,
       .segments_retransmitted = node.measures.segments_retransmitted,
-      .buffer_wanted = static_cast<std::uint64_t>(cluster::kDataBufferBytes),
+      .buffer_wanted = static_cast<std::uint64_t>(cluster::kBufferBytes),
       .buffer_ceiling = SmallerOf(figures.send_buffer_ceiling,
                                   node.measures.receive_buffer_ceiling),
   };
@@ -141,8 +141,24 @@ std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
   return hints;
 }
 
+// The devices of `node` the frame fit: as its kCommitted said or, when the
+// frame ended before that reached the coordinator, as its own figures say;
+// none when it sent neither.
+std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
+  if (node.fit.has_value()) {
+    return *node.fit;
+  }
+  if (!node.figures.has_value()) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint64_t>(
+      std::ranges::count(node.figures->devices, render::CommitFit::kFits,
+                         &remote::DeviceFigures::fit));
+}
+
 // The frame's passes against the devices it fit, over every render node
-// that committed it.
+// that committed it. A render node still committing when another rendered
+// the last pass counts: its devices would have had none either.
 render::PassSpread SpreadOf(const FrameReport& report) {
   render::PassSpread spread{
       .passes = 0,
@@ -154,8 +170,8 @@ render::PassSpread SpreadOf(const FrameReport& report) {
     spread.passes += product.samples_per_pixel;
   }
   for (const RenderNodeFrame& node : report.render_nodes) {
-    if (node.fit.has_value()) {
-      spread.devices += *node.fit;
+    if (const auto fit = DevicesFitOf(node); fit.has_value()) {
+      spread.devices += *fit;
       spread.announced.push_back(node.devices.size());
     }
   }

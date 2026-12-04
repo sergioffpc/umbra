@@ -154,9 +154,7 @@ std::span<std::byte> PutBuildField(std::string_view field,
 }
 
 // Whether `role` is a role, rather than another number off the wire.
-bool IsRole(ConnectionRole role) {
-  return role == ConnectionRole::kControl || role == ConnectionRole::kData;
-}
+bool IsRole(ConnectionRole role) { return role == ConnectionRole::kControl; }
 
 // The greeting whose payload is `payload`; none when it is not a
 // greeting's: too short, without the magic, with a string of the build
@@ -274,8 +272,8 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
   if (!hello.has_value()) {
     return std::unexpected(hello.error());
   }
-  if (auto mismatch = Mismatch("the worker", *hello, version, build)) {
-    // The welcome tells the worker this end's version and build, so that
+  if (auto mismatch = Mismatch("the render node", *hello, version, build)) {
+    // The welcome tells the render node this end's version and build, so that
     // its own error names both; the refusal stands whether or not it
     // arrives.
     const Greeting refusal{
@@ -287,7 +285,7 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     if (const auto told =
             SendGreeting(connection, MessageKind::kWelcome, refusal);
         !told.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "cannot tell a refused worker why: {}",
+      UMBRA_LOG_DEBUG(kCluster, "cannot tell a refused render node why: {}",
                       told.error().message());
     }
     connection.Close();

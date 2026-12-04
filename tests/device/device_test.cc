@@ -7,7 +7,7 @@
 // include/umbra/device/host_film.h). A device's answers are right when the
 // render counts only work it did and waits only for copies it makes: a
 // device renders unless it only checks the commits, its figures are its own
-// unless it stands for remote workers, and it answers a copy request when
+// unless it stands for remote render nodes, and it answers a copy request when
 // it hands its film off between batches. The counter balances
 // devices only if every pass is taken exactly once, in batches, whatever the
 // batch size, and a product renders exactly its samples per pixel only if
@@ -26,12 +26,11 @@
 // rounding of the merge. A device's hand-off of its film is right when its
 // memory follows the ranges of passes its film gains, never the samples
 // per pixel asked for, which may be more than a machine holds, and when it
-// rings the bell of each copy request it answers, once, which is what a
-// checkpoint waits on. On a render node, the devices swap and zero: the
-// partial films taken while they render are right when each holds the
-// mean of exactly the passes of its ranges, and folding them all, in the
-// order they come, gives the count-weighted mean of every pass, each pass
-// in one film only.
+// answers each copy request once. On a render node, the devices swap and zero:
+// the partial films taken while they render are right when each holds the mean
+// of exactly the passes of its ranges, and folding them all, in the order they
+// come, gives the count-weighted mean of every pass, each pass in one film
+// only.
 
 #include "umbra/device/device.h"
 
@@ -53,7 +52,6 @@
 #include <utility>
 #include <vector>
 
-#include "umbra/core/bell.h"
 #include "umbra/core/error.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/film.h"
@@ -163,15 +161,6 @@ TEST(DeviceNameTest, NamesACpuDeviceByItsNumaNode) {
 
 TEST(DeviceNameTest, NamesAGpuDeviceByItsOrdinal) {
   EXPECT_EQ(DeviceName(DeviceKind::kGpu, 0), "gpu0");
-}
-
-// A CPU device's figures are its own and it copies its film when a copy
-// request is raised: a frame's figures list it by name, and a checkpoint
-// waits for its copy.
-TEST(DeviceQuestionsTest, ACpuDeviceCountsItsOwnWorkAndAnswersCopies) {
-  const cpu::CpuDevice device(0);
-  EXPECT_TRUE(device.HasOwnFigures());
-  EXPECT_TRUE(device.CanCopyOnRequest());
 }
 
 // Batches of 4 over 10 passes are [0, 4), [4, 8) then [8, 10): each pass
@@ -377,17 +366,13 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   EXPECT_EQ(passes, 0U);
 }
 
-// Every request numbers the copies that answer it, whoever raised it, but
-// only a checkpoint's moves the number the workers of a distributed render
-// answer, whose copies cross the network: a display's asks nothing of them.
-TEST(CopyRequestTest, NumbersEveryRequestAndKeepsTheCheckpointsApart) {
+// Every request numbers the films that answer it, from 1.
+TEST(CopyRequestTest, NumbersEveryRequest) {
   CopyRequest copies;
-  EXPECT_EQ(copies.Raise(CopyAsker::kDisplay), 1U);
-  EXPECT_EQ(copies.checkpoint_generation(), 0U);
-  EXPECT_EQ(copies.Raise(CopyAsker::kCheckpoint), 2U);
-  EXPECT_EQ(copies.Raise(CopyAsker::kDisplay), 3U);
-  EXPECT_EQ(copies.generation(), 3U);
-  EXPECT_EQ(copies.checkpoint_generation(), 2U);
+  EXPECT_EQ(copies.generation(), 0U);
+  EXPECT_EQ(copies.Raise(), 1U);
+  EXPECT_EQ(copies.Raise(), 2U);
+  EXPECT_EQ(copies.generation(), 2U);
 }
 
 // Touching ranges merge into one, whatever the order they come in, and
@@ -528,7 +513,7 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
     const std::jthread first([&] { device(films.at(0), 3); });
     const std::jthread second([&] { device(films.at(1), 5); });
     while (passes.taken() < passes.count()) {
-      static_cast<void>(copies.Raise(CopyAsker::kCheckpoint));
+      static_cast<void>(copies.Raise());
       check();
       std::this_thread::yield();
     }
@@ -696,33 +681,32 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
   EXPECT_EQ(left, 0U);
 }
 
-// A checkpoint waits for the devices' copies on a bell: a device rings the
-// bell of the request it answers, once per request, so that the
-// checkpoint wakes as the copy is made, and a batch with no new request
-// rings nothing.
-TEST(FilmHandOffTest, RingsTheBellOfEachRequestItAnswers) {
-  core::Bell answers;
-  CopyRequest copies(&answers);
+// A device copies its film after the batch that follows a request, once
+// per request, stamped with the request it answers: a batch with no new
+// request copies nothing.
+TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
+  CopyRequest copies;
   FrameParameters frame;
   frame.copies = &copies;
   HostFilm host;
   FilmHandOff hand_off(frame, host);
-  const auto copy = [](std::span<float> into) {
+  int copied = 0;
+  const auto copy = [&copied](std::span<float> into) {
+    ++copied;
     std::ranges::fill(into, 1.0F);
     return std::expected<void, core::Error>();
   };
-  const std::uint32_t before = answers.rings();
 
   ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, 1, copy).has_value());
-  const std::uint32_t unasked = answers.rings();
-  const std::uint64_t request = copies.Raise(CopyAsker::kCheckpoint);
+  const int unasked = copied;
+  const std::uint64_t request = copies.Raise();
   ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, 1, copy).has_value());
-  const std::uint32_t answered = answers.rings();
+  const int answered = copied;
   ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, 1, copy).has_value());
 
-  EXPECT_EQ(unasked, before);
-  EXPECT_NE(answered, unasked);
-  EXPECT_EQ(answers.rings(), answered);
+  EXPECT_EQ(unasked, 0);
+  EXPECT_EQ(answered, 1);
+  EXPECT_EQ(copied, 1);
   EXPECT_EQ(host.request(), request);
 }
 
@@ -818,7 +802,7 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
                   .has_value());
 }
 
-// A checkpoint's film, as Session::Resume hands it to the render: the means
+// A checkpoint's film, as a resumed product holds it: the means
 // of `means`, which average the passes of `held`.
 void WriteHeld(HostFilm& film, const std::vector<float>& means,
                const PassRanges& held) {

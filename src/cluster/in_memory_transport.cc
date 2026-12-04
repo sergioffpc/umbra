@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the transport in memory moves bytes and opens a worker's Link; what
+// How the transport in memory moves bytes and opens a render node's Link; what
 // it is for is in include/umbra/cluster/in_memory_transport.h.
 //
 // A connection is two pipes, one each way, each a queue of bytes under a
@@ -20,6 +20,7 @@
 #include "umbra/cluster/in_memory_transport.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -146,15 +147,15 @@ Greeting MakeGreeting(std::uint32_t version, ConnectionRole role,
   };
 }
 
-// Runs the handshake of `pair` from both ends: the worker sends `hello`, a
+// Runs the handshake of `pair` from both ends: the render node sends `hello`, a
 // coordinator answers it with `welcome`, of its version and build, or
-// refuses it, and the worker checks the answer, giving the session id. A
+// refuses it, and the render node checks the answer, giving the session id. A
 // refusal warns about `peer`, as a coordinator over TCP does.
 std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
                                               const Greeting& hello,
                                               const Greeting& welcome,
                                               const Endpoint& peer) {
-  if (auto sent = SendGreeting(*pair.worker, MessageKind::kHello, hello);
+  if (auto sent = SendGreeting(*pair.render_node, MessageKind::kHello, hello);
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
@@ -168,7 +169,7 @@ std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
              !sent.has_value()) {
     return std::unexpected(sent.error());
   }
-  return AwaitWelcome(*pair.worker, hello, kNow);
+  return AwaitWelcome(*pair.render_node, hello, kNow);
 }
 
 }  // namespace
@@ -177,7 +178,7 @@ ConnectionPair MakeConnectionPair() {
   const auto there = std::make_shared<Pipe>();
   const auto back = std::make_shared<Pipe>();
   return {
-      .worker = std::make_unique<InMemoryConnection>(there, back),
+      .render_node = std::make_unique<InMemoryConnection>(there, back),
       .coordinator = std::make_unique<InMemoryConnection>(back, there),
   };
 }
@@ -190,10 +191,11 @@ std::expected<Link, Error> InMemoryNetwork::Connect(
 std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
     const Endpoint& coordinator, std::uint32_t version, const Build& build) {
   const std::scoped_lock lock(mutex_);
-  ++workers_;
-  const Endpoint peer{.address = {127, 0, 0, 1}, .port = workers_};
-  Greeting hello = MakeGreeting(version, ConnectionRole::kControl, 0, build);
-  Greeting welcome =
+  ++render_nodes_;
+  const Endpoint peer{.address = peer_address_, .port = render_nodes_};
+  const Greeting hello =
+      MakeGreeting(version, ConnectionRole::kControl, 0, build);
+  const Greeting welcome =
       MakeGreeting(coordinator_version_, ConnectionRole::kControl,
                    next_session_, coordinator_build_);
   ConnectionPair control = MakeConnectionPair();
@@ -202,28 +204,22 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
     return std::unexpected(session.error());
   }
   ++next_session_;
-  // The data connection's greetings differ in their role, and the hello in
-  // its session.
-  hello.role = ConnectionRole::kData;
-  hello.session = *session;
-  welcome.role = ConnectionRole::kData;
-  ConnectionPair data = MakeConnectionPair();
-  if (auto paired = Handshake(data, hello, welcome, peer);
-      !paired.has_value()) {
-    return std::unexpected(paired.error());
-  }
   accepted_.push_back({
       .session = *session,
       .peer = peer,
       .control = std::move(control.coordinator),
-      .data = std::move(data.coordinator),
   });
   return Link{
       .session = *session,
       .peer = coordinator,
-      .control = std::move(control.worker),
-      .data = std::move(data.worker),
+      .control = std::move(control.render_node),
   };
+}
+
+void InMemoryNetwork::SetPeerAddress(
+    const std::array<std::uint8_t, 4>& address) {
+  const std::scoped_lock lock(mutex_);
+  peer_address_ = address;
 }
 
 std::expected<std::optional<Link>, Error> InMemoryNetwork::Accept(

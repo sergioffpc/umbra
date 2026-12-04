@@ -3,12 +3,12 @@
 //
 // The coordinator's half of discovery, as a state machine: it claims the
 // name of its cluster on the link, announces it, and answers the queries
-// for it, so that every worker of the cluster finds it. It sends nothing
+// for it, so that every render node of the cluster finds it. It sends nothing
 // itself: it says which message is due and when, and takes the messages
 // the coordinator hears, so that a test drives it without a network or a
 // clock. Announcer (include/umbra/discovery/announcer.h) drives it over the
 // sockets of include/umbra/ext/mdns/socket.h. What a cluster is, and how
-// the worker's half finds it, is in include/umbra/discovery/cluster.h.
+// the render node's half finds it, is in include/umbra/discovery/cluster.h.
 //
 // Probing (RFC 6762, section 8.1). Before it announces a name, a machine
 // asks the link whether anyone owns it: it waits a random 0 to 250 ms, so
@@ -17,9 +17,9 @@
 // proposes in its authority section, and waits 250 ms after the last. A
 // response that holds a record of the name, from anyone, means the name is
 // taken: the coordinator then refuses to start, naming the machine that
-// answered, rather than take another name (docs/adr/0024-workers-find-
-// their-coordinator-by-mdns.md). A failed coordinator answers no probe, so
-// a new one takes the name at once, whatever caches still hold.
+// answered, rather than take another name (ADR 0024). A failed coordinator
+// answers no probe, so a new one takes the name at once, whatever caches still
+// hold.
 //
 // Two machines that probe for one name at the same time each hear the
 // other's probe, a query and not a response. They break the tie (section

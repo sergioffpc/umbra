@@ -28,7 +28,9 @@
 
 #include "umbra/coordinator/coordinator.h"
 
+#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -50,6 +52,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "stage_render.h"
@@ -71,6 +74,7 @@
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/device/product_passes.h"
+#include "umbra/device/transforms.h"
 #include "umbra/ext/oiio/oiio.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
@@ -275,6 +279,18 @@ class SessionStage final : public remote::NodeStage {
     return paths;
   }
 
+  std::vector<remote::ProductView> Views() const override {
+    std::vector<remote::ProductView> views;
+    for (const render::RenderProduct& product : session_->synced().products) {
+      views.push_back({
+          .world_to_camera = product.world_to_camera,
+          .world_to_ndc = product.world_to_ndc,
+          .file_pixel_aspect_ratio = product.file_pixel_aspect_ratio,
+      });
+    }
+    return views;
+  }
+
   std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
       override {
     // A frame is committed once announced, after the render node has
@@ -299,12 +315,7 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<void, core::Error> FinishFrame() override {
-    const auto finished = session_->FinishFrame();
-    if (!finished.has_value()) {
-      return std::unexpected(finished.error());
-    }
-    session_->EndFrame();
-    return {};
+    return session_->FinishFrame();
   }
 
   render::FrameStatistics FrameFigures() const override {
@@ -378,18 +389,14 @@ class TestRenderNode {
             -> std::expected<std::unique_ptr<remote::NodeStage>, core::Error> {
           const std::scoped_lock lock(OpenUsdWork());
           auto session = delegate::OpenSession(
-              scene,
-              {.settings = std::string(settings),
-               .directory = directory_.string(),
-               .passes = &passes,
-               .commit = delegate::FrameCommit::kWhenAsked},
-              devices_, {});
+              scene, {.settings = std::string(settings), .passes = &passes},
+              devices_);
           if (!session.has_value()) {
             return std::unexpected(session.error());
           }
           return std::make_unique<SessionStage>(std::move(*session), meeting);
         },
-        clock);
+        clock, {}, StillClock());
   }
 
   std::string host_;
@@ -426,6 +433,25 @@ std::vector<float> VarOf(const ext::oiio::ExrReadPart& part,
     }
   }
   return values;
+}
+
+// The floats of the attribute `name` of `part`'s header, a matrix row
+// after row; none when it has no such attribute.
+std::vector<float> MatrixOf(const ext::oiio::ExrReadPart& part,
+                            std::string_view name) {
+  for (const ext::oiio::ExrReadAttribute& attribute : part.attributes) {
+    if (attribute.name == name &&
+        std::holds_alternative<std::vector<float>>(attribute.value)) {
+      return std::get<std::vector<float>>(attribute.value);
+    }
+  }
+  return {};
+}
+
+// The floats of `matrix`, row after row, as a file records it.
+std::vector<float> FloatsOf(const Imath::M44d& matrix) {
+  const auto numbers = device::RowMajor<float>(matrix);
+  return {numbers.begin(), numbers.end()};
 }
 
 // Expects `written` to be `local` up to the rounding of a merge of running
@@ -482,6 +508,11 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   ExpectSameImage(
       VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
       (*local)->Pixels("color", 0), "color");
+  const render::RenderProduct& seen =
+      (*local)->session().settings().products.at(0);
+  EXPECT_EQ(MatrixOf(beauty->at(0), "worldToCamera"),
+            FloatsOf(seen.world_to_camera));
+  EXPECT_EQ(MatrixOf(beauty->at(0), "worldToNDC"), FloatsOf(seen.world_to_ndc));
   const auto aux = ext::oiio::ReadMultipartExr((out / "aux.exr").string());
   ASSERT_TRUE(aux.has_value()) << aux.error().message();
   ExpectSameImage(
@@ -524,6 +555,44 @@ TEST_F(CoordinatorTest, FoldsEveryPassOfEveryProductFrameOnce) {
               device::PassRanges({{.first = 0, .end = samples}}))
         << product.file;
   }
+}
+
+// The coordinator alone writes the products: a render node, which resolves
+// a product's relative file against its own directory, here "node",
+// prepares no directory for it on its machine.
+TEST_F(CoordinatorTest, ARenderNodePreparesNoProductFile) {
+  const std::string directory =
+      std::format("coordinator-test-{}-node-output", ::getpid());
+  std::string stage(kStage);
+  stage.replace(stage.find("\"beauty.exr\""),
+                std::string_view("\"beauty.exr\"").size(),
+                std::format("\"{}/beauty.exr\"", directory));
+  auto local = StageRender::Open(stage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock());
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .film_interval = std::chrono::seconds(1),
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+
+  EXPECT_TRUE(std::filesystem::exists(out / directory / "beauty.exr"));
+  EXPECT_FALSE(
+      std::filesystem::exists((*local)->directory() / "node" / directory));
 }
 
 // The stage of kStage with the ball moving from frame 1 to frame 3, and
@@ -968,7 +1037,8 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
   ASSERT_TRUE(remote::Send(connection,
-                           remote::CommittedFrame{.frame = 0, .devices = {{}}})
+                           remote::CommittedFrame{
+                               .frame = 0, .devices = {{}}, .views = {}})
                   .has_value());
   for (int request = 0; request < 6; ++request) {
     ASSERT_TRUE(

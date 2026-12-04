@@ -92,16 +92,17 @@ struct FrameParameters {
   std::uint32_t samples_per_pixel = 1;
   // The render vars it renders, each a plane of its film.
   std::span<const FilmVar> vars;
-  // What asks it for a copy of its film between two batches, a display or
-  // a checkpoint; null when nothing does, and it copies its film once,
-  // after its last batch, for the merge. It outlives the render.
+  // What asks it for its film between two batches, a render node's
+  // partial films (CopyRequest); null when nothing does, and it copies its film
+  // once, after its last batch, for the merge. It outlives the render.
   const CopyRequest* UMBRA_NULLABLE copies = nullptr;
   // On a render node, what each device asks after each batch whether a
   // partial film of the product is due, which raises `copies` when it is;
   // with it, a device answers a copy request by handing its film over and
   // restarting it at zero passes, swap and zero, rather than by copying
-  // it (see include/umbra/device/host_film.h). Null for a local render. It
-  // outlives the render.
+  // it (see include/umbra/device/host_film.h). Null for a counter of its
+  // own, as the tests and benchmarks of a device render. It outlives the
+  // render.
   FilmSchedule* UMBRA_NULLABLE partial_films = nullptr;
 };
 

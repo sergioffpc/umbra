@@ -12,6 +12,10 @@
 //    at once.
 // 3. A stage that did not open fails with the errors the mark collected,
 //    joined; the mark is cleared, so that they are not also logged.
+//
+// The layers a stage used are read in the order OpenUSD gives them, each
+// one's real path when a regular file holds it, its exported text
+// otherwise.
 
 #include "umbra/ext/usd/stage.h"
 
@@ -26,12 +30,15 @@
 #include <cerrno>
 #include <exception>
 #include <expected>
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/ext/usd/scene.h"
 
 namespace umbra::ext::usd {
 
@@ -96,6 +103,23 @@ std::expected<pxr::UsdStageRefPtr, Error> OpenStage(const std::string& path,
         CannotOpen(ErrorCode::kInvalidArgument, path, reason));
   }
   return stage;
+}
+
+std::vector<UsedLayer> UsedLayersOf(const pxr::UsdStage& stage) {
+  std::vector<UsedLayer> layers;
+  for (const pxr::SdfLayerHandle& layer : stage.GetUsedLayers()) {
+    UsedLayer& used = layers.emplace_back();
+    used.identifier = layer->GetIdentifier();
+    const std::string path =
+        layer->IsAnonymous() ? std::string() : layer->GetRealPath();
+    std::error_code error;
+    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
+      used.file = path;
+    } else {
+      layer->ExportToString(&used.text);
+    }
+  }
+  return layers;
 }
 
 }  // namespace umbra::ext::usd

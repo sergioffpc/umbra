@@ -11,13 +11,11 @@ umbra_add_test(
   umbra_delegate_tests
   SOURCES
   dicing_test.cc
-  frame_progress_test.cc
   frame_render_test.cc
   ies_tilt_test.cc
   motion_samples_test.cc
   subdivision_test.cc
   "${PROJECT_SOURCE_DIR}/src/delegate/dicing.cc"
-  "${PROJECT_SOURCE_DIR}/src/delegate/frame_progress.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/frame_render.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/ies_tilt.cc"
   "${PROJECT_SOURCE_DIR}/src/delegate/motion_samples.cc"
@@ -59,36 +57,3 @@ target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
 umbra_enable_exceptions(umbra_delegate_session_tests)
 target_include_directories(umbra_delegate_session_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
-
-# Several frames rendered end to end on devices that move ahead, some of them
-# the tests' own: built without RTTI, as the devices they derive from, so it
-# stands apart from the session's tests, built as the delegate is.
-umbra_add_test(
-  umbra_delegate_frames_tests
-  SOURCES
-  frames_ahead_test.cc
-  stage_render.cc
-  DEPENDS
-  delegate
-  device::cpu
-  ext::embree
-  ext::ocio
-  ext::usd
-  render)
-target_link_libraries(umbra_delegate_frames_tests PRIVATE work)
-
-# A render shown on a display, on a device of the test's own: built without
-# RTTI, as the device it derives from, as the frames' tests are.
-umbra_add_test(
-  umbra_delegate_display_tests
-  SOURCES
-  display_test.cc
-  stage_render.cc
-  DEPENDS
-  delegate
-  device::cpu
-  ext::embree
-  ext::ocio
-  ext::usd
-  render)
-target_link_libraries(umbra_delegate_display_tests PRIVATE work)

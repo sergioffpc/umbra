@@ -2,14 +2,14 @@
 // Copyright The Umbra Authors
 //
 // Tests of the frames in progress (src/delegate/frames_in_progress.h), the
-// one owner of a frame from its sync to its write. A frame's change set
+// one owner of a frame from its sync to its finish. A frame's change set
 // views the host copies its sync wrote (src/delegate/hydra.h), so they must
 // live while any device has still to commit it, and the next sync must not
 // rewrite them before then; once every device has, nothing reads them, and
 // the frame frees them itself, with no caller to remember it. And since
-// the devices run at most one frame ahead
-// (docs/adr/0027-devices-run-one-frame-ahead.md), a third frame cannot begin
-// while two are in progress, until the oldest is written.
+// the host syncs at most one frame ahead of the devices
+// (docs/adr/0036-frames-render-one-after-another.md), a third frame cannot
+// begin while two are in progress, until the oldest has ended.
 //
 // The devices are two CPU devices, which commit an empty change set; the
 // host copies stand for those of every prim, which the frames free through
@@ -53,8 +53,8 @@ TEST(FramesInProgressTest, HostCopiesLiveUntilEveryDeviceHasCommitted) {
   EXPECT_FALSE(host_copies.has_value());
 }
 
-// A frame never handed to the devices, as when the run was asked to stop
-// before, has no device to commit it: its host copies are freed as the next
+// A frame never handed to the devices, as when its render failed before,
+// has no device to commit it: its host copies are freed as the next
 // frame begins, before that frame's sync would rewrite them.
 TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
   int freed = 0;
@@ -68,7 +68,7 @@ TEST(FramesInProgressTest, AFrameNoDeviceCommitsFreesItsHostCopiesAtTheNext) {
 
 // Two frames in progress refuse a third, even once the oldest is finished,
 // until it has ended.
-TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestIsWritten) {
+TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestHasEnded) {
   FramesInProgress frames({}, [] {});
   ASSERT_TRUE(frames.Begin(1.0).has_value());
   ASSERT_TRUE(frames.Begin(2.0).has_value());
@@ -77,7 +77,7 @@ TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestIsWritten) {
   ASSERT_FALSE(third.has_value());
   EXPECT_EQ(third.error().code(), core::ErrorCode::kInternal);
 
-  // Finished, frame 1 is still in progress until it is written.
+  // Finished, frame 1 is still in progress until it has ended.
   FrameInProgress* const oldest = frames.FinishNext();
   ASSERT_NE(oldest, nullptr);
   EXPECT_EQ(oldest->time(), 1.0);

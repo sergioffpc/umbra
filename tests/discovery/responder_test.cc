@@ -17,8 +17,8 @@
 // two within a second, or 250 ms when defending against a probe (sections 6
 // and 6.2); and no answer to a query that already knows it (section 7.1).
 // That a coordinator whose name is taken refuses to start, rather than
-// take another name, is docs/adr/0024-workers-find-their-coordinator-by-
-// mdns.md's decision.
+// take another name, is ADR 0024's
+// decision.
 
 #include "umbra/discovery/responder.h"
 
@@ -219,7 +219,7 @@ TEST(ResponderTest, IgnoresItsOwnProbe) {
 // record of the name while the coordinator probes means the name is taken:
 // the coordinator sends nothing more, and refuses to start, naming the
 // machine that answered, rather than take another name and split the
-// cluster's workers between two coordinators (ADR 0024).
+// cluster's render nodes between two coordinators (ADR 0024).
 TEST(ResponderTest, RefusesANameAlreadyTaken) {
   Responder responder(OwnInstance(), 7, kStart);
   const Clock::time_point first = responder.Deadline();
@@ -308,7 +308,7 @@ TEST(ResponderTest, WinningASimultaneousProbeGoesOn) {
   EXPECT_EQ(sent.at(2).at, first + milliseconds(750));
 }
 
-// A worker asks for the PTR records of `_umbra._tcp.local.`, which every
+// A render node asks for the PTR records of `_umbra._tcp.local.`, which every
 // coordinator on the link shares. So that their answers do not collide,
 // each waits a random 20 to 120 ms before it answers (section 6).
 TEST(ResponderTest, AnswersAServiceQueryAfter20To120Milliseconds) {

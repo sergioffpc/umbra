@@ -24,8 +24,7 @@
 // any, right after the first, or the resumed run would have no frame to
 // take them up in. The frames before the oldest were written, and are
 // skipped. What the resumed run then does with the frames in progress, at
-// most two, is the render's: the render delegate's
-// (include/umbra/delegate/session.h, Session::Resume), or the coordinator's
+// most two, is the coordinator's
 // (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 
 #ifndef UMBRA_RESUME_RESUME_H_

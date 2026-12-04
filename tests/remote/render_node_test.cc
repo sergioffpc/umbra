@@ -176,6 +176,16 @@ struct DeviceWatch {
   // Whether it hands its film over before it waits for passes, as a real
   // device does, rather than only after a batch.
   std::atomic<bool> hands_over_waiting{false};
+  // Whether it waits for each film to go after a batch, as a device slower
+  // than the network does; one that does not renders on meanwhile.
+  std::atomic<bool> waits_for_films{true};
+  // The times it has been about to hand its film over before it waits,
+  // the first before its first pass.
+  std::atomic<std::uint32_t> waits{0};
+  // Where the hand-over before its `held_wait`th wait waits, if set: it
+  // has then said it waits for passes, but holds its film.
+  Gate* UMBRA_NULLABLE hand_over = nullptr;
+  std::uint32_t held_wait = 0;
   // The passes it has rendered so far.
   std::atomic<std::uint32_t> rendered{0};
 };
@@ -208,7 +218,16 @@ class FakeStage final : public NodeStage {
     synced_.feed = passes_->FeedOf(0);
     synced_.render = std::make_unique<ProductRender>();
     synced_.schedule = &passes_->Rendering(0, synced_.render->partial);
+    ++syncs_;
     return std::vector<std::string>{"/Render/product"};
+  }
+
+  // Its product's view of the frame synced last: its file's pixel aspect
+  // ratio counts the frames synced, so that each frame's view is its own.
+  std::vector<ProductView> Views() const override {
+    return {{.world_to_camera = {},
+             .world_to_ndc = {},
+             .file_pixel_aspect_ratio = static_cast<float>(syncs_)}};
   }
 
   std::expected<std::vector<DeviceCommit>, core::Error> CommitFrame() override {
@@ -253,12 +272,18 @@ class FakeStage final : public NodeStage {
           clock_->Advance(rendering_.pass_time * batch.size());
           watch_->rendered += batch.size();
           auto handed = hand_off.AfterBatch(batch, kFloats, copy);
-          AwaitSent(render.partial);
+          if (watch_->waits_for_films) {
+            AwaitSent(render.partial);
+          }
           return handed;
         },
         [&]() -> std::expected<void, core::Error> {
           if (!watch_->hands_over_waiting) {
             return {};
+          }
+          if (++watch_->waits == watch_->held_wait &&
+              watch_->hand_over != nullptr) {
+            watch_->hand_over->Wait();
           }
           return hand_off.BeforeWait(kFloats, copy);
         });
@@ -287,6 +312,8 @@ class FakeStage final : public NodeStage {
   Gate* gate_;
   std::uint32_t devices_;
   DeviceWatch* watch_;
+  // The frames synced so far.
+  std::uint32_t syncs_ = 0;
   // A frame's product: its feed, what it renders into and its films'
   // schedule; null before its sync.
   struct Frame {
@@ -326,7 +353,7 @@ class RenderNodeRun {
     cluster::ConnectionPair pair = cluster::MakeConnectionPair();
     coordinator_ = std::move(pair.coordinator);
     link_.session = 1;
-    link_.control = std::move(pair.worker);
+    link_.control = std::move(pair.render_node);
     RenderNode node{.host = "render-01", .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
@@ -344,7 +371,7 @@ class RenderNodeRun {
             return std::make_unique<FakeStage>(passes, rendering, clock_, gate_,
                                                devices, watch_);
           },
-          clock_.AsClock());
+          clock_.AsClock(), {}, clock_.AsClock());
     });
   }
 
@@ -511,8 +538,79 @@ class RenderNodeRun {
     EXPECT_GE(watch_.rendered, passes);
   }
 
+  // Waits until the stage's device has been about to hand its film over
+  // before a wait `waits` times.
+  void AwaitWaits(std::uint32_t waits) {
+    const auto start = std::chrono::steady_clock::now();
+    while (watch_.waits < waits &&
+           std::chrono::steady_clock::now() - start < kPatience) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GE(watch_.waits, waits);
+  }
+
+  // The next message of `kind` within `timeout`, the block requests and
+  // heartbeats meanwhile aside; one of kind kNone when none came.
+  Message NextOf(MessageKind kind, std::chrono::milliseconds timeout) {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < timeout) {
+      Message message = Next(timeout);
+      if (message.kind == kind || message.kind == MessageKind::kNone) {
+        return message;
+      }
+      if (message.kind != MessageKind::kBlockRequest &&
+          message.kind != MessageKind::kHeartbeat) {
+        ADD_FAILURE() << "a " << cluster::MessageKindName(message.kind);
+        return {};
+      }
+    }
+    return {};
+  }
+
+  // Lets the film of the product frame go, and receives it whole; gives
+  // its passes.
+  device::PassRanges GrantAndReceive() {
+    EXPECT_TRUE(
+        Send(*coordinator_, FilmGrant{.product = {.frame = 0, .product = 0}})
+            .has_value());
+    const Message head = NextOf(MessageKind::kFilmHeader, kPatience);
+    auto read = ReadFilmHead(head.payload);
+    if (!read.has_value()) {
+      ADD_FAILURE() << "no film";
+      return {};
+    }
+    std::size_t floats = 0;
+    while (floats < kFloats) {
+      const Message chunk = NextOf(MessageKind::kFilmChunk, kPatience);
+      const auto bytes = ReadFilmChunk(chunk.payload);
+      if (!bytes.has_value()) {
+        ADD_FAILURE() << "no chunk";
+        return {};
+      }
+      floats += bytes->bytes.size() / sizeof(float);
+    }
+    return read->ranges;
+  }
+
   // What the stage's device does and counts.
   [[nodiscard]] DeviceWatch& watch() { return watch_; }
+
+  // The clock the render node and its stage read.
+  [[nodiscard]] ManualClock& clock() { return clock_; }
+
+  // Whether the render node closes the connection within kPatience,
+  // whatever it sends meanwhile.
+  bool AwaitClosed() {
+    const auto start = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - start < kPatience) {
+      const auto received =
+          coordinator_->Receive(std::chrono::milliseconds(20));
+      if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // The block requests FilmsOf received.
   [[nodiscard]] std::uint32_t requests() const { return requests_; }
@@ -658,7 +756,8 @@ TEST(RenderNodeTest, SendsTheLastBlocksFilmAtOnce) {
 // A render node whose frame has no pass left for it, its request
 // unanswered, gives the frame up once the next is announced: its device,
 // waiting for passes of the frame before, leaves it, and it commits the
-// frame announced, which the coordinator moved on to without it.
+// frame announced, which the coordinator moved on to without it, with its
+// product's view of that frame, synced while the frame before rendered.
 TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
                     std::chrono::milliseconds(1000), /*gated=*/false,
@@ -681,6 +780,8 @@ TEST(RenderNodeTest, GivesAFrameUpOnceTheNextIsAnnounced) {
   const auto read = ReadCommitted(committed.payload);
   ASSERT_TRUE(read.has_value());
   EXPECT_EQ(read->frame, 1U);
+  ASSERT_EQ(read->views.size(), 1U);
+  EXPECT_EQ(read->views.front().file_pixel_aspect_ratio, 2.0F);
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
@@ -762,10 +863,8 @@ class IdentifiedStage final : public NodeStage {
 
 TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  cluster::Link link{.session = 2,
-                     .peer = {},
-                     .control = std::move(pair.worker),
-                     .data = nullptr};
+  cluster::Link link{
+      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
   const render::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
       .color_config = {.source = "ocio://cg-config-latest", .sha1 = "bbbb"},
@@ -791,10 +890,8 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
 
 TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  cluster::Link link{.session = 2,
-                     .peer = {},
-                     .control = std::move(pair.worker),
-                     .data = nullptr};
+  cluster::Link link{
+      .session = 2, .peer = {}, .control = std::move(pair.render_node)};
   OpenedBy node(link,
                 [](std::string_view, std::string_view, device::ProductPasses&)
                     -> std::expected<std::unique_ptr<NodeStage>, core::Error> {
@@ -833,6 +930,50 @@ TEST(RenderNodeTest, SendsTheFilmOfADeviceThatWaitsForPassesAtOnce) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
+// A device that says it waits for passes while a film of its product frame
+// is due, and hands its film over only once that film has gone, still has
+// its film go: the film that went took nothing of it, so the next is due
+// at once. Here the device says it waits, the film before is let go and
+// sent, and only then does the device hand its pass over.
+TEST(RenderNodeTest, AFilmHandedOverWaitingAfterTheFilmBeforeWentGoesToo) {
+  // Before the run, which outlives it.
+  Gate hand_over(false);
+  RenderNodeRun run(
+      1,
+      {.samples = 2, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(10000));
+  // Lets the device through before the run ends, the test failed or not.
+  const struct Opener {
+    Gate* gate;
+    ~Opener() { gate->Open(); }
+  } opener{&hand_over};
+  run.watch().hands_over_waiting = true;
+  run.watch().waits_for_films = false;
+  // Its waits: before pass 0, after it, and after pass 1, held.
+  run.watch().held_wait = 3;
+  run.watch().hand_over = &hand_over;
+  run.Start();
+  ASSERT_EQ(run.NextOf(MessageKind::kBlockRequest, kPatience).kind,
+            MessageKind::kBlockRequest);
+  run.Hand(0, 1);
+  // Pass 0, handed over as the device waits, is due.
+  ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
+            MessageKind::kFilmReady);
+  run.Hand(1, 2);
+  // The device has rendered pass 1 and says it waits, its film held.
+  run.AwaitWaits(3);
+  EXPECT_EQ(run.GrantAndReceive(),
+            device::PassRanges({{.first = 0, .end = 1}}));
+  hand_over.Open();
+  // Pass 1, handed over now, is due at once, T or not.
+  ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
+            MessageKind::kFilmReady);
+  EXPECT_EQ(run.GrantAndReceive(),
+            device::PassRanges({{.first = 1, .end = 2}}));
+  run.Hand(0, 0);
+  EXPECT_EQ(run.End(), RunEnd::kRunEnded);
+}
+
 // Asked to stop, a render node hands out no more passes, sends the film of
 // what its devices rendered, then leaves, saying why, with its figures of
 // the frame, and ends its run.
@@ -867,6 +1008,21 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   EXPECT_EQ(left->figures->devices.front().name, "cpu0");
   run.Close();
   EXPECT_EQ(run.Ended(), RunEnd::kLeft);
+}
+
+// A render node that hears nothing from its coordinator for kSilence of
+// its clock, not even a heartbeat, holds it lost: it closes the
+// connection, and its run ends.
+TEST(RenderNodeTest, LosesACoordinatorSilentForFiveSeconds) {
+  RenderNodeRun run(1, {.samples = 4, .batch = 1, .pass_time = {}},
+                    std::chrono::milliseconds(1000), /*gated=*/true);
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.clock().Advance(std::chrono::milliseconds(6000));
+
+  EXPECT_TRUE(run.AwaitClosed());
+  run.gate().Open();
+  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
 }
 
 }  // namespace

@@ -3,11 +3,11 @@
 //
 // Benchmarks of a cluster connection (see include/umbra/cluster/connection.h):
 // how fast its messages cross, and how long one takes there and back, for
-// payloads from 64 B, a block request's size, to 64 MiB, a change set's or a
-// film's, in memory and over TCP on the loopback.
+// payloads from 64 B, a block request's size, to 1 MiB, the largest a
+// message carries, in memory and over TCP on the loopback.
 //
-// A distributed render moves two kinds of traffic. Its transfers, change sets
-// out and films back, are large and one-way: what bounds them is throughput,
+// A distributed render moves two kinds of traffic. Its partial films, chunk
+// after chunk, are large and one-way: what bounds them is throughput,
 // the bytes per second a stream of messages sustains (BM_Throughput, its
 // bytes_per_second). Its small messages, a block request and its block, wait
 // for their answer: what bounds them is the round trip, the time from a send
@@ -85,24 +85,24 @@ constexpr std::size_t kMaxTrips = std::size_t{1} << 20U;
 
 // The two ends of one connection, and what keeps them open.
 struct Ends {
-  // The end a case sends from, a worker's data connection.
+  // The end a case sends from, a render node's connection.
   std::unique_ptr<Connection> own;
   // The end that drains or echoes, the coordinator's.
   std::unique_ptr<Connection> peer;
-  // Over TCP, the listener and both Links' control connections, kept open
-  // beside the data connections the case uses.
+  // Over TCP, the listener and both Links, emptied of the connection the
+  // case uses.
   std::unique_ptr<TcpListener> listener;
-  std::optional<Link> worker;
+  std::optional<Link> render_node;
   std::optional<Link> coordinator;
 };
 
 // Opens a connection over `medium`: in memory, a bare pair; over the
-// loopback, the data connection of a worker's Link, with its handshake.
+// loopback, the connection of a render node's Link, with its handshake.
 std::expected<Ends, Error> Open(Medium medium) {
   Ends ends;
   if (medium == Medium::kMemory) {
     ConnectionPair pair = MakeConnectionPair();
-    ends.own = std::move(pair.worker);
+    ends.own = std::move(pair.render_node);
     ends.peer = std::move(pair.coordinator);
     return ends;
   }
@@ -117,9 +117,9 @@ std::expected<Ends, Error> Open(Medium medium) {
     return dialer.Connect({.address = kLoopbackAddress, .port = port});
   });
   auto accepted = ends.listener->Accept(kHandshakeWait);
-  auto worker = dialed.get();
-  if (!worker.has_value()) {
-    return std::unexpected(worker.error());
+  auto render_node = dialed.get();
+  if (!render_node.has_value()) {
+    return std::unexpected(render_node.error());
   }
   if (!accepted.has_value()) {
     return std::unexpected(accepted.error());
@@ -128,10 +128,10 @@ std::expected<Ends, Error> Open(Medium medium) {
     return std::unexpected(
         Error(ErrorCode::kUnavailable, "the loopback handshake timed out"));
   }
-  ends.worker = std::move(*worker);
+  ends.render_node = std::move(*render_node);
   ends.coordinator = std::move(**accepted);
-  ends.own = std::move(ends.worker->data);
-  ends.peer = std::move(ends.coordinator->data);
+  ends.own = std::move(ends.render_node->control);
+  ends.peer = std::move(ends.coordinator->control);
   return ends;
 }
 
@@ -184,7 +184,7 @@ void BM_Throughput(benchmark::State& state, Medium medium) {
   bool sending = true;
   for (auto _ : state) {
     for (std::uint64_t message = 0; message < batch; ++message) {
-      if (!ends->own->Send(MessageKind::kChangeSet, payload).has_value()) {
+      if (!ends->own->Send(MessageKind::kFilmChunk, payload).has_value()) {
         state.SkipWithError("a send failed");
         sending = false;
         break;
@@ -226,7 +226,7 @@ void BM_RoundTrip(benchmark::State& state, Medium medium) {
     for (;;) {
       const auto message = Await(peer);
       if (!message.has_value() || message->status != ReceiveStatus::kMessage ||
-          !peer.Send(MessageKind::kFilm, message->payload).has_value()) {
+          !peer.Send(MessageKind::kFilmChunk, message->payload).has_value()) {
         return;
       }
     }
@@ -235,7 +235,7 @@ void BM_RoundTrip(benchmark::State& state, Medium medium) {
   trips.reserve(kMaxTrips);
   for (auto _ : state) {
     const auto start = std::chrono::steady_clock::now();
-    if (!ends->own->Send(MessageKind::kChangeSet, payload).has_value()) {
+    if (!ends->own->Send(MessageKind::kFilmChunk, payload).has_value()) {
       state.SkipWithError("a send failed");
       break;
     }
@@ -260,11 +260,12 @@ void BM_RoundTrip(benchmark::State& state, Medium medium) {
   Label(state, medium);
 }
 
-// Payloads from 64 B, each 16 times the one before: to 1 MiB in the quick
-// suite, to 64 MiB, a large change set's or film's, in the full one.
+// Payloads from 64 B, each 16 times the one before, to 1 MiB, the largest
+// a message carries (kSmallPayloadBytes): a partial film crosses in chunks
+// of a quarter of that.
 void Sizes(benchmark::Benchmark* benchmark) {
   benchmark->RangeMultiplier(16)
-      ->Range(64, std::int64_t{bench::FullSuite() ? 64 : 1} << 20U)
+      ->Range(64, static_cast<std::int64_t>(kSmallPayloadBytes))
       ->ArgName("bytes")
       ->UseRealTime()
       ->Apply(bench::Micro);

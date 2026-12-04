@@ -5,11 +5,10 @@
 // target, as bytes, and the check that stops a run when a parser breaks its
 // contract. This file owns umbra's account of fuzzing.
 //
-// Fuzzing. umbra reads bytes from the network in three places: the mDNS
-// messages of any machine on the link (src/ext/mdns), the frames and
-// greetings of a connection between a coordinator and a worker
-// (src/cluster), and the change sets a coordinator sends its workers
-// (src/remote). A parser of such bytes must take any input: it gives a value
+// Fuzzing. umbra reads bytes from the network in two places it fuzzes: the
+// mDNS messages of any machine on the link (src/ext/mdns), and the frames
+// and greetings of a connection between a coordinator and a render node
+// (src/cluster). A parser of such bytes must take any input: it gives a value
 // or an error, and never reads out of bounds, overflows, leaks, or allocates
 // more than the bytes it was given call for. A fuzz target hands its parser
 // inputs that libFuzzer makes up: it calls LLVMFuzzerTestOneInput once per

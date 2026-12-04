@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// One host thread per device: how the render delegate, and a worker of a
+// One host thread per device: how the render delegate, and a render node of a
 // distributed render, have every device commit and render at the same
 // time.
 //

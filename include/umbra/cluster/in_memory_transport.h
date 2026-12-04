@@ -2,9 +2,9 @@
 // Copyright The Umbra Authors
 //
 // A transport in memory, in one process, with no network: a coordinator's
-// Listener and its workers' Dialer in one object, whose connections carry the
-// same frames as TCP's (include/umbra/cluster/frame.h) and open with the same
-// handshake (include/umbra/cluster/transport.h), through queues of bytes.
+// Listener and its render nodes' Dialer in one object, whose connections carry
+// the same frames as TCP's (include/umbra/cluster/frame.h) and open with the
+// same handshake (include/umbra/cluster/transport.h), through queues of bytes.
 //
 // It is deterministic. Nothing in it waits or reads a clock: a Receive
 // takes what the peer has sent, or times out at once, whatever its timeout,
@@ -27,6 +27,7 @@
 #ifndef UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
 #define UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -48,8 +49,8 @@ namespace umbra::cluster {
 
 // The two ends of one connection in memory, with no handshake.
 struct ConnectionPair {
-  // The end that opened it, a worker's.
-  std::unique_ptr<Connection> worker;
+  // The end that opened it, a render node's.
+  std::unique_ptr<Connection> render_node;
   // The end that accepted it, the coordinator's.
   std::unique_ptr<Connection> coordinator;
 };
@@ -59,7 +60,7 @@ struct ConnectionPair {
 // thread.
 [[nodiscard]] ConnectionPair MakeConnectionPair();
 
-// One coordinator and the workers that connect to it, in memory. Its
+// One coordinator and the render nodes that connect to it, in memory. Its
 // methods may be called from any thread.
 class InMemoryNetwork final : public Listener, public Dialer {
  public:
@@ -71,23 +72,28 @@ class InMemoryNetwork final : public Listener, public Dialer {
       : coordinator_version_(coordinator_version),
         coordinator_build_(std::move(coordinator_build)) {}
 
-  // A worker of kProtocolVersion and of this build connects; see
+  // A render node of kProtocolVersion and of this build connects; see
   // ConnectSpeaking.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) override;
-  // A worker of protocol `version` and of `build` connects to the network's
-  // coordinator, whatever `coordinator` says, which becomes its Link's
-  // peer: both its connections open, control first, and the coordinator's
-  // end of its Link waits for Accept. The coordinator's end has the peer
-  // 127.0.0.1, with the count of workers that tried to connect, this one
-  // included, as the port. Fails as Dialer::Connect, when the versions or
-  // the builds differ, naming both, and the coordinator warns as
-  // Listener::Accept does.
+  // A render node of protocol `version` and of `build` connects to the
+  // network's coordinator, whatever `coordinator` says, which becomes its
+  // Link's peer: both its connections open, control first, and the
+  // coordinator's end of its Link waits for Accept. The coordinator's end has
+  // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
+  // render nodes that tried to connect, this one included, as the port. Fails
+  // as Dialer::Connect, when the versions or the builds differ, naming both,
+  // and the coordinator warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectSpeaking(
       const Endpoint& coordinator, std::uint32_t version,
       const Build& build = ThisBuild());
 
-  // See Listener: the next worker that connected, in the order they did;
+  // Has the render nodes that connect from now on seem to the coordinator to
+  // connect from `address`, 127.0.0.1 until then: a machine beyond the
+  // loopback, for a test of what the coordinator does for one.
+  void SetPeerAddress(const std::array<std::uint8_t, 4>& address);
+
+  // See Listener: the next render node that connected, in the order they did;
   // none at once, whatever `timeout`, when no other has.
   [[nodiscard]] std::expected<std::optional<Link>, core::Error> Accept(
       std::chrono::milliseconds timeout) override;
@@ -99,12 +105,15 @@ class InMemoryNetwork final : public Listener, public Dialer {
   std::uint32_t coordinator_version_;
   // See the constructor.
   Build coordinator_build_;
-  // The session id the next worker gets, from 1 up; 0 is no session.
+  // The session id the next render node gets, from 1 up; 0 is no session.
   std::uint32_t next_session_ UMBRA_GUARDED_BY(mutex_) = 1;
-  // How many workers tried to connect: the port of the next one's peer.
-  std::uint16_t workers_ UMBRA_GUARDED_BY(mutex_) = 0;
+  // The address of the next render node's peer.
+  std::array<std::uint8_t, 4> peer_address_ UMBRA_GUARDED_BY(mutex_) =
+      kLoopback;
+  // How many render nodes tried to connect: the port of the next one's peer.
+  std::uint16_t render_nodes_ UMBRA_GUARDED_BY(mutex_) = 0;
   // The coordinator's ends of the Links Accept has yet to give, in the
-  // order the workers connected.
+  // order the render nodes connected.
   std::deque<Link> accepted_ UMBRA_GUARDED_BY(mutex_);
 };
 

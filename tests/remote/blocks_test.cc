@@ -5,7 +5,7 @@
 // include/umbra/remote/blocks.h). A distributed render renders exactly its
 // samples per pixel only if every pass of the product's counter goes to
 // exactly one device of one machine: the coordinator's devices take
-// batches straight from the counter, while each worker's devices take
+// batches straight from the counter, while each render node's devices take
 // theirs from the blocks its feed asks the coordinator for, cut from the
 // same counter.
 
@@ -20,6 +20,7 @@
 #include <expected>
 #include <span>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "umbra/core/error.h"
@@ -50,12 +51,12 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   return passes;
 }
 
-// A worker, without the network: its feed's requests go straight to the
+// A render node, without the network: its feed's requests go straight to the
 // coordinator's counter, whose block goes straight back to the feed.
-class Worker {
+class RenderNode {
  public:
-  // A worker of the coordinator whose counter is `passes`.
-  explicit Worker(device::PassCounter& passes)
+  // A render node of the coordinator whose counter is `passes`.
+  explicit RenderNode(device::PassCounter& passes)
       : feed_(kDevicesPerMachine,
               [this, &passes](std::uint32_t wanted, std::uint64_t /*taken*/) {
                 feed_.Give(passes.Take(std::max(wanted, 1U)));
@@ -88,12 +89,12 @@ class Worker {
   device::PassCounter passes_;
 };
 
-TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndWorkers) {
+TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndRenderNodes) {
   device::PassCounter passes(kSamplesPerPixel);
-  Worker first(passes);
-  Worker second(passes);
+  RenderNode first(passes);
+  RenderNode second(passes);
   // Per machine, the batches each device took: the coordinator's, then
-  // worker 1's and worker 2's.
+  // render node 1's and render node 2's.
   std::array<std::array<std::vector<PassBatch>, kDevicesPerMachine>, 3> taken;
 
   {
@@ -124,6 +125,43 @@ TEST(BlockFeedTest, HandsOutEveryPassOnceAcrossLocalDevicesAndWorkers) {
     expected.at(pass) = pass;
   }
   EXPECT_EQ(PassesOf(all), expected);
+}
+
+// A batch's first pass and end, as a test compares them.
+using Range = std::pair<std::uint32_t, std::uint32_t>;
+Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
+
+// The feeds of one frame's products share a board of the passes each holds:
+// a device whose feed holds nothing leaves it, without waiting, while
+// another feed of the frame holds passes, and goes back to it once it is
+// given a block again, which it takes then. Only an empty block ends a
+// feed for good.
+TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
+  const BlockRequester none = [](std::uint32_t, std::uint64_t) {};
+  FeedBoard board;
+  BlockFeed first(1, none, &board, 0);
+  BlockFeed second(1, none, &board, 1);
+  first.Give({.first = 0, .end = 1});
+  EXPECT_EQ(RangeOf(first.Take(4)), (Range{0, 1}));
+  EXPECT_FALSE(first.HasAtHand());
+
+  PassBatch left{.first = 9, .end = 9};
+  {
+    const std::jthread device([&] { left = first.Take(4); });
+    second.Give({.first = 0, .end = 2});
+    first.Nudge();
+  }
+  EXPECT_TRUE(left.IsEmpty());
+  EXPECT_FALSE(first.IsOver());
+  EXPECT_TRUE(second.HasAtHand());
+  EXPECT_EQ(RangeOf(second.Take(4)), (Range{0, 2}));
+
+  first.Give({.first = 1, .end = 2});
+  EXPECT_TRUE(first.HasAtHand());
+  EXPECT_EQ(RangeOf(first.Take(4)), (Range{1, 2}));
+  first.Give({.first = 0, .end = 0});
+  EXPECT_TRUE(first.Take(4).IsEmpty());
+  EXPECT_TRUE(first.IsOver());
 }
 
 }  // namespace

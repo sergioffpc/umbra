@@ -47,10 +47,10 @@
 // by the frame's number in the run and the product's index in the
 // RenderSettings' order. A block is a range of its passes (see
 // include/umbra/remote/blocks.h), and an empty block of a product frame
-// says that it has no pass left for the render node, which then finishes
-// what it holds of it. A partial film is the merge of the render node's
-// devices' films of a product frame, the running mean of each var over the
-// passes of its ranges (include/umbra/device/film.h): its header first,
+// says that it has no pass left at all, every pass of it folded, which
+// ends the render node's feed of it. A partial film is the merge of the render
+// node's devices' films of a product frame, the running mean of each var over
+// the passes of its ranges (include/umbra/device/film.h): its header first,
 // then its planes, raw float32 as the film lays them out, in chunks of at
 // most kFilmChunkBytes, so that no message on the connection waits behind
 // a whole film. A render node sends a film only once the coordinator has
@@ -64,6 +64,8 @@
 
 #ifndef UMBRA_REMOTE_PROTOCOL_H_
 #define UMBRA_REMOTE_PROTOCOL_H_
+
+#include <Imath/ImathMatrix.h>
 
 #include <chrono>
 #include <cstddef>
@@ -176,12 +178,31 @@ struct DeviceCommit {
   std::uint64_t held_bytes = 0;
 };
 
+// How a product's camera saw the frame, as the render node's sync
+// evaluated it: what the product's file records of it, so that a
+// compositor can find where a world point lands in the image
+// (include/umbra/render/product_file.h). The coordinator has no camera
+// model and holds no scene, so it writes these as a render node gives them.
+struct ProductView {
+  // From world space to the camera's, for row vectors.
+  Imath::M44d world_to_camera;
+  // From world space to the image's NDC, for row vectors
+  // (device::CameraToNdc).
+  Imath::M44d world_to_ndc;
+  // The pixel aspect ratio of the file, the camera's aperture conformed
+  // to the image.
+  float file_pixel_aspect_ratio = 1.0F;
+};
+
 // kCommitted: the render node's devices have committed the frame.
 struct CommittedFrame {
   // The frame's number.
   std::uint32_t frame = 0;
   // Each device's commit, in the order kJoin gave the devices.
   std::vector<DeviceCommit> devices;
+  // Each product's view of the frame, in the RenderSettings' order; empty
+  // for a render node whose stage gives none.
+  std::vector<ProductView> views;
 };
 
 // kBlockRequest: the render node asks for passes of the current frame.
@@ -191,7 +212,7 @@ struct PassRequest {
 };
 
 // kBlock: passes of a product frame handed to a render node, or, empty,
-// none left of it for the render node.
+// none left of it, every pass folded.
 struct PassBlock {
   // The product frame.
   ProductFrame product;

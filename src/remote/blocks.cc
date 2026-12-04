@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a worker's feed hands the passes of its blocks to its devices; blocks
-// are explained in include/umbra/remote/blocks.h.
+// How a render node's feed hands the passes of its blocks to its devices;
+// blocks are explained in include/umbra/remote/blocks.h.
 //
 // 1. BlockFeed::Take, under its lock, cuts a batch from the front of its
 //    first block, dropping the block once it is empty (Next). Holding
@@ -23,11 +23,19 @@
 // 5. TakeOrIdle, about to wait for the first time, releases the lock and
 //    has the device hand its film over (device::FeedIdle), then looks
 //    again: a block may have come meanwhile.
+// 6. With a board, a feed that holds nothing, and is not ended, looks at
+//    the board before it waits: while another feed of the frame holds
+//    passes, it gives none (after the device has handed its film over, as
+//    before a wait), so that the device renders that product meanwhile.
+//    Each change of what it holds is posted on the board, under its own
+//    lock and then the board's; Nudge wakes a Take waiting, which looks
+//    at the board again.
 
 #include "umbra/remote/blocks.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <mutex>
@@ -41,8 +49,55 @@
 
 namespace umbra::remote {
 
-BlockFeed::BlockFeed(std::uint32_t first_wanted, BlockRequester request)
-    : request_(std::move(request)), wanted_(std::max(first_wanted, 1U)) {}
+void FeedBoard::Set(std::size_t index, std::uint64_t held) {
+  const std::scoped_lock lock(mutex_);
+  if (held_.size() <= index) {
+    held_.resize(index + 1, 0);
+  }
+  held_.at(index) = held;
+}
+
+bool FeedBoard::HasPassesBesides(std::size_t index) const {
+  const std::scoped_lock lock(mutex_);
+  for (std::size_t other = 0; other < held_.size(); ++other) {
+    if (other != index && held_.at(other) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+BlockFeed::BlockFeed(std::uint32_t first_wanted, BlockRequester request,
+                     FeedBoard* UMBRA_NULLABLE board, std::size_t index)
+    : request_(std::move(request)),
+      board_(board),
+      index_(index),
+      wanted_(std::max(first_wanted, 1U)) {}
+
+void BlockFeed::Post() {
+  if (board_ != nullptr) {
+    board_->Set(index_,
+                state_ == State::kOpen || state_ == State::kLast ? held_ : 0);
+  }
+}
+
+void BlockFeed::Nudge() {
+  // Under the lock, so that a Take between its look and its wait sees the
+  // board as it is now, or is woken.
+  const std::scoped_lock lock(mutex_);
+  arrived_.notify_all();
+}
+
+bool BlockFeed::IsOver() const {
+  const std::scoped_lock lock(mutex_);
+  return state_ == State::kStopped || state_ == State::kLeaving ||
+         (state_ == State::kLast && blocks_.empty());
+}
+
+bool BlockFeed::HasAtHand() const {
+  const std::scoped_lock lock(mutex_);
+  return (state_ == State::kOpen || state_ == State::kLast) && held_ > 0;
+}
 
 void BlockFeed::Start() {
   std::optional<Ask> ask;
@@ -65,6 +120,7 @@ void BlockFeed::Give(device::PassBatch block) {
       blocks_.push_back(block);
       held_ += block.size();
     }
+    Post();
   }
   arrived_.notify_all();
 }
@@ -75,6 +131,7 @@ void BlockFeed::Leave() {
     if (state_ != State::kStopped) {
       state_ = State::kLeaving;
     }
+    Post();
   }
   arrived_.notify_all();
 }
@@ -90,6 +147,7 @@ void BlockFeed::Stop() {
     state_ = State::kStopped;
     blocks_.clear();
     held_ = 0;
+    Post();
   }
   arrived_.notify_all();
 }
@@ -114,7 +172,8 @@ device::PassBatch BlockFeed::Taken(std::uint32_t size,
   bool idled = idle == nullptr;
   while (true) {
     const Step step = Next(size);
-    if (step.then == Then::kWait && !idled) {
+    const bool waits = step.then == Then::kWait || step.then == Then::kMoveOn;
+    if (waits && !idled) {
       idled = true;
       mutex_.unlock();
       idle->BeforeWait();
@@ -124,6 +183,10 @@ device::PassBatch BlockFeed::Taken(std::uint32_t size,
     if (step.then == Then::kWait) {
       arrived_.wait(mutex_);
       continue;
+    }
+    if (step.then == Then::kMoveOn) {
+      mutex_.unlock();
+      return {};
     }
     mutex_.unlock();
     if (step.ask.has_value()) {
@@ -146,6 +209,9 @@ BlockFeed::Step BlockFeed::Next(std::uint32_t size) {
   }
   if (state_ == State::kLast) {
     return {.then = Then::kReturn, .batch = {}, .ask = std::nullopt};
+  }
+  if (board_ != nullptr && board_->HasPassesBesides(index_)) {
+    return {.then = Then::kMoveOn, .batch = {}, .ask = std::nullopt};
   }
   std::optional<Ask> ask = Due();
   if (!ask.has_value()) {
@@ -214,6 +280,7 @@ device::PassBatch BlockFeed::TakeFromFront(std::uint32_t size) {
   }
   held_ -= passes;
   taken_ += passes;
+  Post();
   return batch;
 }
 

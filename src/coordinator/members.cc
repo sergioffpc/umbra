@@ -13,6 +13,12 @@
 //    refused; its leave, or any other message, turns it away; a joining
 //    render node lost is forgotten.
 // 4. When no connection has anything, it rests kIdle before giving none.
+//    It polls, a Receive that waits for nothing on each connection in turn,
+//    since a cluster::Connection waits on itself alone: a wait on every
+//    connection at once would need a set of them in the cluster module, on
+//    poll(2) over TCP and on a shared condition in memory. At kIdle, the
+//    rest costs a render node's request at most a millisecond, against the
+//    T its block lasts, and an idle coordinator a wake a millisecond.
 // 5. Before the round, a heartbeat goes to each render node in the run once
 //    kHeartbeatInterval of the clock has passed since the last; in the
 //    round, a render node in the run whose connection has nothing waiting,
@@ -90,9 +96,11 @@ std::string Member::Name() const {
 }
 
 Members::Members(cluster::Listener& listener, remote::RunMessage run,
+                 std::chrono::duration<double> network_film_interval,
                  render::StageIdentity identity, const remote::Clock& clock)
     : listener_(&listener),
       run_(std::move(run)),
+      network_film_interval_(network_film_interval),
       identity_(std::move(identity)),
       clock_(&clock),
       beat_(clock() + remote::kHeartbeatInterval),
@@ -218,14 +226,19 @@ void Members::Admit(cluster::Link link) {
   auto member = std::make_unique<Member>();
   member->link = std::move(link);
   member->figures.number = member->link.session;
-  if (auto sent = remote::Send(*member->link.control, run_);
-      !sent.has_value()) {
+  remote::RunMessage run = run_;
+  if (!cluster::IsLoopback(member->link.peer)) {
+    run.film_interval = network_film_interval_;
+  }
+  member->film_interval = run.film_interval;
+  if (auto sent = remote::Send(*member->link.control, run); !sent.has_value()) {
     UMBRA_LOG_DEBUG(kCluster, "join: {}, the run not sent: {}", member->Name(),
                     sent.error().message());
     return;
   }
-  UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, sent the run",
-                  member->Name(), cluster::FormatEndpoint(member->link.peer));
+  UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, sent the run, T {} s",
+                  member->Name(), cluster::FormatEndpoint(member->link.peer),
+                  run.film_interval.count());
   members_.push_back(std::move(member));
 }
 

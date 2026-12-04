@@ -6,12 +6,12 @@
 // at a port the system picks, so that tests running at once never collide.
 //
 // Over TCP the two ends run in two threads, as on two machines: the
-// coordinator's Accept in the test's thread, the worker's Connect in
+// coordinator's Accept in the test's thread, the render node's Connect in
 // another. A coordinator listens to whatever connects, so it must also
 // refuse, and promptly, a peer that is not an umbra of its version: one
 // that closes before or within its hello, or sends bytes that are no frame
 // at all, as a port scanner or a misdirected HTTP client would. So must a
-// worker whose coordinator's address answers with such bytes. Here those
+// render node whose coordinator's address answers with such bytes. Here those
 // peers are raw sockets of the test's own.
 //
 // Each step waits at most kStep, longer than the handshake's own timeout,
@@ -21,6 +21,8 @@
 #include "umbra/cluster/tcp_transport.h"
 
 #include <gtest/gtest.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
@@ -56,7 +58,7 @@ using Clock = std::chrono::steady_clock;
 // bounds every wait of a handshake that goes wrong.
 constexpr std::chrono::milliseconds kStep = 2 * kHandshakeTimeout;
 
-// How long one Accept waits while a test watches a worker's Connect.
+// How long one Accept waits while a test watches a render node's Connect.
 constexpr std::chrono::milliseconds kPoll{20};
 
 // The loopback, where the listener listens.
@@ -183,7 +185,7 @@ std::unique_ptr<TcpListener> OpenListener(
   return listener.has_value() ? std::move(*listener) : nullptr;
 }
 
-// A worker of `version` connecting to the loopback at `port`, in a thread
+// A render node of `version` connecting to the loopback at `port`, in a thread
 // of its own; its Link or its error comes in the future.
 std::future<std::expected<Link, Error>> Dial(std::uint16_t port,
                                              std::uint32_t version) {
@@ -199,14 +201,15 @@ bool IsReadyInTime(const std::future<T>& future) {
   return future.wait_for(kStep) == std::future_status::ready;
 }
 
-// Accepts on `listener` until `worker` has finished connecting, or kStep
+// Accepts on `listener` until `render_node` has finished connecting, or kStep
 // has passed: whether the listener gave a Link meanwhile.
-bool HasAcceptedWhile(TcpListener& listener,
-                      const std::future<std::expected<Link, Error>>& worker) {
+bool HasAcceptedWhile(
+    TcpListener& listener,
+    const std::future<std::expected<Link, Error>>& render_node) {
   const Clock::time_point deadline = Clock::now() + kStep;
   bool has_accepted = false;
-  while (Clock::now() < deadline && worker.wait_for(std::chrono::seconds(0)) !=
-                                        std::future_status::ready) {
+  while (Clock::now() < deadline && render_node.wait_for(std::chrono::seconds(
+                                        0)) != std::future_status::ready) {
     const auto accepted = listener.Accept(kPoll);
     has_accepted =
         has_accepted || (accepted.has_value() && accepted->has_value());
@@ -229,34 +232,34 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// Checks that `listener` accepts a worker of its version after the peers
+// Checks that `listener` accepts a render node of its version after the peers
 // before it were refused: the refusals cost it no listening, and did not
 // hang it.
-void ExpectAcceptsAWorker(TcpListener& listener) {
-  auto worker = Dial(listener.port(), kProtocolVersion);
+void ExpectAcceptsARenderNode(TcpListener& listener) {
+  auto render_node = Dial(listener.port(), kProtocolVersion);
   const auto accepted = listener.Accept(kStep);
-  ASSERT_TRUE(IsReadyInTime(worker));
-  const auto link = worker.get();
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
   ASSERT_TRUE(link.has_value()) << link.error().message();
   if (!accepted.has_value() || !accepted->has_value()) {
-    FAIL() << "the worker's connections were not accepted";
+    FAIL() << "the render node's connections were not accepted";
   }
   EXPECT_EQ((*accepted)->session, link->session);
 }
 
-// A worker of the listener's version is accepted over TCP: both ends hold
-// a Link of the first session, the worker's peer is the coordinator's
-// endpoint, and each of the two sockets carries messages both ways.
-TEST(TcpTransportTest, AcceptsAWorkerOfItsVersion) {
+// A render node of the listener's version is accepted over TCP: both ends hold
+// a Link of the first session, the render node's peer is the coordinator's
+// endpoint, and its socket carries messages both ways.
+TEST(TcpTransportTest, AcceptsARenderNodeOfItsVersion) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  auto worker = Dial(listener->port(), kProtocolVersion);
+  auto render_node = Dial(listener->port(), kProtocolVersion);
   auto accepted = listener->Accept(kStep);
-  ASSERT_TRUE(IsReadyInTime(worker));
-  auto link = worker.get();
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  auto link = render_node.get();
   ASSERT_TRUE(link.has_value()) << link.error().message();
   if (!accepted.has_value() || !accepted->has_value()) {
-    FAIL() << "the worker's connections were not accepted";
+    FAIL() << "the render node's connections were not accepted";
   }
   Link& coordinator = **accepted;
 
@@ -267,25 +270,82 @@ TEST(TcpTransportTest, AcceptsAWorkerOfItsVersion) {
   EXPECT_EQ(coordinator.peer.address, kLoopback);
 
   ExpectCarried(*link->control, *coordinator.control, MessageKind::kJoin);
-  ExpectCarried(*coordinator.control, *link->control, MessageKind::kProduct);
-  ExpectCarried(*coordinator.data, *link->data, MessageKind::kChangeSet);
-  ExpectCarried(*link->data, *coordinator.data, MessageKind::kFilm);
+  ExpectCarried(*coordinator.control, *link->control, MessageKind::kFrame);
+  ExpectCarried(*coordinator.control, *link->control, MessageKind::kRun);
+  ExpectCarried(*link->control, *coordinator.control, MessageKind::kFilmChunk);
 }
 
-// A worker of another version is refused on both ends over TCP, as in
+// A render node of another version is refused on both ends over TCP, as in
 // memory: its Connect fails with kFailedPrecondition naming both versions,
 // which the coordinator's welcome told it, and the coordinator gives no
 // Link, warning with both versions named.
-TEST(TcpTransportTest, RefusesAWorkerOfAnotherVersion) {
+// An IPv4 address of this machine other than the loopback's, of an
+// interface that is up; none when it has none.
+std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
+  ifaddrs* interfaces = nullptr;
+  if (getifaddrs(&interfaces) != 0) {
+    return std::nullopt;
+  }
+  std::optional<std::array<std::uint8_t, 4>> found;
+  for (const ifaddrs* entry = interfaces; entry != nullptr && !found;
+       entry = entry->ifa_next) {
+    if (entry->ifa_addr == nullptr || entry->ifa_addr->sa_family != AF_INET ||
+        (entry->ifa_flags & IFF_UP) == 0U) {
+      continue;
+    }
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): POSIX API.
+    const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    const std::uint32_t host = ntohl(address->sin_addr.s_addr);
+    const std::array<std::uint8_t, 4> bytes = {
+        static_cast<std::uint8_t>(host >> 24U),
+        static_cast<std::uint8_t>(host >> 16U),
+        static_cast<std::uint8_t>(host >> 8U),
+        static_cast<std::uint8_t>(host),
+    };
+    if (!IsLoopback({.address = bytes, .port = 0})) {
+      found = bytes;
+    }
+  }
+  freeifaddrs(interfaces);
+  return found;
+}
+
+TEST(TcpTransportTest, TellsTheLoopbackFromOtherAddresses) {
+  EXPECT_TRUE(IsLoopback({.address = kLoopback, .port = 7300}));
+  EXPECT_TRUE(IsLoopback({.address = {127, 1, 2, 3}, .port = 0}));
+  EXPECT_FALSE(IsLoopback({.address = {10, 0, 0, 5}, .port = 7300}));
+  EXPECT_FALSE(IsLoopback({.address = {0, 0, 0, 0}, .port = 0}));
+}
+
+// A coordinator that listens on one interface's address listens on the
+// loopback too, at the same port, so that a render node on its machine
+// connects over the loopback.
+TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
+  const auto other = OtherAddress();
+  if (!other.has_value()) {
+    GTEST_SKIP() << "this machine has no address but the loopback";
+  }
+  auto listener = TcpListener::Open({.address = *other, .port = 0});
+  ASSERT_TRUE(listener.has_value()) << listener.error().message();
+  auto render_node = Dial((*listener)->port(), kProtocolVersion);
+  const auto accepted = (*listener)->Accept(kStep);
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  ASSERT_TRUE(accepted.has_value() && accepted->has_value());
+  EXPECT_TRUE(IsLoopback((*accepted)->peer));
+}
+
+TEST(TcpTransportTest, RefusesARenderNodeOfAnotherVersion) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
   testing::internal::CaptureStderr();
-  auto worker = Dial(listener->port(), kOtherVersion);
-  const bool has_accepted = HasAcceptedWhile(*listener, worker);
+  auto render_node = Dial(listener->port(), kOtherVersion);
+  const bool has_accepted = HasAcceptedWhile(*listener, render_node);
   const std::string warning = testing::internal::GetCapturedStderr();
 
-  ASSERT_TRUE(IsReadyInTime(worker));
-  const auto link = worker.get();
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kFailedPrecondition);
   const std::string_view error = link.error().message();
@@ -298,7 +358,7 @@ TEST(TcpTransportTest, RefusesAWorkerOfAnotherVersion) {
 
 // A peer that closes before its hello, one that closes halfway through the
 // hello's frame header, and one that sends garbage are each refused at
-// once, in the order they connected; the worker of the listener's version
+// once, in the order they connected; the render node of the listener's version
 // that comes after them is still accepted, within kStep, so none of them
 // held the listener up.
 TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
@@ -317,7 +377,7 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   ASSERT_TRUE(garbage.HasWritten(kGarbage));
 
   testing::internal::CaptureStderr();
-  ExpectAcceptsAWorker(*listener);
+  ExpectAcceptsARenderNode(*listener);
   const std::string warnings = testing::internal::GetCapturedStderr();
   // One warning of a refused connection per peer.
   std::size_t refusals = 0;
@@ -328,37 +388,37 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   EXPECT_EQ(refusals, 3U) << warnings;
 }
 
-// A worker whose coordinator's address answers its hello with garbage
+// A render node whose coordinator's address answers its hello with garbage
 // fails to connect, with kUnavailable, instead of reading the garbage as a
 // welcome or waiting for one.
 TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
-  auto worker = Dial(port, kProtocolVersion);
+  auto render_node = Dial(port, kProtocolVersion);
   const RawSocket coordinator = AcceptRaw(listening);
   ASSERT_GE(coordinator.get(), 0);
   Drain(coordinator);
   ASSERT_TRUE(coordinator.HasWritten(kGarbage));
 
-  ASSERT_TRUE(IsReadyInTime(worker));
-  const auto link = worker.get();
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
 }
 
-// A worker whose coordinator's address closes the connection without a
+// A render node whose coordinator's address closes the connection without a
 // welcome fails to connect, with kUnavailable, as soon as it closes.
 TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
-  auto worker = Dial(port, kProtocolVersion);
+  auto render_node = Dial(port, kProtocolVersion);
   RawSocket coordinator = AcceptRaw(listening);
   ASSERT_GE(coordinator.get(), 0);
   Drain(coordinator);
   coordinator.Close();
 
-  ASSERT_TRUE(IsReadyInTime(worker));
-  const auto link = worker.get();
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kUnavailable);
 }

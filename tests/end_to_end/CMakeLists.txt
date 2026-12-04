@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# The umbra executable as a user runs it, in processes of its own: the only
+# tests of apps/umbra, which glues the modules together. The tests take
+# the executable's path from UMBRA_EXECUTABLE, and build it first.
+
+umbra_add_test(
+  umbra_end_to_end_tests
+  SOURCES
+  end_to_end_test.cc
+  DEPENDS
+  core
+  ext::oiio
+  TIMEOUT
+  900)
+target_compile_definitions(umbra_end_to_end_tests PRIVATE
+                           UMBRA_EXECUTABLE="$<TARGET_FILE:umbra>")
+add_dependencies(umbra_end_to_end_tests umbra)

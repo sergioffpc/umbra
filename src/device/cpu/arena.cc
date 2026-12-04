@@ -10,7 +10,7 @@
 // 1. The arena's constraints bind it to the node when oneTBB lists the node
 //    among those it knows; otherwise the arena spans every core.
 // 2. The observer, made on the arena, sees every thread enter it: it sets
-//    the thread's floating-point state, names a oneTBB worker the first
+//    the thread's floating-point state, names a oneTBB pool thread the first
 //    time it enters (include/umbra/core/thread_setup.h), binds its memory
 //    policy to the node, keeping the policy it had in a thread-local slot, and
 //    charges its Embree allocations to the device.
