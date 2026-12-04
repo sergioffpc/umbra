@@ -33,6 +33,10 @@ race:embree::
 # scene, names no embree:: frame: oneTBB's task_group destructor is inlined
 # into libembree4's scene.cpp. umbra uses no task_group of its own.
 race:tbb::detail::d2::task_group_base::~task_group_base
+# Also on arm64, the context's own destructor is inlined into libembree4's
+# acceln.cpp, and its free in a worker races the waiter that reads it. umbra
+# keeps no task_group_context of its own.
+race:tbb::detail::d1::task_group_context::~task_group_context
 
 # compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
 # the tests under NVIDIA's compute-sanitizer, which injects this library into
