@@ -443,8 +443,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   for 5 s, which a watchdog thread of the coordinator's watches, closing
   the connection to end the send; and when it holds passes and has sent no
   film for max(3·T, 3 passes at its slowest rate on what it holds), the
-  rule that catches devices that hang while the heartbeat goes on, 3·T
-  alone before it has a rate, judged while no film of its waits on the
+  rule that catches devices that hang while the heartbeat goes on; before
+  it has a rate, 3·T doubled for each render node the run has already lost
+  so, since a first pass longer than 3·T would otherwise lose every render
+  node handed it; judged while no film of its waits on the
   coordinator. The coordinator closes its connection and every pass it
   held returns, to be handed out before any new one; its film arriving, if
   any, is discarded with the second film (`FilmFold::Drop`), the next film

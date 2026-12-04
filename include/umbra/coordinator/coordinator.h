@@ -126,15 +126,17 @@
 // the coordinator sending each a heartbeat every second, when a send to it
 // makes no progress for kSilence, and when it holds passes and has sent no
 // film for max(3·T, 3 passes at its rate): its devices hang while its
-// heartbeat goes on. Its connection is closed, and every pass it held
-// returns, to be handed out again first; a film of it arriving is
-// discarded, intact the product's film, and its finished, unsent passes
-// leave the progress. A render node that leaves (kLeave), asked to stop or
-// its device failed, sends its films first, and only what no film holds
-// returns; the run goes on, warning of a failure. Without a render node
-// left, a run of a cluster waits for another to join, and a run without
-// one fails. The coordinator waits for the first render node as long as
-// it takes.
+// heartbeat goes on. Before it has a rate it is allowed 3·T, doubled for
+// each render node the run has lost so, lest a first pass longer than 3·T
+// lose every render node handed it. Its connection is closed, and every
+// pass it held returns, to be handed out again first; a film of it
+// arriving is discarded, intact the product's film, and its finished,
+// unsent passes leave the progress. A render node that leaves (kLeave),
+// asked to stop or its device failed, sends its films first, and only what
+// no film holds returns; the run goes on, warning of a failure. Without a
+// render node left, a run of a cluster waits for another to join, and a run
+// without one fails. The coordinator waits for the first render node as
+// long as it takes.
 //
 // Checkpoints, suspend, cancel and resume. The coordinator writes its run's
 // checkpoint (include/umbra/render/checkpoint.h) from what it holds, each
