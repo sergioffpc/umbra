@@ -112,7 +112,18 @@ the coordinator's folded film after each fold: tev, with `--display`
 One coordinator and the render nodes that render for it, named by a string
 that both take with `--cluster`
 (ADR 0024,
-docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). Its
+machines are one resource, as the literature's cluster is (Pfister, *In
+Search of Clusters*): they share each frame's sample passes, so that each
+frame renders sooner.
+_Avoid:_ farm, for this
+
+**Render farm**:
+Machines that each render frames of their own, in runs of their own, with
+`--frames=A..B` on each: a task farm (Cole, *Algorithmic Skeletons*), which
+renders more frames in an hour but none of them sooner. Its machines may be
+clusters.
+_Avoid:_ cluster, for this
 
 **Build**:
 One version of umbra built from one commit. Every machine of a cluster runs
