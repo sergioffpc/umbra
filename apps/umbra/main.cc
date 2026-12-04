@@ -45,7 +45,7 @@
 //    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1, so that every process of a
 //    cluster names a stage's native instance prototypes alike; without it
 //    umbra stops with a usage error (Determinism in docs/architecture.md).
-// 7. Have oneTBB's workers named as they start, which starts oneTBB, then
+// 7. Have oneTBB's pool threads named as they start, which starts oneTBB, then
 //    run the command, which initializes the libraries it needs once its
 //    options are checked, and exit with its status. `umbra render` starts
 //    oneTBB itself, in each of its two processes, since it forks its render
@@ -203,8 +203,8 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     return umbra::commands::kExitSuccess;
   }
   // The commands that do work: the environment they need first, before any
-  // touches OpenUSD, then the names of oneTBB's workers, before any starts;
-  // a render forks first, and names them in each process.
+  // touches OpenUSD, then the names of oneTBB's pool threads, before any
+  // starts; a render forks first, and names them in each process.
   if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
     return umbra::commands::UsageError(checked.error());
   }

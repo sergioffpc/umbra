@@ -52,7 +52,7 @@ std::expected<void, core::Error> PostHeartbeat(Outbox& outbox) {
 
 TEST(OutboxTest, SendsAMessageAtOnceWhenNoFilmIsGoingOut) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  Outbox outbox(*pair.worker);
+  Outbox outbox(*pair.render_node);
   ASSERT_TRUE(PostHeartbeat(outbox).has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator),
             std::vector<MessageKind>{MessageKind::kHeartbeat});
@@ -66,7 +66,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
       {.source = device::VarSource::kColor, .pixels = color, .channels = 4},
   };
   const device::PassRanges ranges{{.first = 0, .end = 1}};
-  Outbox outbox(*pair.worker);
+  Outbox outbox(*pair.render_node);
   outbox.Begin(FilmSender({.frame = 0, .product = 0}, ranges, planes));
 
   // The header, then a heartbeat and a block request posted meanwhile,
@@ -112,7 +112,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   const std::vector<device::FilmVar> planes{
       {.source = device::VarSource::kDepth, .pixels = depth, .channels = 1},
   };
-  Outbox outbox(*pair.worker);
+  Outbox outbox(*pair.render_node);
   ASSERT_TRUE(outbox
                   .SendFilm(FilmSender({.frame = 1, .product = 0},
                                        {{.first = 0, .end = 2}}, planes))

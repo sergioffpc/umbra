@@ -10,7 +10,7 @@
 // umbra builds for (include/umbra/cluster/frame.h), so neither end swaps
 // bytes.
 //
-// A coordinator and its workers may be of different architectures, amd64
+// A coordinator and its render nodes may be of different architectures, amd64
 // and arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md), whose
 // compilers are free to lay one struct out differently: padding, alignment,
 // the width of a bool. So a field is a number of fixed width or an enum,

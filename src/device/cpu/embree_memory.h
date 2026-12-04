@@ -15,10 +15,10 @@
 // thread at the device's account as it enters, and away as it leaves.
 //
 // oneTBB tells an observer of a thread leaving its arena only while it
-// observes: a worker still in a device's arena as the device goes is never
+// observes: a pool thread still in a device's arena as the device goes is never
 // told, and stays pointed at the account. So a thread names its account by
 // a number, not an address, and an allocation is charged only to an account
-// still alive: a gone device's is never written, though a worker of its
+// still alive: a gone device's is never written, though a pool thread of its
 // arena allocates through Embree later, in another arena or none.
 
 #ifndef UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_

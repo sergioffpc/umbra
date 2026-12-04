@@ -22,7 +22,7 @@ how umbra is built in [docs/architecture.md](architecture.md).
   ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md)).
   `umbra encode` writes its movies beside the frames.
 - **It opens the network only when asked.** Without `--cluster`,
-  `umbra worker` or `--display=tev`, umbra neither listens nor connects.
+  `umbra render-node` or `--display=tev`, umbra neither listens nor connects.
 - **It rejects malformed input instead of misbehaving.** The command line,
   cluster names, the messages of a cluster and the mDNS records it receives
   are checked before they are used, and refused with an error that names
@@ -39,11 +39,13 @@ how umbra is built in [docs/architecture.md](architecture.md).
 
 - **A cluster is not authenticated or encrypted.** Its discovery (mDNS)
   and its connections (TCP) are plain: any machine on the network can see
-  a coordinator, join it as a worker and receive the scene, or answer as a
-  coordinator and send a worker a scene to render; and the films it
-  returns are trusted. Run a cluster only on a network its machines trust
+  a coordinator, join it as a render node and learn the path of its scene
+  and its settings, or answer as a coordinator and have a render node open
+  and render a scene of its naming; and the films a render node returns
+  are trusted. Run a cluster only on a network its machines trust
   ([ADR 0022](adr/0022-remote-devices-are-reached-over-tcp.md),
-  [ADR 0024](adr/0024-workers-find-their-coordinator-by-mdns.md)). A
+  ADR 0024,
+  [ADR 0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)). A
   coordinator refuses a peer of another build of umbra, but that is a
   check of compatibility, not of identity
   ([ADR 0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)).
@@ -113,7 +115,7 @@ The principles of Saltzer and Schroeder, as umbra applies them:
 - **Least privilege.** No privileges needed; the release image is chiseled
   and runs as non-root; every workflow starts from no permissions or from
   `contents: read`, and grants a job only the permissions it needs.
-- **Fail-safe defaults.** No network unless asked; a worker joins no
+- **Fail-safe defaults.** No network unless asked; a render node joins no
   cluster unless named; a full run directory is refused; a checkpoint of
   another run is refused; a peer of another build is refused at the
   handshake; a message whose kind is unknown or whose length is beyond its

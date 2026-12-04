@@ -556,8 +556,6 @@ umbra render scene.usda --cluster=studio    # the coordinator of 'studio'
 umbra render-node --cluster=studio          # a render node of 'studio'
 ```
 
-`umbra render-node` replaces `umbra worker`, which is gone.
-
 Every render node opens the scene itself, by the path the coordinator
 gives it: the scene and every file it reads must be at the same paths on
 every machine, on a file system they share. Nothing of the scene crosses

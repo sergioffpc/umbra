@@ -1404,7 +1404,8 @@ may compute a sample pass differently
 ([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). A change to
 its frames, messages or payloads is therefore not a breaking change, before
 1.0.0 or after. Its version (`kProtocolVersion` in
-`include/umbra/cluster/message.h`), 2 since render nodes replaced workers,
+`include/umbra/cluster/message.h`), 2 since render nodes open the stage
+themselves ([ADR 0037](docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)),
 changes only when no message of a run crosses unchanged.
 
 ### Versioning and releases

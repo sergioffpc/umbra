@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The messages a coordinator and its workers exchange
+// The messages a coordinator and its render nodes exchange
 // (docs/adr/0022-remote-devices-are-reached-over-tcp.md): the version of
 // the protocol they speak, and the kind of every message with the largest
 // payload it may carry.
@@ -28,7 +28,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::cluster {
 
 // The version of the protocol this umbra speaks: its frames, its kinds of
-// message and their payloads. A coordinator and a worker of different
+// message and their payloads. A coordinator and a render node of different
 // versions refuse each other when their connections open
 // (include/umbra/cluster/transport.h). The protocol is internal to a build
 // of umbra, every machine of a cluster running the same one, and the
@@ -63,19 +63,19 @@ inline constexpr std::uint64_t kSmallPayloadBytes = std::uint64_t{1} << 20U;
 // What a message is, the second field of its frame, as a little-endian
 // 32-bit number, the width of the enum. The payloads of the kinds after the
 // greetings are laid out in include/umbra/remote/protocol.h. The numbers of
-// the kinds of the workers' run it replaced, 5, 7, 10, 11, 14 and 15, are
+// the kinds of the render nodes' run it replaced, 5, 7, 10, 11, 14 and 15, are
 // no kind: a frame of one is refused.
 // NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
 enum class MessageKind : std::uint32_t {
   // No message: what a Received holds without one. A frame of it is
   // refused, so that a frame of zeros is.
   kNone = 0,
-  // The first message of a connection, from the worker that opened it: who
+  // The first message of a connection, from the render node that opened it: who
   // it is and what the connection is for. A greeting, of at most
   // kMaxGreetingBytes.
   kHello = 1,
   // The coordinator's answer to a hello: its own protocol version and
-  // build, and the worker's session id. A greeting, of at most
+  // build, and the render node's session id. A greeting, of at most
   // kMaxGreetingBytes; when the versions or the builds differ, the session
   // id is 0 and the coordinator closes the connection after it.
   kWelcome = 2,

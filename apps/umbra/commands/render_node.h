@@ -74,7 +74,7 @@ int RenderNode(const cli::ParsedCommand& global,
 // Runs the render node of `umbra render` in the child of its fork, on the
 // devices `devices` names, as --devices does, for the coordinator at
 // `coordinator`, on the loopback: ignores SIGINT, SIGTERM and SIGTSTP,
-// hides the progress, starts oneTBB's named workers and initializes the
+// hides the progress, starts oneTBB's named pool threads and initializes the
 // libraries, connects, and serves the one run, until its connection
 // closes. Its parent shows its devices. Gives the child's exit status.
 int ServeForkedRenderNode(std::string_view devices,

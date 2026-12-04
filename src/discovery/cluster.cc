@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The checks and descriptions of what a coordinator and its workers share,
+// The checks and descriptions of what a coordinator and its render nodes share,
 // declared in include/umbra/discovery/cluster.h.
 
 #include "umbra/discovery/cluster.h"

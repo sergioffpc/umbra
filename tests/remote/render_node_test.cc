@@ -337,7 +337,7 @@ class RenderNodeRun {
     cluster::ConnectionPair pair = cluster::MakeConnectionPair();
     coordinator_ = std::move(pair.coordinator);
     link_.session = 1;
-    link_.control = std::move(pair.worker);
+    link_.control = std::move(pair.render_node);
     RenderNode node{.host = "render-01", .devices = {}};
     for (std::uint32_t index = 0; index < devices; ++index) {
       node.devices.push_back(
@@ -778,7 +778,7 @@ TEST(RenderNodeTest, JoinsWithTheIdentityOfTheStageItOpened) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{.session = 2,
                      .peer = {},
-                     .control = std::move(pair.worker),
+                     .control = std::move(pair.render_node),
                      .data = nullptr};
   const render::StageIdentity identity{
       .layers = {{.identifier = "/scene.usda", .sha1 = "aaaa"}},
@@ -807,7 +807,7 @@ TEST(RenderNodeTest, LeavesSayingWhyWhenItCannotOpenTheStage) {
   cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   cluster::Link link{.session = 2,
                      .peer = {},
-                     .control = std::move(pair.worker),
+                     .control = std::move(pair.render_node),
                      .data = nullptr};
   OpenedBy node(link,
                 [](std::string_view, std::string_view, device::ProductPasses&)

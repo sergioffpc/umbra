@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The worker's search for its coordinator on the network: it queries the
+// The render node's search for its coordinator on the network: it queries the
 // link and listens to the announcements on it until its cluster's
 // coordinator is ready to be connected to, and says what it learns on
 // stderr. It drives the state machine of include/umbra/discovery/browser.h,
@@ -9,11 +9,11 @@
 // and the backoff, over the sockets of include/umbra/ext/mdns/socket.h.
 // What a cluster is is in include/umbra/discovery/cluster.h.
 //
-// A worker's life is a loop around Next: it finds a coordinator, connects
+// A render node's life is a loop around Next: it finds a coordinator, connects
 // to it and joins it, or fails and backs off, or is refused, as of another
 // build, and ignores it; when it leaves, it searches again, for the next
 // coordinator of its cluster
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// (ADR 0024).
 
 #ifndef UMBRA_DISCOVERY_FINDER_H_
 #define UMBRA_DISCOVERY_FINDER_H_
@@ -37,8 +37,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::discovery {
 
-// A worker's search for the coordinator of its cluster. Not thread-safe;
-// the worker's main thread drives it.
+// A render node's search for the coordinator of its cluster. Not thread-safe;
+// the render node's main thread drives it.
 class Finder {
  public:
   // Searches for the coordinator of `cluster`, whose name CheckClusterName
@@ -63,17 +63,17 @@ class Finder {
   // a new coordinator is announced first.
   void Failed();
 
-  // Records that the coordinator Next returned refused the worker at the
+  // Records that the coordinator Next returned refused the render node at the
   // handshake, as one of another build of umbra: Next does not return it
   // again until it withdraws its announcement or its records expire, or
   // another coordinator of the cluster is announced.
   void Refused();
 
-  // Records that the worker joined `coordinator`, which Next returned:
-  // Next returns it no more until the worker leaves it.
+  // Records that the render node joined `coordinator`, which Next returned:
+  // Next returns it no more until the render node leaves it.
   void Joined(const Coordinator& coordinator);
 
-  // Records that the worker left the coordinator it joined: Next may
+  // Records that the render node left the coordinator it joined: Next may
   // return it again a second later, unless it withdraws its announcement
   // first.
   void Left();
@@ -95,7 +95,7 @@ class Finder {
   std::vector<ext::mdns::Socket> sockets_;
   // The cluster's name, for the log.
   std::string cluster_;
-  // The worker's protocol version, for the log.
+  // The render node's protocol version, for the log.
   std::uint32_t protocol_;
   // The query for the instances of `_umbra._tcp`, encoded once.
   std::vector<std::byte> query_;

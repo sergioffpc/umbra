@@ -1,9 +1,9 @@
 # cluster
 
-The transport between a coordinator and its workers
-(`docs/adr/0022-remote-devices-are-reached-over-tcp.md`,
-`docs/adr/0024-workers-find-their-coordinator-by-mdns.md`): the two
-connections a worker opens to its coordinator, the framing of every message
+The transport between a coordinator and its render nodes
+(`docs/adr/0022-remote-devices-are-reached-over-tcp.md`, ADR 0024,
+`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the two
+connections a render node opens to its coordinator, the framing of every message
 on them, and the handshake that opens them and refuses a peer of another
 build of umbra or another protocol version
 (`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`). It runs over TCP
@@ -25,8 +25,8 @@ Public headers (`include/umbra/cluster/`):
   segments sent and sent again, the round trip, and how far this machine
   lets a data connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting
-  carries, a worker's `Link` of two connections, and the interfaces of each
-  end: the coordinator's `Listener`, the worker's `Dialer`.
+  carries, a render node's `Link` of two connections, and the interfaces of each
+  end: the coordinator's `Listener`, the render node's `Dialer`.
 - `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY` on the
   control connection, socket buffers sized for the bandwidth times the
   round trip on the data connection.

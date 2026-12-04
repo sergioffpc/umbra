@@ -777,7 +777,7 @@ jobs:
   # was. It fails only when a case or the build does, never on a slower number, and leaves out the cases that need
   # a GPU. Not a required check: it runs on pushes to develop and on
   # dispatched runs, not on pull requests. Its macro cases render one scene
-  # on a cluster of workers on the runner, in a network namespace of its
+  # on a cluster of render nodes on the runner, in a network namespace of its
   # own (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
   # CAP_NET_ADMIN.
   bench:

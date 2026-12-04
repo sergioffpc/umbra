@@ -1,27 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator and a worker connect: the two connections a worker
-// opens to its coordinator, how they open, and the interfaces of the
+// How a coordinator and a render node connect: the two connections a render
+// node opens to its coordinator, how they open, and the interfaces of the
 // transports that open them, over TCP (include/umbra/cluster/tcp_transport.h)
 // or in memory (include/umbra/cluster/in_memory_transport.h)
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md,
-// docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// (docs/adr/0022-remote-devices-are-reached-over-tcp.md, ADR 0024).
 //
-// Two connections. A worker holds two connections to its coordinator, so
+// Two connections. A render node holds two connections to its coordinator, so
 // that a small message never waits behind a large one: the control
 // connection, for the small ones, and the data connection, for the large
 // transfers (include/umbra/cluster/connection.h). Each carries framed
 // messages (include/umbra/cluster/frame.h).
 //
-// The handshake. The worker opens both, control first, and the coordinator
-// only listens, so it needs to know no worker in advance. Each connection
-// opens with two greetings, the worker's hello and the coordinator's
+// The handshake. The render node opens both, control first, and the coordinator
+// only listens, so it needs to know no render node in advance. Each connection
+// opens with two greetings, the render node's hello and the coordinator's
 // welcome, each the magic "UMBR", the protocol version of the end that
 // sends it (include/umbra/cluster/message.h), the connection's role, a
 // session id and the Build of umbra that sends it:
 //
-//   worker                                 coordinator
+//   render node                            coordinator
 //   ── control connection ─────────────────────────────
 //   hello   (version, control, 0,        ───►  checks the version and the
 //            build)                            build, gives the next
@@ -40,7 +39,7 @@
 // is an image of neither
 // (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the protocol
 // version stays 1, and only the build tells two builds apart. A
-// coordinator that finds the worker's version or build differs answers
+// coordinator that finds the render node's version or build differs answers
 // with its own and a session id of 0, and closes the connection; each end
 // then fails with an error that names both versions, or both builds. The
 // frame's header and the greetings are laid out alike in every build, so
@@ -49,9 +48,9 @@
 // control connection without its data connection for kHandshakeTimeout at
 // most.
 //
-// A Listener is the coordinator's side, a Dialer the worker's. The logic of
-// a cluster runs over either transport alike: over TCP between machines,
-// and in memory, in one process and deterministic, with no network.
+// A Listener is the coordinator's side, a Dialer the render node's. The logic
+// of a cluster runs over either transport alike: over TCP between machines, and
+// in memory, in one process and deterministic, with no network.
 
 #ifndef UMBRA_CLUSTER_TRANSPORT_H_
 #define UMBRA_CLUSTER_TRANSPORT_H_
@@ -73,13 +72,13 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::cluster {
 
 // The longest one end waits on the other while their connections open: to
-// connect, for each greeting, and, on the coordinator, for a worker's data
+// connect, for each greeting, and, on the coordinator, for a render node's data
 // connection after its control connection. Longer than any round trip of a
 // network a render runs on, shorter than a person waits to see an error.
 inline constexpr std::chrono::milliseconds kHandshakeTimeout{5000};
 
 // An IPv4 address and a TCP port; IPv4 only
-// (docs/adr/0024-workers-find-their-coordinator-by-mdns.md).
+// (ADR 0024).
 struct Endpoint {
   // The address's four bytes in the order they are written, 10.0.0.5 as
   // {10, 0, 0, 5}; 0.0.0.0, for a listener, is every address of the
@@ -130,14 +129,14 @@ struct Build {
 // `build` as people read it, "umbra 0.4.0 built from 1a2b3c...".
 [[nodiscard]] std::string FormatBuild(const Build& build);
 
-// A worker's two connections to its coordinator, once both have opened, as
+// A render node's two connections to its coordinator, once both have opened, as
 // either end holds them. Destroying it closes them.
 struct Link {
-  // The worker's session id, given by the coordinator, from 1 up, in the
-  // order the workers' control connections opened.
+  // The render node's session id, given by the coordinator, from 1 up, in the
+  // order the render nodes' control connections opened.
   std::uint32_t session = 0;
-  // The other end: the coordinator's endpoint on a worker, the worker's
-  // address and port on the coordinator.
+  // The other end: the coordinator's endpoint on a render node, the render
+  // node's address and port on the coordinator.
   Endpoint peer;
   // The connection of small messages, sent as soon as written.
   std::unique_ptr<Connection> control;
@@ -145,8 +144,8 @@ struct Link {
   std::unique_ptr<Connection> data;
 };
 
-// The coordinator's side of a transport: it accepts the workers that
-// connect, one Link per worker.
+// The coordinator's side of a transport: it accepts the render nodes that
+// connect, one Link per render node.
 class Listener {
  public:
   Listener(const Listener&) = delete;
@@ -155,10 +154,10 @@ class Listener {
   Listener& operator=(Listener&&) = delete;
   virtual ~Listener() = default;
 
-  // Waits for a worker to open both its connections, and gives its Link;
-  // none when no worker finished within `timeout`. A handshake under way
+  // Waits for a render node to open both its connections, and gives its Link;
+  // none when no render node finished within `timeout`. A handshake under way
   // when the timeout passes may finish first, so over TCP a call may last up
-  // to kHandshakeTimeout longer. A worker whose
+  // to kHandshakeTimeout longer. A render node whose
   // handshake fails, such as one of another build, is refused with a
   // warning, and the wait goes on. Fails with kUnavailable only when
   // the listener itself fails. Called from one thread at a time.
@@ -169,7 +168,7 @@ class Listener {
   Listener() = default;
 };
 
-// The worker's side of a transport: it opens the two connections to a
+// The render node's side of a transport: it opens the two connections to a
 // coordinator.
 class Dialer {
  public:
@@ -183,9 +182,9 @@ class Dialer {
   // the data connection, each with its greetings, and gives the Link. Fails
   // with kFailedPrecondition when the coordinator is of another build or
   // protocol version, which the error names, both its and this umbra's:
-  // the worker would be refused on every try. Fails with kUnavailable when
+  // the render node would be refused on every try. Fails with kUnavailable when
   // the coordinator cannot be reached, does not answer within
-  // kHandshakeTimeout, or refuses the worker otherwise.
+  // kHandshakeTimeout, or refuses the render node otherwise.
   [[nodiscard]] virtual std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) = 0;
 

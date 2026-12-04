@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How a coordinator accepts its workers over TCP and a worker connects to
-// its coordinator; the handshake is in include/umbra/cluster/transport.h.
+// How a coordinator accepts its render nodes over TCP and a render node
+// connects to its coordinator; the handshake is in
+// include/umbra/cluster/transport.h.
 //
 // The coordinator's Accept:
 // 1. Drop the control connections that waited too long for their data
@@ -16,9 +17,9 @@
 //    id in its welcome, and waits for its data connection.
 // 5. A data connection gets keepalive, its buffers and its welcome, and
 //    pairs with the control connection of its session, from the same
-//    address: that worker's Link is returned.
+//    address: that render node's Link is returned.
 //
-// The worker's Connect:
+// The render node's Connect:
 // 1. Open the control connection, keepalive and TCP_NODELAY set before the
 //    connect; send the hello and wait for the welcome, which gives the
 //    session id.
@@ -189,7 +190,7 @@ std::expected<std::optional<Link>, Error> TcpListener::AcceptOne(
                                static_cast<unsigned int>(SOCK_CLOEXEC)));
   if (socket < 0) {
     if (IsOutOfResources(errno)) {
-      UMBRA_LOG_DEBUG(kCluster, "cannot accept a worker yet: {}",
+      UMBRA_LOG_DEBUG(kCluster, "cannot accept a render node yet: {}",
                       SocketError("accept", errno).message());
     }
     if (IsTransient(errno)) {
@@ -285,7 +286,7 @@ std::expected<Link, Error> TcpListener::WelcomeData(
       .data = std::move(data),
   };
   pending_.erase(pending);
-  UMBRA_LOG_DEBUG(kCluster, "worker {} connected from {}", link.session,
+  UMBRA_LOG_DEBUG(kCluster, "render node {} connected from {}", link.session,
                   FormatEndpoint(link.peer));
   return link;
 }
@@ -295,11 +296,12 @@ void TcpListener::DropStale() {
   std::erase_if(pending_, [&](const Pending& pending) {
     const bool is_stale = now - pending.welcomed > kHandshakeTimeout;
     if (is_stale) {
-      UMBRA_LOG_WARNING(kCluster,
-                        "dropped worker {} at {}: no data connection within "
-                        "{} ms of its control connection",
-                        pending.session, FormatEndpoint(pending.peer),
-                        kHandshakeTimeout.count());
+      UMBRA_LOG_WARNING(
+          kCluster,
+          "dropped render node {} at {}: no data connection within "
+          "{} ms of its control connection",
+          pending.session, FormatEndpoint(pending.peer),
+          kHandshakeTimeout.count());
     }
     return is_stale;
   });

@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Blocks of passes: how the sample passes of a render product reach the
-// devices of a worker, on another machine than the counter they are taken
+// devices of a render node, on another machine than the counter they are taken
 // from (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file
 // owns the theory of blocks; the counter and its batches are in
 // include/umbra/device/pass_counter.h.
@@ -11,36 +11,37 @@
 // counter, a fetch_add of tens of nanoseconds per batch. Across a network,
 // that fetch_add becomes a round trip, tens of microseconds or more, and a
 // device would wait for it before each batch. So the counter stays on the
-// coordinator, and a worker takes a block of passes from it at once, over
+// coordinator, and a render node takes a block of passes from it at once, over
 // its control connection: a range of consecutive passes [first, end), a
 // batch of the counter cut by the same PassCounter::Take the coordinator's
 // devices take their batches with, at least one pass, fewer at the end. The
 // coordinator's own devices go on taking batches from the same counter, so a
-// pass goes either to a batch of the coordinator's or to a block of a worker's,
-// never to both. The worker's devices then take their batches from the worker's
-// blocks, as they would from the counter: pass s is the same computation on any
-// device (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), so
-// a block changes where a pass renders, not what it computes.
+// pass goes either to a batch of the coordinator's or to a block of a render
+// node's, never to both. The render node's devices then take their batches from
+// the render node's blocks, as they would from the counter: pass s is the same
+// computation on any device
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), so a
+// block changes where a pass renders, not what it computes.
 //
-// The size of a block trades the round trips against the finish. A worker
+// The size of a block trades the round trips against the finish. A render node
 // asks for its next block while it still holds passes, so that its devices
-// never wait for the round trip, and a worker that renders faster asks more
-// often, so the load balances itself as the counter does. A block of b
-// passes on a worker rendering r passes per second keeps it busy b/r
-// seconds: once a worker has measured r, it asks for b = r·T passes, T =
+// never wait for the round trip, and a render node that renders faster asks
+// more often, so the load balances itself as the counter does. A block of b
+// passes on a render node rendering r passes per second keeps it busy b/r
+// seconds: once a render node has measured r, it asks for b = r·T passes, T =
 // kBlockTime, enough to hide any round trip of a render farm's network,
 // and the machines finish a product within about T of each other, since a
-// worker holds at most two blocks when the counter runs out: it has one
+// render node holds at most two blocks when the counter runs out: it has one
 // request out at a time, sent while it holds less than a block, so it holds
 // that and the block on its way; or, holding nothing, it asks once more
 // (see below), and holds the two blocks that answer its requests.
 //
-// A worker may leave in the middle of a product. Its devices take no more
+// A render node may leave in the middle of a product. Its devices take no more
 // batches and finish those they hold, so the passes it rendered are the
 // first passes of its blocks, in the order they arrived, and the rest of
 // its blocks go back to the coordinator as returned ranges
 // (include/umbra/coordinator/pass_ledger.h), which the next block takes
-// before new passes. Until the coordinator knows a worker holds nothing,
+// before new passes. Until the coordinator knows a render node holds nothing,
 // some of its passes may still come back, so the coordinator does not end
 // the product on a request it cannot answer: it keeps the request until a
 // range is returned, or until every pass handed out is reported taken, and
@@ -69,20 +70,20 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote {
 
-// How long a block should keep a worker's devices busy, T: long against a
-// round trip of a render farm's network, so that a worker never waits for
+// How long a block should keep a render node's devices busy, T: long against a
+// round trip of a render farm's network, so that a render node never waits for
 // its next block, and short against a product's render, so that the
 // machines finish it within about T of each other.
 inline constexpr std::chrono::milliseconds kBlockTime{500};
 
-// What a worker's feed does to ask for its next block: send a request for
+// What a render node's feed does to ask for its next block: send a request for
 // `wanted` passes, at least 1, saying that its devices have taken `taken`
 // passes of the product so far. Called without the feed's lock held, from
 // the thread of a device that takes a batch or of the caller of Start.
 using BlockRequester =
     std::function<void(std::uint32_t wanted, std::uint64_t taken)>;
 
-// The worker's side: the blocks the coordinator hands it for one render
+// The render node's side: the blocks the coordinator hands it for one render
 // product, which its devices take their batches from (see
 // device::PassCounter's constructor from a feed). It asks for a block as
 // it starts, then asks for the next whenever the passes it holds fall below
@@ -110,7 +111,7 @@ class BlockFeed final : public device::PassFeed {
   // waiting included, gives nothing more, as when the coordinator is gone.
   void Stop() UMBRA_EXCLUDES(mutex_);
 
-  // Ends the feed for a worker that leaves: every Take, those waiting
+  // Ends the feed for a render node that leaves: every Take, those waiting
   // included, gives nothing more, and it asks for no block, but keeps the
   // blocks it holds, for Held to return. A block that arrives after is
   // dropped: the coordinator returns it itself.
@@ -118,7 +119,7 @@ class BlockFeed final : public device::PassFeed {
 
   // The passes it holds and has not handed out, as ranges in the order
   // their blocks arrived: once it has left, and its devices are done, what
-  // the worker returns.
+  // the render node returns.
   [[nodiscard]] std::vector<device::PassBatch> Held() const
       UMBRA_EXCLUDES(mutex_);
 
@@ -136,7 +137,7 @@ class BlockFeed final : public device::PassFeed {
 
   // The size of the block it would ask for now, from the rate it measured
   // last, or `first_wanted` before it measured one: what the feed of the
-  // worker's next product starts from.
+  // render node's next product starts from.
   [[nodiscard]] std::uint32_t wanted() const UMBRA_EXCLUDES(mutex_);
 
  private:
@@ -147,7 +148,7 @@ class BlockFeed final : public device::PassFeed {
     // The coordinator has no pass left for it: it hands out what it holds,
     // then nothing.
     kLast,
-    // The worker leaves: it hands out nothing more, and keeps what it
+    // The render node leaves: it hands out nothing more, and keeps what it
     // holds.
     kLeaving,
     // It hands out nothing more.
