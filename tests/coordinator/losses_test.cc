@@ -11,9 +11,8 @@
 // new pass, whether it was lost in the middle of a film, of a block, or
 // between two films, so that every pass is folded exactly once and the run
 // ends on the others. One that leaves sends its films first, and returns
-// only what no film holds. One that is heard but sends no film for
-// max(3·T, 3 passes at its rate) is lost, 3·T doubled for each lost so
-// before it has a rate; one silent for 5 s too. Once the
+// only what no film holds. One that is silent for 5 s is lost; one that
+// is heard is waited for, however long it goes without a film. Once the
 // last render node is gone, the run waits for another with a cluster, and
 // fails without.
 
@@ -22,7 +21,6 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "fake_render_node.h"
@@ -292,138 +290,43 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
             "left: it failed to render frame 0: cpu0: out of luck");
 }
 
-// A render node heartbeats, but sends no film for longer than 3·T, its
-// rate being 1 pass a second: it is lost, and its pass returns.
-TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFilmIsLost) {
-  CoordinatorRun run(3, 1, std::chrono::milliseconds(1000));
-  FakeRenderNode hung(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
-  ASSERT_TRUE(hung.Join().has_value());
-  ASSERT_EQ(hung.AwaitFrame(), 0U);
-  ASSERT_TRUE(other.Join().has_value());
-  ASSERT_EQ(other.AwaitFrame(), 0U);
-
-  EXPECT_EQ(hung.Ask(0), (Passes{0, 1}));
-  run.clock().Advance(std::chrono::milliseconds(1000));
-  hung.SendFilm(0, 0, 1);
-  EXPECT_EQ(hung.Ask(0), (Passes{1, 2}));
-  EXPECT_EQ(other.Ask(0), (Passes{2, 3}));
-  other.SendFilm(0, 2, 3);
-  // Within 3·T: still in the run.
-  for (int second = 0; second < 2; ++second) {
-    run.clock().Advance(std::chrono::milliseconds(1000));
-    hung.Beat(0);
-    other.Beat(0);
-  }
-  EXPECT_TRUE(hung.StaysQuiet());
-  // Beyond it: lost, though heard 1.5 s ago. It sends nothing more: the
-  // coordinator may lose it, and close its connection, as soon as the
-  // clock moves.
-  run.clock().Advance(std::chrono::milliseconds(1500));
-  other.Beat(0);
-  EXPECT_EQ(hung.Next().kind, MessageKind::kNone);
-  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
-  other.SendFilm(0, 1, 2);
-  EXPECT_TRUE(other.NextBlock().IsEmpty());
-  EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
-
-  const auto figures = run.Result();
-  ASSERT_TRUE(figures.has_value()) << figures.error().message();
-  ExpectFoldedOnce(*figures, 3);
-}
-
-// A render node that has sent no film yet, so has no rate, is lost all
-// the same once it holds passes and sends no film for longer than 3·T,
-// though it heartbeats: its passes return.
-TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFirstFilmIsLost) {
+// A render node heard is waited for, however long it goes without a film:
+// a first pass of a minute, 60·T, with no rate, loses it no more than a
+// pass at its rate does, and once its film folds the run ends. Its
+// devices fail, or it is silent, for it to be lost.
+TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
   CoordinatorRun run(2, 1, std::chrono::milliseconds(1000));
-  FakeRenderNode hung(run.network(), 1, 0, "render-01");
+  FakeRenderNode slow(run.network(), 1, 0, "render-01");
   FakeRenderNode other(run.network(), 1, 0, "render-02");
-  ASSERT_TRUE(hung.Join().has_value());
-  ASSERT_EQ(hung.AwaitFrame(), 0U);
+  ASSERT_TRUE(slow.Join().has_value());
+  ASSERT_EQ(slow.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
   ASSERT_EQ(other.AwaitFrame(), 0U);
 
-  EXPECT_EQ(hung.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(slow.Ask(0), (Passes{0, 1}));
   EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
   other.SendFilm(0, 1, 2);
-  // Within 3·T: still in the run.
-  for (int second = 0; second < 3; ++second) {
+  for (int second = 0; second < 60; ++second) {
     run.clock().Advance(std::chrono::milliseconds(1000));
-    hung.Beat(0);
+    slow.Beat(0);
     other.Beat(0);
   }
-  EXPECT_TRUE(hung.StaysQuiet());
-  // Beyond it: lost, though heard a moment ago.
-  run.clock().Advance(std::chrono::milliseconds(500));
-  other.Beat(0);
-  EXPECT_EQ(hung.Next().kind, MessageKind::kNone);
-  EXPECT_EQ(other.Ask(0), (Passes{0, 1}));
-  other.SendFilm(0, 0, 1);
+  EXPECT_TRUE(slow.StaysQuiet());
+  slow.SendFilm(0, 0, 1);
+  EXPECT_TRUE(slow.NextBlock().IsEmpty());
   EXPECT_TRUE(other.NextBlock().IsEmpty());
+  EXPECT_EQ(slow.Next().kind, MessageKind::kEnd);
   EXPECT_EQ(other.Next().kind, MessageKind::kEnd);
 
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
-}
-
-// A first pass longer than 3·T is no hang: each render node lost for
-// sending no film of it with no rate doubles what the next is allowed,
-// 6·T, then 12·T, so that one renders it and the run ends, where 3·T alone
-// would lose every render node handed it.
-TEST_F(LossesTest, EachRenderNodeLostWithNoRateDoublesWhatTheNextIsAllowed) {
-  CoordinatorRun run(1, 1, std::chrono::milliseconds(1000), Cluster::kYes);
-  // Has `node` hold the only pass and heartbeat for `seconds` seconds.
-  const auto hold = [&run](FakeRenderNode& node, int seconds) {
-    for (int second = 0; second < seconds; ++second) {
-      run.clock().Advance(std::chrono::milliseconds(1000));
-      node.Beat(0);
-    }
-  };
-
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
-  ASSERT_TRUE(first.Join().has_value());
-  ASSERT_EQ(first.AwaitFrame(), 0U);
-  EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
-  hold(first, 3);
-  EXPECT_TRUE(first.StaysQuiet());
-  run.clock().Advance(std::chrono::milliseconds(500));
-  EXPECT_EQ(first.Next().kind, MessageKind::kNone);
-
-  // Allowed 6·T: still in the run beyond 3·T, lost beyond 6·T.
-  FakeRenderNode second(run.network(), 1, 0, "render-02");
-  ASSERT_TRUE(second.Join().has_value());
-  ASSERT_EQ(second.AwaitFrame(), 0U);
-  EXPECT_EQ(second.Ask(0), (Passes{0, 1}));
-  hold(second, 6);
-  EXPECT_TRUE(second.StaysQuiet());
-  run.clock().Advance(std::chrono::milliseconds(500));
-  EXPECT_EQ(second.Next().kind, MessageKind::kNone);
-
-  // Allowed 12·T: its film after 11·T folds, and the run ends.
-  FakeRenderNode third(run.network(), 1, 0, "render-03");
-  ASSERT_TRUE(third.Join().has_value());
-  ASSERT_EQ(third.AwaitFrame(), 0U);
-  EXPECT_EQ(third.Ask(0), (Passes{0, 1}));
-  hold(third, 11);
-  EXPECT_TRUE(third.StaysQuiet());
-  third.SendFilm(0, 0, 1);
-  EXPECT_TRUE(third.NextBlock().IsEmpty());
-  EXPECT_EQ(third.Next().kind, MessageKind::kEnd);
-
-  const auto figures = run.Result();
-  ASSERT_TRUE(figures.has_value()) << figures.error().message();
-  ExpectFoldedOnce(*figures, 1);
-  ASSERT_EQ(figures->render_nodes.size(), 3U);
-  EXPECT_FALSE(figures->render_nodes.at(0).gone.empty());
-  EXPECT_FALSE(figures->render_nodes.at(1).gone.empty());
-  EXPECT_TRUE(figures->render_nodes.at(2).gone.empty());
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.empty());
 }
 
 // Without a cluster, losing the last render node fails the run, naming
-// it: here, silent for 5 s while it holds a pass, which a round of the
-// coordinator may find first as no film for over 3·T.
+// it: here, silent for 5 s while it holds a pass.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorRun run(2, 1, std::chrono::milliseconds(1000));
   FakeRenderNode silent(run.network(), 1, 0, "render-01");
@@ -438,10 +341,8 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   EXPECT_NE(figures.error().message().find("render node 1 (render-01)"),
             std::string::npos)
       << figures.error().message();
-  const std::string_view message = figures.error().message();
-  EXPECT_TRUE(message.find("sent nothing") != std::string::npos ||
-              message.find("sent no film") != std::string::npos)
-      << message;
+  EXPECT_NE(figures.error().message().find("sent nothing"), std::string::npos)
+      << figures.error().message();
 }
 
 // With a cluster, the run waits for a render node once it has lost the
