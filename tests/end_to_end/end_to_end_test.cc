@@ -57,6 +57,17 @@
 
 #include "umbra/ext/oiio/oiio.h"
 
+// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
+// plugins on oneTBB through synchronization TSan cannot see in the
+// uninstrumented OpenUSD libraries, so under it every umbra here runs
+// OpenUSD's work on one thread, as tests/ext/usd/render_settings_test.cc
+// does in process.
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#define UMBRA_END_TO_END_TEST_UNDER_TSAN
+#endif
+#endif
+
 namespace umbra::end_to_end {
 namespace {
 
@@ -335,6 +346,12 @@ void ExpectSameImage(const std::filesystem::path& rendered,
 class EndToEndTest : public testing::Test {
  protected:
   void SetUp() override {
+#ifdef UMBRA_END_TO_END_TEST_UNDER_TSAN
+    // Read by OpenUSD as its libraries load, before it loads its plugins;
+    // every umbra spawned inherits it.
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): no thread of the test runs yet.
+    ASSERT_EQ(setenv("PXR_WORK_THREAD_LIMIT", "1", 1), 0);
+#endif
     const auto* info = testing::UnitTest::GetInstance()->current_test_info();
     directory_ = std::filesystem::temp_directory_path() /
                  std::format("umbra-end-to-end-{}-{}", getpid(), info->name());
