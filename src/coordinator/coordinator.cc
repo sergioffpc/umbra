@@ -38,8 +38,9 @@
 //    frame not yet whole: its line and, on the display, its film, copied
 //    after each fold.
 // 4a. At each round, lose each render node that holds passes and has sent
-//    no film for max(3·T, 3 passes at its rate), 3·T before it has a
-//    rate, while no film of its waits; Members loses the silent ones and those
+//    no film for max(3·T, 3 passes at its rate), before it has a rate
+//    3·T doubled for each render node the run has lost so, while no film
+//    of its waits; Members loses the silent ones and those
 //    whose connection closed. A render node lost, or that leaves (kLeave), is
 //    removed: the passes it held return to their ledgers, its film arriving
 //    is dropped and the next film let go, its unsent passes leave the
@@ -154,9 +155,21 @@ using Rates = std::map<std::pair<std::uint32_t, std::uint32_t>, double>;
 struct Pace {
   // Kept from frame to frame.
   Rates rates;
+  // How many render nodes the run has lost for holding passes with no
+  // rate on them and sending no film for longer than they were allowed:
+  // each doubles what the next one with no rate is allowed, 3·T at first
+  // (kMostDoublings at most), so that a first pass longer than 3·T is
+  // waited for once the run has learnt it is, instead of losing every
+  // render node that takes it, while a device that hangs is still lost.
+  // Kept from frame to frame.
+  std::uint32_t unrated_losses = 0;
   // Outlives the run.
   const remote::Clock* clock;
 };
+
+// The doublings of 3·T a render node with no rate may go without a film
+// stop at (Pace::unrated_losses): 2^16·3·T is longer than any first pass.
+constexpr std::uint32_t kMostDoublings = 16;
 
 // The number a product frame's progress counts the passes of the
 // checkpoint it resumes from under: no render node's, which number from 1.
@@ -1336,7 +1349,10 @@ class FrameRun {
   // holds), though it may be heard: its devices hang, while its heartbeat
   // goes on. One with a film said ready and not yet folded is not judged:
   // the wait is the coordinator's, or the link's. One with no rate yet on
-  // what it holds is judged on 3·T alone.
+  // what it holds is judged on 3·T, doubled for each render node the run
+  // has lost so (Pace::unrated_losses): without a rate, a first pass
+  // slower than 3·T looks like a hang, and would otherwise lose every
+  // render node handed it, the run never ending.
   [[nodiscard]] std::expected<void, Error> WatchFilms() {
     const auto now = (*pace_->clock)();
     for (Member* const member : members_->accepted()) {
@@ -1346,12 +1362,17 @@ class FrameRun {
           ready_[number] > 0 || HeldBy(number) == 0) {
         continue;
       }
-      // 3·T, or 3 passes at its slowest rate when that is longer; 3·T
-      // alone before it has a rate on what it holds.
+      // 3·T, or 3 passes at its slowest rate when that is longer; before
+      // it has a rate on what it holds, 3·T doubled for each render node
+      // lost so.
       std::chrono::duration<double> most = 3.0 * member->film_interval;
-      if (const std::optional<double> rate = SlowestRate(number);
-          rate.has_value()) {
+      const std::optional<double> rate = SlowestRate(number);
+      if (rate.has_value()) {
         most = std::max(most, std::chrono::duration<double>(3.0 / *rate));
+      } else {
+        const std::uint32_t doublings =
+            std::min(pace_->unrated_losses, kMostDoublings);
+        most *= std::ldexp(1.0, static_cast<int>(doublings));
       }
       if (now - since->second <= most) {
         continue;
@@ -1360,6 +1381,9 @@ class FrameRun {
           "it held passes and sent no film for {:.3g} s",
           std::chrono::duration<double>(now - since->second).count());
       UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", member->Name(), why);
+      if (!rate.has_value()) {
+        ++pace_->unrated_losses;
+      }
       if (auto gone = Gone(*member, why, Loss::kLost); !gone.has_value()) {
         return gone;
       }

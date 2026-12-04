@@ -12,7 +12,8 @@
 // between two films, so that every pass is folded exactly once and the run
 // ends on the others. One that leaves sends its films first, and returns
 // only what no film holds. One that is heard but sends no film for
-// max(3·T, 3 passes at its rate) is lost; one silent for 5 s too. Once the
+// max(3·T, 3 passes at its rate) is lost, 3·T doubled for each lost so
+// before it has a rate; one silent for 5 s too. Once the
 // last render node is gone, the run waits for another with a cluster, and
 // fails without.
 
@@ -365,6 +366,59 @@ TEST_F(LossesTest, ARenderNodeHeardThatSendsNoFirstFilmIsLost) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ExpectFoldedOnce(*figures, 2);
+}
+
+// A first pass longer than 3·T is no hang: each render node lost for
+// sending no film of it with no rate doubles what the next is allowed,
+// 6·T, then 12·T, so that one renders it and the run ends, where 3·T alone
+// would lose every render node handed it.
+TEST_F(LossesTest, EachRenderNodeLostWithNoRateDoublesWhatTheNextIsAllowed) {
+  CoordinatorRun run(1, 1, std::chrono::milliseconds(1000), Cluster::kYes);
+  // Has `node` hold the only pass and heartbeat for `seconds` seconds.
+  const auto hold = [&run](FakeRenderNode& node, int seconds) {
+    for (int second = 0; second < seconds; ++second) {
+      run.clock().Advance(std::chrono::milliseconds(1000));
+      node.Beat(0);
+    }
+  };
+
+  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  ASSERT_TRUE(first.Join().has_value());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
+  hold(first, 3);
+  EXPECT_TRUE(first.StaysQuiet());
+  run.clock().Advance(std::chrono::milliseconds(500));
+  EXPECT_EQ(first.Next().kind, MessageKind::kNone);
+
+  // Allowed 6·T: still in the run beyond 3·T, lost beyond 6·T.
+  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(second.Join().has_value());
+  ASSERT_EQ(second.AwaitFrame(), 0U);
+  EXPECT_EQ(second.Ask(0), (Passes{0, 1}));
+  hold(second, 6);
+  EXPECT_TRUE(second.StaysQuiet());
+  run.clock().Advance(std::chrono::milliseconds(500));
+  EXPECT_EQ(second.Next().kind, MessageKind::kNone);
+
+  // Allowed 12·T: its film after 11·T folds, and the run ends.
+  FakeRenderNode third(run.network(), 1, 0, "render-03");
+  ASSERT_TRUE(third.Join().has_value());
+  ASSERT_EQ(third.AwaitFrame(), 0U);
+  EXPECT_EQ(third.Ask(0), (Passes{0, 1}));
+  hold(third, 11);
+  EXPECT_TRUE(third.StaysQuiet());
+  third.SendFilm(0, 0, 1);
+  EXPECT_TRUE(third.NextBlock().IsEmpty());
+  EXPECT_EQ(third.Next().kind, MessageKind::kEnd);
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 1);
+  ASSERT_EQ(figures->render_nodes.size(), 3U);
+  EXPECT_FALSE(figures->render_nodes.at(0).gone.empty());
+  EXPECT_FALSE(figures->render_nodes.at(1).gone.empty());
+  EXPECT_TRUE(figures->render_nodes.at(2).gone.empty());
 }
 
 // Without a cluster, losing the last render node fails the run, naming
