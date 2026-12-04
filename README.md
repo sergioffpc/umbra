@@ -263,7 +263,7 @@ the stage names.
 ### Where a render writes
 
 Every render writes into a run directory of its own,
-`<root>/<scene>/<settings>/`:
+`<root>/<scene>/<settings>/<frames>/`:
 
 - `<root>` is `renders/`, in the directory umbra runs in, or the directory
   `--root=<dir>` names.
@@ -271,19 +271,30 @@ Every render writes into a run directory of its own,
   `shot010.usda`.
 - `<settings>` is the name of the RenderSettings prim the render uses:
   `final` for `/Render/final`.
+- `<frames>` is the frames it renders: the first and last time codes of
+  `--frames`, or of the stage without it, and `x<step>` after them when
+  `--step` is not 1: `1-24`, `1-24x2`. A stage with neither renders its
+  default time alone, into `default`.
 
-So a preview and a final render of one scene sit side by side. In it, each
-render product is written where its `productName` says, relative to the run
-directory, `--stats` writes `stats.jsonl`, the render keeps its
-`checkpoint` while it runs (see
-[Suspending and cancelling a render](#suspending-and-cancelling-a-render)),
-and `umbra encode` writes each product's movie (see
-[Making a movie](#making-a-movie)). A product whose `productName`
-is an absolute path is written there, outside the run directory.
+So a preview and a final render of one scene sit side by side, and so do
+the tasks of a render farm that each render frames of their own under one
+`--root` on a shared disk: each has its own run directory, checkpoint and
+report, and none refuses or deletes another's. In it, each render product
+is written where its `productName` says, relative to the run directory,
+`--stats` writes one `stats.<frame>.json` per frame (see
+[Reporting a render's figures](#reporting-a-renders-figures)), and the
+render keeps its `checkpoint` while it runs (see
+[Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
+`umbra encode` writes each product's movie beside the run directories, in
+`<root>/<scene>/<settings>/` (see [Making a movie](#making-a-movie)). A
+product whose `productName` is an absolute path is written there, outside
+the run directory.
 
 ```sh
-umbra render shot010.usda --settings=/Render/final   # into renders/shot010/final/
-umbra render shot010.usda --root=/mnt/renders         # into /mnt/renders/shot010/<settings>/
+umbra render shot010.usda --settings=/Render/final   # into renders/shot010/final/<start>-<end>/ of the stage
+umbra render shot010.usda --frames=1..24             # into renders/shot010/<settings>/1-24/
+umbra render shot010.usda --frames=25..48 --step=2   # into renders/shot010/<settings>/25-48x2/
+umbra render shot010.usda --root=/mnt/renders        # into /mnt/renders/shot010/<settings>/<frames>/
 ```
 
 The run directory belongs to umbra. A render starts only when it is empty
@@ -343,25 +354,29 @@ denominator of at most 1000, exact for up to three decimals (12.5 is
 its files carry `frame` alone.
 
 ```sh
-oiiotool --info -v renders/scene/final/frame.0001.exr    # shows frame and framesPerSecond
+oiiotool --info -v renders/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
 ```
 
 ### Making a movie
 
 ```sh
-umbra render shot010.usda --frames=1..240    # renders/shot010/<settings>/beauty.0001.exr, ...
-umbra encode shot010.usda                    # renders/shot010/<settings>/beauty.mp4
+umbra render shot010.usda --frames=1..120      # renders/shot010/<settings>/1-120/beauty.0001.exr, ...
+umbra render shot010.usda --frames=121..240    # renders/shot010/<settings>/121-240/beauty.0121.exr, ...
+umbra encode shot010.usda                      # renders/shot010/<settings>/beauty.mp4, of frames 1 to 240
 ```
 
-`umbra encode` turns the frames of a completed run into one movie per render
+`umbra encode` turns the frames of completed runs into one movie per render
 product, to play in any player or browser: HDR10 AV1 video in an MP4 file. It
-takes the scene and the options of the run it encodes, `--settings=<prim>`
-and `--root=<dir>`, and finds its run directory as `umbra render` does. It
-reads only the stage's render settings, without loading its payloads, so the
-scene must still be there. For each product whose `productName` has a frame
-token, it finds the product's frames in the run directory and writes the
-movie beside them, named after the product's file name without its frame
-token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A product without
+takes the scene and the options of the runs it encodes, `--settings=<prim>`
+and `--root=<dir>`, and finds their directory, `<root>/<scene>/<settings>/`,
+as `umbra render` does. Every run directory there named after frames, as
+`umbra render` names one, is joined: the frames of a render farm's tasks,
+each rendered into a run directory of its own, make one movie. It reads only
+the stage's render settings, without loading its payloads, so the scene must
+still be there. For each product whose `productName` has a frame token, it
+gathers the product's frames from every run directory and writes the movie
+beside the run directories, named after the product's file name without its
+frame token and extension: `beauty.$F4.exr` makes `beauty.mp4`. A product without
 a frame token holds one image, which makes no movie: it is left out with a
 warning. Settings without products render `<scene>.<frame>.exr`, whose movie
 is `<scene>.mp4`.
@@ -369,15 +384,19 @@ is `<scene>.mp4`.
 Before it encodes anything, `umbra encode` fails with a usage error (exit
 status 2) when:
 
-- the run directory does not exist;
-- the run directory holds a `checkpoint`: the run has not completed, since
+- there is no run directory of frames;
+- a run directory holds a `checkpoint`: its run has not completed, since
   it is suspended, failed or still rendering;
 - a product with a frame token has no frames, as after a rename in the
   scene;
+- two run directories hold the same frame of a product, as when a range
+  was rendered again with other frames (`1-120/` beside `1-240/`): the
+  error lists the frames and the directories of each, and umbra never
+  picks one; delete the run directory that does not belong;
 - a frame lacks `frame` or `framesPerSecond`, the frames disagree on their
   rate, display window or pixel aspect ratio, the display window's width or
   height is odd, or frames are missing between the first and the last, which
-  the error lists;
+  the error lists with the run directories it searched;
 - a movie exists, unless `--overwrite` says to encode it again.
 
 The movie plays at `framesPerSecond` over the time codes between two
@@ -514,7 +533,8 @@ looks for the next coordinator, as at the end of any render.
 
 `--resume` continues the render whose checkpoint is in the run directory,
 after a suspend, a failure or a crash. Give it the command that started the
-render, with `--resume` added:
+render, with `--resume` added, so that it finds the same run directory,
+whose name follows from the frames:
 
 ```sh
 umbra render scene.usda --settings=/Render/final              # suspended: exit 75
@@ -525,9 +545,10 @@ The resumed render skips the frames written before the checkpoint, starts
 the frames in progress from the samples the checkpoint holds, renders only
 those it does not hold, and goes on to the frames after them. Its images are
 those of a render that never stopped, up to the rounding of the mean of
-their samples. `--stats` adds the lines of its frames after those of the
-frames already in `stats.jsonl`. The render nodes, their devices, their
-number and the cluster may differ from the first render's.
+their samples. `--stats` writes the files of the frames it renders, and
+replaces the file of the frame it resumes. The render nodes, their devices,
+their number and the cluster may differ from the first render's. Each task
+of a render farm resumes on its own, in its own run directory.
 
 The checkpoint's samples are of the scene as it was, so umbra resumes only
 the same render: it refuses, with a usage error that names what changed,
@@ -845,37 +866,43 @@ prints.
 
 ### Reporting a render's figures
 
-`--stats` also writes the figures of each frame to `stats.jsonl` in the run
-directory, for a script to read, as [JSON Lines](https://jsonlines.org/):
-one JSON object per line, one line per frame.
+`--stats` also writes the figures of each frame to a file of its own in the
+run directory, `stats.<frame>.json` beside the frame's images, for a script
+to read: one JSON object, on one line. The frame is numbered as the files
+of a product named `$F4` are, its fraction kept: `stats.0001.json`,
+`stats.0012.5.json`; a render of the default time writes `stats.json`.
 
 ```sh
 umbra render scene.usda --settings=/Render/final --frames=1..24 --stats
-jq '.render_seconds' renders/scene/final/stats.jsonl   # each frame's render time
+jq '.render_seconds' renders/scene/final/1-24/stats.*.json   # each frame's render time
+jq -s 'map(.render_seconds) | add' renders/scene/final/*/stats.*.json   # over every run
 ```
 
-A file that cannot be opened stops umbra before the first frame. The
-coordinator writes the report: a frame's line comes once its products are
-written and every render node that rendered it, the one `umbra render`
+The coordinator writes the report: a frame's file comes once its products
+are written and every render node that rendered it, the one `umbra render`
 forks included, has sent its figures of it, while the next frame renders.
-So the lines of the frames done survive a render that is interrupted, and
-the file can be read while the render goes on. The option changes nothing
-on stderr, and writes nothing to stdout. A render of several frames has no
-line of totals: its frames' lines add up to it.
+It is written whole to `stats.<frame>.json.tmp`, then renamed, so a script
+never reads half a frame under its name, the files of the frames done
+survive a render that is interrupted, and they can be read while the render
+goes on. A render killed while it writes one leaves at most that `.tmp`
+file. A file that
+cannot be written is said on stderr, and the render goes on. The option
+changes nothing else on stderr, and writes nothing to stdout. A render of
+several frames has no file of totals: its frames' files add up to it.
 
-Each line stands alone: it says which run it measured. Each render node
+Each file stands alone: it says which run it measured. Each render node
 sends the coordinator its own figures of each frame once the frame is
-over, and the line carries them, raw, under `render_nodes`, its load of the
-stage with the first frame it rendered. One line, wrapped here for
+over, and the file carries them, raw, under `render_nodes`, its load of the
+stage with the first frame it rendered. One file, wrapped here for
 reading:
 
 ```json
-{"schema": 2,
+{"schema": 3,
  "run": {"umbra": "0.1.0", "commit": "0fcdbdb02ceb", "scene": "shot.usda",
          "settings": "/Render/final"},
  "frame": 1001, "seconds": 31.2, "end_seconds": 40.6, "render_seconds": 30.1,
  "peak_rss_bytes": 1073741824,
- "products": [{"file": "renders/shot/final/beauty.1001.exr", "pixels": 2073600,
+ "products": [{"file": "renders/shot/final/1001-1100/beauty.1001.exr", "pixels": 2073600,
                "render": {"samples_per_pixel": 512, "films": 61},
                "denoise": {"seconds": 0.845, "device": "cpu"},
                "write": {"seconds": 0.096, "bytes": 33182510, "vars": 5, "channels": 15,
@@ -911,7 +938,7 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | The version of these fields: 2. Version 1, before every render went through a coordinator, had the local render's figures at the top of the line. |
+| `schema` | The version of these fields: 3. Version 2 had the same fields, as one line per frame of a run's `stats.jsonl`; version 1, before every render went through a coordinator, had the local render's figures at the top of the line. |
 | `run.umbra` | umbra's version. |
 | `run.commit` | The commit umbra was built from, ending in `-dirty` when its tree had changes; null when unknown. |
 | `run.scene` | The scene, as given on the command line. |
@@ -1033,7 +1060,7 @@ them:
 A remedy gives a value only when it follows from what umbra measured; when
 it depends on what umbra cannot measure, such as a disk's throughput, it
 gives the commands that measure it. umbra never changes the system, and
-never runs the commands it suggests. With `--stats`, each frame's line also
+never runs the commands it suggests. With `--stats`, each frame's file also
 carries the hints that frame fired, under `hints`.
 
 ### Exit status

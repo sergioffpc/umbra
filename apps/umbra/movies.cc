@@ -5,12 +5,16 @@
 //
 // 1. For each product, PlanMovies splits its productName where it stops
 //    being fixed: the directories before the first frame token, resolved
-//    against the run directory, are where its frames and its movie are; the
-//    rest is a pattern, literal text and frame tokens.
-// 2. It lists that directory, recursively only when the pattern has
+//    against each run directory, are where its frames are, and resolved
+//    against the settings' directory, where its movie is; the rest is a
+//    pattern, literal text and frame tokens.
+// 2. It lists each run's directory, recursively only when the pattern has
 //    directories of its own, and keeps the files the pattern matches: a
 //    frame token matches an optional minus sign and digits, and $FF a
-//    fraction after them.
+//    fraction after them. A file's path below its run's directory is its
+//    frame's name, which the pattern gives one frame alone, so two runs
+//    holding the same name hold the same frame. An absolute productName
+//    gives every run the same directory, which is listed once.
 // 3. It names the movie after the pattern's file name, without its
 //    extension, its tokens and the separators around them, and checks that
 //    no two products share one and that none exists without --overwrite.
@@ -23,6 +27,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -168,7 +173,7 @@ struct Frames {
 };
 
 // Where the frames of `name`, a productName with a frame token, are in
-// `run`.
+// `run`, a run directory, or where its movie is in a settings' directory.
 Frames FramesOf(std::string_view name, const std::filesystem::path& run) {
   const std::size_t token = name.find("$F");
   const std::size_t slash = name.rfind('/', token);
@@ -312,29 +317,125 @@ std::vector<Product> ProductsWithFrames(const delegate::RenderPlan& plan,
   return products;
 }
 
-// The movie of `product`, its frames found in `run`. Fails with
-// kInvalidArgument when it has none, and kUnavailable when a directory
-// cannot be read.
-std::expected<PlannedMovie, Error> PlanMovie(const Product& product,
-                                             const std::filesystem::path& run) {
-  const Frames frames = FramesOf(product.pattern, run);
-  auto found = FindFrames(frames, PiecesOf(frames.pattern));
-  if (!found.has_value()) {
-    return std::unexpected(found.error());
+// The most frames found twice an error lists; it counts the others.
+constexpr std::size_t kTwiceListed = 10;
+
+// A frame of a product that two run directories hold.
+struct FrameTwice {
+  // Its name below each run directory: "beauty.0024.exr".
+  std::string name;
+  // The run directory where it was found first.
+  std::string first;
+  // The other run directory that holds it.
+  std::string second;
+};
+
+// The usage error of `product`'s frames found in two run directories,
+// `twice`.
+Error FoundTwice(std::string_view product, std::span<const FrameTwice> twice) {
+  std::string list;
+  for (const auto& [name, first, second] :
+       twice.first(std::min(twice.size(), kTwiceListed))) {
+    list += std::format("{}'{}' in '{}' and '{}'", list.empty() ? "" : "; ",
+                        name, first, second);
   }
-  if (found->empty()) {
+  if (twice.size() > kTwiceListed) {
+    list += std::format("; and {} more", twice.size() - kTwiceListed);
+  }
+  return {ErrorCode::kInvalidArgument,
+          std::format("encode: {} has frames in two run directories, so the "
+                      "movie would take one of them at random: {}. Delete the "
+                      "run directory whose frames do not belong in the movie",
+                      product, list)};
+}
+
+// The frames of a product gathered from the run directories.
+struct Gathered {
+  // Each frame's name below its run's directory, and that directory.
+  std::map<std::string, std::filesystem::path> frames;
+  // The directories that hold any of its frames, in the runs' order.
+  std::vector<std::filesystem::path> directories;
+  // The frames two run directories hold.
+  std::vector<FrameTwice> twice;
+
+  // Adds the frame `name`, found in `directory`, or notes it in `twice`
+  // when another directory holds it already.
+  void Add(std::string name, const std::filesystem::path& directory) {
+    const auto [kept, added] = frames.try_emplace(name, directory);
+    if (!added) {
+      twice.push_back({
+          .name = std::move(name),
+          .first = kept->second.string(),
+          .second = directory.string(),
+      });
+    }
+  }
+};
+
+// Adds the frames that `pieces`, the pieces of `pattern`'s file pattern,
+// match in each of `runs` to `gathered`, an absolute pattern's one
+// directory once. Fails with kUnavailable when a directory cannot be read.
+std::expected<void, Error> Gather(std::string_view pattern,
+                                  const std::vector<Piece>& pieces,
+                                  std::span<const std::filesystem::path> runs,
+                                  Gathered& gathered) {
+  for (const std::filesystem::path& run : runs) {
+    const Frames frames = FramesOf(pattern, run);
+    if (std::ranges::contains(gathered.directories, frames.directory)) {
+      continue;
+    }
+    auto files = FindFrames(frames, pieces);
+    if (!files.has_value()) {
+      return std::unexpected(files.error());
+    }
+    if (!files->empty()) {
+      gathered.directories.push_back(frames.directory);
+    }
+    for (const std::string& file : *files) {
+      gathered.Add(std::filesystem::path(file)
+                       .lexically_relative(frames.directory)
+                       .generic_string(),
+                   frames.directory);
+    }
+  }
+  return {};
+}
+
+// The movie of `product`, its frames found in each of `runs`, beside them
+// in `settings`. Fails with kInvalidArgument when it has none, or when two
+// runs hold the same frame, and kUnavailable when a directory cannot be
+// read.
+std::expected<PlannedMovie, Error> PlanMovie(
+    const Product& product, const std::filesystem::path& settings,
+    std::span<const std::filesystem::path> runs) {
+  const Frames movie = FramesOf(product.pattern, settings);
+  Gathered gathered;
+  if (auto added =
+          Gather(product.pattern, PiecesOf(movie.pattern), runs, gathered);
+      !added.has_value()) {
+    return std::unexpected(added.error());
+  }
+  if (!gathered.twice.empty()) {
+    return std::unexpected(FoundTwice(product.name, gathered.twice));
+  }
+  if (gathered.frames.empty()) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
-        std::format("encode: {} has no frames in '{}': no file is named '{}' "
-                    "for any frame. Was it renamed since the run, or never "
-                    "rendered?",
-                    product.name, frames.directory.string(), frames.pattern)));
+        std::format("encode: {} has no frames in the run directories of '{}': "
+                    "no file is named '{}' for any frame. Was it renamed since "
+                    "the run, or never rendered?",
+                    product.name, settings.string(), movie.pattern)));
   }
-  std::ranges::sort(*found);
+  std::vector<std::string> frames;
+  frames.reserve(gathered.frames.size());
+  for (const auto& [name, directory] : gathered.frames) {
+    frames.push_back((directory / name).string());
+  }
   return PlannedMovie{
       .product = product.name,
-      .file = frames.directory / MovieName(frames.pattern, product.name),
-      .frames = std::move(*found),
+      .file = movie.directory / MovieName(movie.pattern, product.name),
+      .frames = std::move(frames),
+      .directories = std::move(gathered.directories),
       .layer = product.layer,
   };
 }
@@ -369,7 +470,8 @@ std::expected<void, Error> CheckMovieFile(
 
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     const delegate::RenderPlan& plan, std::string_view scene,
-    const std::filesystem::path& directory, resume::Overwrite overwrite) {
+    const std::filesystem::path& settings,
+    std::span<const std::filesystem::path> runs, resume::Overwrite overwrite) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(
@@ -380,7 +482,7 @@ std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
   }
   std::vector<PlannedMovie> movies;
   for (const Product& product : products) {
-    auto movie = PlanMovie(product, directory);
+    auto movie = PlanMovie(product, settings, runs);
     if (!movie.has_value()) {
       return std::unexpected(movie.error());
     }

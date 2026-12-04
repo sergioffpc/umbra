@@ -5,7 +5,7 @@
 // each device inside it, did over the whole run, logged at info once the
 // run ends, after the last frame's summary line. It is read from the
 // frames' reports alone (include/umbra/coordinator/frame_report.h), so
-// that it says nothing the summaries and `stats.jsonl` do not.
+// that it says nothing the summaries and `stats.<frame>.json` do not.
 //
 //   Cluster map: 4,096 passes on 2 render nodes
 //     render node 1 (render-01), 2 devices: 3,072 passes (75%), 102.4

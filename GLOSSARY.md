@@ -264,8 +264,12 @@ _Avoid:_ job, render for the whole run
 
 **Run directory**:
 The directory that holds every file a run writes: its render products, its
-checkpoint, its report and its movies, at `<root>/<scene>/<settings>/`. It
-belongs to umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
+checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, where
+`<frames>` is the run's range and step, `1-24` or `1-24x2`, so that the
+tasks of a render farm sharing a root each have their own. The movies of
+`umbra encode`, which join the frames of every run directory of a scene and
+settings, go beside them, in `<root>/<scene>/<settings>/`. It belongs to
+umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ output directory, render folder
 
 **Frame in progress**:

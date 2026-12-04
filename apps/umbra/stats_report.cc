@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The report's line: the schema's version and the run's identity, then the
+// A frame's file: the schema's version and the run's identity, then the
 // members of the frame's report as the coordinator builds them
 // (include/umbra/coordinator/frame_report.h), serialized by
-// umbra::ext::json into one line of compact JSON. The line of one frame,
-// wrapped and cut short here for reading:
+// umbra::ext::json into one line of compact JSON and a newline. The file of
+// one frame, wrapped and cut short here for reading:
 //
-//   {"schema": 2,
+//   {"schema": 3,
 //    "run": {"umbra": "0.1.0", "commit": "a027d35c41f2", "scene": "shot.usda",
 //            "settings": "/Render/Settings"},
 //    "frame": 1001, "seconds": 78.6, "end_seconds": 79.1,
@@ -33,13 +33,21 @@
 //                      "film_wait_seconds": 0.0, "system": {...},
 //                      "scene_file_system": null}]}
 //
-// The schema's version is 2: a frame's figures are the coordinator's and
-// its render nodes', each render node's under `render_nodes`, where version
-// 1 had the local render's, and its remote ones beside them. A render node lost
-// during the frame carries `lost: true` and only what the coordinator
-// measured of it. The hints the frame fired come last, under `hints`, each
-// with its rule, the render node it is about, if any, the figures it read,
-// its finding and its remedy; a healthy frame writes no `hints` member.
+// The schema's version is 3: each frame is a file of its own,
+// `stats.<frame>.json` beside its images, where version 2 was a line of
+// `stats.jsonl`, one file for the run; its object is the same. Version 2
+// made a frame's figures the coordinator's and its render nodes', each
+// render node's under `render_nodes`, where version 1 had the local
+// render's, and its remote ones beside them. A render node lost during the
+// frame carries `lost: true` and only what the coordinator measured of it.
+// The hints the frame fired come last, under `hints`, each with its rule,
+// the render node it is about, if any, the figures it read, its finding and
+// its remedy; a healthy frame writes no `hints` member.
+//
+// The file is written to `<name>.tmp` beside it, closed, then renamed to
+// its name: rename(2) within a directory replaces the name in one step
+// (POSIX), so the name is either the whole of an earlier file or the whole
+// of this one. A temporary file that cannot be written is removed.
 
 #include "stats_report.h"
 
@@ -49,7 +57,9 @@
 #include <cerrno>
 #include <cstddef>
 #include <expected>
+#include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -58,6 +68,7 @@
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/core/error.h"
 #include "umbra/ext/json/json.h"
+#include "umbra/render/outputs.h"
 #include "umbra/render/report_json.h"
 
 namespace umbra {
@@ -71,7 +82,15 @@ using ::umbra::ext::json::Object;
 using ::umbra::ext::json::Value;
 
 // The version of the schema the lines follow, which the README documents.
-constexpr int kSchema = 2;
+constexpr int kSchema = 3;
+
+// The error of a report file that cannot be written, for the errno
+// `number`: kUnavailable, naming the file.
+Error CannotWrite(const std::filesystem::path& path, int number) {
+  return {ErrorCode::kUnavailable,
+          std::format("cannot write the stats file '{}': {}", path.string(),
+                      std::generic_category().message(number))};
+}
 
 // The run's identity.
 Value RunOf(const RunIdentity& run) {
@@ -83,7 +102,7 @@ Value RunOf(const RunIdentity& run) {
   };
 }
 
-// The line of `report`, of the run `run`.
+// The object of `report`, of the run `run`.
 Value LineOf(const RunIdentity& run, const coordinator::FrameReport& report) {
   Object members{
       {.name = "schema", .value = kSchema},
@@ -96,19 +115,16 @@ Value LineOf(const RunIdentity& run, const coordinator::FrameReport& report) {
 }
 
 // Writes all of `bytes` to `file`, the report at `path`. write(2) may write
-// less than asked, to a pipe or a full disk, or be interrupted by a signal
-// before writing anything; the rest is written again until every byte is in
-// the file. Fails with kUnavailable, naming the file and the cause, when it
+// less than asked, to a full disk, or be interrupted by a signal before
+// writing anything; the rest is written again until every byte is in the
+// file. Fails with kUnavailable, naming the file and the cause, when it
 // cannot.
 std::expected<void, Error> WriteAll(int file, std::string_view bytes,
-                                    std::string_view path) {
+                                    const std::filesystem::path& path) {
   while (!bytes.empty()) {
     const auto written = ::write(file, bytes.data(), bytes.size());
     if (written < 0 && errno != EINTR) {
-      return std::unexpected(
-          Error(ErrorCode::kUnavailable,
-                std::format("cannot write the stats file '{}': {}", path,
-                            std::generic_category().message(errno))));
+      return std::unexpected(CannotWrite(path, errno));
     }
     if (written > 0) {
       bytes.remove_prefix(static_cast<std::size_t>(written));
@@ -117,59 +133,60 @@ std::expected<void, Error> WriteAll(int file, std::string_view bytes,
   return {};
 }
 
+// Writes `bytes` to a new file at `path`, mode 0644, closed on exec,
+// replacing the file there. Fails with kUnavailable, naming the file and
+// the cause, when it cannot be created, written or closed.
+std::expected<void, Error> WriteFile(const std::filesystem::path& path,
+                                     std::string_view bytes) {
+  constexpr int kMode = 0644;
+  constexpr int kFlags = O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC;
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open is variadic.
+  const int file = open(path.c_str(), kFlags, kMode);
+  if (file < 0) {
+    return std::unexpected(CannotWrite(path, errno));
+  }
+  auto written = WriteAll(file, bytes, path);
+  // close(2) reports a write that failed late, on a network file system.
+  if (close(file) != 0 && written.has_value()) {
+    written = std::unexpected(CannotWrite(path, errno));
+  }
+  return written;
+}
+
 }  // namespace
 
-std::expected<StatsReport, Error> StatsReport::Open(std::string_view path,
-                                                    ReportStart start) {
-  const std::string file_path(path);
-  constexpr int kMode = 0644;
-  // O_APPEND has every write(2) go to the file's end, after its lines.
-  const int flags = O_WRONLY | O_CREAT | O_CLOEXEC |
-                    (start == ReportStart::kAppend ? O_APPEND : O_TRUNC);
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): open is variadic.
-  const int file = open(file_path.c_str(), flags, kMode);
-  if (file < 0) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable,
-              std::format("cannot open the stats file '{}': {}", file_path,
-                          std::generic_category().message(errno))));
+std::string StatsFileName(std::optional<double> frame) {
+  if (!frame.has_value()) {
+    return "stats.json";
   }
-  return StatsReport(file, file_path);
-}
-
-StatsReport::StatsReport(int file, std::string path)
-    : file_(file), path_(std::move(path)) {}
-
-StatsReport::StatsReport(StatsReport&& other) noexcept
-    : file_(std::exchange(other.file_, -1)), path_(std::move(other.path_)) {}
-
-StatsReport& StatsReport::operator=(StatsReport&& other) noexcept {
-  if (this != &other) {
-    if (file_ >= 0) {
-      close(file_);
-    }
-    file_ = std::exchange(other.file_, -1);
-    path_ = std::move(other.path_);
-  }
-  return *this;
-}
-
-StatsReport::~StatsReport() {
-  if (file_ >= 0) {
-    close(file_);
-  }
+  return std::format("stats.{}.json", render::FrameNumber(*frame));
 }
 
 std::expected<void, Error> StatsReport::Write(
-    const RunIdentity& run, const coordinator::FrameReport& report) {
-  auto line = ext::json::Serialize(LineOf(run, report));
-  if (!line.has_value()) {
-    return std::unexpected(Error(
-        line.error().code(), std::format("cannot write the stats file '{}': {}",
-                                         path_, line.error().message())));
+    const RunIdentity& run, const coordinator::FrameReport& report) const {
+  const std::filesystem::path path =
+      directory_ / StatsFileName(report.time_code);
+  auto text = ext::json::Serialize(LineOf(run, report));
+  if (!text.has_value()) {
+    return std::unexpected(
+        Error(text.error().code(),
+              std::format("cannot write the stats file '{}': {}", path.string(),
+                          text.error().message())));
   }
-  line->push_back('\n');
-  return WriteAll(file_, *line, path_);
+  text->push_back('\n');
+  std::filesystem::path temporary = path;
+  temporary += ".tmp";
+  std::error_code error;
+  if (auto written = WriteFile(temporary, *text); !written.has_value()) {
+    std::filesystem::remove(temporary, error);
+    return written;
+  }
+  std::filesystem::rename(temporary, path, error);
+  if (error != std::error_code()) {
+    std::filesystem::remove(temporary, error);
+    return std::unexpected(CannotWrite(path, error.value()));
+  }
+  return {};
 }
 
 }  // namespace umbra

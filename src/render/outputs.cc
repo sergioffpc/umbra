@@ -6,7 +6,8 @@
 // 1. ExpandFrame scans the name once, left to right, matching the longest
 //    token first ($FF, then $F4, then $F) so that $FF is never read as $F
 //    followed by an F.
-// 2. ImplicitProductFile pads the frame's whole part to 4 digits and keeps
+// 2. FrameNumber, for ImplicitProductFile, pads the frame's whole part to 4
+// digits and keeps
 //    its fraction as the shortest decimal text of the frame gives it.
 // 3. PrepareOutput checks the extension, creates the missing directories,
 //    refuses a directory, then asks access(2) whether the process may
@@ -98,17 +99,21 @@ std::string ExpandFrame(std::string_view product_name,
   return expanded;
 }
 
+std::string FrameNumber(double frame) {
+  const std::string text = FrameText(frame);
+  const std::size_t point = text.find('.');
+  const std::string fraction =
+      point == std::string::npos ? std::string() : text.substr(point);
+  return std::format("{:04}{}", WholeFrame(frame), fraction);
+}
+
 std::string ImplicitProductFile(std::string_view scene_path,
                                 std::optional<double> frame) {
   const std::string stem = std::filesystem::path(scene_path).stem().string();
   if (!frame.has_value()) {
     return stem + ".exr";
   }
-  const std::string text = FrameText(*frame);
-  const std::size_t point = text.find('.');
-  const std::string fraction =
-      point == std::string::npos ? std::string() : text.substr(point);
-  return std::format("{}.{:04}{}.exr", stem, WholeFrame(*frame), fraction);
+  return std::format("{}.{}.exr", stem, FrameNumber(*frame));
 }
 
 std::string InDirectory(std::string_view directory, std::string_view file) {

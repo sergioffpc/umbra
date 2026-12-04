@@ -29,6 +29,11 @@ namespace umbra::render {
 [[nodiscard]] std::string ExpandFrame(std::string_view product_name,
                                       std::optional<double> frame);
 
+// The number the files of `frame` carry: its whole part zero-padded to 4
+// digits, and its fraction, if any, kept ("0012", "0012.5"). The implicit
+// product's file and the report of --stats of a frame both carry it.
+[[nodiscard]] std::string FrameNumber(double frame);
+
 // The file of the implicit product of settings without products:
 // "<scene-stem>.<frame>.exr", the frame's whole part zero-padded to 4 digits
 // and its fraction kept ("scene.0012.exr", "scene.0012.5.exr"), or

@@ -88,7 +88,7 @@ using resume::Overwrite;
 enum class Report : std::uint8_t {
   // No report file is opened or written.
   kNone,
-  // stats.jsonl in the run directory.
+  // stats.<frame>.json in the run directory, one per frame.
   kStats,
 };
 
@@ -438,8 +438,15 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
       !checked.has_value()) {
     return std::unexpected(UsageError(checked.error()));
   }
+  const std::optional<umbra::FrameRange> range = frames->range();
   const std::filesystem::path directory =
-      resume::RunDirectory(request.root, request.scene, read->settings);
+      resume::RunDirectory(request.root, request.scene, read->settings,
+                           range.has_value() ? std::optional(resume::RunFrames{
+                                                   .first = range->start,
+                                                   .last = range->end,
+                                                   .step = frames->step(),
+                                               })
+                                             : std::nullopt);
   if (auto checked =
           request.start == coordinator::RunStart::kResume
               ? resume::CheckResumable(directory)
@@ -458,13 +465,12 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
 
 // Starts the run of `plan`, as `request` asks, in its run directory, once
 // nothing but its frames is left to fail: for a new run, creates the
-// directory, or empties it for --overwrite; then opens the report of
-// --stats in it, if asked for, after the lines it holds for a resumed run.
-// Reports its error and gives its exit code when it fails: a usage error
-// when the directory has gained files since the plan checked it, without
-// --overwrite; a failure when it cannot be used or the report cannot be
-// opened, after the directory was emptied. Gives the report, or none
-// without --stats.
+// directory, or empties it for --overwrite. Reports its error and gives its
+// exit code when it fails: a usage error when the directory has gained
+// files since the plan checked it, without --overwrite; a failure when it
+// cannot be used. Gives the report of --stats in it, or none without
+// --stats; a resumed run's report replaces the files of the frames it
+// renders again.
 std::expected<std::optional<umbra::StatsReport>, int> StartRun(
     const RunPlan& plan, const RenderRequest& request) {
   const std::filesystem::path directory(plan.directory);
@@ -481,15 +487,7 @@ std::expected<std::optional<umbra::StatsReport>, int> StartRun(
   if (request.report == Report::kNone) {
     return std::nullopt;
   }
-  auto file =
-      umbra::StatsReport::Open((directory / umbra::kStatsFile).string(),
-                               request.start == coordinator::RunStart::kResume
-                                   ? umbra::ReportStart::kAppend
-                                   : umbra::ReportStart::kTruncate);
-  if (!file.has_value()) {
-    return std::unexpected(Failure(file.error()));
-  }
-  return std::optional(*std::move(file));
+  return std::optional(umbra::StatsReport(directory));
 }
 
 // What asks the render to stop: the signals of the process, once its run
@@ -616,11 +614,11 @@ std::vector<std::optional<double>> TimeCodesOf(const RunPlan& plan) {
   return frames;
 }
 
-// What writes each frame's line of the run `identity` to `report`, which
-// outlives it with `identity`; nothing without a report. A line that
+// What writes each frame's file of the run `identity` to `report`, which
+// outlives it with `identity`; nothing without a report. A file that
 // cannot be written is said, and the render goes on: its images matter
 // more than its figures.
-coordinator::FrameEnded LinesTo(umbra::StatsReport* UMBRA_NULLABLE report,
+coordinator::FrameEnded FilesTo(const umbra::StatsReport* UMBRA_NULLABLE report,
                                 const umbra::RunIdentity& identity) {
   if (report == nullptr) {
     return {};
@@ -633,13 +631,13 @@ coordinator::FrameEnded LinesTo(umbra::StatsReport* UMBRA_NULLABLE report,
 }
 
 // The run `request` asks for, whose plan is `plan`, on `display`, if any,
-// its frames' lines written to `report`, if any, as of the run `identity`,
+// its frames' files written by `report`, if any, as of the run `identity`,
 // its stop asked by run_control.
-coordinator::RunRequest RunRequestOf(const RenderRequest& request,
-                                     const RunPlan& plan,
-                                     render::Display* UMBRA_NULLABLE display,
-                                     umbra::StatsReport* UMBRA_NULLABLE report,
-                                     const umbra::RunIdentity& identity) {
+coordinator::RunRequest RunRequestOf(
+    const RenderRequest& request, const RunPlan& plan,
+    render::Display* UMBRA_NULLABLE display,
+    const umbra::StatsReport* UMBRA_NULLABLE report,
+    const umbra::RunIdentity& identity) {
   return {
       .scene =
           std::filesystem::absolute(request.scene).lexically_normal().string(),
@@ -650,7 +648,7 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
       .network_film_interval = request.film_intervals.network,
       .display = display,
       .writing = {},
-      .frame_ended = LinesTo(report, identity),
+      .frame_ended = FilesTo(report, identity),
       .cluster = request.cluster.cluster.has_value()
                      ? coordinator::Cluster::kYes
                      : coordinator::Cluster::kNo,
@@ -697,7 +695,7 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // Coordinates the render of `request` with the render nodes that connect
 // to `listening`, once the libraries are initialized: plans the run,
 // announces its cluster, if any, starts the run, renders it with the
-// coordinator, and writes each frame's line to its report, if any. Gives
+// coordinator, and writes each frame's file of its report, if any. Gives
 // umbra's exit status.
 int CoordinateRender(const RenderRequest& request, Listening& listening) {
   const auto plan = PlanRun(request);

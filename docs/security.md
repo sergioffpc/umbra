@@ -16,7 +16,7 @@ how umbra is built in [docs/architecture.md](architecture.md).
   (UID 65532), with no shell and no package manager
   ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)).
 - **It writes only where it is told to.** A render writes into its own run
-  directory, `<root>/<scene>/<settings>/`, and refuses one that holds files
+  directory, `<root>/<scene>/<settings>/<frames>/`, and refuses one that holds files
   unless `--overwrite` empties it (every entry in it and nothing outside
   it) or `--resume` continues the run whose checkpoint is there
   ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md)).

@@ -372,15 +372,35 @@ class EndToEndTest : public testing::Test {
     return scene;
   }
 
-  // The run directory of the scene under `root`.
-  [[nodiscard]] std::filesystem::path RunOf(std::string_view root) const {
+  // The settings' directory of the scene under `root`, which holds its run
+  // directories and its movies.
+  [[nodiscard]] std::filesystem::path SettingsOf(std::string_view root) const {
     return directory_ / root / "scene" / "final";
   }
 
-  // The file of frame `frame` under `root`.
+  // The run directory of the scene's frames `frames`, "1-12" or "1-3x2",
+  // under `root`.
+  [[nodiscard]] std::filesystem::path RunOf(std::string_view root,
+                                            std::string_view frames) const {
+    return SettingsOf(root) / frames;
+  }
+
+  // The file of frame `frame` of the run of `frames` under `root`.
   [[nodiscard]] std::filesystem::path FrameOf(std::string_view root,
+                                              std::string_view frames,
                                               int frame) const {
-    return RunOf(root) / std::format("beauty.{:04}.exr", frame);
+    return RunOf(root, frames) / std::format("beauty.{:04}.exr", frame);
+  }
+
+  // `umbra encode <scene>` of the runs under `root`, its stderr in a file
+  // named after `root`.
+  std::unique_ptr<Umbra> Encode(std::string_view root,
+                                const std::filesystem::path& scene) {
+    return std::make_unique<Umbra>(
+        std::vector<std::string>{
+            "encode", std::format("--root={}", (directory_ / root).string()),
+            scene.string()},
+        directory_ / std::format("{}-encode-{}.log", root, renders_++));
   }
 
   // `umbra render <options> <scene>`, writing under `root`, its stderr in
@@ -453,8 +473,9 @@ TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
   ASSERT_EQ(again.status, 0) << again.errors;
 
   for (const int frame : {1, 2}) {
-    ASSERT_TRUE(std::filesystem::exists(FrameOf("first", frame)));
-    ExpectSameImage(FrameOf("again", frame), FrameOf("first", frame), "color");
+    ASSERT_TRUE(std::filesystem::exists(FrameOf("first", "1-2", frame)));
+    ExpectSameImage(FrameOf("again", "1-2", frame),
+                    FrameOf("first", "1-2", frame), "color");
   }
 }
 
@@ -472,10 +493,10 @@ TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   EXPECT_TRUE(cluster.errors.contains("joined")) << cluster.errors;
 
   for (const int frame : {1, 2}) {
-    ExpectSameImage(FrameOf("cluster", frame), FrameOf("local", frame),
-                    "color");
-    ExpectSameImage(FrameOf("cluster", frame), FrameOf("local", frame),
-                    "depth");
+    ExpectSameImage(FrameOf("cluster", "1-2", frame),
+                    FrameOf("local", "1-2", frame), "color");
+    ExpectSameImage(FrameOf("cluster", "1-2", frame),
+                    FrameOf("local", "1-2", frame), "depth");
   }
 }
 
@@ -492,7 +513,8 @@ TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
       RenderOnACluster("cluster", scene, *interface, {"--stats"});
   ASSERT_EQ(ended.status, 0) << ended.errors;
 
-  const std::string stats = Contents(RunOf("cluster") / "stats.jsonl");
+  const std::string stats =
+      Contents(RunOf("cluster", "1-1") / "stats.0001.json");
   ASSERT_FALSE(stats.empty());
   constexpr std::string_view kRender = "\"render_seconds\":";
   const std::size_t at = stats.find(kRender);
@@ -536,22 +558,22 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   ASSERT_EQ(reference.status, 0) << reference.errors;
 
   auto run = Render("run", scene, {"--devices=cpu0"});
-  ASSERT_TRUE(AwaitFile(FrameOf("run", 1)));
+  ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
   run->Signal(SIGTERM);
   const Ended suspended = run->Wait();
   ASSERT_EQ(suspended.status, 75) << suspended.errors;
-  EXPECT_TRUE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
   EXPECT_FALSE(suspended.errors.contains("Lost render node"))
       << suspended.errors;
-  EXPECT_FALSE(std::filesystem::exists(FrameOf("run", kFrames)));
+  EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-12", kFrames)));
 
   const Ended resumed =
       Render("run", scene, {"--devices=cpu0", "--resume"})->Wait();
   ASSERT_EQ(resumed.status, 0) << resumed.errors;
-  EXPECT_FALSE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
   for (int frame = 1; frame <= kFrames; ++frame) {
-    ExpectSameImage(FrameOf("run", frame), FrameOf("reference", frame),
-                    "color");
+    ExpectSameImage(FrameOf("run", "1-12", frame),
+                    FrameOf("reference", "1-12", frame), "color");
   }
 }
 
@@ -560,13 +582,100 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
 TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
   const auto scene = WriteScene(StageOf(12, 24, 16, 64));
   auto run = Render("run", scene, {"--devices=cpu0"});
-  ASSERT_TRUE(AwaitFile(FrameOf("run", 1)));
+  ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
   run->Signal(SIGINT);
   const Ended cancelled = run->Wait();
   ASSERT_EQ(cancelled.status, 130) << cancelled.errors;
-  EXPECT_FALSE(std::filesystem::exists(RunOf("run") / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
   EXPECT_FALSE(cancelled.errors.contains("Lost render node"))
       << cancelled.errors;
+}
+
+// Two tasks of a render farm, each rendering frames of their own of one
+// scene and settings under one root, as on a shared disk, run at once:
+// each writes into a run directory of its own frames, with its report of
+// one file per frame, and `umbra encode` joins their frames into one movie
+// beside them.
+TEST_F(EndToEndTest, FarmTasksSharingARootRenderAndEncodeAsOne) {
+  const auto scene = WriteScene(StageOf(4, 24, 16, 8));
+
+  auto first =
+      Render("farm", scene, {"--devices=cpu0", "--frames=1..2", "--stats"});
+  auto second =
+      Render("farm", scene, {"--devices=cpu0", "--frames=3..4", "--stats"});
+  const Ended first_ended = first->Wait();
+  const Ended second_ended = second->Wait();
+  ASSERT_EQ(first_ended.status, 0) << first_ended.errors;
+  ASSERT_EQ(second_ended.status, 0) << second_ended.errors;
+
+  for (const auto& [frames, frame] :
+       {std::pair{"1-2", 1}, {"1-2", 2}, {"3-4", 3}, {"3-4", 4}}) {
+    EXPECT_TRUE(std::filesystem::exists(FrameOf("farm", frames, frame)))
+        << frames << " " << frame;
+    const std::string stats = Contents(RunOf("farm", frames) /
+                                       std::format("stats.{:04}.json", frame));
+    EXPECT_TRUE(stats.starts_with("{\"schema\":3,")) << stats;
+    EXPECT_TRUE(stats.contains(std::format("\"frame\":{},", frame))) << stats;
+    EXPECT_TRUE(stats.ends_with("}\n")) << stats;
+  }
+  for (const std::string_view frames : {"1-2", "3-4"}) {
+    EXPECT_FALSE(std::filesystem::exists(RunOf("farm", frames) / "checkpoint"));
+    EXPECT_FALSE(
+        std::filesystem::exists(RunOf("farm", frames) / "stats.jsonl"));
+  }
+
+  const Ended encoded = Encode("farm", scene)->Wait();
+  ASSERT_EQ(encoded.status, 0) << encoded.errors;
+  EXPECT_TRUE(encoded.errors.contains("4 frames")) << encoded.errors;
+  EXPECT_TRUE(std::filesystem::exists(SettingsOf("farm") / "beauty.mp4"));
+}
+
+// A run without --frames renders the stage's time codes into their run
+// directory, and --step names itself after them.
+TEST_F(EndToEndTest, TheRunDirectoryIsNamedAfterTheFramesAndTheStep) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+
+  const Ended stage = Render("run", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(stage.status, 0) << stage.errors;
+  const Ended stepped =
+      Render("run", scene, {"--devices=cpu0", "--step=2"})->Wait();
+  ASSERT_EQ(stepped.status, 0) << stepped.errors;
+
+  EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3", 2)));
+  EXPECT_TRUE(std::filesystem::exists(FrameOf("run", "1-3x2", 3)));
+  EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-3x2", 2)));
+}
+
+// `umbra encode` never makes a movie of a frame two runs both hold, nor
+// of frames with a hole: it names the frames and the run directories.
+TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
+  const auto scene = WriteScene(StageOf(4, 24, 16, 8));
+  for (const std::string_view frames : {"--frames=1..2", "--frames=2..3"}) {
+    const Ended ended =
+        Render("twice", scene, {"--devices=cpu0", std::string(frames)})->Wait();
+    ASSERT_EQ(ended.status, 0) << ended.errors;
+  }
+  for (const std::string_view frames : {"--frames=1", "--frames=3..4"}) {
+    const Ended ended =
+        Render("hole", scene, {"--devices=cpu0", std::string(frames)})->Wait();
+    ASSERT_EQ(ended.status, 0) << ended.errors;
+  }
+
+  const Ended twice = Encode("twice", scene)->Wait();
+  EXPECT_EQ(twice.status, 2) << twice.errors;
+  EXPECT_TRUE(twice.errors.contains(std::format(
+      "'beauty.0002.exr' in '{}' and '{}'", RunOf("twice", "1-2").string(),
+      RunOf("twice", "2-3").string())))
+      << twice.errors;
+  const Ended hole = Encode("hole", scene)->Wait();
+  EXPECT_EQ(hole.status, 2) << hole.errors;
+  EXPECT_TRUE(hole.errors.contains("lack frame: 2")) << hole.errors;
+  EXPECT_TRUE(hole.errors.contains(RunOf("hole", "1-1").string()))
+      << hole.errors;
+  EXPECT_TRUE(hole.errors.contains(RunOf("hole", "3-4").string()))
+      << hole.errors;
+  EXPECT_FALSE(std::filesystem::exists(SettingsOf("twice") / "beauty.mp4"));
+  EXPECT_FALSE(std::filesystem::exists(SettingsOf("hole") / "beauty.mp4"));
 }
 
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {

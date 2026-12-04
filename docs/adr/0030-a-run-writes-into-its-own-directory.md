@@ -1,5 +1,11 @@
 # A run writes into its own directory
 
+This decision was revised for render farms (#547): the run directory
+carries the run's frames, `<root>/<scene>/<settings>/<frames>/`, the report
+of `--stats` is a file per frame, and `umbra encode` joins the frames of
+every run directory of a scene and settings. The sections below say so
+where they changed; the section "Render farm tasks share a root" gives why.
+
 This decision revises:
 - docs/adr/0012-umbra-is-a-hydra-renderer.md, on where a render product's
   relative name is resolved;
@@ -22,7 +28,7 @@ of two runs mixed.
 
 ## Every run has a directory, and every name in it is inferred
 
-The run directory is `<root>/<scene>/<settings>/`:
+The run directory is `<root>/<scene>/<settings>/<frames>/`:
 
 - `<root>` is `renders/`, relative to the directory umbra runs in, or the
   directory `--root=<dir>` names. It is the one directory a user chooses.
@@ -31,11 +37,28 @@ The run directory is `<root>/<scene>/<settings>/`:
 - `<settings>` is the name of the render settings prim the run uses:
   `final` for `/Render/final`. A stage without render settings, rendered
   with its implicit product, uses `default`.
+- `<frames>` is the run's frames: `<first>-<last>`, then `x<step>` when the
+  step is not 1, as render farm schedulers (Deadline, OpenCue, Houdini)
+  write a range: `1-24`, `1-24x2`. The range is that of `--frames`, or
+  without it the stage's start to end time codes, the frames the render
+  renders: a whole-animation run of a stage of 1 to 240 writes into
+  `1-240/`. Each time code is written as `--frames` takes it, in the
+  shortest decimal that reads back to it, so that the name parses back to
+  the same range and step (`-5--1x0.5`). A stage with neither `--frames`
+  nor time codes renders the default time alone, into `default/`.
 
 The settings are part of a run's identity, because they choose its products,
 resolution and samples. So a preview and a final render of one scene sit
 side by side, and the directory never depends on which settings the stage
-names as its default.
+names as its default. The frames are part of it too: the checkpoint
+records `--frames` and `--step`, and `--resume` refuses a checkpoint of
+other frames, so two runs of other frames could never share a run
+directory anyway. The directory's name now carries the same identity its
+checkpoint checks.
+
+The directory of the scene and settings, `<root>/<scene>/<settings>/`, the
+settings' directory, holds the run directories and the movies of
+`umbra encode`, which join them.
 
 No option of umbra takes the path of a file. Every file a run writes has a
 name umbra infers, in a place that follows from the root, the scene and the
@@ -45,13 +68,25 @@ settings:
 |---|---|
 | Each render product | Its `productName`, relative to the run directory |
 | The checkpoint (ADR 0026) | `checkpoint` |
-| The report of `--stats` (ADR 0023) | `stats.jsonl` |
-| The movie of each product (ADR 0028) | `<product>.mp4` |
+| The report of `--stats` (ADR 0023) | `stats.<frame>.json`, one per frame |
+| The movie of each product (ADR 0028) | `<product>.mp4`, in the settings' directory |
 
 The scene still names its products. A product's `productName` chooses the
 subdirectories and the file name inside the run directory, as a pipeline
 sets it in `UsdRender`. A `productName` that is an absolute path is written
 where it says, outside the run directory.
+
+A frame's report, `stats.0001.json` beside `beauty.0001.exr`, numbers its
+frame as the implicit product's file does: the whole part padded to 4
+digits, the fraction kept (`stats.0012.5.json`); a run of the default
+time writes `stats.json`. It holds the figures of all of that frame's
+products and stays self-contained, as each line of `stats.jsonl` was: the
+schema's version, the run's identity, the stage's load. It is written to a
+temporary file beside it, `stats.<frame>.json.tmp`, then renamed over its
+name, so no reader ever sees half a frame under a frame's name: a run
+killed while it writes leaves at most the temporary file. Rendering a frame
+again, as a resumed run does, replaces that frame's file alone. The schema's version
+is 3.
 
 The checkpoint's content stays a multipart OpenEXR file, as ADR 0026
 decides. Its name has no `.exr` suffix, so a glob of the run's images
@@ -96,9 +131,13 @@ umbra encode shot010.usda [--settings=<prim>] [--root=<dir>] [--overwrite]
 ```
 
 `umbra encode` opens the stage without loading its payloads, only to read
-the render settings, and finds the run directory as `umbra render` does.
-For each product whose `productName` has a frame token, it finds the frames
-in the run directory and encodes them into `<product>.mp4` beside them.
+the render settings, and finds the settings' directory as `umbra render`
+does. Every subdirectory there whose name is a range of frames, as
+`umbra render` names one, is a run directory whose frames it joins; others,
+the `default/` of a still included, are left alone. For each product whose
+`productName` has a frame token, it gathers the frames from every run
+directory and encodes them into `<product>.mp4` in the settings'
+directory, beside the run directories.
 `<product>` is the product's file name without its frame token and its
 extension: `beauty.$F4.exr` makes `beauty.mp4`. The frame rate still comes
 from the frames' `framesPerSecond` (ADR 0028), since the frames on disk say
@@ -108,15 +147,46 @@ Before encoding anything, it fails with a usage error when:
 
 | Case | Error |
 |---|---|
-| The run directory does not exist | Names the directory expected and the root |
-| The run directory holds a `checkpoint` | The run has not completed: it is suspended, failed, or still rendering. Suggests `umbra render --resume` |
+| The settings' directory holds no run directory of frames | Names the directory expected and the root |
+| A run directory holds a `checkpoint` | The run has not completed: it is suspended, failed, or still rendering. Names it, and suggests `umbra render --resume` |
 | A product with a frame token has no file | Names the product and the name searched for, as after a rename in the scene |
-| Frames are missing within a sequence | Lists the missing frames (ADR 0028) |
+| Two run directories hold the same frame of a product | Names the frames and the two directories of each. umbra never picks one |
+| Frames are missing within a sequence | Lists the missing frames (ADR 0028) and the run directories searched |
 | A movie exists already | Refuses, as `render` does, unless `--overwrite` |
 
 A product without a frame token, the image of a one-frame run, is left out
 with a warning: one frame is not a movie. A cancelled run leaves its
 complete frames (ADR 0026), and they make a movie when they are contiguous.
+
+## Render farm tasks share a root
+
+A render farm gives each machine frames of its own:
+`umbra render shot010.usda --settings=/Render/final --frames=1..24` on one,
+`--frames=25..48` on another, both with `--root` on a shared disk. With the
+run directory `<root>/<scene>/<settings>/`, both landed in one directory:
+the second refused to start, or with `--overwrite` deleted the first's
+frames, and the two would have shared one checkpoint and one
+`stats.jsonl`. With the frames in the path, each task has a run directory,
+a checkpoint and a report of its own, and resumes on its own; `umbra
+encode` joins their frames into one movie. A cluster never had the
+problem: only its coordinator writes, once per run.
+
+Considered for it:
+
+- **The range only when `--frames` is given**, a whole-animation run
+  keeping `<root>/<scene>/<settings>/`. Two layouts, and a run of the
+  stage's range would then share a directory with a farm task's of the
+  same frames under another name.
+- **A timestamp or random suffix.** `--resume` and `umbra encode` find a
+  run directory by its name, so the name must follow from the command line.
+- **One `stats.jsonl` per run directory, kept.** The ranges already keep
+  farm tasks apart, but a file per frame is how production renderers write
+  per-frame statistics, sits beside the frame it measures, and lets a
+  resumed run replace a frame's figures instead of appending a second line
+  for the frame it was suspended in.
+- **`umbra encode` taking one range directory**, or the union of frames
+  with the newest winning. A movie of one task's frames is rarely wanted,
+  and a silent winner hides a stale run.
 
 ## Considered options
 
@@ -153,7 +223,12 @@ complete frames (ADR 0026), and they make a movie when they are contiguous.
 ## Consequences
 
 - A run's files are in one directory, which can be listed, copied, archived
-  or deleted as a whole, and two runs never mix.
+  or deleted as a whole, and two runs never mix, even two farm tasks under
+  one root.
+- A run renamed by its frames leaves the directory of an earlier run of
+  other frames in place: rendering 1 to 120 after 1 to 240 writes into
+  `1-120/` beside `1-240/`, and `umbra encode` then refuses the frames the
+  two share until one is deleted.
 - The run directory is umbra's. `--overwrite` deletes what a user put in
   it.
 - Without a manifest, umbra does not know which frames a run was meant to

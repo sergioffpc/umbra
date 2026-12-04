@@ -116,7 +116,7 @@
 // them, and once the frame's products are written and every render node
 // that rendered it has sent them, or is gone, it reports the frame: its
 // summary line at info, its hints, and the report the request's
-// `frame_ended` writes as a line of `stats.jsonl`
+// `frame_ended` writes as the frame's `stats.<frame>.json`
 // (include/umbra/coordinator/frame_report.h). After kEnd it waits for the
 // last frame's figures, at most kSilence of its clock, before it closes
 // the connections.
@@ -195,8 +195,8 @@ namespace umbra::coordinator {
 using FrameWriting = std::function<void(std::uint32_t frame)>;
 
 // Called on the coordinator's thread with the report of each frame, once
-// the frame is over, in the order of the frames: what its line of
-// `stats.jsonl` is written from.
+// the frame is over, in the order of the frames: what its
+// `stats.<frame>.json` is written from.
 using FrameEnded = std::function<void(const FrameReport& report)>;
 
 // Whether render nodes may join a run from a cluster (--cluster).

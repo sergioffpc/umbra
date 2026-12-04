@@ -64,6 +64,15 @@ class Frames {
   // The frame at `index`, below count(): none for the default time.
   [[nodiscard]] std::optional<double> At(std::uint64_t index) const;
 
+  // The range the frames are of, as --frames or the stage gave it, not
+  // rounded to the step: none for the default time. Cheap.
+  [[nodiscard]] const std::optional<FrameRange>& range() const {
+    return range_;
+  }
+
+  // The time codes between two frames: 1 for the default time. Cheap.
+  [[nodiscard]] double step() const { return step_; }
+
  private:
   // The frames of `range`, `step` apart, of which there are `count`, as Of
   // has checked.
