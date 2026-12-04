@@ -37,8 +37,15 @@ set(PXR_ENABLE_OPENVDB_SUPPORT OFF CACHE BOOL "")
 set(PXR_ENABLE_PTEX_SUPPORT OFF CACHE BOOL "")
 set(PXR_BUILD_EMBREE_PLUGIN OFF CACHE BOOL "")
 set(PXR_BUILD_PRMAN_PLUGIN OFF CACHE BOOL "")
-set(PXR_BUILD_ALEMBIC_PLUGIN OFF CACHE BOOL "")
 set(PXR_BUILD_DRACO_PLUGIN OFF CACHE BOOL "")
+
+# usdAbc, the file format plugin that reads an Alembic file (.abc) as a
+# layer: a stage, or a layer a stage references or sublayers. It links the
+# layer's Alembic, built for Ogawa archives only, so its HDF5 support, for
+# the legacy archives Alembic wrote before Ogawa became its default in 1.5,
+# is off with it (config/alembic.cmake).
+set(PXR_BUILD_ALEMBIC_PLUGIN ON CACHE BOOL "")
+set(PXR_ENABLE_HDF5_SUPPORT OFF CACHE BOOL "")
 
 set(PXR_BUILD_TESTS OFF CACHE BOOL "")
 set(PXR_BUILD_EXAMPLES OFF CACHE BOOL "")

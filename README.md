@@ -1148,6 +1148,29 @@ report tells where it hung; copy it into a bug report.
 
 ## Preparing a scene
 
+A stage, and every layer it sublayers, references or payloads, is a USD
+file (`.usd`, `.usda`, `.usdc` or `.usdz`) or an Alembic file (`.abc`),
+whose transforms, geometry and cameras OpenUSD reads as prims, animated
+over the archive's time samples at 24 time codes per second. Umbra reads
+Alembic's Ogawa archives, its format since Alembic 1.5, not the legacy HDF5
+ones. An Alembic file holds no render settings, so a stage that is one
+opens but does not render: reference or sublayer it from a `.usda` that
+authors them.
+
+```usda
+#usda 1.0
+(
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def "shot" (references = @shot010.abc@) {}
+
+def Scope "Render"
+{
+    # The RenderSettings "final", a camera, its products and vars.
+}
+```
+
 Umbra renders a stage through its `UsdRender` settings:
 
 - **Render settings**: the prim given with `--settings`, or else the one the

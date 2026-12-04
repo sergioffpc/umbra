@@ -62,8 +62,9 @@ README's Status).
                   warnings, errors                 │              │
                                                    │    umbra     │
   USD stage (.usda, .usdc, .usdz,  ──────────────► │              │ ──► OpenEXR files,
-  with its layers, textures,        read through   │              │     one per render
-  IES profiles, .oso shaders)       Hydra          │              │     product and frame
+  with its layers, .abc files,      read through   │              │     one per render
+  textures, IES profiles,           Hydra          │              │     product and frame
+  .oso shaders)                                    │              │
                                                    │              │ ──► MP4 movies, one
                                                    │              │     per product (encode)
   $OCIO config (optional)  ──────────────────────► │              │ ──► tev (optional):
@@ -83,7 +84,7 @@ README's Status).
 | Neighbour | What crosses |
 | --- | --- |
 | User | The command and its options in; on stderr, the devices a render runs on, its progress, warnings and errors ([0002](adr/0002-cli-diagnostics-on-stderr.md)); the exit status. |
-| USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. |
+| USD stage | The prims Hydra syncs: meshes, lights, cameras, materials, instancers, render settings, products and vars. Its layers are USD files or Alembic archives (`.abc`, Ogawa only), which OpenUSD's usdAbc file format plugin, built against the Alembic submodule, reads as prims. |
 | OpenColorIO config | The color spaces colors are converted from; OpenColorIO's built-in `ocio://cg-config-latest` when `$OCIO` is not set. |
 | OpenEXR files | Each render product of each frame, one layer per render var, with its frame and the stage's frame rate (`frame`, `framesPerSecond`); `umbra encode` reads them back. |
 | MP4 movies | `umbra encode`'s movie of each product of the runs of a scene and settings, their frames joined: HDR10 AV1, its rate from the frames' `framesPerSecond` and spacing ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md)). |

@@ -479,6 +479,76 @@ TEST_F(EndToEndTest, OneMachineRendersWithTheRenderNodeOfItsFork) {
   }
 }
 
+// A .usda that references an Alembic file, which OpenUSD's usdAbc plugin
+// reads as a layer, renders the archive's geometry as it moves: the quad of
+// tests/ext/usd/data/animated.abc slides and stretches over its three time
+// codes, so its frames differ.
+TEST_F(EndToEndTest, RendersAnAlembicFileAUsdaReferences) {
+  const auto scene = WriteScene(std::format(R"(#usda 1.0
+(
+    startTimeCode = 1
+    endTimeCode = 3
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Xform "World"
+{{
+    def Camera "camera"
+    {{
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }}
+
+    def "geometry" (references = @{}@) {{}}
+
+    def DistantLight "sun"
+    {{
+        float inputs:intensity = 3
+    }}
+}}
+
+def Scope "Render"
+{{
+    def RenderSettings "final"
+    {{
+        rel camera = </World/camera>
+        int2 resolution = (24, 16)
+        int umbra:samplesPerPixel = 8
+        rel products = </Render/beauty>
+    }}
+
+    def RenderProduct "beauty"
+    {{
+        token productName = "beauty.$F4.exr"
+        rel orderedVars = </Render/color>
+    }}
+
+    def RenderVar "color"
+    {{
+        uniform string sourceName = "color"
+        uniform token dataType = "color4f"
+    }}
+}}
+)",
+                                            UMBRA_TEST_ALEMBIC));
+
+  const Ended ended = Render("abc", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(ended.status, 0) << ended.errors;
+
+  const std::vector<float> first = VarOf(FrameOf("abc", 1), "color");
+  const std::vector<float> last = VarOf(FrameOf("abc", 3), "color");
+  ASSERT_EQ(first.size(), last.size());
+  ASSERT_FALSE(first.empty());
+  float most = 0.0F;
+  for (std::size_t index = 0; index < first.size(); ++index) {
+    most = std::max(most, std::abs(first[index] - last[index]));
+  }
+  EXPECT_GT(most, 0.1F) << "the archive's quad did not move";
+}
+
 TEST_F(EndToEndTest, OneMachineAndAClusterRenderTheSameImages) {
   const auto interface = MulticastInterface();
   if (!interface.has_value()) {
