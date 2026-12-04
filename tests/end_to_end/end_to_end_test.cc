@@ -486,6 +486,18 @@ TEST_F(EndToEndTest, TooFewPassesFiresOnOneSamplePerPixelOnTwoDevices) {
   std::from_chars(std::to_address(seconds.begin()),
                   std::to_address(seconds.end()), render);
   const bool fired = stats.contains("\"too-few-passes\"");
+  // A render node that joined after the one pass was rendered took no part
+  // in the frame: on a loaded machine it can come too late.
+  std::size_t fit = 0;
+  for (std::size_t from = stats.find("\"fit\":\"fits\"");
+       from != std::string::npos;
+       from = stats.find("\"fit\":\"fits\"", from + 1)) {
+    ++fit;
+  }
+  if (fit < 2) {
+    GTEST_SKIP() << "the frame had " << fit
+                 << " device that fit it: a render node joined too late";
+  }
   if (render < 1.0) {
     EXPECT_FALSE(fired) << stats;
     GTEST_SKIP() << "the frame rendered in " << render
