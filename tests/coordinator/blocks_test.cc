@@ -15,21 +15,27 @@
 // frame starts from the rate of the same product at the frame before.
 //
 // Several render nodes: whichever asks while the frame has passes gets a
-// block, none kept for another; once the passes run out, a request waits,
-// and once every pass is folded, every render node is told that none is
-// left, and a request then waits for the next frame. A render node that
+// block, of the oldest product that has passes to hand out, none kept for
+// another; a product whose passes are all handed out but not yet folded
+// holds up no request, which takes the next product's. Once the frame's
+// passes run out, a request waits; once a product's every pass is folded,
+// every render node is told that none is left of it, and a request waits
+// for the next frame once the frame has none. A render node that
 // joins mid-run is sent the frame in progress, and takes part from it.
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdint>
+#include <memory>
+#include <utility>
 
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/remote/protocol.h"
 
 namespace umbra::coordinator {
 namespace {
@@ -38,6 +44,7 @@ using ::umbra::cluster::MessageKind;
 using ::umbra::coordinator::scripted::CoordinatorRun;
 using ::umbra::coordinator::scripted::FakeRenderNode;
 using ::umbra::coordinator::scripted::Passes;
+using ::umbra::coordinator::scripted::StageOf;
 using ::umbra::delegate::StageRender;
 
 class BlocksTest : public testing::Test {
@@ -304,6 +311,96 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
   ASSERT_EQ(figures->products.size(), 1U);
   EXPECT_EQ(figures->products.front().folded,
             device::PassRanges({{.first = 0, .end = 4}}));
+}
+
+// The run of a frame of two products of `samples` samples per pixel each.
+std::unique_ptr<CoordinatorRun> TwoProductRun(std::uint32_t samples) {
+  auto stage = StageRender::Open(StageOf(samples, 2));
+  if (!stage.has_value()) {
+    ADD_FAILURE() << stage.error().message();
+    return nullptr;
+  }
+  return std::make_unique<CoordinatorRun>(*std::move(stage), 1,
+                                          std::chrono::milliseconds(1000));
+}
+
+// The product frame and passes of `block`, as a test compares them.
+std::pair<std::uint32_t, Passes> Of(const remote::PassBlock& block) {
+  return {block.product.product, {block.passes.first, block.passes.end}};
+}
+
+// A product whose passes are all handed out, and not yet folded, holds up
+// no request: the next takes the next product's passes at once, so that
+// the render node's devices move on while the films of the first come.
+// Each product is told it has no pass left once its own films are folded.
+TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
+  const auto run = TwoProductRun(2);
+  ASSERT_NE(run, nullptr);
+  FakeRenderNode node(run->network(), 2);
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{0, 2}}));
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{0, 2}}));
+  node.SendProductFilm(0, 0, 0, 2);
+  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
+  node.SendProductFilm(0, 1, 0, 2);
+  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  EXPECT_TRUE(run->Result().has_value());
+}
+
+// Passes of an earlier product returned by a render node lost go to the
+// next request first, though the render node that asks has moved on to a
+// later product: its devices go back to the product they left.
+TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
+  const auto run = TwoProductRun(2);
+  ASSERT_NE(run, nullptr);
+  FakeRenderNode node(run->network(), 1, 0, "render-01");
+  FakeRenderNode lost(run->network(), 1, 0, "render-02");
+  ASSERT_TRUE(node.Join().has_value());
+  ASSERT_EQ(node.AwaitFrame(), 0U);
+  ASSERT_TRUE(lost.Join().has_value());
+  ASSERT_EQ(lost.AwaitFrame(), 0U);
+
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{0, 1}}));
+  EXPECT_EQ(Of(lost.AskProduct(0)), (std::pair{0U, Passes{1, 2}}));
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{0, 1}}));
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{1U, Passes{1, 2}}));
+  // Every pass handed out: the request waits, until the loss returns one.
+  lost.Vanish();
+  EXPECT_EQ(Of(node.AskProduct(0)), (std::pair{0U, Passes{1, 2}}));
+  node.SendProductFilm(0, 0, 0, 2);
+  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
+  node.SendProductFilm(0, 1, 0, 2);
+  EXPECT_EQ(Of(node.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
+  EXPECT_TRUE(run->Result().has_value());
+}
+
+// A render node that joins once a product is folded, and so missed its
+// end, is told of it (an empty block) before its first block.
+TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
+  const auto run = TwoProductRun(1);
+  ASSERT_NE(run, nullptr);
+  FakeRenderNode first(run->network(), 1, 0, "render-01");
+  ASSERT_TRUE(first.Join().has_value());
+  ASSERT_EQ(first.AwaitFrame(), 0U);
+  EXPECT_EQ(Of(first.AskProduct(0)), (std::pair{0U, Passes{0, 1}}));
+  first.SendProductFilm(0, 0, 0, 1);
+  EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
+
+  FakeRenderNode late(run->network(), 1, 0, "render-02");
+  ASSERT_TRUE(late.Join().has_value());
+  ASSERT_EQ(late.AwaitFrame(), 0U);
+  EXPECT_EQ(Of(late.AskProduct(0)), (std::pair{0U, Passes{0, 0}}));
+  EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 1}}));
+  late.SendProductFilm(0, 1, 0, 1);
+  EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(Of(late.NextProductBlock()), (std::pair{1U, Passes{0, 0}}));
+  EXPECT_EQ(first.Next().kind, MessageKind::kEnd);
+  EXPECT_EQ(late.Next().kind, MessageKind::kEnd);
+  EXPECT_TRUE(run->Result().has_value());
 }
 
 }  // namespace

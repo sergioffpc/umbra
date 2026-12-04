@@ -82,6 +82,7 @@ Sources (`src/delegate/`):
   each is merged.
 - `frame_render.h`: the render of a frame's products on every device at
   once, each device moving to the next product as it finds no pass left,
+  and going back to one it left that is given passes later,
   frames one after another, and each product finished in order on the
   host; a device that fails halts the render.
 - `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.

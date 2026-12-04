@@ -20,15 +20,16 @@
 //    products; give each a ledger of passes and a progress line. Announce
 //    the frame with its products' paths to every render node, and to each
 //    as it is accepted, then answer each block request, whichever render
-//    node's, from the oldest product not yet folded whole, returned passes
-//    first, a block sized by the render node's rate on the product and T,
-//    or of one pass per device that fit the frame (kCommitted) without a
-//    rate; a request that product has none left for waits. Let each film
+//    node's, from the oldest product with passes to hand out, returned
+//    passes first, a block sized by the render node's rate on the product and
+//    T, or of one pass per device that fit the frame (kCommitted) without a
+//    rate; a request the frame has none left for waits. Let each film
 //    due go once its product's films are free (kFilmReady, kFilmSend), and
 //    fold it chunk by chunk as it arrives; once whole, its passes are no
 //    more its render node's to hold, and the rate is measured from it.
 //    Once a product holds every pass, send every render node an empty
-//    block of it, and answer the requests that waited. Until every product
+//    block of it, which ends that product alone, and one that joined
+//    later as it asks, and answer the requests that waited. Until every product
 //    holds every pass. Rates carry from frame to frame. A product's films
 //    start on the frame only once the frame before's write has freed them
 //    (FilmRelease): until then its films due wait, and the loop looks again
@@ -88,6 +89,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1186,16 +1188,48 @@ class FrameRun {
   }
 
   // Answers a block request of `member` with passes of the oldest product
-  // that some render node may still render, returned passes first, as many
-  // as BlockSize gives. When that product has none left to hand out, the
-  // request waits: until the product's passes are all folded, which ends
-  // it, or until passes of it return. Once every product is folded, it
-  // waits for the next frame. A run asked to stop answers none, from the
-  // moment it is asked.
+  // that has passes to hand out, returned passes first, as many as
+  // BlockSize gives: a product whose passes are all handed out, but not
+  // yet folded, holds up no request, and the render node's devices move
+  // on to the next, to come back to it if passes of it return. A product
+  // folded whole that `member` was not told of, as it joined after it
+  // ended, is told first (an empty block). When no product has passes to
+  // hand out, the request waits: for passes returned by a render node
+  // lost or leaving, or for the next frame. A run asked to stop answers
+  // none, from the moment it is asked.
   void Serve(Member& member) {
     if (IsStopping()) {
       return;
     }
+    TellEnded(member);
+    if (HandBlock(member) != nullptr) {
+      return;
+    }
+    const std::uint32_t number = member.figures.number;
+    UMBRA_LOG_DEBUG(kCluster,
+                    "assign: {}, frame {}, no pass left; the request waits",
+                    member.Name(), frame_);
+    if (std::ranges::find(waiting_requests_, number) ==
+        waiting_requests_.end()) {
+      waiting_requests_.push_back(number);
+    }
+  }
+
+  // Tells `member` of each product of the frame ended that it was not told
+  // of, as it joined after the end went to every render node.
+  void TellEnded(Member& member) {
+    for (const std::unique_ptr<ProductFilm>& film : *films_) {
+      if (film->ended == ProductFilm::Told::kYes &&
+          told_ended_.emplace(member.figures.number, film->figures.product)
+              .second) {
+        SendEnd(member, *film);
+      }
+    }
+  }
+
+  // Hands `member` a block of the oldest product with passes to hand out;
+  // gives that product's film, null when none has passes.
+  ProductFilm* UMBRA_NULLABLE HandBlock(Member& member) {
     for (const std::unique_ptr<ProductFilm>& film : *films_) {
       if (film->ended == ProductFilm::Told::kYes) {
         continue;
@@ -1204,18 +1238,23 @@ class FrameRun {
           film->ledger->Take(member.figures.number, BlockSize(member, *film));
       if (!passes.IsEmpty()) {
         Hand(member, *film, passes);
-        return;
+        return film.get();
       }
-      UMBRA_LOG_DEBUG(kCluster,
-                      "assign: {}, frame {}, product {}, no pass left; the "
-                      "request waits",
-                      member.Name(), frame_, film->figures.product);
-      break;
     }
-    if (std::ranges::find(waiting_requests_, member.figures.number) ==
-        waiting_requests_.end()) {
-      waiting_requests_.push_back(member.figures.number);
-    }
+    return nullptr;
+  }
+
+  // Tells `member` that `film`'s product frame has no pass left: an empty
+  // block of it, which ends its feed there.
+  void SendEnd(Member& member, const ProductFilm& film) {
+    members_->Send(member, remote::PassBlock{
+                               .product =
+                                   {
+                                       .frame = frame_,
+                                       .product = film.figures.product,
+                                   },
+                               .passes = {.first = 0, .end = 0},
+                           });
   }
 
   // Serves the requests that waited, in the order they came; those it
@@ -1283,18 +1322,18 @@ class FrameRun {
 
   // Every pass of `film`'s product frame is folded, so none can come back:
   // tells every render node that it has none left of it (an empty block),
-  // which ends it, and those before it, there, and serves the requests
-  // that waited for it.
+  // which ends its feed of that product alone, and serves the requests
+  // that waited. A render node that has not committed the frame yet may
+  // drop the block, its feeds not begun: Serve tells it again as it asks.
   void End(ProductFilm& film) {
     film.ended = ProductFilm::Told::kYes;
     for (Member* const member : members_->accepted()) {
-      if (member->IsLive()) {
-        members_->Send(
-            *member,
-            remote::PassBlock{
-                .product = {.frame = frame_, .product = film.figures.product},
-                .passes = {.first = 0, .end = 0},
-            });
+      if (!member->IsLive()) {
+        continue;
+      }
+      SendEnd(*member, film);
+      if (FitOf(*member).has_value()) {
+        told_ended_.emplace(member->figures.number, film.figures.product);
       }
     }
     AnswerWaitingRequests();
@@ -1645,6 +1684,9 @@ class FrameRun {
   // The render nodes whose block request waits, by number, in the order
   // they asked.
   std::vector<std::uint32_t> waiting_requests_;
+  // The products, by index, whose end a render node, by number, was told
+  // of once its feeds of the frame had begun.
+  std::set<std::pair<std::uint32_t, std::uint32_t>> told_ended_;
   // The films each render node has said ready and that have not folded
   // yet, by its number.
   std::map<std::uint32_t, std::uint32_t> ready_;

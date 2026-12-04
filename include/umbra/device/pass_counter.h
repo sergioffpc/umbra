@@ -110,6 +110,16 @@ class PassFeed {
     return Take(size);
   }
 
+  // Whether no pass will ever come from it again, once a Take gave none: a
+  // render node's feed may give none for now, its device to render another
+  // product meanwhile, and be given passes later (see
+  // include/umbra/remote/blocks.h). A feed that never gives none for now
+  // is over once a Take gave none.
+  [[nodiscard]] virtual bool IsOver() const { return true; }
+
+  // Whether it holds passes a Take would give at once.
+  [[nodiscard]] virtual bool HasAtHand() const { return false; }
+
   // The counter this feed feeds has been stopped: a Take that waits must stop
   // waiting, and give nothing. Callable from any thread. A feed that never
   // waits ignores it.
@@ -219,6 +229,19 @@ class PassCounter {
   // if any, is told, so that a device waiting there stops waiting. Callable
   // from any thread, once or more.
   void Stop();
+
+  // Whether ForEachBatch, having returned, is done with the product for
+  // good: always for a counter of its own; for a fed one, as its feed says
+  // (PassFeed::IsOver).
+  [[nodiscard]] bool IsOver() const {
+    return feed_ == nullptr || feed_->IsOver();
+  }
+
+  // Whether its feed holds passes ForEachBatch would take at once; never
+  // for a counter of its own, whose devices take until none is left.
+  [[nodiscard]] bool HasAtHand() const {
+    return feed_ != nullptr && feed_->HasAtHand();
+  }
 
   // Whether Stop was called.
   [[nodiscard]] bool IsStopped() const [[clang::nonblocking]] {

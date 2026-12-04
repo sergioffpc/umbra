@@ -21,8 +21,9 @@
 //    synced. A sync that fails is reported only once its frame is
 //    announced, so that it does not cut short the frame rendering.
 // 3. Meanwhile, on the calling thread, hand each block received to its
-//    product frame's feed: a block of a later product, or an empty one,
-//    ends the feeds of the products before it, or its own; and a frame
+//    product frame's feed, and have a device that waits in another feed,
+//    holding nothing, leave it for this one (remote::FeedBoard): an empty
+//    block ends its own feed alone, the product folded whole; and a frame
 //    announced ends every feed of the frame before, if the devices are
 //    still on it. A commit that cannot be sent is the connection's
 //    failure, which this thread sees.
@@ -133,11 +134,14 @@ class FrameFeeds;
 class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
  public:
   // The feed of the `index`th product of the frame, whose takes and
-  // batches `owner`, which outlives it, watches.
-  NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS, std::size_t index)
+  // batches `owner`, which outlives it, watches, and which shares `board`
+  // with the frame's other feeds.
+  NodeFeed(FrameFeeds& owner UMBRA_LIFETIME_CAPTURE_BY_THIS, std::size_t index,
+           std::shared_ptr<FeedBoard> board)
       : owner_(&owner),
         index_(index),
-        blocks_(1, [](std::uint32_t, std::uint64_t) {}) {}
+        board_(std::move(board)),
+        blocks_(1, [](std::uint32_t, std::uint64_t) {}, board_.get(), index) {}
 
   // Asks for passes when due, takes a batch from the blocks, waiting for
   // one when none is at hand, and asks again when due.
@@ -151,6 +155,10 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
   // The render is halted, as a device that fails halts it: its devices
   // take nothing more.
   void OnCounterStopped() override { blocks_.Leave(); }
+
+  // See BlockFeed.
+  [[nodiscard]] bool IsOver() const override { return blocks_.IsOver(); }
+  [[nodiscard]] bool HasAtHand() const override { return blocks_.HasAtHand(); }
 
   // Asks the devices for their films once T has passed since the last
   // partial film.
@@ -176,6 +184,9 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
  private:
   FrameFeeds* owner_;
   std::size_t index_;
+  // Shared by the frame's feeds, which may outlive the frame's: kept by
+  // each.
+  std::shared_ptr<FeedBoard> board_;
   BlockFeed blocks_;
   // See finished(). Relaxed: a count for the heartbeat, which publishes
   // nothing else.
@@ -214,6 +225,7 @@ class FrameFeeds final : public device::ProductPasses {
     next_frame_ = frame;
     next_.clear();
     next_films_.clear();
+    next_board_ = std::make_shared<FeedBoard>();
   }
 
   // Begins frame `frame`, prepared last, of `products` products, whose
@@ -224,14 +236,16 @@ class FrameFeeds final : public device::ProductPasses {
     frame_ = frame;
     feeds_.clear();
     films_.clear();
+    board_ = std::make_shared<FeedBoard>();
     if (frame == next_frame_) {
       feeds_ = std::move(next_);
       films_ = std::move(next_films_);
+      board_ = std::exchange(next_board_, std::make_shared<FeedBoard>());
     }
     next_.clear();
     next_films_.clear();
     while (feeds_.size() < products) {
-      feeds_.push_back(NewFeed(feeds_.size()));
+      feeds_.push_back(NewFeed(feeds_.size(), board_));
     }
     films_.resize(feeds_.size());
     given_.assign(feeds_.size(), 0);
@@ -258,8 +272,10 @@ class FrameFeeds final : public device::ProductPasses {
   }
 
   // Takes `block`, from the coordinator: its passes join its product
-  // frame's feed, and the feeds of the products before it end, as do its
-  // own when it is empty. A block of another frame is dropped.
+  // frame's feed, reopening it if its devices had left it, and a device
+  // that waits in another feed with none at hand leaves it for this one;
+  // an empty block ends its feed alone. A block of another frame is
+  // dropped.
   void Give(const PassBlock& block) UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
@@ -269,9 +285,6 @@ class FrameFeeds final : public device::ProductPasses {
                         block.product.frame, block.product.product);
         return;
       }
-      for (std::size_t index = 0; index < block.product.product; ++index) {
-        feeds_.at(index)->blocks().Give({.first = 0, .end = 0});
-      }
       if (block.passes.IsEmpty()) {
         feeds_.at(block.product.product)->blocks().Give(block.passes);
         return;
@@ -279,6 +292,7 @@ class FrameFeeds final : public device::ProductPasses {
       given_.at(block.product.product) += block.passes.size();
       asking_ = Asking::kNo;
       feeds_.at(block.product.product)->blocks().Give(block.passes);
+      NudgeBesides(block.product.product);
     }
     AskIfDue();
   }
@@ -561,22 +575,33 @@ class FrameFeeds final : public device::ProductPasses {
     return true;
   }
 
+  // Has a device waiting in a feed other than the `index`th's look at the
+  // board again: that feed has just been given passes.
+  void NudgeBesides(std::size_t index) UMBRA_REQUIRES(mutex_) {
+    for (std::size_t other = 0; other < feeds_.size(); ++other) {
+      if (other != index) {
+        feeds_.at(other)->blocks().Nudge();
+      }
+    }
+  }
+
   // Makes the feeds and the films' schedules of the frame syncing up to
   // the `index`th product.
   void GrowNext(std::size_t index) UMBRA_REQUIRES(mutex_) {
     while (next_.size() <= index) {
-      next_.push_back(NewFeed(next_.size()));
+      next_.push_back(NewFeed(next_.size(), next_board_));
     }
     if (next_films_.size() <= index) {
       next_films_.resize(index + 1);
     }
   }
 
-  // A feed of the `index`th product, which gives nothing once the feeds
-  // are stopped.
-  [[nodiscard]] std::unique_ptr<NodeFeed> NewFeed(std::size_t index)
+  // A feed of the `index`th product, on its frame's `board`, which gives
+  // nothing once the feeds are stopped.
+  [[nodiscard]] std::unique_ptr<NodeFeed> NewFeed(
+      std::size_t index, const std::shared_ptr<FeedBoard>& board)
       UMBRA_REQUIRES(mutex_) {
-    auto feed = std::make_unique<NodeFeed>(*this, index);
+    auto feed = std::make_unique<NodeFeed>(*this, index, board);
     if (stopped_ == Stopped::kYes) {
       feed->blocks().Stop();
     } else if (leaving_ == Leaving::kYes) {
@@ -751,6 +776,12 @@ class FrameFeeds final : public device::ProductPasses {
   std::uint32_t frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // One per product of the frame, in their order.
   std::vector<std::unique_ptr<NodeFeed>> feeds_ UMBRA_GUARDED_BY(mutex_);
+  // What its feeds, and those of the frame syncing, hold, which a device
+  // whose feed holds nothing looks at.
+  std::shared_ptr<FeedBoard> board_ UMBRA_GUARDED_BY(mutex_) =
+      std::make_shared<FeedBoard>();
+  std::shared_ptr<FeedBoard> next_board_ UMBRA_GUARDED_BY(mutex_) =
+      std::make_shared<FeedBoard>();
   // The frame prepared, which syncs, and its feeds so far, in its
   // products' order.
   std::uint32_t next_frame_ UMBRA_GUARDED_BY(mutex_) = 0;

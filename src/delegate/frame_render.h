@@ -23,6 +23,16 @@
 //                            └─ every device returned:
 //                               product 0 is finished, on the host
 //
+// A render node's feed may find no pass at hand for now while the
+// coordinator still holds some of the product's passes, out with another
+// render node that may be lost: the feed then gives the device nothing
+// while another product's feed holds passes, and the device moves on, but
+// the product is not over (device::PassCounter::IsOver). Once it has gone
+// through every product, the device goes back to those it left that are
+// not over, renders the passes they are given later, and waits in the
+// first of them while no feed holds any; it leaves each as it ends. A
+// product is finished only once every device has left it for good.
+//
 // Each device renders into a film of its own for each product, so a device
 // on product 1 writes nothing a device still on product 0 reads; the
 // devices' films go to the coordinator as partial films, as they render

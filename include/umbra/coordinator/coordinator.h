@@ -38,17 +38,19 @@
 // passes while it holds fewer than its devices that fit the frame
 // (kCommitted); the coordinator answers whichever render node asks, in the
 // order the requests come, with a block of the oldest product of the
-// current frame not yet folded whole: a range of consecutive passes,
-// returned ones first, those the render node renders in T at its rate on
-// that product, at least one, at most those left. No pass is kept for a
-// render node, slow or fast: which ones are slow is for the figures to
-// show. When that product has no pass left to hand out, the request waits:
-// a render node holding passes of it may be lost, and its passes then
-// answer it. Once every pass of the product is folded, none can come back,
-// and an empty block of it goes to every render node, which ends the
-// product, and those before it, there; the requests that waited are then
-// answered from the next product, or wait for the next frame's
-// announcement once every product is folded. A render node's device that
+// current frame that has passes to hand out: a range of consecutive
+// passes, returned ones first, those the render node renders in T at its
+// rate on that product, at least one, at most those left. No pass is kept
+// for a render node, slow or fast: which ones are slow is for the figures
+// to show. A product whose passes are all handed out holds up no request:
+// its render node's devices move on to the next product while its last
+// films come, and go back to it if passes of it return. When the frame has
+// no pass left to hand out, the request waits: a render node holding
+// passes may be lost, and its passes then answer it, or the next frame's
+// announcement does. Once every pass of a product is folded, none can come
+// back, and an empty block of it goes to every render node, which ends
+// that product alone there; a render node that joins after it is told as
+// it first asks. A render node's device that
 // waits for passes sends what it rendered at once
 // (include/umbra/remote/render_node.h), so that a product's end waits for
 // its last batches only.

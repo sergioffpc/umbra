@@ -20,6 +20,12 @@
 //    the events it starts, under the product's std::call_once, so every
 //    other device waits for that call before rendering it; then it renders,
 //    reads the clock, and leaves the product.
+// 2a. A product whose render returns with its feed not over
+//    (device::PassCounter::IsOver), which on a render node gave nothing
+//    for now while another feed held passes, is not left: the device
+//    keeps it to go back to, in order. Once through every product, it
+//    goes back (GoBack): it leaves those now over, renders the first that
+//    holds passes, or else waits in the first, until none is left.
 // 3. Leaving a product, under the frame's lock, counts one device fewer on
 //    it, and wakes the calling thread, still under the lock, since that
 //    thread may destroy the frame as soon as the last device has left; the
@@ -125,10 +131,12 @@ class FrameSchedule {
   [[nodiscard]] bool HasProducts() const { return !products_.empty(); }
 
   // Renders the products, in order, on `device`, the `index`th, until the
-  // frame is halted. A device that fails has `fail` keep its error and halt
-  // the render before it leaves the product it failed: the calling thread
-  // may finish the frame, and read the errors kept, as soon as the last
-  // device has left.
+  // frame is halted; then goes back to each product it left whose feed was
+  // not over, to render the passes it is given later, until every one is
+  // (device::PassCounter::IsOver). A device that fails has `fail` keep its
+  // error and halt the render before it leaves the product it failed: the
+  // calling thread may finish the frame, and read the errors kept, as soon
+  // as the last device has left.
   template <typename Fail>
   void RenderOn(std::size_t index, device::Device& device, const Fail& fail)
       UMBRA_EXCLUDES(mutex_);
@@ -202,8 +210,30 @@ class FrameSchedule {
     kEveryProductLeft,
   };
 
+  // Goes back, on `device`, the `index`th, to the products of `back`,
+  // which it left with their feeds not over, in their order: renders the
+  // first that holds passes, or waits in the first, until each is over,
+  // and leaves it then; leaves them all once the frame is halted, or the
+  // device fails, as RenderOn says. Leaves `back` empty.
+  template <typename Fail>
+  void GoBack(std::size_t index, device::Device& device, const Fail& fail,
+              std::vector<std::size_t>& back) UMBRA_EXCLUDES(mutex_);
+  // Takes the products of `back` whose feeds are over out of it, and gives
+  // them, in their order.
+  [[nodiscard]] std::vector<std::size_t> TakeOver(
+      std::vector<std::size_t>& back) const;
+  // The product of `back`, not empty, a device goes back to: the first
+  // whose feed holds passes, else the first, to wait in.
+  [[nodiscard]] std::size_t NextBack(std::span<const std::size_t> back) const;
+  // One device leaves each product of `products`, alone, the `failed`th of
+  // the frame, if any, failed. With none, it touches nothing of the frame,
+  // which may be gone.
+  void LeaveEach(std::span<const std::size_t> products,
+                 std::optional<std::size_t> failed = std::nullopt)
+      UMBRA_EXCLUDES(mutex_);
   // Has `device`, the `index`th, render the `product`th product, started,
-  // into its film, and records its run.
+  // into its film, and records its run: its time adds to that of its
+  // renders of the product before, if it came back to it.
   [[nodiscard]] std::expected<void, Error> RenderProduct(
       std::size_t product, std::size_t index, device::Device& device) const;
   // Whether the frame is halted, or `render`'s counter stopped: no device
@@ -266,7 +296,7 @@ std::expected<void, Error> FrameSchedule::RenderProduct(
   const auto start = std::chrono::steady_clock::now();
   auto rendered = device.Render(*render.frame, *render.passes,
                                 At(render.films, index), run.batches);
-  run.time = std::chrono::steady_clock::now() - start;
+  run.time += std::chrono::steady_clock::now() - start;
   return rendered;
 }
 
@@ -276,9 +306,13 @@ void FrameSchedule::RenderOn(std::size_t index, device::Device& device,
   // Read once: the frame may be gone as soon as the device has left its
   // last product.
   const std::span<const ProductRender> products = products_;
+  // The products it left with their feeds not over, in their order, to go
+  // back to. Off the hot path: once per product.
+  std::vector<std::size_t> back;
   for (std::size_t product = 0; product < products.size(); ++product) {
     const ProductRender& render = At(products, product);
     if (IsHalted(render)) {
+      LeaveEach(back);
       static_cast<void>(LeaveFrom(product, Outcome::kRendered));
       return;
     }
@@ -286,13 +320,84 @@ void FrameSchedule::RenderOn(std::size_t index, device::Device& device,
     auto rendered = RenderProduct(product, index, device);
     if (!rendered.has_value()) {
       fail(std::move(rendered.error()));
+      LeaveEach(back);
       static_cast<void>(LeaveFrom(product, Outcome::kFailed));
       return;
     }
+    if (!render.passes->IsOver() && !IsHalted(render)) {
+      back.push_back(product);
+      continue;
+    }
+    // The products of `back` keep the frame while the device is on them.
     if (LeaveFrom(product, Outcome::kRendered) == Left::kEveryProductLeft) {
+      LeaveEach(back);
       return;
     }
   }
+  GoBack(index, device, fail, back);
+}
+
+template <typename Fail>
+void FrameSchedule::GoBack(std::size_t index, device::Device& device,
+                           const Fail& fail, std::vector<std::size_t>& back) {
+  while (!back.empty()) {
+    if (halted_.load(std::memory_order_acquire)) {
+      LeaveEach(std::exchange(back, {}));
+      return;
+    }
+    const std::vector<std::size_t> over = TakeOver(back);
+    if (back.empty()) {
+      // The last leave: the frame may be gone after it.
+      LeaveEach(over);
+      return;
+    }
+    LeaveEach(over);
+    const std::size_t product = NextBack(back);
+    auto rendered = RenderProduct(product, index, device);
+    if (!rendered.has_value()) {
+      fail(std::move(rendered.error()));
+      LeaveEach(std::exchange(back, {}), product);
+      return;
+    }
+  }
+}
+
+std::vector<std::size_t> FrameSchedule::TakeOver(
+    std::vector<std::size_t>& back) const {
+  std::vector<std::size_t> over;
+  std::erase_if(back, [&](std::size_t product) {
+    const bool is_over = At(products_, product).passes->IsOver();
+    if (is_over) {
+      over.push_back(product);
+    }
+    return is_over;
+  });
+  return over;
+}
+
+std::size_t FrameSchedule::NextBack(std::span<const std::size_t> back) const {
+  const auto held = std::ranges::find_if(back, [&](std::size_t product) {
+    return At(products_, product).passes->HasAtHand();
+  });
+  return held != back.end() ? *held : back.front();
+}
+
+void FrameSchedule::LeaveEach(std::span<const std::size_t> products,
+                              std::optional<std::size_t> failed) {
+  if (products.empty()) {
+    return;
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const std::scoped_lock lock(mutex_);
+  if (failed.has_value()) {
+    slots_.at(*failed).stage = Stage::kFailed;
+  }
+  for (const std::size_t product : products) {
+    LeaveSlot(slots_.at(product), At(products_, product), now);
+  }
+  // Under the lock: once the last device has left, the calling thread may
+  // destroy the frame, its condition variable with it.
+  changed_.notify_all();
 }
 
 void FrameSchedule::LeaveAll() {

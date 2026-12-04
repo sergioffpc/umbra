@@ -47,12 +47,33 @@ device of whichever render node renders it, so the fold of the partial
 films, each weighted by its passes, is the image a local render gives, up
 to the rounding of the merge.
 
+## Handing out a frame's products
+
+The coordinator hands out the passes of the oldest product of the frame
+that has passes to hand out. A product whose passes are all handed out,
+but not yet folded, holds up no request: the next takes the next
+product's, so that a render node's devices move on while the product's
+last films come, rather than idling up to T at each product's end. Since a
+render node lost or leaving returns the passes it held, and those may be
+of a product the others have moved on from, a device leaves a product
+whose feed holds nothing only for one whose feed holds passes, and goes
+back to it when passes of it come later
+(`include/umbra/remote/blocks.h`, `src/delegate/frame_render.h`). An
+empty block of a product frame (`kBlock` with no pass) still means that
+it has no pass left: it goes once every pass of the product is folded,
+and ends that product alone on the render node, which finishes it then.
+
 ## Considered options
 
 - **The coordinator syncs and ships change sets**, as today's workers
   receive them. Every frame's change set crosses the network, the
   coordinator keeps a copy of the stage for the render nodes that join late,
   and a scene too large for one machine's memory cannot render at all.
+- **A product's passes handed out only once the products before it are
+  folded**, so that a device never needs to go back to a product. Every
+  render node then waits up to T at each product's end for the last
+  films, about 13% of a one-device render's time on a frame of several
+  products.
 - **The coordinator is a render node too**, rendering on its own devices
   beside the others. It would hold a scene and devices, and run the sync
   and the commit beside the hand-out and the fold. On one machine, umbra
