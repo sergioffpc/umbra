@@ -2,8 +2,9 @@
 
 A survey of the rendering features of three production renderers, Wētā FX
 **Manuka**, Pixar **RenderMan** 26/27 (RIS and XPU) and Autodesk **Arnold**
-7.x, each classified against umbra as of 2026-12-04 (`develop` at
-`e1fa5f3`). Domain terms are the glossary's: a render var is what the
+7.x, and of the research renderer **pbrt-v4** where it has features they
+do not, each classified against umbra as of 2026-12-04 (`develop` at
+`e1fa5f3`; pbrt-v4 as of 2026-12-05). Domain terms are the glossary's: a render var is what the
 others call an AOV.
 
 **Sources.** Primary sources only, except where marked *(secondary)*:
@@ -21,6 +22,12 @@ others call an AOV.
   author copy on [Hanika's page][M] and cited below by its section. The
   fxguide article of 2014 ([fx]) is secondary, cited only where the paper
   is silent.
+- pbrt-v4: Pharr, Jakob and Humphreys, *Physically Based Rendering: From
+  Theory to Implementation*, 4th edition, MIT Press, 2023, read online at
+  [pbr-book.org/4ed][p-book] and cited by its section; its source code
+  ([mmp/pbrt-v4][p-repo]) and its [scene file format][p-fmt]. The 4th
+  edition leaves the realistic camera and Metropolis light transport to
+  the code, so the 3rd edition's sections on them are cited.
 
 A ✓ means a source says the renderer has the feature, and links to it. A —
 means no source consulted says so: it is not a claim that the renderer
@@ -256,6 +263,27 @@ specific to hair.
 | Machine-learning inference on the image | Runs an ONNX image-to-image model as a post-process. | — | — | [✓][a-inference] | MISSING |
 | macOS, Windows, AMD and Apple GPUs | Other platforms. | — | [✓][rm-install] | [✓][a-whatsnew] (OIDN on Metal and AMD) | RULED OUT ([architecture §2][arch-con]) |
 
+## 16b. pbrt-v4 features not covered above
+
+pbrt-v4 also has features that sections 1 to 16 already classify:
+bidirectional path tracing and stochastic progressive photon mapping
+([`bdpt`, `sppm`][p-fmt]; #587), a hair BSDF ([`hair`][p-fmt]; 17.4),
+camera sensor response curves ([`PixelSensor`][p-imaging]; 17.6) and
+portals on its infinite light ([`portal`][p-fmt]; #95). They are not
+repeated here.
+
+| Feature | What it does | pbrt-v4 | umbra |
+|---|---|---|---|
+| Metropolis light transport | Explores path space with Markov chains that mutate the paths carrying the most light: primary sample space MLT (Kelemen et al. 2002) over bidirectional path tracing, multiplexed over its strategies (Hachisuka et al. 2014). | [✓][p-fmt] (`mlt`), [3rd ed. §16.4][p3-mlt] | MISSING |
+| Realistic lens system | Traces camera rays through the spherical elements of a lens prescription, sampling its exit pupil (Kolb et al. 1995), so depth of field, vignetting and distortion come from the lens. | [✓][p-fmt] (`realistic`), [3rd ed. §6.4][p3-lens], [`RealisticCamera`][p-cameras] | ISSUE #612 |
+| Measured BSDFs | Evaluates and samples tabulated, spectral reflectance data in the parameterization of Dupuy and Jakob (2018). | [✓][p-measured] §9.8 | ISSUE #613 |
+| Measured spectra | Names spectra embedded in the renderer: the complex index of refraction (η, k) of metals, the dispersion of catalogue glasses, CIE standard illuminants (A, D, F1 to F12) as emission. | [✓][p-fmt] (named spectra), [✓][p-spectra] §4.5 | ISSUE #614 |
+| Spectral image output | Writes each pixel's radiance in wavelength bands as OpenEXR channels, beside RGB. | [✓][p-fmt] (`spectral` film), [✓][p-film] (`SpectralFilm`) | ISSUE #615 |
+| Per-pixel variance | Writes each pixel's sample variance and relative variance as channels. | [✓][p-film] (`GBufferFilm`: `Variance`, `RelativeVariance`) | ISSUE #616 |
+| Point lights | Emit from a single point, a delta distribution with no area. | [✓][p-point] §12.2 | MISSING (a SphereLight's `treatAsPoint` is not read; the sphere renders at its radius) |
+| Spotlights | A point light limited to a cone, falling off smoothly between two angles. | [✓][p-point] §12.2 | PARTIAL (a sphere or disk light with a ShapingAPI cone is synced; lit with #102; the soft falloff is RULED OUT by [ADR 0010][adr10]) |
+| Crop window and pixel bounds | Renders only a rectangle of the image. | [✓][p-fmt] (`cropwindow`, `pixelbounds`) | DONE (RenderProduct `dataWindowNDC`) |
+
 ## 17. Candidates for new issues
 
 Only features marked MISSING that suit umbra: batch, physically based, USD
@@ -377,6 +405,53 @@ cut away what lies behind each plane, for cutaway shots.
 **Who has it.** Arnold ([clip_geo][a-clipgeo], as a shader).
 **Depends on.** Nothing (camera rays).
 
+### 17.14 Realistic lens system (#612)
+
+**What.** A camera that traces rays through a lens prescription: spherical
+elements with their curvature, thickness, index and aperture, and the
+stop. Rays are aimed at the exit pupil's bounds and lost where an element
+blocks them, so depth of field, the bokeh, vignetting and distortion come
+from the lens; an index that varies with wavelength adds chromatic
+aberration. USD has no attribute for a prescription, so it needs a
+`umbra:` one.
+**Who has it.** pbrt-v4 ([`realistic`][p-fmt], [3rd ed. §6.4][p3-lens]).
+**Depends on.** Nothing (first hit); #586 for chromatic aberration. It
+overlaps 17.7 (#597), 17.8 (#598) and #590.
+
+### 17.15 Measured BSDFs (#613)
+
+**What.** A BSDF interpolated from measured, spectral reflectance tables in
+Dupuy and Jakob's parameterization, as the RGL database publishes them,
+and importance sampled through it. MaterialX has no node for it.
+**Who has it.** pbrt-v4 ([`measured`][p-fmt], [§9.8][p-measured]).
+**Depends on.** #102, #105, #586.
+
+### 17.16 Measured spectra (#614)
+
+**What.** Spectra that RGB only approximates: metals' η(λ) and k(λ),
+glasses' index by wavelength, and standard or tabulated illuminants for
+lights, named by `umbra:` attributes. It amends [ADR 0007][adr7], where
+every color is ACEScg RGB and a blackbody is the only named spectrum.
+**Who has it.** pbrt-v4 ([named spectra][p-fmt], [§4.5][p-spectra]).
+**Depends on.** #586, #102, #105. Glasses feed 17.5 (#595).
+
+### 17.17 Spectral render var (#615)
+
+**What.** A render var of each pixel's radiance in N wavelength bands,
+written as OpenEXR channels, for validation against measurements and for
+relighting under other observers.
+**Who has it.** pbrt-v4 ([`spectral` film][p-fmt], [`SpectralFilm`][p-film]).
+**Depends on.** #586, #102.
+
+### 17.18 Variance render vars (#616)
+
+**What.** Render vars of each pixel's sample variance and relative
+variance, which show where an image is still noisy and feed adaptive
+sampling. A film keeps only the running mean today, so it needs a second
+moment, merged between films.
+**Who has it.** pbrt-v4 ([`GBufferFilm`][p-film]).
+**Depends on.** Nothing. #233 would read it.
+
 Two MISSING features belong in existing issues instead of new ones: the
 per-object sampling weight in #233, and volume mipmaps in #93.
 
@@ -401,8 +476,15 @@ per-object sampling weight in #233, and volume mipmaps in #93.
   through Hydra, where USD payloads and composition do this work.
 - **Geometry baking**: a pipeline export, not a render.
 - **Vignetting and chromatic aberration as camera effects**: they would be
-  better as a real lens system than as two separate parameters. Revisit
-  after 17.7.
+  better as a real lens system than as two separate parameters, which is
+  17.14 (#612).
+- **Metropolis light transport**: its Markov chains render the whole image
+  at once with correlated, uneven noise, which does not fit sample passes
+  ([ADR 0021][adr21]), the wavefront on the GPU (#100), or frames that
+  must not flicker. Revisit only if #587 adopts BDPT.
+- **Point lights**: an emitter with no area has infinite radiance and
+  casts hard shadows no real light does. UsdLux's `treatAsPoint` is a hint
+  a renderer may disregard; the SphereLight renders at its radius.
 - **Custom shader render vars**: MaterialX and OSL have no standard way to
   write one; LPE labels (#97) cover most uses.
 - **Light mixer, post-processing imagers, ML inference**: compositing steps
@@ -594,6 +676,18 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 [a-toon]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-shading/ac-surface-shaders/arnold_user_guide_ac_surface_shaders_ac_toon_html.html
 [a-wireframe]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-shading/ac-surface-shaders/arnold_user_guide_ac_surface_shaders_ac_surface_wireframe_html.html
 [a-inference]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-post-processing/arnold_core_ac_inference_html.html
+
+[p-book]: https://pbr-book.org/4ed/contents
+[p-repo]: https://github.com/mmp/pbrt-v4
+[p-fmt]: https://pbrt.org/fileformat-v4
+[p3-mlt]: https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/Metropolis_Light_Transport
+[p3-lens]: https://pbr-book.org/3ed-2018/Camera_Models/Realistic_Cameras
+[p-cameras]: https://github.com/mmp/pbrt-v4/blob/master/src/pbrt/cameras.h
+[p-measured]: https://pbr-book.org/4ed/Reflection_Models/Measured_BSDFs.html
+[p-spectra]: https://pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Representing_Spectral_Distributions.html
+[p-imaging]: https://pbr-book.org/4ed/Cameras_and_Film/Film_and_Imaging.html
+[p-film]: https://github.com/mmp/pbrt-v4/blob/master/src/pbrt/film.cpp
+[p-point]: https://pbr-book.org/4ed/Light_Sources/Point_Lights.html
 
 [adr6]: ../adr/0006-scenes-enter-through-hydra.md
 [adr7]: ../adr/0007-spectral-rendering-from-acescg.md
