@@ -2,8 +2,9 @@
 
 A survey of the rendering features of three production renderers, Wētā FX
 **Manuka**, Pixar **RenderMan** 26/27 (RIS and XPU) and Autodesk **Arnold**
-7.x, each classified against umbra as of 2026-12-04 (`develop` at
-`e1fa5f3`). Domain terms are the glossary's: a render var is what the
+7.x, and of the research renderer **pbrt-v4** where it has features they
+do not, each classified against umbra as of 2026-12-04 (`develop` at
+`e1fa5f3`; pbrt-v4 as of 2026-12-05). Domain terms are the glossary's: a render var is what the
 others call an AOV.
 
 **Sources.** Primary sources only, except where marked *(secondary)*:
@@ -21,6 +22,12 @@ others call an AOV.
   author copy on [Hanika's page][M] and cited below by its section. The
   fxguide article of 2014 ([fx]) is secondary, cited only where the paper
   is silent.
+- pbrt-v4: Pharr, Jakob and Humphreys, *Physically Based Rendering: From
+  Theory to Implementation*, 4th edition, MIT Press, 2023, read online at
+  [pbr-book.org/4ed][p-book] and cited by its section; its source code
+  ([mmp/pbrt-v4][p-repo]) and its [scene file format][p-fmt]. The 4th
+  edition leaves the realistic camera and Metropolis light transport to
+  the code, so the 3rd edition's sections on them are cited.
 
 A ✓ means a source says the renderer has the feature, and links to it. A —
 means no source consulted says so: it is not a claim that the renderer
@@ -35,8 +42,8 @@ code and the GitHub issues:
   the integrator (#102) is still missing.
 - **ISSUE #n**: an open issue covers it.
 - **RULED OUT (ref)**: a decision excludes it.
-- **MISSING**: nothing covers it. Section 17 says which of these should
-  become issues.
+- **MISSING**: nothing covers it. Section 17 lists the missing features
+  that suit umbra, each with the issue opened for it.
 
 ## 1. Light transport and integrators
 
@@ -49,11 +56,11 @@ code and the GitHub issues:
 | Path guiding | Learns where indirect light comes from and samples toward it, mixed with BSDF sampling by MIS. | [✓][M] §3.4 (Vorba et al. 2014) | [✓][rm-guiding] | — | ISSUE #28 |
 | Many-light sampling | Chooses lights from a hierarchy, in proportion to their estimated contribution, so the cost does not grow with the number of lights. | [✓][M] §3.4 (light hierarchy) | — | [✓][a-gls] (Global Light Sampling) | RULED OUT (for now, #100) |
 | Ray depth limits | Caps path length, per lobe type in RenderMan and Arnold. | [✓][M] §4 | [✓][rm-tracedepth] | [✓][a-raydepth] | ISSUE #102 (a maximum depth only) |
-| Nested dielectrics | Resolves overlapping refractive volumes, such as liquid in a glass, by a priority per object. | [✓][M] §3.4 (volume priorities) | [✓][rm-nested] | [✓][a-nested] | MISSING |
-| Stochastic opacity and cutouts | Lets rays pass through a surface with a probability from its opacity or presence, as for leaves cut from cards. | [✓][M] §3.4 (transparency for occlusion rays) | [✓][rm-presence] | [✓][a-opacity] | MISSING |
+| Nested dielectrics | Resolves overlapping refractive volumes, such as liquid in a glass, by a priority per object. | [✓][M] §3.4 (volume priorities) | [✓][rm-nested] | [✓][a-nested] | ISSUE #592 |
+| Stochastic opacity and cutouts | Lets rays pass through a surface with a probability from its opacity or presence, as for leaves cut from cards. | [✓][M] §3.4 (transparency for occlusion rays) | [✓][rm-presence] | [✓][a-opacity] | ISSUE #593 |
 | Path regularisation | Raises lobe roughness along a path, or blurs indirect speculars, trading bias for less caustic noise. | [✓][M] §4 | [✓][rm-unified] (`specularCurvatureFilter`) | [✓][a-adv] (Indirect Specular Blur) | MISSING |
-| Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | MISSING |
-| NaN and infinity suppression | Drops samples that are NaN or infinite before they reach the image, and reports them. | — | [✓][rm-unified] (`suppressNaNs`), [✓][rm-sanitizer] | — | MISSING |
+| Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | ISSUE #600 |
+| NaN and infinity suppression | Drops samples that are NaN or infinite before they reach the image, and reports them. | — | [✓][rm-unified] (`suppressNaNs`), [✓][rm-sanitizer] | — | ISSUE #600 |
 | Per-object caustics control | Turns caustics on or off for one object. | — | [✓][rm-272] | — | RULED OUT (as [ADR 0009][adr9]: an artistic control with no physical counterpart; confirmed by the maintainer) |
 | Baking to textures or point clouds | Renders patterns or illumination into textures instead of an image. | — | [✓][rm-bake], [✓][rm-bakeillum] | [✓][a-gpu] (`uv_camera`) | MISSING |
 
@@ -66,7 +73,7 @@ code and the GitHub issues:
 | Adaptive sampling | Stops sampling a pixel once its estimated error is below a target. | [✓][M] §3.4 (image space sampling) | [✓][rm-sampling] | [✓][a-adaptive] | ISSUE #233 |
 | Per-object sampling weight | Scales the adaptive threshold for one object. | — | [✓][rm-27] (relative pixel variance) | — | MISSING (an extension of #233) |
 | Progressive rendering | Renders every pixel a sample at a time, so a noisy whole image appears first and refines. | [✓][M] §5 ("progressions") | [✓][rm-sampling] (incremental) | [✓][a-adaptive] | DONE (sample passes, [ADR 0021][adr21]) |
-| Render time limit | Stops a batch render after a time budget and writes what it has. | — | — | [✓][a-whatsnew] (`max_render_seconds`, 7.5.4) | MISSING |
+| Render time limit | Stops a batch render after a time budget and writes what it has. | — | — | [✓][a-whatsnew] (`max_render_seconds`, 7.5.4) | ISSUE #601 |
 | Pixel filter choice | Picks the reconstruction filter and its width. | [✓][M] §3.4 | [✓][rm-filtering] | [✓][a-samplefilter] | RULED OUT (#98, #107 wontfix; Blackman-Harris by filter importance sampling) |
 
 ## 3. Spectral rendering and colour
@@ -75,8 +82,8 @@ code and the GitHub issues:
 |---|---|---|---|---|---|
 | Spectral light transport | Carries light as samples per wavelength rather than as RGB, so lights and surfaces interact through their spectra. | [✓][M] §3.2 | — | — | ISSUE #586 (decided in [ADR 0007][adr7], not built) |
 | Hero wavelength sampling | Traces several wavelengths per path, one chosen and the others stratified from it, combined by spectral MIS. | [✓][M] §3.2, §3.4 | — | — | ISSUE #586 |
-| Spectral camera response | Integrates the film with the measured spectral sensitivities of the plate's camera, not the CIE observer, so CG matches the footage's metamerism. | [✓][M] §3.2 | — | — | MISSING ([ADR 0007][adr7] fixes the CIE 1931 2° observer) |
-| Dispersion | Varies the index of refraction with wavelength, as in prisms and gems. | [✓][M] §3.2 | [✓][rm-lamadiel] | [✓][a-transmission] (Abbe number) | MISSING |
+| Spectral camera response | Integrates the film with the measured spectral sensitivities of the plate's camera, not the CIE observer, so CG matches the footage's metamerism. | [✓][M] §3.2 | — | — | ISSUE #596 ([ADR 0007][adr7] fixes the CIE 1931 2° observer today) |
+| Dispersion | Varies the index of refraction with wavelength, as in prisms and gems. | [✓][M] §3.2 | [✓][rm-lamadiel] | [✓][a-transmission] (Abbe number) | ISSUE #595 |
 | Thin-film interference, iridescence | Colours a surface by interference in a thin coating, as in soap bubbles and oil films. | [✓][M] §3.2 | [✓][rm-thinfilm], [✓][rm-iridescence] | [✓][a-thinfilm] | ISSUE #105 (OpenPBR's thin film) |
 | Blackbody emission | Gives an emitter the spectrum of a black body at a temperature. | — | [✓][rm-blackbody] | [✓][a-blackbody] | PARTIAL (`colorTemperature` is synced as a blackbody; lit with #102) |
 | OpenColorIO colour management | Converts authored colours and textures into a working space through an OCIO config. | — | [✓][rm-color] | [✓][a-color] | DONE ([ADR 0007][adr7]; the EXR `chromaticities` are not yet written) |
@@ -109,7 +116,7 @@ code and the GitHub issues:
 | OSL shaders | Shaders written in Open Shading Language. | — ([fx]: no OSL; RSL shaders, §3.1) | [✓][rm-osl] | [✓][a-osl] | ISSUE #105 |
 | Subsurface scattering, random walk | Simulates light scattering under the surface by tracing paths through the interior, for skin and wax. | [✓][M] §3.4 (Dwivedi sampling) | [✓][rm-sss] | [✓][a-sss] | ISSUE #580 |
 | Subsurface scattering, diffusion profiles | Approximates subsurface transport by a radial profile, cheaper and less exact. | [✓][M] §3.4 | [✓][rm-sss] | [✓][a-sss] | ISSUE #580 (an open question there) |
-| Hair BSDF | Scattering from fibres (R, TT, TRT lobes, near and far field) for hair and fur. | [✓][M] §3.4 | [✓][rm-hair], [✓][rm-chiang] | [✓][a-hair] | MISSING |
+| Hair BSDF | Scattering from fibres (R, TT, TRT lobes, near and far field) for hair and fur. | [✓][M] §3.4 | [✓][rm-hair], [✓][rm-chiang] | [✓][a-hair] | ISSUE #594 |
 | Hair level of detail | Merges many distant thin hairs into fewer thicker, more transparent ones. | [✓][M] §3.4 | — | — | MISSING |
 | Sheen, fuzz | A retro-reflective lobe for cloth and dust. | — | [✓][rm-fuzz] | [✓][a-openpbr] | ISSUE #105 |
 | Clear coat | A dielectric layer over the base. | — | [✓][rm-surface] | [✓][a-openpbr] | ISSUE #105 |
@@ -148,11 +155,11 @@ code and the GitHub issues:
 | Instancing, nested | Holds geometry once and places it many times, instances of instances included. | [✓][M] §3.4 | [✓][rm-instancing], [✓][rm-27] (nested) | [✓][a-instancer] | DONE (prototypes and instances, [ADR 0012][adr12]) |
 | Procedurals | Geometry generated or loaded by a plugin when a ray first reaches its bounds. | [✓][M] §3.4 | [✓][rm-procedural] | [✓][a-procedural] | MISSING |
 | Transformation and deformation motion blur | Samples transforms and points over the shutter. | [✓][M] §3.4 (up to 64 segments) | [✓][rm-shutter] | [✓][a-mblur] | DONE (motion samples) |
-| Velocity motion blur | Blurs points, meshes and volumes from authored velocities, with no extra time samples. | — | [✓][rm-273] (`velocityPrimVar` on volumes) | [✓][a-volumes] (velocity grids) | MISSING (see 17.1) |
+| Velocity motion blur | Blurs points, meshes and volumes from authored velocities, with no extra time samples. | — | [✓][rm-273] (`velocityPrimVar` on volumes) | [✓][a-volumes] (velocity grids) | ISSUE #591 |
 | Skinning | Deforms meshes by a skeleton. | — | — | [✓][a-whatsnew] (UsdSkel on curves and points) | DONE (#133, through UsdSkel's computations) |
 | Alembic | Reads `.abc` caches. | — | — | [✓][a-alembic] | ISSUE #536 |
 | Particle caches | Reads simulation caches as points. | — | — | [✓][a-points] (OpenVDB points) | ISSUE #415 |
-| Gaussian splats | Renders 3D Gaussian splats captured from photographs. | — | — | [✓][a-whatsnew] (7.5.2), [✓][a-splat] | MISSING |
+| Gaussian splats | Renders 3D Gaussian splats captured from photographs. | — | — | [✓][a-whatsnew] (7.5.2), [✓][a-splat] | ISSUE #602 |
 | Geometry baking | Writes the diced and displaced meshes to disk. | — | — | [✓][a-whatsnew] (7.3.2) | MISSING |
 
 ## 8. Volumes
@@ -179,19 +186,19 @@ specific to hair.
 |---|---|---|---|---|---|
 | Perspective and orthographic projection | The standard projections. | [✓][M] §3.4 | [✓][rm-cameras] | [✓][a-persp], [✓][a-ortho] | DONE |
 | Thin-lens depth of field | Blurs what lies off the focal plane, through a lens of a given f-number. | [✓][fx] *(secondary)* | [✓][rm-dof] | [✓][a-camcommon] | DONE (`camera_rays.h`) |
-| Polygonal aperture (bokeh) and anamorphic aperture | Gives out-of-focus highlights the shape of the iris (blades, curvature, rotation), or an oval for anamorphic lenses. | — | [✓][rm-bokeh] | [✓][a-camcommon] | MISSING (Hydra carries `dofAspect`) |
+| Polygonal aperture (bokeh) and anamorphic aperture | Gives out-of-focus highlights the shape of the iris (blades, curvature, rotation), or an oval for anamorphic lenses. | — | [✓][rm-bokeh] | [✓][a-camcommon] | ISSUE #598 (the blades), ISSUE #597 (the anamorphic oval; Hydra carries `dofAspect`) |
 | Film back offset | Shifts the film off the lens axis. | [✓][fx] *(secondary)* | — | [✓][a-persp] (lens shift) | DONE (`aperture_offset`) |
 | Tilt-shift lens | Tilts the plane of focus away from the film plane. | [✓][fx] *(secondary)* | [✓][rm-tiltshift] | [✓][a-persp] (lens tilt) | ISSUE #590 |
-| Lens distortion | Barrel and pincushion distortion of a real lens, to match a plate. | — | [✓][rm-lensdist] | [✓][a-persp] (radial distortion) | MISSING (Hydra carries `lensDistortion:*`) |
-| Split diopter | Two focus distances in one frame, either side of a line. | — | [✓][rm-diopter] | — | MISSING (Hydra carries `splitDiopter:*`) |
+| Lens distortion | Barrel and pincushion distortion of a real lens, to match a plate. | — | [✓][rm-lensdist] | [✓][a-persp] (radial distortion) | ISSUE #597 (Hydra carries `lensDistortion:*`) |
+| Split diopter | Two focus distances in one frame, either side of a line. | — | [✓][rm-diopter] | — | ISSUE #597 (Hydra carries `splitDiopter:*`) |
 | Chromatic aberration | A lens that focuses each wavelength differently. | — | [✓][rm-chroma] | — | MISSING |
 | Vignetting | Darkens the image toward its corners as a real lens does. | — | [✓][rm-vignetting] | [✓][a-camcommon] (filtermap), [✓][a-vignette] | MISSING |
-| Shutter opening curve | The shutter takes time to open and close, so motion trails fade. | — | [✓][rm-shutter] | [✓][a-camcommon] (shutter type) | MISSING |
+| Shutter opening curve | The shutter takes time to open and close, so motion trails fade. | — | [✓][rm-shutter] | [✓][a-camcommon] (shutter type) | ISSUE #598 |
 | Rolling shutter | Exposes the image line by line, as a CMOS sensor does. | — ([fx]: planned) | [✓][rm-camshutter] | [✓][a-camcommon] | ISSUE #589 |
 | Panoramic cameras | Latlong, spherical, fisheye and cylindrical projections. | [✓][M] §3.4 (dicing for fisheye and latlong) | [✓][rm-27] (PxrSphereCamera), [✓][rm-panini] | [✓][a-fisheye], [✓][a-spherical], [✓][a-cyl] | ISSUE #575 (Panini not named) |
 | Stereo | Left and right eyes from one camera. | [✓][M] §1.1, §3.3, §3.4 | — | [✓][a-vr] | ISSUE #576 |
 | Physical exposure | Scales the image by the camera's ISO, shutter time and f-number. | — | — | [✓][a-camcommon] (stop exposure only) | ISSUE #90 (the scale is synced) |
-| Extra clipping planes | Cuts the scene by planes beyond near and far, for cutaways. | — | — | [✓][a-clipgeo] (as a shader) | MISSING (UsdGeomCamera `clippingPlanes`; Hydra `clipPlanes`) |
+| Extra clipping planes | Cuts the scene by planes beyond near and far, for cutaways. | — | — | [✓][a-clipgeo] (as a shader) | ISSUE #603 (UsdGeomCamera `clippingPlanes`; Hydra `clipPlanes`) |
 
 ## 11. Outputs, render vars and compositing
 
@@ -200,7 +207,7 @@ specific to hair.
 | Several products and render vars, OpenEXR | Writes several images per frame, each with its own quantities. | [✓][M] §4 | [✓][rm-aov] | [✓][a-aovs] | DONE |
 | Depth, normal, albedo | First-hit geometric and material quantities. | — | [✓][rm-unified] | [✓][a-aovs] | DONE |
 | Position, reference position, UV, IDs | More first-hit quantities, for compositing and relighting. | — | [✓][rm-unified] (`__Pworld`, `__st`) | [✓][a-aovs] (`P`, `Pref`, `ID`) | ISSUE #550, ISSUE #97 (built-in sources) |
-| Motion vectors | Screen-space motion of each pixel, for motion blur in compositing. | — | [✓][rm-aov] (`dPdtime`) | [✓][a-aovs], [✓][a-motionvector] | MISSING |
+| Motion vectors | Screen-space motion of each pixel, for motion blur in compositing. | — | [✓][rm-aov] (`dPdtime`) | [✓][a-aovs], [✓][a-motionvector] | ISSUE #599 |
 | Light path expressions | Render vars that hold the light of paths matching a regular expression over their events. | — | [✓][rm-lpe] | [✓][a-lpe] | ISSUE #97 |
 | Custom shader render vars | A shader writes any value into a named render var. | — | [✓][rm-mattes] (user lobes) | [✓][a-aovshaders] | MISSING |
 | Cryptomatte | Object and material ID mattes with coverage, for compositing. | — | [✓][rm-crypt] | [✓][a-crypt] | ISSUE #574 |
@@ -256,12 +263,34 @@ specific to hair.
 | Machine-learning inference on the image | Runs an ONNX image-to-image model as a post-process. | — | — | [✓][a-inference] | MISSING |
 | macOS, Windows, AMD and Apple GPUs | Other platforms. | — | [✓][rm-install] | [✓][a-whatsnew] (OIDN on Metal and AMD) | RULED OUT ([architecture §2][arch-con]) |
 
+## 16b. pbrt-v4 features not covered above
+
+pbrt-v4 also has features that sections 1 to 16 already classify:
+bidirectional path tracing and stochastic progressive photon mapping
+([`bdpt`, `sppm`][p-fmt]; #587), a hair BSDF ([`hair`][p-fmt]; 17.4, #594),
+camera sensor response curves ([`PixelSensor`][p-imaging]; 17.6, #596) and
+portals on its infinite light ([`portal`][p-fmt]; #95). They are not
+repeated here.
+
+| Feature | What it does | pbrt-v4 | umbra |
+|---|---|---|---|
+| Metropolis light transport | Explores path space with Markov chains that mutate the paths carrying the most light: primary sample space MLT (Kelemen et al. 2002) over bidirectional path tracing, multiplexed over its strategies (Hachisuka et al. 2014). | [✓][p-fmt] (`mlt`), [3rd ed. §16.4][p3-mlt] | MISSING |
+| Realistic lens system | Traces camera rays through the spherical elements of a lens prescription, sampling its exit pupil (Kolb et al. 1995), so depth of field, vignetting and distortion come from the lens. | [✓][p-fmt] (`realistic`), [3rd ed. §6.4][p3-lens], [`RealisticCamera`][p-cameras] | ISSUE #612 |
+| Measured BSDFs | Evaluates and samples tabulated, spectral reflectance data in the parameterization of Dupuy and Jakob (2018). | [✓][p-measured] §9.8 | ISSUE #613 |
+| Measured spectra | Names spectra embedded in the renderer: the complex index of refraction (η, k) of metals, the dispersion of catalogue glasses, CIE standard illuminants (A, D, F1 to F12) as emission. | [✓][p-fmt] (named spectra), [✓][p-spectra] §4.5 | ISSUE #614 |
+| Spectral image output | Writes each pixel's radiance in wavelength bands as OpenEXR channels, beside RGB. | [✓][p-fmt] (`spectral` film), [✓][p-film] (`SpectralFilm`) | ISSUE #615 |
+| Per-pixel variance | Writes each pixel's sample variance and relative variance as channels. | [✓][p-film] (`GBufferFilm`: `Variance`, `RelativeVariance`) | ISSUE #616 |
+| Point lights | Emit from a single point, a delta distribution with no area. | [✓][p-point] §12.2 | MISSING (a SphereLight's `treatAsPoint` is not read; the sphere renders at its radius) |
+| Spotlights | A point light limited to a cone, falling off smoothly between two angles. | [✓][p-point] §12.2 | PARTIAL (a sphere or disk light with a ShapingAPI cone is synced; lit with #102; the soft falloff is RULED OUT by [ADR 0010][adr10]) |
+| Crop window and pixel bounds | Renders only a rectangle of the image. | [✓][p-fmt] (`cropwindow`, `pixelbounds`) | DONE (RenderProduct `dataWindowNDC`) |
+
 ## 17. Candidates for new issues
 
-Only features marked MISSING that suit umbra: batch, physically based, USD
-and Hydra, Linux and NVIDIA, CPU and GPU.
+The features this survey found missing that suit umbra (batch, physically
+based, USD and Hydra, Linux and NVIDIA, CPU and GPU), each with the issue
+opened for it.
 
-### 17.1 Velocity motion blur from USD velocities
+### 17.1 Velocity motion blur from USD velocities (#591)
 
 **What.** Points, meshes and point instancers that author `velocities` (and
 `accelerations`, `angularVelocities`) blur over the shutter from those
@@ -275,7 +304,7 @@ Volume velocity grids blur volumes the same way.
 **Depends on.** Nothing for meshes and instancers, which already blur from
 motion samples. #92 for points, #93 for velocity grids.
 
-### 17.2 Nested dielectrics by priority
+### 17.2 Nested dielectrics by priority (#592)
 
 **What.** Where refractive volumes overlap or touch, such as liquid in a
 glass or an ice cube in water, a priority per material decides which
@@ -285,7 +314,7 @@ inside. USD has no standard attribute for the priority, so it needs a
 **Who has it.** Manuka ([§3.4][M]), RenderMan ([nested][rm-nested]), Arnold ([nested][a-nested]).
 **Depends on.** #102, #105 (transmission closures), #93 (interior media).
 
-### 17.3 Opacity cutouts and stochastic presence
+### 17.3 Opacity cutouts and stochastic presence (#593)
 
 **What.** `UsdPreviewSurface` `opacity` with `opacityThreshold`, and OpenPBR
 `geometry_opacity`, let rays pass through a surface: a cutout below the
@@ -294,7 +323,7 @@ programs of Embree and OptiX. Leaves and hair cards depend on it.
 **Who has it.** Manuka ([§3.4][M]), RenderMan ([presence][rm-presence]), Arnold ([opacity][a-opacity]).
 **Depends on.** #102, #105 (opacity read in the any-hit stage).
 
-### 17.4 Hair BSDF for basis curves
+### 17.4 Hair BSDF for basis curves (#594)
 
 **What.** A fibre scattering model, such as Chiang et al. 2016 (MaterialX
 `chiang_bsdf`), for the curves of #91: R, TT and TRT lobes with azimuthal
@@ -302,7 +331,7 @@ roughness and absorption from melanin.
 **Who has it.** Manuka ([§3.4][M]), RenderMan ([PxrMarschnerHair][rm-hair], [LamaHairChiang][rm-chiang]), Arnold ([standard_hair][a-hair]).
 **Depends on.** #91, #105, #586 (absorption spectra).
 
-### 17.5 Dispersion
+### 17.5 Dispersion (#595)
 
 **What.** An index of refraction that varies with wavelength, from OpenPBR
 `transmission_dispersion_abbe_number` (or the Abbe number of standard
@@ -311,7 +340,7 @@ free: each wavelength refracts at its own angle.
 **Who has it.** Manuka ([§3.2][M]), RenderMan ([LamaDielectric][rm-lamadiel]), Arnold ([transmission][a-transmission]).
 **Depends on.** #586, #105.
 
-### 17.6 Spectral camera response curves
+### 17.6 Spectral camera response curves (#596)
 
 **What.** The film integrates spectral samples with a camera's measured
 sensitivity curves instead of the CIE 1931 observer, so CG matches the
@@ -319,7 +348,7 @@ metamerism of the plate's camera. It revises [ADR 0007][adr7].
 **Who has it.** Manuka ([§3.2][M]).
 **Depends on.** #586.
 
-### 17.7 Lens attributes Hydra already carries: distortion, split diopter, anamorphic aperture
+### 17.7 Lens attributes Hydra already carries: distortion, split diopter, anamorphic aperture (#597)
 
 **What.** Hydra's camera schema holds `lensDistortion:*` (standard k1/k2 and
 fisheye), `splitDiopter:*` and `dofAspect` (`pxr/imaging/hd/camera.h`).
@@ -328,7 +357,7 @@ distances, and sample an oval lens.
 **Who has it.** RenderMan ([distortion][rm-lensdist], [split diopter][rm-diopter]), Arnold ([radial distortion][a-persp], [aperture aspect][a-camcommon]).
 **Depends on.** Nothing (first hit). It overlaps #590.
 
-### 17.8 Polygonal aperture and the shutter opening curve
+### 17.8 Polygonal aperture and the shutter opening curve (#598)
 
 **What.** A lens iris of N blades, with curvature and rotation, so
 out-of-focus highlights take its shape. Also a shutter that opens and closes
@@ -337,7 +366,7 @@ attribute, so both need `umbra:` camera attributes.
 **Who has it.** RenderMan ([bokeh][rm-bokeh], [shutter][rm-shutter]), Arnold ([aperture blades, shutter type][a-camcommon]).
 **Depends on.** Nothing (first hit). It overlaps #589.
 
-### 17.9 Motion vector render var
+### 17.9 Motion vector render var (#599)
 
 **What.** A render var of each pixel's screen-space motion over the shutter,
 from the first hit's motion samples, for compositing motion blur and for
@@ -345,7 +374,7 @@ temporal tools.
 **Who has it.** RenderMan ([`dPdtime`][rm-aov]), Arnold ([motion vector][a-motionvector]).
 **Depends on.** Nothing (first hit). It sits beside #550 and #97.
 
-### 17.10 Firefly suppression and NaN guards
+### 17.10 Firefly suppression and NaN guards (#600)
 
 **What.** An optional clamp on indirect sample radiance, off by default, and
 an unconditional guard that drops NaN and infinite samples, counted in the
@@ -353,7 +382,7 @@ stats. Manuka instead rejects outliers by density when splatting.
 **Who has it.** Manuka ([§3.3][M]), RenderMan ([clamps, `suppressNaNs`][rm-unified]), Arnold ([clamping][a-clamp]).
 **Depends on.** #102. #71 reports the counts.
 
-### 17.11 Render time limit
+### 17.11 Render time limit (#601)
 
 **What.** `umbra render` stops a frame, or a run, after a time budget and
 writes what its passes hold. Sample passes ([ADR 0021][adr21]) make every
@@ -362,7 +391,7 @@ like a suspend without the checkpoint.
 **Who has it.** Arnold ([`max_render_seconds`][a-whatsnew]).
 **Depends on.** Nothing. It is related to #233, which stops pixels by error rather than by time.
 
-### 17.12 Gaussian splats
+### 17.12 Gaussian splats (#602)
 
 **What.** Render `UsdVolParticleField3DGaussianSplat` prims, the schema in
 umbra's pinned OpenUSD (`pxr/usd/usdVol`), as ray-traced Gaussians lit with
@@ -370,12 +399,59 @@ the scene. Captured environments can then sit beside CG.
 **Who has it.** Arnold ([7.5.2][a-whatsnew], [shader][a-splat]).
 **Depends on.** #102. Custom primitives in Embree and OptiX, like the shaped lights (#125).
 
-### 17.13 Extra clipping planes
+### 17.13 Extra clipping planes (#603)
 
 **What.** UsdGeomCamera `clippingPlanes`, which reach Hydra as `clipPlanes`,
 cut away what lies behind each plane, for cutaway shots.
 **Who has it.** Arnold ([clip_geo][a-clipgeo], as a shader).
 **Depends on.** Nothing (camera rays).
+
+### 17.14 Realistic lens system (#612)
+
+**What.** A camera that traces rays through a lens prescription: spherical
+elements with their curvature, thickness, index and aperture, and the
+stop. Rays are aimed at the exit pupil's bounds and lost where an element
+blocks them, so depth of field, the bokeh, vignetting and distortion come
+from the lens; an index that varies with wavelength adds chromatic
+aberration. USD has no attribute for a prescription, so it needs a
+`umbra:` one.
+**Who has it.** pbrt-v4 ([`realistic`][p-fmt], [3rd ed. §6.4][p3-lens]).
+**Depends on.** Nothing (first hit); #586 for chromatic aberration. It
+overlaps 17.7 (#597), 17.8 (#598) and #590.
+
+### 17.15 Measured BSDFs (#613)
+
+**What.** A BSDF interpolated from measured, spectral reflectance tables in
+Dupuy and Jakob's parameterization, as the RGL database publishes them,
+and importance sampled through it. MaterialX has no node for it.
+**Who has it.** pbrt-v4 ([`measured`][p-fmt], [§9.8][p-measured]).
+**Depends on.** #102, #105, #586.
+
+### 17.16 Measured spectra (#614)
+
+**What.** Spectra that RGB only approximates: metals' η(λ) and k(λ),
+glasses' index by wavelength, and standard or tabulated illuminants for
+lights, named by `umbra:` attributes. It amends [ADR 0007][adr7], where
+every color is ACEScg RGB and a blackbody is the only named spectrum.
+**Who has it.** pbrt-v4 ([named spectra][p-fmt], [§4.5][p-spectra]).
+**Depends on.** #586, #102, #105. Glasses feed 17.5 (#595).
+
+### 17.17 Spectral render var (#615)
+
+**What.** A render var of each pixel's radiance in N wavelength bands,
+written as OpenEXR channels, for validation against measurements and for
+relighting under other observers.
+**Who has it.** pbrt-v4 ([`spectral` film][p-fmt], [`SpectralFilm`][p-film]).
+**Depends on.** #586, #102.
+
+### 17.18 Variance render vars (#616)
+
+**What.** Render vars of each pixel's sample variance and relative
+variance, which show where an image is still noisy and feed adaptive
+sampling. A film keeps only the running mean today, so it needs a second
+moment, merged between films.
+**Who has it.** pbrt-v4 ([`GBufferFilm`][p-film]).
+**Depends on.** Nothing. #233 would read it.
 
 Two MISSING features belong in existing issues instead of new ones: the
 per-object sampling weight in #233, and volume mipmaps in #93.
@@ -401,8 +477,15 @@ per-object sampling weight in #233, and volume mipmaps in #93.
   through Hydra, where USD payloads and composition do this work.
 - **Geometry baking**: a pipeline export, not a render.
 - **Vignetting and chromatic aberration as camera effects**: they would be
-  better as a real lens system than as two separate parameters. Revisit
-  after 17.7.
+  better as a real lens system than as two separate parameters, which is
+  17.14 (#612).
+- **Metropolis light transport**: its Markov chains render the whole image
+  at once with correlated, uneven noise, which does not fit sample passes
+  ([ADR 0021][adr21]), the wavefront on the GPU (#100), or frames that
+  must not flicker. Revisit only if #587 adopts BDPT.
+- **Point lights**: an emitter with no area has infinite radiance and
+  casts hard shadows no real light does. UsdLux's `treatAsPoint` is a hint
+  a renderer may disregard; the SphereLight renders at its radius.
 - **Custom shader render vars**: MaterialX and OSL have no standard way to
   write one; LPE labels (#97) cover most uses.
 - **Light mixer, post-processing imagers, ML inference**: compositing steps
@@ -594,6 +677,18 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 [a-toon]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-shading/ac-surface-shaders/arnold_user_guide_ac_surface_shaders_ac_toon_html.html
 [a-wireframe]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-shading/ac-surface-shaders/arnold_user_guide_ac_surface_shaders_ac_surface_wireframe_html.html
 [a-inference]: https://help.autodesk.com/cloudhelp/ENU/AR-Core/files/ac-post-processing/arnold_core_ac_inference_html.html
+
+[p-book]: https://pbr-book.org/4ed/contents
+[p-repo]: https://github.com/mmp/pbrt-v4
+[p-fmt]: https://pbrt.org/fileformat-v4
+[p3-mlt]: https://pbr-book.org/3ed-2018/Light_Transport_III_Bidirectional_Methods/Metropolis_Light_Transport
+[p3-lens]: https://pbr-book.org/3ed-2018/Camera_Models/Realistic_Cameras
+[p-cameras]: https://github.com/mmp/pbrt-v4/blob/master/src/pbrt/cameras.h
+[p-measured]: https://pbr-book.org/4ed/Reflection_Models/Measured_BSDFs.html
+[p-spectra]: https://pbr-book.org/4ed/Radiometry,_Spectra,_and_Color/Representing_Spectral_Distributions.html
+[p-imaging]: https://pbr-book.org/4ed/Cameras_and_Film/Film_and_Imaging.html
+[p-film]: https://github.com/mmp/pbrt-v4/blob/master/src/pbrt/film.cpp
+[p-point]: https://pbr-book.org/4ed/Light_Sources/Point_Lights.html
 
 [adr6]: ../adr/0006-scenes-enter-through-hydra.md
 [adr7]: ../adr/0007-spectral-rendering-from-acescg.md
