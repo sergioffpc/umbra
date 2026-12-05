@@ -95,7 +95,7 @@ code and the GitHub issues:
 | Emissive volumes | Fire and explosions that light the scene. | [✓][M] Fig. 6 (volumetric light sources) | [✓][rm-pxrvolume] | [✓][a-stdvol] | ISSUE #93 |
 | Gobos and cookies | Project a texture through a slide in front of a light. | [✓][M] §4 | [✓][rm-gobo], [✓][rm-cookie] | [✓][a-gobo] | MISSING |
 | Blockers, rods, ramps, decay and barn-door filters | Modify a light's reach or falloff with no physical occluder. | — | [✓][rm-lightfilters] | [✓][a-lightfilters] | RULED OUT ([ADR 0010][adr10]; a cone's angle stays) |
-| Light and shadow linking, trace sets | Restrict which objects a light lights, or which objects cast its shadows. | [✓][M] §4 (shadow casters) | [✓][rm-tracesets] | [✓][a-gpu] (light linking) | RULED OUT ([ADR 0009][adr9]) |
+| Light and shadow linking, trace sets | Restrict which objects a light lights, or which objects cast its shadows. | [✓][M] §4 (shadow casters) | [✓][rm-tracesets] | [✓][a-gpu] (light linking) | ISSUE #618, ISSUE #584 ([ADR 0041][adr41]) |
 | Per-light diffuse and specular weights | Scale a light's effect on one lobe. | — | [✓][rm-rect] (Diffuse Amount, Specular Amount) | — | RULED OUT ([ADR 0010][adr10]) |
 | Light groups | Tag lights so a render var holds the light of one group. | — | [✓][rm-lpe] | [✓][a-lpe] | ISSUE #97 (light-group naming not settled) |
 | AOV lights | A "light" that writes a mask render var and lights nothing. | — | [✓][rm-aovlight] | — | MISSING |
@@ -599,6 +599,7 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 [adr7]: ../adr/0007-spectral-rendering-from-acescg.md
 [adr8]: ../adr/0008-materials-cross-as-neutral-networks.md
 [adr9]: ../adr/0009-lights-light-everything.md
+[adr41]: ../adr/0041-lights-link-and-prims-choose-their-rays.md
 [adr10]: ../adr/0010-lights-are-physical.md
 [adr12]: ../adr/0012-umbra-is-a-hydra-renderer.md
 [adr16]: ../adr/0016-subdivision-surfaces-are-diced-in-the-sync.md
