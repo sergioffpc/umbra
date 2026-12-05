@@ -150,7 +150,7 @@ docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
 **Render node**:
 A process of umbra that opens the stage itself and renders the blocks of
 sample passes its coordinator hands it on its machine's devices, sending
-back partial films: `umbra render-node`, which lives on from one
+back partial films: `umbra join`, which lives on from one
 coordinator of its cluster to the next, or the child of `umbra render`'s
 fork, which serves its parent's run alone
 (docs/adr/0035-only-the-render-node-renders.md,

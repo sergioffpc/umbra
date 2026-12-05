@@ -51,12 +51,12 @@ inline constexpr cli::OptionSpec kHelpOption =
 // The options of a command that has no options of its own.
 inline constexpr std::array<cli::OptionSpec, 1> kHelpOnly = {kHelpOption};
 
-// --interface, taken by `render` and `render-node`.
+// --interface, taken by `render` and `join`.
 inline constexpr cli::OptionSpec kInterfaceOption =
     cli::ValueOption('\0', "interface", "name", {},
                      "the network interface of the cluster (default: all)");
 
-// --cluster-token-file, taken by `render` and `render-node`.
+// --cluster-token-file, taken by `render` and `join`.
 inline constexpr cli::OptionSpec kClusterTokenFileOption = cli::ValueOption(
     '\0', "cluster-token-file", "path", {},
     "the file of the cluster token, readable by its owner alone "
@@ -121,7 +121,7 @@ struct ClusterOptions {
 enum class ClusterEnd : std::uint8_t {
   // `umbra render --cluster`.
   kCoordinator,
-  // `umbra render-node`.
+  // `umbra join`.
   kRenderNode,
 };
 

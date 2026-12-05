@@ -246,7 +246,7 @@ enum class RunEnd : std::uint8_t {
 // coordinator's silence, a clock of its own, since a test steps the first
 // past T at will. Leaves the run cleanly,
 // as kStop does, once `leave` is requested, as SIGINT or SIGTERM on
-// `umbra render-node` request it.
+// `umbra join` request it.
 // Logs at info as it joins and leaves, and at warning why it ends early.
 // Called on the thread that receives; it renders on threads of its own,
 // joined before it returns.

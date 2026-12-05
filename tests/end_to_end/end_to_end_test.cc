@@ -4,8 +4,8 @@
 // End-to-end tests of the umbra executable (apps/umbra/), each running it as
 // a user does, in processes of its own, on a small stage the test writes:
 // `umbra render` on one machine, which forks a render node of its own, and a
-// coordinator with two `umbra render-node`s that find it by mDNS and join it
-// over TCP on the loopback, the same machine's.
+// coordinator with two render nodes, `umbra join`, that find it by mDNS and
+// join it over TCP on the loopback, the same machine's.
 //
 // A pass computes the same on any CPU device and in any process, and a
 // film is a running mean weighted by its passes, so two renders of one
@@ -514,11 +514,10 @@ class EndToEndTest : public testing::Test {
         directory_ / std::format("{}-{}.log", root, renders_++));
   }
 
-  // `umbra render-node <options>`, its stderr in a file named after
-  // `name`.
-  std::unique_ptr<Umbra> RenderNode(std::string_view name,
-                                    std::vector<std::string> options) {
-    std::vector<std::string> arguments{"render-node"};
+  // `umbra join <options>`, its stderr in a file named after `name`.
+  std::unique_ptr<Umbra> Join(std::string_view name,
+                              std::vector<std::string> options) {
+    std::vector<std::string> arguments{"join"};
     std::ranges::move(options, std::back_inserter(arguments));
     return std::make_unique<Umbra>(std::move(arguments),
                                    directory_ / std::format("{}.log", name));
@@ -541,8 +540,8 @@ class EndToEndTest : public testing::Test {
     const std::vector<std::string> node{
         std::format("--cluster={}", cluster),
         std::format("--interface={}", interface), "--devices=cpu0"};
-    auto first = RenderNode("first", node);
-    auto second = RenderNode("second", node);
+    auto first = Join("first", node);
+    auto second = Join("second", node);
     const Ended ended = run->Wait();
     for (Umbra* const one : {first.get(), second.get()}) {
       one->Signal(SIGTERM);
@@ -1044,14 +1043,14 @@ TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
   const std::vector<std::string> options{
       "--cluster=e2e-token",
       std::format("--cluster-token-file={}", file.string())};
-  const Ended readable = RenderNode("readable", options)->Wait();
+  const Ended readable = Join("readable", options)->Wait();
   EXPECT_EQ(readable.status, 2) << readable.errors;
   EXPECT_TRUE(readable.errors.contains("chmod 600")) << readable.errors;
 
   std::filesystem::permissions(file, std::filesystem::perms::owner_read |
                                          std::filesystem::perms::owner_write);
   std::ofstream(file, std::ios::trunc) << "short\n";
-  const Ended short_token = RenderNode("short", options)->Wait();
+  const Ended short_token = Join("short", options)->Wait();
   EXPECT_EQ(short_token.status, 2) << short_token.errors;
   EXPECT_TRUE(short_token.errors.contains("at least 16")) << short_token.errors;
 }
@@ -1152,6 +1151,20 @@ TEST_F(EndToEndTest, ADisplayThatIsNotATevUrlIsAUsageErrorNamingTheForm) {
     EXPECT_TRUE(ended.errors.contains("tev://<host>[:<port>]"))
         << value << ": " << ended.errors;
   }
+}
+
+// umbra's command for a render node is `join`, whose help shows; any other
+// name, as `render-node`, is an unknown command: a usage error.
+TEST_F(EndToEndTest, RenderNodeIsAnUnknownCommand) {
+  const Ended help = Umbra({"join", "--help"}, directory_ / "help.log").Wait();
+  EXPECT_EQ(help.status, 0) << help.errors;
+  const Ended ended = Umbra({"render-node", "--cluster=e2e-unknown"},
+                            directory_ / "unknown.log")
+                          .Wait();
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains(
+      "'render-node' is not an umbra command; see 'umbra --help'"))
+      << ended.errors;
 }
 
 }  // namespace
