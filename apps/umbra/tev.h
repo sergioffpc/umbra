@@ -43,17 +43,21 @@ inline constexpr int kTevTimeoutMs = 1000;
 // Where tev listens.
 struct TevAddress {
   // A host name or a numeric IPv4 or IPv6 address, resolved when the display
-  // connects; an IPv6 address is kept without the brackets --display puts it
+  // connects; an IPv6 address is kept without the brackets a tev URL puts it
   // in.
   std::string host = "127.0.0.1";
   // The TCP port, from 1 to 65535; 14158 is tev's default.
   std::uint16_t port = 14158;
 };
 
-// The address of --display's `text`, "tev[:<host>[:<port>]]", where an IPv6
-// host goes in brackets, "tev:[::1]:14158". Fails with kInvalidArgument for
-// another display, an IPv6 host without brackets, or a port that is not a
-// number from 1 to 65535.
+// The address of --display's `text`: "tev", tev on the loopback at its
+// default port, or a URL, "tev://<host>[:<port>]", whose host and port
+// parse as a URL's authority does (RFC 3986, section 3.2), an IPv6 host in
+// brackets, "tev://[::1]:14158", and its scheme in any case, as a URL's is.
+// Fails with kInvalidArgument, naming both
+// forms, for another display or scheme, a host after "tev:" without "//",
+// a URL with a user, path, query or fragment, a missing host, an IPv6 host
+// without brackets, or a port that is not a number from 1 to 65535.
 [[nodiscard]] std::expected<TevAddress, core::Error> ParseDisplay(
     std::string_view text);
 

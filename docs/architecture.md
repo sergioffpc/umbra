@@ -1206,7 +1206,8 @@ and given the loopback's T.
   the CUDA runtime statically and calls the driver's OptiX, which compiles
   the module's embedded PTX when a device first renders. No other binary
   needs the CUDA driver.
-- **tev** runs outside umbra, on the host or wherever `--display` points.
+- **tev** runs outside umbra, on the host (`--display=tev`) or wherever
+  `--display` points by a URL, `--display=tev://<host>[:<port>]`.
 - **Clusters**: a coordinator, `umbra render --cluster=<name>`, and its
   render nodes, `umbra render-node --cluster=<name>`, each run umbra on
   their own machine, on one local network that carries multicast; a

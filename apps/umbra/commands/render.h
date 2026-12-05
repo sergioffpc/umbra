@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
-// [--frames=<start>..<end>] [--step=<step>] [--display=tev[:host[:port]]]
+// [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
 // [--root=<dir>] [--overwrite | --resume] [--stats] [--no-checkpoint]
 // [--checkpoint-interval=<duration>] [--film-interval=<loopback>,<network>]
 // [--cluster=<name> [--interface=<name>] [--port=<port>]
@@ -136,10 +136,10 @@ inline constexpr std::array<cli::OptionSpec, 17> kRenderOptions = {
                      "(default: the stage's start to end)"),
     cli::ValueOption('\0', "step", "step", {},
                      "the time codes between two frames (default: 1)"),
-    cli::ValueOption('\0', "display", "tev[:host[:port]]", {},
-                     "also show the frames in tev as they render "
-                     "(an IPv6 host goes in brackets, as [::1]; "
-                     "default port: 14158)"),
+    cli::ValueOption('\0', "display", "tev[://host[:port]]", {},
+                     "also show the frames in tev as they render, on the "
+                     "loopback or at the host of a tev URL (an IPv6 host "
+                     "goes in brackets, as tev://[::1]; default port: 14158)"),
     cli::ValueOption('\0', "root", "dir", {},
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "

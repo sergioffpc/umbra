@@ -451,14 +451,14 @@ cluster, as often as the render nodes send theirs (`--film-interval`). A
 denoised var shows black until the frame is written. The OpenEXR files are
 written as usual.
 
-A tev that listens elsewhere is named in full, as `--display=tev:<host>` or
-`--display=tev:<host>:<port>`. An IPv6 host goes in brackets, as
-`--display=tev:[::1]` or `--display=tev:[::1]:9000`. Start tev with that
-address:
+A tev that listens elsewhere is named by a URL, `--display=tev://<host>` or
+`--display=tev://<host>:<port>`, the port 14158 when it is left out. An
+IPv6 host goes in brackets, as in any URL: `--display=tev://[::1]` or
+`--display=tev://[::1]:9000`. Start tev with that address:
 
 ```sh
 tev --hostname=127.0.0.1:9000 </dev/null &
-umbra render scene.usda --display=tev:127.0.0.1:9000
+umbra render scene.usda --display=tev://127.0.0.1:9000
 ```
 
 If umbra cannot reach tev, or tev stops answering for a second, umbra warns

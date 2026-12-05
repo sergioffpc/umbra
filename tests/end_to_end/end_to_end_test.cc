@@ -25,21 +25,27 @@
 // Its path comes from the build, as UMBRA_EXECUTABLE, and every process
 // inherits the environment umbra requires, which CTest sets.
 
+#include <arpa/inet.h>
 #include <fcntl.h>
 #include <gtest/gtest.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>  // NOLINT(modernize-deprecated-headers): POSIX's kill.
 #include <spawn.h>
+#include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
@@ -342,6 +348,94 @@ void ExpectSameImage(const std::filesystem::path& rendered,
         << rendered << " " << var << " at " << index;
   }
 }
+
+// A stand-in for tev: a TCP socket listening on the loopback, IPv4's or
+// IPv6's, which tells whether a display connected to it and began an image.
+// The kernel accepts a connection into the socket's backlog and keeps what
+// the display sent, before and after the display closes it, so the test
+// reads it once the render has ended.
+class FakeTev {
+ public:
+  // Listens on the loopback of `family`, AF_INET or AF_INET6, at `port`, or
+  // at one the system chooses for 0; Listening tells whether it could.
+  FakeTev(int family, std::uint16_t port) {
+    // Close-on-exec, so that the umbra processes the test spawns do not
+    // inherit it.
+    socket_ = socket(family, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (socket_ < 0) {
+      return;
+    }
+    const int yes = 1;
+    setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    sockaddr_storage address{};
+    socklen_t size = 0;
+    if (family == AF_INET6) {
+      auto& ipv6 = reinterpret_cast<sockaddr_in6&>(address);
+      ipv6.sin6_family = AF_INET6;
+      ipv6.sin6_port = htons(port);
+      ipv6.sin6_addr = in6addr_loopback;
+      size = sizeof(ipv6);
+    } else {
+      auto& ipv4 = reinterpret_cast<sockaddr_in&>(address);
+      ipv4.sin_family = AF_INET;
+      ipv4.sin_port = htons(port);
+      ipv4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      size = sizeof(ipv4);
+    }
+    if (bind(socket_, reinterpret_cast<sockaddr*>(&address), size) != 0 ||
+        listen(socket_, 4) != 0 ||
+        getsockname(socket_, reinterpret_cast<sockaddr*>(&address), &size) !=
+            0) {
+      close(socket_);
+      socket_ = -1;
+      return;
+    }
+    port_ = ntohs(family == AF_INET6
+                      ? reinterpret_cast<sockaddr_in6&>(address).sin6_port
+                      : reinterpret_cast<sockaddr_in&>(address).sin_port);
+  }
+  FakeTev(const FakeTev&) = delete;
+  FakeTev& operator=(const FakeTev&) = delete;
+  FakeTev(FakeTev&&) = delete;
+  FakeTev& operator=(FakeTev&&) = delete;
+  // Stops listening.
+  ~FakeTev() {
+    if (socket_ >= 0) {
+      close(socket_);
+    }
+  }
+
+  // Whether it listens: the loopback of its family exists and its port was
+  // free.
+  [[nodiscard]] bool Listening() const { return socket_ >= 0; }
+  // The port it listens at.
+  [[nodiscard]] std::uint16_t Port() const { return port_; }
+
+  // Whether a display connected since the last call and its first packet
+  // creates an image: after the packet's 4-byte size comes its type, 4 for
+  // tev's create-image packet.
+  bool ReceivedAnImage() {
+    pollfd pending{.fd = socket_, .events = POLLIN, .revents = 0};
+    if (poll(&pending, 1, 0) != 1) {
+      return false;
+    }
+    const int connection = accept(socket_, nullptr, nullptr);
+    if (connection < 0) {
+      return false;
+    }
+    std::array<std::uint8_t, 5> head{};
+    const auto received =
+        recv(connection, head.data(), head.size(), MSG_WAITALL);
+    close(connection);
+    return received == static_cast<ssize_t>(head.size()) && head.back() == 4;
+  }
+
+ private:
+  // The listening socket; -1 when it could not listen.
+  int socket_ = -1;
+  // The port it listens at, in host order.
+  std::uint16_t port_ = 0;
+};
 
 class EndToEndTest : public testing::Test {
  protected:
@@ -866,6 +960,104 @@ TEST_F(EndToEndTest, ATokenFileOthersCanReadIsAUsageError) {
   const Ended short_token = RenderNode("short", options)->Wait();
   EXPECT_EQ(short_token.status, 2) << short_token.errors;
   EXPECT_TRUE(short_token.errors.contains("at least 16")) << short_token.errors;
+}
+
+// --display names the tev to stream to by a URL, tev://<host>:<port>, an
+// IPv6 host in brackets: umbra connects to it and creates its images
+// there. Its scheme is in any case, as a URL's is. The IPv6 half runs where
+// the loopback has IPv6.
+TEST_F(EndToEndTest, TheDisplayStreamsToTheTevItsUrlNames) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  FakeTev ipv4(AF_INET, 0);
+  ASSERT_TRUE(ipv4.Listening());
+  const Ended to_ipv4 =
+      Render("ipv4", scene,
+             {"--devices=cpu0",
+              std::format("--display=tev://127.0.0.1:{}", ipv4.Port())})
+          ->Wait();
+  ASSERT_EQ(to_ipv4.status, 0) << to_ipv4.errors;
+  EXPECT_TRUE(ipv4.ReceivedAnImage()) << to_ipv4.errors;
+  const Ended upper =
+      Render("upper", scene,
+             {"--devices=cpu0",
+              std::format("--display=TEV://127.0.0.1:{}", ipv4.Port())})
+          ->Wait();
+  ASSERT_EQ(upper.status, 0) << upper.errors;
+  EXPECT_TRUE(ipv4.ReceivedAnImage()) << upper.errors;
+
+  FakeTev ipv6(AF_INET6, 0);
+  if (ipv6.Listening()) {
+    const Ended to_ipv6 =
+        Render("ipv6", scene,
+               {"--devices=cpu0",
+                std::format("--display=tev://[::1]:{}", ipv6.Port())})
+            ->Wait();
+    ASSERT_EQ(to_ipv6.status, 0) << to_ipv6.errors;
+    EXPECT_TRUE(ipv6.ReceivedAnImage()) << to_ipv6.errors;
+  }
+}
+
+// Without a port, --display streams to tev's own, 14158: `tev` alone on the
+// loopback, tev://<host> on the host it names. It runs where nothing else
+// listens at that port.
+TEST_F(EndToEndTest, TheDisplayWithoutAPortStreamsToTevsDefaultPort) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  FakeTev ipv4(AF_INET, 14158);
+  if (!ipv4.Listening()) {
+    GTEST_SKIP() << "port 14158 of the loopback is taken";
+  }
+  const Ended alone =
+      Render("alone", scene, {"--devices=cpu0", "--display=tev"})->Wait();
+  ASSERT_EQ(alone.status, 0) << alone.errors;
+  EXPECT_TRUE(ipv4.ReceivedAnImage()) << alone.errors;
+  const Ended host =
+      Render("host", scene, {"--devices=cpu0", "--display=tev://127.0.0.1"})
+          ->Wait();
+  ASSERT_EQ(host.status, 0) << host.errors;
+  EXPECT_TRUE(ipv4.ReceivedAnImage()) << host.errors;
+
+  FakeTev ipv6(AF_INET6, 14158);
+  if (ipv6.Listening()) {
+    const Ended ended =
+        Render("ipv6", scene, {"--devices=cpu0", "--display=tev://[::1]"})
+            ->Wait();
+    ASSERT_EQ(ended.status, 0) << ended.errors;
+    EXPECT_TRUE(ipv6.ReceivedAnImage()) << ended.errors;
+  }
+}
+
+// A --display that is not `tev` or tev://<host>[:<port>] is a usage error
+// that names the valid form: a host after "tev:" alone, a URL with more
+// than a host and a port, a host missing or an IPv6 one out of brackets, a
+// port that is not a number from 1 to 65535, another scheme.
+TEST_F(EndToEndTest, ADisplayThatIsNotATevUrlIsAUsageErrorNamingTheForm) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  for (const std::string_view value : {"tev:127.0.0.1",
+                                       "tev:127.0.0.1:9000",
+                                       "tev:[::1]:9000",
+                                       "tev://127.0.0.1/image",
+                                       "tev://127.0.0.1?port=9000",
+                                       "tev://127.0.0.1#image",
+                                       "tev://user@127.0.0.1",
+                                       "tev://",
+                                       "tev://:9000",
+                                       "tev://[]:9000",
+                                       "tev://::1",
+                                       "tev://[::1",
+                                       "tev://[::1]9000",
+                                       "tev://127.0.0.1:",
+                                       "tev://127.0.0.1:port",
+                                       "tev://127.0.0.1:0",
+                                       "tev://127.0.0.1:65536",
+                                       "viewer://127.0.0.1",
+                                       "tevx",
+                                       "tev:/127.0.0.1"}) {
+    const Ended ended =
+        Render("run", scene, {std::format("--display={}", value)})->Wait();
+    EXPECT_EQ(ended.status, 2) << value << ": " << ended.errors;
+    EXPECT_TRUE(ended.errors.contains("tev://<host>[:<port>]"))
+        << value << ": " << ended.errors;
+  }
 }
 
 }  // namespace

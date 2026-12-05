@@ -19,7 +19,8 @@ umbra render <repository>/examples/cornell_box.usda
 ```
 
 `--devices=cpu0` or `--devices=gpu0` picks the devices, and
-`--display=tev` shows the frame in tev as it renders.
+`--display=tev` shows the frame in tev as it renders, or
+`--display=tev://<host>[:<port>]` in a tev elsewhere.
 
 ## More scenes
 
