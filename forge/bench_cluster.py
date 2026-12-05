@@ -7,7 +7,7 @@ A cluster's render waits at the end of each frame for the render node that
 renders the last batch, while the others have nothing left to take: the
 frame's tail, which more devices make larger. To measure it without a
 second machine, this runs a coordinator with no render node of its own and
-RENDER_NODES render nodes (`umbra render-node`), each a process on its own
+RENDER_NODES render nodes (`umbra join`), each a process on its own
 CPU device, pinned to a CPU set of its own, disjoint from the others', so
 that they render side by side as machines of a cluster do, rather than
 share every core. The CPUs it may run on are split as evenly as they go;
@@ -83,7 +83,7 @@ def render(root: str, scene: str, options: Sequence[str]) -> int:
     sets = cpu_sets(sorted(os.sched_getaffinity(0)), RENDER_NODES)
     render_nodes = [
         start_render_node(
-            [UMBRA, "-q", "render-node", *network, "--devices=cpu0"], cpus
+            [UMBRA, "-q", "join", *network, "--devices=cpu0"], cpus
         )
         for cpus in sets
     ]

@@ -3,7 +3,7 @@
 //
 // How a render node serves one coordinator after another, or, as the
 // child of `umbra render`'s fork, the one. See
-// apps/umbra/commands/render_node.h for its steps.
+// apps/umbra/commands/join.h for its steps.
 //
 // SIGINT and SIGTERM set a flag, once each, which the search reads, and
 // which a watcher turns into the run's stop request: the search ends, and
@@ -15,7 +15,7 @@
 // three signals a terminal sends instead: they reach its coordinator,
 // in the same process group, which alone decides what the run does.
 
-#include "commands/render_node.h"
+#include "commands/join.h"
 
 // sigaction and its flags are POSIX's, which <csignal> does not declare.
 // NOLINTNEXTLINE(modernize-deprecated-headers): see above.
@@ -148,7 +148,7 @@ std::expected<NodeDevices, Error> ResolveNodeDevices(std::string_view spec) {
   }
   if (chosen->empty()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
-                                 "render-node: --devices=none leaves the "
+                                 "join: --devices=none leaves the "
                                  "render node nothing to render on"));
   }
   return NodeDevices{
@@ -158,7 +158,7 @@ std::expected<NodeDevices, Error> ResolveNodeDevices(std::string_view spec) {
 }
 
 // Shows umbra's version and build and the devices of `node` on stderr,
-// unless `global` has -q: `umbra render-node`'s, since `umbra render` shows
+// unless `global` has -q: `umbra join`'s, since `umbra render` shows
 // those of its own render node itself.
 void PrintDevices(const cli::ParsedCommand& global, const NodeDevices& node) {
   if (global.Count("quiet") > 0) {
@@ -270,7 +270,7 @@ cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
 // tells `finder` how it went: joined, failed, or refused as of another
 // build or cluster token, which `finder` then ignores. Says so on stderr.
 // Gives the Link; none when the render node did not join.
-std::optional<cluster::Link> Join(
+std::optional<cluster::Link> ConnectToCoordinator(
     const discovery::Coordinator& coordinator, discovery::Finder& finder,
     const std::optional<cluster::ClusterToken>& token) {
   cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
@@ -305,7 +305,7 @@ std::expected<void, Error> ServeCoordinator(
     const discovery::Coordinator& coordinator, const NodeDevices& node,
     const std::string& host, discovery::Finder& finder,
     const std::optional<cluster::ClusterToken>& token) {
-  auto link = Join(coordinator, finder, token);
+  auto link = ConnectToCoordinator(coordinator, finder, token);
   if (!link.has_value()) {
     return {};
   }
@@ -379,37 +379,36 @@ std::expected<discovery::Finder, Error> OpenFinder(
   return finder;
 }
 
-// The options of `umbra render-node`: its cluster options, and the name of
+// The options of `umbra join`: its cluster options, and the name of
 // the cluster they must give.
-struct RenderNodeOptions {
+struct JoinOptions {
   // --cluster, --interface and the cluster token.
   ClusterOptions options;
   // The cluster's name, of --cluster. Viewing argv.
   std::string_view cluster;
 };
 
-// The options of `render_node`, which must name a cluster. Fails as
+// The options of `command`, `umbra join`, which must name a cluster. Fails as
 // ParseClusterOptions, and when --cluster is missing.
-std::expected<RenderNodeOptions, Error> ParseRenderNodeOptions(
-    const cli::ParsedCommand& render_node) {
-  auto options = ParseClusterOptions(render_node);
+std::expected<JoinOptions, Error> ParseJoinOptions(
+    const cli::ParsedCommand& command) {
+  auto options = ParseClusterOptions(command);
   if (!options.has_value()) {
     return std::unexpected(options.error());
   }
   if (!options->cluster.has_value()) {
     return std::unexpected(Error(ErrorCode::kInvalidArgument,
-                                 "render-node: missing --cluster=<name>; see "
-                                 "'umbra render-node -h'"));
+                                 "join: missing --cluster=<name>; see "
+                                 "'umbra join -h'"));
   }
   const std::string_view cluster = *options->cluster;
-  return RenderNodeOptions{.options = std::move(*options), .cluster = cluster};
+  return JoinOptions{.options = std::move(*options), .cluster = cluster};
 }
 
 }  // namespace
 
-int RenderNode(const cli::ParsedCommand& global,
-               const cli::ParsedCommand& render_node) {
-  const auto parsed = ParseRenderNodeOptions(render_node);
+int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command) {
+  const auto parsed = ParseJoinOptions(command);
   if (!parsed.has_value()) {
     return UsageError(parsed.error());
   }
@@ -418,7 +417,7 @@ int RenderNode(const cli::ParsedCommand& global,
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
   }
-  const auto node = ResolveNodeDevices(render_node.Value("devices"));
+  const auto node = ResolveNodeDevices(command.Value("devices"));
   if (!node.has_value()) {
     return Refused(node.error());
   }

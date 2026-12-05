@@ -1055,7 +1055,7 @@ they add no timer.
 - Without a label, `animated` also renders on a cluster on this machine,
   as `macro/animated/cluster/...` (`forge/bench_cluster.py`): a
   coordinator with no render node of its own (`--devices=none`) and four
-  `umbra render-node`s, each on a CPU device pinned to a CPU set of its
+  render nodes (`umbra join`), each on a CPU device pinned to a CPU set of its
   own. It runs in a network namespace of
   its own (`forge/cluster_network.py`), with a veth pair for mDNS, which
   needs unprivileged user namespaces or CAP_SYS_ADMIN and CAP_NET_ADMIN as
@@ -1093,9 +1093,15 @@ machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
 1. On the coordinator, `umbra render scene.usda --cluster=bench
+<<<<<<< ours
+   --devices=none --stats`, so that every pass is the render node's and
+   every byte crosses the link.
+2. On the render node, `umbra join --cluster=bench`, on the same
+=======
    --devices=none`, so that every pass is the render node's and every byte
    crosses the link.
-2. On the render node, `umbra render-node --cluster=bench`, on the same
+2. On the render node, `umbra join --cluster=bench`, on the same
+>>>>>>> theirs
    network.
 3. Read the `stats.<frame>.json` files in the run directory:
    `render_nodes[]` gives the

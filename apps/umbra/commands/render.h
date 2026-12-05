@@ -21,7 +21,7 @@
 // devices --devices names (apps/umbra/devices.h), all by default, which
 // opens the stage itself, syncs and commits each frame through Hydra on its
 // devices and renders the passes it is handed
-// (apps/umbra/commands/render_node.h); the two are two processes, which
+// (apps/umbra/commands/join.h); the two are two processes, which
 // share no memory and talk over TCP on the loopback, as a render node on
 // another machine talks over the network
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
@@ -32,7 +32,7 @@
 // and announces the cluster's name by mDNS while it renders, refusing to
 // start when another machine has it, and withdraws it when the run ends
 // (include/umbra/discovery/announcer.h); the render nodes of the cluster
-// (`umbra render-node`) find it and join at any time, each accepted only
+// (`umbra join`) find it and join at any time, each accepted only
 // once the stage it opened is the coordinator's. --interface=<name> limits
 // the announcement and the listening socket to one network interface;
 // --port=<port> names the port the coordinator listens on, which the system
@@ -109,8 +109,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// --cluster of `render`; `render-node` has its own, which names the
-// cluster to render for.
+// --cluster of `render`; `join` has its own, which names the
+// cluster to join.
 inline constexpr cli::OptionSpec kClusterOption =
     cli::ValueOption('\0', "cluster", "name", {},
                      "the cluster to be the coordinator of, announced by mDNS");

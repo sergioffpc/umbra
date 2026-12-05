@@ -11,8 +11,8 @@
 // and take locks as they initialize, so the parent reads its command line
 // and opens its listening sockets, which start none, forks, and only then
 // does either process start oneTBB or touch a library: each initializes its
-// own. The child calls `umbra render-node`'s entry point
-// (apps/umbra/commands/render_node.h) without exec, the arguments already
+// own. The child calls `umbra join`'s entry point
+// (apps/umbra/commands/join.h) without exec, the arguments already
 // read, its listening sockets closed.
 //
 // The stop signals reach the run through one global, run_control, since a
@@ -49,7 +49,7 @@
 
 #include "command_line.h"
 #include "commands/command.h"
-#include "commands/render_node.h"
+#include "commands/join.h"
 #include "device_listing.h"
 #include "devices.h"
 #include "frames.h"

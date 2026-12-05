@@ -15,7 +15,7 @@
 // It lives in the delegate, which depends on the remote module for it, and
 // not in the remote module, so that the render node's service, which the
 // coordinator's tests drive too, holds no Hydra; nor in the app, so that the
-// tests of a whole run open a render node's stage as `umbra render-node`
+// tests of a whole run open a render node's stage as `umbra join`
 // does. The delegate is a render node's renderer, and this is its face to
 // the service.
 

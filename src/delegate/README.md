@@ -25,7 +25,7 @@ Public headers (`include/umbra/delegate/`):
   `ReadRenderPlan` reads what a render writes before anything slow.
 - `node_stage.h`: a render node's stage, the remote module's `NodeStage`
   (`include/umbra/remote/render_node.h`) over a `Session` that takes its
-  passes from the coordinator and writes nothing, which `umbra render-node`
+  passes from the coordinator and writes nothing, which `umbra join`
   opens. It lives here, so that the render node's service in `remote`
   holds no Hydra.
 - `render_settings.h`: the render settings the render uses, as the delegate

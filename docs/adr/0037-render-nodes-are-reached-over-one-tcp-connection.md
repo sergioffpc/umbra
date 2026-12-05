@@ -5,6 +5,8 @@ T no longer depends on where a render node connected from, and
 `--film-interval` is gone; the coordinator chooses each render node's T
 from what its films cost, and sends it with each block.
 
+The command `umbra render-node` this ADR introduces is now `umbra join`.
+
 This decision revises docs/adr/0022-remote-devices-are-reached-over-tcp.md:
 there are no remote devices any more, only render nodes, each reached over
 one TCP connection, on the coordinator's machine as on another, and no

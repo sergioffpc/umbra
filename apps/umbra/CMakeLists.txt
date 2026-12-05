@@ -13,8 +13,8 @@ umbra_add_executable(umbra
                              command_line.cc
                              commands/command.cc commands/completion.cc
                              commands/encode.cc
-                             commands/help.cc commands/list_devices.cc
-                             commands/render.cc commands/render_node.cc
+                             commands/help.cc commands/join.cc
+                             commands/list_devices.cc commands/render.cc
                              commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
                              frames.cc movies.cc

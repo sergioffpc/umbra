@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// `umbra render-node --cluster=<name> [--devices=<list>]
-// [--interface=<name>] [--cluster-token-file=<path>]` searches the network
-// for the coordinator of its
+// `umbra join --cluster=<name> [--devices=<list>] [--interface=<name>]
+// [--cluster-token-file=<path>]` has the machine join a cluster as one of
+// its render nodes: it searches the network for the coordinator of its
 // cluster (include/umbra/discovery/finder.h), joins it and renders its run
 // on its devices (include/umbra/remote/render_node.h), then searches for
 // the next, until SIGINT or SIGTERM stops it: in a run, it first leaves it
@@ -34,8 +34,8 @@
 //    connect, create the devices, serve the run, and destroy them, which
 //    frees the run's render data and the stage.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_RENDER_NODE_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_RENDER_NODE_H_
+#ifndef UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_
+#define UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_
 
 #include <array>
 #include <optional>
@@ -51,12 +51,11 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::commands {
 
-// The options of `umbra render-node`; --devices is checked by
+// The options of `umbra join`; --devices is checked by
 // ResolveDevices.
-inline constexpr std::array<cli::OptionSpec, 5> kRenderNodeOptions = {
+inline constexpr std::array<cli::OptionSpec, 5> kJoinOptions = {
     cli::ValueOption('\0', "cluster", "name", {},
-                     "the cluster whose coordinator to render for "
-                     "(required)"),
+                     "the cluster to join (required)"),
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices to render on (default: all)"),
     kInterfaceOption,
@@ -64,20 +63,19 @@ inline constexpr std::array<cli::OptionSpec, 5> kRenderNodeOptions = {
     kHelpOption,
 };
 
-// `umbra render-node`, as the parser and the help see it.
-inline constexpr cli::CommandSpec kRenderNodeCommand = {
-    .name = "render-node",
-    .summary = "Render for the coordinator of a cluster",
-    .options = kRenderNodeOptions,
+// `umbra join`, as the parser and the help see it.
+inline constexpr cli::CommandSpec kJoinCommand = {
+    .name = "join",
+    .summary = "Join a cluster and render for its coordinator",
+    .options = kJoinOptions,
     .arguments = {},
     .argument_choices = {},
 };
 
-// Runs `render_node`, the command `umbra render-node`, with `global`,
+// Runs `command`, `umbra join`, with `global`,
 // umbra's global options, whose -q hides the devices it shows, until
 // SIGINT or SIGTERM, or a failure. Gives umbra's exit status.
-int RenderNode(const cli::ParsedCommand& global,
-               const cli::ParsedCommand& render_node);
+int Join(const cli::ParsedCommand& global, const cli::ParsedCommand& command);
 
 // Runs the render node of `umbra render` in the child of its fork, on the
 // devices `devices` names, as --devices does, for the coordinator at
@@ -94,4 +92,4 @@ int ServeForkedRenderNode(std::string_view devices,
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_RENDER_NODE_H_
+#endif  // UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_
