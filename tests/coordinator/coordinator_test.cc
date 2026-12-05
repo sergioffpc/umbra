@@ -1351,6 +1351,20 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     EXPECT_LT(held, 6U + 3U);
   }
 
+  // The resume says, before it renders, what the checkpoint holds of each
+  // of the frame's two products.
+  const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
+  ASSERT_TRUE(stored.has_value()) << stored.error().message();
+  ASSERT_EQ(stored->frames.front().products.size(), 2U);
+  const render::CheckpointProduct& beauty =
+      stored->frames.front().products.front();
+  const render::CheckpointProduct& aux = stored->frames.front().products.back();
+  const std::string resuming = std::format(
+      "Resuming the run in '{}' from its checkpoint, at frame 2, which holds "
+      "{} of the 6 passes of {}, {} of the 3 passes of {}",
+      out.string(), beauty.ranges.passes(), beauty.file, aux.ranges.passes(),
+      aux.file);
+
   cluster::InMemoryNetwork network;
   SteppedClock clock;
   Rendezvous meeting(2);
@@ -1358,6 +1372,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                        clock.AsClock(), {}, "render-01", &meeting);
   TestRenderNode second(network, (*local)->directory() / "second",
                         clock.AsClock(), {}, "render-02", &meeting);
+  testing::internal::CaptureStderr();
   const auto figures =
       Coordinate(network,
                  {
@@ -1372,6 +1387,8 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                      .control = nullptr,
                  },
                  StillClock());
+  const std::string logged = testing::internal::GetCapturedStderr();
+  EXPECT_TRUE(logged.contains(resuming)) << resuming << "\n" << logged;
   EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();

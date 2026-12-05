@@ -281,7 +281,7 @@ the tasks of a render farm that each render frames of their own under one
 `--root` on a shared disk: each has its own run directory, checkpoint and
 report, and none refuses or deletes another's. In it, each render product
 is written where its `productName` says, relative to the run directory,
-`--stats` writes one `stats.<frame>.json` per frame (see
+the render writes one `stats.<frame>.json` per frame (see
 [Reporting a render's figures](#reporting-a-renders-figures)), and the
 render keeps its `checkpoint` while it runs (see
 [Suspending and cancelling a render](#suspending-and-cancelling-a-render)).
@@ -297,16 +297,16 @@ umbra render shot010.usda --frames=25..48 --step=2   # into renders/shot010/<set
 umbra render shot010.usda --root=/mnt/renders        # into /mnt/renders/shot010/<settings>/<frames>/
 ```
 
-The run directory belongs to umbra. A render starts only when it is empty
-or missing; when it holds any file, umbra refuses to render, with a usage
-error that names it and both ways on: `--resume` continues the run whose
-checkpoint is there (see
-[Resuming a render](#resuming-a-render)), and `--overwrite` deletes
-everything in it, files you put there included, then renders. It deletes them only once the render is ready
-to start: the cluster's name claimed, the devices created and the stage
-loaded. A render that fails before then leaves the previous run's files as
-they were; one that fails in its first frame leaves the directory empty. On
-a cluster, only the coordinator writes files.
+What the run directory holds decides what a render does, and no option
+changes it. Missing or empty, the render starts from its first frame.
+Holding a `checkpoint`, the render resumes from it (see
+[Resuming a render](#resuming-a-render)). Holding anything else, the
+frames and stats of a render that completed or was cancelled, those of a
+render that crashed before its first checkpoint, or files you put there,
+umbra refuses before it renders anything, with a usage error that names
+the run directory and says to remove it to render again: umbra never
+deletes a file of yours, nor a frame it cannot tell is finished. On a
+cluster, only the coordinator writes files.
 
 ### Choosing the devices
 
@@ -398,7 +398,7 @@ status 2) when:
   height is odd, or frames are missing between the first and the last, which
   the error lists with the run directories it searched;
 - a movie it would write exists: umbra never replaces one, and the error
-  names each movie there and says to delete it to encode it again.
+  names each movie there and says to remove it to encode it again.
 
 The movie plays at `framesPerSecond` over the time codes between two
 frames: frames rendered with `--step=2` from a stage of 24 time codes per
@@ -486,16 +486,8 @@ one that fails keeps the last one it wrote. Until the run directory is
 ready, a signal ends umbra as it does any program, with nothing written.
 
 While it renders, umbra writes the frame in progress to `checkpoint` in the
-run directory every 10 minutes, so that a crash loses at most that much of
-it. `--checkpoint-interval=<duration>` writes it as often as a whole number
-with its unit says, `s`, `m` or `h` (`90s`, `10m`, `2h`; a number alone is
-seconds), and `--no-checkpoint` writes none, so that a suspended render
-keeps nothing of its frame in progress.
-
-```sh
-umbra render scene.usda --checkpoint-interval=30m
-umbra render scene.usda --no-checkpoint
-```
+run directory every 15 minutes, so that a crash loses at most that much of
+it.
 
 The checkpoint is one multipart OpenEXR file, without the `.exr` suffix so
 that a glob of the run's images leaves it out. It holds one part per render
@@ -521,9 +513,9 @@ on the disk, so a crash while it writes leaves the last one whole. The
 coordinator writes it from the images it gathered, which lag the render by
 at most a second on one machine; no render node waits for it. A
 checkpoint that takes more than 5% of the interval is warned
-about; a longer interval costs the render less. The run directory holds the
-checkpoint after a suspend or a failure, so the next render into it needs
-`--resume` or `--overwrite`.
+about: the run directory's disk is slow for the size of the frame. The run
+directory holds the checkpoint after a suspend or a failure, so the same
+command, run again, resumes the render.
 
 On a cluster, the checkpoint holds what every render node has sent the
 coordinator, at most a minute behind the render (see
@@ -534,21 +526,29 @@ looks for the next coordinator, as at the end of any render.
 
 ### Resuming a render
 
-`--resume` continues the render whose checkpoint is in the run directory,
-after a suspend, a failure or a crash. Give it the command that started the
-render, with `--resume` added, so that it finds the same run directory,
-whose name follows from the frames:
+A render whose run directory holds a checkpoint continues the render that
+wrote it, after a suspend, a failure or a crash. Run the command that
+started the render again, so that it finds the same run directory, whose
+name follows from the frames:
 
 ```sh
-umbra render scene.usda --settings=/Render/final              # suspended: exit 75
-umbra render scene.usda --settings=/Render/final --resume     # renders the rest
+umbra render scene.usda --settings=/Render/final   # suspended: exit 75
+umbra render scene.usda --settings=/Render/final   # renders the rest
+```
+
+Before it renders, it says so, with the run directory, the frame it
+resumes at, and how many of the passes of each of that frame's products
+the checkpoint holds:
+
+```text
+Resuming the run in 'renders/scene/final/1-24' from its checkpoint, at frame 7, which holds 412 of the 1024 passes of renders/scene/final/1-24/beauty.0007.exr
 ```
 
 The resumed render skips the frames written before the checkpoint, starts
 the frames in progress from the samples the checkpoint holds, renders only
 those it does not hold, and goes on to the frames after them. Its images are
 those of a render that never stopped, up to the rounding of the mean of
-their samples. `--stats` writes the files of the frames it renders, and
+their samples. It writes the stats files of the frames it renders, and
 replaces the file of the frame it resumes. The render nodes, their devices,
 their number and the cluster may differ from the first render's. Each task
 of a render farm resumes on its own, in its own run directory.
@@ -561,10 +561,8 @@ modification time) or the frames (`--frames`, `--step`) are not the
 checkpoint's. The scene's file may be named by another path of the same
 file name: from another directory, by its absolute path or through a
 symlinked directory; a file of the same name elsewhere is another scene.
-Nothing overrides that; render it anew with `--overwrite`.
-A run directory with no checkpoint, after a render that completed or was
-cancelled, has nothing to resume, which is a usage error too, and so is
-`--resume` with `--overwrite`.
+Nothing overrides that, and umbra keeps the checkpoint: the error says to
+remove the run directory to render again.
 
 ### Clusters
 
@@ -641,7 +639,7 @@ it go to folding it into its own, receiving it over the network included:
 with 4 render nodes whose images cost 0.3 s each, each sends one every
 12 s; with images of a few milliseconds, as on one machine, every second.
 A shorter interval keeps tev and the checkpoint closer behind the render.
-`umbra render --stats` reports each render node's, and a cluster whose
+Each frame's stats file reports each render node's, and a cluster whose
 images would need more than a minute ends with the `film-interval` hint
 (see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
 The coordinator gathers each image from them, then denoises and writes it;
@@ -670,7 +668,7 @@ warning: Lost render node 2 (render-02): its connection closed
 ```
 
 Without `--cluster`, a render that loses its last render node writes its
-checkpoint and fails, to be resumed with `--resume`; with it, the
+checkpoint and fails, to be resumed by running it again; with it, the
 coordinator waits for another to join:
 
 ```text
@@ -916,14 +914,14 @@ prints.
 
 ### Reporting a render's figures
 
-`--stats` also writes the figures of each frame to a file of its own in the
+Every render writes the figures of each frame to a file of its own in the
 run directory, `stats.<frame>.json` beside the frame's images, for a script
 to read: one JSON object, on one line. The frame is numbered as the files
 of a product named `$F4` are, its fraction kept: `stats.0001.json`,
 `stats.0012.5.json`; a render of the default time writes `stats.json`.
 
 ```sh
-umbra render scene.usda --settings=/Render/final --frames=1..24 --stats
+umbra render scene.usda --settings=/Render/final --frames=1..24
 jq '.render_seconds' renders/scene/final/1-24/stats.*.json   # each frame's render time
 jq -s 'map(.render_seconds) | add' renders/scene/final/*/stats.*.json   # over every run
 ```
@@ -1115,8 +1113,8 @@ them:
 A remedy gives a value only when it follows from what umbra measured; when
 it depends on what umbra cannot measure, such as a disk's throughput, it
 gives the commands that measure it. umbra never changes the system, and
-never runs the commands it suggests. With `--stats`, each frame's file also
-carries the hints that frame fired, under `hints`.
+never runs the commands it suggests. Each frame's stats file also carries
+the hints that frame fired, under `hints`.
 
 ### Exit status
 
@@ -1124,7 +1122,7 @@ carries the hints that frame fired, under `hints`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)), a checkpoint of a render that changed or cannot be read (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
@@ -1157,7 +1155,7 @@ build ID and the offsets, umbra's developers find the file and line of
 each frame. Copy the whole report into a bug report. Then umbra dies of the signal as it would without the
 report: the shell says so (`Illegal instruction (core dumped)`), the exit
 status is 128 + the signal, and a render's run is left failed and
-resumable with `--resume`.
+resumable by running it again.
 
 ### Where umbra is working
 

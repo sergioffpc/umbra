@@ -216,17 +216,24 @@ enum class Cluster : std::uint8_t {
 enum class RunStart : std::uint8_t {
   // Anew: a checkpoint written before is written over.
   kNew,
-  // From the checkpoint (--resume).
+  // From the checkpoint, which its run directory holds.
   kResume,
 };
+
+// How often a run writes its checkpoint while it renders: a crash, an OOM
+// kill or a power cut loses at most this much of the render. Fixed, so
+// that every run has a checkpoint a user need not know of
+// (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+inline constexpr std::chrono::minutes kCheckpointInterval{15};
 
 // The checkpoints of a run (include/umbra/resume/checkpoint_file.h).
 struct RunCheckpoints {
   // The checkpoint's file: `checkpoint` in the run directory.
   std::string path;
   // How often a checkpoint is written while the run renders, by the
-  // coordinator's clock.
-  std::chrono::duration<double> interval{600.0};
+  // coordinator's clock: kCheckpointInterval, which umbra never changes;
+  // the tests shorten it.
+  std::chrono::duration<double> interval = kCheckpointInterval;
   // umbra's version, and the commit it was built from, which the
   // checkpoint says of its run; the rest of the run's identity is the
   // coordinator's own.
@@ -263,7 +270,8 @@ struct RunRequest {
   // Whether render nodes may join from a cluster: see Cluster.
   Cluster cluster = Cluster::kNo;
   // Where and how often the run writes its checkpoint, and whether it
-  // resumes from it; none writes none (--no-checkpoint).
+  // resumes from it; none writes none, which umbra never asks for: the
+  // tests' runs that need no checkpoint.
   std::optional<RunCheckpoints> checkpoints = std::nullopt;
   // What asks the run to suspend or cancel, if anything; it outlives the
   // run.
@@ -368,9 +376,10 @@ struct RunFigures {
 // with kOutOfRange when the films cannot be reserved, with kUnavailable
 // when the listener fails, the last render node is lost or leaves without
 // a cluster, or an accepted render node sends a malformed message
-// or a film that does not fit its product, with kInvalidArgument when the
-// checkpoint to resume from is not of this run, or its products are not
-// the scene's, as reading the checkpoint fails, and with the denoise's, a
+// or a film that does not fit its product, with kFailedPrecondition, and
+// that alone, when the checkpoint to resume from cannot be resumed ("the
+// checkpoint cannot be resumed: <why>"): it cannot be read, is not of this
+// run, or its products are not the scene's; and with the denoise's, a
 // write's or the checkpoint's error.
 [[nodiscard]] std::expected<RunFigures, core::Error> Coordinate(
     cluster::Listener& listener, const RunRequest& request,

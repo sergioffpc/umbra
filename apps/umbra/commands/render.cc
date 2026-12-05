@@ -37,7 +37,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <print>
@@ -54,7 +53,6 @@
 #include "device_listing.h"
 #include "devices.h"
 #include "frames.h"
-#include "intervals.h"
 #include "stats_report.h"
 #include "tev.h"
 #include "umbra/cluster/message.h"
@@ -82,15 +80,6 @@ namespace {
 using core::Error;
 using core::ErrorCode;
 using resume::kDefaultRoot;
-using resume::Overwrite;
-
-// Whether a render writes the report of --stats.
-enum class Report : std::uint8_t {
-  // No report file is opened or written.
-  kNone,
-  // stats.<frame>.json in the run directory, one per frame.
-  kStats,
-};
 
 // What `umbra render` renders: its scene, how to load it, its frames, the
 // devices of its render node, and the display it shows them on.
@@ -111,16 +100,6 @@ struct RenderRequest {
   // The root of the run directories, of --root, or kDefaultRoot; viewing
   // argv or static.
   std::string_view root = kDefaultRoot;
-  // Whether --overwrite empties the run directory first.
-  Overwrite overwrite = Overwrite::kNo;
-  // Whether --resume continues the run of the run directory.
-  coordinator::RunStart start = coordinator::RunStart::kNew;
-  // Whether --stats asks for the report.
-  Report report = Report::kNone;
-  // How often it writes its checkpoint, of --checkpoint-interval; none for
-  // --no-checkpoint.
-  std::optional<std::chrono::seconds> checkpoint_interval =
-      umbra::kDefaultCheckpointInterval;
   // The cluster it coordinates, if any.
   ClusterOptions cluster;
 };
@@ -166,55 +145,12 @@ std::expected<void, Error> ParseFrameOptions(const cli::ParsedCommand& render,
       .transform([](const umbra::Frames&) {});
 }
 
-// Reads `render`'s --resume into `request`. Fails when it is given with
-// --overwrite.
-std::expected<void, Error> ParseResume(const cli::ParsedCommand& render,
-                                       RenderRequest& request) {
-  if (render.Count("resume") == 0) {
-    return {};
-  }
-  if (request.overwrite == Overwrite::kYes) {
-    return std::unexpected(Error(ErrorCode::kInvalidArgument,
-                                 "render: --resume continues the run of the "
-                                 "run directory, which --overwrite deletes; "
-                                 "give one of them"));
-  }
-  request.start = coordinator::RunStart::kResume;
-  return {};
-}
-
-// Checks `request`'s run directory root, and reads `render`'s --resume,
-// --no-checkpoint and --checkpoint-interval into it. Fails when the root is
-// empty, --resume is given with --overwrite, or the interval is malformed or
-// given with --no-checkpoint.
-std::expected<void, Error> ParseRunOptions(const cli::ParsedCommand& render,
-                                           RenderRequest& request) {
+// Checks `request`'s run directory root. Fails when it is empty.
+std::expected<void, Error> CheckRoot(const RenderRequest& request) {
   if (request.root.empty()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument, "render: --root needs a directory"));
   }
-  if (auto resumed = ParseResume(render, request); !resumed.has_value()) {
-    return resumed;
-  }
-  const bool interval = render.Count("checkpoint-interval") > 0;
-  if (render.Count("no-checkpoint") > 0) {
-    if (interval) {
-      return std::unexpected(Error(ErrorCode::kInvalidArgument,
-                                   "render: --checkpoint-interval needs a "
-                                   "checkpoint, which --no-checkpoint "
-                                   "turns off"));
-    }
-    request.checkpoint_interval = std::nullopt;
-    return {};
-  }
-  if (!interval) {
-    return {};
-  }
-  const auto parsed = umbra::ParseInterval(render.Value("checkpoint-interval"));
-  if (!parsed.has_value()) {
-    return std::unexpected(parsed.error());
-  }
-  request.checkpoint_interval = *parsed;
   return {};
 }
 
@@ -257,15 +193,10 @@ std::expected<RenderRequest, Error> ParseRender(
       .devices = render.Value("devices"),
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
-      .overwrite =
-          render.Count("overwrite") > 0 ? Overwrite::kYes : Overwrite::kNo,
-      .start = coordinator::RunStart::kNew,
-      .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
-      .checkpoint_interval = umbra::kDefaultCheckpointInterval,
       .cluster = *cluster,
   };
   const auto parsed =
-      ParseRunOptions(render, request)
+      CheckRoot(request)
           .and_then([&] { return ParseFrameOptions(render, request); })
           .and_then([&] { return ParseRenderNodeOptions(request); });
   if (!parsed.has_value()) {
@@ -394,11 +325,14 @@ BuildIdentity ThisBuildIdentity() {
   };
 }
 
-// What a run does, as its plan decides before it starts: its run directory
-// and its frames.
+// What a run does, as its plan decides before it starts: its run directory,
+// whether it resumes, and its frames.
 struct RunPlan {
   // The run directory, which the products' relative files resolve against.
   std::string directory;
+  // Whether it resumes from the checkpoint its run directory holds, or
+  // starts anew, the directory missing or empty.
+  coordinator::RunStart start = coordinator::RunStart::kNew;
   // The frames it renders.
   umbra::Frames frames;
   // The path of its render settings prim.
@@ -407,13 +341,12 @@ struct RunPlan {
 
 // The plan of `request`: reads the scene's render settings, its products'
 // names and its time codes from its layers, works out its frames, and
-// checks its run directory, which it leaves as it is: StartRun prepares
+// classifies its run directory, which it leaves as it is: StartRun creates
 // it. Reports its error and gives its exit code when it fails: a usage
 // error when it renders several frames and a product's name has no frame
-// token, its run directory holds files and neither --overwrite nor --resume
-// is given, or --resume finds no checkpoint there; a failure when the scene
-// cannot be read, its frames are invalid, or the run directory cannot be
-// used.
+// token, or its run directory holds files and no checkpoint; a failure
+// when the scene cannot be read, its frames are invalid, or the run
+// directory cannot be used.
 std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   const auto read = delegate::ReadRenderPlan(request.scene, request.settings);
   if (!read.has_value()) {
@@ -436,47 +369,34 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
                                                    .step = frames->step(),
                                                })
                                              : std::nullopt);
-  if (auto checked =
-          request.start == coordinator::RunStart::kResume
-              ? resume::CheckResumable(directory)
-              : resume::CheckRunDirectory(directory, request.overwrite);
-      !checked.has_value()) {
-    return std::unexpected(checked.error().code() == ErrorCode::kInvalidArgument
-                               ? UsageError(checked.error())
-                               : Failure(checked.error()));
+  const auto state = resume::ClassifyRunDirectory(directory);
+  if (!state.has_value()) {
+    return std::unexpected(state.error().code() == ErrorCode::kInvalidArgument
+                               ? UsageError(state.error())
+                               : Failure(state.error()));
   }
   return RunPlan{
       .directory = directory.string(),
+      .start = *state == resume::RunDirectoryState::kResumable
+                   ? coordinator::RunStart::kResume
+                   : coordinator::RunStart::kNew,
       .frames = *frames,
       .settings_path = read->settings_path,
   };
 }
 
-// Starts the run of `plan`, as `request` asks, in its run directory, once
-// nothing but its frames is left to fail: for a new run, creates the
-// directory, or empties it for --overwrite. Reports its error and gives its
-// exit code when it fails: a usage error when the directory has gained
-// files since the plan checked it, without --overwrite; a failure when it
-// cannot be used. Gives the report of --stats in it, or none without
-// --stats; a resumed run's report replaces the files of the frames it
-// renders again.
-std::expected<std::optional<umbra::StatsReport>, int> StartRun(
-    const RunPlan& plan, const RenderRequest& request) {
+// Starts the run of `plan` in its run directory, once nothing but its
+// frames is left to fail: creates the directory, if it is missing. Reports
+// its error and gives its exit code, a failure, when it cannot be created.
+// Gives the report in it, which replaces the files of the frames a resumed
+// run renders again.
+std::expected<umbra::StatsReport, int> StartRun(const RunPlan& plan) {
   const std::filesystem::path directory(plan.directory);
-  if (auto prepared =
-          request.start == coordinator::RunStart::kResume
-              ? std::expected<void, Error>()
-              : resume::PrepareRunDirectory(directory, request.overwrite);
-      !prepared.has_value()) {
-    return std::unexpected(prepared.error().code() ==
-                                   ErrorCode::kInvalidArgument
-                               ? UsageError(prepared.error())
-                               : Failure(prepared.error()));
+  if (auto created = resume::CreateRunDirectory(directory);
+      !created.has_value()) {
+    return std::unexpected(Failure(created.error()));
   }
-  if (request.report == Report::kNone) {
-    return std::nullopt;
-  }
-  return std::optional(umbra::StatsReport(directory));
+  return umbra::StatsReport(directory);
 }
 
 // What asks the render to stop: the signals of the process, once its run
@@ -516,46 +436,37 @@ std::expected<void, Error> HandleRunSignals() {
   return {};
 }
 
-// The checkpoints of a run of `request`, whose plan is `plan`: written
-// every interval of --checkpoint-interval to `checkpoint` in the run
-// directory, and resumed from with --resume; none with --no-checkpoint,
-// unless --resume, which reads the checkpoint and then writes it only as
-// the run suspends or loses its last render node.
-std::optional<coordinator::RunCheckpoints> CheckpointsOf(
-    const RenderRequest& request, const RunPlan& plan) {
-  if (!request.checkpoint_interval.has_value() &&
-      request.start == coordinator::RunStart::kNew) {
-    return std::nullopt;
-  }
+// The checkpoints of the run whose plan is `plan`: written every
+// coordinator::kCheckpointInterval to `checkpoint` in the run directory,
+// and resumed from when the plan says so.
+coordinator::RunCheckpoints CheckpointsOf(const RunPlan& plan) {
   BuildIdentity build = ThisBuildIdentity();
-  return coordinator::RunCheckpoints{
+  return {
       .path = (std::filesystem::path(plan.directory) / resume::kCheckpointFile)
                   .string(),
-      .interval =
-          request.checkpoint_interval.has_value()
-              ? std::chrono::duration<double>(*request.checkpoint_interval)
-              : std::chrono::duration<double>(
-                    std::numeric_limits<double>::infinity()),
+      .interval = coordinator::kCheckpointInterval,
       .version = std::move(build.version),
       .commit = std::move(build.commit),
-      .start = request.start,
+      .start = plan.start,
   };
 }
 
-// The exit status of a run that ended as `figures` say: 0 when it
-// completed, 75 when it was suspended and 130 when it was cancelled, the
-// coordinator having said which; or of one that failed with its error, a
-// usage error for a checkpoint that cannot be resumed.
-int ExitOf(const std::expected<coordinator::RunFigures, Error>& figures) {
+// The exit status of the run whose plan is `plan`, which ended as
+// `figures` say: 0 when it completed, 75 when it was suspended and 130 when
+// it was cancelled, the coordinator having said which; or of one that
+// failed with its error, a usage error for a checkpoint that cannot be
+// resumed (kFailedPrecondition), unreadable or of a run that changed, which
+// is kept and which the error says to remove with the run directory.
+int ExitOf(const RunPlan& plan,
+           const std::expected<coordinator::RunFigures, Error>& figures) {
   if (!figures.has_value()) {
     const Error& error = figures.error();
-    return error.code() == ErrorCode::kInvalidArgument &&
-                   error.message().contains("cannot be resumed")
+    return error.code() == ErrorCode::kFailedPrecondition
                ? UsageError(Error(
                      ErrorCode::kInvalidArgument,
-                     std::format("render: --resume: {}; render it anew with "
-                                 "--overwrite",
-                                 error.message())))
+                     std::format("render: {}; umbra keeps it: {}",
+                                 error.message(),
+                                 resume::RemoveToRenderAgain(plan.directory))))
                : Failure(error);
   }
   switch (figures->stopped) {
@@ -604,29 +515,25 @@ std::vector<std::optional<double>> TimeCodesOf(const RunPlan& plan) {
 }
 
 // What writes each frame's file of the run `identity` to `report`, which
-// outlives it with `identity`; nothing without a report. A file that
-// cannot be written is said, and the render goes on: its images matter
-// more than its figures.
-coordinator::FrameEnded FilesTo(const umbra::StatsReport* UMBRA_NULLABLE report,
+// outlives it with `identity`. A file that cannot be written is said, and
+// the render goes on: its images matter more than its figures.
+coordinator::FrameEnded FilesTo(const umbra::StatsReport& report,
                                 const umbra::RunIdentity& identity) {
-  if (report == nullptr) {
-    return {};
-  }
-  return [report, &identity](const coordinator::FrameReport& frame) {
-    if (auto written = report->Write(identity, frame); !written.has_value()) {
+  return [&report, &identity](const coordinator::FrameReport& frame) {
+    if (auto written = report.Write(identity, frame); !written.has_value()) {
       UMBRA_LOG_ERROR(kCore, "{}", written.error().message());
     }
   };
 }
 
 // The run `request` asks for, whose plan is `plan`, on `display`, if any,
-// its frames' files written by `report`, if any, as of the run `identity`,
-// its stop asked by run_control.
-coordinator::RunRequest RunRequestOf(
-    const RenderRequest& request, const RunPlan& plan,
-    render::Display* UMBRA_NULLABLE display,
-    const umbra::StatsReport* UMBRA_NULLABLE report,
-    const umbra::RunIdentity& identity) {
+// its frames' files written by `report`, as of the run `identity`, its
+// stop asked by run_control.
+coordinator::RunRequest RunRequestOf(const RenderRequest& request,
+                                     const RunPlan& plan,
+                                     render::Display* UMBRA_NULLABLE display,
+                                     const umbra::StatsReport& report,
+                                     const umbra::RunIdentity& identity) {
   return {
       .scene =
           std::filesystem::absolute(request.scene).lexically_normal().string(),
@@ -639,7 +546,7 @@ coordinator::RunRequest RunRequestOf(
       .cluster = request.cluster.cluster.has_value()
                      ? coordinator::Cluster::kYes
                      : coordinator::Cluster::kNo,
-      .checkpoints = CheckpointsOf(request, plan),
+      .checkpoints = CheckpointsOf(plan),
       .control = &run_control,
   };
 }
@@ -682,7 +589,7 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // Coordinates the render of `request` with the render nodes that connect
 // to `listening`, once the libraries are initialized: plans the run,
 // announces its cluster, if any, starts the run, renders it with the
-// coordinator, and writes each frame's file of its report, if any. Gives
+// coordinator, and writes each frame's file of its report. Gives
 // umbra's exit status.
 int CoordinateRender(const RenderRequest& request, Listening& listening) {
   const auto plan = PlanRun(request);
@@ -699,7 +606,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening) {
   if (request.display.has_value()) {
     display.emplace(*request.display);
   }
-  auto report = StartRun(*plan, request);
+  auto report = StartRun(*plan);
   if (!report.has_value()) {
     return report.error();
   }
@@ -715,8 +622,8 @@ int CoordinateRender(const RenderRequest& request, Listening& listening) {
   };
   const coordinator::RunRequest run =
       RunRequestOf(request, *plan, display.has_value() ? &*display : nullptr,
-                   report->has_value() ? &**report : nullptr, identity);
-  return ExitOf(coordinator::Coordinate(*listening.listener, run));
+                   *report, identity);
+  return ExitOf(*plan, coordinator::Coordinate(*listening.listener, run));
 }
 
 // Forks the render node of `request`, unless --devices=none, for the

@@ -336,7 +336,8 @@ TEST(CheckpointFileTest, RemovesTheCheckpointAndItsTemporaryFile) {
   EXPECT_FALSE(std::filesystem::exists(path));
   EXPECT_FALSE(std::filesystem::exists(path.string() + ".tmp"));
   EXPECT_TRUE(std::filesystem::exists(scratch.path() / "beauty.1001.exr"));
-  // A run with no checkpoint, such as one of --no-checkpoint, removes none.
+  // A run with no checkpoint on disk, such as one that ends before its
+  // first, removes none.
   EXPECT_TRUE(RemoveCheckpoint(path.string()).has_value());
 }
 

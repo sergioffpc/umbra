@@ -2,15 +2,12 @@
 // Copyright The Umbra Authors
 //
 // Tests of the run directory, include/umbra/resume/run_directory.h: the
-// one directory a run writes into, which it starts in only empty or
-// missing, empties for --overwrite, and continues for --resume when its
-// checkpoint is there. A run directory decides which files are deleted, so
-// it is right when one that holds files, a user's included, is refused
-// without --overwrite; when emptying it deletes every entry, directories
-// with what they hold, and nothing outside it, not even what a symlink in
-// it points at; and when a directory is resumable exactly when it holds a
-// checkpoint, which also tells `umbra encode` that its run has not
-// completed.
+// one directory a run writes into, whose contents decide what the run
+// does. It is right when a missing or empty directory renders from the
+// start; when one that holds a checkpoint resumes, which also tells
+// `umbra encode` that its run has not completed; and when any other, a
+// user's files included, is refused, named and left as it is, since umbra
+// never deletes what it cannot tell is its own.
 
 #include "umbra/resume/run_directory.h"
 
@@ -90,49 +87,82 @@ TEST(RunDirectoryTest, IsTheRootTheSceneTheSettingsAndTheFrames) {
             std::filesystem::path("renders/still/final/default"));
 }
 
-TEST(RunDirectoryTest, StartsInAMissingOrEmptyDirectory) {
+TEST(RunDirectoryTest, AMissingOrEmptyDirectoryRendersFromTheStart) {
   const ScratchDirectory scratch;
 
-  EXPECT_TRUE(CheckRunDirectory(scratch.path() / "missing", Overwrite::kNo)
-                  .has_value());
-  EXPECT_TRUE(CheckRunDirectory(scratch.path(), Overwrite::kNo).has_value());
+  const auto missing = ClassifyRunDirectory(scratch.path() / "missing");
+  const auto empty = ClassifyRunDirectory(scratch.path());
+
+  ASSERT_TRUE(missing.has_value()) << missing.error().message();
+  EXPECT_EQ(*missing, RunDirectoryState::kEmpty);
+  ASSERT_TRUE(empty.has_value()) << empty.error().message();
+  EXPECT_EQ(*empty, RunDirectoryState::kEmpty);
+  // Classifying creates nothing.
+  EXPECT_FALSE(std::filesystem::exists(scratch.path() / "missing"));
 }
 
-TEST(RunDirectoryTest, RefusesADirectoryThatHoldsFiles) {
-  const ScratchDirectory scratch;
-  WriteFile(scratch.path() / "notes.txt");
+// Whatever it holds, a frame, a frame's report, a user's file or a
+// directory, umbra does not tell an earlier run's files from others: with
+// no checkpoint, the directory is refused, named, left as it is, and the
+// error says to remove it.
+TEST(RunDirectoryTest, FilesWithoutACheckpointAreRefusedAndKept) {
+  for (const std::string_view entry :
+       {"beauty.0001.exr", "stats.0001.json", "notes.txt", "beauty"}) {
+    const ScratchDirectory scratch;
+    const std::filesystem::path directory = scratch.path() / "1-24";
+    std::filesystem::create_directories(directory);
+    if (entry == "beauty") {
+      std::filesystem::create_directory(directory / entry);
+    } else {
+      WriteFile(directory / entry);
+    }
 
-  const auto checked = CheckRunDirectory(scratch.path(), Overwrite::kNo);
-  const auto prepared = PrepareRunDirectory(scratch.path(), Overwrite::kNo);
+    const auto classified = ClassifyRunDirectory(directory);
 
-  ASSERT_FALSE(checked.has_value());
-  EXPECT_EQ(checked.error().code(), ErrorCode::kInvalidArgument);
-  EXPECT_TRUE(checked.error().message().contains("--overwrite"));
-  ASSERT_FALSE(prepared.has_value());
-  EXPECT_EQ(prepared.error().code(), ErrorCode::kInvalidArgument);
-  EXPECT_TRUE(std::filesystem::exists(scratch.path() / "notes.txt"));
+    ASSERT_FALSE(classified.has_value()) << entry;
+    EXPECT_EQ(classified.error().code(), ErrorCode::kInvalidArgument);
+    const std::string_view message = classified.error().message();
+    EXPECT_TRUE(message.contains("no checkpoint")) << message;
+    EXPECT_TRUE(message.ends_with(RemoveToRenderAgain(directory))) << message;
+    EXPECT_TRUE(std::filesystem::exists(directory / entry)) << entry;
+  }
+}
+
+// `umbra encode` says to remove a movie in the words a run directory's
+// refusal uses.
+TEST(RunDirectoryTest, EncodeSaysToRemoveItsMoviesAsRenderDoesItsDirectory) {
+  EXPECT_EQ(RemoveToRenderAgain("renders/shot010/final/1-24"),
+            "remove 'renders/shot010/final/1-24' to render again");
+  const std::array<std::filesystem::path, 1> one = {"final/beauty.mp4"};
+  EXPECT_EQ(RemoveToEncodeAgain(one),
+            "remove 'final/beauty.mp4' to encode it again");
+  const std::array<std::filesystem::path, 2> two = {"final/beauty.mp4",
+                                                    "final/albedo.mp4"};
+  EXPECT_EQ(RemoveToEncodeAgain(two),
+            "remove 'final/beauty.mp4', 'final/albedo.mp4' to encode them "
+            "again");
 }
 
 TEST(RunDirectoryTest, RefusesAFileForADirectory) {
   const ScratchDirectory scratch;
   WriteFile(scratch.path() / "final");
 
-  const auto checked =
-      CheckRunDirectory(scratch.path() / "final", Overwrite::kYes);
+  const auto classified = ClassifyRunDirectory(scratch.path() / "final");
 
-  ASSERT_FALSE(checked.has_value());
-  EXPECT_EQ(checked.error().code(), ErrorCode::kUnavailable);
+  ASSERT_FALSE(classified.has_value());
+  EXPECT_EQ(classified.error().code(), ErrorCode::kUnavailable);
 }
 
-TEST(RunDirectoryTest, CheckingLeavesTheDirectoryAsItIs) {
+// A directory named `checkpoint` is not a checkpoint: no run can resume
+// from it.
+TEST(RunDirectoryTest, ACheckpointThatIsADirectoryIsRefused) {
   const ScratchDirectory scratch;
-  WriteFile(scratch.path() / "beauty.1001.exr");
+  std::filesystem::create_directory(scratch.path() / kCheckpointFile);
 
-  ASSERT_TRUE(CheckRunDirectory(scratch.path(), Overwrite::kYes).has_value());
-  EXPECT_TRUE(std::filesystem::exists(scratch.path() / "beauty.1001.exr"));
-  ASSERT_TRUE(CheckRunDirectory(scratch.path() / "missing", Overwrite::kNo)
-                  .has_value());
-  EXPECT_FALSE(std::filesystem::exists(scratch.path() / "missing"));
+  const auto classified = ClassifyRunDirectory(scratch.path());
+
+  ASSERT_FALSE(classified.has_value());
+  EXPECT_EQ(classified.error().code(), ErrorCode::kInvalidArgument);
 }
 
 TEST(RunDirectoryTest, CreatesAMissingDirectoryWithItsParents) {
@@ -140,46 +170,16 @@ TEST(RunDirectoryTest, CreatesAMissingDirectoryWithItsParents) {
   const std::filesystem::path directory =
       scratch.path() / "renders" / "shot010" / "final";
 
-  ASSERT_TRUE(PrepareRunDirectory(directory, Overwrite::kNo).has_value());
-
+  ASSERT_TRUE(CreateRunDirectory(directory).has_value());
   EXPECT_TRUE(std::filesystem::is_directory(directory));
   EXPECT_TRUE(std::filesystem::is_empty(directory));
+  // One that exists is kept as it is.
+  WriteFile(directory / kCheckpointFile);
+  ASSERT_TRUE(CreateRunDirectory(directory).has_value());
+  EXPECT_TRUE(std::filesystem::exists(directory / kCheckpointFile));
 }
 
-TEST(RunDirectoryTest, EmptyingRemovesItsEntriesAndNothingOutsideIt) {
-  const ScratchDirectory scratch;
-  const std::filesystem::path directory = scratch.path() / "final";
-  const std::filesystem::path outside = scratch.path() / "outside";
-  std::filesystem::create_directories(directory / "beauty");
-  std::filesystem::create_directories(outside);
-  WriteFile(directory / "beauty" / "beauty.1001.exr");
-  WriteFile(directory / "checkpoint");
-  WriteFile(directory / "stats.jsonl");
-  WriteFile(outside / "keep.exr");
-  WriteFile(scratch.path() / "beside.exr");
-  // A symlink in the run directory to a directory outside it: the link is
-  // an entry, and goes; what it points at is not, and stays.
-  std::filesystem::create_directory_symlink(outside, directory / "link");
-
-  ASSERT_TRUE(PrepareRunDirectory(directory, Overwrite::kYes).has_value());
-
-  EXPECT_TRUE(std::filesystem::is_directory(directory));
-  EXPECT_TRUE(std::filesystem::is_empty(directory));
-  EXPECT_TRUE(std::filesystem::exists(outside / "keep.exr"));
-  EXPECT_TRUE(std::filesystem::exists(scratch.path() / "beside.exr"));
-}
-
-TEST(RunDirectoryTest, ResumesOnlyADirectoryWithACheckpoint) {
-  const ScratchDirectory scratch;
-  WriteFile(scratch.path() / "beauty.1001.exr");
-
-  const auto without = CheckResumable(scratch.path());
-  ASSERT_FALSE(without.has_value());
-  EXPECT_EQ(without.error().code(), ErrorCode::kInvalidArgument);
-  EXPECT_FALSE(CheckResumable(scratch.path() / "missing").has_value());
-}
-
-TEST(RunDirectoryTest, ADirectoryWithACheckpointIsWhatAResumeContinues) {
+TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
   const ScratchDirectory scratch;
   const std::filesystem::path checkpoint = scratch.path() / kCheckpointFile;
   render::CheckpointProduct product{
@@ -203,11 +203,15 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointIsWhatAResumeContinues) {
   };
   ASSERT_TRUE(
       WriteCheckpoint(checkpoint.string(), identity, frames).has_value());
+  // The frames written before the checkpoint stay beside it.
+  WriteFile(scratch.path() / "beauty.1000.exr");
 
-  // A new run refuses it; --resume continues the run whose checkpoint it
-  // holds, keeping its files; `umbra encode` refuses a run not completed.
-  EXPECT_FALSE(CheckRunDirectory(scratch.path(), Overwrite::kNo).has_value());
-  ASSERT_TRUE(CheckResumable(scratch.path()).has_value());
+  // The run whose checkpoint it holds continues, keeping its files;
+  // `umbra encode` refuses a run not completed.
+  const auto classified = ClassifyRunDirectory(scratch.path());
+  ASSERT_TRUE(classified.has_value()) << classified.error().message();
+  EXPECT_EQ(*classified, RunDirectoryState::kResumable);
+  EXPECT_TRUE(std::filesystem::exists(scratch.path() / "beauty.1000.exr"));
   const auto stored = ReadCheckpoint(checkpoint.string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   EXPECT_TRUE(CheckSameRun(*stored, identity).has_value());
@@ -250,7 +254,8 @@ TEST(CompletedRunsTest, RefusesARunThatHasNotCompleted) {
   ASSERT_FALSE(runs.has_value());
   EXPECT_EQ(runs.error().code(), ErrorCode::kInvalidArgument);
   EXPECT_TRUE(runs.error().message().contains(suspended.string()));
-  EXPECT_TRUE(runs.error().message().contains("umbra render --resume"));
+  EXPECT_TRUE(runs.error().message().contains("'umbra render'"));
+  EXPECT_FALSE(runs.error().message().contains("--resume"));
 }
 
 TEST(CompletedRunsTest, RefusesASettingsDirectoryWithoutARunOfFrames) {

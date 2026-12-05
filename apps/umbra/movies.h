@@ -73,7 +73,7 @@ struct PlannedMovie {
 // when a product has no frames, naming it and the name searched for, when
 // two run directories hold the same frame of a product, naming the frames
 // and the directories, when two products would make the same movie, and
-// when any movie exists, naming each one that does and saying to delete
+// when any movie exists, naming each one that does and saying to remove
 // it, since a movie is never replaced; with kUnavailable when a directory
 // cannot be read or a movie's file cannot be checked.
 [[nodiscard]] std::expected<std::vector<PlannedMovie>, core::Error> PlanMovies(

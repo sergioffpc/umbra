@@ -16,10 +16,11 @@ how umbra is built in [docs/architecture.md](architecture.md).
   (UID 65532), with no shell and no package manager
   ([ADR 0005](adr/0005-releases-are-a-chiseled-image.md)).
 - **It writes only where it is told to.** A render writes into its own run
-  directory, `<root>/<scene>/<settings>/<frames>/`, and refuses one that holds files
-  unless `--overwrite` empties it (every entry in it and nothing outside
-  it) or `--resume` continues the run whose checkpoint is there
-  ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md)).
+  directory, `<root>/<scene>/<settings>/<frames>/`, resumes the run whose
+  checkpoint is there, and refuses one that holds other files; it deletes
+  none of them
+  ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md),
+  [ADR 0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)).
   `umbra encode` writes its movies beside the frames.
 - **It opens the network only when asked.** Without `--cluster`,
   `umbra render-node` or `--display` (`tev`, or `tev://<host>[:<port>]`),

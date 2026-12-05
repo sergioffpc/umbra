@@ -31,7 +31,7 @@ namespace umbra::render {
 
 // The number the files of `frame` carry: its whole part zero-padded to 4
 // digits, and its fraction, if any, kept ("0012", "0012.5"). The implicit
-// product's file and the report of --stats of a frame both carry it.
+// product's file and the stats report of a frame both carry it.
 [[nodiscard]] std::string FrameNumber(double frame);
 
 // The file of the implicit product of settings without products:

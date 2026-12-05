@@ -27,7 +27,8 @@ umbra render <repository>/examples/cornell_box.usda
 Production and test scenes published in USD, each under its own license,
 which their pages give; none is copied here. They go well beyond the Cornell
 box, so a stage may hold prims of types umbra does not render: it skips
-them, and `--stats` counts them under `sync.prim_types.unsupported`.
+them, and the stats report counts them under
+`sync.prim_types.unsupported`.
 
 - [Walt Disney Animation Studios data sets](https://www.disneyanimation.com/data-sets/):
   production data from the studio's films, among them the Moana Island

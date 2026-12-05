@@ -286,8 +286,11 @@ checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, where
 `<frames>` is the run's range and step, `1-24` or `1-24x2`, so that the
 tasks of a render farm sharing a root each have their own. The movies of
 `umbra encode`, which join the frames of every run directory of a scene and
-settings, go beside them, in `<root>/<scene>/<settings>/`. It belongs to
-umbra (docs/adr/0030-a-run-writes-into-its-own-directory.md).
+settings, go beside them, in `<root>/<scene>/<settings>/`. What it holds
+decides what a run does: missing or empty, the run starts; holding a
+checkpoint, it resumes; holding other files, it is refused
+(docs/adr/0030-a-run-writes-into-its-own-directory.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 _Avoid:_ output directory, render folder
 
 **Frame in progress**:
@@ -301,9 +304,21 @@ _Avoid:_ frame in flight
 **Checkpoint**:
 The one file that holds a run's frames in progress, their films and the
 passes they hold, with the run's identity, from which a suspended or
-failed run is resumed
-(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+failed run is resumed; written every 15 minutes while the run renders, and
+as it suspends
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
 _Avoid:_ snapshot
+
+**Resume**:
+Continuing a suspended or failed run from the checkpoint in its run
+directory, which `umbra render` does whenever it finds one there, once the
+checkpoint is known to be of the same run: the frames written before it
+are skipped, and the frame in progress renders only the passes the
+checkpoint lacks
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+_Avoid:_ restart (a run that starts over from its first frame)
 
 **Suspend**:
 Stopping a running run so that it can be resumed: every render node is

@@ -7,6 +7,10 @@ directory, beside the frame's images: each file holds the one JSON object
 that was a line of the JSON Lines report below, and is written whole, then
 renamed into place.
 
+This decision is revised by
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, under
+which every run writes its report and `--stats` is gone.
+
 This decision settles how umbra measures the phases of a render and reports
 them: on stderr, at the levels of
 docs/adr/0002-cli-diagnostics-on-stderr.md, and in a JSON Lines report

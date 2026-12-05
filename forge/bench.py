@@ -5,7 +5,7 @@
 Two tiers of cases run. The micro tier is the Google Benchmark cases: each
 benchmark executable of build/release/bin runs with Google Benchmark's JSON
 output. The macro tier renders whole scenes with umbra and reads the
-figures of its --stats report (forge/bench_macro.py), on the scenes that
+figures of its stats report (forge/bench_macro.py), on the scenes that
 forge/bench_scenes.py generates first, which some micro cases open too.
 Every case of both goes into one results file,
 build/bench/results/<date>-<commit>-<machine>.json:

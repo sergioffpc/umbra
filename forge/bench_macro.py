@@ -4,9 +4,9 @@
 the figures of its own report.
 
 A macro case is a phase of a render of one scene as a user runs it,
-``umbra render <scene> --stats``, from the process's start to its end: it
-adds no timer of its own and reads only the report that --stats writes,
-one stats.<frame>.json per frame in the run directory
+``umbra render <scene>``, from the process's start to its end: it adds no
+timer of its own and reads only the stats report every render writes, one
+stats.<frame>.json per frame in the run directory
 (docs/adr/0023-phases-are-timed-and-reported.md). So what it
 measures is what a user's render reports, the cost of starting the
 process, of OpenUSD's plugins and of the devices included.
@@ -521,7 +521,7 @@ def shown(path: pathlib.Path) -> str:
 def render(
     scene: pathlib.Path, options: Sequence[str], devices: str | None
 ) -> list[dict[str, Any]]:
-    """Renders `scene` once with --stats into a run directory of its own,
+    """Renders `scene` once into a run directory of its own,
     on `devices`, or on a cluster of render nodes on this machine for None
     (forge/bench_cluster.py), and returns its report's frames, in their
     order.
@@ -548,7 +548,6 @@ def render(
                 "render",
                 shown(scene),
                 f"--devices={devices}",
-                "--stats",
                 f"--root={shown(root)}",
                 *options,
             ]
@@ -573,7 +572,7 @@ def render(
 
 
 def read_report(run: pathlib.Path) -> list[dict[str, Any]]:
-    """Returns the frames of the --stats report in the run directory `run`,
+    """Returns the frames of the stats report in the run directory `run`,
     in the order of their time codes: each stats.<frame>.json is one frame,
     a JSON object. A frame of the default time, whose time code is null,
     comes first.

@@ -119,8 +119,8 @@ std::expected<void, Error> Checkpoints::Write(
       time > kSlowCheckpointShare * interval_) {
     UMBRA_LOG_WARNING(kCluster,
                       "Writing the checkpoint took {}, more than {:.0f}% of "
-                      "its interval of {}; a longer --checkpoint-interval "
-                      "costs the render less",
+                      "its interval of {}: the run directory's disk is slow "
+                      "for the size of the frame",
                       core::FormatDuration(time), kSlowCheckpointShare * 100.0,
                       core::FormatDuration(interval_));
   }

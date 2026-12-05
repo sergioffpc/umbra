@@ -365,12 +365,35 @@ render::CheckpointFrame CheckpointOf(
   return frame;
 }
 
+// A refusal to resume, for `why`: kFailedPrecondition, which Coordinate
+// gives for nothing else, "the checkpoint cannot be resumed: <why>".
+Error NotResumable(std::string_view why) {
+  return {ErrorCode::kFailedPrecondition,
+          std::format("the checkpoint cannot be resumed: {}", why)};
+}
+
+// The passes `frame`, a frame of a checkpoint, holds of each of its
+// products, as the resume line says them: "4 of the 6 passes of
+// beauty.0002.exr, 1 of the 3 passes of second.0002.exr"; a product whose
+// file is not named yet is named by its index in the render settings.
+std::string HeldPasses(const render::CheckpointFrame& frame) {
+  std::string held;
+  for (std::size_t index = 0; index < frame.products.size(); ++index) {
+    const render::CheckpointProduct& product = frame.products.at(index);
+    held += std::format(
+        "{}{} of the {} passes of {}", index == 0 ? "" : ", ",
+        product.ranges.passes(), product.samples_per_pixel,
+        product.file.empty() ? std::format("product {}", index) : product.file);
+  }
+  return held;
+}
+
 // Has `film` resume from `resumed`, a product of the checkpoint: its ledger
 // hands out only the passes the checkpoint lacks, and its films start from
 // the checkpoint's (ResumedFilmOf). A product of no pass in the checkpoint
 // renders from nothing. Fails with kInvalidArgument, naming the product,
-// when `resumed` is not its product: another file, samples per pixel or
-// data window, or other vars.
+// when `resumed` is not its product, as NotResumable: another file, samples
+// per pixel or data window, or other vars.
 std::expected<void, Error> Resume(ProductFilm& film,
                                   const render::CheckpointProduct& resumed) {
   if (resumed.ranges.passes() == 0) {
@@ -396,11 +419,10 @@ std::expected<void, Error> Resume(ProductFilm& film,
               var.means.size() == pixels * plane.channels;
   }
   if (!matches) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("the checkpoint's product {} is not the scene's: its "
-                          "file, samples, data window or vars changed",
-                          product.file)));
+    return std::unexpected(NotResumable(
+        std::format("its product {} is not the scene's: its file, samples, "
+                    "data window or vars changed",
+                    product.file)));
   }
   film.resumed = &resumed;
   film.ledger =
@@ -2215,8 +2237,8 @@ class Run {
       const std::vector<std::unique_ptr<ProductFilm>>& films) {
     if (checkpoints_ == nullptr) {
       UMBRA_LOG_INFO(kCluster,
-                     "Suspended, with no checkpoint (--no-checkpoint): the "
-                     "frame in progress is lost");
+                     "Suspended, with no checkpoint: the frame in progress "
+                     "is lost");
       return render::RunStop::kSuspend;
     }
     if (auto written = checkpoints_->WriteNow(
@@ -2591,17 +2613,11 @@ std::expected<render::StageIdentity, Error> StageIdentityOf(
 
 namespace {
 
-// A refusal to resume, for `why`: kInvalidArgument.
-Error NotResumable(std::string_view why) {
-  return {ErrorCode::kInvalidArgument,
-          std::format("the checkpoint cannot be resumed: {}", why)};
-}
-
 // Where the run of `request`, whose checkpoints are `checkpoints`, and
 // which `identity` is, starts: at its first frame, or, when it resumes, at
 // its checkpoint's frame, taking up the checkpoint's frames in progress.
-// Fails as reading the checkpoint does, and with kInvalidArgument when the
-// checkpoint is not of this run, or its frames are not among the run's.
+// Fails, as NotResumable, when the checkpoint cannot be read, is not of
+// this run, or its frames are not among the run's.
 std::expected<RunStartAt, Error> StartOf(
     const RunRequest& request, const RunCheckpoints& checkpoints,
     const resume::CheckpointIdentity& identity) {
@@ -2610,7 +2626,7 @@ std::expected<RunStartAt, Error> StartOf(
   }
   auto stored = resume::ReadCheckpoint(checkpoints.path);
   if (!stored.has_value()) {
-    return std::unexpected(stored.error());
+    return std::unexpected(NotResumable(stored.error().message()));
   }
   if (auto same = resume::CheckSameRun(*stored, identity); !same.has_value()) {
     return std::unexpected(NotResumable(same.error().message()));
@@ -2621,10 +2637,15 @@ std::expected<RunStartAt, Error> StartOf(
   if (!first.has_value()) {
     return std::unexpected(NotResumable(first.error().message()));
   }
-  const std::optional<double> oldest = stored->frames.front().frame;
-  UMBRA_LOG_INFO(kCluster, "Resuming the run from its checkpoint, at {}",
-                 oldest.has_value() ? std::format("frame {}", *oldest)
-                                    : std::string("the default time"));
+  const render::CheckpointFrame& oldest = stored->frames.front();
+  UMBRA_LOG_INFO(kCluster,
+                 "Resuming the run in '{}' from its checkpoint, at {}, which "
+                 "holds {}",
+                 request.directory,
+                 oldest.frame.has_value()
+                     ? std::format("frame {}", *oldest.frame)
+                     : std::string("the default time"),
+                 HeldPasses(oldest));
   return RunStartAt{
       .frame = static_cast<std::uint32_t>(*first),
       .resumed = std::move(stored->frames),
