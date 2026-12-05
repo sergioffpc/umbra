@@ -1,5 +1,9 @@
 # Every light lights everything: no light or shadow linking
 
+This decision is superseded by
+docs/adr/0041-lights-link-and-prims-choose-their-rays.md: lights honor
+their linking, and prims choose the rays that see them.
+
 USD lets a light restrict what it affects with two collections of
 `UsdLuxLightAPI`: `lightLink`, the prims it illuminates, and `shadowLink`,
 the prims that cast its shadows. Both are artistic controls with no physical

@@ -1,5 +1,10 @@
 # Lights are physical: no artistic light controls
 
+Light and shadow linking, which docs/adr/0009-lights-light-everything.md
+left out, are honored since
+docs/adr/0041-lights-link-and-prims-choose-their-rays.md; the controls
+this decision leaves out stay out.
+
 UsdLux gives its lights controls with no physical counterpart, besides
 light and shadow linking (docs/adr/0009-lights-light-everything.md):
 
