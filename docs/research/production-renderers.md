@@ -59,7 +59,7 @@ code and the GitHub issues:
 | Nested dielectrics | Resolves overlapping refractive volumes, such as liquid in a glass, by a priority per object. | [✓][M] §3.4 (volume priorities) | [✓][rm-nested] | [✓][a-nested] | ISSUE #592 |
 | Stochastic opacity and cutouts | Lets rays pass through a surface with a probability from its opacity or presence, as for leaves cut from cards. | [✓][M] §3.4 (transparency for occlusion rays) | [✓][rm-presence] | [✓][a-opacity] | ISSUE #593 |
 | Path regularisation | Raises lobe roughness along a path, or blurs indirect speculars, trading bias for less caustic noise. | [✓][M] §4 | [✓][rm-unified] (`specularCurvatureFilter`) | [✓][a-adv] (Indirect Specular Blur) | MISSING |
-| Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | ISSUE #600 |
+| Sample clamping, firefly rejection | Caps a sample's radiance, or rejects outliers as they are splatted, to remove fireflies at the cost of bias. | [✓][M] §3.3 (density-based outlier rejection) | [✓][rm-unified] (`directClamp`, `indirectClamp`) | [✓][a-clamp] | RULED OUT (biases the image on purpose; decided by the maintainer) |
 | NaN and infinity suppression | Drops samples that are NaN or infinite before they reach the image, and reports them. | — | [✓][rm-unified] (`suppressNaNs`), [✓][rm-sanitizer] | — | ISSUE #600 |
 | Per-object caustics control | Turns caustics on or off for one object. | — | [✓][rm-272] | — | RULED OUT (as [ADR 0009][adr9]: an artistic control with no physical counterpart; confirmed by the maintainer) |
 | Baking to textures or point clouds | Renders patterns or illumination into textures instead of an image. | — | [✓][rm-bake], [✓][rm-bakeillum] | [✓][a-gpu] (`uv_camera`) | MISSING |
@@ -374,12 +374,13 @@ temporal tools.
 **Who has it.** RenderMan ([`dPdtime`][rm-aov]), Arnold ([motion vector][a-motionvector]).
 **Depends on.** Nothing (first hit). It sits beside #550 and #97.
 
-### 17.10 Firefly suppression and NaN guards (#600)
+### 17.10 NaN and infinity guards (#600)
 
-**What.** An optional clamp on indirect sample radiance, off by default, and
-an unconditional guard that drops NaN and infinite samples, counted in the
-stats. Manuka instead rejects outliers by density when splatting.
-**Who has it.** Manuka ([§3.3][M]), RenderMan ([clamps, `suppressNaNs`][rm-unified]), Arnold ([clamping][a-clamp]).
+**What.** An unconditional guard that drops NaN and infinite samples before
+they reach the film, counted in the stats, so that one bad sample cannot
+poison a pixel's running mean. The firefly clamp beside it in other
+renderers is judged not sensible below.
+**Who has it.** RenderMan ([`suppressNaNs`][rm-unified], [sanitizer][rm-sanitizer]).
 **Depends on.** #102. #71 reports the counts.
 
 ### 17.11 Render time limit (#601)
@@ -460,6 +461,10 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 
 - **Path regularisation, indirect specular blur**: biases the image on
   purpose. Try #28, #583 and #587 first.
+- **Sample clamping and firefly rejection**: biases the image on purpose,
+  as path regularisation does; decided by the maintainer. Fireflies are
+  for better sampling to remove (#28, #583, #587) and the denoiser to
+  hide.
 - **Baking to textures**: produces assets, not images, so it is outside a
   renderer of USD shots.
 - **Gobos and cookies**: no UsdLux schema; the physical equivalent, a
