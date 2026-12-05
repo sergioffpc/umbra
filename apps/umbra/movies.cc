@@ -17,7 +17,8 @@
 //    gives every run the same directory, which is listed once.
 // 3. It names the movie after the pattern's file name, without its
 //    extension, its tokens and the separators around them, and checks that
-//    no two products share one and that none exists without --overwrite.
+//    no two products share one. Once every movie is planned, it checks that
+//    none exists, naming each one that does: a movie is never replaced.
 
 #include "movies.h"
 
@@ -29,6 +30,7 @@
 #include <format>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -40,7 +42,6 @@
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
-#include "umbra/resume/run_directory.h"
 
 namespace umbra {
 namespace {
@@ -440,11 +441,9 @@ std::expected<PlannedMovie, Error> PlanMovie(
   };
 }
 
-// Checks that `movie` neither shares its file with one of `planned` nor
-// replaces a file unless `overwrite` says so.
+// Checks that `movie` shares its file with none of `planned`.
 std::expected<void, Error> CheckMovieFile(
-    const PlannedMovie& movie, const std::vector<PlannedMovie>& planned,
-    resume::Overwrite overwrite) {
+    const PlannedMovie& movie, const std::vector<PlannedMovie>& planned) {
   for (const PlannedMovie& other : planned) {
     if (other.file == movie.file) {
       return std::unexpected(Error(
@@ -454,16 +453,45 @@ std::expected<void, Error> CheckMovieFile(
                       other.product, movie.product, movie.file.string())));
     }
   }
-  std::error_code error;
-  if (overwrite == resume::Overwrite::kNo &&
-      std::filesystem::exists(movie.file, error)) {
+  return {};
+}
+
+// Checks that none of `movies` exists, since a movie is never replaced:
+// fails with kInvalidArgument naming every one that does and saying to
+// delete it, and with kUnavailable when one cannot be checked.
+std::expected<void, Error> CheckNoMovieExists(
+    const std::vector<PlannedMovie>& movies) {
+  std::vector<std::string> existing;
+  for (const PlannedMovie& movie : movies) {
+    std::error_code error;
+    const bool exists = std::filesystem::exists(movie.file, error);
+    if (error != std::error_code()) {
+      return std::unexpected(
+          Error(ErrorCode::kUnavailable,
+                std::format("encode: cannot check '{}': {}",
+                            movie.file.string(), error.message())));
+    }
+    if (exists) {
+      existing.push_back(std::format("'{}'", movie.file.string()));
+    }
+  }
+  if (existing.empty()) {
+    return {};
+  }
+  if (existing.size() == 1) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
-              std::format("encode: '{}' exists; give --overwrite to encode it "
-                          "again",
-                          movie.file.string())));
+              std::format("encode: the movie {} exists; delete it to encode "
+                          "it again",
+                          existing.front())));
   }
-  return {};
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format(
+          "encode: the movies {} exist; delete them to encode them "
+          "again",
+          std::ranges::to<std::string>(
+              existing | std::views::join_with(std::string_view(", "))))));
 }
 
 }  // namespace
@@ -471,7 +499,7 @@ std::expected<void, Error> CheckMovieFile(
 std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     const delegate::RenderPlan& plan, std::string_view scene,
     const std::filesystem::path& settings,
-    std::span<const std::filesystem::path> runs, resume::Overwrite overwrite) {
+    std::span<const std::filesystem::path> runs) {
   const std::vector<Product> products = ProductsWithFrames(plan, scene);
   if (products.empty()) {
     return std::unexpected(
@@ -486,11 +514,13 @@ std::expected<std::vector<PlannedMovie>, Error> PlanMovies(
     if (!movie.has_value()) {
       return std::unexpected(movie.error());
     }
-    if (auto checked = CheckMovieFile(*movie, movies, overwrite);
-        !checked.has_value()) {
+    if (auto checked = CheckMovieFile(*movie, movies); !checked.has_value()) {
       return std::unexpected(checked.error());
     }
     movies.push_back(std::move(*movie));
+  }
+  if (auto checked = CheckNoMovieExists(movies); !checked.has_value()) {
+    return std::unexpected(checked.error());
   }
   return movies;
 }
