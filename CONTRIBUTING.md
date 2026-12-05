@@ -1013,7 +1013,7 @@ executables and files every case of the run in
   counter, beside the run's suite, label and context.
 
 The macro cases (`forge/bench_macro.py`) render whole scenes with
-`umbra render --stats` and read the phases' figures from its
+`umbra render` and read the phases' figures from its
 `stats.<frame>.json` files (docs/adr/0023-phases-are-timed-and-reported.md);
 they add no timer.
 
@@ -1093,8 +1093,8 @@ machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
 1. On the coordinator, `umbra render scene.usda --cluster=bench
-   --devices=none --stats`, so that every pass is the render node's and
-   every byte crosses the link.
+   --devices=none`, so that every pass is the render node's and every byte
+   crosses the link.
 2. On the render node, `umbra render-node --cluster=bench`, on the same
    network.
 3. Read the `stats.<frame>.json` files in the run directory:

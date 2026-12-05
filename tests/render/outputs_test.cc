@@ -3,7 +3,7 @@
 //
 // Tests of the names of a frame's files, include/umbra/render/outputs.h:
 // the number a frame's files carry, which the implicit product and the
-// report of --stats both write, so that `beauty.0012.exr` and
+// stats report both write, so that `beauty.0012.exr` and
 // `stats.0012.json` sit side by side, and the expansion of a productName's
 // frame tokens.
 

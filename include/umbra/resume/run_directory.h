@@ -11,29 +11,35 @@
 // schedulers (Deadline, OpenCue, Houdini) write a range. A render product's
 // relative productName is resolved against the run directory, its
 // checkpoint is `checkpoint` (include/umbra/resume/checkpoint_file.h), and
-// the report of --stats is one `stats.<frame>.json` per frame. The movie of
+// the stats report is one `stats.<frame>.json` per frame. The movie of
 // each product, of `umbra encode`, is `<product>.mp4` in the settings'
 // directory, `<root>/<scene>/<settings>/`, since it joins the frames of
 // every run directory there.
 //
 // The frames are part of a run's identity, as its checkpoint already says:
-// --resume refuses a checkpoint of other frames. In the path too, the tasks
-// of a render farm that each render frames of their own of one scene and
-// settings, under one root on a shared disk, each get a run directory, a
-// checkpoint and a report of their own, and never refuse or delete each
+// a run refuses to resume a checkpoint of other frames. In the path too,
+// the tasks of a render farm that each render frames of their own of one
+// scene and settings, under one root on a shared disk, each get a run
+// directory, a checkpoint and a report of their own, and never refuse each
 // other's. The name follows from the command line, and from the stage for
-// a run without --frames, so that --resume and `umbra encode` find the
-// directory again.
+// a run without --frames, so that running the command again and
+// `umbra encode` find the directory again.
 //
-// A run directory belongs to umbra: a run starts only in an empty or
-// missing one, and --overwrite deletes everything in it first, only once
-// the run has nothing left to fail but its frames, so that a run that
-// cannot start leaves the previous one's files as they were. --resume
-// continues the run whose checkpoint is there instead, keeping its files.
-// umbra keeps no list of the files a run wrote, so any file there, a user's
-// included, means a run was there. A run directory with a checkpoint holds a
-// run that has not completed: it is suspended, failed or still rendering,
-// and `umbra encode` makes no movie of its frames.
+// A run directory's contents decide what a run does
+// (docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md):
+//
+// - missing or empty, the run renders from its first frame;
+// - holding a checkpoint, the run resumes from it, keeping the frames
+//   written before it;
+// - holding anything else, the run is refused before anything slow.
+//
+// umbra keeps no list of the files a run wrote, so it cannot tell an
+// earlier run's finished frames from a user's files, nor from the frames of
+// a run that crashed before its first checkpoint, and it deletes none of
+// them: the refusal names the directory and says to remove it to render
+// again. A run directory with a checkpoint holds a run that has not
+// completed: it is suspended, failed or still rendering, and `umbra encode`
+// makes no movie of its frames.
 //
 // A product's productName may hold a frame token ($F, $F4 or $FF), which
 // the render expands for each frame: see ExpandFrame in
@@ -124,37 +130,49 @@ struct RunFrames {
 [[nodiscard]] std::expected<void, core::Error> CheckFrameTokens(
     std::span<const render::PlannedProduct> products, std::uint64_t frames);
 
-// What a run does with a run directory that holds files.
-enum class Overwrite : std::uint8_t {
-  // Refuses to start.
-  kNo,
-  // Deletes everything in it, then starts (--overwrite).
-  kYes,
+// What a run does in its run directory, as ClassifyRunDirectory finds it.
+enum class RunDirectoryState : std::uint8_t {
+  // It is missing or empty: the run renders from its first frame.
+  kEmpty,
+  // It holds a checkpoint: the run resumes from it, once the checkpoint is
+  // known to be of the same run (include/umbra/resume/resume.h).
+  kResumable,
 };
 
-// Checks, before anything slow, that a run can start in `directory`,
-// leaving it as it is: it is missing, or a directory that is empty or that
-// `overwrite` lets the run empty. Fails with kInvalidArgument, naming it and
-// --overwrite, when it holds anything and `overwrite` does not say so, and
-// with kUnavailable when it cannot be read or is not a directory.
-[[nodiscard]] std::expected<void, core::Error> CheckRunDirectory(
-    const std::filesystem::path& directory, Overwrite overwrite);
-
-// Checks, before anything slow, that `directory` holds the checkpoint of a
-// run that --resume can continue. Fails with kInvalidArgument, naming it,
-// when it holds none: its run completed or was cancelled, or none ran
-// there.
-[[nodiscard]] std::expected<void, core::Error> CheckResumable(
+// The advice that ends every refusal of a run directory umbra will not
+// render into, so that each says it in the same words: "remove '<path>' to
+// render again", as in "remove 'renders/shot010/final/1-24' to render
+// again". What a user must decide to lose, umbra never deletes.
+[[nodiscard]] std::string RemoveToRenderAgain(
     const std::filesystem::path& directory);
 
-// Makes `directory` ready for a run, once CheckRunDirectory has accepted it
-// and nothing but the run's frames is left to fail: creates it, with its
-// missing parents, when it does not exist. When it holds anything, deletes
-// everything in it if `overwrite` says so, and otherwise fails with
-// kInvalidArgument, naming it and --overwrite. Fails with kUnavailable when it
-// cannot be read, created or emptied, or is not a directory.
-[[nodiscard]] std::expected<void, core::Error> PrepareRunDirectory(
-    const std::filesystem::path& directory, Overwrite overwrite);
+// The advice that ends `umbra encode`'s refusal of movies that exist, in
+// the words of RemoveToRenderAgain, since umbra never replaces a movie
+// either: "remove 'beauty.mp4' to encode it again", or, for several,
+// "remove 'beauty.mp4', 'albedo.mp4' to encode them again". `movies` holds
+// at least one.
+[[nodiscard]] std::string RemoveToEncodeAgain(
+    std::span<const std::filesystem::path> movies);
+
+// What a run does in `directory`, found before anything slow and leaving
+// it as it is: kEmpty when it is missing or empty, kResumable when it
+// holds a checkpoint, a regular file named kCheckpointFile, whatever else
+// it holds; whether the checkpoint can be resumed is the coordinator's to
+// find. Fails with kInvalidArgument when it holds anything and no
+// checkpoint: the error names it, says why there may be no checkpoint (the
+// run there completed, was cancelled, or ended before its first
+// checkpoint, or the files are not umbra's), and ends with
+// RemoveToRenderAgain. Fails with kUnavailable when it, or its
+// checkpoint's entry, cannot be read, or it is not a directory.
+[[nodiscard]] std::expected<RunDirectoryState, core::Error>
+ClassifyRunDirectory(const std::filesystem::path& directory);
+
+// Creates `directory`, with its missing parents, once ClassifyRunDirectory
+// has accepted it and nothing but the run's frames is left to fail; one
+// that exists is left as it is. Fails with kUnavailable when it cannot be
+// created.
+[[nodiscard]] std::expected<void, core::Error> CreateRunDirectory(
+    const std::filesystem::path& directory);
 
 // The run directories in `settings`, a settings' directory under `root`,
 // whose frames `umbra encode` joins into movies: each subdirectory whose
@@ -162,9 +180,9 @@ enum class Overwrite : std::uint8_t {
 // their last. The run of the default time alone, a still, and every other
 // entry are left out. Fails with kInvalidArgument naming `settings` and
 // the root when it does not exist or holds no run directory of frames, and
-// naming the run directory and suggesting `umbra render --resume` when one
-// holds a checkpoint, its run not completed; with kUnavailable when it
-// cannot be read.
+// naming the run directory and suggesting `umbra render`, which resumes
+// it, when one holds a checkpoint, its run not completed; with kUnavailable
+// when it cannot be read.
 [[nodiscard]] std::expected<std::vector<std::filesystem::path>, core::Error>
 CompletedRuns(const std::filesystem::path& settings, std::string_view root);
 

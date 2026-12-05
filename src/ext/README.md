@@ -130,8 +130,8 @@ converts umbra's JSON value, a tree of plain types whose objects keep their
 members in order, into nlohmann's, and serializes it to one line of compact
 JSON, with bytes that are not UTF-8 replaced by U+FFFD, never thrown on. It
 writes and never parses. nlohmann/json is header-only, so the bridge is
-compiled into umbra and links no library. `apps/umbra` writes the report
-of `--stats` with it.
+compiled into umbra and links no library. `apps/umbra` writes the stats
+report with it.
 
 The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
 DNS-SD for one service instance of `_umbra._tcp.local.`. It encodes the

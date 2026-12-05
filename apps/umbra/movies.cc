@@ -42,6 +42,7 @@
 #include "umbra/core/log.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
+#include "umbra/resume/run_directory.h"
 
 namespace umbra {
 namespace {
@@ -458,10 +459,11 @@ std::expected<void, Error> CheckMovieFile(
 
 // Checks that none of `movies` exists, since a movie is never replaced:
 // fails with kInvalidArgument naming every one that does and saying to
-// delete it, and with kUnavailable when one cannot be checked.
+// remove it, in resume::RemoveToEncodeAgain's words, and with kUnavailable
+// when one cannot be checked.
 std::expected<void, Error> CheckNoMovieExists(
     const std::vector<PlannedMovie>& movies) {
-  std::vector<std::string> existing;
+  std::vector<std::filesystem::path> existing;
   for (const PlannedMovie& movie : movies) {
     std::error_code error;
     const bool exists = std::filesystem::exists(movie.file, error);
@@ -472,26 +474,16 @@ std::expected<void, Error> CheckNoMovieExists(
                             movie.file.string(), error.message())));
     }
     if (exists) {
-      existing.push_back(std::format("'{}'", movie.file.string()));
+      existing.push_back(movie.file);
     }
   }
   if (existing.empty()) {
     return {};
   }
-  if (existing.size() == 1) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("encode: the movie {} exists; delete it to encode "
-                          "it again",
-                          existing.front())));
-  }
-  return std::unexpected(Error(
-      ErrorCode::kInvalidArgument,
-      std::format(
-          "encode: the movies {} exist; delete them to encode them "
-          "again",
-          std::ranges::to<std::string>(
-              existing | std::views::join_with(std::string_view(", "))))));
+  return std::unexpected(
+      Error(ErrorCode::kInvalidArgument,
+            std::format("encode: umbra never replaces a movie; {}",
+                        resume::RemoveToEncodeAgain(existing))));
 }
 
 }  // namespace

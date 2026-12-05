@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Resuming a run from its checkpoint, `umbra render --resume`
-// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md): the checkpoint read
+// Resuming a run from its checkpoint, which `umbra render` does when its
+// run directory holds one
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+// docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md): the
+// checkpoint read
 // back from its file, whose format include/umbra/resume/checkpoint_file.h
 // owns, the check that the run it belongs to is the run the command starts
 // now, and where among the frames to render the resumed run starts.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The report of `umbra render --stats`: one file per frame,
+// The stats report every `umbra render` writes: one file per frame,
 // `stats.<frame>.json` in the run directory
 // (include/umbra/resume/run_directory.h), beside the frame's images, each
 // the coordinator's report of its frame

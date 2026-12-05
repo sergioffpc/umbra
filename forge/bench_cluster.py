@@ -22,7 +22,7 @@ host's network is never touched. That needs unprivileged user namespaces,
 or CAP_SYS_ADMIN as root.
 
 Usage: python3 -m forge.bench_cluster ROOT SCENE [UMBRA_RENDER_OPTION...]
-renders SCENE with ``--stats --root=ROOT`` and the options given, then
+renders SCENE with ``--root=ROOT`` and the options given, then
 stops the render nodes. Its exit status is the coordinator's.
 """
 
@@ -95,7 +95,6 @@ def render(root: str, scene: str, options: Sequence[str]) -> int:
             scene,
             "--devices=none",
             *network,
-            "--stats",
             f"--root={root}",
             *options,
         ]

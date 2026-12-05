@@ -6,6 +6,13 @@ of `--stats` is a file per frame, and `umbra encode` joins the frames of
 every run directory of a scene and settings. The sections below say so
 where they changed; the section "Render farm tasks share a root" gives why.
 
+This decision is revised by
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, under
+which a run directory's contents decide what a run does: missing or empty,
+the run starts; holding a checkpoint, it resumes; holding other files, it
+is refused, with an error that says to remove it. `--overwrite`,
+`--resume` and `--stats` are gone, and every run writes its report.
+
 This decision revises:
 - docs/adr/0012-umbra-is-a-hydra-renderer.md, on where a render product's
   relative name is resolved;

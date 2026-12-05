@@ -1520,7 +1520,7 @@ BENCH = Command(
                     "tier",
                     "run only the cases of a tier: micro, the Google Benchmark"
                     " cases; macro, whole renders of umbra on scenes, measured"
-                    " by --stats",
+                    " by their stats report",
                     choices=bench_module.TIERS,
                 ),
                 value(
@@ -1541,7 +1541,7 @@ BENCH = Command(
                 " renders the scenes generated in build/bench/scenes, and the"
                 " production scenes the environment variable"
                 " UMBRA_BENCH_SCENES names (paths separated by ':', each a USD"
-                " file or a directory of them), with umbra render --stats."
+                " file or a directory of them), with umbra render."
             ),
         ),
         Flavor(

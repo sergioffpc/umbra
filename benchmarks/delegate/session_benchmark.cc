@@ -17,8 +17,8 @@
 // after the first, pays.
 //
 // It adds no timer: the time of an iteration is the sum of the two phases'
-// times as the session measured them, the figures `umbra render --stats`
-// reports (docs/adr/0023-phases-are-timed-and-reported.md). Each iteration
+// times as the session measured them, the figures `umbra render`'s stats
+// report (docs/adr/0023-phases-are-timed-and-reported.md). Each iteration
 // opens a session on a fresh CPU device and renders its first frame with
 // the scene's /Render/open settings, as a render node whose coordinator
 // hands it no pass, so that the commit and the render that follow the sync

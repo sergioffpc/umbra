@@ -15,6 +15,13 @@ its own films, asks no render node for a copy, and holds one frame in it;
 a suspend stops every render node and waits for their films; and a run
 without a cluster that loses its last render node writes the checkpoint
 before it fails.
+It is revised by
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md, under
+which every run writes its checkpoint every 15 minutes, a fixed interval,
+`--no-checkpoint` and `--checkpoint-interval` are gone, and a run resumes
+whenever its run directory holds a checkpoint, without `--resume`; a
+checkpoint of a run that changed is refused and kept, and the error says to
+remove the run directory.
 
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred

@@ -3,9 +3,8 @@
 //
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
-// [--root=<dir>] [--overwrite | --resume] [--stats] [--no-checkpoint]
-// [--checkpoint-interval=<duration>] [--cluster=<name> [--interface=<name>]
-// [--port=<port>] [--cluster-token-file=<path>]] <scene>` renders
+// [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
+// [--cluster-token-file=<path>]] <scene>` renders
 // each frame of the scene (apps/umbra/frames.h) into its run directory
 // (include/umbra/resume/run_directory.h), as the coordinator of a
 // distributed render (include/umbra/coordinator/coordinator.h), on one
@@ -13,9 +12,9 @@
 // Hydra, hands out the sample passes of each product frame to its render
 // nodes, folds the partial films they send back, denoises the products
 // that ask for it through Open Image Denoise, on the CPU, and writes them
-// as OpenEXR files (include/umbra/render/product_file.h); with --stats, it
-// writes each frame's figures to a JSON file of its own
-// (apps/umbra/stats_report.h) in the run directory. With --display, it
+// as OpenEXR files (include/umbra/render/product_file.h), and each frame's
+// figures to a JSON file of its own (apps/umbra/stats_report.h) in the run
+// directory. With --display, it
 // also shows the frames in tev as they render (apps/umbra/tev.h).
 //
 // The render nodes render. `umbra render` forks one of its own, on the
@@ -46,9 +45,13 @@
 // The coordinator chooses how often each render node sends a partial film
 // (include/umbra/coordinator/film_interval.h).
 //
+// The run directory's contents decide what the run does
+// (include/umbra/resume/run_directory.h): a missing or empty one renders
+// from the first frame, one that holds a checkpoint resumes from it, and
+// any other is refused, with an error that says to remove it.
+//
 // While it renders, the coordinator writes a checkpoint of the frame in
-// progress in the run directory every 10 minutes, or every
-// --checkpoint-interval, unless --no-checkpoint, and deletes it once every
+// progress in the run directory every 15 minutes, and deletes it once every
 // frame is written. SIGTERM and SIGTSTP suspend the render: the coordinator
 // hands out no more passes and asks every render node to leave, their films
 // sent, then writes the checkpoint, and umbra exits with 75. SIGINT cancels
@@ -56,11 +59,15 @@
 // deleted, and umbra exits with 130. A second signal ends umbra at once,
 // with 1, leaving the last periodic checkpoint
 // (include/umbra/render/checkpoint.h). The render node of the fork ignores
-// these signals: the coordinator alone acts on them. --resume continues
-// the run whose checkpoint is in the run directory, once it is known to be
-// the same run (include/umbra/resume/resume.h): it skips the frames written
-// before the checkpoint, has the render nodes render only the samples the
-// checkpoint's frame does not hold, and appends to the report.
+// these signals: the coordinator alone acts on them.
+//
+// When the run directory holds a checkpoint, the coordinator first checks
+// that the checkpoint is of this same run (include/umbra/resume/resume.h).
+// If it is not, or cannot be read, umbra refuses to render, keeps the
+// checkpoint, and says to remove the run directory. If it is, the render
+// skips the frames written before the checkpoint, has the render nodes
+// render only the samples the checkpoint's frame does not hold, and
+// replaces the stats file of that frame.
 //
 // 1. Check its options before anything slow, so a usage error costs
 //    nothing: --devices=none without --cluster among them.
@@ -74,15 +81,12 @@
 // 4. Start oneTBB and initialize the libraries. Read the render's plan from
 //    the scene's layers, without their payloads: its frames, refused when
 //    there are several and a product's name has no frame token, and its run
-//    directory, refused when it holds files without --overwrite or
-//    --resume, or holds no checkpoint with --resume. With --cluster, claim
-//    the cluster's name, so that a name taken stops the render before
-//    anything slow.
-// 5. Only then, empty the run directory for --overwrite, or create it,
-//    unless --resume, and open the report of --stats in it, appended to
-//    with --resume, so that a run that cannot start leaves the previous
-//    one's files as they were. From then on, SIGINT, SIGTERM and SIGTSTP
-//    ask the run to stop.
+//    directory, classified as empty or resumable, or refused when it holds
+//    files and no checkpoint. With --cluster, claim the cluster's name, so
+//    that a name taken stops the render before anything slow.
+// 5. Only then, create the run directory, if it is missing, and the
+//    report in it. From then on, SIGINT, SIGTERM and SIGTSTP ask the run to
+//    stop.
 // 6. Coordinate the run, frame after frame, each frame's line of the report
 //    written as its report is made; the coordinator logs each frame's
 //    summary line, and the cluster map at the end
@@ -119,8 +123,8 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
-// PrepareRunDirectory, ParseRunOptions, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
+// ClassifyRunDirectory, ParseClusterOptions).
+inline constexpr std::array<cli::OptionSpec, 11> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, or none for the "
                      "render nodes of --cluster alone (default: all)"),
@@ -140,19 +144,6 @@ inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "
                      "renders)"),
-    cli::FlagOption('\0', "overwrite",
-                    "delete everything in the run directory first"),
-    cli::FlagOption('\0', "resume",
-                    "continue the suspended or failed run whose "
-                    "checkpoint is in the run directory"),
-    cli::FlagOption('\0', "stats",
-                    "also write each frame's figures to "
-                    "stats.<frame>.json in the run directory"),
-    cli::FlagOption('\0', "no-checkpoint",
-                    "write no checkpoint of the frame in progress"),
-    cli::ValueOption('\0', "checkpoint-interval", "duration", {},
-                     "how often to write the checkpoint: 90s, 10m, "
-                     "2h (default: 10m)"),
     kClusterOption,
     kInterfaceOption,
     kPortOption,

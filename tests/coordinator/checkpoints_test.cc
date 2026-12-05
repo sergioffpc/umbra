@@ -136,6 +136,56 @@ TEST_F(CheckpointsTest,
   EXPECT_FALSE(std::filesystem::exists(checkpoint));
 }
 
+// Every run writes its checkpoint every kCheckpointInterval, 15 minutes of
+// the coordinator's clock, unless its request says otherwise. The render
+// node leaves once its film is folded, so that the clock can move on by
+// minutes without the coordinator finding it silent; the run, of a
+// cluster, waits for another, and goes on taking its checkpoints.
+TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
+  EXPECT_EQ(kCheckpointInterval, std::chrono::minutes(15));
+  auto stage = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(stage.has_value());
+  const std::filesystem::path directory = (*stage)->directory();
+  const std::filesystem::path checkpoint = directory / "checkpoint";
+  render::RunControl control;
+  CoordinatorRun run(*std::move(stage), 1, Cluster::kYes,
+                     [&](RunRequest& request) {
+                       request.checkpoints = RunCheckpoints{
+                           .path = checkpoint.string(),
+                           .version = "test",
+                           .commit = "test",
+                       };
+                       request.control = &control;
+                     });
+  FakeRenderNode node(run.network(), 1);
+  ASSERT_TRUE(node.Join().has_value());
+  EXPECT_EQ(node.AwaitFrame(), 0U);
+  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
+  node.SendFilm(0, 0, 1);
+  node.Leave("the test is done with it");
+  EXPECT_EQ(node.Next().kind, MessageKind::kNone);
+
+  // A second short of the interval, none is written, however many rounds
+  // the coordinator makes.
+  run.clock().Advance(kCheckpointInterval - std::chrono::seconds(1));
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  EXPECT_FALSE(std::filesystem::exists(checkpoint));
+  // At the interval, one is.
+  run.clock().Advance(std::chrono::seconds(1));
+  ASSERT_TRUE(AwaitFile(checkpoint));
+
+  // The file is read only once the run has ended, its periodic writer
+  // joined: the suspend waits for it, then writes the checkpoint once more,
+  // of the same passes, since no render node has sent any since.
+  control.Request(render::RunStop::kSuspend);
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
+  // The periodic one and the suspend's: no other.
+  EXPECT_EQ(figures->checkpoints.written, 2U);
+  EXPECT_EQ(PassesIn(checkpoint), PassRanges({{.first = 0, .end = 1}}));
+}
+
 TEST_F(CheckpointsTest,
        ASuspendStopsTheRenderNodesFoldsTheirFilmsAndCheckpoints) {
   auto stage = StageRender::Open(scripted::StageOf(8));
@@ -282,11 +332,34 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   const auto figures = run.Result();
   ASSERT_FALSE(figures.has_value());
-  EXPECT_EQ(figures.error().code(), core::ErrorCode::kInvalidArgument)
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kFailedPrecondition)
       << figures.error().message();
   EXPECT_NE(figures.error().message().find("umbra's version"),
             std::string::npos)
       << figures.error().message();
+  // umbra never deletes a checkpoint it cannot use.
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
+}
+
+// A checkpoint that cannot be read, cut short or overwritten, cannot be
+// resumed either: the run refuses it as it refuses one of another run, and
+// keeps it.
+TEST_F(CheckpointsTest, RefusesToResumeFromACorruptCheckpoint) {
+  auto opened = StageRender::Open(scripted::StageOf(8));
+  ASSERT_TRUE(opened.has_value());
+  const std::filesystem::path directory = (*opened)->directory();
+  std::ofstream(directory / "checkpoint") << "not an OpenEXR file";
+  CoordinatorRun run(
+      *std::move(opened), 1, Cluster::kNo,
+      WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
+  const auto figures = run.Result();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kFailedPrecondition)
+      << figures.error().message();
+  EXPECT_TRUE(figures.error().message().starts_with(
+      "the checkpoint cannot be resumed: "))
+      << figures.error().message();
+  EXPECT_TRUE(std::filesystem::exists(directory / "checkpoint"));
 }
 
 }  // namespace
