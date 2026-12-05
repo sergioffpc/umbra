@@ -54,71 +54,42 @@ class BlocksTest : public testing::Test {
   }
 };
 
-// A render node of 2 devices, given T = 2 s in its run, gets a first block
-// of 2 passes, one per device; then 2 passes a second, measured from its
-// first film, make blocks of 4; then 4 passes in half a second make 8 a
-// second, and a block of 16, cut to the 14 passes left.
+// A render node of 2 devices, whose films cost the coordinator nothing, so
+// that its T stays at 1 s, gets a first block of 2 passes, one per device;
+// then 2 passes a second, measured from its first film, make a block of 2;
+// then 2 passes in a quarter of a second make 8 a second, and blocks of 8,
+// the last cut to the 8 passes left; a film that took no time leaves the
+// rate as it was.
 TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
-  CoordinatorRun run(20, 1, std::chrono::milliseconds(2000));
+  CoordinatorRun run(20, 1);
   FakeRenderNode node(run.network(), 2);
-  const auto joined = node.Join();
-  ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->film_interval, std::chrono::seconds(2));
+  ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
 
   EXPECT_EQ(node.Ask(frame), (Passes{0, 2}));
   run.clock().Advance(std::chrono::milliseconds(1000));
   node.SendFilm(frame, 0, 2);
-  EXPECT_EQ(node.Ask(frame), (Passes{2, 6}));
-  run.clock().Advance(std::chrono::milliseconds(500));
-  node.SendFilm(frame, 2, 6);
-  EXPECT_EQ(node.Ask(frame), (Passes{6, 20}));
-  node.SendFilm(frame, 6, 20);
+  EXPECT_EQ(node.Ask(frame), (Passes{2, 4}));
+  run.clock().Advance(std::chrono::milliseconds(250));
+  node.SendFilm(frame, 2, 4);
+  EXPECT_EQ(node.Ask(frame), (Passes{4, 12}));
+  node.SendFilm(frame, 4, 12);
+  EXPECT_EQ(node.Ask(frame), (Passes{12, 20}));
+  node.SendFilm(frame, 12, 20);
   EXPECT_TRUE(node.NextBlock().IsEmpty());
 
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   ASSERT_EQ(figures->products.size(), 1U);
-  EXPECT_EQ(figures->products.front().films, 3U);
+  EXPECT_EQ(figures->products.front().films, 4U);
 }
 
 // With no rate yet, the first block is one pass per device that fit the
 // frame: a render node of 3 devices, one of which sits the frame out, gets
 // 2 passes.
-// T is the loopback's for a render node on the coordinator's machine, and
-// the network's for one beyond it: its films come less often, and its
-// blocks are sized to keep it busy that long.
-TEST_F(BlocksTest, ARenderNodeBeyondTheLoopbackIsGivenTheNetworksT) {
-  CoordinatorRun run(20, 1, std::chrono::milliseconds(2000), Cluster::kNo,
-                     [](RunRequest& request) {
-                       request.network_film_interval = std::chrono::seconds(4);
-                     });
-  run.network().SetPeerAddress({10, 0, 0, 5});
-  FakeRenderNode node(run.network(), 2);
-  const auto joined = node.Join();
-  ASSERT_TRUE(joined.has_value());
-  EXPECT_EQ(joined->film_interval, std::chrono::seconds(4));
-  const std::uint32_t frame = node.AwaitFrame();
-
-  EXPECT_EQ(node.Ask(frame), (Passes{0, 2}));
-  run.clock().Advance(std::chrono::milliseconds(1000));
-  node.SendFilm(frame, 0, 2);
-  EXPECT_EQ(node.Ask(frame), (Passes{2, 10}));
-  node.SendFilm(frame, 2, 10);
-  for (std::uint32_t first = 10; first < 20;) {
-    const Passes block = node.Ask(frame);
-    ASSERT_EQ(block.first, first);
-    node.SendFilm(frame, block.first, block.second);
-    first = block.second;
-  }
-  EXPECT_TRUE(node.NextBlock().IsEmpty());
-  EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
-  ASSERT_TRUE(run.Result().has_value());
-}
-
 TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
-  CoordinatorRun run(4, 1, std::chrono::milliseconds(1000));
+  CoordinatorRun run(4, 1);
   FakeRenderNode node(run.network(), 3, 1);
   ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
@@ -136,7 +107,7 @@ TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
 // A rate never falls below a pass per block: a render node of 1 device
 // that took 2.5 s over its first pass, with T = 1 s, gets blocks of 1.
 TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
-  CoordinatorRun run(3, 1, std::chrono::milliseconds(1000));
+  CoordinatorRun run(3, 1);
   FakeRenderNode node(run.network(), 1);
   ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
@@ -158,7 +129,7 @@ TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
 // T = 1 s; at frame 1 its first block is 2 passes, the rate of the same
 // product at the frame before, not 1 for its device.
 TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
-  CoordinatorRun run(4, 2, std::chrono::milliseconds(1000));
+  CoordinatorRun run(4, 2);
   FakeRenderNode node(run.network(), 1);
   ASSERT_TRUE(node.Join().has_value());
 
@@ -191,7 +162,7 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
 // block, whichever asks; their films make the frame whole, and once they
 // have folded, both are told the product has no pass left.
 TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
-  CoordinatorRun run(3, 1, std::chrono::milliseconds(1000));
+  CoordinatorRun run(3, 1);
   FakeRenderNode first(run.network(), 1, 0, "render-01");
   FakeRenderNode second(run.network(), 1, 0, "render-02");
   ASSERT_TRUE(first.Join().has_value());
@@ -224,7 +195,7 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
 // until the frame's films are folded, when it is told that none is left,
 // and the next frame is announced, whose passes it then gets.
 TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
-  CoordinatorRun run(2, 2, std::chrono::milliseconds(1000));
+  CoordinatorRun run(2, 2);
   FakeRenderNode node(run.network(), 2);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
@@ -247,7 +218,7 @@ TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
 // that frame in its run, is announced it once accepted, and takes passes
 // of it beside the render node that rendered the first.
 TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
-  CoordinatorRun run(4, 2, std::chrono::milliseconds(1000));
+  CoordinatorRun run(4, 2);
   FakeRenderNode first(run.network(), 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
@@ -285,7 +256,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
 // A render node that joins mid-frame, while passes are left, gets a block
 // of the frame in progress at its first request.
 TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
-  CoordinatorRun run(4, 1, std::chrono::milliseconds(1000));
+  CoordinatorRun run(4, 1);
   FakeRenderNode first(run.network(), 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
@@ -320,8 +291,7 @@ std::unique_ptr<CoordinatorRun> TwoProductRun(std::uint32_t samples) {
     ADD_FAILURE() << stage.error().message();
     return nullptr;
   }
-  return std::make_unique<CoordinatorRun>(*std::move(stage), 1,
-                                          std::chrono::milliseconds(1000));
+  return std::make_unique<CoordinatorRun>(*std::move(stage), 1);
 }
 
 // The product frame and passes of `block`, as a test compares them.

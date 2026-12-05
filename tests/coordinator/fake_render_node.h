@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -292,6 +293,7 @@ class FakeRenderNode {
     return read.value_or(remote::PassBlock{
         .product = {.frame = 0, .product = 0},
         .passes = {.first = 0, .end = 0},
+        .film_interval = remote::kFirstFilmInterval,
     });
   }
 
@@ -332,6 +334,36 @@ class FakeRenderNode {
     }};
     EXPECT_TRUE(
         remote::SendFilm(*control(), product, ranges, planes).has_value());
+  }
+
+  // Says a partial film of frame `frame` holding passes [first, end) is
+  // due, and once the coordinator lets it, moves `clock`, the
+  // coordinator's, on by `cost` before it sends it: the film costs the
+  // coordinator `cost`, from its grant to its fold. It beats every 2 s of
+  // the clock meanwhile, so that the coordinator does not hold it silent.
+  void SendFilmCosting(std::uint32_t frame, std::uint32_t first,
+                       std::uint32_t end, ManualClock& clock,
+                       std::chrono::milliseconds cost) {
+    const remote::ProductFrame product{.frame = frame, .product = 0};
+    EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
+                    .has_value());
+    EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    constexpr std::chrono::milliseconds kBeat{2000};
+    for (std::chrono::milliseconds left = cost; left.count() > 0;
+         left -= kBeat) {
+      clock.Advance(std::min(left, kBeat));
+      Beat(frame);
+    }
+    std::vector<float> means(kFloats, 0.5F);
+    const std::array planes = {device::FilmVar{
+        .source = device::VarSource::kColor,
+        .pixels = means,
+        .channels = 4,
+    }};
+    EXPECT_TRUE(remote::SendFilm(
+                    *control(), product,
+                    device::PassRanges{{.first = first, .end = end}}, planes)
+                    .has_value());
   }
 
   // Says a partial film of frame `frame` holding passes [first, end) is
@@ -455,13 +487,11 @@ class FakeRenderNode {
 using Configure = std::function<void(RunRequest&)>;
 
 // The coordinator's run of the stage with `samples` samples per pixel, of
-// `frames` frames, with T `film_interval`, on a thread of its own, as the
-// test's render node joins it, its request changed by `configure`, if
-// set.
+// `frames` frames, on a thread of its own, as the test's render node joins
+// it, its request changed by `configure`, if set.
 class CoordinatorRun {
  public:
   CoordinatorRun(std::uint32_t samples, std::size_t frames,
-                 std::chrono::milliseconds film_interval,
                  Cluster cluster = Cluster::kNo,
                  const Configure& configure = {}) {
     auto stage = StageRender::Open(StageOf(samples));
@@ -469,16 +499,15 @@ class CoordinatorRun {
       ADD_FAILURE() << stage.error().message();
       return;
     }
-    Start(*std::move(stage), frames, film_interval, cluster, configure);
+    Start(*std::move(stage), frames, cluster, configure);
   }
 
   // A run of `stage`, a run's before, as the constructor above makes one:
   // the same scene, in the same directory.
   CoordinatorRun(std::shared_ptr<StageRender> stage, std::size_t frames,
-                 std::chrono::milliseconds film_interval,
                  Cluster cluster = Cluster::kNo,
                  const Configure& configure = {}) {
-    Start(std::move(stage), frames, film_interval, cluster, configure);
+    Start(std::move(stage), frames, cluster, configure);
   }
 
   // How the run ended, once it has.
@@ -498,8 +527,7 @@ class CoordinatorRun {
  private:
   // Starts the run of `stage`, as the constructors say.
   void Start(std::shared_ptr<StageRender> stage, std::size_t frames,
-             std::chrono::milliseconds film_interval, Cluster cluster,
-             const Configure& configure) {
+             Cluster cluster, const Configure& configure) {
     stage_ = std::move(stage);
     const std::filesystem::path out = stage_->directory() / "cluster";
     std::filesystem::create_directories(out);
@@ -508,7 +536,6 @@ class CoordinatorRun {
         .settings = {},
         .directory = out.string(),
         .frames = std::vector<std::optional<double>>(frames),
-        .film_interval = film_interval,
         .display = nullptr,
         .writing = {},
         .frame_ended = {},

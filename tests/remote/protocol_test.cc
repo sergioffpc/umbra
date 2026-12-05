@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <vector>
@@ -55,7 +56,6 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
       .scene = "/shots/010/scene.usda",
       .settings = "/Render/final",
       .time_codes = {std::nullopt, 1001.0, 1001.5},
-      .film_interval = std::chrono::duration<double>(30.0),
       .current_frame = 2,
   };
   ASSERT_TRUE(Send(*pair.coordinator, sent).has_value());
@@ -65,7 +65,6 @@ TEST(ProtocolTest, ARunReadsBackAsSent) {
   EXPECT_EQ(run->scene, sent.scene);
   EXPECT_EQ(run->settings, sent.settings);
   EXPECT_EQ(run->time_codes, sent.time_codes);
-  EXPECT_EQ(run->film_interval, sent.film_interval);
   EXPECT_EQ(run->current_frame, 2U);
 }
 
@@ -345,11 +344,45 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   EXPECT_EQ(arrived, expected);
 }
 
+// A block carries the T its size was computed with, which the render node
+// schedules its films by; one of no T, or of a T that is not a positive
+// number, does not read.
+TEST(ProtocolTest, ABlockReadsBackWithItsFilmInterval) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  ASSERT_TRUE(Send(*pair.coordinator,
+                   PassBlock{.product = {.frame = 3, .product = 1},
+                             .passes = {.first = 4, .end = 6},
+                             .film_interval = std::chrono::milliseconds(12500)})
+                  .has_value());
+  const auto block = ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+  ASSERT_TRUE(block.has_value()) << block.error().message();
+  EXPECT_EQ(block->product, (ProductFrame{.frame = 3, .product = 1}));
+  EXPECT_EQ(block->passes.first, 4U);
+  EXPECT_EQ(block->passes.end, 6U);
+  EXPECT_EQ(block->film_interval, std::chrono::duration<double>(12.5));
+
+  for (const double interval :
+       {0.0, -1.0, std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN()}) {
+    ASSERT_TRUE(Send(*pair.coordinator,
+                     PassBlock{.product = {.frame = 0, .product = 0},
+                               .passes = {.first = 0, .end = 1},
+                               .film_interval =
+                                   std::chrono::duration<double>(interval)})
+                    .has_value());
+    const auto refused =
+        ReadBlock(Next(*pair.render_node, MessageKind::kBlock));
+    ASSERT_FALSE(refused.has_value()) << interval;
+    EXPECT_EQ(refused.error().code(), core::ErrorCode::kInvalidArgument);
+  }
+}
+
 TEST(ProtocolTest, RefusesAPayloadOfTheWrongLength) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
   ASSERT_TRUE(
       Send(*pair.coordinator, PassBlock{.product = {.frame = 0, .product = 0},
-                                        .passes = {.first = 4, .end = 6}})
+                                        .passes = {.first = 4, .end = 6},
+                                        .film_interval = kFirstFilmInterval})
           .has_value());
   std::vector<std::byte> payload = Next(*pair.render_node, MessageKind::kBlock);
   const auto block = ReadBlock(payload);

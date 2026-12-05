@@ -40,12 +40,20 @@
 //   too-few-passes   the frame had fewer passes than devices it fit, and
 //                    its render took a second or more: some devices had
 //                    nothing to render
+//   film-interval    keeping a render node's films within the
+//                    coordinator's budget for them needed a film interval
+//                    beyond the longest, at which it was held: its films
+//                    took more of the coordinator's time than the budget
 //
 // On a distributed render the coordinator evaluates them all
 // (include/umbra/coordinator/coordinator.h): the first four once for
 // itself and once per render node, on that render node's own figures and
-// system, network-buffer and retransmissions once per render node's
-// connection, and too-few-passes once per frame.
+// system, network-buffer, retransmissions and film-interval once per
+// render node's connection, and too-few-passes once per frame.
+// film-interval's two figures are of the run alone, the budget's T and
+// the bound that held it, since what it finds is umbra's own choice
+// (include/umbra/coordinator/film_interval.h); it fires with no threshold
+// of its own.
 //
 // A remedy gives a value only when the value follows from what umbra
 // measured: a memory limit from the peak RSS and the limit reached, a CPU
@@ -174,6 +182,33 @@ struct PassSpread {
 // The too-few-passes hint of `spread`; none when the frame has as many
 // passes as devices, or took less than a second.
 [[nodiscard]] std::optional<Hint> TooFewPassesHint(const PassSpread& spread);
+
+// A render node's films against the coordinator's budget for them, as the
+// film-interval rule reads them: see
+// include/umbra/coordinator/film_interval.h.
+struct FilmBudget {
+  // The render node, by its host's name.
+  std::string render_node;
+  // The mean time of its films over the frame, from the coordinator's
+  // grant to their fold whole, and of that, the time folding them; the
+  // rest is receiving them, over the network or the loopback.
+  PhaseTime film{};
+  PhaseTime fold{};
+  // The longest film interval the budget asked for it over the frame, and
+  // the render nodes it was asked among.
+  PhaseTime wanted{};
+  std::uint64_t render_nodes = 0;
+  // The longest film interval there is, at which it was held.
+  PhaseTime longest{};
+  // The share of the coordinator's time the films may take, from 0 to 1.
+  double budget = 0.0;
+  // The frames of the run.
+  std::uint64_t frames = 0;
+};
+
+// The film-interval hint of `budget`; none when the interval it asked for
+// is within the longest, or it measured no film.
+[[nodiscard]] std::optional<Hint> FilmIntervalHint(const FilmBudget& budget);
 
 // Whether `hint` is the same finding as `other`, about the same thing,
 // though its figures may differ: the run writes each finding once.

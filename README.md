@@ -443,11 +443,12 @@ instead.
 
 Each render product of each frame opens as an image in tev, named after its
 file and with the channels of its OpenEXR file, one layer per render var
-(`color`, `albedo`, `normal`, …). It shows the whole image about once a
-second, each time the coordinator gathers what its render nodes rendered,
-the mean of the samples gathered so far, until every sample is in; on a
-cluster, as often as the render nodes send theirs (`--film-interval`). A
-denoised var shows black until the frame is written. The OpenEXR files are
+(`color`, `albedo`, `normal`, …). It shows the whole image each time the
+coordinator gathers what a render node rendered, the mean of the samples
+gathered so far, until every sample is in: about once a second on one
+machine, and on a cluster as often as the render nodes send theirs, which
+the coordinator chooses (see [Clusters](#clusters)). A denoised var shows
+black until the frame is written. The OpenEXR files are
 written as usual.
 
 A tev that listens elsewhere is named in full, as `--display=tev:<host>` or
@@ -524,7 +525,8 @@ checkpoint after a suspend or a failure, so the next render into it needs
 `--resume` or `--overwrite`.
 
 On a cluster, the checkpoint holds what every render node has sent the
-coordinator, up to 30 s behind the render by default (`--film-interval`).
+coordinator, at most a minute behind the render (see
+[Clusters](#clusters)).
 When the render suspends, every render node finishes the samples it holds,
 sends the coordinator what it rendered, which goes into its checkpoint, and
 looks for the next coordinator, as at the end of any render.
@@ -629,14 +631,21 @@ Render node 2 (render-02) joined, with 2 devices
 ```
 
 Each render node asks the coordinator for samples as its devices need
-them, and sends back what they rendered every second when it is on the
-coordinator's machine, every 30 seconds when it is on another, which
-`--film-interval=<this machine>,<another>` on `umbra render` changes, in
-seconds (`--film-interval=2,60`; one value sets both). A shorter interval
-on a network keeps tev and the checkpoint closer behind the render, and
-spends more of the network on images. The coordinator gathers each image
-from them, then denoises and writes it; the images are those one machine
-renders, up to the rounding of the last bits of a float. A render node
+them, and sends back what they rendered every film interval, which the
+coordinator chooses for each render node as it goes: the shortest that
+keeps the images of every render node within a tenth of the coordinator's
+time, from one second to a minute. A render node starts at a second, and
+the coordinator measures what each of its images costs it, from letting
+it go to folding it into its own, receiving it over the network included:
+with 4 render nodes whose images cost 0.3 s each, each sends one every
+12 s; with images of a few milliseconds, as on one machine, every second.
+A shorter interval keeps tev and the checkpoint closer behind the render.
+`umbra render --stats` reports each render node's, and a cluster whose
+images would need more than a minute ends with the `film-interval` hint
+(see [Hints at the end of a run](#hints-at-the-end-of-a-run)).
+The coordinator gathers each image from them, then denoises and writes it;
+the images are those one machine renders, up to the rounding of the last
+bits of a float. A render node
 started by hand on the coordinator's machine connects to it over the
 loopback, as the one `umbra render` starts does.
 
@@ -952,6 +961,7 @@ reading:
  "render_nodes": [
    {"number": 1, "host": "render-01", "passes": 384, "films": 31,
     "received_bytes": 1029701632, "rate": 12.8, "passes_returned": 0,
+    "film_interval_seconds": 12.0, "film_seconds": 0.31,
     "load": {"seconds": 0.412, "layers": 3, "prims": 1204, "layer_bytes": 1288490,
              "fileless_layers": 1, "blocked_seconds": 0.002, "major_faults": 12,
              "read_bytes": 0, "written_bytes": 0},
@@ -970,6 +980,7 @@ reading:
     "scene_file_system": null},
    {"number": 2, "host": "render-02", "passes": 128, "films": 9,
     "received_bytes": 303038464, "rate": 4.3, "passes_returned": 6,
+    "film_interval_seconds": 12.0, "film_seconds": 0.29,
     "lost": true, "reason": "its connection closed"}]}
 ```
 
@@ -1010,6 +1021,8 @@ name gives its unit: `…_bytes` in bytes, `seconds` in seconds.
 | `render_nodes[].received_bytes` | The bytes the coordinator received from it over the frame: its films, mostly. |
 | `render_nodes[].rate` | Its passes per second, as its films measured it; null before one did. |
 | `render_nodes[].passes_returned` | The passes it held that returned as it went, to be rendered again. |
+| `render_nodes[].film_interval_seconds` | Its film interval over the frame, how often it sent the coordinator what it rendered, as the coordinator chose it: the mean over the blocks of samples it was handed; null when it was handed none. |
+| `render_nodes[].film_seconds` | What each image it sent cost the coordinator over the frame, from letting it go to folding it whole, receiving it included: the mean over its images; null when none was folded. |
 | `render_nodes[].lost`, `reason` | Present only for a render node lost during the frame, its connection closed or silent: `true`, and why. Such an entry holds only the fields above, the coordinator's measures, since the render node sent no figures of the frame. |
 | `render_nodes[].left` | Why it left during the frame, cleanly; absent when it stayed. |
 | `render_nodes[].load.seconds` | The time of its loading the stage; `load` comes with the first frame the render node rendered only. |
@@ -1070,7 +1083,7 @@ A render that waited on something outside umbra ends with hints: each says
 what held the render back, the figures that show it, and which setting of
 the system would lift it. On a distributed render the coordinator reads them
 all: those of a machine once for itself and once for each render node, from
-the figures it sent, each then naming it, those of the network once for
+the figures it sent, each then naming it, those of the network and `film-interval` once for
 each render node's connection, and `too-few-passes` once per frame. They come after the render's summary, and on a distributed render after the cluster map, at info,
 each once however many frames fired it, and each line starts with `hint:`,
 its remedy indented under it:
@@ -1095,6 +1108,7 @@ them:
 | `write-io` | Writing a product was blocked on IO half its time or more. | As `load-io`, for the file written; on a disk, `w_await`. |
 | `network-buffer` | A render node's devices waited for passes, while a film of theirs was still being sent, 10% of their render time or more, while the render node's kernel or the coordinator's caps the connection's buffer below the size umbra wants for it. | The kernel's limits raised to that size, on the coordinator's machine and the render node's: `sysctl -w net.core.rmem_max=6250000 net.core.wmem_max=6250000`. |
 | `retransmissions` | 1% or more of the TCP segments sent to a render node in the frame, and 100 or more, were sent again. | The commands that find the link's errors: `ethtool -S`, `ip link show` and `tracepath` to the render node. |
+| `film-interval` | Keeping a render node's images within a tenth of the coordinator's time needed a film interval beyond a minute, at which it was held: its images took more of the coordinator's time. Its figures are the image's mean `film_seconds`, of which `fold_seconds` folding it, the rest receiving it, the `film_interval_wanted_seconds` and the `render_nodes` it was chosen among; it says whether receiving or folding took most of an image's time. | For a render of several frames, a render farm: the frames split across machines, or smaller clusters, each rendering its own with `--frames=A..B`. For a render of one frame, fewer render nodes joined to `--cluster`: as many as keep the images within a tenth of the coordinator's time. |
 | `too-few-passes` | The frame had fewer passes, its products' samples per pixel summed, than devices it fit, and its render took a second or more: some devices had nothing to render. Its figures are the `passes`, the `devices` and the `idle_devices`. | Fewer render nodes joined to `--cluster`: as many as suffice, those of the most devices first, from the devices they announced; or the frames spread over machines with `--frames=A..B` on each. |
 
 A remedy gives a value only when it follows from what umbra measured; when

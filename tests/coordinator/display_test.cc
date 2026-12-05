@@ -190,7 +190,6 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
                                       .settings = {},
                                       .directory = out.string(),
                                       .frames = {std::nullopt},
-                                      .film_interval = std::chrono::seconds(1),
                                       .display = &display,
                                       .writing = {},
                                       .frame_ended = {},

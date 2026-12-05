@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How the coordinator computes a render node's T from its film costs. The
+// rule, and why, is in include/umbra/coordinator/film_interval.h.
+//
+// 1. A film's cost folds into its product's smoothed cost: the first sets
+//    it, each later one moves it by α of the difference.
+// 2. C sums the smoothed costs of every product the render node sent a
+//    film of.
+// 3. T = N·C/f, kept as the wanted T, then clamped to the bounds; with no
+//    render node counted, N is taken as 1, the render node itself.
+
+#include "umbra/coordinator/film_interval.h"
+
+#include <Imath/ImathFun.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <ranges>
+
+namespace umbra::coordinator {
+
+FilmInterval FilmIntervalOf(std::chrono::duration<double> cost,
+                            std::size_t render_nodes) {
+  const std::size_t counted = std::max<std::size_t>(render_nodes, 1);
+  const std::chrono::duration<double> wanted =
+      cost * static_cast<double>(counted) / kFilmBudget;
+  return {
+      .interval =
+          std::clamp(wanted, kShortestFilmInterval, kLongestFilmInterval),
+      .wanted = wanted,
+      .cost = cost,
+      .render_nodes = counted,
+  };
+}
+
+void FilmCosts::Add(std::uint32_t product, std::chrono::duration<double> cost) {
+  const auto [smoothed, first] = smoothed_.try_emplace(product, cost.count());
+  if (!first) {
+    smoothed->second =
+        Imath::lerp(smoothed->second, cost.count(), kFilmCostWeight);
+  }
+}
+
+std::optional<std::chrono::duration<double>> FilmCosts::PerInterval() const {
+  if (smoothed_.empty()) {
+    return std::nullopt;
+  }
+  double sum = 0.0;
+  for (const double smoothed : std::views::values(smoothed_)) {
+    sum += smoothed;
+  }
+  return std::chrono::duration<double>(sum);
+}
+
+}  // namespace umbra::coordinator

@@ -25,7 +25,7 @@ Public headers (`include/umbra/coordinator/`):
   (`StageIdentityOf`), refused otherwise, naming what differs: the run,
   the frames one after another,
   the blocks of passes from each product frame's counter, sized by the
-  render node's rate measured from its partial films and T, the films let
+  render node's rate measured from its partial films and its T, the films let
   go one at a time per product and folded as their chunks arrive, the
   display and the progress lines of the product frames, the denoise and
   the products' files of each frame while the next renders; the render
@@ -51,6 +51,11 @@ Public headers (`include/umbra/coordinator/`):
   cut short is discarded with the second film,
   and gives back its passes. It grants one render node at a time the right
   to send a film of the product, the others in the order they asked.
+- `film_interval.h`: `FilmIntervalOf` and `FilmCosts`, how the
+  coordinator chooses each render node's film interval T: each film's cost,
+  from its grant to its fold, smoothed per product, and T = N·C/f, the
+  shortest that keeps the films of the N render nodes within f = 10% of
+  the coordinator's time, from 1 s to 60 s.
 - `frame_report.h`: `FrameReport`, a frame of a distributed render once
   it is over: what the coordinator measured of each render node and the
   figures each sent, its products' writes; its summary line, its hints,

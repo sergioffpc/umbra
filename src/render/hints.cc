@@ -32,6 +32,13 @@
 //    get none, and each pass waits on one device alone: fewer devices,
 //    those of fewer render nodes, render the frame as fast. The remedy
 //    counts the render nodes that suffice, those of the most devices first.
+// 7. film-interval: N render nodes of cost C each per film interval take
+//    N·C/T of the coordinator's time, kept within f by T = N·C/f, which
+//    was beyond the longest, L. Most of a film's time went to receiving it
+//    or to folding it, whichever is more than half. Several frames render
+//    sooner as a render farm, each machine or smaller cluster its own
+//    frames; one frame, with fewer render nodes: at most ⌊N·L/T⌋, at least
+//    1, keep N·C/L within f.
 
 #include "umbra/render/hints.h"
 
@@ -385,6 +392,27 @@ std::string TooFewPassesRemedy(const PassSpread& spread) {
       core::Plural(spread.passes, "pass", "passes"));
 }
 
+// The remedy of the film-interval hint of `budget`, among `nodes` render
+// nodes: a render farm for a run of several frames, fewer render nodes
+// for one.
+std::string FilmIntervalRemedy(const FilmBudget& budget, std::uint64_t nodes) {
+  if (budget.frames > 1) {
+    return "Render the frames as a render farm: split them across machines, "
+           "or smaller clusters, each rendering frames of its own with "
+           "--frames=A..B.";
+  }
+  const auto fewer = std::max<std::uint64_t>(
+      static_cast<std::uint64_t>(
+          std::floor(static_cast<double>(nodes) * budget.longest.count() /
+                     budget.wanted.count())),
+      1);
+  return std::format(
+      "Join fewer render nodes to --cluster: at most {} {} the films within "
+      "{}% of the coordinator's time.",
+      core::FormatCount(fewer), fewer == 1 ? "keeps" : "keep",
+      PercentOf(budget.budget));
+}
+
 // Appends `hint` to `hints`, when there is one.
 void Add(std::vector<Hint>& hints, std::optional<Hint> hint) {
   if (hint.has_value()) {
@@ -463,6 +491,38 @@ std::optional<Hint> TooFewPassesHint(const PassSpread& spread) {
           core::FormatCount(spread.devices), core::FormatCount(idle),
           core::Plural(idle, "device", "devices")),
       .remedy = TooFewPassesRemedy(spread),
+  };
+}
+
+std::optional<Hint> FilmIntervalHint(const FilmBudget& budget) {
+  if (budget.wanted <= budget.longest || budget.film <= PhaseTime{}) {
+    return std::nullopt;
+  }
+  const double fold_share = ShareOf(budget.fold.count(), budget.film.count());
+  const bool folding = fold_share > 0.5;
+  const std::uint64_t nodes = std::max<std::uint64_t>(budget.render_nodes, 1);
+  return Hint{
+      .rule = "film-interval",
+      .render_node = budget.render_node,
+      .figures =
+          {
+              SecondsFigure("film_seconds", budget.film),
+              SecondsFigure("fold_seconds", budget.fold),
+              SecondsFigure("film_interval_wanted_seconds", budget.wanted),
+              CountFigure("render_nodes", nodes),
+          },
+      .finding = std::format(
+          "{}'s films took {} each from the coordinator's grant to their "
+          "fold, {}% of it {}: keeping the films of {} {} within {}% of the "
+          "coordinator's time needs a film interval of {:.0f} s, beyond the "
+          "longest, {:.0f} s, at which it was held.",
+          budget.render_node, core::FormatDuration(budget.film),
+          PercentOf(folding ? fold_share : 1.0 - fold_share),
+          folding ? "folding them" : "receiving them", core::FormatCount(nodes),
+          core::Plural(nodes, "render node", "render nodes"),
+          PercentOf(budget.budget), budget.wanted.count(),
+          budget.longest.count()),
+      .remedy = FilmIntervalRemedy(budget, nodes),
   };
 }
 

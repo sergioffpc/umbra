@@ -43,6 +43,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
+#include "umbra/coordinator/film_interval.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/remote/liveness.h"
@@ -66,9 +67,11 @@ struct Member {
   State state = State::kJoining;
   // The devices that fit the current frame, once it has committed it.
   std::optional<std::uint32_t> fit;
-  // T for it: the loopback's or the network's, by where it connected
-  // from, which its run said.
-  std::chrono::duration<double> film_interval{1.0};
+  // What its films cost the coordinator, and the T chosen for it from
+  // them, which its next block carries
+  // (include/umbra/coordinator/film_interval.h).
+  FilmCosts film_costs;
+  FilmInterval film_interval;
   // When it was last heard from, once accepted.
   std::chrono::steady_clock::time_point heard;
   // Why its connection was closed under it, once it was: a send to it that
@@ -111,15 +114,11 @@ struct MemberEvent {
 class Members {
  public:
   // The render nodes that connect to `listener`, each sent `run`, its
-  // current frame updated by SetCurrentFrame, its T the run's for one
-  // connected over the loopback and `network_film_interval` for one beyond
-  // it, and accepted when its stage's identity is `identity`, their
-  // liveness timed by `clock`; `listener` and `clock` outlive it. Starts
-  // accepting at once.
+  // current frame updated by SetCurrentFrame, and accepted when its
+  // stage's identity is `identity`, their liveness timed by `clock`;
+  // `listener` and `clock` outlive it. Starts accepting at once.
   Members(cluster::Listener& listener UMBRA_LIFETIME_CAPTURE_BY_THIS,
-          remote::RunMessage run,
-          std::chrono::duration<double> network_film_interval,
-          render::StageIdentity identity,
+          remote::RunMessage run, render::StageIdentity identity,
           const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS);
   Members(const Members&) = delete;
   Members& operator=(const Members&) = delete;
@@ -226,7 +225,6 @@ class Members {
 
   cluster::Listener* listener_;
   remote::RunMessage run_;
-  std::chrono::duration<double> network_film_interval_;
   render::StageIdentity identity_;
   const remote::Clock* clock_;
   // When the next heartbeat is due.

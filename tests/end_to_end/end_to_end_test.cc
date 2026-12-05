@@ -768,16 +768,14 @@ TEST_F(EndToEndTest, ADeviceThatIsNoneOfTheMachinesIsAUsageError) {
   EXPECT_TRUE(ended.errors.contains("cpu99")) << ended.errors;
 }
 
-TEST_F(EndToEndTest, AnInvalidFilmIntervalIsAUsageErrorNamingTheOrder) {
+// The coordinator chooses each render node's film interval: the option
+// that set it is gone, unknown like any other.
+TEST_F(EndToEndTest, TheFilmIntervalIsNoOption) {
   const auto scene = WriteScene(StageOf(1, 24, 16, 8));
-  for (const std::string_view value : {"0", "1,", "x", "1,2,3", "-1,30"}) {
-    const Ended ended =
-        Render("run", scene, {std::format("--film-interval={}", value)})
-            ->Wait();
-    EXPECT_EQ(ended.status, 2) << value;
-    EXPECT_TRUE(ended.errors.contains("<loopback>,<network>"))
-        << value << ": " << ended.errors;
-  }
+  const Ended ended = Render("run", scene, {"--film-interval=1,30"})->Wait();
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("unknown option '--film-interval'"))
+      << ended.errors;
 }
 
 // The render node of the fork holds its coordinator's cluster token, here

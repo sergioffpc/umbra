@@ -63,8 +63,11 @@
 //
 // A partial film of a product frame holds the passes its devices rendered
 // since the last one, whole passes only, made by swap and zero
-// (include/umbra/device/host_film.h). It is due once T, the interval the
-// run gives (kRun), has passed since the last one, or since the product
+// (include/umbra/device/host_film.h). It is due once T, the film interval
+// the last block received gave (kBlock; kFirstFilmInterval before the
+// first), which the coordinator chooses
+// (include/umbra/coordinator/film_interval.h), has passed since the last
+// one, or since the product
 // frame started, and a pass has finished since: the first device to
 // finish a batch after T asks every device to hand its film over after
 // the batch it renders, and once it has, the film is said due. When the

@@ -121,8 +121,6 @@ struct RenderRequest {
   // --no-checkpoint.
   std::optional<std::chrono::seconds> checkpoint_interval =
       umbra::kDefaultCheckpointInterval;
-  // T for its render nodes, of --film-interval.
-  umbra::FilmIntervals film_intervals;
   // The cluster it coordinates, if any.
   ClusterOptions cluster;
 };
@@ -220,21 +218,12 @@ std::expected<void, Error> ParseRunOptions(const cli::ParsedCommand& render,
   return {};
 }
 
-// Reads `render`'s --film-interval into `request`, and checks its
-// --devices against its --cluster: without devices of its own, the
-// coordinator renders only with the render nodes that join it, which need
-// a cluster to find it. Fails when the intervals are malformed, or
-// --devices=none comes without --cluster.
+// Checks `request`'s --devices against its --cluster: without devices of
+// its own, the coordinator renders only with the render nodes that join
+// it, which need a cluster to find it. Fails when --devices=none comes
+// without --cluster.
 std::expected<void, Error> ParseRenderNodeOptions(
-    const cli::ParsedCommand& render, RenderRequest& request) {
-  if (render.Count("film-interval") > 0) {
-    const auto intervals =
-        umbra::ParseFilmIntervals(render.Value("film-interval"));
-    if (!intervals.has_value()) {
-      return std::unexpected(intervals.error());
-    }
-    request.film_intervals = *intervals;
-  }
+    const RenderRequest& request) {
   if (!HasOwnRenderNode(request) && !request.cluster.cluster.has_value()) {
     return std::unexpected(
         Error(ErrorCode::kInvalidArgument,
@@ -273,13 +262,12 @@ std::expected<RenderRequest, Error> ParseRender(
       .start = coordinator::RunStart::kNew,
       .report = render.Count("stats") > 0 ? Report::kStats : Report::kNone,
       .checkpoint_interval = umbra::kDefaultCheckpointInterval,
-      .film_intervals = {},
       .cluster = *cluster,
   };
   const auto parsed =
       ParseRunOptions(render, request)
           .and_then([&] { return ParseFrameOptions(render, request); })
-          .and_then([&] { return ParseRenderNodeOptions(render, request); });
+          .and_then([&] { return ParseRenderNodeOptions(request); });
   if (!parsed.has_value()) {
     return std::unexpected(parsed.error());
   }
@@ -645,8 +633,6 @@ coordinator::RunRequest RunRequestOf(
       .settings = request.settings,
       .directory = plan.directory,
       .frames = TimeCodesOf(plan),
-      .film_interval = request.film_intervals.loopback,
-      .network_film_interval = request.film_intervals.network,
       .display = display,
       .writing = {},
       .frame_ended = FilesTo(report, identity),

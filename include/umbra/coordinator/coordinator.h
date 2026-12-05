@@ -55,7 +55,11 @@
 // (include/umbra/remote/render_node.h), so that a product's end waits for
 // its last batches only.
 //
-// The size of a block. The coordinator measures a rate per render node
+// The size of a block. Each render node has its own film interval T,
+// which the coordinator chooses from what its films cost it, the shortest
+// that keeps every render node's films within a share of its time, from
+// 1 s to 60 s (include/umbra/coordinator/film_interval.h), and sends with
+// each block. The coordinator measures a rate per render node
 // and product, in passes per second, from the partial films the render
 // node sends, one every T or so (include/umbra/remote/render_node.h): the
 // passes of each film over the time since the last film of the product
@@ -245,15 +249,6 @@ struct RunRequest {
   // The time code of each frame, in the order they render; none for the
   // default time. At least one.
   std::vector<std::optional<double>> frames;
-  // T: how often a render node sends a partial film of a product frame,
-  // which blocks are sized to keep it busy for: `film_interval` for one
-  // that connects over the loopback, from the coordinator's machine, 1 s
-  // by default, and `network_film_interval` for one beyond it, 30 s by
-  // default. A film costs the network more than the loopback, and a short
-  // T on a network spends it on films; on the loopback, a short T keeps
-  // the display and the checkpoints close behind the render.
-  std::chrono::duration<double> film_interval{1.0};
-  std::chrono::duration<double> network_film_interval{30.0};
   // What shows the products while they render, if anything: see Display
   // and progress above.
   render::Display* UMBRA_NULLABLE display = nullptr;
@@ -363,8 +358,9 @@ struct RunFigures {
 // and ends, a run that completes or is cancelled deletes it, and a run
 // that loses its last render node without a cluster writes it, and then
 // fails, as Checkpoints, suspend, cancel and resume above says.
-// `clock` times the films' rates, the render nodes' liveness and the
-// checkpoints' interval. Logs at
+// `clock` times the films' rates and costs, the render nodes' liveness and
+// the checkpoints' interval. Logs at debug each render node's T as it
+// changes, and at
 // info as a render node joins or leaves and each product is written, and
 // at warning as one is refused, cannot open the stage, is lost or leaves
 // for a failure. Fails with the error of reading the stage or its

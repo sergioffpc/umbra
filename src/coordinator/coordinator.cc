@@ -22,11 +22,13 @@
 //    as it is accepted, then answer each block request, whichever render
 //    node's, from the oldest product with passes to hand out, returned
 //    passes first, a block sized by the render node's rate on the product and
-//    T, or of one pass per device that fit the frame (kCommitted) without a
-//    rate; a request the frame has none left for waits. Let each film
-//    due go once its product's films are free (kFilmReady, kFilmSend), and
-//    fold it chunk by chunk as it arrives; once whole, its passes are no
-//    more its render node's to hold, and the rate is measured from it.
+//    its T, which the block carries, or of one pass per device that fit the
+//    frame (kCommitted) without a rate; a request the frame has none left
+//    for waits. Let each film due go once its product's films are free
+//    (kFilmReady, kFilmSend), and fold it chunk by chunk as it arrives,
+//    timing the folds; once whole, its passes are no more its render
+//    node's to hold, and the rate is measured from it, and its cost, from
+//    its grant to now, with the time its folds took.
 //    Once a product holds every pass, send every render node an empty
 //    block of it, which ends that product alone, and one that joined
 //    later as it asks, and answer the requests that waited. Until every product
@@ -37,7 +39,10 @@
 //    folded into the product frame's progress, and show the oldest product
 //    frame not yet whole: its line and, on the display, its film, copied
 //    after each fold.
-// 4a. At each round, Members loses the render nodes that are silent and
+// 4a. Choose each render node's T (film_interval.h) as one of its films
+//    changes its cost, and every render node's as one joins or leaves the
+//    run; log at debug each T that changes.
+// 4b. At each round, Members loses the render nodes that are silent and
 //    those whose connection closed. A render node heard is not judged by
 //    its films: a device that fails makes it leave, and one slow to render
 //    is waited for. A render node lost, or that leaves (kLeave), is
@@ -101,6 +106,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/cluster_map.h"
 #include "umbra/coordinator/film_fold.h"
+#include "umbra/coordinator/film_interval.h"
 #include "umbra/coordinator/frame_report.h"
 #include "umbra/coordinator/pass_ledger.h"
 #include "umbra/coordinator/product_progress.h"
@@ -192,6 +198,12 @@ struct ProductFilm {
   // The passes of the partial film arriving, from its header: one at a
   // time per product (FilmFold).
   device::PassRanges arriving;
+  // When the film granted last was let go (kFilmSend), on the
+  // coordinator's clock, and the time its chunks took to fold so far:
+  // what its cost is measured from once it is whole
+  // (include/umbra/coordinator/film_interval.h).
+  std::chrono::steady_clock::time_point granted;
+  std::chrono::duration<double> folding{0.0};
   // Whether every render node has been told that it has no pass left,
   // every pass of it folded: an empty block of it went to each.
   enum class Told : std::uint8_t { kNo, kYes };
@@ -701,6 +713,14 @@ class FrameRun {
     NodeMeasures measures;
     std::uint64_t rated_passes = 0;
     double rated_seconds = 0.0;
+    // The T of the blocks handed to it, in seconds, summed, and those
+    // blocks; the costs of its films folded and of their folds, in seconds,
+    // summed, and those films.
+    double interval_seconds = 0.0;
+    std::uint64_t blocks = 0;
+    double film_seconds = 0.0;
+    double fold_seconds = 0.0;
+    std::uint64_t films_timed = 0;
     // Whether it is still measured, and whether it was lost or left, and
     // why, once it went.
     Open open = Open::kYes;
@@ -830,6 +850,11 @@ class FrameRun {
                             .measures = {},
                             .rated_passes = 0,
                             .rated_seconds = 0.0,
+                            .interval_seconds = 0.0,
+                            .blocks = 0,
+                            .film_seconds = 0.0,
+                            .fold_seconds = 0.0,
+                            .films_timed = 0,
                             .open = Open::kYes,
                             .loss = Loss::kLost,
                             .gone = {},
@@ -853,6 +878,15 @@ class FrameRun {
     if (taking.rated_seconds > 0.0) {
       measures.rate =
           static_cast<double>(taking.rated_passes) / taking.rated_seconds;
+    }
+    if (taking.blocks > 0) {
+      measures.film_interval_seconds =
+          taking.interval_seconds / static_cast<double>(taking.blocks);
+    }
+    if (taking.films_timed > 0) {
+      const auto films = static_cast<double>(taking.films_timed);
+      measures.film_seconds = taking.film_seconds / films;
+      measures.film_fold_seconds = taking.fold_seconds / films;
     }
     taking.open = Open::kNo;
   }
@@ -884,6 +918,7 @@ class FrameRun {
         return {};
       case MemberEvent::Kind::kJoined:
         StartTaking(*event.member);
+        Retime();
         if (suspending_ == Suspending::kYes) {
           members_->SendEmpty(*event.member, MessageKind::kStop);
         } else {
@@ -1108,6 +1143,7 @@ class FrameRun {
     taking.loss = loss;
     taking.gone = std::string(why);
     Members::Remove(member);
+    Retime();
     taking.measures.passes_returned += ReturnHeld(member);
     UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned",
                     member.Name(), why, taking.measures.passes_returned);
@@ -1232,6 +1268,7 @@ class FrameRun {
                                        .product = film.figures.product,
                                    },
                                .passes = {.first = 0, .end = 0},
+                               .film_interval = member.film_interval.interval,
                            });
   }
 
@@ -1262,27 +1299,31 @@ class FrameRun {
           1);
     }
     const double passes =
-        std::floor(rate->second * member.film_interval.count());
+        std::floor(rate->second * member.film_interval.interval.count());
     constexpr auto kMost =
         static_cast<double>(std::numeric_limits<std::uint32_t>::max());
     return static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost));
   }
 
-  // Hands `passes` of `film`'s product frame to `member`. The render
-  // node's first block of it starts the measure of its rate.
+  // Hands `passes` of `film`'s product frame to `member`, with its T,
+  // which the frame's measures of it count. The render node's first block
+  // of it starts the measure of its rate.
   void Hand(Member& member, ProductFilm& film, device::PassBatch passes) {
     const std::uint32_t number = member.figures.number;
     const auto now = (*pace_->clock)();
     film.since.try_emplace(number, now);
     const auto rate = pace_->rates.find({number, film.figures.product});
+    const FilmInterval& interval = member.film_interval;
     UMBRA_LOG_DEBUG(
         kCluster,
-        "assign: {}, frame {}, product {}, passes {} to {}, {}; {} left",
+        "assign: {}, frame {}, product {}, passes {} to {}, {}, T {:.3g} s; "
+        "{} left",
         member.Name(), frame_, film.figures.product, passes.first, passes.end,
         rate == pace_->rates.end()
             ? std::string("no rate yet")
             : std::format("at {:.3g} passes/s", rate->second),
-        film.ledger->PassesLeft());
+        interval.interval.count(), film.ledger->PassesLeft());
+    CountInterval(TakingOf(member), interval);
     members_->Send(member, remote::PassBlock{
                                .product =
                                    {
@@ -1290,7 +1331,28 @@ class FrameRun {
                                        .product = film.figures.product,
                                    },
                                .passes = passes,
+                               .film_interval = interval.interval,
                            });
+  }
+
+  // Counts `interval`, the T of a block handed, into `taking`'s: its mean
+  // T, and the T held at the longest whose budget asked most, if it was.
+  static void CountInterval(Taking& taking, const FilmInterval& interval) {
+    taking.interval_seconds += interval.interval.count();
+    ++taking.blocks;
+    NoteHeld(taking, interval);
+  }
+
+  // Keeps `interval` as the frame's T held at the longest of `taking`'s
+  // render node if the longest held it and its budget asked more than any
+  // before: the film-interval hint's figures (frame_report.h), whether a
+  // block carries it or the frame ends first.
+  static void NoteHeld(Taking& taking, const FilmInterval& interval) {
+    std::optional<FilmInterval>& held = taking.measures.film_interval_held;
+    if (interval.IsHeld() &&
+        (!held.has_value() || interval.wanted > held->wanted)) {
+      held = interval;
+    }
   }
 
   // Every pass of `film`'s product frame is folded, so none can come back:
@@ -1361,8 +1423,11 @@ class FrameRun {
     Grant(member, product);
   }
 
-  // Lets `member` send its film of `product`.
+  // Lets `member` send its film of `product`: its cost runs from now.
   void Grant(Member& member, remote::ProductFrame product) {
+    ProductFilm& film = *films_->at(product.product);
+    film.granted = (*pace_->clock)();
+    film.folding = {};
     members_->Send(member, remote::FilmGrant{.product = product});
   }
 
@@ -1432,7 +1497,9 @@ class FrameRun {
           std::format("a chunk of {} that was not let go", into.product.file)));
     }
     const std::uint64_t before = into.fold->folded().passes();
+    const auto start = (*pace_->clock)();
     const auto whole = into.fold->Fold(member.figures.number, chunk->bytes);
+    into.folding += (*pace_->clock)() - start;
     if (!whole.has_value()) {
       return std::unexpected(
           Lost(std::format("a chunk of a film of {}: {}", into.product.file,
@@ -1446,11 +1513,12 @@ class FrameRun {
 
   // A film of `product` from `member`, `into`'s, has folded whole into it,
   // which held `before` passes: its passes are no more `member`'s to hold;
-  // measures the render node's rate from it, counts it into the progress
-  // and the display, lets the next film of the product go, if one waits,
-  // and ends the product frame once every pass of it is folded.
-  void Folded(const Member& member, ProductFilm& into,
-              remote::ProductFrame product, std::uint64_t before) {
+  // measures the render node's rate and the film's cost from it, counts it
+  // into the progress and the display, lets the next film of the product
+  // go, if one waits, and ends the product frame once every pass of it is
+  // folded.
+  void Folded(Member& member, ProductFilm& into, remote::ProductFrame product,
+              std::uint64_t before) {
     const std::uint32_t number = member.figures.number;
     UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                     into.product.file, into.fold->folded().passes(),
@@ -1461,6 +1529,7 @@ class FrameRun {
     measures.passes += into.arriving.passes();
     ++measures.films;
     Measure(member, into);
+    Cost(member, into);
     into.progress.Folded(number, into.fold->folded().passes() - before);
     if (product.product == shown_ && shown_film_.has_value()) {
       shown_film_.value().Show(into.fold->film());
@@ -1492,6 +1561,59 @@ class FrameRun {
     taking.rated_seconds += elapsed.count();
     UMBRA_LOG_DEBUG(kCluster, "rate: {}, product {}, {:.3g} passes/s",
                     member.Name(), film.figures.product, rate);
+  }
+
+  // Measures what `member`'s film of `film`'s product, just folded whole,
+  // cost the coordinator: the time from its grant until now, of which its
+  // folds took `film.folding`. Adds it to the render node's film costs and
+  // to the frame's measures of it, and chooses T again.
+  void Cost(Member& member, const ProductFilm& film) {
+    const std::chrono::duration<double> cost = (*pace_->clock)() - film.granted;
+    member.film_costs.Add(film.figures.product, cost);
+    Taking& taking = TakingOf(member);
+    taking.film_seconds += cost.count();
+    taking.fold_seconds += film.folding.count();
+    ++taking.films_timed;
+    Retime();
+  }
+
+  // Chooses T again for each render node in the run whose films have a
+  // cost, among the render nodes in the run now
+  // (include/umbra/coordinator/film_interval.h): as a film changes a
+  // render node's cost, and as one joins or leaves, which changes their
+  // number. Each T that changes is logged at debug; its next block carries
+  // it. A T the longest held counts into the frame's measures at once, so
+  // that the hint fires though no block follows.
+  void Retime() {
+    const auto live = static_cast<std::size_t>(
+        std::ranges::count_if(members_->accepted(), &Member::IsLive));
+    for (Member* const member : members_->accepted()) {
+      const auto cost = member->film_costs.PerInterval();
+      if (!member->IsLive() || !cost.has_value()) {
+        continue;
+      }
+      const FilmInterval chosen = FilmIntervalOf(*cost, live);
+      if (chosen.interval != member->film_interval.interval) {
+        LogInterval(*member, chosen);
+      }
+      member->film_interval = chosen;
+      NoteHeld(TakingOf(*member), chosen);
+    }
+  }
+
+  // Logs at debug that `member`'s T is now `chosen`'s, with the cost and
+  // the number of render nodes it was chosen from, and what the budget
+  // asked for when the longest held it.
+  static void LogInterval(const Member& member, const FilmInterval& chosen) {
+    const std::string held =
+        chosen.IsHeld()
+            ? std::format(", held from {:.3g} s", chosen.wanted.count())
+            : std::string();
+    UMBRA_LOG_DEBUG(
+        kCluster, "film interval: {}, film cost {:.3g} s, {} {}, T {:.3g} s{}",
+        member.Name(), chosen.cost.count(), chosen.render_nodes,
+        chosen.render_nodes == 1 ? "render node" : "render nodes",
+        chosen.interval.count(), held);
   }
 
   // A heartbeat of `member`: counts the passes it says it has finished of
@@ -2296,13 +2418,12 @@ class Run {
     });
   }
 
-  // Announces frame `frame`, of `films`, and hands it out and folds it
-  // until every product holds every pass, its products' films started as
-  // `previous`, the frame before's write, frees them, or until the run
-  // stops; gives how it ended, with its report so far.
-  [[nodiscard]] std::expected<FrameRan, Error> RunFrame(
-      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
-      const FilmRelease& previous) {
+  // The report of frame `frame`, of `films`, as it is announced: its
+  // number, its time code, the run's count of frames and the file systems
+  // its products are written to.
+  [[nodiscard]] PendingReport PendingOf(
+      std::uint32_t frame,
+      const std::vector<std::unique_ptr<ProductFilm>>& films) const {
     PendingReport pending{
         .report = {},
         .meter = {},
@@ -2310,10 +2431,22 @@ class Run {
     };
     pending.report.frame = frame;
     pending.report.time_code = request_->frames.at(frame);
+    pending.report.run_frames = request_->frames.size();
     for (const std::unique_ptr<ProductFilm>& film : films) {
       pending.report.product_file_systems.emplace_back(
           core::NetworkFileSystemOf(film->product.file));
     }
+    return pending;
+  }
+
+  // Announces frame `frame`, of `films`, and hands it out and folds it
+  // until every product holds every pass, its products' films started as
+  // `previous`, the frame before's write, frees them, or until the run
+  // stops; gives how it ended, with its report so far.
+  [[nodiscard]] std::expected<FrameRan, Error> RunFrame(
+      std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films,
+      const FilmRelease& previous) {
+    PendingReport pending = PendingOf(frame, films);
     BeginProgress(films);
     const remote::FrameAnnouncement announced = AnnouncementOf(frame, films);
     members_->SetCurrentFrame(frame);
@@ -2559,10 +2692,9 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                       .scene = request.scene,
                       .settings = *settings,
                       .time_codes = request.frames,
-                      .film_interval = request.film_interval,
                       .current_frame = start.frame,
                   },
-                  request.network_film_interval, *std::move(identity), clock);
+                  *std::move(identity), clock);
   return Run(request, *stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();

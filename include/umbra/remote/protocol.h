@@ -8,7 +8,7 @@
 // run, the frames, the blocks of passes and the partial films do.
 //
 //   coordinator                                  render node
-//   kRun: scene, settings, frames, T,    ──────►  opens the stage
+//   kRun: scene, settings, frames,       ──────►  opens the stage
 //         the current frame
 //                                        ◄──────  kJoin: host, devices,
 //                                                 the stage's identity, load
@@ -21,8 +21,8 @@
 //                                        ◄──────  kCommitted: each device
 //                                                 fit or sat out
 //                                        ◄──────  kBlockRequest: the frame
-//   kBlock: product frame, passes        ──────►  its feed takes them
-//          ...                                    the product's last block
+//   kBlock: product frame, passes, T     ──────►  its feed takes them;
+//          ...                                    its films follow T
 //                                        ◄──────  kFilmReady: a film is due
 //   kFilmSend, once the product's film
 //   is free to fold it                   ──────►
@@ -48,14 +48,18 @@
 // RenderSettings' order. A block is a range of its passes (see
 // include/umbra/remote/blocks.h), and an empty block of a product frame
 // says that it has no pass left at all, every pass of it folded, which
-// ends the render node's feed of it. A partial film is the merge of the render
-// node's devices' films of a product frame, the running mean of each var over
-// the passes of its ranges (include/umbra/device/film.h): its header first,
-// then its planes, raw float32 as the film lays them out, in chunks of at
-// most kFilmChunkBytes, so that no message on the connection waits behind
-// a whole film. A render node sends a film only once the coordinator has
-// let it (kFilmReady, then kFilmSend), one at a time per product frame, so
-// that no film waits whole in memory on either side
+// ends the render node's feed of it. Each block carries T, the render
+// node's film interval, which the coordinator chooses and may change from
+// one block to the next (include/umbra/coordinator/film_interval.h): the
+// render node schedules its partial films by the T of the last block it
+// received, kFirstFilmInterval before its first. A partial film is the merge of
+// the render node's devices' films of a product frame, the running mean of each
+// var over the passes of its ranges (include/umbra/device/film.h): its header
+// first, then its planes, raw float32 as the film lays them out, in chunks of
+// at most kFilmChunkBytes, so that no message on the connection waits behind a
+// whole film. A render node sends a film only once the coordinator has let it
+// (kFilmReady, then kFilmSend), one at a time per product frame, so that no
+// film waits whole in memory on either side
 // (include/umbra/coordinator/film_fold.h).
 //
 // Every number is little-endian, as src/remote/wire.h writes it, so that a
@@ -95,6 +99,11 @@ namespace umbra::remote {
 // for it to leave.
 inline constexpr std::uint64_t kFilmChunkBytes = std::uint64_t{1} << 18U;
 
+// T before a render node's first block: the shortest the coordinator
+// chooses (include/umbra/coordinator/film_interval.h), so that its first
+// film, which the coordinator's choice waits on, comes soon.
+inline constexpr std::chrono::duration<double> kFirstFilmInterval{1.0};
+
 // One render product at one frame, as the wire names it.
 struct ProductFrame {
   // The frame's number in the run, from 0, in the order of kRun's time
@@ -116,8 +125,6 @@ struct RunMessage {
   // The time code of each frame of the run, in order; none for the
   // default time.
   std::vector<std::optional<double>> time_codes;
-  // T: how often the render node sends a partial film of a product frame.
-  std::chrono::duration<double> film_interval{1.0};
   // The frame in progress, which a render node that joins starts from.
   std::uint32_t current_frame = 0;
 };
@@ -218,6 +225,10 @@ struct PassBlock {
   ProductFrame product;
   // Its passes, [first, end); empty for none left.
   device::PassBatch passes{.first = 0, .end = 0};
+  // T, the render node's film interval as the coordinator chose it when it
+  // sized the block: how often the render node sends a partial film of each
+  // product frame from now on, above 0.
+  std::chrono::duration<double> film_interval{kFirstFilmInterval};
 };
 
 // kFilmReady: the render node has a partial film of a product frame to
