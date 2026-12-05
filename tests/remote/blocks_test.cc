@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <mutex>
 #include <span>
 #include <thread>
 #include <utility>
@@ -53,12 +54,23 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
 
 // A render node, without the network: its feed's requests go straight to the
 // coordinator's counter, whose block goes straight back to the feed.
+//
+// The blocks answer the requests in the order the counter cut them, as
+// they would over the render node's one connection to the coordinator.
+// The requests come from the devices' threads, and a feed holding nothing
+// while its request awaits its block asks once more (see
+// include/umbra/remote/blocks.h): two requests may be out at once. Once the
+// counter runs out, the second one's answer is empty, which ends the feed,
+// and a block that arrives after it is dropped; so were the answers given
+// in another order than the cuts, the first one's passes would be cut from
+// the counter and never handed out.
 class RenderNode {
  public:
   // A render node of the coordinator whose counter is `passes`.
   explicit RenderNode(device::PassCounter& passes)
       : feed_(kDevicesPerMachine,
               [this, &passes](std::uint32_t wanted, std::uint64_t /*taken*/) {
+                const std::scoped_lock connection(connection_);
                 feed_.Give(passes.Take(std::max(wanted, 1U)));
               }),
         passes_(kSamplesPerPixel, feed_) {}
@@ -83,6 +95,9 @@ class RenderNode {
   }
 
  private:
+  // Held from a block's cut to its giving, so that each request is
+  // answered whole before the next: the order of the connection.
+  std::mutex connection_;
   // Feeds the devices from the coordinator's blocks.
   BlockFeed feed_;
   // The counter the devices take their batches from, fed by feed_.
