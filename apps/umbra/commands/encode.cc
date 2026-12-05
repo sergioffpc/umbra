@@ -43,8 +43,6 @@ struct EncodeRequest {
   // The root of the run directories, of --root, or kDefaultRoot; viewing
   // argv or static.
   std::string_view root = resume::kDefaultRoot;
-  // Whether --overwrite encodes a movie again when it exists.
-  resume::Overwrite overwrite = resume::Overwrite::kNo;
   // The layer of --layer, or empty for the default; viewing argv.
   std::string_view layer;
 };
@@ -61,8 +59,6 @@ std::expected<EncodeRequest, Error> ParseEncode(
       .settings = encode.Value("settings"),
       .root = encode.Count("root") > 0 ? encode.Value("root")
                                        : resume::kDefaultRoot,
-      .overwrite = encode.Count("overwrite") > 0 ? resume::Overwrite::kYes
-                                                 : resume::Overwrite::kNo,
       .layer = encode.Value("layer"),
   };
   if (request.root.empty()) {
@@ -162,8 +158,7 @@ std::expected<EncodePlan, int> PlanEncode(const EncodeRequest& request) {
   if (!runs.has_value()) {
     return std::unexpected(Refused(runs.error()));
   }
-  auto movies =
-      PlanMovies(*plan, request.scene, settings, *runs, request.overwrite);
+  auto movies = PlanMovies(*plan, request.scene, settings, *runs);
   if (!movies.has_value()) {
     return std::unexpected(Refused(movies.error()));
   }

@@ -397,7 +397,8 @@ status 2) when:
   rate, display window or pixel aspect ratio, the display window's width or
   height is odd, or frames are missing between the first and the last, which
   the error lists with the run directories it searched;
-- a movie exists, unless `--overwrite` says to encode it again.
+- a movie it would write exists: umbra never replaces one, and the error
+  names each movie there and says to delete it to encode it again.
 
 The movie plays at `framesPerSecond` over the time codes between two
 frames: frames rendered with `--step=2` from a stage of 24 time codes per
@@ -1109,7 +1110,7 @@ carries the hints that frame fired, under `hints`.
 | --- | --- |
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
-| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
+| 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files without `--resume` or `--overwrite`, a `--resume` refused (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |

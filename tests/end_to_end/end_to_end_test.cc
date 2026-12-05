@@ -392,14 +392,17 @@ class EndToEndTest : public testing::Test {
     return RunOf(root, frames) / std::format("beauty.{:04}.exr", frame);
   }
 
-  // `umbra encode <scene>` of the runs under `root`, its stderr in a file
-  // named after `root`.
+  // `umbra encode <options> <scene>` of the runs under `root`, its stderr
+  // in a file named after `root`.
   std::unique_ptr<Umbra> Encode(std::string_view root,
-                                const std::filesystem::path& scene) {
+                                const std::filesystem::path& scene,
+                                std::vector<std::string> options = {}) {
+    std::vector<std::string> arguments{
+        "encode", std::format("--root={}", (directory_ / root).string())};
+    std::ranges::move(options, std::back_inserter(arguments));
+    arguments.push_back(scene.string());
     return std::make_unique<Umbra>(
-        std::vector<std::string>{
-            "encode", std::format("--root={}", (directory_ / root).string()),
-            scene.string()},
+        std::move(arguments),
         directory_ / std::format("{}-encode-{}.log", root, renders_++));
   }
 
@@ -747,6 +750,54 @@ TEST_F(EndToEndTest, EncodeRefusesAFrameOfTwoRunsAndAFrameMissing) {
       << hole.errors;
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("twice") / "beauty.mp4"));
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("hole") / "beauty.mp4"));
+}
+
+// `umbra encode` never replaces a movie: with one product's movie beside
+// the run directories, it names that movie, says to delete it, and writes
+// no movie of any product; once it is deleted, it writes them all.
+TEST_F(EndToEndTest, EncodeRefusesAMovieThatExistsUntilItIsDeleted) {
+  std::string stage = StageOf(2, 24, 16, 8);
+  const auto replace = [&stage](std::string_view text, std::string_view with) {
+    stage.replace(stage.find(text), text.size(), with);
+  };
+  replace("rel products = </Render/beauty>",
+          "rel products = [</Render/beauty>, </Render/plate>]");
+  replace(R"(    def RenderVar "color")", R"(    def RenderProduct "plate"
+    {
+        token productName = "plate.$F4.exr"
+        rel orderedVars = </Render/color>
+    }
+
+    def RenderVar "color")");
+  const auto scene = WriteScene(stage);
+  const Ended rendered = Render("movie", scene, {"--devices=cpu0"})->Wait();
+  ASSERT_EQ(rendered.status, 0) << rendered.errors;
+  const std::filesystem::path beauty = SettingsOf("movie") / "beauty.mp4";
+  const std::filesystem::path plate = SettingsOf("movie") / "plate.mp4";
+  std::ofstream(beauty) << "an earlier movie\n";
+
+  const Ended refused = Encode("movie", scene)->Wait();
+  EXPECT_EQ(refused.status, 2) << refused.errors;
+  EXPECT_TRUE(refused.errors.contains(std::format(
+      "the movie '{}' exists; delete it to encode it again", beauty.string())))
+      << refused.errors;
+  EXPECT_EQ(Contents(beauty), "an earlier movie\n");
+  EXPECT_FALSE(std::filesystem::exists(plate));
+
+  std::filesystem::remove(beauty);
+  const Ended encoded = Encode("movie", scene)->Wait();
+  ASSERT_EQ(encoded.status, 0) << encoded.errors;
+  EXPECT_GT(std::filesystem::file_size(beauty), 0U);
+  EXPECT_GT(std::filesystem::file_size(plate), 0U);
+}
+
+// `umbra encode` takes no --overwrite: it never replaces a movie.
+TEST_F(EndToEndTest, EncodeHasNoOverwriteOption) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  const Ended ended = Encode("run", scene, {"--overwrite"})->Wait();
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("unknown option '--overwrite'"))
+      << ended.errors;
 }
 
 TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
