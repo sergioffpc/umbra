@@ -256,7 +256,8 @@ class StopWatch {
 
 // Where a render node connects to `coordinator`: the loopback, at its
 // port, when its address is one of this machine's, so that a render node
-// beside its coordinator is given the loopback's T; its address otherwise.
+// beside its coordinator reaches it over the loopback, as the render node
+// of `umbra render`'s fork does; its address otherwise.
 cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
   const bool own = ext::mdns::IsOwnAddress(coordinator.address).value_or(false);
   return {

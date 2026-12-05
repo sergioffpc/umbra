@@ -1,55 +1,31 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// How the intervals of `umbra render` are read. See intervals.h.
+// How the interval of `umbra render` is read. See intervals.h.
 //
 // 1. ParseInterval reads the count, then its unit, and refuses an interval
 //    beyond a year, far longer than any render, so that the seconds never
 //    overflow.
-// 2. ParseFilmIntervals splits its value at the comma, if any, and reads
-//    each part as a number of seconds, whole or not, above 0 and at most a
-//    day: a T longer than that would leave a render node's passes unseen
-//    for longer than any frame takes.
 
 #include "intervals.h"
 
 #include <charconv>
 #include <chrono>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string_view>
 #include <system_error>
 
 #include "umbra/core/error.h"
 
 namespace umbra {
-namespace {
 
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
-
-// The seconds of `text`, a number above 0 and at most a day; none for
-// anything else.
-std::optional<double> SecondsOf(std::string_view text) {
-  constexpr double kDay = 24.0 * 3600.0;
-  double seconds = 0.0;
-  const char* const begin = std::to_address(text.begin());
-  const char* const end = std::to_address(text.end());
-  const auto [last, error] = std::from_chars(begin, end, seconds);
-  if (error != std::errc() || last != end || text.empty() ||
-      !std::isfinite(seconds) || seconds <= 0.0 || seconds > kDay) {
-    return std::nullopt;
-  }
-  return seconds;
-}
-
-}  // namespace
 
 std::expected<std::chrono::seconds, Error> ParseInterval(
     std::string_view text) {
@@ -87,28 +63,6 @@ std::expected<std::chrono::seconds, Error> ParseInterval(
     return std::unexpected(invalid());
   }
   return std::chrono::seconds(static_cast<std::int64_t>(count * scale));
-}
-
-std::expected<FilmIntervals, Error> ParseFilmIntervals(std::string_view text) {
-  const std::size_t comma = text.find(',');
-  const std::optional<double> loopback = SecondsOf(text.substr(0, comma));
-  const std::optional<double> network = comma == std::string_view::npos
-                                            ? loopback
-                                            : SecondsOf(text.substr(comma + 1));
-  if (!loopback.has_value() || !network.has_value()) {
-    return std::unexpected(Error(
-        ErrorCode::kInvalidArgument,
-        std::format("render: --film-interval: '{}' is not "
-                    "<loopback>,<network>: the seconds between two films of "
-                    "a render node on this machine, then of one on another, "
-                    "each above 0 and at most a day (1,30), or one number "
-                    "for both",
-                    text)));
-  }
-  return FilmIntervals{
-      .loopback = std::chrono::duration<double>(*loopback),
-      .network = std::chrono::duration<double>(*network),
-  };
 }
 
 }  // namespace umbra

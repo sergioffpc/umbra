@@ -167,10 +167,19 @@ digests (docs/adr/0035-only-the-render-node-renders.md).
 
 **Block of passes**:
 A range of sample passes of one product frame that the coordinator hands
-one render node at once, as many as the render node renders in its
-partial-film interval at the rate measured from its films. Its devices take
-their batches from its blocks, and it asks for the next block before they
-run out (docs/adr/0035-only-the-render-node-renders.md).
+one render node at once, as many as the render node renders in its film
+interval at the rate measured from its films. Its devices take their
+batches from its blocks, and it asks for the next block before they run
+out (docs/adr/0035-only-the-render-node-renders.md).
+
+**Film interval**:
+T: how often a render node sends a partial film of each product frame it
+renders, and so how long each of its blocks keeps it busy. The coordinator
+chooses it per render node from what its films cost it, the shortest that
+keeps every render node's films within a tenth of its time, from 1 s to
+60 s, and sends it with each block
+(docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
+_Avoid:_ partial-film interval
 
 ## What umbra renders
 

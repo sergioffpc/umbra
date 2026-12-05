@@ -13,6 +13,7 @@ umbra_add_module(
   coordinator.cc
   film_display.cc
   film_fold.cc
+  film_interval.cc
   frame_report.cc
   members.cc
   pass_ledger.cc

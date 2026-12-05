@@ -1,5 +1,9 @@
 # Frames render one after another, and a render node syncs one ahead
 
+Revised by docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md:
+the partial-film interval that bounds a frame's tail is each render node's
+own T, which the coordinator chooses, from 1 s to 60 s.
+
 This decision supersedes docs/adr/0027-devices-run-one-frame-ahead.md, under
 which a device that ran out of passes of frame N committed and started N+1
 while other devices still rendered N, and a device came back to N, its render

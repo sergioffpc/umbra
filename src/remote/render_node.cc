@@ -35,7 +35,8 @@
 //    made as its products ask for them while it syncs, and replace the
 //    frame's as it begins; T runs from its commit.
 // 5. Each feed is also its product frame's FilmSchedule. After each batch
-//    a device renders, once T has passed since the product frame's last
+//    a device renders, once T, that of the last block received, every
+//    product's alike, has passed since the product frame's last
 //    partial film, it asks the devices to hand their films over (swap and
 //    zero); once the first has, it says a film is due (kFilmReady), once
 //    per film. The calling
@@ -200,15 +201,11 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
 class FrameFeeds final : public device::ProductPasses {
  public:
   // Feeds of a render node which asks and sends through `outbox`, a
-  // partial film of each product frame every `film_interval` as `clock`
-  // tells the time; `outbox` and `clock` outlive it.
+  // partial film of each product frame every T of its last block as
+  // `clock` tells the time; `outbox` and `clock` outlive it.
   FrameFeeds(Outbox& outbox UMBRA_LIFETIME_CAPTURE_BY_THIS,
-             std::chrono::duration<double> film_interval,
              const Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS)
-      : outbox_(&outbox),
-        film_interval_(film_interval),
-        clock_(&clock),
-        sender_([this] { SendFilms(); }) {}
+      : outbox_(&outbox), clock_(&clock), sender_([this] { SendFilms(); }) {}
 
   FrameFeeds(const FrameFeeds&) = delete;
   FrameFeeds& operator=(const FrameFeeds&) = delete;
@@ -271,14 +268,16 @@ class FrameFeeds final : public device::ProductPasses {
     AskIfDue();
   }
 
-  // Takes `block`, from the coordinator: its passes join its product
-  // frame's feed, reopening it if its devices had left it, and a device
-  // that waits in another feed with none at hand leaves it for this one;
-  // an empty block ends its feed alone. A block of another frame is
+  // Takes `block`, from the coordinator: its T is the render node's from
+  // now on, for every product frame; its passes join its product frame's
+  // feed, reopening it if its devices had left it, and a device that waits
+  // in another feed with none at hand leaves it for this one; an empty
+  // block ends its feed alone. The passes of a block of another frame are
   // dropped.
   void Give(const PassBlock& block) UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
+      film_interval_ = block.film_interval;
       if (block.product.frame != frame_ ||
           block.product.product >= feeds_.size()) {
         UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
@@ -767,11 +766,13 @@ class FrameFeeds final : public device::ProductPasses {
   }
 
   Outbox* outbox_;
-  // T: how often it sends a partial film of a product frame.
-  std::chrono::duration<double> film_interval_;
   const Clock* clock_;
   // Guards everything below.
   mutable std::mutex mutex_;
+  // T: how often it sends a partial film of a product frame, as the last
+  // block received gave it.
+  std::chrono::duration<double> film_interval_ UMBRA_GUARDED_BY(mutex_) =
+      kFirstFilmInterval;
   // The frame rendering.
   std::uint32_t frame_ UMBRA_GUARDED_BY(mutex_) = 0;
   // One per product of the frame, in their order.
@@ -1638,7 +1639,7 @@ RunEnd ServeRun(cluster::Link& link, const RenderNode& node,
   }
   // Destroyed after the stage, whose products take their passes from it.
   Outbox outbox(connection);
-  FrameFeeds feeds(outbox, run->film_interval, clock);
+  FrameFeeds feeds(outbox, clock);
   const auto start = clock();
   auto stage = open(run->scene, run->settings, feeds);
   const auto loaded = clock();

@@ -148,7 +148,6 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
   ASSERT_TRUE(Send(coordinator, RunMessage{.scene = "scene.usda",
                                            .settings = "/Render/final",
                                            .time_codes = {std::nullopt},
-                                           .film_interval = {},
                                            .current_frame = 0})
                   .has_value());
 
@@ -174,11 +173,14 @@ TEST(RenderNodeHeartbeatTest, SaysThePassesItsDevicesFinishedCumulative) {
       const ProductFrame product{.frame = 0, .product = 0};
       ASSERT_TRUE(
           Send(coordinator, PassBlock{.product = product,
-                                      .passes = {.first = 0, .end = kPasses}})
+                                      .passes = {.first = 0, .end = kPasses},
+                                      .film_interval = kFirstFilmInterval})
               .has_value());
-      ASSERT_TRUE(Send(coordinator, PassBlock{.product = product,
-                                              .passes = {.first = 0, .end = 0}})
-                      .has_value());
+      ASSERT_TRUE(
+          Send(coordinator, PassBlock{.product = product,
+                                      .passes = {.first = 0, .end = 0},
+                                      .film_interval = kFirstFilmInterval})
+              .has_value());
     } else if (received.kind == MessageKind::kHeartbeat) {
       const auto beat = ReadHeartbeat(received.payload);
       ASSERT_TRUE(beat.has_value()) << beat.error().message();

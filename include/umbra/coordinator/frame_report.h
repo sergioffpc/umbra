@@ -30,7 +30,9 @@
 // evaluated once for the coordinator, on its own figures: memory-limit,
 // cpu-limit and write-io; once per render node, on its figures and system:
 // memory-limit, cpu-limit and load-io; once per render node's connection:
-// network-buffer and retransmissions; and once for the frame:
+// network-buffer, retransmissions and film-interval, the last from what
+// the coordinator measured of its films alone
+// (include/umbra/coordinator/film_interval.h); and once for the frame:
 // too-few-passes.
 
 #ifndef UMBRA_COORDINATOR_FRAME_REPORT_H_
@@ -41,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "umbra/coordinator/film_interval.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/system_figures.h"
 #include "umbra/ext/json/json.h"
@@ -68,6 +71,18 @@ struct NodeMeasures {
   std::optional<double> rate;
   // The passes it held that returned as it went, to be rendered again.
   std::uint64_t passes_returned = 0;
+  // Its film interval T, in seconds: the mean of the T of the blocks
+  // handed to it over the frame; none when it was handed none.
+  std::optional<double> film_interval_seconds;
+  // The mean cost of its films folded over the frame, in seconds, from the
+  // coordinator's grant to their fold whole, and of that, the time folding
+  // them; none when none folded.
+  std::optional<double> film_seconds;
+  std::optional<double> film_fold_seconds;
+  // Its T, with what it was chosen from, when the longest T prevailed over
+  // the budget for a block handed to it over the frame, the one of those
+  // whose budget asked for the longest; none when it never did.
+  std::optional<FilmInterval> film_interval_held;
   // The TCP segments sent to it over the frame, those sent again included,
   // and those sent again; 0 over a transport in memory.
   std::uint64_t segments_sent = 0;
@@ -139,6 +154,8 @@ struct FrameReport {
   // The network file system of each product's file, in their order; empty
   // for one on a local one.
   std::vector<std::string> product_file_systems;
+  // The frames of the run, which the film-interval hint's remedy reads.
+  std::uint64_t run_frames = 1;
   // The hints its figures fire, as ReportHints gives them.
   std::vector<render::Hint> hints;
 };

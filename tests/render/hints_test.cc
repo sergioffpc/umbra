@@ -303,6 +303,93 @@ TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
                    .has_value());
 }
 
+// Films of 2 s, nearly all of it receiving them, among 4 render nodes
+// within 10% of the coordinator's time need T = 80 s, beyond the 60 s it
+// was held at: a run of several frames is told to render as a render farm.
+TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
+  const std::optional<Hint> hint = FilmIntervalHint({
+      .render_node = "render-02",
+      .film = duration<double>(2.0),
+      .fold = duration<double>(0.1),
+      .wanted = duration<double>(80.0),
+      .render_nodes = 4,
+      .longest = duration<double>(60.0),
+      .budget = 0.1,
+      .frames = 24,
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "film-interval");
+  EXPECT_EQ(hint->render_node, "render-02");
+  ASSERT_EQ(hint->figures.size(), 4U);
+  EXPECT_EQ(hint->figures.at(0).name, "film_seconds");
+  EXPECT_EQ(hint->figures.at(0).value, 2.0);
+  EXPECT_EQ(hint->figures.at(1).name, "fold_seconds");
+  EXPECT_EQ(hint->figures.at(1).value, 0.1);
+  EXPECT_EQ(hint->figures.at(2).name, "film_interval_wanted_seconds");
+  EXPECT_EQ(hint->figures.at(2).value, 80.0);
+  EXPECT_EQ(hint->figures.at(3).name, "render_nodes");
+  EXPECT_EQ(hint->figures.at(3).value, 4.0);
+  EXPECT_EQ(hint->finding,
+            "render-02's films took 2.00 s each from the coordinator's grant "
+            "to their fold, 95% of it receiving them: "
+            "keeping the films of 4 render nodes within 10% of the "
+            "coordinator's time needs a film interval of 80 s, beyond the "
+            "longest, 60 s, at which it was held.");
+  EXPECT_EQ(hint->remedy,
+            "Render the frames as a render farm: split them across machines, "
+            "or smaller clusters, each rendering frames of its own with "
+            "--frames=A..B.");
+}
+
+// Films whose time went mostly to folding them say so; a run of one frame
+// is told how many render nodes keep the films within the budget: 4 × 60 s
+// / 80 s, 3 of them.
+TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
+  const std::optional<Hint> hint = FilmIntervalHint({
+      .render_node = "render-02",
+      .film = duration<double>(2.0),
+      .fold = duration<double>(1.5),
+      .wanted = duration<double>(80.0),
+      .render_nodes = 4,
+      .longest = duration<double>(60.0),
+      .budget = 0.1,
+      .frames = 1,
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->finding,
+            "render-02's films took 2.00 s each from the coordinator's grant "
+            "to their fold, 75% of it folding them: keeping the films of 4 "
+            "render nodes within 10% of the coordinator's time needs a film "
+            "interval of 80 s, beyond the longest, 60 s, at which it was "
+            "held.");
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: at most 3 keep the films "
+            "within 10% of the coordinator's time.");
+}
+
+// A film interval within the longest is the budget kept; no film measured
+// is no finding.
+TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
+  EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
+                                 .film = duration<double>(0.3),
+                                 .fold = duration<double>(0.0),
+                                 .wanted = duration<double>(12.0),
+                                 .render_nodes = 4,
+                                 .longest = duration<double>(60.0),
+                                 .budget = 0.1,
+                                 .frames = 1})
+                   .has_value());
+  EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
+                                 .film = duration<double>(0.0),
+                                 .fold = duration<double>(0.0),
+                                 .wanted = duration<double>(80.0),
+                                 .render_nodes = 4,
+                                 .longest = duration<double>(60.0),
+                                 .budget = 0.1,
+                                 .frames = 1})
+                   .has_value());
+}
+
 TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
   const Hint hint{
       .rule = "cpu-limit",

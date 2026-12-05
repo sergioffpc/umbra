@@ -32,7 +32,8 @@ Public headers (`include/umbra/remote/`):
   products checked against the announcement and its products' passes from
   one `BlockFeed` per product frame, asking for passes while it holds
   fewer than its devices that fit the frame; it sends a partial film of each product frame
-  every T, which its devices make by swap and zero, and the last at once
+  every T, the film interval of the last block it received, which its
+  devices make by swap and zero, and the last at once
   as they leave the product frame, each once the coordinator lets it
   (`kFilmReady`, then `kFilmSend`), from the merged planes where they lie;
   and every second a heartbeat with the passes its devices have finished

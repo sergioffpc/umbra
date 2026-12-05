@@ -114,6 +114,7 @@ own, and other operating systems or GPU vendors.
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
 | A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
+| The coordinator chooses each render node's T ([0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | Each render node sends its partial films every T = N·C/f, the shortest that keeps the films of the N render nodes, each of cost C on the coordinator, within f = 10% of its time, from 1 s to 60 s; every block carries it, as the coordinator chooses it from the films' costs as they are measured. |
 | Render nodes and coordinators prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end of a connection proves it holds it by challenge and response, through libsodium's HMAC-SHA-256, before any run crosses; the token never crosses the network, and confidentiality stays the network's. |
 | Render nodes find their coordinator by mDNS (ADR 0024, revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md) and [0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a render node browses for it. umbra speaks mDNS itself, with no daemon. |
 | Movies are encoded by FFmpeg with libaom ([0028](adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md), [0030](adr/0030-a-run-writes-into-its-own-directory.md)) | `umbra encode` reads the frames of every completed run directory of a scene and settings, joined, through the stage's render settings, and encodes each product's into one HDR10 AV1 MP4 in two passes, through OpenColorIO's ACES 2.0 HDR view. |
@@ -216,9 +217,9 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | `resume` | What decides whether a run continues or starts over, and which files are deleted: the run directory, `<root>/<scene>/<settings>/<frames>/`, its frames' name (`1-24`, `1-24x2`) and that name read back, the checks that a new run may start there, that `--resume` finds a checkpoint there and that the run directories of frames whose frames `umbra encode` joins have completed, and its emptying for `--overwrite`, every entry in it and nothing outside it; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its render nodes find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate, a render node's renderer: its prims sync the stage into host copies, one frame ahead of the devices, it commits them to every device once the render node commits the frame, and renders each product through a render pass, its passes fed by the coordinator's blocks and its devices' films taken as partial films; it merges, denoises and writes nothing. Its `node_stage.h` is the render node's stage over a session, for `remote`'s service, which holds no Hydra. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
-| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product with passes to hand out, passes returned by a render node lost or gone first, a block of the passes the render node renders in T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It gives each render node its T by where it connected from, the loopback's or the network's. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
+| `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products by the render module's rules, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product with passes to hand out, passes returned by a render node lost or gone first, a block of the passes the render node renders in its T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), carrying that T, reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every interval and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It chooses each render node's T from what its films cost it, from their grant to their fold, the shortest that keeps every render node's films within 10% of its time, from 1 s to 60 s (`film_interval.h`), and reports each render node's mean T and film cost per frame, with the `film-interval` hint when 60 s held the films over that budget. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
-| `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
+| `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, that of the last block it received, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
@@ -413,12 +414,21 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   told of that end as it first asks. A render node announced a frame while
   still on the one before, as one that joined at its end is, gives that
   one up: its feeds end, and its devices leave it.
-- **The film interval, T**, is the coordinator's, given in `kRun` to
-  each render node by where it connected from: 1 s over the loopback
-  (`RunRequest::film_interval`) and 30 s over a network
-  (`RunRequest::network_film_interval`), which `--film-interval` sets. A
-  render node's blocks and its no-film loss are sized by its own T. A
-  partial film of a product frame
+- **The film interval, T**, is the coordinator's to choose, per render
+  node, and travels with each block (`PassBlock::film_interval`;
+  `include/umbra/coordinator/film_interval.h`,
+  [0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)). A
+  film's cost is its time on the coordinator's clock from its grant
+  (`kFilmSend`) until it is folded whole, receiving and folding it,
+  smoothed per render node and product; a render node's cost per T, C,
+  sums its products'. With N render nodes in the run, its T = N·C / 10%,
+  clamped to [1 s, 60 s]: the shortest that keeps the films within a
+  tenth of the coordinator's time, the 60 s maximum prevailing. Every
+  render node starts at 1 s; its first film sets its T, which is chosen
+  again as a film changes its cost and for every render node as one
+  joins or leaves; each change is logged at debug. A render node's
+  blocks are sized by its own T, and it schedules its films by the T of
+  the last block it received. A partial film of a product frame
   is due once T has passed since the render node's last one, or since the
   product frame started, and a pass has finished since: the first device
   to end a batch after T asks every device for its film
@@ -432,8 +442,8 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   every device has left the product frame, what they handed over since
   goes at once, as its last film.
 - **The protocol** (`include/umbra/remote/protocol.h`), under protocol
-  version 2, carries the run, the frames, the blocks and the partial films,
-  each film's planes in chunks; no scene crosses it.
+  version 3, carries the run, the frames, the blocks, each with its T, and
+  the partial films, each film's planes in chunks; no scene crosses it.
 - **Losses and leaving.** Each pass of a product frame is, in its ledger
   (`include/umbra/coordinator/pass_ledger.h`), not yet handed out, held by
   the render node it was handed to, returned, or folded: a render node
@@ -953,7 +963,7 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
  check the proof in constant time   ◄────────   HMAC(token, Nc ‖ Nr ‖ hello)
  verdict: accepted, HMAC(token,     ────────► check the coordinator's proof
    Nr ‖ Nc); or refused, saying why
- kRun: scene, settings, frames, T,  ────────► open the stage by the same path [load]
+ kRun: scene, settings, frames,     ────────► open the stage by the same path [load]
    the frame in progress
  accept when its stage is the       ◄─kJoin── host, devices, the stage's identity
    coordinator's (kAccepted), refuse
@@ -961,11 +971,12 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
  kFrame N, its products' paths      ────────► commit N, synced ahead, on each device
                                     ◄─kCommitted─ each device fit or sat out; each
                                                 product's view of N
- blocks of rate × T passes          ◄─request─ while it holds fewer passes than its
-                                    ──block──► devices that fit; devices render them
- kFilmSend once the product's film  ◄─ready─── a partial film due every T, by swap
-   is free                          ──send───► and zero, header then chunks
- fold it                            ◄─chunks──
+ blocks of rate × T passes, and T,  ◄─request─ while it holds fewer passes than its
+   T chosen from its films' costs   ──block──► devices that fit; devices render them
+ kFilmSend once the product's film  ◄─ready─── a partial film due every T of its
+   is free                          ──send───► last block, by swap and zero, header
+ fold it; its cost, from kFilmSend  ◄─chunks──   then chunks
+   to its fold, chooses T again
  kFrame N+1, and N's write          ────────► commit N+1, sync N+2
                                     ◄─kFigures─ N's figures
  heartbeats both ways, every second
@@ -1100,8 +1111,7 @@ of its fork; with `--interface`, on a second socket at the port it
 announces (`cluster::TcpListener`); on every address otherwise, which
 holds it. A render node that finds the coordinator at one of its own
 machine's addresses connects to 127.0.0.1 instead, so a render node beside
-its coordinator, forked or started by hand, is reached over the loopback,
-and given the loopback's T.
+its coordinator, forked or started by hand, is reached over the loopback.
 
 ## 7. Deployment view
 

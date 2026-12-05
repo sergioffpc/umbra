@@ -11,7 +11,9 @@
 //    commit and peak RSS over its span, read with its system and its load,
 //    each hint then naming it; each connection's link, the devices' render
 //    time and film wait against the smaller ceiling of the two kernels';
-//    and the frame's passes against the devices it fit.
+//    each render node's films against the coordinator's budget for them,
+//    when its T was held at the longest; and the frame's passes against
+//    the devices it fit.
 // 2. The line of the report: the objects of the frame statistics as
 //    include/umbra/render/report_json.h writes them, one owner for each
 //    object.
@@ -30,6 +32,7 @@
 #include <vector>
 
 #include "umbra/cluster/tcp_transport.h"
+#include "umbra/coordinator/film_interval.h"
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/system_figures.h"
@@ -139,6 +142,28 @@ std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
     hints.push_back(std::move(hint));
   }
   return hints;
+}
+
+// The film-interval hint of `node`, in a run of `frames` frames: its films
+// against the coordinator's budget, when its T was held at the longest.
+std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
+                                               std::uint64_t frames) {
+  const NodeMeasures& measures = node.measures;
+  if (!measures.film_interval_held.has_value() ||
+      !measures.film_seconds.has_value()) {
+    return std::nullopt;
+  }
+  const FilmInterval& held = *measures.film_interval_held;
+  return render::FilmIntervalHint({
+      .render_node = node.host,
+      .film = render::PhaseTime(*measures.film_seconds),
+      .fold = render::PhaseTime(measures.film_fold_seconds.value_or(0.0)),
+      .wanted = held.wanted,
+      .render_nodes = held.render_nodes,
+      .longest = kLongestFilmInterval,
+      .budget = kFilmBudget,
+      .frames = frames,
+  });
 }
 
 // The devices of `node` the frame fit: as its kCommitted said or, when the
@@ -252,7 +277,8 @@ Value SystemOf(const core::SystemFigures& system) {
 
 // The members of `node`'s entry: its number and host, then what the
 // coordinator measured of it: the passes and films folded, the bytes
-// received, the rate, and the passes returned.
+// received, the rate, the passes returned, its mean film interval and its
+// mean film cost, each null when it has none.
 Object MeasuresOf(const RenderNodeFrame& node) {
   const NodeMeasures& measures = node.measures;
   return Object{
@@ -266,6 +292,18 @@ Object MeasuresOf(const RenderNodeFrame& node) {
           .value = measures.rate.has_value() ? Value(*measures.rate) : Value(),
       },
       {.name = "passes_returned", .value = measures.passes_returned},
+      {
+          .name = "film_interval_seconds",
+          .value = measures.film_interval_seconds.has_value()
+                       ? Value(*measures.film_interval_seconds)
+                       : Value(),
+      },
+      {
+          .name = "film_seconds",
+          .value = measures.film_seconds.has_value()
+                       ? Value(*measures.film_seconds)
+                       : Value(),
+      },
   };
 }
 
@@ -405,6 +443,9 @@ std::vector<render::Hint> ReportHints(const FrameReport& report) {
                       });
   for (const RenderNodeFrame& node : report.render_nodes) {
     std::ranges::move(NodeHintsOf(node), std::back_inserter(hints));
+    if (auto held = FilmIntervalHintOf(node, report.run_frames)) {
+      hints.push_back(*std::move(held));
+    }
   }
   if (auto too_few = render::TooFewPassesHint(SpreadOf(report))) {
     hints.push_back(*std::move(too_few));

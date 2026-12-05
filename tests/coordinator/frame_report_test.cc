@@ -69,6 +69,9 @@ RenderNodeFrame NodeOf(std::uint32_t number, std::string host,
   node.measures.films = 3;
   node.measures.received_bytes = 3 * 64 * kKiB;
   node.measures.rate = static_cast<double>(passes * devices) / 30.0;
+  node.measures.film_interval_seconds = 12.0;
+  node.measures.film_seconds = 0.25;
+  node.measures.film_fold_seconds = 0.05;
   node.figures = figures;
   return node;
 }
@@ -198,7 +201,28 @@ TEST(FrameReportTest, TheLineHoldsEachDevicesPassesAndWaiting) {
       << *line;
   EXPECT_NE(line->find(R"("waiting_seconds":1.5})"), std::string::npos)
       << *line;
+  EXPECT_NE(line->find(R"("film_interval_seconds":12.0,"film_seconds":0.25,)"),
+            std::string::npos)
+      << *line;
   EXPECT_EQ(line->find("hints"), std::string::npos) << *line;
+}
+
+// A render node whose T was held at the longest fires film-interval, its
+// remedy a render farm in a run of several frames; one held at none fires
+// none, as the healthy frame above shows.
+TEST(FrameReportTest, AFilmIntervalHeldAtTheLongestFires) {
+  FrameReport report =
+      ReportOf(64, {NodeOf(1, "render-01", 2, 16, PhaseTime(2.0))});
+  report.run_frames = 24;
+  report.render_nodes.front().measures.film_seconds = 2.0;
+  report.render_nodes.front().measures.film_interval_held =
+      FilmIntervalOf(PhaseTime(2.0), 4);
+  const std::vector<render::Hint> hints = ReportHints(report);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.front().rule, "film-interval");
+  EXPECT_EQ(hints.front().render_node, "render-01");
+  EXPECT_TRUE(hints.front().remedy.contains("render farm"))
+      << hints.front().remedy;
 }
 
 }  // namespace

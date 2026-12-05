@@ -102,8 +102,7 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   const std::filesystem::path checkpoint = directory / "checkpoint";
-  CoordinatorRun run(*std::move(stage), 1, std::chrono::seconds(1),
-                     Cluster::kNo,
+  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::seconds(2)));
   FakeRenderNode node(run.network(), 1);
   ASSERT_TRUE(node.Join().has_value());
@@ -143,8 +142,7 @@ TEST_F(CheckpointsTest,
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, std::chrono::seconds(1),
-                     Cluster::kNo,
+  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
   FakeRenderNode node(run.network(), 1);
@@ -177,8 +175,7 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   const std::filesystem::path directory = (*stage)->directory();
   std::ofstream(directory / "checkpoint") << "an earlier checkpoint";
   render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, std::chrono::seconds(1),
-                     Cluster::kNo,
+  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
   FakeRenderNode node(run.network(), 1);
@@ -201,7 +198,7 @@ TEST_F(CheckpointsTest,
   const std::shared_ptr<StageRender> stage = *std::move(opened);
   const std::filesystem::path directory = stage->directory();
   {
-    CoordinatorRun run(stage, 1, std::chrono::seconds(1), Cluster::kNo,
+    CoordinatorRun run(stage, 1, Cluster::kNo,
                        WithCheckpoints(directory, std::chrono::hours(1)));
     FakeRenderNode node(run.network(), 1);
     ASSERT_TRUE(node.Join().has_value());
@@ -222,7 +219,7 @@ TEST_F(CheckpointsTest,
   // Resumed, by two render nodes this time, it hands out only the passes
   // the checkpoint lacks, and folds every pass once.
   CoordinatorRun resumed(
-      stage, 1, std::chrono::seconds(1), Cluster::kNo,
+      stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   FakeRenderNode first(resumed.network(), 1, 0, "render-01");
   FakeRenderNode second(resumed.network(), 1, 0, "render-02");
@@ -281,7 +278,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
           }})
           .has_value());
   CoordinatorRun run(
-      *std::move(opened), 1, std::chrono::seconds(1), Cluster::kNo,
+      *std::move(opened), 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
   const auto figures = run.Result();
   ASSERT_FALSE(figures.has_value());

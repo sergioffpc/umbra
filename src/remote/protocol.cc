@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -421,7 +422,6 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   for (const std::optional<double>& time_code : run.time_codes) {
     PutTimeCode(out, time_code);
   }
-  out.Put(run.film_interval.count());
   out.Put(run.current_frame);
   return SendWritten(connection, MessageKind::kRun, out);
 }
@@ -497,6 +497,7 @@ std::expected<void, Error> Send(cluster::Connection& connection,
   PutProduct(out, block.product);
   out.Put(block.passes.first);
   out.Put(block.passes.end);
+  out.Put(block.film_interval.count());
   return SendWritten(connection, MessageKind::kBlock, out);
 }
 
@@ -628,7 +629,6 @@ std::expected<RunMessage, Error> ReadRun(std::span<const std::byte> payload) {
   for (std::uint64_t index = 0; index < frames && !wire.HasFailed(); ++index) {
     run.time_codes.push_back(GetTimeCode(wire));
   }
-  run.film_interval = std::chrono::duration<double>(wire.Get<double>());
   run.current_frame = wire.Get<std::uint32_t>();
   return Whole(wire, std::move(run), MessageKind::kRun);
 }
@@ -712,7 +712,12 @@ std::expected<PassBlock, Error> ReadBlock(std::span<const std::byte> payload) {
   block.product = GetProduct(wire);
   block.passes.first = wire.Get<std::uint32_t>();
   block.passes.end = wire.Get<std::uint32_t>();
-  if (block.passes.end < block.passes.first) {
+  block.film_interval = std::chrono::duration<double>(wire.Get<double>());
+  // A T of 0, below or not a number would have the render node send a film
+  // after every batch, or never.
+  if (block.passes.end < block.passes.first ||
+      !(block.film_interval.count() > 0.0) ||
+      !std::isfinite(block.film_interval.count())) {
     wire.Fail();
   }
   return Whole(wire, block, MessageKind::kBlock);

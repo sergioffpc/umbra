@@ -282,7 +282,6 @@ cluster::Link Admit(cluster::InMemoryNetwork& network, std::uint32_t frames) {
   RunMessage run{.scene = "/scene.usda",
                  .settings = "/Render/final",
                  .time_codes = {},
-                 .film_interval = std::chrono::seconds(1),
                  .current_frame = 0};
   for (std::uint32_t frame = 0; frame < frames; ++frame) {
     run.time_codes.emplace_back(frame);

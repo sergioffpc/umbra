@@ -4,9 +4,8 @@
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
 // [--root=<dir>] [--overwrite | --resume] [--stats] [--no-checkpoint]
-// [--checkpoint-interval=<duration>] [--film-interval=<loopback>,<network>]
-// [--cluster=<name> [--interface=<name>] [--port=<port>]
-// [--cluster-token-file=<path>]] <scene>` renders
+// [--checkpoint-interval=<duration>] [--cluster=<name> [--interface=<name>]
+// [--port=<port>] [--cluster-token-file=<path>]] <scene>` renders
 // each frame of the scene (apps/umbra/frames.h) into its run directory
 // (include/umbra/resume/run_directory.h), as the coordinator of a
 // distributed render (include/umbra/coordinator/coordinator.h), on one
@@ -44,9 +43,8 @@
 // it holds it to each (include/umbra/cluster/token.h); its own render node
 // holds it too. With --cluster and no token, it warns that any machine
 // that reaches it can join.
-// --film-interval sets T, how often a render node sends a partial film: 1 s
-// over the loopback and 30 s over a network by default (apps/umbra/
-// intervals.h).
+// The coordinator chooses how often each render node sends a partial film
+// (include/umbra/coordinator/film_interval.h).
 //
 // While it renders, the coordinator writes a checkpoint of the frame in
 // progress in the run directory every 10 minutes, or every
@@ -65,8 +63,7 @@
 // checkpoint's frame does not hold, and appends to the report.
 //
 // 1. Check its options before anything slow, so a usage error costs
-//    nothing: --devices=none without --cluster, and a --film-interval that
-//    is not <loopback>,<network>, among them.
+//    nothing: --devices=none without --cluster among them.
 // 2. Open the sockets it listens on: on the loopback alone, or, with
 //    --cluster, on --interface's address or every address, and the loopback,
 //    with the mDNS sockets of its announcement.
@@ -122,9 +119,8 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
-// PrepareRunDirectory, ParseRunOptions, ParseFilmIntervals,
-// ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 17> kRenderOptions = {
+// PrepareRunDirectory, ParseRunOptions, ParseClusterOptions).
+inline constexpr std::array<cli::OptionSpec, 16> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, or none for the "
                      "render nodes of --cluster alone (default: all)"),
@@ -157,10 +153,6 @@ inline constexpr std::array<cli::OptionSpec, 17> kRenderOptions = {
     cli::ValueOption('\0', "checkpoint-interval", "duration", {},
                      "how often to write the checkpoint: 90s, 10m, "
                      "2h (default: 10m)"),
-    cli::ValueOption('\0', "film-interval", "loopback,network", {},
-                     "the seconds between two films of a render node on "
-                     "this machine, then on another; one value sets both "
-                     "(default: 1,30)"),
     kClusterOption,
     kInterfaceOption,
     kPortOption,

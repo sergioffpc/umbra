@@ -9,8 +9,9 @@
 // The render node asks for passes while those at hand, received and not
 // yet taken by a device, are fewer than its devices, with one request
 // outstanding at most: so the test counts its requests as it hands out
-// blocks and as the devices take passes. A partial film is due once T has
-// passed since the last and a pass has finished since, and goes once the
+// blocks and as the devices take passes. A partial film is due once T,
+// that of the last block received, has passed since the last and a pass
+// has finished since, and goes once the
 // coordinator, here at once, lets it; the stage's devices here render
 // each pass in a fixed time of the stepped clock, and wait for each film
 // to go, as devices slower than the network would, so
@@ -343,7 +344,8 @@ struct Message {
 
 // The coordinator the test plays, and the render node it serves, of
 // `devices` devices, on a thread of its own, whose stage renders as
-// `rendering` says; T is `film_interval`.
+// `rendering` says; T is `film_interval` in every block it is handed,
+// unless the test says otherwise.
 class RenderNodeRun {
  public:
   RenderNodeRun(std::uint32_t devices, Rendering rendering,
@@ -407,7 +409,6 @@ class RenderNodeRun {
                          .settings = "/Render/final",
                          .time_codes = std::vector<std::optional<double>>(
                              frames_, std::nullopt),
-                         .film_interval = film_interval_,
                          .current_frame = 0,
                      })
                     .has_value());
@@ -442,14 +443,18 @@ class RenderNodeRun {
     return {};
   }
 
-  // Hands passes [first, end) of the product frame to the render node.
-  void Hand(std::uint32_t first, std::uint32_t end) {
-    ASSERT_TRUE(Send(*coordinator_,
-                     PassBlock{
-                         .product = {.frame = 0, .product = 0},
-                         .passes = {.first = first, .end = end},
-                     })
-                    .has_value());
+  // Hands passes [first, end) of the product frame to the render node, in
+  // a block of T `film_interval`, the run's T by default.
+  void Hand(std::uint32_t first, std::uint32_t end,
+            std::optional<std::chrono::milliseconds> film_interval = {}) {
+    ASSERT_TRUE(
+        Send(*coordinator_,
+             PassBlock{
+                 .product = {.frame = 0, .product = 0},
+                 .passes = {.first = first, .end = end},
+                 .film_interval = film_interval.value_or(film_interval_),
+             })
+            .has_value());
   }
 
   // Receives the partial films until they hold `passes` passes, counting
@@ -732,6 +737,30 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
   EXPECT_EQ(run.End(), RunEnd::kRunEnded);
 }
 
+// Passes of 0.4 s, handed in a block of T = 1 s and then one of T = 2 s,
+// before the device starts: the films follow the T of the last block, so
+// each holds the 5 passes of 2 s, where T = 1 s would make films of 3.
+TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
+  RenderNodeRun run(
+      1,
+      {.samples = 10, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(1000), /*gated=*/true);
+  run.Start();
+  ASSERT_EQ(run.Next(kPatience).kind, MessageKind::kBlockRequest);
+  run.Hand(0, 4, std::chrono::milliseconds(1000));
+  run.Hand(4, 10, std::chrono::milliseconds(2000));
+  run.Hand(0, 0, std::chrono::milliseconds(2000));
+  run.gate().Open();
+
+  const std::vector<Film> films = run.FilmsOf(10);
+
+  EXPECT_EQ(RangesOf(films),
+            (std::vector<device::PassRanges>{{{.first = 0, .end = 5}},
+                                             {{.first = 5, .end = 10}}}));
+  ExpectMeansOfTheirPasses(films);
+  EXPECT_EQ(run.End(), RunEnd::kRunEnded);
+}
+
 // Batches of 2 passes of 0.2 s with T = 1 s: no film before T, and none
 // but of whole batches; the last block's passes go at once as the device
 // leaves the product frame.
@@ -834,7 +863,6 @@ RunMessage OneFrameRun() {
       .scene = "/scene.usda",
       .settings = "/Render/final",
       .time_codes = {std::nullopt},
-      .film_interval = std::chrono::seconds(1),
       .current_frame = 0,
   };
 }
