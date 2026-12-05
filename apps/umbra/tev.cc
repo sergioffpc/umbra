@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -56,47 +57,72 @@ using core::ErrorCode;
 // tev reads the integers and floats of a packet little-endian.
 static_assert(std::endian::native == std::endian::little);
 
-// The host and port of the text after "tev:", unparsed.
+// The display of tev on the loopback, at its default port.
+constexpr std::string_view kTev = "tev";
+// The scheme and the "//" that open a tev URL, which names its host.
+constexpr std::string_view kTevUrl = "tev://";
+
+// Whether `text` starts with `prefix`, of lowercase letters and
+// punctuation, in any case: a URL's scheme is case-insensitive (RFC 3986,
+// section 3.1), "TEV://" as "tev://".
+bool HasPrefixInAnyCase(std::string_view text, std::string_view prefix) {
+  return text.size() >= prefix.size() &&
+         std::ranges::equal(
+             text.substr(0, prefix.size()), prefix,
+             [](char letter, char lower) {
+               return std::tolower(static_cast<unsigned char>(letter)) == lower;
+             });
+}
+
+// The host and port of a tev URL's authority, unparsed.
 struct HostPort {
-  // Empty for the default host; an IPv6 host without its brackets.
+  // Never empty; an IPv6 host without its brackets.
   std::string_view host;
   // The text after the colon that ends the host, if there is one.
   std::optional<std::string_view> port;
 };
 
-// The kInvalidArgument error of a malformed host in --display's `text`, for
-// the reason `why`.
-Error InvalidHost(std::string_view text, std::string_view why) {
+// The kInvalidArgument error of --display's `text`, for the reason `why`; it
+// names the forms --display takes.
+Error InvalidDisplay(std::string_view text, std::string_view why) {
   return {ErrorCode::kInvalidArgument,
-          std::format("invalid host in --display 'tev:{}': {}", text, why)};
+          std::format("invalid --display '{}': {}; the display is tev, or "
+                      "tev://<host>[:<port>] with an IPv6 host in brackets",
+                      text, why)};
 }
 
-// The host and port of `text`, "[<host>][:<port>]". An IPv6 address has
-// colons of its own, so it goes in brackets, "[::1]:14158", as in a URL
-// (RFC 3986, section 3.2.2); without them the colon that ends the host
-// would be ambiguous, so more than one colon outside brackets is refused.
-// The brackets are dropped, since getaddrinfo takes the bare address.
-std::expected<HostPort, Error> SplitHostPort(std::string_view text) {
+// The host and port of `authority`, the part of --display's `text` after
+// "tev://": "<host>[:<port>]", as a URL's authority (RFC 3986, section 3.2)
+// without its user part. An IPv6 address has colons of its own, so it goes
+// in brackets, "[::1]:14158" (section 3.2.2); without them the colon that
+// ends the host would be ambiguous, so more than one colon outside brackets
+// is refused. The brackets are dropped, since getaddrinfo takes the bare
+// address.
+std::expected<HostPort, Error> SplitHostPort(std::string_view text,
+                                             std::string_view authority) {
   HostPort parts;
-  std::string_view after = text;
-  if (text.starts_with('[')) {
-    const std::size_t close = text.find(']');
+  std::string_view after;
+  if (authority.starts_with('[')) {
+    const std::size_t close = authority.find(']');
     if (close == std::string_view::npos || close == 1) {
       return std::unexpected(
-          InvalidHost(text, "a bracketed host is '[<address>]'"));
+          InvalidDisplay(text, "a bracketed host is '[<address>]'"));
     }
-    parts.host = text.substr(1, close - 1);
-    after = text.substr(close + 1);
+    parts.host = authority.substr(1, close - 1);
+    after = authority.substr(close + 1);
     if (!after.empty() && !after.starts_with(':')) {
       return std::unexpected(
-          InvalidHost(text, "only ':<port>' may follow ']'"));
+          InvalidDisplay(text, "only ':<port>' may follow ']'"));
     }
-  } else if (std::ranges::count(text, ':') > 1) {
+  } else if (std::ranges::count(authority, ':') > 1) {
     return std::unexpected(
-        InvalidHost(text, "an IPv6 host goes in brackets, as '[::1]'"));
+        InvalidDisplay(text, "an IPv6 host goes in brackets, as '[::1]'"));
   } else {
-    parts.host = text.substr(0, text.find(':'));
-    after = text.substr(parts.host.size());
+    parts.host = authority.substr(0, authority.find(':'));
+    after = authority.substr(parts.host.size());
+  }
+  if (parts.host.empty()) {
+    return std::unexpected(InvalidDisplay(text, "the host is missing"));
   }
   if (!after.empty()) {
     parts.port = after.substr(1);
@@ -210,8 +236,9 @@ std::expected<int, Error> Connect(const TevAddress& address) {
   return connected;
 }
 
-// `address` as --display names it, "<host>:<port>", with an IPv6 host back
-// in the brackets SplitHostPort took off, so that the port stands apart.
+// `address` as a tev URL's authority, "<host>:<port>", with an IPv6 host
+// back in the brackets SplitHostPort took off, so that the port stands
+// apart.
 std::string Endpoint(const TevAddress& address) {
   if (address.host.contains(':')) {
     return std::format("[{}]:{}", address.host, address.port);
@@ -227,30 +254,32 @@ std::size_t ShownChannels(const render::RenderedVar& var) {
 }  // namespace
 
 std::expected<TevAddress, Error> ParseDisplay(std::string_view text) {
-  constexpr std::string_view kTev = "tev";
-  if (!text.starts_with(kTev) ||
-      (text.size() > kTev.size() && text.at(kTev.size()) != ':')) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              std::format("unknown display '{}': the display is "
-                          "tev[:<host>[:<port>]]",
-                          text)));
-  }
   TevAddress address;
-  if (text.size() <= kTev.size()) {
+  if (text == kTev) {
     return address;
   }
-  const auto parts = SplitHostPort(text.substr(kTev.size() + 1));
+  if (!HasPrefixInAnyCase(text, kTevUrl)) {
+    return std::unexpected(
+        InvalidDisplay(text, HasPrefixInAnyCase(text, "tev:")
+                                 ? "a host follows 'tev://', not 'tev:'"
+                                 : "unknown display"));
+  }
+  const std::string_view authority = text.substr(kTevUrl.size());
+  // A URL's authority ends at its path, query or fragment, and a user part
+  // ends at '@': tev's URL has none of them.
+  if (authority.find_first_of("/?#@") != std::string_view::npos) {
+    return std::unexpected(
+        InvalidDisplay(text, "a tev URL has only a host and a port"));
+  }
+  const auto parts = SplitHostPort(text, authority);
   if (!parts.has_value()) {
     return std::unexpected(parts.error());
   }
-  if (!parts->host.empty()) {
-    address.host = parts->host;
-  }
+  address.host = parts->host;
   if (parts->port.has_value()) {
     const auto port = cli::ParsePort(*parts->port, "--display");
     if (!port.has_value()) {
-      return std::unexpected(port.error());
+      return std::unexpected(InvalidDisplay(text, port.error().message()));
     }
     address.port = *port;
   }

@@ -22,7 +22,8 @@ how umbra is built in [docs/architecture.md](architecture.md).
   ([ADR 0030](adr/0030-a-run-writes-into-its-own-directory.md)).
   `umbra encode` writes its movies beside the frames.
 - **It opens the network only when asked.** Without `--cluster`,
-  `umbra render-node` or `--display=tev`, umbra neither listens nor connects.
+  `umbra render-node` or `--display` (`tev`, or `tev://<host>[:<port>]`),
+  umbra neither listens nor connects.
 - **It rejects malformed input instead of misbehaving.** The command line,
   cluster names, the messages of a cluster and the mDNS records it receives
   are checked before they are used, and refused with an error that names
