@@ -27,6 +27,10 @@ docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md, under
 which a var's variance is held as the mean of its squares and a
 Cryptomatte var as the K IDs of highest coverage, each still a mean
 weighted by passes.
+It is revised by
+docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md, under
+which a pass covers only the pixels still active, from a mask the
+coordinator computes at fixed passes, and films count samples per pixel.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until
