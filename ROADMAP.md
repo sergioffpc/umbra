@@ -45,10 +45,8 @@ umbra shades light end to end on `cpu0`, and the command line settles.
    are named as Hydra names its outputs
    ([ADR 0052](docs/adr/0052-render-vars-are-named-as-hydra-names-them.md)); panoramic cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)), stereoscopic
    rendering ([#576](https://github.com/sergioffpc/umbra/issues/576)) and extra clipping planes ([#603](https://github.com/sergioffpc/umbra/issues/603)).
-5. The command line: Ctrl-C confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)), a
-   time limit that suspends the run ([#601](https://github.com/sergioffpc/umbra/issues/601),
-   [ADR 0042](docs/adr/0042-a-time-limit-suspends-the-run.md)), and the report of a render
-   on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
+5. The command line: Ctrl-C confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)), and
+   the report of a render on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
 
 ### [0.3.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
 
@@ -130,6 +128,9 @@ choose (ADR 0045).
   GPU rendering on arm64, where CUDA and OptiX are not built
   ([docs/architecture.md](docs/architecture.md#2-constraints)).
 - A BVH of its own: Embree and OptiX build theirs.
+- A time limit of its own: the scheduler that runs umbra on a farm limits
+  a run's time by SIGTERM, which suspends it
+  ([ADR 0053](docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md)).
 - Many-light sampling, for now ([#100](https://github.com/sergioffpc/umbra/issues/100)).
 - Light controls with no physical counterpart, such as light filters, a
   light's per-lobe weights or colored shadows

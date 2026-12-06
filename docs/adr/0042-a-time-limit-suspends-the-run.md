@@ -1,5 +1,10 @@
 # A time limit suspends the run
 
+This decision is superseded by
+docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md: umbra
+has no time limit of its own, and a scheduler limits a run's time by
+SIGTERM, which suspends it.
+
 A render can be given a budget of time: a farm's slot that ends, a machine
 that is free overnight. Arnold's `max_render_seconds` ends a render when the
 budget runs out and writes what it has. umbra's sample passes

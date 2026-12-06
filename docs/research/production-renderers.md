@@ -73,7 +73,7 @@ code and the GitHub issues:
 | Adaptive sampling | Stops sampling a pixel once its estimated error is below a target. | [✓][M] §3.4 (image space sampling) | [✓][rm-sampling] | [✓][a-adaptive] | ISSUE #233 |
 | Per-object sampling weight | Scales the adaptive threshold for one object. | — | [✓][rm-27] (relative pixel variance) | — | MISSING (an extension of #233) |
 | Progressive rendering | Renders every pixel a sample at a time, so a noisy whole image appears first and refines. | [✓][M] §5 ("progressions") | [✓][rm-sampling] (incremental) | [✓][a-adaptive] | DONE (sample passes, [ADR 0021][adr21]) |
-| Render time limit | Stops a batch render after a time budget and writes what it has. | — | — | [✓][a-whatsnew] (`max_render_seconds`, 7.5.4) | ISSUE #601 |
+| Render time limit | Stops a batch render after a time budget and writes what it has. | — | — | [✓][a-whatsnew] (`max_render_seconds`, 7.5.4) | RULED OUT ([ADR 0053][adr53]: the scheduler's, by SIGTERM) |
 | Pixel filter choice | Picks the reconstruction filter and its width. | [✓][M] §3.4 | [✓][rm-filtering] | [✓][a-samplefilter] | RULED OUT (#98, #107 wontfix; Blackman-Harris by filter importance sampling) |
 
 ## 3. Spectral rendering and colour
@@ -383,6 +383,9 @@ stats. Manuka instead rejects outliers by density when splatting.
 **Depends on.** #102. #71 reports the counts.
 
 ### 17.11 Render time limit (#601)
+
+**Ruled out** by [ADR 0053][adr53]: a scheduler limits a run's time by
+SIGTERM, which suspends it, and #601 is closed.
 
 **What.** `umbra render` stops a frame, or a run, after a time budget and
 writes what its passes hold. Sample passes ([ADR 0021][adr21]) make every
@@ -695,6 +698,7 @@ per-object sampling weight in #233, and volume mipmaps in #93.
 [adr8]: ../adr/0008-materials-cross-as-neutral-networks.md
 [adr9]: ../adr/0009-lights-light-everything.md
 [adr41]: ../adr/0041-lights-link-and-prims-choose-their-rays.md
+[adr53]: ../adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md
 [adr10]: ../adr/0010-lights-are-physical.md
 [adr12]: ../adr/0012-umbra-is-a-hydra-renderer.md
 [adr16]: ../adr/0016-subdivision-surfaces-are-diced-in-the-sync.md
