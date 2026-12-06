@@ -232,6 +232,20 @@ class Umbra {
   // Sends `signal` to the process's group, as a terminal does.
   void Signal(int signal) const { kill(-pid_, signal); }
 
+  // Whether the process writes `text` on its stderr within kPatience,
+  // looking again every millisecond, so that a test can signal it as soon
+  // as it has.
+  [[nodiscard]] bool HasWritten(std::string_view text) const {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (!Contents(errors_).contains(text)) {
+      if (std::chrono::steady_clock::now() > deadline) {
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+  }
+
   // Waits for the process to end, at most kPatience, and gives how it did;
   // kills it when it takes longer.
   Ended Wait() {
@@ -865,14 +879,18 @@ TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
 
 // One Ctrl-C cancels nothing: a suspend that follows still suspends, and
 // says how to resume. Once it suspends, a Ctrl-C or another SIGTERM changes
-// nothing, and says that only Ctrl-\ ends umbra at once.
+// nothing, and says that only Ctrl-\ ends umbra at once. Each signal waits
+// for the line that says the one before was taken: signals pending at once
+// are delivered lowest number first, SIGINT before SIGTERM, and two of a
+// kind are one.
 TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
   const auto scene = WriteScene(StageOf(24, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
   ASSERT_TRUE(AwaitFile(FrameOf("run", "1-24", 1)));
   run->Signal(SIGINT);
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  ASSERT_TRUE(run->HasWritten("Ctrl-C again within 5 s to cancel"));
   run->Signal(SIGTERM);
+  ASSERT_TRUE(run->HasWritten("Suspending:"));
   run->Signal(SIGINT);
   run->Signal(SIGTERM);
   const Ended suspended = run->Wait();
