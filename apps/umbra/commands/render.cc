@@ -65,6 +65,7 @@
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
 #include "umbra/coordinator/frame_report.h"
+#include "umbra/coordinator/time_limit.h"
 #include "umbra/core/build_info.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -107,6 +108,8 @@ struct RenderRequest {
   std::string_view root = kDefaultRoot;
   // The cluster it coordinates, if any.
   ClusterOptions cluster;
+  // The run's time limit, of --time-limit, if any.
+  std::optional<std::chrono::seconds> time_limit;
 };
 
 // Whether `request` forks a render node of its own: unless --devices=none.
@@ -199,7 +202,15 @@ std::expected<RenderRequest, Error> ParseRender(
       .display = std::move(*display),
       .root = render.Count("root") > 0 ? render.Value("root") : kDefaultRoot,
       .cluster = *cluster,
+      .time_limit = std::nullopt,
   };
+  if (render.Count("time-limit") > 0) {
+    const auto limit = coordinator::ParseTimeLimit(render.Value("time-limit"));
+    if (!limit.has_value()) {
+      return std::unexpected(limit.error());
+    }
+    request.time_limit = *limit;
+  }
   const auto parsed =
       CheckRoot(request)
           .and_then([&] { return ParseFrameOptions(render, request); })
@@ -583,6 +594,7 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
                      : coordinator::Cluster::kNo,
       .checkpoints = CheckpointsOf(plan),
       .control = &run_control,
+      .time_limit = request.time_limit,
   };
 }
 

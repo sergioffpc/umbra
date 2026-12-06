@@ -773,6 +773,50 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   }
 }
 
+// A render given a time limit suspends once it runs out, as on SIGTERM: it
+// exits with 75, keeps its frame in progress in its checkpoint, and says
+// that the time limit stopped it. The same command resumes it, with a
+// budget of its own, which runs out in turn.
+TEST_F(EndToEndTest, ATimeLimitSuspendsTheRunAndEachResumeHasItsOwn) {
+  constexpr int kFrames = 24;
+  const auto scene = WriteScene(StageOf(kFrames, 64, 48, 512));
+  const std::vector<std::string> options = {"--devices=cpu0",
+                                            "--time-limit=1s"};
+  const Ended suspended = Render("run", scene, options)->Wait();
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+  EXPECT_TRUE(suspended.errors.contains("Time limit of 1.00 s reached"))
+      << suspended.errors;
+  EXPECT_TRUE(
+      suspended.errors.contains("Suspended by the time limit of 1.00 s after "))
+      << suspended.errors;
+  EXPECT_TRUE(suspended.errors.contains(
+      "; running the same command again resumes the run"))
+      << suspended.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-24") / "checkpoint"));
+  EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-24", kFrames)));
+
+  const Ended resumed = Render("run", scene, options)->Wait();
+  ASSERT_EQ(resumed.status, 75) << resumed.errors;
+  EXPECT_TRUE(resumed.errors.contains("Resuming the run in")) << resumed.errors;
+  EXPECT_TRUE(
+      resumed.errors.contains("Suspended by the time limit of 1.00 s after "))
+      << resumed.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-24") / "checkpoint"));
+}
+
+// A time limit that is not one is a usage error, and nothing renders.
+TEST_F(EndToEndTest, AMalformedTimeLimitIsAUsageError) {
+  const auto scene = WriteScene(StageOf(1, 24, 16, 8));
+  for (const std::string_view limit : {"90", "0s", "1.5h", "1d"}) {
+    const Ended ended =
+        Render("run", scene, {std::format("--time-limit={}", limit)})->Wait();
+    EXPECT_EQ(ended.status, 2) << limit << ": " << ended.errors;
+    EXPECT_TRUE(ended.errors.contains("--time-limit needs a duration"))
+        << limit << ": " << ended.errors;
+  }
+  EXPECT_FALSE(std::filesystem::exists(SettingsOf("run")));
+}
+
 // A checkpoint of a run that has changed since, here its scene, is
 // refused: the error names what changed and says to remove the run
 // directory, and umbra keeps the checkpoint.

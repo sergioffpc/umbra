@@ -152,7 +152,10 @@
 // out no more blocks and asks every render node to stop (kStop): each
 // sends its films and leaves (kLeave), and once every film is folded, or
 // its render node lost, the coordinator writes the checkpoint and the run
-// ends, suspended, saying that the same command resumes it. A first
+// ends, suspended, saying that the same command resumes it. A run whose
+// time limit has passed on the coordinator's clock, from its start, is
+// suspended so, its lines naming the limit
+// (include/umbra/coordinator/time_limit.h). A first
 // interrupt only asks for a second, which confirms the cancel
 // (include/umbra/coordinator/cancel_confirmation.h); the cancel ends the
 // run (kEnd) at once and deletes the checkpoint; so does a run that
@@ -279,6 +282,10 @@ struct RunRequest {
   // run, which requests the cancel in it once a second interrupt confirms
   // the first (include/umbra/coordinator/cancel_confirmation.h).
   render::RunControl* UMBRA_NULLABLE control = nullptr;
+  // The run's budget of time, from its start on the coordinator's clock,
+  // if any: once it has passed, the run suspends, as `control`'s suspend
+  // does (include/umbra/coordinator/time_limit.h).
+  std::optional<std::chrono::seconds> time_limit = std::nullopt;
 };
 
 // What the coordinator folded of one product frame.
@@ -327,6 +334,14 @@ struct TurnedAway {
   std::string reason;
 };
 
+// Why a run stopped before its last frame.
+enum class StopCause : std::uint8_t {
+  // It was asked to, by a signal through its RunControl, or it did not stop.
+  kAsked,
+  // Its time limit passed: it suspended.
+  kTimeLimit,
+};
+
 // What a run did.
 struct RunFigures {
   // Every product frame, frame after frame, each in the products' order.
@@ -345,6 +360,8 @@ struct RunFigures {
   // kSuspend when it was suspended, its checkpoint written, kCancel when it
   // was cancelled.
   render::RunStop stopped = render::RunStop::kNone;
+  // Why it stopped: kTimeLimit when its request's time limit suspended it.
+  StopCause cause = StopCause::kAsked;
   // The checkpoints written.
   render::CheckpointStatistics checkpoints;
 };

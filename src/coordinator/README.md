@@ -34,7 +34,8 @@ Public headers (`include/umbra/coordinator/`):
   the run's checkpoint, written from its own films every interval, as it
   suspends and as it loses its last render node without a cluster, a
   suspend that stops every render node, a cancel, and the resume of a run
-  from its checkpoint (`RunCheckpoints`, `RunRequest::control`); the
+  from its checkpoint (`RunCheckpoints`, `RunRequest::control`), and the
+  suspend of a run whose time limit has passed (`RunRequest::time_limit`); the
   figures of what it folded, of the render nodes that joined, and
   of those turned away; and each frame's report, once its write has ended
   and its render nodes' figures are in. Its
@@ -79,6 +80,9 @@ Public headers (`include/umbra/coordinator/`):
 - `products.h`: `ProductsOf`, the render products of a frame as the
   coordinator writes them, read from the RenderSettings prim by the same
   rules the render delegate commits them by.
+- `time_limit.h`: `ParseTimeLimit`, the time limit of `--time-limit`,
+  whole hours, minutes and seconds; the run suspends once it has passed on
+  the coordinator's clock from the run's start, as on SIGTSTP.
 
 Private headers (`src/coordinator/`): `members.h`, `Members`, the render
 nodes of a run, joining and accepted: the listener's thread that accepts

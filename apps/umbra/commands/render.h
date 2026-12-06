@@ -131,7 +131,7 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
 // ClassifyRunDirectory, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 11> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, or none for the "
                      "render nodes of --cluster alone (default: all)"),
@@ -151,6 +151,10 @@ inline constexpr std::array<cli::OptionSpec, 11> kRenderOptions = {
                      "the directory of the run directories, "
                      "<dir>/<scene>/<settings>/<frames> (default: "
                      "renders)"),
+    cli::ValueOption('\0', "time-limit", "duration", {},
+                     "suspend the run once it has rendered this long, as "
+                     "SIGTERM does, in whole hours, minutes and seconds: "
+                     "90s, 45m, 8h, 1h30m (default: none)"),
     kClusterOption,
     kInterfaceOption,
     kPortOption,

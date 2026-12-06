@@ -165,6 +165,46 @@ struct Pace {
   const remote::Clock* clock;
 };
 
+// The run's time limit, if any, counted on the coordinator's clock from
+// the run's start (include/umbra/coordinator/time_limit.h); kept from frame
+// to frame.
+class TimeBudget {
+ public:
+  // A budget of `limit`, none for no limit, from `start`.
+  TimeBudget(std::optional<std::chrono::seconds> limit,
+             std::chrono::steady_clock::time_point start)
+      : limit_(limit), start_(start) {}
+
+  // Whether the limit has passed at `now`; once it has, it stays so.
+  [[nodiscard]] bool IsSpentAt(std::chrono::steady_clock::time_point now) {
+    if (limit_.has_value() && now - start_ >= *limit_) {
+      spent_ = Spent::kYes;
+    }
+    return IsSpent();
+  }
+
+  // Whether the limit has passed, as IsSpentAt last found.
+  [[nodiscard]] bool IsSpent() const { return spent_ == Spent::kYes; }
+
+  // The limit; zero for none.
+  [[nodiscard]] std::chrono::seconds limit() const {
+    return limit_.value_or(std::chrono::seconds(0));
+  }
+
+  // How long the run has gone at `now`.
+  [[nodiscard]] std::chrono::duration<double> Gone(
+      std::chrono::steady_clock::time_point now) const {
+    return now - start_;
+  }
+
+ private:
+  std::optional<std::chrono::seconds> limit_;
+  std::chrono::steady_clock::time_point start_;
+  // Whether the limit has passed.
+  enum class Spent : std::uint8_t { kNo, kYes };
+  Spent spent_ = Spent::kNo;
+};
+
 // The number a product frame's progress counts the passes of the
 // checkpoint it resumes from under: no render node's, which number from 1.
 constexpr std::uint32_t kCheckpointNode = 0;
@@ -610,7 +650,7 @@ using Settle = std::function<std::expected<void, Error>()>;
 // still holds, what sizes the blocks from frame to frame, whether render
 // nodes may join from a cluster, which the run then waits for once it has
 // none, what asks the run to stop, if anything, and what confirms its
-// cancel, its checkpoints, if any,
+// cancel, its time limit, its checkpoints, if any,
 // where the render nodes' figures go, and what the run does between two
 // rounds.
 struct FrameShares {
@@ -620,6 +660,7 @@ struct FrameShares {
   Cluster cluster;
   render::RunControl* UMBRA_NULLABLE control;
   CancelConfirmation* confirmation;
+  TimeBudget* budget;
   Checkpoints* UMBRA_NULLABLE checkpoints;
   FrameBook* book;
   const Settle* settle;
@@ -668,6 +709,7 @@ class FrameRun {
         cluster_(shares.cluster),
         control_(shares.control),
         confirmation_(shares.confirmation),
+        budget_(shares.budget),
         checkpoints_(shares.checkpoints),
         book_(shares.book),
         settle_(shares.settle),
@@ -817,13 +859,22 @@ class FrameRun {
   // (include/umbra/coordinator/cancel_confirmation.h); a cancel ends the
   // frame at once; a suspend, the first time, asks every render node to
   // stop (kStop), and ends the frame once none is left, every film it sent
-  // folded. None while the frame goes on.
+  // folded. A time limit that has passed asks a suspend, which the run
+  // control then holds too, so that a later signal changes nothing. None
+  // while the frame goes on.
   [[nodiscard]] std::optional<FrameEnd> Stop() {
+    const auto now = (*pace_->clock)();
     if (control_ != nullptr) {
-      confirmation_->Look(*control_, (*pace_->clock)());
+      confirmation_->Look(*control_, now);
     }
-    const render::RunStop asked =
+    render::RunStop asked =
         control_ != nullptr ? control_->requested() : render::RunStop::kNone;
+    if (asked == render::RunStop::kNone && budget_->IsSpentAt(now)) {
+      if (control_ != nullptr) {
+        control_->Request(render::RunStop::kSuspend);
+      }
+      asked = render::RunStop::kSuspend;
+    }
     if (asked == render::RunStop::kCancel) {
       return FrameEnd::kCancelled;
     }
@@ -845,8 +896,15 @@ class FrameRun {
   void StartSuspending() {
     suspending_ = Suspending::kYes;
     waiting_requests_.clear();
-    UMBRA_LOG_INFO(kCluster,
-                   "Suspending: each render node sends its films and leaves");
+    if (budget_->IsSpent()) {
+      UMBRA_LOG_INFO(kCluster,
+                     "Time limit of {} reached: suspending; each render node "
+                     "sends its films and leaves",
+                     core::FormatDuration(budget_->limit()));
+    } else {
+      UMBRA_LOG_INFO(kCluster,
+                     "Suspending: each render node sends its films and leaves");
+    }
     for (Member* const member : members_->accepted()) {
       if (member->IsLive()) {
         members_->SendEmpty(*member, MessageKind::kStop);
@@ -856,8 +914,9 @@ class FrameRun {
 
   // Whether the run has been asked to stop, suspended or cancelled.
   [[nodiscard]] bool IsStopping() const {
-    return control_ != nullptr &&
-           control_->requested() != render::RunStop::kNone;
+    return budget_->IsSpent() ||
+           (control_ != nullptr &&
+            control_->requested() != render::RunStop::kNone);
   }
 
   // Writes the periodic checkpoint, when it is due, from the frame's
@@ -1723,6 +1782,8 @@ class FrameRun {
   render::RunControl* UMBRA_NULLABLE control_;
   // What confirms a cancel, over the run's frames.
   CancelConfirmation* confirmation_;
+  // The run's time limit, over its frames.
+  TimeBudget* budget_;
   Checkpoints* UMBRA_NULLABLE checkpoints_;
   FrameBook* book_;
   const Settle* settle_;
@@ -2111,6 +2172,7 @@ class Run {
         },
         from_(std::move(from)),
         checkpoints_(std::move(checkpoints)),
+        budget_(request.time_limit, clock()),
         settle_([this] { return SettleReport(Force::kNo); }) {}
 
   // Renders every frame, then ends the run, waits for the last frame's
@@ -2138,15 +2200,24 @@ class Run {
     }
     figures.stopped = *rendered;
     LogRunEnd();
+    KeepRunFigures(figures);
+    return figures;
+  }
+
+ private:
+  // Keeps in `figures`, once the run has ended, why it stopped, the
+  // render nodes that joined and those turned away, and the frames'
+  // reports.
+  void KeepRunFigures(RunFigures& figures) {
+    figures.cause =
+        budget_.IsSpent() ? StopCause::kTimeLimit : StopCause::kAsked;
     for (const Member* const member : members_->accepted()) {
       figures.render_nodes.push_back(member->figures);
     }
     figures.turned_away = members_->turned_away();
     figures.frames = std::move(reports_);
-    return figures;
   }
 
- private:
   // Ends the run's checkpoints, if any, once it ended as `rendered` says:
   // deletes the checkpoint of a run that completed or was cancelled, and
   // keeps their figures in `figures`. Fails as the removal does.
@@ -2246,10 +2317,12 @@ class Run {
   [[nodiscard]] std::expected<render::RunStop, Error> Suspend(
       std::uint32_t frame,
       const std::vector<std::unique_ptr<ProductFilm>>& films) {
+    const std::string why = SuspendedWhy();
     if (checkpoints_ == nullptr) {
       UMBRA_LOG_INFO(kCluster,
-                     "Suspended, with no checkpoint: the frame in progress "
-                     "is lost");
+                     "Suspended{}, with no checkpoint: the frame in progress "
+                     "is lost",
+                     why);
       return render::RunStop::kSuspend;
     }
     if (auto written = checkpoints_->WriteNow(
@@ -2258,10 +2331,21 @@ class Run {
       return std::unexpected(written.error());
     }
     UMBRA_LOG_INFO(kCluster,
-                   "Suspended: the checkpoint is {}; running the same "
+                   "Suspended{}: the checkpoint is {}; running the same "
                    "command again resumes the run",
-                   checkpoints_->path());
+                   why, checkpoints_->path());
     return render::RunStop::kSuspend;
+  }
+
+  // What the line of a suspend says of its cause: nothing for a signal's;
+  // for the time limit's, the limit and how long the run went.
+  [[nodiscard]] std::string SuspendedWhy() const {
+    if (!budget_.IsSpent()) {
+      return {};
+    }
+    return std::format(" by the time limit of {} after {}",
+                       core::FormatDuration(budget_.limit()),
+                       core::FormatDuration(budget_.Gone((*pace_.clock)())));
   }
 
   // The run has no render node left at frame `frame`, of `films`, for
@@ -2494,6 +2578,7 @@ class Run {
                      .cluster = request_->cluster,
                      .control = request_->control,
                      .confirmation = &confirmation_,
+                     .budget = &budget_,
                      .checkpoints = checkpoints_.get(),
                      .book = &book_,
                      .settle = &settle_,
@@ -2597,6 +2682,8 @@ class Run {
   RunStartAt from_;
   // The run's checkpoints; null for none.
   std::unique_ptr<Checkpoints> checkpoints_;
+  // The run's time limit, from its start.
+  TimeBudget budget_;
   // Serves every frame's write, one at a time.
   RunDenoiser denoiser_;
   // The write of the frame rendered last, and that write once joined.

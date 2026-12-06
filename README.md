@@ -476,6 +476,7 @@ is cancelled or fails. Each key has one meaning while it runs:
 | A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`; when stderr is not a terminal, one log line says the same. After them, the progress line is as before, and a later Ctrl-C asks again. | |
 | A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
 | SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing: each says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
+| The time limit of `--time-limit` runs out | suspended | As on SIGTERM, but the lines say that the time limit stopped it: `Time limit of 8 h 0 min reached: suspending`, then `Suspended by the time limit of 8 h 0 min after 8 h 0 min: …`. | 75 |
 | SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies (see [Where umbra is working](#where-umbra-is-working)), without waiting for the render nodes; the last checkpoint written every 15 minutes stays. | 131 |
 
 The coordinator alone acts on these signals: the render node `umbra
@@ -525,6 +526,22 @@ coordinator, at most a minute behind the render (see
 When the render suspends, every render node finishes the samples it holds,
 sends the coordinator what it rendered, which goes into its checkpoint, and
 looks for the next coordinator, as at the end of any render.
+
+### Giving a render a time limit
+
+`--time-limit` gives a render a budget of time, a farm's slot that ends or
+a machine free overnight, in whole hours, minutes and seconds: `90s`,
+`45m`, `8h`, `1h30m`. It counts from the start of the run, not of each
+frame. When it runs out, the render suspends as on SIGTERM: the frame in
+progress goes to the checkpoint, the frames done stay, and umbra exits with
+75, saying that the time limit stopped it. Running the same command again
+resumes, with a budget of its own, so that a long render can take several
+slots:
+
+```sh
+umbra render scene.usda --time-limit=8h   # suspended after 8 hours: exit 75
+umbra render scene.usda --time-limit=8h   # 8 hours more, from the checkpoint
+```
 
 ### Resuming a render
 
@@ -1125,7 +1142,7 @@ the hints that frame fired, under `hints`.
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)), a checkpoint of a render that changed or cannot be read (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
-| 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
+| 75 | A render suspended by SIGTERM or SIGTSTP, or by its `--time-limit`, its frames in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT, confirmed by a second within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
 

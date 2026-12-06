@@ -21,6 +21,7 @@ umbra_add_test(
   losses_test.cc
   pass_ledger_test.cc
   product_progress_test.cc
+  time_limit_test.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
   DEPENDS
   cluster

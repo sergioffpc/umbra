@@ -20,6 +20,7 @@ umbra_add_module(
   pass_ledger.cc
   product_progress.cc
   products.cc
+  time_limit.cc
   DEPENDS
   core
   cluster
