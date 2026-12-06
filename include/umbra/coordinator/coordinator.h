@@ -152,14 +152,16 @@
 // out no more blocks and asks every render node to stop (kStop): each
 // sends its films and leaves (kLeave), and once every film is folded, or
 // its render node lost, the coordinator writes the checkpoint and the run
-// ends, suspended. A cancel ends the run (kEnd) at once and deletes the
-// checkpoint; so does a run that completes. A run without a cluster that
-// loses its last render node writes the checkpoint before it fails, so
-// that it resumes. A resumed run starts at the checkpoint's frame, each
-// product frame from the checkpoint's film, its ledger handing out only
-// the passes the film lacks: the render nodes that render them, their
-// number and the cluster may be other than the first run's, since a pass
-// computes the same on any of them.
+// ends, suspended, saying that the same command resumes it. A first
+// interrupt only asks for a second, which confirms the cancel
+// (include/umbra/coordinator/cancel_confirmation.h); the cancel ends the
+// run (kEnd) at once and deletes the checkpoint; so does a run that
+// completes. A run without a cluster that loses its last render node
+// writes the checkpoint before it fails, so that it resumes. A resumed run
+// starts at the checkpoint's frame, each product frame from the checkpoint's
+// film, its ledger handing out only the passes the film lacks: the render nodes
+// that render them, their number and the cluster may be other than the first
+// run's, since a pass computes the same on any of them.
 //
 //   render ──suspend──► kStop to all ─► films fold, all leave ─► checkpoint
 //      │
@@ -274,8 +276,9 @@ struct RunRequest {
   // tests' runs that need no checkpoint.
   std::optional<RunCheckpoints> checkpoints = std::nullopt;
   // What asks the run to suspend or cancel, if anything; it outlives the
-  // run.
-  const render::RunControl* UMBRA_NULLABLE control = nullptr;
+  // run, which requests the cancel in it once a second interrupt confirms
+  // the first (include/umbra/coordinator/cancel_confirmation.h).
+  render::RunControl* UMBRA_NULLABLE control = nullptr;
 };
 
 // What the coordinator folded of one product frame.

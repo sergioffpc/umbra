@@ -8,6 +8,7 @@
 umbra_add_module(
   coordinator
   SOURCES
+  cancel_confirmation.cc
   checkpoints.cc
   cluster_map.cc
   coordinator.cc

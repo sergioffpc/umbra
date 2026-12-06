@@ -16,11 +16,15 @@
 // read, its listening sockets closed.
 //
 // The stop signals reach the run through one global, run_control, since a
-// signal handler reaches nothing but a global: the first SIGINT asks the
-// run to cancel, and the first SIGTERM or SIGTSTP to suspend; a second
-// signal, while the run stops, ends umbra at once. The child ignores them
-// all: a terminal sends them to its whole foreground process group, and the
-// coordinator alone decides.
+// signal handler reaches nothing but a global: SIGINT is counted, and the
+// coordinator cancels the run once a second follows the first within 5 s
+// (include/umbra/coordinator/cancel_confirmation.h); SIGTERM and SIGTSTP
+// ask it to suspend. Once the run stops, suspending or cancelling, a
+// signal changes nothing: the handler says so on stderr itself, with
+// write(2), which is async-signal-safe, and names Ctrl-\ (SIGQUIT), the one
+// key that ends umbra at once (apps/umbra/thread_stacks.h). The child
+// ignores them all: a terminal sends them to its whole foreground process
+// group, and the coordinator alone decides.
 
 #include "commands/render.h"
 
@@ -33,6 +37,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
@@ -404,23 +409,53 @@ std::expected<umbra::StatsReport, int> StartRun(const RunPlan& plan) {
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
 render::RunControl run_control;
 
-// The handler of SIGINT, SIGTERM and SIGTSTP in a render: the first asks
-// the run to cancel, for SIGINT, or to suspend; a second, while the run
-// stops, ends umbra at once, as a failure, leaving the last periodic
-// checkpoint. Only async-signal-safe calls: an atomic, and _exit.
-extern "C" void RequestRunStop(int signal) {
-  if (run_control.requested() != render::RunStop::kNone) {
-    _exit(kExitFailure);
-  }
-  run_control.Request(signal == SIGINT ? render::RunStop::kCancel
-                                       : render::RunStop::kSuspend);
+// Whether stderr is a terminal, read as the handlers are installed: a
+// handler may ask nothing of the system it need not.
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): above.
+bool stderr_is_terminal = false;
+
+// What a stop signal gets once the run stops as `stopping` says: the run
+// goes on stopping, and only Ctrl-\ ends umbra at once. When stderr is a
+// terminal, the progress line is cleared first, and drawn again below by
+// its next redraw.
+std::string_view AlreadyStopping(render::RunStop stopping) {
+  // Back to the start of the line, and clear it: ESC [ K.
+  static constexpr std::string_view kSuspending =
+      "\r\x1b[Kalready suspending; Ctrl-\\ ends at once\n";
+  static constexpr std::string_view kCancelling =
+      "\r\x1b[Kalready cancelling; Ctrl-\\ ends at once\n";
+  // The "\r\x1b[K" before the text.
+  static constexpr std::size_t kClear = 4;
+  const std::string_view line =
+      stopping == render::RunStop::kCancel ? kCancelling : kSuspending;
+  return stderr_is_terminal ? line : line.substr(kClear);
 }
 
-// Has SIGINT cancel the render, and SIGTERM and SIGTSTP suspend it, as
-// RequestRunStop does. SA_RESTART resumes the system calls a signal
+// The handler of SIGINT, SIGTERM and SIGTSTP in a render: counts SIGINT,
+// for the coordinator to confirm, and has SIGTERM and SIGTSTP suspend the
+// run (RunControl::Signal); one that arrives once the run stops changes
+// nothing, and says so. Only async-signal-safe calls: atomics, and write;
+// errno is kept for the thread it interrupts.
+extern "C" void RequestRunStop(int signal) {
+  const int saved = errno;
+  const render::SignalTaken taken =
+      run_control.Signal(signal == SIGINT ? render::StopSignal::kInterrupt
+                                          : render::StopSignal::kSuspend);
+  if (taken == render::SignalTaken::kIgnored) {
+    const std::string_view line = AlreadyStopping(run_control.requested());
+    // Nothing is left to do if it cannot be written.
+    [[maybe_unused]] const auto written =
+        write(STDERR_FILENO, line.data(), line.size());
+  }
+  errno = saved;
+}
+
+// Has SIGINT ask to cancel the render, and SIGTERM and SIGTSTP suspend
+// it, as RequestRunStop does. SA_RESTART resumes the system calls a signal
 // interrupts, which the render's threads make and do not all retry. Fails
 // with kUnavailable when the system refuses a handler.
 std::expected<void, Error> HandleRunSignals() {
+  stderr_is_terminal = isatty(STDERR_FILENO) == 1;
   struct sigaction action{};
   action.sa_handler = RequestRunStop;
   sigemptyset(&action.sa_mask);

@@ -104,6 +104,7 @@
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
+#include "umbra/coordinator/cancel_confirmation.h"
 #include "umbra/coordinator/cluster_map.h"
 #include "umbra/coordinator/film_fold.h"
 #include "umbra/coordinator/film_interval.h"
@@ -608,7 +609,8 @@ using Settle = std::function<std::expected<void, Error>()>;
 // index, reserved for the run, which of them the frame before's write
 // still holds, what sizes the blocks from frame to frame, whether render
 // nodes may join from a cluster, which the run then waits for once it has
-// none, what asks the run to stop, if anything, its checkpoints, if any,
+// none, what asks the run to stop, if anything, and what confirms its
+// cancel, its checkpoints, if any,
 // where the render nodes' figures go, and what the run does between two
 // rounds.
 struct FrameShares {
@@ -616,7 +618,8 @@ struct FrameShares {
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
-  const render::RunControl* UMBRA_NULLABLE control;
+  render::RunControl* UMBRA_NULLABLE control;
+  CancelConfirmation* confirmation;
   Checkpoints* UMBRA_NULLABLE checkpoints;
   FrameBook* book;
   const Settle* settle;
@@ -664,6 +667,7 @@ class FrameRun {
         pace_(shares.pace),
         cluster_(shares.cluster),
         control_(shares.control),
+        confirmation_(shares.confirmation),
         checkpoints_(shares.checkpoints),
         book_(shares.book),
         settle_(shares.settle),
@@ -808,11 +812,16 @@ class FrameRun {
     return Handle(*event);
   }
 
-  // Acts on what the run was asked: a cancel ends the frame at once; a
-  // suspend, the first time, asks every render node to stop (kStop), and
-  // ends the frame once none is left, every film it sent folded. None
-  // while the frame goes on.
+  // Acts on what the run was asked: takes the interrupts counted since
+  // the last round, which may confirm a cancel
+  // (include/umbra/coordinator/cancel_confirmation.h); a cancel ends the
+  // frame at once; a suspend, the first time, asks every render node to
+  // stop (kStop), and ends the frame once none is left, every film it sent
+  // folded. None while the frame goes on.
   [[nodiscard]] std::optional<FrameEnd> Stop() {
+    if (control_ != nullptr) {
+      confirmation_->Look(*control_, (*pace_->clock)());
+    }
     const render::RunStop asked =
         control_ != nullptr ? control_->requested() : render::RunStop::kNone;
     if (asked == render::RunStop::kCancel) {
@@ -1711,7 +1720,9 @@ class FrameRun {
   // Whether render nodes may join from a cluster.
   Cluster cluster_;
   // What asks the run to stop, and its checkpoints; null for none.
-  const render::RunControl* UMBRA_NULLABLE control_;
+  render::RunControl* UMBRA_NULLABLE control_;
+  // What confirms a cancel, over the run's frames.
+  CancelConfirmation* confirmation_;
   Checkpoints* UMBRA_NULLABLE checkpoints_;
   FrameBook* book_;
   const Settle* settle_;
@@ -2246,7 +2257,9 @@ class Run {
         !written.has_value()) {
       return std::unexpected(written.error());
     }
-    UMBRA_LOG_INFO(kCluster, "Suspended: the checkpoint is {}",
+    UMBRA_LOG_INFO(kCluster,
+                   "Suspended: the checkpoint is {}; running the same "
+                   "command again resumes the run",
                    checkpoints_->path());
     return render::RunStop::kSuspend;
   }
@@ -2480,6 +2493,7 @@ class Run {
                      .pace = &pace_,
                      .cluster = request_->cluster,
                      .control = request_->control,
+                     .confirmation = &confirmation_,
                      .checkpoints = checkpoints_.get(),
                      .book = &book_,
                      .settle = &settle_,
@@ -2598,6 +2612,9 @@ class Run {
       std::chrono::steady_clock::now();
   // What a frame's loop does between two rounds: SettleReport.
   Settle settle_;
+  // Whether a cancel is pending, from frame to frame; its prompt goes as
+  // the run ends.
+  CancelConfirmation confirmation_;
 };
 
 }  // namespace

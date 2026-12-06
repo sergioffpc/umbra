@@ -4,7 +4,8 @@
 // The writer the logger and the progress reporter share on stderr. On a
 // terminal, the progress line of the current phase stays on the last line:
 // a diagnostic clears it, is written, and the line is drawn again below it,
-// all with one write, so that neither interleaves with the other.
+// all with one write, so that neither interleaves with the other. A suffix
+// may end the progress line, whichever phase draws it.
 
 #ifndef UMBRA_CORE_STDERR_OUTPUT_H_
 #define UMBRA_CORE_STDERR_OUTPUT_H_
@@ -32,6 +33,10 @@ void DrawProgressLine(std::string_view line);
 // Replaces the progress line with `line`, which stays, and ends it: the
 // next output starts on a new line.
 void EndProgressLine(std::string_view line);
+
+// Ends every progress line drawn from now on with " | " and `suffix`, none
+// when it is empty, and draws the line shown again with it.
+void SetProgressSuffix(std::string_view suffix);
 
 }  // namespace umbra::core::internal
 

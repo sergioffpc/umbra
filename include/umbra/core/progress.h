@@ -7,6 +7,7 @@
 //
 //   Loading stage: 100% (3/3 layers), 412 ms, 1,204 prims, done.
 //   Syncing scene:  42% (2,100,000/5,000,000 prims) | 1.2 Mprims/s, ETA 2.40 s
+//   Rendering a.exr:  12% (8/64 passes) | Ctrl-C again within 3 s to cancel
 //
 // A phase is a ProgressPhase: it shows its name, the work done and, once it
 // knows it, the total, in its unit. Work is added from any thread through an
@@ -19,7 +20,9 @@
 // statistics (include/umbra/render/frame_statistics.h). The line, the
 // summaries and the report thus show one time per phase, measured by two
 // reads of the clock. A phase that writes no line (the merge of the films)
-// is timed the same way.
+// is timed the same way. A suffix (SetProgressSuffix) may end the line drawn
+// in place for a while, whatever phase draws it: a notice that must stay in
+// view, as the countdown of a cancel.
 //
 //   core::ProgressPhase phase("Syncing scene", "prims", prims.size());
 //   tbb::parallel_for(..., [&](...) { ...; phase.Add(1); });
@@ -101,6 +104,20 @@ struct PhaseSize {
 // a phase begins. Progress is hidden until it is called.
 void ConfigureProgress(ProgressDisplay display);
 
+// Whether phases draw their line in place, on a terminal, as
+// ConfigureProgress found: the only line a suffix (SetProgressSuffix) shows
+// on.
+bool IsProgressLineDrawn();
+
+// Ends the progress line drawn in place with " | " and `suffix`, whichever
+// phase draws it, from now until another suffix replaces it or an empty
+// one takes it away: a transient notice that log lines cannot scroll away,
+// as a countdown ("| Ctrl-C again within 3 s to cancel"). Redraws the line
+// shown at once. The line is cut to the terminal's width before the
+// suffix is. Shows nothing where the line is not drawn in place
+// (IsProgressLineDrawn). Callable from any thread.
+void SetProgressSuffix(std::string_view suffix);
+
 // A phase of umbra's work, shown from its construction to its end. One
 // phase shows its line at a time: a phase that runs beside it waits to show
 // its own (ProgressLine::kLater). A phase destroyed before Finish() fails, so
@@ -181,6 +198,7 @@ class ProgressPhase {
 
  private:
   friend void ConfigureProgress(ProgressDisplay display);
+  friend bool IsProgressLineDrawn();
 
   // Where phases are shown.
   enum class Output : std::uint8_t {

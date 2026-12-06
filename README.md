@@ -468,13 +468,15 @@ once and keeps rendering without showing the frames.
 ### Suspending and cancelling a render
 
 A render is running from its first frame until it completes, is suspended,
-is cancelled or fails. Signals end it early:
+is cancelled or fails. Each key has one meaning while it runs:
 
 | Signal | The render is | What happens | Exit status |
 | --- | --- | --- | --- |
-| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The coordinator hands out no more samples and asks every render node to stop: each finishes the batch of samples its devices render and sends what it rendered, and the frame in progress is written to the checkpoint. | 75 |
-| SIGINT (Ctrl-C) | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
-| A second one of any | ended at once | umbra exits without waiting for the render nodes, and the last checkpoint written every interval stays. | 1 |
+| SIGTERM, SIGTSTP (Ctrl-Z) | suspended | The coordinator hands out no more samples and asks every render node to stop: each finishes the batch of samples its devices render and sends what it rendered, and the frame in progress is written to the checkpoint. Then a line says the render is suspended, and that running the same command again resumes it: umbra has exited, so there is no `fg`. | 75 |
+| A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`; when stderr is not a terminal, one log line says the same. After them, the progress line is as before, and a later Ctrl-C asks again. | |
+| A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
+| SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing: each says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
+| SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies (see [Where umbra is working](#where-umbra-is-working)), without waiting for the render nodes; the last checkpoint written every 15 minutes stays. | 131 |
 
 The coordinator alone acts on these signals: the render node `umbra
 render` starts ignores them, though a terminal sends Ctrl-C and Ctrl-Z to
@@ -1124,7 +1126,7 @@ the hints that frame fired, under `hints`.
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)), a checkpoint of a render that changed or cannot be read (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
 | 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
-| 130 | A render cancelled by SIGINT. |
+| 130 | A render cancelled by SIGINT, confirmed by a second within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
 
 ### When umbra crashes

@@ -58,7 +58,7 @@ class CheckpointsTest : public testing::Test {
 Configure WithCheckpoints(const std::filesystem::path& directory,
                           std::chrono::seconds interval,
                           RunStart start = RunStart::kNew,
-                          const render::RunControl* control = nullptr) {
+                          render::RunControl* control = nullptr) {
   return [=](RunRequest& request) {
     request.checkpoints = RunCheckpoints{
         .path = (directory / "checkpoint").string(),
