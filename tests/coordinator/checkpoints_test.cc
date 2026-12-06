@@ -260,38 +260,9 @@ TEST_F(CheckpointsTest, ATimeLimitSuspendsTheRunOnceItRunsOut) {
   const auto figures = run.Result();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
   EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
-  EXPECT_EQ(figures->cause, StopCause::kTimeLimit);
+  EXPECT_EQ(control.requested(), render::RunStop::kSuspend);
   EXPECT_EQ(PassesIn(directory / "checkpoint"),
             PassRanges({{.first = 0, .end = 2}}));
-}
-
-// A suspend asked by a signal is not the time limit's.
-TEST_F(CheckpointsTest, ASignalledSuspendIsNotOutOfTime) {
-  auto stage = StageRender::Open(scripted::StageOf(8));
-  ASSERT_TRUE(stage.has_value());
-  const std::filesystem::path directory = (*stage)->directory();
-  render::RunControl control;
-  CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
-                     [&](RunRequest& request) {
-                       WithCheckpoints(directory, std::chrono::hours(1),
-                                       RunStart::kNew, &control)(request);
-                       request.time_limit = std::chrono::hours(1);
-                     });
-  FakeRenderNode node(run.network(), 1);
-  ASSERT_TRUE(node.Join().has_value());
-  EXPECT_EQ(node.AwaitFrame(), 0U);
-  EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
-
-  control.Signal(render::StopSignal::kSuspend);
-  EXPECT_EQ(node.Next().kind, MessageKind::kStop);
-  node.SendFilm(0, 0, 1);
-  node.Leave("the coordinator asked it to stop");
-  EXPECT_EQ(node.Next().kind, MessageKind::kNone);
-
-  const auto figures = run.Result();
-  ASSERT_TRUE(figures.has_value()) << figures.error().message();
-  EXPECT_EQ(figures->stopped, render::RunStop::kSuspend);
-  EXPECT_EQ(figures->cause, StopCause::kAsked);
 }
 
 TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {

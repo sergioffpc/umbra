@@ -773,7 +773,7 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   }
 }
 
-// A render given a time limit suspends once it runs out, as on SIGTERM: it
+// A render given a time limit suspends once it runs out, as on SIGTSTP: it
 // exits with 75, keeps its frame in progress in its checkpoint, and says
 // that the time limit stopped it. The same command resumes it, with a
 // budget of its own, which runs out in turn.

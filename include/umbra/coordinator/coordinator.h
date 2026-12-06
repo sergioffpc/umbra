@@ -334,14 +334,6 @@ struct TurnedAway {
   std::string reason;
 };
 
-// Why a run stopped before its last frame.
-enum class StopCause : std::uint8_t {
-  // It was asked to, by a signal through its RunControl, or it did not stop.
-  kAsked,
-  // Its time limit passed: it suspended.
-  kTimeLimit,
-};
-
 // What a run did.
 struct RunFigures {
   // Every product frame, frame after frame, each in the products' order.
@@ -360,8 +352,6 @@ struct RunFigures {
   // kSuspend when it was suspended, its checkpoint written, kCancel when it
   // was cancelled.
   render::RunStop stopped = render::RunStop::kNone;
-  // Why it stopped: kTimeLimit when its request's time limit suspended it.
-  StopCause cause = StopCause::kAsked;
   // The checkpoints written.
   render::CheckpointStatistics checkpoints;
 };

@@ -476,7 +476,7 @@ is cancelled or fails. Each key has one meaning while it runs:
 | A first SIGINT (Ctrl-C) | still running | Nothing is cancelled. For 5 seconds, the progress line ends with a countdown, `\| Ctrl-C again within 3 s to cancel`; when stderr is not a terminal, one log line says the same. After them, the progress line is as before, and a later Ctrl-C asks again. | |
 | A second SIGINT (Ctrl-C) within 5 seconds | cancelled | Nothing of the frame in progress is written, and the checkpoint is deleted. | 130 |
 | SIGINT, SIGTERM or SIGTSTP while it suspends or cancels | unchanged | Nothing: each says `already suspending; Ctrl-\ ends at once`, or `already cancelling; Ctrl-\ ends at once`. A Ctrl-C does not turn a suspend into a cancel. | |
-| The time limit of `--time-limit` runs out | suspended | As on SIGTERM, but the lines say that the time limit stopped it: `Time limit of 8 h 0 min reached: suspending`, then `Suspended by the time limit of 8 h 0 min after 8 h 0 min: …`. | 75 |
+| The time limit of `--time-limit` runs out | suspended | As on SIGTSTP, but the lines say that the time limit stopped it: `Time limit of 8 h 0 min reached: suspending`, then `Suspended by the time limit of 8 h 0 min after 8 h 0 min: …`. | 75 |
 | SIGQUIT (Ctrl-\\) | ended at once | umbra writes its threads' stacks and dies (see [Where umbra is working](#where-umbra-is-working)), without waiting for the render nodes; the last checkpoint written every 15 minutes stays. | 131 |
 
 The coordinator alone acts on these signals: the render node `umbra
@@ -532,7 +532,7 @@ looks for the next coordinator, as at the end of any render.
 `--time-limit` gives a render a budget of time, a farm's slot that ends or
 a machine free overnight, in whole hours, minutes and seconds: `90s`,
 `45m`, `8h`, `1h30m`. It counts from the start of the run, not of each
-frame. When it runs out, the render suspends as on SIGTERM: the frame in
+frame. When it runs out, the render suspends as on SIGTSTP: the frame in
 progress goes to the checkpoint, the frames done stay, and umbra exits with
 75, saying that the time limit stopped it. Running the same command again
 resumes, with a budget of its own, so that a long render can take several

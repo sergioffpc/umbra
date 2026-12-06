@@ -50,16 +50,17 @@ Error Malformed(std::string_view text) {
                       text)};
 }
 
-// A part of --time-limit: its count, and its unit's index in kUnits.
+// A part of --time-limit: its count, its unit's index in kUnits, and its
+// length in the text.
 struct Part {
   std::int64_t count;
   std::size_t unit;
+  std::size_t length;
 };
 
 // The part at the start of `rest`, a count and the letter of a unit from
-// kUnits[next] on, its length in `length`; none when it is not one.
-std::optional<Part> PartOf(std::string_view rest, std::size_t next,
-                           std::size_t& length) {
+// kUnits[next] on; none when it is not one.
+std::optional<Part> PartOf(std::string_view rest, std::size_t next) {
   const std::size_t digits = rest.find_first_not_of("0123456789");
   if (digits == 0 || digits == std::string_view::npos) {
     return std::nullopt;
@@ -78,8 +79,7 @@ std::optional<Part> PartOf(std::string_view rest, std::size_t next,
   if (unit == kUnits.size()) {
     return std::nullopt;
   }
-  length = digits + 1;
-  return Part{.count = count, .unit = unit};
+  return Part{.count = count, .unit = unit, .length = digits + 1};
 }
 
 }  // namespace
@@ -91,8 +91,7 @@ std::expected<std::chrono::seconds, Error> ParseTimeLimit(
   std::size_t next = 0;
   std::string_view rest = text;
   while (!rest.empty()) {
-    std::size_t length = 0;
-    const std::optional<Part> part = PartOf(rest, next, length);
+    const std::optional<Part> part = PartOf(rest, next);
     if (!part.has_value()) {
       return std::unexpected(Malformed(text));
     }
@@ -103,7 +102,7 @@ std::expected<std::chrono::seconds, Error> ParseTimeLimit(
     }
     total += part->count * seconds;
     next = part->unit + 1;
-    rest.remove_prefix(length);
+    rest.remove_prefix(part->length);
   }
   if (total == 0) {
     return std::unexpected(Malformed(text));

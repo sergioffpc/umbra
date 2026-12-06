@@ -191,8 +191,8 @@ class TimeBudget {
     return limit_.value_or(std::chrono::seconds(0));
   }
 
-  // How long the run has gone at `now`.
-  [[nodiscard]] std::chrono::duration<double> Gone(
+  // How long the run has gone at `now`, from its start.
+  [[nodiscard]] std::chrono::duration<double> Elapsed(
       std::chrono::steady_clock::time_point now) const {
     return now - start_;
   }
@@ -1018,7 +1018,7 @@ class FrameRun {
       case MemberEvent::Kind::kLost:
         UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
                           event.reason);
-        return Gone(*event.member, event.reason, Loss::kLost);
+        return Elapsed(*event.member, event.reason, Loss::kLost);
       case MemberEvent::Kind::kMessage:
         return Handle(*event.member, event.received);
     }
@@ -1211,7 +1211,7 @@ class FrameRun {
     } else {
       UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
     }
-    return Gone(member, "left: " + why, Loss::kLeft);
+    return Elapsed(member, "left: " + why, Loss::kLeft);
   }
 
   // `member` is gone, lost or left, as `why` says: it is removed from the
@@ -1221,9 +1221,9 @@ class FrameRun {
   // in the progress. Without a render node left, the run waits for one
   // with a cluster, and the frame is abandoned without; a run suspending
   // waits for none.
-  [[nodiscard]] std::expected<void, Error> Gone(Member& member,
-                                                std::string_view why,
-                                                Loss loss) {
+  [[nodiscard]] std::expected<void, Error> Elapsed(Member& member,
+                                                   std::string_view why,
+                                                   Loss loss) {
     if (!member.IsLive()) {
       return {};
     }
@@ -2152,7 +2152,8 @@ class Run {
   // `settings`, rendered by the render nodes of `members`, its films' rates
   // timed by `clock`; all outlive it. The films of the products are
   // `folds`, reserved for the run. It starts at `from`, and writes its
-  // checkpoints with `checkpoints`, if any.
+  // checkpoints with `checkpoints`, if any; its time limit counts from
+  // `started`, by `clock`, as Coordinate began.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
       const ext::usd::Scene& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -2160,7 +2161,8 @@ class Run {
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<FilmFold> folds,
       const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      RunStartAt from, std::unique_ptr<Checkpoints> checkpoints)
+      RunStartAt from, std::unique_ptr<Checkpoints> checkpoints,
+      std::chrono::steady_clock::time_point started)
       : request_(&request),
         stage_(&stage),
         settings_(&settings),
@@ -2172,7 +2174,7 @@ class Run {
         },
         from_(std::move(from)),
         checkpoints_(std::move(checkpoints)),
-        budget_(request.time_limit, clock()),
+        budget_(request.time_limit, started),
         settle_([this] { return SettleReport(Force::kNo); }) {}
 
   // Renders every frame, then ends the run, waits for the last frame's
@@ -2205,12 +2207,9 @@ class Run {
   }
 
  private:
-  // Keeps in `figures`, once the run has ended, why it stopped, the
-  // render nodes that joined and those turned away, and the frames'
-  // reports.
+  // Keeps in `figures`, once the run has ended, the render nodes that
+  // joined and those turned away, and the frames' reports.
   void KeepRunFigures(RunFigures& figures) {
-    figures.cause =
-        budget_.IsSpent() ? StopCause::kTimeLimit : StopCause::kAsked;
     for (const Member* const member : members_->accepted()) {
       figures.render_nodes.push_back(member->figures);
     }
@@ -2345,7 +2344,7 @@ class Run {
     }
     return std::format(" by the time limit of {} after {}",
                        core::FormatDuration(budget_.limit()),
-                       core::FormatDuration(budget_.Gone((*pace_.clock)())));
+                       core::FormatDuration(budget_.Elapsed((*pace_.clock)())));
   }
 
   // The run has no render node left at frame `frame`, of `films`, for
@@ -2785,6 +2784,7 @@ CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
+  const auto started = clock();
   const auto stage = ext::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
@@ -2821,7 +2821,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                   },
                   *std::move(identity), clock);
   return Run(request, *stage, *settings, members, *std::move(folds), clock,
-             std::move(start), std::move(checkpoints))
+             std::move(start), std::move(checkpoints), started)
       .Render();
 }
 
