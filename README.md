@@ -566,6 +566,44 @@ symlinked directory; a file of the same name elsewhere is another scene.
 Nothing overrides that, and umbra keeps the checkpoint: the error says to
 remove the run directory to render again.
 
+### Running umbra on a farm
+
+A job scheduler runs `umbra render` as it runs any batch job, and talks to
+it through its signals and its exit status. umbra has no time limit of its
+own: the scheduler decides how long a job may run, and ends it with
+SIGTERM.
+
+- **SIGTERM suspends.** umbra hands out no more samples, has its render
+  nodes send what they rendered, writes the frame in progress to the
+  checkpoint and the frames done to their files, and exits with 75.
+  Running the same command again resumes it, on this machine or another
+  that sees the same `--root`.
+- **Give it a grace period.** Between SIGTERM and SIGKILL, leave the
+  render time to finish the batch of samples its devices are on, fold its
+  render nodes' films and write the checkpoint; the line that starts with
+  `Suspended:` says it is done. A render killed before then resumes from
+  its last periodic checkpoint, at most 15 minutes old.
+- **The exit status says what to do next**:
+
+  | Status | The job |
+  | --- | --- |
+  | 0 | completed |
+  | 75 | suspended: requeue it, with the same command |
+  | 1 | failed: it may be retried |
+  | 2 | a usage error: a retry fails the same way |
+  | 130 | cancelled |
+
+- **Each frame's figures** are in `stats.<frame>.json` in the run
+  directory (see [Reporting a render's figures](#reporting-a-renders-figures)).
+
+Without a scheduler, `timeout` gives a render a budget the same way;
+`--preserve-status` keeps umbra's exit status rather than its own 124:
+
+```sh
+timeout --preserve-status -s TERM -k 10m 8h umbra render scene.usda   # exit 75
+umbra render scene.usda                                               # the rest
+```
+
 ### Clusters
 
 A cluster is one coordinator, the `umbra render` that reads the scene's

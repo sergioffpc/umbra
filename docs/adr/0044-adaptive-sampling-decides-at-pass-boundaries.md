@@ -54,6 +54,7 @@ block of pixels, are #233's to settle.
   a resumed run computes it again from the same film.
 - Progress and the display report a partly converged image by the share of
   pixels still active as well as by passes.
-- A time limit (docs/adr/0042-a-time-limit-suspends-the-run.md) and the
-  convergence of every pixel are two ways a run ends early; a suspended run
-  resumes at the stage it was in.
+- A suspend, by SIGTERM from a scheduler whose time for the run is up
+  (docs/adr/0053-the-scheduler-limits-a-runs-time-through-sigterm.md), and
+  the convergence of every pixel are two ways a run ends early; a suspended
+  run resumes at the stage it was in.
