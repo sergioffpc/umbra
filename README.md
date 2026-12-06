@@ -1477,6 +1477,112 @@ penumbra host disable gpu07    # takes no more tasks; the one it runs ends
 penumbra host enable gpu07     # back in the farm, out of quarantine too
 ```
 
+### Scripting the farm: the HTTP API
+
+Everything the command line does to the engine, a script can do through
+its public HTTP API, which the command line itself uses. The engine
+describes it at `http://engine.example:8740/openapi.json`, an OpenAPI
+document, and shows it as a page at `/docs`; both are served without the
+farm token. Every call under `/api/v1` needs it, as a bearer token:
+
+```sh
+export PENUMBRA_ENGINE=http://engine.example:8740
+TOKEN=$(cat ~/.config/penumbra/token)
+api() { curl -sS -H "Authorization: Bearer ${TOKEN}" "$@"; }
+api "${PENUMBRA_ENGINE}/api/v1/farm"
+# {"version":"X.Y.Z","image":"ghcr.io/sergioffpc/umbra:X.Y.Z","mounts":["/mnt/renders","/mnt/shots"]}
+```
+
+**What a client checks before it renders a job.** The engine takes a job
+already resolved and never checks it against the files: that is what
+`penumbra render` does before it submits, and a script that submits must do
+it too. A job that skips it queues tasks that fail at once with umbra's
+usage error, exit status 2.
+
+1. The scene and the root are absolute and inside the farm's `mounts`.
+2. The image is pinned by digest, `<repository>@sha256:<digest>`: the
+   farm's `image`, or another, pulled and resolved, such as with
+   `podman image inspect --format '{{index .RepoDigests 0}}'`.
+3. `umbra render --dry-run` in that image, with the farm's mounts at the
+   same paths, accepts the scene, settings and frames, and prints its run
+   directories' parent and time codes (see
+   [Checking a render without rendering it](#checking-a-render-without-rendering-it)).
+4. The time codes are split into tasks of consecutive frames, each named
+   as umbra names its run directory, `<a>-<b>` or `<a>-<b>x<step>`, its
+   `directory` that parent joined with its name.
+5. Each task's run directory is read: a task with no checkpoint and a
+   `stats.<frame>.json` for each of its frames completed, and is left out;
+   one with a checkpoint, or missing or empty, is submitted; one holding
+   anything else is not rendered until it is removed.
+
+**Render a resolved job.** The engine answers 201 with the job, its `id`
+among it:
+
+```sh
+api -X POST -H 'Content-Type: application/json' \
+  "${PENUMBRA_ENGINE}/api/v1/jobs" -d @- <<'JSON'
+{
+  "name": "shot010/final",
+  "user": "ana",
+  "scene": "/mnt/shots/shot010.usda",
+  "settings": null,
+  "root": "/mnt/renders",
+  "image": "ghcr.io/sergioffpc/umbra@sha256:…",
+  "tasks": [
+    {"name": "1-8", "first": 1, "last": 8, "step": 1,
+     "directory": "/mnt/renders/shot010/final/1-8"},
+    {"name": "9-16", "first": 9, "last": 16, "step": 1,
+     "directory": "/mnt/renders/shot010/final/9-16"}
+  ]
+}
+JSON
+```
+
+**Follow its status and its output:**
+
+```sh
+api "${PENUMBRA_ENGINE}/api/v1/jobs"                  # every job
+api "${PENUMBRA_ENGINE}/api/v1/jobs/12"               # job 12 with its tasks
+api "${PENUMBRA_ENGINE}/api/v1/jobs/12/tasks/1-8"     # one task
+api "${PENUMBRA_ENGINE}/api/v1/jobs/12/invocations"   # its invocations
+api "${PENUMBRA_ENGINE}/api/v1/invocations/31/output" # one's output, as text
+api -N "${PENUMBRA_ENGINE}/api/v1/output?job=12"      # its output as it comes
+```
+
+A job's `state` is `queued`, `running`, `completed`, `failed` or
+`stopped`; a task's also `cancelled`. `/output` streams one JSON object per
+line from the moment of the call, until the client closes it: an
+invocation's line, `"kind": "output"`, with its `job`, `task`, `host` and
+`invocation`, or an event of the engine's, `"kind": "event"`. Without
+`job`, it streams the whole farm; `job` may be given more than once.
+
+**Stop it, or one task**, which suspends what runs and takes the rest out
+of the queue:
+
+```sh
+api -X POST "${PENUMBRA_ENGINE}/api/v1/jobs/12/stop"
+api -X POST "${PENUMBRA_ENGINE}/api/v1/jobs/12/tasks/1-8/stop"
+```
+
+**Take a host out, and back:**
+
+```sh
+api "${PENUMBRA_ENGINE}/api/v1/hosts"
+api -X POST "${PENUMBRA_ENGINE}/api/v1/hosts/gpu07/disable"
+api -X POST "${PENUMBRA_ENGINE}/api/v1/hosts/gpu07/enable"
+```
+
+**Errors.** Every error is one JSON shape, whose message a person can
+read, as the command line prints it:
+`{"error": {"status": 409, "message": "job 12 is completed: nothing to stop"}}`.
+
+| Status | Means |
+| --- | --- |
+| 401 | the farm token is missing, or is not the farm's |
+| 404 | no such job, task, invocation or host |
+| 409 | the farm's state refuses it: a job whose run directories belong to a job still in the queue, a job or task with nothing to stop, a host disabled or enabled already |
+| 422 | the request breaks the API's models: a field missing, unknown or out of range, or two tasks of a job with one name or one run directory |
+
 ## Preparing a scene
 
 A stage, and every layer it sublayers, references or payloads, is a USD
