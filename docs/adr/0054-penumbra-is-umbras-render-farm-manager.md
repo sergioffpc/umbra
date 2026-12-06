@@ -67,6 +67,15 @@ contract. The less it has to be told, the less it can be told wrong.
 - **`penumbra render --wait`** waits for the job and exits as `umbra
   render` would: 0 when every task completed, 75 when it was stopped, 1
   when a task failed, 2 when the job was refused.
+- **The engine's HTTP API does what the command line does**, for scripts
+  and tools of a pipeline. It is public and documented, the OpenAPI
+  description that the engine serves, and each command is a call or a few
+  calls of it: the command line is one more client. A job rendered through
+  the API comes resolved, its image digest, its tasks, their frames and
+  their run directories given, and is not checked again: checking it is
+  the client's, as `penumbra render` checks it. The engine refuses only
+  what its own state shows: a call without the farm token, and a job whose
+  run directories belong to a job still in the queue.
 
 ## Considered options
 
@@ -93,6 +102,11 @@ contract. The less it has to be told, the less it can be told wrong.
 - **Checking the job on the farm**, as its first task. Rejected: the
   submitter would wait for a free host to learn of a mistake, and the
   submitting machine already has to see the farm's paths.
+- **The engine checking every job its API is given**, on a free host,
+  whether or not the command line already checked it. Rejected: the
+  check would run twice for the command line, and on the farm for every
+  client. A client of the API is a program written for the farm, which
+  can check as the command line does.
 - **penumbra in a repository of its own, or at the top of this one.**
   Rejected: it is released, versioned and tested with umbra, and is an
   application beside `apps/umbra`.
@@ -106,6 +120,9 @@ contract. The less it has to be told, the less it can be told wrong.
   `apps/penumbra` has tests of its own, where `apps/umbra` has none.
 - The submitting machine needs podman, the job's image, and the farm's
   shared paths at the same places as the hosts.
+- A client of the API that skips the checks can queue a job the hosts
+  will refuse: each of its tasks fails at once, with umbra's usage error
+  in its output.
 - The glossary gains job, task, invocation, host, engine and agent when
   penumbra's code does. A job is not a run: it is the runs of its tasks.
 - A job's tail is as short as its chunks: a heavy single frame still
