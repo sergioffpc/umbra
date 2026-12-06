@@ -1535,7 +1535,13 @@ To cut a release:
    it, without a GPU. Each job then writes what the GitHub Release can carry
    without publishing, its image's SBOM and the release notes, with
    `python3 -m forge release --assets`, and keeps them as the run's
-   `release-assets-<arch>` artifact.
+   `release-assets-<arch>` artifact. Each job also builds penumbra's wheel
+   (`python3 -m forge release --wheel`) and, from it, the penumbra image,
+   `docker/penumbra.Dockerfile`; `python3 -m forge release --penumbra-image`
+   checks that it runs as UID 65532 from `/var/lib/penumbra`, that penumbra
+   is of the CMake project version, and that the engine, the agent and
+   podman start in it, and `python3 -m forge release --penumbra-sbom`
+   writes its SBOM, kept with the wheel among the assets.
 6. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`) and push the tag.
@@ -1564,12 +1570,17 @@ job joins the two platform images, by the digests their build provenances
 attest, into a manifest list (`python3 -m forge release --index`), pushes it
 by digest, signs it and attests its build provenance, and only then tags it
 `X.Y.Z`, `X.Y`, `X` and `latest`, and verifies the signature of each tag
-and of each platform image. Last, `python3 -m forge release --github`, in the
+and of each platform image. Beside them, the `penumbra` job builds
+penumbra's wheel and, from it, the penumbra image for both architectures in
+one build (the arm64 one under QEMU, since it compiles nothing), pushes its
+index to `ghcr.io/<owner>/penumbra` by digest, checks it, writes its SBOM,
+signs and attests it, and tags it as umbra's. Last, `python3 -m forge release --github`, in the
 only job that may write the repository's contents, creates the GitHub
 Release of the tag: its notes are the version's section of the changelog,
 and its assets the Sigstore bundles of the build provenance and of the
 signature of the manifest list and of each platform image, and the SBOM of
-each platform image, gathered by `python3 -m forge release --assets`. The
+each platform image, then the penumbra image's and penumbra's wheel,
+gathered by `python3 -m forge release --assets`. The
 README's
 [Verify the image](README.md#verify-the-image) section shows how to verify
 them.

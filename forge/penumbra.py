@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Runs penumbra's tests, against its pinned dependencies.
+"""Runs penumbra's tests, against its pinned dependencies, and builds its
+wheel.
 
 penumbra (apps/penumbra) is a Python project of its own, with dependencies
 the toolchain's Python does not have. Its tests run with them installed in
@@ -10,18 +11,31 @@ installed last, whose SHA-256 a stamp beside them records. The tests are
 the unittest modules ``*_test.py`` of apps/penumbra/tests, run by this
 Python with the package and its dependencies on the import path.
 
+With --wheel DIR it builds instead the command line's wheel into DIR,
+``penumbra-X.Y.Z-py3-none-any.whl``, which the release publishes among its
+assets, installable with ``pipx install <url>``, and which the penumbra
+image installs (docker/penumbra.Dockerfile). X.Y.Z must be the CMake
+project version: penumbra is released and versioned with umbra. The wheel is
+built from a copy of apps/penumbra, so that the build leaves nothing in the
+source tree.
+
 Usage: python3 -m forge.penumbra [-v]
+       python3 -m forge.penumbra --wheel DIR
 """
 
 import argparse
 from collections.abc import Sequence
 import hashlib
 import os
+import pathlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from checks import git
+from forge import github
+from forge import release
 
 PROJECT = git.REPO_ROOT / "apps" / "penumbra"
 REQUIREMENTS = PROJECT / "requirements.txt"
@@ -93,20 +107,87 @@ def test(verbose: bool) -> int:
     ).returncode
 
 
+def wheel_name(version: str) -> str:
+    """Returns the name of the command line's wheel of a version."""
+    return f"penumbra-{version}-py3-none-any.whl"
+
+
+def wheel(directory: pathlib.Path) -> pathlib.Path:
+    """Builds the command line's wheel into a directory.
+
+    Returns:
+        The wheel.
+
+    Raises:
+        github.StepError: pip cannot build it, or it is not of the CMake
+            project version.
+    """
+    cmake_lists = git.REPO_ROOT / "CMakeLists.txt"
+    version = release.project_version(cmake_lists.read_text(encoding="utf-8"))
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as scratch:
+        source = pathlib.Path(scratch) / "penumbra"
+        shutil.copytree(
+            PROJECT,
+            source,
+            ignore=shutil.ignore_patterns("tests", "__pycache__", "*.egg-info"),
+        )
+        built = pathlib.Path(scratch) / "wheel"
+        status = subprocess.run(
+            [
+                "pip",
+                "wheel",
+                "--quiet",
+                "--disable-pip-version-check",
+                "--no-deps",
+                "--wheel-dir",
+                str(built),
+                str(source),
+            ],
+            check=False,
+        ).returncode
+        if status:
+            raise github.StepError(f"pip wheel exited with status {status}")
+        wheels = [path.name for path in built.glob("*.whl")]
+        if wheels != [wheel_name(version)]:
+            built_names = ", ".join(wheels) or "no wheel"
+            raise github.StepError(
+                f"pip built {built_names}, not"
+                f" {wheel_name(version)}: penumbra.__version__ must be the"
+                " CMake project version"
+            )
+        target = directory / wheel_name(version)
+        shutil.copyfile(built / wheel_name(version), target)
+    return target
+
+
 def main(argv: Sequence[str] | None = None) -> int:
-    """Installs penumbra's dependencies and runs its tests.
+    """Installs penumbra's dependencies and runs its tests, or builds its
+    wheel.
 
     Args:
         argv: The arguments without the program name.
 
     Returns:
-        The process exit status: 0 when every test passed.
+        The process exit status: 0 when every test passed, or when the
+        wheel is built.
     """
     command = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     command.add_argument(
         "-v", "--verbose", action="store_true", help="name each test"
     )
+    command.add_argument(
+        "--wheel", metavar="DIR", help="build the command line's wheel into DIR"
+    )
     arguments = command.parse_args(argv)
+    if arguments.wheel:
+        try:
+            built = wheel(pathlib.Path(arguments.wheel))
+        except github.StepError as error:
+            github.error(str(error))
+            return 1
+        print(f"{built}: the command line's wheel", flush=True)
+        return 0
     return install() or test(arguments.verbose)
 
 

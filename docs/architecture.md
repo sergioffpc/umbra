@@ -1298,6 +1298,19 @@ user's.
   pinned by digest, on the host's network, with its GPUs through their CDI
   specification and the farm's mounts at the same paths
   ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
+  The users submit with the command line, installed from the release's
+  wheel with pipx on their machines, which need podman for the job's
+  dry-run.
+- **The penumbra image**, `ghcr.io/<owner>/penumbra`, tagged as the
+  release image is (`X.Y.Z`, `X.Y`, `X`, `latest`), holds the engine and
+  the agent: penumbra, from the release's wheel, in a virtual environment
+  of its dependencies pinned by hash, on Ubuntu with its Python and the
+  podman client, running as UID 65532 from `/var/lib/penumbra`, the
+  engine's data directory (`docker/penumbra.Dockerfile`). It compiles
+  nothing, so the release workflow builds its `linux/amd64` and
+  `linux/arm64` images in one build, the arm64 one under QEMU; their image
+  index is signed with cosign and carries its SLSA provenance and SPDX
+  SBOM.
 - **The release image** holds umbra, the libraries it loads and their
   license texts, with no shell and no package manager. FFmpeg's libraries
   come with their corresponding source, which their LGPL asks for, and
@@ -1312,14 +1325,18 @@ user's.
   is signed with cosign and carries its SLSA provenance and SPDX SBOM; the
   manifest list, which the tags name, is signed and carries its SLSA
   provenance. The arm64 image has no GPU module, and so no CUDA runtime.
-- **The GitHub Release** of each `vX.Y.Z` tag carries no binary: its notes
+- **The GitHub Release** of each `vX.Y.Z` tag carries no build of umbra: its notes
   are the version's section of `CHANGELOG.md`, and its assets the Sigstore
   bundles of the manifest list's build provenance
   (`umbra-X.Y.Z.intoto.jsonl`) and cosign signature
   (`umbra-X.Y.Z.sigstore.json`) and, for each platform image, those of its
   build provenance (`umbra-X.Y.Z-<arch>.intoto.jsonl`) and signature
   (`umbra-X.Y.Z-<arch>.sigstore.json`), and its SBOM
-  (`umbra-X.Y.Z-<arch>.spdx.json`).
+  (`umbra-X.Y.Z-<arch>.spdx.json`); then the penumbra image's
+  (`penumbra-X.Y.Z.intoto.jsonl`, `penumbra-X.Y.Z.sigstore.json`,
+  `penumbra-X.Y.Z.spdx.json`), and penumbra's command line, its one
+  binary asset: the wheel `penumbra-X.Y.Z-py3-none-any.whl`, which
+  `pipx install <url>` installs.
 - **Targets**: umbra and its toolchain and dependency layers build natively
   for two targets, each with one baseline, chosen by the processor of the
   build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
