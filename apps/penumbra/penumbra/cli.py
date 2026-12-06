@@ -14,6 +14,7 @@ from collections.abc import Sequence
 
 import penumbra
 from penumbra import exit_status
+from penumbra.agent import command as agent_command
 from penumbra.engine import command as engine_command
 
 
@@ -30,6 +31,7 @@ def parser() -> argparse.ArgumentParser:
     )
     commands = program.add_subparsers(dest="command", metavar="COMMAND")
     engine_command.add_parser(commands)
+    agent_command.add_parser(commands)
     return program
 
 
