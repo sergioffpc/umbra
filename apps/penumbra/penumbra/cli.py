@@ -13,9 +13,8 @@ import argparse
 from collections.abc import Sequence
 
 import penumbra
-
-# The exit status of a usage error, as umbra's and argparse's.
-EXIT_USAGE = 2
+from penumbra import exit_status
+from penumbra.engine import command as engine_command
 
 
 def parser() -> argparse.ArgumentParser:
@@ -29,7 +28,8 @@ def parser() -> argparse.ArgumentParser:
         action="version",
         version=f"penumbra {penumbra.__version__}",
     )
-    program.add_subparsers(dest="command", metavar="COMMAND")
+    commands = program.add_subparsers(dest="command", metavar="COMMAND")
+    engine_command.add_parser(commands)
     return program
 
 
@@ -47,5 +47,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     arguments = program.parse_args(argv)
     if arguments.command is None:
         program.print_help()
-        return EXIT_USAGE
+        return exit_status.USAGE
     return arguments.run(arguments)

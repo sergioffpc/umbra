@@ -214,7 +214,7 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 | Block | Responsibility | Detail |
 | --- | --- | --- |
 | `apps/umbra` | Parses the command line, and runs each command. `umbra render` listens for render nodes and forks one of its own before anything starts a thread ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)), unless `--devices=none`, which needs `--cluster`: the child, which ignores the terminal's signals, runs `umbra join`'s entry point against the coordinator's loopback endpoint, and the parent is the coordinator. It reads the scene's render settings and has `resume` find the run directory it writes into and classify it: missing or empty, the run starts; holding a checkpoint, it resumes; holding other files, it is refused, with an error that says to remove it. It announces its cluster with `--cluster`, creates the run directory, then has `coordinator` run the render, streaming each product to tev as it renders, with a checkpoint every 15 minutes, and writes each frame's stats report to a file of its own there; it turns SIGTERM and SIGTSTP into a suspend of the run and SIGINT into a count that the coordinator turns into a cancel once a second SIGINT confirms the first, says once the run stops that later signals change nothing, and maps how the run ended to its exit status. `umbra join` searches for the coordinator of its cluster, connecting over the loopback to one at an address of its own machine, renders its run on its own devices through the render delegate (`include/umbra/delegate/node_stage.h`) and `remote`'s render node, and searches for the next; SIGINT or SIGTERM has it leave its run cleanly. `umbra encode` reads the render settings again, has `resume` find the run directories of frames of the scene and settings and refuse when there is none or one holds a checkpoint, gathers each product's frames from all of them through its `productName`, refusing a frame two of them hold, refuses a movie that exists, naming each, since it never replaces one, and has `movie` encode them beside the run directories. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's pool threads named (`umbra render` does so in each of its processes, after its fork), and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). Its tests run the executable, end to end (`tests/end_to_end/`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
-| `apps/penumbra` | penumbra, umbra's render farm manager ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)): a Python project beside `apps/umbra`, released and versioned with umbra, which builds none of its C++ and is not configured by CMake. Its package, `penumbra`, is the `penumbra` command, whose commands are subcommands parsed by `penumbra/cli.py`. Its dependencies are pinned by hash in `requirements.txt`, and its tests are its own (`apps/penumbra/tests/`). | `apps/penumbra/penumbra/` |
+| `apps/penumbra` | penumbra, umbra's render farm manager ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)): a Python project beside `apps/umbra`, released and versioned with umbra, which builds none of its C++ and is not configured by CMake. Its package, `penumbra`, is the `penumbra` command, whose commands are subcommands parsed by `penumbra/cli.py`; its dependencies are pinned by hash in `requirements.txt`, and its tests are its own (`apps/penumbra/tests/`). `penumbra engine` (`penumbra/engine/`) is the daemon that holds the queue, the hosts and the history of every invocation ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)): its state is in an SQL database through SQLAlchemy Core (`schema.py`), SQLite by default or any database SQLAlchemy reaches by URL, its schema migrated by Alembic at start-up (`database.py`, `migrations/`); `farm.py` holds what it does with that state, with no HTTP: the queue, first in, first out by job then by frame, one task per host, what each exit status does to a task, losses, quarantine, stops and retention; `output.py` keeps each invocation's output in a file of its own, never in the database; `api.py` serves the farm as JSON over HTTP with FastAPI, every call needing the farm token (`penumbra/token.py`), in a public part for the command line and any client and an agents' part internal to a release, whose Pydantic models (`penumbra/models.py`) are the contract between them. Its configuration is a TOML file (`penumbra/config.py`), which refuses a loss L not longer than the fencing F, a heartbeat period H and the grace period together. | `apps/penumbra/penumbra/` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run starts, resumes or is refused ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)): the run directory, `<root>/<scene>/<settings>/<frames>/`, its frames' name (`1-24`, `1-24x2`) and that name read back, its classification before anything slow, as missing or empty, holding a checkpoint, or holding other files, refused with the one wording that says to remove it, and the check that the run directories of frames whose frames `umbra encode` joins have completed; it deletes nothing a user must decide to lose; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its render nodes find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
@@ -1147,6 +1147,66 @@ announces (`cluster::TcpListener`); on every address otherwise, which
 holds it. A render node that finds the coordinator at one of its own
 machine's addresses connects to 127.0.0.1 instead, so a render node beside
 its coordinator, forked or started by hand, is reached over the loopback.
+
+### The farm's engine
+
+penumbra's engine holds a render farm's queue
+([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md),
+[0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)). A job
+comes to it resolved, its image digest, its tasks, their frames and their
+run directories given; the engine refuses only what its own state shows, a
+job whose run directories belong to a job still in the queue. Every change
+to its state is one transaction under one lock, in one process; nothing
+else connects to its database.
+
+```text
+client                       engine (penumbra/engine/)                 agent of a host
+  POST /jobs ──────────────►  refuse busy run directories (409)
+                              insert the job and its tasks, queued
+                                                     ◄──────────────── introduce: name, CPUs,
+                              refuse another version (409)               GPUs, memory, version
+                              welcome: H, F, grace, mounts ──────────►
+                                                     ◄──────────────── take
+                              the first queued task: oldest job,
+                                front first, then frame order;
+                              none if the host is disabled,
+                                quarantined, lacks a mount or runs
+                                one already
+                              an invocation, running; the task's
+                                umbra arguments and image ──────────►
+                                                     ◄──────────────── heartbeat every H: the
+                              append its output to                       invocation's new output,
+                                <data>/output/<invocation>.log           the mounts it lacks
+                              answer: stop it?, the active images ───►
+                                                     ◄──────────────── report: exit status, or
+                              0 completed; 75 queued again first         the host's own fault
+                                (or stopped); 1, a signal: retried
+                                up to 2 times, then failed; 2 failed;
+                                130 cancelled; a fault: queued again
+                                first, the host quarantined at K
+                              acknowledge ───────────────────────────►  remove the container
+every second: sweep
+  an invocation whose host was silent for L: lost, its task queued
+    again first of its job, no retry counted
+  a job finished longer than the retention ago: forgotten, its output
+    deleted
+```
+
+A task's queue position is its job's id, then whether it was queued again
+after a suspend or a loss, which puts it first of its job, then its place in
+the job's frames: there are no priorities and no preemption. A stop takes a
+job's queued tasks out of the queue and marks its running ones, whose
+agents learn it from the answer to their next heartbeat and suspend them
+with SIGTERM: a 75, or a death by SIGKILL after the grace period, then
+leaves the task stopped, never queued again. A job's state follows its
+tasks': running while one runs, queued while one waits, completed when all
+completed, failed when one failed or was cancelled, stopped otherwise; it
+is finished once none is queued or running, and only a finished job is
+forgotten. Every task done, retried, lost, stopped or refused, every host
+joined, quarantined, disabled or enabled, is an event of the engine,
+recorded with its job, task and host. `GET /api/v1/output` streams the
+invocations' output and those events as they come, reading what the farm
+recorded every half second.
 
 ## 7. Deployment view
 
