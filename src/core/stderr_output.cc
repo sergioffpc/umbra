@@ -18,6 +18,14 @@
 // 5. A suffix, while one is set, ends every line drawn, after " | ": the
 //    line is cut first, so that the suffix shows whole on a terminal wide
 //    enough for it. Setting one draws the line shown again at once.
+// 6. On a terminal, a diagnostic of a process that shows no progress line
+//    still returns to the start of the line and clears it: another process
+//    on the same terminal, such as the `umbra render` whose render node
+//    this process is, may show its progress line there, which ends in no
+//    newline. The diagnostic then takes that line whole, and the other
+//    process draws its progress line again below it at its next draw.
+//    Without one shown, the cursor is at the start of an empty line, and
+//    the clear changes nothing.
 
 #include "stderr_output.h"
 
@@ -86,6 +94,13 @@ std::optional<std::size_t> UsableColumns() {
   return size.ws_col - std::size_t{1};
 }
 
+// Whether stderr is a terminal, asked once: where a carriage return and the
+// clear of a line mean something.
+bool IsTerminal() {
+  static const bool kTerminal = isatty(STDERR_FILENO) == 1;
+  return kTerminal;
+}
+
 // The code points of UTF-8 `text`: its bytes that are no continuation byte.
 std::size_t CodePoints(std::string_view text) {
   return static_cast<std::size_t>(std::ranges::count_if(
@@ -122,7 +137,7 @@ class ProgressLine {
   // See WriteAboveProgressLine.
   void Write(std::string_view text) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    if (line_.empty()) {
+    if (line_.empty() && !IsTerminal()) {
       WriteAll(STDERR_FILENO, text);
       return;
     }
