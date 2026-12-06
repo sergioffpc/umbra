@@ -92,8 +92,9 @@ umbra shades light end to end on `cpu0`, and the command line settles.
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)), a
    polygonal aperture and the shutter opening curve ([#598](https://github.com/sergioffpc/umbra/issues/598)), a tilted
    lens ([#590](https://github.com/sergioffpc/umbra/issues/590)), a rolling shutter ([#589](https://github.com/sergioffpc/umbra/issues/589)), and a realistic lens
-   system traced from its prescription ([#612](https://github.com/sergioffpc/umbra/issues/612)): a thin lens or a
-   prescription, each giving the dicing its magnification
+   system traced from its prescription ([#612](https://github.com/sergioffpc/umbra/issues/612)): a thin lens, a
+   prescription or a panoramic projection, each giving the dicing its
+   magnification
    ([ADR 0049](docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md)).
 2. Sampling: adaptive sampling decided at pass boundaries ([#233](https://github.com/sergioffpc/umbra/issues/233),
    [ADR 0044](docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md)).
