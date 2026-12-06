@@ -82,12 +82,17 @@ class FarmTestCase(unittest.TestCase):
         self.addCleanup(self.database.dispose)
         database.migrate(self.database)
         self.clock = Clock()
+        self.configuration = self.configure()
         self.farm = farm_module.Farm(
             self.database,
             self.configuration,
             output.Output(self.directory / "output"),
             self.clock,
         )
+
+    def configure(self) -> config.EngineConfig:
+        """Returns the farm's configuration, once self.directory exists."""
+        return self.configuration
 
     def introduce(self, host: str = "h1") -> models.Welcome:
         """Introduces a host of the engine's version."""

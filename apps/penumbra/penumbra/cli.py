@@ -15,6 +15,12 @@ from collections.abc import Sequence
 import penumbra
 from penumbra import exit_status
 from penumbra.agent import command as agent_command
+from penumbra.commands import completion
+from penumbra.commands import host
+from penumbra.commands import log
+from penumbra.commands import render
+from penumbra.commands import status
+from penumbra.commands import stop
 from penumbra.engine import command as engine_command
 
 
@@ -30,23 +36,31 @@ def parser() -> argparse.ArgumentParser:
         version=f"penumbra {penumbra.__version__}",
     )
     commands = program.add_subparsers(dest="command", metavar="COMMAND")
+    for command in (render, status, log, stop, host):
+        command.add_parser(commands)
     engine_command.add_parser(commands)
     agent_command.add_parser(commands)
+    completion.add_parser(commands)
     return program
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, **given: object) -> int:
     """Runs penumbra's command line.
 
     Args:
         argv: The arguments without the program name; those of the process
             when None.
+        **given: What the commands would make themselves, given instead,
+            as tests give them: ``client``, the engine's client, and
+            ``podman``, the submitting machine's podman.
 
     Returns:
         The process exit status.
     """
     program = parser()
     arguments = program.parse_args(argv)
+    for name, value in given.items():
+        setattr(arguments, name, value)
     if arguments.command is None:
         program.print_help()
         return exit_status.USAGE
