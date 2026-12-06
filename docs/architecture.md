@@ -127,7 +127,7 @@ own, and other operating systems or GPU vendors.
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │ apps/umbra   command line; render forks its render node and runs the │
-│              coordinator; render-node serves a coordinator           │
+│              coordinator; join serves a coordinator                  │
 └───────┬───────────────────────────┬─────────────────────┬────────────┘
         │ the render node opens     │ creates the render  │ announces or
         │ a session                 │ node's devices      ▼ finds its cluster
@@ -213,7 +213,11 @@ no bridge, so `device/cpu`, which depends on both, closes no cycle.
 
 | Block | Responsibility | Detail |
 | --- | --- | --- |
-| `apps/umbra` | Parses the command line, and runs each command. `umbra render` listens for render nodes and forks one of its own before anything starts a thread ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)), unless `--devices=none`, which needs `--cluster`: the child, which ignores the terminal's signals, runs `umbra render-node`'s entry point against the coordinator's loopback endpoint, and the parent is the coordinator. It reads the scene's render settings and has `resume` find the run directory it writes into and classify it: missing or empty, the run starts; holding a checkpoint, it resumes; holding other files, it is refused, with an error that says to remove it. It announces its cluster with `--cluster`, creates the run directory, then has `coordinator` run the render, streaming each product to tev as it renders, with a checkpoint every 15 minutes, and writes each frame's stats report to a file of its own there; it turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and maps how the run ended to its exit status. `umbra render-node` searches for the coordinator of its cluster, connecting over the loopback to one at an address of its own machine, renders its run on its own devices through the render delegate (`include/umbra/delegate/node_stage.h`) and `remote`'s render node, and searches for the next; SIGINT or SIGTERM has it leave its run cleanly. `umbra encode` reads the render settings again, has `resume` find the run directories of frames of the scene and settings and refuse when there is none or one holds a checkpoint, gathers each product's frames from all of them through its `productName`, refusing a frame two of them hold, refuses a movie that exists, naming each, since it never replaces one, and has `movie` encode them beside the run directories. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's pool threads named (`umbra render` does so in each of its processes, after its fork), and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). Its tests run the executable, end to end (`tests/end_to_end/`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
+<<<<<<< ours
+| `apps/umbra` | Parses the command line, and runs each command. `umbra render` listens for render nodes and forks one of its own before anything starts a thread ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)), unless `--devices=none`, which needs `--cluster`: the child, which ignores the terminal's signals, runs `umbra join`'s entry point against the coordinator's loopback endpoint, and the parent is the coordinator. It reads the scene's render settings and has `resume` find the run directory it writes into and refuse one that holds files unless `--overwrite` empties it or `--resume` continues the run whose checkpoint is there, announces its cluster with `--cluster`, prepares the run directory, then has `coordinator` run the render, streaming each product to tev as it renders, and writes each frame's report of `--stats` to a file of its own there; it turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and maps how the run ended to its exit status. `umbra join` searches for the coordinator of its cluster, connecting over the loopback to one at an address of its own machine, renders its run on its own devices through the render delegate (`include/umbra/delegate/node_stage.h`) and `remote`'s render node, and searches for the next; SIGINT or SIGTERM has it leave its run cleanly. `umbra encode` reads the render settings again, has `resume` find the run directories of frames of the scene and settings and refuse when there is none or one holds a checkpoint, gathers each product's frames from all of them through its `productName`, refusing a frame two of them hold, refuses a movie that exists, naming each, since it never replaces one, and has `movie` encode them beside the run directories. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's pool threads named (`umbra render` does so in each of its processes, after its fork), and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). Its tests run the executable, end to end (`tests/end_to_end/`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
+=======
+| `apps/umbra` | Parses the command line, and runs each command. `umbra render` listens for render nodes and forks one of its own before anything starts a thread ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)), unless `--devices=none`, which needs `--cluster`: the child, which ignores the terminal's signals, runs `umbra join`'s entry point against the coordinator's loopback endpoint, and the parent is the coordinator. It reads the scene's render settings and has `resume` find the run directory it writes into and classify it: missing or empty, the run starts; holding a checkpoint, it resumes; holding other files, it is refused, with an error that says to remove it. It announces its cluster with `--cluster`, creates the run directory, then has `coordinator` run the render, streaming each product to tev as it renders, with a checkpoint every 15 minutes, and writes each frame's stats report to a file of its own there; it turns SIGTERM, SIGTSTP and SIGINT into a suspend or a cancel of the run, and maps how the run ended to its exit status. `umbra join` searches for the coordinator of its cluster, connecting over the loopback to one at an address of its own machine, renders its run on its own devices through the render delegate (`include/umbra/delegate/node_stage.h`) and `remote`'s render node, and searches for the next; SIGINT or SIGTERM has it leave its run cleanly. `umbra encode` reads the render settings again, has `resume` find the run directories of frames of the scene and settings and refuse when there is none or one holds a checkpoint, gathers each product's frames from all of them through its `productName`, refusing a frame two of them hold, refuses a movie that exists, naming each, since it never replaces one, and has `movie` encode them beside the run directories. `main.cc` sets up the process before any command runs: it configures the main thread as every thread is, has oneTBB's pool threads named (`umbra render` does so in each of its processes, after its fork), and installs the diagnostic signals: the crash report on the fatal signals (`crash_report.h`), and the thread stacks on SIGUSR1 and SIGQUIT (`thread_stacks.h`), which share how a stack is walked and written (`stack_trace.h`). Then it parses the command line (`command_line.h`) and hands it to the command, each of which has a file of its own in `apps/umbra/commands/`, with its options, its help and its run. The help and the bash completion that `umbra completion bash` prints (`bash_completion.h`) are written from the same tables (`program.h`). Its tests run the executable, end to end (`tests/end_to_end/`). | `apps/umbra/main.cc`, `apps/umbra/commands/` |
+>>>>>>> theirs
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run starts, resumes or is refused ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)): the run directory, `<root>/<scene>/<settings>/<frames>/`, its frames' name (`1-24`, `1-24x2`) and that name read back, its classification before anything slow, as missing or empty, holding a checkpoint, or holding other files, refused with the one wording that says to remove it, and the check that the run directories of frames whose frames `umbra encode` joins have completed; it deletes nothing a user must decide to lose; and the checkpoint file, one multipart OpenEXR of the frames in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
 | `discovery` | How a coordinator and its render nodes find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
@@ -465,7 +469,7 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   waiting is let go, and its finished, unsent passes leave the progress
   (`ProductProgress::Lost`). A render node leaves cleanly on `kStop`, when
   asked to stop (`ServeRun`'s stop token, which SIGINT and SIGTERM on
-  `umbra render-node` request), or when a device fails with an error other
+  `umbra join` request), or when a device fails with an error other
   than "the frame does not fit", which halts its render: its feeds hand out
   no more batches, its devices finish theirs, the film of every product
   frame in progress goes as at the product frame's end, and then `kLeave`,
@@ -634,8 +638,8 @@ execs, since a lock another thread held stays held in it, and oneTBB,
 OpenUSD and CUDA all start threads and take locks as they initialize. So
 the parent reads its options and opens its listening sockets, which start
 none, and forks; each process then starts oneTBB and initializes the
-libraries it uses itself. The child runs `umbra render-node`'s entry point
-(`apps/umbra/commands/render_node.h`), given the coordinator's loopback
+libraries it uses itself. The child runs `umbra join`'s entry point
+(`apps/umbra/commands/join.h`), given the coordinator's loopback
 endpoint instead of a cluster to search, with the options already read,
 `-q` and `UMBRA_LOG` among them; it closes its copies of the parent's
 sockets. It ignores the signals a terminal sends to its foreground process
@@ -960,7 +964,7 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
 ### A distributed render
 
 ```text
- coordinator: umbra render --cluster=studio   render node: umbra render-node --cluster=studio
+ coordinator: umbra render --cluster=studio   render node: umbra join --cluster=studio
  ──────────────────────────────────────────   ───────────────────────────────────────────────
  listen on every address, or --interface's    search for the coordinator of studio by mDNS
    and the loopback; announce studio          (see Finding the coordinator); one at an
@@ -995,8 +999,8 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
 
 A distributed render is one coordinator and the render nodes that join
 it, on one machine and on several alike: `umbra render` forks one of its
-own, unless `--devices=none`, and every `umbra render-node` of its
-cluster joins it. What each side does, the identity check, the blocks,
+own, unless `--devices=none`, and every render node of its cluster,
+`umbra join`, joins it. What each side does, the identity check, the blocks,
 the films and their fold, losses and leaving, figures and progress, is in
 *Level 2: a coordinator and its render nodes*; the messages are in
 `include/umbra/remote/protocol.h`.
@@ -1015,7 +1019,7 @@ reads it before its fork, and its render node holds it too. The traffic
 after the handshake is neither encrypted nor authenticated per message: a
 cluster on an untrusted network runs inside a private network or VPN.
 
-`umbra render-node` (`apps/umbra/commands/render_node.h`) runs until
+`umbra join` (`apps/umbra/commands/join.h`) runs until
 SIGINT or SIGTERM. For each coordinator it finds, it connects, creates its
 devices, opens the stage through the render delegate
 (`include/umbra/delegate/node_stage.h`) and serves the run
@@ -1073,7 +1077,7 @@ fixed constant quality. The two bracketed steps are phases of the progress,
 ### Finding the coordinator
 
 ```text
- coordinator: umbra render --cluster=studio     render node: umbra render-node --cluster=studio
+ coordinator: umbra render --cluster=studio     render node: umbra join --cluster=studio
  ───────────────────────────────────────────     ───────────────────────────────────────────────
  open the mDNS sockets, listen on a TCP port     open the mDNS sockets
    and on the loopback
@@ -1226,7 +1230,7 @@ its coordinator, forked or started by hand, is reached over the loopback.
 - **tev** runs outside umbra, on the host (`--display=tev`) or wherever
   `--display` points by a URL, `--display=tev://<host>[:<port>]`.
 - **Clusters**: a coordinator, `umbra render --cluster=<name>`, and its
-  render nodes, `umbra render-node --cluster=<name>`, each run umbra on
+  render nodes, `umbra join --cluster=<name>`, each run umbra on
   their own machine, on one local network that carries multicast; a
   coordinator's machine also runs the render node of its fork, a second
   process, unless `--devices=none`. mDNS runs on UDP port 5353, to the
@@ -1388,7 +1392,7 @@ OpenUSD names a stage's native instance prototypes (`/__Prototype_1`, ...)
 in the order composition registers them, which varies from process to
 process, unless `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` is 1. Render nodes
 that open the same stage must agree on those names, so umbra requires the
-variable: before a command that does work (`devices`, `render`, `render-node`,
+variable: before a command that does work (`devices`, `render`, `join`,
 `encode`), `main` (`apps/umbra/main.cc`) checks that the environment holds
 1, and stops with a usage error that says why and how to set it otherwise.
 umbra cannot set it itself: OpenUSD reads each of its settings once, as its

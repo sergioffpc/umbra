@@ -543,6 +543,19 @@ class RenderNodeRun {
     EXPECT_GE(watch_.rendered, passes);
   }
 
+  // Waits until the render node has received every message sent to it so
+  // far. It acts on each message on the thread that receives, before it
+  // receives the next, so by then it has acted on all but the last.
+  void AwaitReceived() {
+    const std::uint64_t sent = coordinator_->figures().sent_messages;
+    const auto start = std::chrono::steady_clock::now();
+    while (link_.control->figures().received_messages < sent &&
+           std::chrono::steady_clock::now() - start < kPatience) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_GE(link_.control->figures().received_messages, sent);
+  }
+
   // Waits until the stage's device has been about to hand its film over
   // before a wait `waits` times.
   void AwaitWaits(std::uint32_t waits) {
@@ -739,7 +752,9 @@ TEST(RenderNodeTest, SendsAFilmPerPassWhenAPassTakesLongerThanT) {
 
 // Passes of 0.4 s, handed in a block of T = 1 s and then one of T = 2 s,
 // before the device starts: the films follow the T of the last block, so
-// each holds the 5 passes of 2 s, where T = 1 s would make films of 3.
+// each holds the 5 passes of 2 s, where T = 1 s would make films of 3. The
+// device starts only once the render node has taken the block of T = 2 s,
+// which it receives on a thread of its own.
 TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
   RenderNodeRun run(
       1,
@@ -750,6 +765,7 @@ TEST(RenderNodeTest, SendsItsFilmsEveryTOfTheLastBlock) {
   run.Hand(0, 4, std::chrono::milliseconds(1000));
   run.Hand(4, 10, std::chrono::milliseconds(2000));
   run.Hand(0, 0, std::chrono::milliseconds(2000));
+  run.AwaitReceived();
   run.gate().Open();
 
   const std::vector<Film> films = run.FilmsOf(10);

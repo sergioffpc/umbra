@@ -205,7 +205,7 @@ With it, OpenUSD names a stage's native instance prototypes the same way in
 every process, so that the render nodes of a cluster, which each open the
 stage, agree on the prims inside them. OpenUSD reads the variable as its
 libraries load, before umbra runs any code, so umbra cannot set it for
-itself: `umbra devices`, `render`, `render-node` and `encode` stop with a usage
+itself: `umbra devices`, `render`, `join` and `encode` stop with a usage
 error (exit status 2) when it is unset or holds anything but 1. The release
 image and the devcontainer set it; elsewhere, set it once in the shell:
 
@@ -568,14 +568,14 @@ remove the run directory to render again.
 
 A cluster is one coordinator, the `umbra render` that reads the scene's
 render settings and writes its images, and the render nodes that find it on
-the network and render it: `umbra render-node` on other machines, beside
+the network and render it: `umbra join` on other machines, beside
 the render node `umbra render` starts on its own. Both name the cluster
 with `--cluster=<name>`, which neither has by default, so a machine never
 joins a cluster nobody chose for it. Several clusters can share a network.
 
 ```sh
 umbra render scene.usda --cluster=studio    # the coordinator of 'studio'
-umbra render-node --cluster=studio          # a render node of 'studio'
+umbra join --cluster=studio                 # a render node of 'studio'
 ```
 
 Every render node opens the scene itself, by the path the coordinator
@@ -618,7 +618,7 @@ A render node renders on every device of its machine, or on those
 `--devices` names, as `umbra render` does:
 
 ```sh
-umbra render-node --cluster=studio --devices=gpu0,gpu1
+umbra join --cluster=studio --devices=gpu0,gpu1
 ```
 
 A render node may join at any time: it opens the scene, which may take
@@ -710,7 +710,7 @@ its token too.
 ```sh
 (umask 077 && openssl rand -hex 32 > "$HOME/.umbra-token")
 umbra render scene.usda --cluster=studio --cluster-token-file="$HOME/.umbra-token"
-umbra render-node --cluster=studio --cluster-token-file="$HOME/.umbra-token"
+umbra join --cluster=studio --cluster-token-file="$HOME/.umbra-token"
 ```
 
 When a render node connects, it and the coordinator each prove they hold
@@ -725,7 +725,7 @@ warning: Ignoring render-01 (192.168.1.7:41234): cannot join the coordinator at 
 ```
 
 Without a token, a cluster is open to any machine on the network, and
-both `umbra render --cluster` and `umbra render-node` warn of it when they
+both `umbra render --cluster` and `umbra join` warn of it when they
 start:
 
 ```text
@@ -746,14 +746,14 @@ loopback too, for the render nodes of its own machine.
 
 ```sh
 umbra render scene.usda --cluster=studio --interface=eth1
-umbra render-node --cluster=studio --interface=eth1
+umbra join --cluster=studio --interface=eth1
 ```
 
 The coordinator listens for its render nodes on a TCP port the system
 chooses, and announces it. `--port=<port>`, on `umbra render` with
 `--cluster`, names that port instead, from 1 to 65535, for a firewall to
 open; a port already in use fails the render. Render nodes find the port
-by mDNS, so `umbra render-node` takes no `--port`.
+by mDNS, so `umbra join` takes no `--port`.
 
 ```sh
 umbra render scene.usda --cluster=studio --port=7300
@@ -764,7 +764,7 @@ takes part in a cluster only on the host's network, with `--network host`:
 
 ```sh
 docker run --rm --network host -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
-  render-node --cluster=studio
+  join --cluster=studio
 ```
 
 Any program that browses DNS-SD sees the coordinators on the network, such

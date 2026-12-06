@@ -17,9 +17,9 @@
 #include "commands/completion.h"
 #include "commands/encode.h"
 #include "commands/help.h"
+#include "commands/join.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
-#include "commands/render_node.h"
 #include "commands/version.h"
 #include "umbra/core/safety.h"
 
@@ -46,7 +46,7 @@ inline constexpr cli::CommandSpec kProgram = {
 
 // umbra's commands, in the order its help lists them.
 inline constexpr std::array<cli::CommandSpec, 7> kCommands = {
-    kDevicesCommand, kRenderCommand, kEncodeCommand,     kRenderNodeCommand,
+    kDevicesCommand, kRenderCommand, kEncodeCommand,     kJoinCommand,
     kVersionCommand, kHelpCommand,   kCompletionCommand,
 };
 

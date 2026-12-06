@@ -9,8 +9,8 @@
 // options, its help and its run: `umbra devices` lists the devices it can
 // render on (list_devices.h); `umbra render` renders a scene on them,
 // as the coordinator of its own render node and of a cluster's
-// (render.h); `umbra render-node` renders for the coordinator of a cluster
-// (render_node.h); `umbra encode`
+// (render.h); `umbra join` joins a cluster and renders for its coordinator
+// (join.h); `umbra encode`
 // encodes the frames of a run into movies (encode.h); `umbra version`, or
 // `umbra --version`, shows the version (version.h); and `umbra help
 // [<command>]`, or -h before or after a command, the help (help.h); and
@@ -66,9 +66,9 @@
 #include "commands/completion.h"
 #include "commands/encode.h"
 #include "commands/help.h"
+#include "commands/join.h"
 #include "commands/list_devices.h"
 #include "commands/render.h"
-#include "commands/render_node.h"
 #include "commands/version.h"
 #include "crash_report.h"
 #include "program.h"
@@ -212,8 +212,8 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     return umbra::commands::Render(global, command);
   }
   umbra::core::NameThreadPoolWorkers();
-  if (command.name() == "render-node") {
-    return umbra::commands::RenderNode(global, command);
+  if (command.name() == "join") {
+    return umbra::commands::Join(global, command);
   }
   if (command.name() == "encode") {
     return umbra::commands::Encode(command);
