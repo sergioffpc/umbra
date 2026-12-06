@@ -2,10 +2,10 @@
 
 What umbra intends to do, and not to do, from December 2026 through
 December 2027. Each item is a GitHub issue, where its detail and its state
-live; this file gives the direction and the order. The maintainer reviews
-it when a stage ends, and at least once a year (see
-[GOVERNANCE.md](GOVERNANCE.md)). Until 1.0.0, any release may break
-compatibility (see *Compatibility policy* in
+live, and each release is a GitHub milestone holding its issues; this file
+gives the direction and the order. The maintainer reviews it when a release
+ships, and at least once a year (see [GOVERNANCE.md](GOVERNANCE.md)). Until
+1.0.0, any release may break compatibility (see *Compatibility policy* in
 [CONTRIBUTING.md](CONTRIBUTING.md#compatibility-policy)).
 
 ## Where umbra is
@@ -18,87 +18,106 @@ suspend and resume a run. What it does not have yet is an integrator that
 shades light: `color` holds the unlit base color of what each camera ray
 meets first (see the README's *Status*).
 
-## What umbra intends to do
+## Releases
 
-### 1. The path tracer
+The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer whose stage
+kernels are written once and compiled for the CPU and for CUDA. Its tasks
+open the first three releases; each later release builds on what the one
+before it renders. Within a release, the order below is the order of the
+work.
 
-The integrator, mapped in
-[#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path
-tracer whose stage kernels are written once and compiled for the CPU and
-for CUDA, in this order:
+### [0.2.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
 
-1. Record its decision as ADR 0011
-   ([#101](https://github.com/sergioffpc/umbra/issues/101)).
-2. Render end to end on `cpu0`
-   ([#102](https://github.com/sergioffpc/umbra/issues/102)).
-3. Run on the GPU through OptiX
-   ([#103](https://github.com/sergioffpc/umbra/issues/103)).
-4. Render on every device at once, the work split by each device's speed
+umbra shades light end to end on `cpu0`, and the command line settles.
+
+1. Record the integrator's decision as ADR 0011 ([#101](https://github.com/sergioffpc/umbra/issues/101)), and render
+   end to end on `cpu0` through the wavefront path tracer ([#102](https://github.com/sergioffpc/umbra/issues/102)),
+   spectrally, each path carrying four wavelengths led by a hero
+   ([#586](https://github.com/sergioffpc/umbra/issues/586), [ADR 0050](docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md)).
+2. Guard the film against what a path tracer can produce: NaN and infinite
+   samples dropped and counted ([#600](https://github.com/sergioffpc/umbra/issues/600)).
+3. The film: the camera's physical exposure ([#90](https://github.com/sergioffpc/umbra/issues/90)) and primvar render
+   vars ([#550](https://github.com/sergioffpc/umbra/issues/550)).
+4. What needs only the first hit, so it can land beside the path tracer:
+   Cryptomatte ([#574](https://github.com/sergioffpc/umbra/issues/574)), motion vectors ([#599](https://github.com/sergioffpc/umbra/issues/599)) and variance
+   render vars ([#616](https://github.com/sergioffpc/umbra/issues/616)), which films hold as means
+   ([ADR 0043](docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md)) and which
+   are named as Hydra names its outputs
+   ([ADR 0052](docs/adr/0052-render-vars-are-named-as-hydra-names-them.md)); panoramic cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)), stereoscopic
+   rendering ([#576](https://github.com/sergioffpc/umbra/issues/576)) and extra clipping planes ([#603](https://github.com/sergioffpc/umbra/issues/603)).
+5. The command line: Ctrl-C confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)), a
+   time limit that suspends the run ([#601](https://github.com/sergioffpc/umbra/issues/601),
+   [ADR 0042](docs/adr/0042-a-time-limit-suspends-the-run.md)), and the report of a render
+   on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
+
+### [0.3.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
+
+1. Run the path tracer on the GPU through OptiX ([#103](https://github.com/sergioffpc/umbra/issues/103)).
+2. Render on every device at once, the work split by each device's speed
    ([#104](https://github.com/sergioffpc/umbra/issues/104)).
-5. Shade material networks through OSL, on the CPU and on the GPU
+3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)), and
+   measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)).
+
+### [0.4.0: materials](https://github.com/sergioffpc/umbra/milestone/3)
+
+1. Shade material networks through OSL, on the CPU and on the GPU
    ([#105](https://github.com/sergioffpc/umbra/issues/105)).
+2. What the networks carry: normal maps ([#582](https://github.com/sergioffpc/umbra/issues/582)), opacity cutouts and
+   stochastic presence decided in traversal ([#593](https://github.com/sergioffpc/umbra/issues/593),
+   [ADR 0047](docs/adr/0047-opacity-is-decided-in-traversal-by-a-presence-program.md)), Ptex
+   textures through a cache per CPU device ([#61](https://github.com/sergioffpc/umbra/issues/61)), and
+   subsurface scattering through a random walk ([#580](https://github.com/sergioffpc/umbra/issues/580)).
+3. Measured and spectral materials: dispersion ([#595](https://github.com/sergioffpc/umbra/issues/595)), measured
+   spectra for conductors, glasses and lights given in place of RGB
+   ([#614](https://github.com/sergioffpc/umbra/issues/614), [ADR 0045](docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md)),
+   and measured
+   BSDFs ([#613](https://github.com/sergioffpc/umbra/issues/613)).
 
-### 2. What the path tracer makes possible
+### [0.5.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
-Once the path tracer renders, the features that need it, each still to be
-triaged and ordered:
+1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), IES profiles
+   ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights for the dome light ([#95](https://github.com/sergioffpc/umbra/issues/95)), and a
+   physical sky ([#581](https://github.com/sergioffpc/umbra/issues/581)).
+2. Geometry: displacement ([#96](https://github.com/sergioffpc/umbra/issues/96)), basis curves ([#91](https://github.com/sergioffpc/umbra/issues/91)) with a hair
+   BSDF ([#594](https://github.com/sergioffpc/umbra/issues/594)), points ([#92](https://github.com/sergioffpc/umbra/issues/92)), particle caches through a USD
+   file format plugin ([#415](https://github.com/sergioffpc/umbra/issues/415)), and Gaussian splats rendered as the light
+   they captured ([#602](https://github.com/sergioffpc/umbra/issues/602), [ADR 0048](docs/adr/0048-gaussian-splats-are-captured-light.md)).
+3. Volumes ([#93](https://github.com/sergioffpc/umbra/issues/93)), then nested dielectrics by priority ([#592](https://github.com/sergioffpc/umbra/issues/592)),
+   which need their interior media.
+4. Velocity motion blur from USD velocities ([#591](https://github.com/sergioffpc/umbra/issues/591)), for meshes,
+   points and volumes.
 
-- Lights: emissive meshes sampled as emitters
-  ([#88](https://github.com/sergioffpc/umbra/issues/88)), IES profiles
-  ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights
-  for the dome light ([#95](https://github.com/sergioffpc/umbra/issues/95)).
-- Geometry: basis curves
-  ([#91](https://github.com/sergioffpc/umbra/issues/91)), points
-  ([#92](https://github.com/sergioffpc/umbra/issues/92)), volumes
-  ([#93](https://github.com/sergioffpc/umbra/issues/93)), displacement
-  ([#96](https://github.com/sergioffpc/umbra/issues/96)), Ptex textures
-  ([#61](https://github.com/sergioffpc/umbra/issues/61)), and particle
-  caches through a USD file format plugin
-  ([#415](https://github.com/sergioffpc/umbra/issues/415)).
-- The film: the camera's physical exposure
-  ([#90](https://github.com/sergioffpc/umbra/issues/90)), LPE render vars
-  ([#97](https://github.com/sergioffpc/umbra/issues/97)) and primvar render
-  vars ([#550](https://github.com/sergioffpc/umbra/issues/550)).
-- Shading and light transport: normal maps
-  ([#582](https://github.com/sergioffpc/umbra/issues/582)), subsurface
-  scattering ([#580](https://github.com/sergioffpc/umbra/issues/580)), a
-  physical sky for the dome light
-  ([#581](https://github.com/sergioffpc/umbra/issues/581)), manifold next
-  event estimation for caustics through glass
-  ([#583](https://github.com/sergioffpc/umbra/issues/583)), and whether
-  per-ray-type visibility fits
-  [ADR 0009](docs/adr/0009-lights-light-everything.md)
-  ([#584](https://github.com/sergioffpc/umbra/issues/584)).
-- Compositing: holdout mattes
-  ([#577](https://github.com/sergioffpc/umbra/issues/577)), a shadow
-  catcher ([#579](https://github.com/sergioffpc/umbra/issues/579)) and
-  render layers ([#578](https://github.com/sergioffpc/umbra/issues/578)).
-- Sampling: adaptive sampling
-  ([#233](https://github.com/sergioffpc/umbra/issues/233)), and an
-  evaluation of Open PGL path guiding
-  ([#28](https://github.com/sergioffpc/umbra/issues/28)).
-- The report of a render on stderr
-  ([#71](https://github.com/sergioffpc/umbra/issues/71)), and benchmarks
-  re-baselined under the path tracer
-  ([#385](https://github.com/sergioffpc/umbra/issues/385)), with huge
-  pages measured on the CPU device
-  ([#255](https://github.com/sergioffpc/umbra/issues/255)).
+### [0.6.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
-### 3. Alongside: the structure and the cluster
+1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)), a
+   polygonal aperture and the shutter opening curve ([#598](https://github.com/sergioffpc/umbra/issues/598)), a tilted
+   lens ([#590](https://github.com/sergioffpc/umbra/issues/590)), a rolling shutter ([#589](https://github.com/sergioffpc/umbra/issues/589)), and a realistic lens
+   system traced from its prescription ([#612](https://github.com/sergioffpc/umbra/issues/612)): a thin lens or a
+   prescription, each giving the dicing its magnification
+   ([ADR 0049](docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md)).
+2. Sampling: adaptive sampling decided at pass boundaries ([#233](https://github.com/sergioffpc/umbra/issues/233),
+   [ADR 0044](docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md)).
+3. Render vars: LPE run as umbra's own tables ([#97](https://github.com/sergioffpc/umbra/issues/97),
+   [ADR 0046](docs/adr/0046-light-path-expressions-run-as-umbras-own-tables.md)), deep
+   OpenEXR of ranked surfaces ([#588](https://github.com/sergioffpc/umbra/issues/588),
+   [ADR 0051](docs/adr/0051-deep-pixels-hold-ranked-surfaces.md)), and radiance per
+   wavelength band ([#615](https://github.com/sergioffpc/umbra/issues/615), ADR 0045).
+4. Compositing, on top of visibility per ray type ([#584](https://github.com/sergioffpc/umbra/issues/584)) and
+   light and shadow linking ([#618](https://github.com/sergioffpc/umbra/issues/618)), as
+   [ADR 0041](docs/adr/0041-lights-link-and-prims-choose-their-rays.md)
+   decides: holdout mattes ([#577](https://github.com/sergioffpc/umbra/issues/577)), a shadow catcher
+   ([#579](https://github.com/sergioffpc/umbra/issues/579)) and render layers ([#578](https://github.com/sergioffpc/umbra/issues/578)).
 
-- Resolve the findings of the architecture review
-  ([#423](https://github.com/sergioffpc/umbra/issues/423)).
-- Give the scheduling of products and frames one interface that devices
-  and the render nodes of a cluster both satisfy
-  ([#429](https://github.com/sergioffpc/umbra/issues/429)).
-- Have a periodic checkpoint hold what the render nodes render
-  ([#437](https://github.com/sergioffpc/umbra/issues/437)).
-- What needs only the first hit, so it need not wait for the path tracer:
-  Cryptomatte render vars
-  ([#574](https://github.com/sergioffpc/umbra/issues/574)), panoramic
-  cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)) and
-  stereoscopic rendering
-  ([#576](https://github.com/sergioffpc/umbra/issues/576)).
+### [Later](https://github.com/sergioffpc/umbra/milestone/6)
+
+Light transport that an evaluation decides before it gets a release. Open
+PGL path guiding ([#28](https://github.com/sergioffpc/umbra/issues/28)), bidirectional transport by BDPT or VCM
+([#587](https://github.com/sergioffpc/umbra/issues/587)) and manifold next event estimation for caustics through glass
+([#583](https://github.com/sergioffpc/umbra/issues/583)) reach the same hard light in different ways, and are compared
+together on the same scenes; a guiding field would be trained at pass
+boundaries, as adaptive sampling decides (ADR 0044). Spectral camera
+response curves ([#596](https://github.com/sergioffpc/umbra/issues/596)) are one of the responses a render var may
+choose (ADR 0045).
 
 ## What umbra does not intend to do
 
@@ -110,5 +129,10 @@ triaged and ordered:
   GPU rendering on arm64, where CUDA and OptiX are not built
   ([docs/architecture.md](docs/architecture.md#2-constraints)).
 - A BVH of its own: Embree and OptiX build theirs.
-- Many-light sampling, for now
-  ([#100](https://github.com/sergioffpc/umbra/issues/100)).
+- Many-light sampling, for now ([#100](https://github.com/sergioffpc/umbra/issues/100)).
+- Light controls with no physical counterpart, such as light filters, a
+  light's per-lobe weights or colored shadows
+  ([ADR 0010](docs/adr/0010-lights-are-physical.md)), or per-object
+  caustics; the features judged
+  not sensible for umbra in
+  [docs/research/production-renderers.md](docs/research/production-renderers.md).
