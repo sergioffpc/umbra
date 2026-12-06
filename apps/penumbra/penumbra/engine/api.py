@@ -14,7 +14,11 @@ Its calls are under ``/api/v1``, in two parts:
   farm, jobs, tasks, invocations and their output, and hosts
   (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md). The OpenAPI
   description the engine serves, ``/openapi.json``, and its docs page,
-  ``/docs``, describe it.
+  ``/docs``, describe it, its models and its errors; they are served
+  without the token, since they hold nothing of the farm's state, so that a
+  browser can show the page. A job comes resolved and is not checked
+  again: the engine refuses only a call without the token (401) and a job
+  whose run directories belong to a job still in the queue (409).
 - **The agents' API**, under ``/api/v1/agent``, internal to a release:
   introduce, heartbeat, take, report and goodbye. The engine never connects
   to a host; its orders come back in the answer to a heartbeat. It is left
