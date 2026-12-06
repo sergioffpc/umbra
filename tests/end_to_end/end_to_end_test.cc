@@ -862,11 +862,11 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
 // with 130 and leaves no checkpoint; the first only asks, off a terminal
 // in a log line. The render node of the fork ignores the signal.
 TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
-  const auto scene = WriteScene(StageOf(12, 24, 16, 64));
+  const auto scene = WriteScene(StageOf(12, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
   ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
   run->Signal(SIGINT);
-  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  ASSERT_TRUE(run->HasWritten("Ctrl-C again within 5 s to cancel"));
   run->Signal(SIGINT);
   const Ended cancelled = run->Wait();
   ASSERT_EQ(cancelled.status, 130) << cancelled.errors;
