@@ -357,6 +357,33 @@ its files carry `frame` alone.
 oiiotool --info -v renders/scene/final/1-24/frame.0001.exr    # shows frame and framesPerSecond
 ```
 
+### Checking a render without rendering it
+
+```sh
+umbra render shot010.usda --frames=1..5 --step=2 --root=/mnt/renders --dry-run
+```
+
+`--dry-run` takes every option of `umbra render` and checks the render
+without rendering it: it opens the stage and its render settings without
+loading payloads, so it is quick, and makes every check a render makes
+before it renders, such as the settings being there and every product of a
+render of several frames having a frame token. It writes nothing and
+creates no directory, and it does not look at the run directory, nor at
+`--devices`, which are the business of the machine that renders. It exits
+with 0 when the render would start, and 2, with the message the render
+would give, when it would not. On stdout, it prints one line of JSON with
+what it resolved:
+
+```json
+{"scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
+```
+
+`directory` is `<root>/<scene>/<settings>`, absolute, the parent of the run
+directories (see [Where a render writes](#where-a-render-writes)); `frames`
+are the time codes the render would render, after `--step`, the stage's
+range without `--frames`, and `[null]` for a stage that renders its default
+time alone. A render farm checks a job this way before it queues it.
+
 ### Making a movie
 
 ```sh

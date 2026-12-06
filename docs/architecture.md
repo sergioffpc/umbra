@@ -646,6 +646,17 @@ writes, each line in one `write(2)`, but no progress, which the coordinator
 shows. It ends when its connection closes, and the coordinator reaps it; a
 child that dies is a render node lost.
 
+`--dry-run` stops the flow after the options are read: it listens on
+nothing, forks nothing and reads no hardware. It initializes the
+libraries, reads the render settings, the products' names and the time
+codes as the coordinator does, without payloads, checks the frames' file
+names, and names the run directory without classifying it, which is the
+business of whatever runs the render, such as penumbra
+([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). It prints
+what it resolved, the scene, the settings, the settings' directory and the
+time codes, as one line of JSON on stdout, serialized by `ext::json`, and
+creates nothing.
+
 `--devices=none` forks no render node: the coordinator then renders with
 the render nodes that join its cluster alone, so without `--cluster` it is
 a usage error at start. The coordinator reads the hardware too, after the
