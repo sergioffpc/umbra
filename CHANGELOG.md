@@ -134,6 +134,8 @@ Before 1.0.0, breaking changes bump the minor version.
 - Name the Cornell box's render settings final (#488)
 - **coordinator:** Double the no-rate film allowance per render node lost (#560)
 - **coordinator:** Lose no render node for the films it does not send (#566)
+- **core:** Write a render node's lines below the progress line
+- **remote:** Name the render node that joined a run
 
 ### Performance
 
