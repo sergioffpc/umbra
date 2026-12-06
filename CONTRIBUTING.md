@@ -119,6 +119,7 @@ of the repository:
 | Path | Contents |
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
@@ -381,6 +382,7 @@ python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
+python3 -m forge check --penumbra     # penumbra's tests
 python3 -m forge check --all          # everything to run before a pull request
 ```
 
@@ -432,7 +434,8 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `audit` on their build tree; `coverage` runs `coverage`, then
 `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
-`lint`, which checks the formatting too, and `lint --only modules`; the
+`lint`, which checks the formatting too, and `lint --only modules`;
+`penumbra` runs `check --penumbra`; the
 other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`; the
@@ -471,7 +474,7 @@ under its unexpanded name, such as `build-debug (${{ matrix.arch }})` or
 documentation, so a ruleset that named `build-debug (amd64)` or
 `lint (amd64)` would wait on it forever. `gate` runs on
 every pull request, after `changes`, `image`, the build and sanitizer
-jobs and `lint`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
+jobs, `lint` and `penumbra`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
 or was skipped and fails when one failed or was cancelled.
 
 Each build job keeps its preset's ccache between runs, with
@@ -510,6 +513,7 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
+| penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
 | Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
 
 `build-release`, and every job on arm64, run on every push to `develop` and
@@ -673,8 +677,8 @@ clang-tidy families and the function limits below), this document wins.
 - The namespace matches the directory: `umbra::<module>` in
   `include/umbra/<module>/`, `src/<module>/` and `tests/<module>/`
   (`umbra::ext::<dep>` for bridges), or a namespace nested in it.
-- Python (`checks/`, `forge/` and the extensionless scripts in
-  `.githooks/`) is enforced like C++: [Pyink](https://github.com/google/pyink)
+- Python (`checks/`, `forge/`, `apps/penumbra/` and the extensionless
+  scripts in `.githooks/`) is enforced like C++: [Pyink](https://github.com/google/pyink)
   formats it (80 columns, 4-space indent, configured in `pyproject.toml`),
   isort orders the imports (`profile = "google"`), and pylint lints it with
   Google's unmodified `pylintrc` (`.pylintrc`). The versions are pinned in
@@ -895,7 +899,8 @@ double focus_distance = 0.0;
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
   only glues what they offer together, so it has no unit tests, and no
-  benchmarks of its own parts. What only the glue does, the fork of
+  benchmarks of its own parts.
+  What only the glue does, the fork of
   `umbra render`'s render node, the signals, the command line and a
   cluster's processes finding each other, is tested end to end, against
   the built executable, by `tests/end_to_end/` (`umbra_end_to_end_tests`):
@@ -904,6 +909,12 @@ double focus_distance = 0.0;
   (`USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`), and reads back the files it
   wrote. A test that needs mDNS takes the first interface with IPv4
   multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one.
+- penumbra (`apps/penumbra/`) is an application of its own, in Python, and
+  has tests of its own: unittest modules `*_test.py` in
+  `apps/penumbra/tests/`, which `python3 -m forge check --penumbra` runs
+  against its pinned dependencies, installed in
+  `build/penumbra/site-packages`, and CI's `penumbra` job runs on every
+  pull request that changes it.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
   no tests; it is validated by use.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
@@ -1333,7 +1344,8 @@ request.
   `style`, `chore`, `revert`.
 - **Scope** is optional. When present it must be the name of an existing
   module (a directory directly under `src/`) or one of `deps`, `ci`,
-  `devcontainer`, `lint`.
+  `devcontainer`, `lint`, `penumbra` (`apps/penumbra/`) and `release` (the
+  release's images and assets).
 - **Description**: English (ASCII only), imperative mood, starting in
   lowercase, no trailing period.
 - **Header** at most 72 characters, followed by a blank line when there is a

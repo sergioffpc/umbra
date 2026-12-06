@@ -8,8 +8,8 @@ blank line or code. It says what the file is, the theory it implements and,
 in a ``.cc``, how (CONTRIBUTING.md, Documentation). This validator checks
 only that the block is there, never what it says: review judges that.
 
-The scope is umbra's own C++: ``src/``, ``include/``, ``apps/``, ``tests/``
-and ``benchmarks/``.
+The scope is umbra's own C++: ``src/``, ``include/``, ``apps/umbra/``,
+``tests/`` and ``benchmarks/``; ``apps/penumbra/`` is Python.
 
 Usage: python3 -m checks.file_description [--staged] [PATH...]
 """
@@ -19,7 +19,7 @@ import sys
 
 from checks import sources
 
-SCOPE = ("src/", "include/", "apps/", "tests/", "benchmarks/")
+SCOPE = ("src/", "include/", "apps/umbra/", "tests/", "benchmarks/")
 SPDX = "SPDX-License-Identifier:"
 
 

@@ -497,9 +497,14 @@ def check(options: Options = Options()) -> list[Step]:
     ]
 
 
+def check_penumbra(options: Options) -> list[Step]:
+    """Returns the step that runs penumbra's tests (forge.penumbra)."""
+    return [Call("forge.penumbra", ["--verbose"] if options.verbose else [])]
+
+
 def check_all(options: Options) -> list[Step]:
-    """Returns the steps of lint, the description check and check with each
-    preset of CHECK_PRESETS."""
+    """Returns the steps of lint, the description check, check with each
+    preset of CHECK_PRESETS, and penumbra's tests."""
     return [
         *lint(Options(verbose=options.verbose)),
         *descriptions(options),
@@ -508,6 +513,7 @@ def check_all(options: Options) -> list[Step]:
             for preset in CHECK_PRESETS
             for step in check(Options(preset=preset, verbose=options.verbose))
         ),
+        *check_penumbra(options),
     ]
 
 
@@ -1311,10 +1317,24 @@ CHECK = Command(
             ),
         ),
         Flavor(
+            "Run penumbra's tests (apps/penumbra), against its pinned"
+            " dependencies.",
+            check_penumbra,
+            "--penumbra",
+            flag=switch("--penumbra", "", "run penumbra's tests"),
+            args=(VERBOSE,),
+            details=(
+                "Installs apps/penumbra/requirements.txt, by hash, into"
+                " build/penumbra/site-packages when it changed since the last"
+                " install, then runs the unittest modules *_test.py of"
+                " apps/penumbra/tests."
+            ),
+        ),
+        Flavor(
             "Run everything before a pull request: lint, the description"
-            " check, and check with each preset: "
+            " check, check with each preset: "
             + ", ".join(CHECK_PRESETS)
-            + ".",
+            + ", and penumbra's tests.",
             check_all,
             "--all",
             flag=switch("--all", "", "run lint, descriptions and every preset"),
@@ -1481,10 +1501,10 @@ LINT = Command(
             ),
             details=(
                 "The description block continues the SPDX header's comment"
-                " after a bare '//' line, in src/, include/, apps/, tests/ and"
-                " benchmarks/; only its presence is checked, review judges"
-                " what it says. The target graph is the one CMake writes,"
-                " modules, executables and tests: CMake accepts cycles"
+                " after a bare '//' line, in src/, include/, apps/umbra/,"
+                " tests/ and benchmarks/; only its presence is checked, review"
+                " judges what it says. The target graph is the one CMake"
+                " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries."
             ),
         ),

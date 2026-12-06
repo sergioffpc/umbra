@@ -97,7 +97,7 @@ jobs:
       - name: Versions manifest and licenses
         run: python3 -m forge deps --third-party
 
-  # Every C++ file in src/, include/, apps/, tests/ and benchmarks/ opens
+  # Every C++ file in src/, include/, apps/umbra/, tests/ and benchmarks/ opens
   # with a description block after its SPDX header (CONTRIBUTING.md,
   # Documentation). Only the block's presence is checked; review judges what
   # it says. Runs directly on the runner: it needs only Python 3 and git.
@@ -169,6 +169,7 @@ jobs:
     outputs:
       code: ${{ steps.files.outputs.code }}
       cpp: ${{ steps.files.outputs.cpp }}
+      penumbra: ${{ steps.files.outputs.penumbra }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -757,6 +758,7 @@ jobs:
       - sanitize-address
       - sanitize-thread
       - lint
+      - penumbra
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -843,6 +845,31 @@ jobs:
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules
+
+  # penumbra's tests (apps/penumbra), in the deps image, whose pip installs
+  # its dependencies by hash: on a pull request that changes it, and on every
+  # push and dispatched run. Its Python is linted by lint.
+  penumbra:
+    needs: [changes, image]
+    if: needs.changes.outputs.penumbra == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: penumbra's tests
+        run: python3 -m forge check --penumbra --verbose
 
   # The benchmarks, for information: every case once (smoke), which catches
   # a case that crashes, then the quick suite, whose results are kept as the
