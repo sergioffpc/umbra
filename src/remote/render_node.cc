@@ -1618,8 +1618,8 @@ std::optional<RunEnd> Join(cluster::Link& link, const RenderNode& node,
   if (const auto refused = AwaitAcceptance(connection)) {
     return refused;
   }
-  UMBRA_LOG_INFO(kCluster, "Joined the run of {} as render node {}", run.scene,
-                 link.session);
+  UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined the run of {}",
+                 link.session, node.host, run.scene);
   return std::nullopt;
 }
 
