@@ -12,11 +12,14 @@
 // duration, with dup2, and reads the lines back from the file. Since that file
 // is no terminal, progress is shown as it is in a log or a pipe: a line at
 // every 10% of the work and the phase's last line, which makes the output
-// deterministic.
+// deterministic. The suffix a cancel's countdown ends the line with shows
+// only on a terminal: its test points stderr at a pseudo-terminal instead.
 
 #include "umbra/core/progress.h"
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -26,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <regex>
 #include <string>
@@ -229,6 +233,136 @@ TEST_F(ProgressPhaseTest, FinishAtReportsTheTimeTheWorkEnded) {
   EXPECT_LE(shown, 120);
   EXPECT_EQ(phase.Finish(), time);
   EXPECT_EQ(Capture().Text(), text);
+}
+
+// A suffix shows only on a line drawn in place: off a terminal, as here,
+// the phases' lines carry none, and setting one writes nothing.
+TEST_F(ProgressPhaseTest, ASuffixShowsOnlyOnATerminal) {
+  EXPECT_FALSE(IsProgressLineDrawn());
+  SetProgressSuffix("Ctrl-C again within 3 s to cancel");
+  ProgressPhase phase("Rendering a.exr", "passes", 10);
+  phase.Add(5);
+  ASSERT_TRUE(Capture().HasWrittenWithin(
+      "Rendering a.exr:  50% (5/10 passes)\n", kLineDeadline))
+      << Capture().Text();
+  phase.Add(5);
+  static_cast<void>(phase.Finish());
+  SetProgressSuffix({});
+  EXPECT_FALSE(Capture().Text().contains("Ctrl-C")) << Capture().Text();
+}
+
+// Points stderr at a pseudo-terminal of `columns` columns from its
+// construction to its destruction, and reads what is drawn on it.
+class StderrTerminal {
+ public:
+  explicit StderrTerminal(std::uint16_t columns)
+      : main_(posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK)),
+        saved_(dup(STDERR_FILENO)) {
+    if (main_ < 0 || grantpt(main_) != 0 || unlockpt(main_) != 0) {
+      return;
+    }
+    const char* const name = ptsname(main_);
+    if (name == nullptr) {
+      return;
+    }
+    terminal_ = open(name, O_RDWR | O_NOCTTY);
+    if (terminal_ < 0) {
+      return;
+    }
+    winsize size{};
+    size.ws_col = columns;
+    size.ws_row = 24;
+    ioctl(main_, TIOCSWINSZ, &size);
+    static_cast<void>(std::fflush(stderr));
+    dup2(terminal_, STDERR_FILENO);
+  }
+  StderrTerminal(const StderrTerminal&) = delete;
+  StderrTerminal& operator=(const StderrTerminal&) = delete;
+  StderrTerminal(StderrTerminal&&) = delete;
+  StderrTerminal& operator=(StderrTerminal&&) = delete;
+  // Points stderr back where it was, and closes the terminal.
+  ~StderrTerminal() {
+    static_cast<void>(std::fflush(stderr));
+    dup2(saved_, STDERR_FILENO);
+    close(saved_);
+    if (terminal_ >= 0) {
+      close(terminal_);
+    }
+    if (main_ >= 0) {
+      close(main_);
+    }
+  }
+
+  // Whether the terminal could be made: a container may have none.
+  [[nodiscard]] bool IsOpen() const { return terminal_ >= 0; }
+
+  // Whether `text` is drawn within `deadline`, reading what the terminal
+  // received every few milliseconds until it is.
+  [[nodiscard]] bool HasDrawnWithin(const std::string& text,
+                                    milliseconds deadline) {
+    const auto end = Clock::now() + deadline;
+    for (;;) {
+      std::array<char, 4096> chunk{};
+      const auto read = ::read(main_, chunk.data(), chunk.size());
+      if (read > 0) {
+        drawn_.append(chunk.data(), static_cast<std::size_t>(read));
+      }
+      if (drawn_.contains(text)) {
+        return true;
+      }
+      if (Clock::now() > end) {
+        return false;
+      }
+      std::this_thread::sleep_for(milliseconds{5});
+    }
+  }
+
+  // Forgets what was drawn so far.
+  void Forget() { drawn_.clear(); }
+
+  // Everything drawn since the construction or Forget.
+  [[nodiscard]] const std::string& drawn() const { return drawn_; }
+
+ private:
+  // The main side, which reads what is written to the terminal.
+  int main_;
+  // A copy of the descriptor stderr pointed at before, to point it back.
+  int saved_;
+  // The terminal side, which stderr points at; negative until it opens.
+  int terminal_ = -1;
+  // What the terminal received so far.
+  std::string drawn_;
+};
+
+// On a terminal, a suffix ends the line drawn in place, after " | ", and
+// goes when it is taken away. The line is cut to the terminal's width
+// before the suffix, which shows whole: 50 columns, one kept free, leave
+// 13 of the line before the 36 of " | " and the suffix.
+TEST(ProgressSuffixTest, EndsTheLineDrawnOnATerminalWhole) {
+  StderrTerminal terminal(50);
+  if (!terminal.IsOpen()) {
+    GTEST_SKIP() << "no pseudo-terminal";
+  }
+  ConfigureProgress(ProgressDisplay::kShown);
+  EXPECT_TRUE(IsProgressLineDrawn());
+  {
+    ProgressPhase phase("Rendering a.exr", "passes", 64);
+    phase.Add(8);
+    SetProgressSuffix("Ctrl-C again within 3 s to cancel");
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\rRendering a.e | Ctrl-C again within 3 s to cancel\x1b[K",
+        kLineDeadline))
+        << terminal.drawn();
+    SetProgressSuffix({});
+    terminal.Forget();
+    EXPECT_TRUE(terminal.HasDrawnWithin(
+        "\rRendering a.exr:  12% (8/64 passes)\x1b[K", kLineDeadline))
+        << terminal.drawn();
+    phase.Add(56);
+    static_cast<void>(phase.Finish());
+  }
+  ConfigureProgress(ProgressDisplay::kHidden);
+  EXPECT_FALSE(terminal.drawn().contains("Ctrl-C")) << terminal.drawn();
 }
 
 }  // namespace

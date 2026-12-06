@@ -21,7 +21,11 @@ which every run writes its checkpoint every 15 minutes, a fixed interval,
 `--no-checkpoint` and `--checkpoint-interval` are gone, and a run resumes
 whenever its run directory holds a checkpoint, without `--resume`; a
 checkpoint of a run that changed is refused and kept, and the error says to
-remove the run directory.
+remove the run directory; and under which SIGINT cancels only once a
+second SIGINT within 5 seconds confirms it, a suspend says that the same
+command resumes the run, and a second signal no longer ends umbra at once:
+once a run suspends or cancels, SIGINT, SIGTERM and SIGTSTP change nothing,
+and only SIGQUIT ends it at once.
 
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred

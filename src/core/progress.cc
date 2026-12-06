@@ -77,6 +77,18 @@ void ConfigureProgress(ProgressDisplay display) {
   ProgressPhase::ConfiguredOutput().store(output, std::memory_order_relaxed);
 }
 
+bool IsProgressLineDrawn() {
+  return ProgressPhase::ConfiguredOutput().load(std::memory_order_relaxed) ==
+         ProgressPhase::Output::kTerminal;
+}
+
+void SetProgressSuffix(std::string_view suffix) {
+  if (!IsProgressLineDrawn()) {
+    return;
+  }
+  internal::SetProgressSuffix(suffix);
+}
+
 // Made on first use, hidden until ConfigureProgress.
 std::atomic<ProgressPhase::Output>& ProgressPhase::ConfiguredOutput() {
   static std::atomic<Output> output{Output::kHidden};

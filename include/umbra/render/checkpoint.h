@@ -14,7 +14,9 @@
 // written, or cancelled, nothing of the frames in progress kept; it may also
 // stop suspended, with a checkpoint to resume from, or fail. Two requests
 // move it from running: suspend and cancel, which the process's signals
-// make (RunControl).
+// make (RunControl): SIGTERM and SIGTSTP suspend at once, while SIGINT
+// cancels only once a second SIGINT confirms it. Once it stops, no signal
+// changes how.
 //
 // What a run has rendered of a frame in progress is the films of its
 // products: for each render var a device renders, the running mean of the
@@ -51,13 +53,35 @@ enum class RunStop : std::uint8_t {
   kNone,
   // Stop with a checkpoint, to be resumed: SIGTERM, SIGTSTP.
   kSuspend,
-  // Stop with nothing of the frames in progress kept: SIGINT.
+  // Stop with nothing of the frames in progress kept: SIGINT, confirmed by
+  // a second (include/umbra/coordinator/cancel_confirmation.h).
   kCancel,
+};
+
+// The signals that stop a run, as RunControl::Signal takes them.
+enum class StopSignal : std::uint8_t {
+  // SIGINT, Ctrl-C: asks to cancel, which a second confirms.
+  kInterrupt,
+  // SIGTERM, or SIGTSTP, Ctrl-Z: suspends.
+  kSuspend,
+};
+
+// What RunControl::Signal did with a signal.
+enum class SignalTaken : std::uint8_t {
+  // Counted, an interrupt, for the coordinator to confirm or let lapse.
+  kCounted,
+  // The run suspends from now on.
+  kSuspending,
+  // Nothing: the run already stops, as requested() says.
+  kIgnored,
 };
 
 // What asks a run to stop: set from a signal handler, read by the render.
 // Its first request is the one kept: a run that suspends is not cancelled
-// half way, nor the reverse.
+// half way, nor the reverse. An interrupt (SIGINT) requests nothing by
+// itself: it is counted, and the coordinator, which alone knows the time,
+// requests the cancel once a second interrupt confirms the first
+// (include/umbra/coordinator/cancel_confirmation.h).
 class RunControl {
  public:
   // Asks the run to stop as `stop` says, unless it was asked already.
@@ -67,16 +91,44 @@ class RunControl {
     requested_.compare_exchange_strong(none, stop, std::memory_order_relaxed);
   }
 
+  // Takes `signal`: an interrupt is counted and a suspend requested, while
+  // the run renders on; once it stops, suspending or cancelling, a signal
+  // changes nothing, and a suspend never becomes a cancel. Async-signal-
+  // safe: lock-free atomic operations only.
+  SignalTaken Signal(StopSignal signal) {
+    if (requested() != RunStop::kNone) {
+      return SignalTaken::kIgnored;
+    }
+    if (signal == StopSignal::kInterrupt) {
+      interrupts_.fetch_add(1, std::memory_order_relaxed);
+      return SignalTaken::kCounted;
+    }
+    RunStop none = RunStop::kNone;
+    return requested_.compare_exchange_strong(none, RunStop::kSuspend,
+                                              std::memory_order_relaxed)
+               ? SignalTaken::kSuspending
+               : SignalTaken::kIgnored;
+  }
+
   // What the run was asked: kNone until a request.
   [[nodiscard]] RunStop requested() const {
     return requested_.load(std::memory_order_relaxed);
   }
 
+  // The interrupts counted so far, while the run rendered on; it wraps
+  // around, so a reader compares two counts by their difference.
+  [[nodiscard]] std::uint32_t interrupts() const {
+    return interrupts_.load(std::memory_order_relaxed);
+  }
+
  private:
   // A signal handler may touch only a lock-free atomic.
   static_assert(std::atomic<RunStop>::is_always_lock_free);
+  static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
   // See requested().
   std::atomic<RunStop> requested_{RunStop::kNone};
+  // See interrupts().
+  std::atomic<std::uint32_t> interrupts_{0};
 };
 
 // One render var of a product in a checkpoint: the film's means of one var

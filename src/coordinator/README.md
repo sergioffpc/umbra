@@ -40,6 +40,11 @@ Public headers (`include/umbra/coordinator/`):
   and its render nodes' figures are in. Its
   tests, against a render node of the render delegate in the same process,
   are in `tests/coordinator/`.
+- `cancel_confirmation.h`: `CancelConfirmation`, the confirmation of a
+  run's cancel: a first SIGINT, counted by `RunControl`, starts a cancel
+  pending for 5 s of the coordinator's clock, its countdown at the end of
+  the progress line, or one log line off a terminal; a second within them
+  requests the cancel, and without one it lapses.
 - `cluster_map.h`: `ClusterMap`, what each render node and each of its
   devices did over the run, read from the frames' reports and logged once
   the run ends: passes, their percentages of the render's and of the

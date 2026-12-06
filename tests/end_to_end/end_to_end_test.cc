@@ -232,6 +232,20 @@ class Umbra {
   // Sends `signal` to the process's group, as a terminal does.
   void Signal(int signal) const { kill(-pid_, signal); }
 
+  // Whether the process writes `text` on its stderr within kPatience,
+  // looking again every millisecond, so that a test can signal it as soon
+  // as it has.
+  [[nodiscard]] bool HasWritten(std::string_view text) const {
+    const auto deadline = std::chrono::steady_clock::now() + kPatience;
+    while (!Contents(errors_).contains(text)) {
+      if (std::chrono::steady_clock::now() > deadline) {
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+  }
+
   // Waits for the process to end, at most kPatience, and gives how it did;
   // kills it when it takes longer.
   Ended Wait() {
@@ -730,6 +744,9 @@ TEST_F(EndToEndTest, ASuspendedRenderResumesToTheSameImages) {
   const Ended suspended = run->Wait();
   ASSERT_EQ(suspended.status, 75) << suspended.errors;
   EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
+  EXPECT_TRUE(suspended.errors.contains(
+      "; running the same command again resumes the run"))
+      << suspended.errors;
   EXPECT_FALSE(suspended.errors.contains("Lost render node"))
       << suspended.errors;
   EXPECT_FALSE(std::filesystem::exists(FrameOf("run", "1-12", kFrames)));
@@ -841,18 +858,52 @@ TEST_F(EndToEndTest, TheRunDirectoryOptionsAreUnknown) {
   EXPECT_FALSE(std::filesystem::exists(SettingsOf("run")));
 }
 
-// A render cancelled by SIGINT exits with 130 and leaves no checkpoint;
-// the render node of the fork ignores the signal.
+// A render cancelled by Ctrl-C, confirmed by a second within 5 s, exits
+// with 130 and leaves no checkpoint; the first only asks, off a terminal
+// in a log line. The render node of the fork ignores the signal.
 TEST_F(EndToEndTest, ACancelledRenderLeavesNoCheckpoint) {
-  const auto scene = WriteScene(StageOf(12, 24, 16, 64));
+  const auto scene = WriteScene(StageOf(12, 24, 16, 512));
   auto run = Render("run", scene, {"--devices=cpu0"});
   ASSERT_TRUE(AwaitFile(FrameOf("run", "1-12", 1)));
   run->Signal(SIGINT);
+  ASSERT_TRUE(run->HasWritten("Ctrl-C again within 5 s to cancel"));
+  run->Signal(SIGINT);
   const Ended cancelled = run->Wait();
   ASSERT_EQ(cancelled.status, 130) << cancelled.errors;
+  EXPECT_TRUE(cancelled.errors.contains("Ctrl-C again within 5 s to cancel"))
+      << cancelled.errors;
   EXPECT_FALSE(std::filesystem::exists(RunOf("run", "1-12") / "checkpoint"));
   EXPECT_FALSE(cancelled.errors.contains("Lost render node"))
       << cancelled.errors;
+}
+
+// One Ctrl-C cancels nothing: a suspend that follows still suspends, and
+// says how to resume. Once it suspends, a Ctrl-C or another SIGTERM changes
+// nothing, and says that only Ctrl-\ ends umbra at once. Each signal waits
+// for the line that says the one before was taken: signals pending at once
+// are delivered lowest number first, SIGINT before SIGTERM, and two of a
+// kind are one.
+TEST_F(EndToEndTest, OneCtrlCCancelsNothingAndASuspendIgnoresLaterSignals) {
+  const auto scene = WriteScene(StageOf(24, 24, 16, 512));
+  auto run = Render("run", scene, {"--devices=cpu0"});
+  ASSERT_TRUE(AwaitFile(FrameOf("run", "1-24", 1)));
+  run->Signal(SIGINT);
+  ASSERT_TRUE(run->HasWritten("Ctrl-C again within 5 s to cancel"));
+  run->Signal(SIGTERM);
+  ASSERT_TRUE(run->HasWritten("Suspending:"));
+  run->Signal(SIGINT);
+  run->Signal(SIGTERM);
+  const Ended suspended = run->Wait();
+  ASSERT_EQ(suspended.status, 75) << suspended.errors;
+  EXPECT_TRUE(suspended.errors.contains("Ctrl-C again within 5 s to cancel"))
+      << suspended.errors;
+  EXPECT_TRUE(
+      suspended.errors.contains("already suspending; Ctrl-\\ ends at once\n"))
+      << suspended.errors;
+  EXPECT_TRUE(suspended.errors.contains(
+      "; running the same command again resumes the run"))
+      << suspended.errors;
+  EXPECT_TRUE(std::filesystem::exists(RunOf("run", "1-24") / "checkpoint"));
 }
 
 // Two tasks of a render farm, each rendering frames of their own of one

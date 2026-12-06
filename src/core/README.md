@@ -25,7 +25,9 @@ Public headers (`include/umbra/core/`):
 - `progress.h`: the progress of each phase of umbra's work on stderr, in
   place on a terminal and at every 10% otherwise, counted from any thread
   without allocating or locking, and the one measurement of each phase's
-  time, which its "done." line shows with the phase's sizes.
+  time, which its "done." line shows with the phase's sizes; and a
+  transient suffix that ends the line drawn in place, whichever phase
+  draws it, as a cancel's countdown.
 - `io_wait.h`: the time a phase spent blocked on IO, from the pressure stall
   information of umbra's cgroup v2, and the major faults and bytes umbra
   read and wrote, from `getrusage`, each read as the phase starts and ends.

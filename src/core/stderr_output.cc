@@ -15,6 +15,9 @@
 //    points, so that it never writes half of a multi-byte character.
 // 4. Ending it writes the last line and a newline and forgets the line, so
 //    that later output starts below it.
+// 5. A suffix, while one is set, ends every line drawn, after " | ": the
+//    line is cut first, so that the suffix shows whole on a terminal wide
+//    enough for it. Setting one draws the line shown again at once.
 
 #include "stderr_output.h"
 
@@ -22,9 +25,12 @@
 #include <sys/ioctl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstddef>
+#include <format>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -67,21 +73,46 @@ std::string_view FirstCodePoints(std::string_view text UMBRA_LIFETIMEBOUND,
   return text;
 }
 
-// `line` cut to the terminal's width, less one column, so that the terminal
-// never wraps it and a carriage return goes back to its start. Each code
-// point counts as one column: a wide character (CJK, most emoji) takes two
-// on a terminal and a combining mark none, which this count does not know
-// without a wcwidth table, so such a line can still wrap.
-std::string_view FitTerminal(std::string_view line UMBRA_LIFETIMEBOUND) {
-  // A width of 0, or a failed ioctl (stderr is not a terminal), leaves the
-  // line whole.
+// The columns of the terminal stderr is, less one, so that the terminal
+// never wraps a line that fits them and a carriage return goes back to its
+// start; none when the width is unknown: stderr is not a terminal, or one
+// of width 0.
+std::optional<std::size_t> UsableColumns() {
   winsize size{};
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg): ioctl is variadic.
   if (ioctl(STDERR_FILENO, TIOCGWINSZ, &size) != 0 || size.ws_col == 0) {
-    return line;
+    return std::nullopt;
   }
-  const std::size_t columns = size.ws_col - std::size_t{1};
-  return FirstCodePoints(line, columns);
+  return size.ws_col - std::size_t{1};
+}
+
+// The code points of UTF-8 `text`: its bytes that are no continuation byte.
+std::size_t CodePoints(std::string_view text) {
+  return static_cast<std::size_t>(std::ranges::count_if(
+      text, [](char byte) { return !IsContinuationByte(byte); }));
+}
+
+// The progress line `line`, ended by " | " and `suffix` unless it is empty,
+// cut to the terminal's width. The line is cut before the suffix, so that
+// the suffix shows whole whenever the terminal is wider than it. Each code
+// point counts as one column: a wide character (CJK, most emoji) takes two
+// on a terminal and a combining mark none, which this count does not know
+// without a wcwidth table, so such a line can still wrap.
+std::string FitTerminal(std::string_view line, std::string_view suffix) {
+  const std::string tail =
+      suffix.empty() ? std::string() : std::format(" | {}", suffix);
+  const std::optional<std::size_t> columns = UsableColumns();
+  if (!columns.has_value()) {
+    return std::string(line) + tail;
+  }
+  const std::size_t tail_columns = CodePoints(tail);
+  if (tail_columns < *columns) {
+    return std::string(FirstCodePoints(line, *columns - tail_columns)) + tail;
+  }
+  // A terminal too narrow for the suffix shows what fits of both.
+  std::string whole = std::string(line) + tail;
+  whole.resize(FirstCodePoints(whole, *columns).size());
+  return whole;
 }
 
 // The progress line shown on the terminal, empty when none is, and the
@@ -104,27 +135,47 @@ class ProgressLine {
   // longer line drawn before.
   void Draw(std::string_view line) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    line_ = FitTerminal(line);
-    std::string output;
-    output.append(kReturn).append(line_).append(kClearToEnd);
-    WriteAll(STDERR_FILENO, output);
+    base_ = line;
+    Redraw();
   }
 
   // See EndProgressLine.
   void End(std::string_view line) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
+    base_.clear();
     line_.clear();
     std::string output;
     output.append(kReturn).append(line).append(kClearToEnd).append("\n");
     WriteAll(STDERR_FILENO, output);
   }
 
+  // See SetProgressSuffix.
+  void SetSuffix(std::string_view suffix) UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    suffix_ = suffix;
+    if (!base_.empty()) {
+      Redraw();
+    }
+  }
+
  private:
+  // Draws the phase's line, with the suffix, in place of the one shown.
+  void Redraw() UMBRA_REQUIRES(mutex_) {
+    line_ = FitTerminal(base_, suffix_);
+    std::string output;
+    output.append(kReturn).append(line_).append(kClearToEnd);
+    WriteAll(STDERR_FILENO, output);
+  }
+
   // Held for every write, so that writes from different threads never
   // interleave.
   std::mutex mutex_;
-  // The progress line shown, already cut to the terminal's width; empty
-  // when none is.
+  // The line of the phase drawn, as it gave it; empty when none is.
+  std::string base_ UMBRA_GUARDED_BY(mutex_);
+  // What ends every line drawn, after " | "; empty for nothing.
+  std::string suffix_ UMBRA_GUARDED_BY(mutex_);
+  // The progress line shown, with its suffix, already cut to the
+  // terminal's width; empty when none is.
   std::string line_ UMBRA_GUARDED_BY(mutex_);
 };
 
@@ -156,5 +207,7 @@ void WriteAboveProgressLine(std::string_view text) { Shown().Write(text); }
 void DrawProgressLine(std::string_view line) { Shown().Draw(line); }
 
 void EndProgressLine(std::string_view line) { Shown().End(line); }
+
+void SetProgressSuffix(std::string_view suffix) { Shown().SetSuffix(suffix); }
 
 }  // namespace umbra::core::internal

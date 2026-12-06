@@ -52,14 +52,21 @@
 //
 // While it renders, the coordinator writes a checkpoint of the frame in
 // progress in the run directory every 15 minutes, and deletes it once every
-// frame is written. SIGTERM and SIGTSTP suspend the render: the coordinator
-// hands out no more passes and asks every render node to leave, their films
-// sent, then writes the checkpoint, and umbra exits with 75. SIGINT cancels
-// it: nothing of the frame in progress is written, the checkpoint is
-// deleted, and umbra exits with 130. A second signal ends umbra at once,
-// with 1, leaving the last periodic checkpoint
-// (include/umbra/render/checkpoint.h). The render node of the fork ignores
-// these signals: the coordinator alone acts on them.
+// frame is written. SIGTERM and SIGTSTP (Ctrl-Z) suspend the render: the
+// coordinator hands out no more passes and asks every render node to leave,
+// their films sent, then writes the checkpoint, says that running the same
+// command again resumes the run, and umbra exits with 75. A first SIGINT
+// (Ctrl-C) cancels nothing: the progress line asks for a second within
+// 5 s, counting down, or one log line does off a terminal; a second within
+// them cancels the render: nothing of the frame in progress is written,
+// the checkpoint is deleted, and umbra exits with 130
+// (include/umbra/coordinator/cancel_confirmation.h). Once the render
+// suspends or cancels, SIGINT, SIGTERM and SIGTSTP change nothing, and
+// each says "already suspending; Ctrl-\ ends at once", or "already
+// cancelling"; only SIGQUIT (Ctrl-\) ends umbra at once
+// (apps/umbra/thread_stacks.h). The render node of the fork ignores these
+// signals: the coordinator alone acts on them
+// (include/umbra/render/checkpoint.h).
 //
 // When the run directory holds a checkpoint, the coordinator first checks
 // that the checkpoint is of this same run (include/umbra/resume/resume.h).
@@ -85,8 +92,8 @@
 //    files and no checkpoint. With --cluster, claim the cluster's name, so
 //    that a name taken stops the render before anything slow.
 // 5. Only then, create the run directory, if it is missing, and the
-//    report in it. From then on, SIGINT, SIGTERM and SIGTSTP ask the run to
-//    stop.
+//    report in it. From then on, SIGTERM and SIGTSTP ask the run to
+//    suspend, and SIGINT to cancel, which a second SIGINT confirms.
 // 6. Coordinate the run, frame after frame, each frame's line of the report
 //    written as its report is made; the coordinator logs each frame's
 //    summary line, and the cluster map at the end
