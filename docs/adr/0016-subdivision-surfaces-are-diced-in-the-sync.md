@@ -2,8 +2,9 @@
 
 It is revised by
 docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md, under
-which a length on screen is scaled by the largest pixels per radian the
-camera reaches anywhere on its image, not by a pinhole's.
+which a length on screen is scaled by the pixels per radian the camera
+reports, the largest over its image for a lens and the angular resolution
+for a panoramic projection, not by a pinhole's.
 
 A mesh whose `subdivisionScheme` is `catmullClark`, `loop` or `bilinear`
 stands for its limit surface. umbra renders that surface as triangles,
