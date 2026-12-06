@@ -1,0 +1,47 @@
+# Paths carry four wavelengths, led by a hero
+
+This decision revises docs/adr/0007-spectral-rendering-from-acescg.md,
+which decides that light is transported as spectra, sampled per
+wavelength, and leaves open how many wavelengths a path carries and how
+they are weighted.
+
+A path that carries one wavelength estimates one point of the spectrum per
+sample: a pixel's color then converges far more slowly than its brightness,
+and the image shows color noise. Carrying several wavelengths along the
+same path reuses its directions for all of them. Hero wavelength spectral
+sampling (Wilkie, Nawaz, Droske, Weidlich and Hanika, EGSR 2014) does so,
+and Wētā FX's Manuka renders with it.
+
+How many wavelengths a path carries is the type of a path's throughput and
+radiance in every stage of the integrator: the wavefront's path state,
+closures, the film's accumulation and the conversion to XYZ. It is decided
+before the path tracer is built (#102), not changed after.
+
+## The decision
+
+- **Four wavelengths per path.** The hero wavelength is sampled per path;
+  the other three sit at fixed offsets of a quarter of the visible range
+  from it, wrapping around the range. Four fill a SIMD register of four
+  floats on the CPU and a `float4` on the GPU.
+- **Spectral multiple importance sampling.** Every direction a path samples
+  is sampled for the hero wavelength, and each of the four wavelengths is
+  weighted by the balance heuristic over the densities the four would have
+  given that direction (#586).
+- **A dispersive event keeps the hero.** Where a path's direction depends
+  on its wavelength, at the refraction of a glass whose index varies with
+  it (#595), the path keeps only the hero wavelength from there on, with
+  the others' contributions set to zero.
+- **The film receives four wavelengths per sample**, each reduced through
+  the var's response
+  (docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md).
+
+## Consequences
+
+- Spectra, throughputs and radiances are one type of four floats, shared
+  by the CPU and CUDA stages.
+- Color noise falls well below that of one wavelength per path; a path
+  that disperses falls back to one wavelength from its dispersive event
+  on.
+- The visible range, how the hero is sampled over it (uniformly, or by a
+  density close to the observer's response), and the spectral MIS's exact
+  weights are #102's to settle with the integrator. #586 is done by #102.
