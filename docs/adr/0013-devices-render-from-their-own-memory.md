@@ -136,6 +136,16 @@ its own memory. A texture that several materials share is read once. The
 conversion of texels to ACEScg happens as they are sampled
 (docs/adr/0007-spectral-rendering-from-acescg.md), on either kind of device.
 
+Ptex textures (#61), which hold a texture per face of a mesh, follow the
+same split. Each CPU device reads them through its own `PtexCache`, in its
+node's memory, as it reads other textures through its own `TextureSystem`.
+The Ptex library runs on the CPU only, so for GPUs the host reads, at the
+commit, each Ptex texture whole into a layout a GPU can sample, the faces'
+data with the borders their filtering needs, and the change set carries it
+as it carries other texels. A stage whose textures do not fit in a GPU's
+memory fails at the commit with an error that says so; GPUs stream no
+tiles, of Ptex or of other textures.
+
 ## The GPU module
 
 The change set crosses into the GPU module as a view of plain data: spans

@@ -1,5 +1,15 @@
 # umbra renders spectrally from ACEScg inputs
 
+It is revised by
+docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md, under
+which a color may be given as a spectrum instead of ACEScg RGB, and each
+render var chooses the spectral response the film reduces its samples
+through, the CIE 1931 observer being the default.
+
+It is revised by docs/adr/0050-paths-carry-four-wavelengths-led-by-a-hero.md,
+under which a path carries four wavelengths, a hero and three at fixed
+offsets, weighted by spectral multiple importance sampling.
+
 The reference color space of this decision is built: every color value is
 converted to ACEScg through OpenColorIO as the render delegate syncs it, and
 a texture keeps its file and the name of its color space. The rest is

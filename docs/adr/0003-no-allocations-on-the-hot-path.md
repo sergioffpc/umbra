@@ -31,10 +31,11 @@ library's.
   toolchain.
 - A library call on the hot path that allocates and cannot be avoided is an
   exception: it is marked where it is called (`__rtsan::ScopedDisabler`) and
-  says why. The known one is OpenImageIO's texture cache on the CPU, which
-  allocates a tile, under a lock, on each miss; a larger cache makes misses
-  rarer but not absent. The GPU path uploads its textures before rendering
-  and has no such exception.
+  says why. The known ones are the CPU's texture caches: OpenImageIO's,
+  which allocates a tile, under a lock, on each miss, and Ptex's
+  (`PtexCache`, #61), which does the same for a face's data. A larger cache
+  makes misses rarer but not absent. The GPU path uploads its textures
+  before rendering and has no such exception.
 - A device renders a render product in batches of sample passes
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md): the
   hot path is what the device does for each sample of a batch. On the CPU

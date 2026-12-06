@@ -1,5 +1,10 @@
 # Subdivision surfaces are diced in the sync, by their size on screen
 
+It is revised by
+docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md, under
+which a length on screen is scaled by the largest pixels per radian the
+camera reaches anywhere on its image, not by a pinhole's.
+
 A mesh whose `subdivisionScheme` is `catmullClark`, `loop` or `bilinear`
 stands for its limit surface. umbra renders that surface as triangles,
 which it refines from the cage on the host, in the mesh's Hydra sync. The
