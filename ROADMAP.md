@@ -22,11 +22,30 @@ meets first (see the README's *Status*).
 
 The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer whose stage
 kernels are written once and compiled for the CPU and for CUDA. Its tasks
-open the first three releases; each later release builds on what the one
-before it renders. Within a release, the order below is the order of the
+open the three releases after 0.2.0; each later release builds on what the
+one before it renders. Within a release, the order below is the order of the
 work.
 
-### [0.2.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
+### [0.2.0: penumbra, the render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
+
+umbra's own render farm manager, penumbra, splits a job's frames into small
+chunks, queues them first in, first out, and runs each as a container of
+umbra's release image on the farm's hosts
+([ADR 0054](docs/adr/0054-penumbra-is-umbras-render-farm-manager.md),
+[ADR 0055](docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md),
+[ADR 0056](docs/adr/0056-a-tasks-run-directory-decides-its-state.md)).
+
+1. Check a render without rendering it, with `umbra render --dry-run`
+   ([#630](https://github.com/sergioffpc/umbra/issues/630)), and make room for penumbra in `apps/penumbra`
+   ([#631](https://github.com/sergioffpc/umbra/issues/631)).
+2. The engine, which holds the queue and the hosts ([#632](https://github.com/sergioffpc/umbra/issues/632)), and the
+   agent, which runs each task in a container ([#633](https://github.com/sergioffpc/umbra/issues/633)).
+3. The command line: `render`, `status`, `log`, `stop` and `host`
+   ([#634](https://github.com/sergioffpc/umbra/issues/634)).
+4. Publish the `penumbra` image and its command line with umbra's release
+   ([#635](https://github.com/sergioffpc/umbra/issues/635)), and document penumbra for its users ([#636](https://github.com/sergioffpc/umbra/issues/636)).
+
+### [0.3.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
 
 umbra shades light end to end on `cpu0`, and the command line settles.
 
@@ -48,7 +67,7 @@ umbra shades light end to end on `cpu0`, and the command line settles.
 5. The command line: Ctrl-C confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)), and
    the report of a render on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
 
-### [0.3.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
+### [0.4.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
 
 1. Run the path tracer on the GPU through OptiX ([#103](https://github.com/sergioffpc/umbra/issues/103)).
 2. Render on every device at once, the work split by each device's speed
@@ -56,7 +75,7 @@ umbra shades light end to end on `cpu0`, and the command line settles.
 3. Re-baseline the benchmarks under the path tracer ([#385](https://github.com/sergioffpc/umbra/issues/385)), and
    measure huge pages on the CPU device ([#255](https://github.com/sergioffpc/umbra/issues/255)).
 
-### [0.4.0: materials](https://github.com/sergioffpc/umbra/milestone/3)
+### [0.5.0: materials](https://github.com/sergioffpc/umbra/milestone/3)
 
 1. Shade material networks through OSL, on the CPU and on the GPU
    ([#105](https://github.com/sergioffpc/umbra/issues/105)).
@@ -71,7 +90,7 @@ umbra shades light end to end on `cpu0`, and the command line settles.
    and measured
    BSDFs ([#613](https://github.com/sergioffpc/umbra/issues/613)).
 
-### [0.5.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
+### [0.6.0: lights, geometry and volumes](https://github.com/sergioffpc/umbra/milestone/4)
 
 1. Lights: emissive meshes sampled as emitters ([#88](https://github.com/sergioffpc/umbra/issues/88)), IES profiles
    ([#94](https://github.com/sergioffpc/umbra/issues/94)), portal lights for the dome light ([#95](https://github.com/sergioffpc/umbra/issues/95)), and a
@@ -85,7 +104,7 @@ umbra shades light end to end on `cpu0`, and the command line settles.
 4. Velocity motion blur from USD velocities ([#591](https://github.com/sergioffpc/umbra/issues/591)), for meshes,
    points and volumes.
 
-### [0.6.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
+### [0.7.0: camera, film and compositing](https://github.com/sergioffpc/umbra/milestone/5)
 
 1. The camera: the lens attributes Hydra already carries ([#597](https://github.com/sergioffpc/umbra/issues/597)), a
    polygonal aperture and the shutter opening curve ([#598](https://github.com/sergioffpc/umbra/issues/598)), a tilted
