@@ -34,14 +34,24 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
+// The role a greeting gives its connection: the render node's one
+// connection, small messages and films in chunks. A render node has had
+// one connection to its coordinator since
+// docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, so
+// this is the one role there is; the greetings still carry it, since their
+// layout must stay the same in every build for two builds to refuse each
+// other (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
+inline constexpr std::uint32_t kControlRole = 1;
+
 // A hello or a welcome: its fields after the magic, each fixed field a
 // little-endian 32-bit number on the wire, each string of the build a
 // little-endian 32-bit length and its bytes (kMaxGreetingBytes at most).
 struct Greeting {
   // The protocol version of the end that sends it.
   std::uint32_t version = kProtocolVersion;
-  // The connection it opens.
-  ConnectionRole role = ConnectionRole::kControl;
+  // The role of the connection it opens: kControlRole, unless the peer is
+  // not umbra.
+  std::uint32_t role = kControlRole;
   // The render node's session id: 0 in a hello, which asks for one, and in
   // a welcome that refuses; the id the welcome gives otherwise.
   std::uint32_t session = 0;

@@ -30,7 +30,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
@@ -73,16 +72,16 @@ class Checkpoints {
   // last, and none is being written.
   [[nodiscard]] bool IsDue() const;
 
-  // Writes `frames`, the frames in progress, as the periodic checkpoint,
-  // on a thread of its own; the next is due an interval from now. A write
-  // that fails is logged as an error, the last checkpoint left as it was.
-  void WriteLater(std::vector<render::CheckpointFrame> frames);
+  // Writes `frame`, the frame in progress, as the periodic checkpoint, on
+  // a thread of its own; the next is due an interval from now. A write that
+  // fails is logged as an error, the last checkpoint left as it was.
+  void WriteLater(render::CheckpointFrame frame);
 
-  // Writes `frames` now, as a phase with a line, "Writing checkpoint",
+  // Writes `frame` now, as a phase with a line, "Writing checkpoint",
   // once the periodic one being written, if any, is. Fails as
   // resume::WriteCheckpoint does.
   [[nodiscard]] std::expected<void, core::Error> WriteNow(
-      const std::vector<render::CheckpointFrame>& frames);
+      const render::CheckpointFrame& frame);
 
   // Removes the checkpoint, once the periodic one being written, if any,
   // is: the run completed, or is cancelled. Fails as
@@ -94,11 +93,11 @@ class Checkpoints {
   [[nodiscard]] render::CheckpointStatistics Statistics();
 
  private:
-  // Writes `frames`, in a phase whose line `line` says, and counts it into
+  // Writes `frame`, in a phase whose line `line` says, and counts it into
   // the figures.
   [[nodiscard]] std::expected<void, core::Error> Write(
-      const std::vector<render::CheckpointFrame>& frames,
-      core::ProgressLine line) UMBRA_EXCLUDES(mutex_);
+      const render::CheckpointFrame& frame, core::ProgressLine line)
+      UMBRA_EXCLUDES(mutex_);
   // Waits for the periodic checkpoint being written, if any.
   void AwaitWrite();
 

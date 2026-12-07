@@ -16,9 +16,8 @@ Public headers (`include/umbra/remote/`):
   holds the other failed, the clock that times them, `SilenceWatch`, and
   `ProgressWatch`, which times a send that makes no progress.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
-  product's counter, and `BlockFeed`, how a render node hands their passes to
-  its devices and asks for the next block, sized for about half a second
-  of work, before they run out, and how it stops handing them out when the
+  product's counter and sizes, and `BlockFeed`, how a render node hands
+  their passes to its devices, and how it stops handing them out when the
   render node leaves.
 - `render_node.h`: `ServeRun`, the render node's service of the coordinator
   of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`):

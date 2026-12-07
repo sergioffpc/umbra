@@ -1344,11 +1344,9 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     ASSERT_EQ(figures->products.size(), 2U);
     const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    ASSERT_EQ(stored->frames.size(), 1U);
-    EXPECT_EQ(stored->frames.front().frame, 2.0);
+    EXPECT_EQ(stored->frame.frame, 2.0);
     std::uint64_t held = 0;
-    for (const render::CheckpointProduct& product :
-         stored->frames.front().products) {
+    for (const render::CheckpointProduct& product : stored->frame.products) {
       held += product.ranges.passes();
     }
     EXPECT_GT(held, 0U);
@@ -1359,10 +1357,9 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
   // of the frame's two products.
   const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
-  ASSERT_EQ(stored->frames.front().products.size(), 2U);
-  const render::CheckpointProduct& beauty =
-      stored->frames.front().products.front();
-  const render::CheckpointProduct& aux = stored->frames.front().products.back();
+  ASSERT_EQ(stored->frame.products.size(), 2U);
+  const render::CheckpointProduct& beauty = stored->frame.products.front();
+  const render::CheckpointProduct& aux = stored->frame.products.back();
   const std::string resuming = std::format(
       "Resuming the run in '{}' from its checkpoint, at frame 2, which holds "
       "{} of the 6 passes of {}, {} of the 3 passes of {}",
@@ -1470,11 +1467,10 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
 
     const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
-    ASSERT_EQ(stored->frames.size(), 1U);
-    EXPECT_EQ(stored->frames.front().frame, 1.0);
-    ASSERT_EQ(stored->frames.front().products.size(), 2U);
-    EXPECT_EQ(stored->frames.front().products.front().ranges.passes(), 0U);
-    EXPECT_EQ(stored->frames.front().products.back().ranges.passes(), 3U);
+    EXPECT_EQ(stored->frame.frame, 1.0);
+    ASSERT_EQ(stored->frame.products.size(), 2U);
+    EXPECT_EQ(stored->frame.products.front().ranges.passes(), 0U);
+    EXPECT_EQ(stored->frame.products.back().ranges.passes(), 3U);
   }
 
   std::filesystem::remove_all(blocked);

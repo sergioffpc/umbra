@@ -232,7 +232,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   const std::uint32_t session = next_session_;
   const Greeting welcome{
       .version = version_,
-      .role = ConnectionRole::kControl,
+      .role = kControlRole,
       .session = session,
       .build = build_,
   };
@@ -270,7 +270,7 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
   auto control = OpenGreeted(coordinator,
                              {
                                  .version = version_,
-                                 .role = ConnectionRole::kControl,
+                                 .role = kControlRole,
                                  .session = 0,
                                  .build = build_,
                              },

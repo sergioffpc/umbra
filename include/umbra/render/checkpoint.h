@@ -11,7 +11,7 @@
 //
 // A run is one `umbra render` over its frames. It is pending while it loads
 // the stage, running from its first commit, and ends completed, every frame
-// written, or cancelled, nothing of the frames in progress kept; it may also
+// written, or cancelled, nothing of the frame in progress kept; it may also
 // stop suspended, with a checkpoint to resume from, or fail. Two requests
 // move it from running: suspend and cancel, which the process's signals
 // make (RunControl): SIGTERM and SIGTSTP suspend at once, while SIGINT
@@ -25,10 +25,11 @@
 // Pass s draws sample s of every pixel's sequence, so the passes a film
 // holds say exactly which samples its means average, and a resumed run
 // renders the others: its images are those of a run that never stopped, up
-// to the rounding of the merge. A checkpoint is therefore, for each frame in
-// progress, at most two, the oldest first, each product's film with the
-// ranges of its passes: a product rendered holds all its passes, a product
-// rendering those rendered so far, and a product not started none.
+// to the rounding of the merge. A checkpoint is therefore, for the frame in
+// progress, the one frame the coordinator renders
+// (docs/adr/0036-frames-render-one-after-another.md), each product's film
+// with the ranges of its passes: a product rendered holds all its passes, a
+// product rendering those rendered so far, and a product not started none.
 
 #ifndef UMBRA_RENDER_CHECKPOINT_H_
 #define UMBRA_RENDER_CHECKPOINT_H_
@@ -53,7 +54,7 @@ enum class RunStop : std::uint8_t {
   kNone,
   // Stop with a checkpoint, to be resumed: SIGTERM, SIGTSTP.
   kSuspend,
-  // Stop with nothing of the frames in progress kept: SIGINT, confirmed by
+  // Stop with nothing of the frame in progress kept: SIGINT, confirmed by
   // a second (include/umbra/coordinator/cancel_confirmation.h).
   kCancel,
 };

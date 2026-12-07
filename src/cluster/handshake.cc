@@ -158,8 +158,9 @@ std::span<std::byte> PutBuildField(std::string_view field,
   return out.subspan(field.size());
 }
 
-// Whether `role` is a role, rather than another number off the wire.
-bool IsRole(ConnectionRole role) { return role == ConnectionRole::kControl; }
+// Whether `role`, as a peer's greeting gives it, is the one role there is,
+// rather than another number off the wire.
+bool IsControlRole(std::uint32_t role) { return role == kControlRole; }
 
 // The greeting whose payload is `payload`; none when it is not a
 // greeting's: too short, without the magic, with a string of the build
@@ -182,7 +183,7 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
   };
   return Greeting{
       .version = field(kVersionOffset),
-      .role = static_cast<ConnectionRole>(field(kRoleOffset)),
+      .role = field(kRoleOffset),
       .session = field(kSessionOffset),
       .build =
           {
@@ -425,10 +426,9 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
       (hello.session == 0 || welcome->session == hello.session);
   if (!is_answer) {
     return std::unexpected(Failed(std::format(
-        "the coordinator welcomed a {} connection of session {} to a hello "
-        "for a {} connection of session {}",
-        ConnectionRoleName(welcome->role), welcome->session,
-        ConnectionRoleName(hello.role), hello.session)));
+        "the coordinator welcomed a connection of role {} and session {} to "
+        "a hello for a connection of role {} and session {}",
+        welcome->role, welcome->session, hello.role, hello.session)));
   }
   return welcome->session;
 }
@@ -460,10 +460,9 @@ std::expected<Greeting, Error> AwaitHello(Connection& connection,
     connection.Close();
     return std::unexpected(std::move(*mismatch));
   }
-  if (!IsRole(hello->role)) {
-    return std::unexpected(
-        Failed(std::format("a hello for a connection of role {}",
-                           static_cast<std::uint32_t>(hello->role))));
+  if (!IsControlRole(hello->role)) {
+    return std::unexpected(Failed(
+        std::format("a hello for a connection of role {}", hello->role)));
   }
   return hello;
 }

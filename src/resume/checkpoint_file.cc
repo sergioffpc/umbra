@@ -19,7 +19,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <iterator>
 #include <limits>
 #include <span>
 #include <string>
@@ -65,18 +64,16 @@ std::string ResolutionText(const std::array<std::int32_t, 2>& resolution) {
   return std::format("{} {}", resolution.at(0), resolution.at(1));
 }
 
-// The display window every part of the checkpoint of `frames` shares:
+// The display window every part of the checkpoint of `frame` shares:
 // OpenEXR requires one across the parts of a file, and the products may each
 // have a resolution of their own, so the widest width and the tallest
-// height, which holds every product's of every frame.
+// height, which holds every product's.
 std::array<std::int32_t, 2> SharedResolution(
-    std::span<const render::CheckpointFrame> frames) {
+    const render::CheckpointFrame& frame) {
   std::array<std::int32_t, 2> shared{0, 0};
-  for (const render::CheckpointFrame& frame : frames) {
-    for (const render::CheckpointProduct& product : frame.products) {
-      shared.at(0) = std::max(shared.at(0), product.resolution.at(0));
-      shared.at(1) = std::max(shared.at(1), product.resolution.at(1));
-    }
+  for (const render::CheckpointProduct& product : frame.products) {
+    shared.at(0) = std::max(shared.at(0), product.resolution.at(0));
+    shared.at(1) = std::max(shared.at(1), product.resolution.at(1));
   }
   return shared;
 }
@@ -91,14 +88,10 @@ std::string LayersText(const CheckpointIdentity& identity) {
   return text;
 }
 
-// The files of `frames`, the first's, one line each: size, modification
-// time, path.
-std::string FilesText(std::span<const render::CheckpointFrame> frames) {
+// The files of `frame`, one line each: size, modification time, path.
+std::string FilesText(const render::CheckpointFrame& frame) {
   std::string text;
-  if (frames.empty()) {
-    return text;
-  }
-  for (const render::FileStamp& file : frames.front().files) {
+  for (const render::FileStamp& file : frame.files) {
     text += std::format("{} {} {}\n", file.bytes, file.modified_ns, file.path);
   }
   return text;
@@ -119,14 +112,12 @@ struct RunTexts {
 
 // The var of a product a part holds, with the texts of its header.
 struct PartVar {
-  // The frame and its position among the frames in progress, the product,
-  // its index and the var.
+  // The frame, the product, its index and the var.
   const render::CheckpointFrame* frame;
-  std::int32_t position;
   const render::CheckpointProduct* product;
   std::size_t index;
   const render::CheckpointVar* var;
-  // "<product>/<var>", after "next/" for the frame after the oldest.
+  // "<product>/<var>".
   std::string name;
   // The product's passes, as RangesText gives them.
   std::string ranges;
@@ -144,10 +135,6 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
   std::vector<ext::oiio::ExrAttribute> attributes;
   if (part.frame->frame.has_value()) {
     attributes.push_back({.name = "umbra:frame", .value = *part.frame->frame});
-  }
-  if (part.position > 0) {
-    attributes.push_back(
-        {.name = "umbra:frameInProgress", .value = part.position});
   }
   attributes.push_back({.name = "umbra:product", .value = IntOf(part.index)});
   if (!product.file.empty()) {
@@ -172,43 +159,24 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
   return attributes;
 }
 
-// The vars of the products of `frame`, at `position` among the frames in
-// progress, one per part, with their names and the texts of their
-// products' passes.
-std::vector<PartVar> PartVarsIn(const render::CheckpointFrame& frame
-                                    UMBRA_LIFETIMEBOUND,
-                                std::int32_t position) {
+// The vars of the products of `frame`, one per part, with their names and
+// the texts of their products' passes.
+std::vector<PartVar> PartVarsOf(
+    const render::CheckpointFrame& frame UMBRA_LIFETIMEBOUND) {
   std::vector<PartVar> vars;
-  const std::string_view prefix = position == 0 ? "" : "next/";
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const render::CheckpointProduct& product = frame.products.at(index);
     for (const render::CheckpointVar& var : product.vars) {
       vars.push_back({
           .frame = &frame,
-          .position = position,
           .product = &product,
           .index = index,
           .var = &var,
-          .name = std::format("{}{}/{}", prefix, index, var.name),
+          .name = std::format("{}/{}", index, var.name),
           .ranges = RangesText(product.ranges),
           .resolution = ResolutionText(product.resolution),
       });
     }
-  }
-  return vars;
-}
-
-// The vars of the products of `frames`, the frames in progress, one per
-// part, as PartVarsIn gives them.
-std::vector<PartVar> PartVarsOf(
-    std::span<const render::CheckpointFrame> frames UMBRA_LIFETIMEBOUND) {
-  std::vector<PartVar> vars;
-  std::int32_t position = 0;
-  for (const render::CheckpointFrame& frame : frames) {
-    std::vector<PartVar> in_frame = PartVarsIn(frame, position);
-    vars.insert(vars.end(), std::make_move_iterator(in_frame.begin()),
-                std::make_move_iterator(in_frame.end()));
-    ++position;
   }
   return vars;
 }
@@ -236,22 +204,18 @@ std::string CanonicalScenePath(std::string_view path) {
 
 std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(
     std::string_view path, const CheckpointIdentity& identity,
-    std::span<const render::CheckpointFrame> frames) {
-  if (frames.size() > static_cast<std::size_t>(kMostFramesInProgress)) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal, std::format("{}: too many frames", path)));
-  }
+    const render::CheckpointFrame& frame) {
   const RunTexts run{
       .software = std::format("umbra {}", identity.umbra),
       .layers = LayersText(identity),
-      .files = FilesText(frames),
+      .files = FilesText(frame),
   };
   // Built in three passes, each vector whole before the next views it.
-  const std::vector<PartVar> vars = PartVarsOf(frames);
+  const std::vector<PartVar> vars = PartVarsOf(frame);
   if (vars.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInternal,
-              std::format("{}: no frame in progress has a var to keep", path)));
+    return std::unexpected(Error(
+        ErrorCode::kInternal,
+        std::format("{}: the frame in progress has no var to keep", path)));
   }
   std::vector<ext::oiio::ExrLayer> layers;
   std::vector<std::vector<ext::oiio::ExrAttribute>> headers;
@@ -261,7 +225,7 @@ std::expected<ext::oiio::ExrWritten, Error> WriteCheckpoint(
     layers.push_back(LayerOf(part));
     headers.push_back(AttributesOf(part, identity, run));
   }
-  const std::array<std::int32_t, 2> resolution = SharedResolution(frames);
+  const std::array<std::int32_t, 2> resolution = SharedResolution(frame);
   std::vector<ext::oiio::ExrPart> parts;
   parts.reserve(vars.size());
   for (std::size_t index = 0; index < vars.size(); ++index) {

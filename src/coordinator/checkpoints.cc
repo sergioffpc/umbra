@@ -21,7 +21,6 @@
 #include <string>
 #include <thread>
 #include <utility>
-#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -52,15 +51,15 @@ bool Checkpoints::IsDue() const {
   return !writing_.load() && (*clock_)() >= due_;
 }
 
-void Checkpoints::WriteLater(std::vector<render::CheckpointFrame> frames) {
+void Checkpoints::WriteLater(render::CheckpointFrame frame) {
   AwaitWrite();
   due_ = (*clock_)() +
          std::chrono::duration_cast<std::chrono::steady_clock::duration>(
              interval_);
   writing_ = true;
-  writer_ = std::jthread([this, frames = std::move(frames)] {
+  writer_ = std::jthread([this, frame = std::move(frame)] {
     core::ConfigureThread("checkpoint");
-    if (auto written = Write(frames, core::ProgressLine::kNone);
+    if (auto written = Write(frame, core::ProgressLine::kNone);
         !written.has_value()) {
       UMBRA_LOG_ERROR(kCluster, "the checkpoint not written: {}",
                       written.error().message());
@@ -70,9 +69,9 @@ void Checkpoints::WriteLater(std::vector<render::CheckpointFrame> frames) {
 }
 
 std::expected<void, Error> Checkpoints::WriteNow(
-    const std::vector<render::CheckpointFrame>& frames) {
+    const render::CheckpointFrame& frame) {
   AwaitWrite();
-  return Write(frames, core::ProgressLine::kWritten);
+  return Write(frame, core::ProgressLine::kWritten);
 }
 
 std::expected<void, Error> Checkpoints::Remove() {
@@ -93,12 +92,11 @@ void Checkpoints::AwaitWrite() {
 }
 
 std::expected<void, Error> Checkpoints::Write(
-    const std::vector<render::CheckpointFrame>& frames,
-    core::ProgressLine line) {
+    const render::CheckpointFrame& frame, core::ProgressLine line) {
   // The phase ends, failed, before the error is reported.
   core::ProgressPhase phase("Writing checkpoint", "files", 1,
                             core::ProgressRate::kHidden, line);
-  const auto written = resume::WriteCheckpoint(path_, identity_, frames);
+  const auto written = resume::WriteCheckpoint(path_, identity_, frame);
   if (!written.has_value()) {
     return std::unexpected(written.error());
   }

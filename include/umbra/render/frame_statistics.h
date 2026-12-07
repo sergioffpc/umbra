@@ -7,11 +7,11 @@
 //
 // The phases of a render (GLOSSARY.md) are loading the stage, once, then for
 // each frame the sync, the commit, and for each render product its render,
-// the merge of the devices' films, its denoise and its write. Each phase is
+// its denoise and its write. Each phase is
 // timed once, by the core::ProgressPhase that writes its line
 // (include/umbra/core/progress.h), and its time and sizes are kept here as
 // the phase ends: the render delegate's session keeps the load, the sync and
-// the commit, its render pass each product's render, merge and denoise, and
+// the commit, its render pass each product's render and denoise, and
 // the caller that writes the products their write. No device touches anything
 // here: a device's figures of a product are read once its render of the product
 // has returned, while it may render the next. The
@@ -32,7 +32,6 @@
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
 //         DeviceRenderStatistics  passes              once per device
-//       MergeStatistics    films, bytes
 //       DenoiseStatistics  pixels, device             if it denoises
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
 //     CheckpointStatistics  written, bytes            while it rendered
@@ -333,19 +332,6 @@ struct RenderStatistics {
   std::vector<DeviceRenderStatistics> devices;
 };
 
-// The merge of a product's films, one per device, into its render buffers,
-// each weighted by its count of passes. No line shows it; the frame's total
-// includes it.
-struct MergeStatistics {
-  // Its time: every film merged, and the display updated once more.
-  PhaseTime time{};
-  // The films merged: those of the devices that rendered a pass.
-  std::uint64_t films = 0;
-  // The bytes those films hold in host memory, every plane of each: what
-  // the merge reads.
-  std::uint64_t bytes = 0;
-};
-
 // The denoise of a product's color from its albedo and normal
 // (include/umbra/render/denoiser.h).
 struct DenoiseStatistics {
@@ -381,8 +367,8 @@ struct WriteStatistics {
 // The checkpoints written while a frame rendered, from the end of the frame
 // before to the end of this one, summed.
 struct CheckpointStatistics {
-  // Their time: each merged from the devices' films and written, flushed
-  // and renamed into place, summed.
+  // Their time: each copied from the coordinator's films and written,
+  // flushed and renamed into place, summed.
   PhaseTime time{};
   // How many were written.
   std::uint64_t written = 0;
@@ -396,8 +382,6 @@ struct ProductStatistics {
   std::string file;
   // Its sample passes on every device.
   RenderStatistics render;
-  // Its devices' films merged into its render buffers.
-  MergeStatistics merge;
   // None for a product with no denoised var, which is not denoised.
   std::optional<DenoiseStatistics> denoise;
   // Its file, written by the caller of the session once the frame has
@@ -411,7 +395,7 @@ struct FrameStatistics {
   // The frame's time code; none for the default time.
   std::optional<double> frame;
   // The frame's whole time, from the start of its sync to the end of its
-  // last write: its phases and what runs between them, the merges included.
+  // last write: its phases and what runs between them.
   PhaseTime time{};
   // When it ended, the end of its last write, from the start of loading the
   // stage: two frames' ends give the wall time between them, which their

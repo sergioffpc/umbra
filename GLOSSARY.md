@@ -357,7 +357,7 @@ the host ahead of them, so a render node has two at most
 _Avoid:_ frame in flight
 
 **Checkpoint**:
-The one file that holds a run's frames in progress, their films and the
+The one file that holds a run's frame in progress, its films and the
 passes they hold, with the run's identity, from which a suspended or
 failed run is resumed; written every 15 minutes while the run renders, and
 as it suspends
@@ -384,13 +384,13 @@ _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
 Stopping a running run for good: its devices finish the batch each renders,
-nothing of its frames in progress is written, and its checkpoint is deleted
+nothing of its frame in progress is written, and its checkpoint is deleted
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ abort, kill
 
 **Phase**:
 One part of umbra's work that it times and reports: loading the stage, the
-sync, the commit, for each render product its render, merge, denoise and
+sync, the commit, for each render product its render, denoise and
 write, and the write of each checkpoint; and, in `umbra encode`, measuring
 a product's frames and encoding them. Loading the stage happens once; the
 sync, the commit and the products' phases once per frame

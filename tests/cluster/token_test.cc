@@ -61,7 +61,7 @@ ClusterToken TokenOf(std::string_view text) {
 Greeting ThisHello() {
   return {
       .version = kProtocolVersion,
-      .role = ConnectionRole::kControl,
+      .role = kControlRole,
       .session = 0,
       .build = ThisBuild(),
   };

@@ -43,8 +43,8 @@
 namespace umbra::fuzz {
 namespace {
 
-using cluster::ConnectionRole;
 using cluster::Greeting;
+using cluster::kControlRole;
 using cluster::MessageKind;
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
@@ -141,25 +141,25 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
            Stream{"hello-control",
                   MessageKind::kHello,
                   {.version = kVersion,
-                   .role = ConnectionRole::kControl,
+                   .role = kControlRole,
                    .session = 0,
                    .build = build}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
                   {.version = kVersion,
-                   .role = ConnectionRole::kControl,
+                   .role = kControlRole,
                    .session = 1,
                    .build = build}},
            Stream{"refusal",
                   MessageKind::kWelcome,
                   {.version = kVersion + 1,
-                   .role = ConnectionRole::kControl,
+                   .role = kControlRole,
                    .session = 0,
                    .build = build}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
                   {.version = kVersion,
-                   .role = ConnectionRole::kControl,
+                   .role = kControlRole,
                    .session = 0,
                    .build = {.version = build.version, .commit = "another"}}},
        }) {
@@ -178,7 +178,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
         {.version = kVersion,
-         .role = ConnectionRole::kControl,
+         .role = kControlRole,
          .session = 1,
          .build = build});
   sent(cluster::SendChallenge(
@@ -189,7 +189,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
         {.version = kVersion,
-         .role = ConnectionRole::kControl,
+         .role = kControlRole,
          .session = 0,
          .build = build});
   sent(cluster::SendAnswer(run, answer));

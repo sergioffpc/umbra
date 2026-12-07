@@ -330,11 +330,9 @@ it.
 
 The checkpoint is one multipart OpenEXR file, without the `.exr` suffix so
 that a glob of the run's images leaves it out. It holds one part per render
-var of each product of each frame in progress, named `<product>/<var>` with
-the product's index in the render settings (`0/color`) for the oldest frame,
-and `next/<product>/<var>` for the frame after it, as float32 means of the
-samples rendered so far. Each part's header says which: `umbra:frame`,
-`umbra:frameInProgress`, 1 on the parts of the frame after the oldest,
+var of each product of the frame in progress, named `<product>/<var>` with
+the product's index in the render settings (`0/color`), as float32 means of
+the samples rendered so far. Each part's header says which: `umbra:frame`,
 `umbra:product`, `umbra:file`, `umbra:var`, `umbra:samplesPerPixel`, the
 samples per pixel of the product, `umbra:passes`, those rendered, and
 `umbra:passRanges`, which ones, as half-open ranges (`[0,36) [40,52)`). It
@@ -389,8 +387,8 @@ keeps the frame in its checkpoint: once the disk has room, the same command
 resumes at that frame.
 
 The resumed render skips the frames written before the checkpoint, starts
-the frames in progress from the samples the checkpoint holds, renders only
-those it does not hold, and goes on to the frames after them. Its images are
+the frame in progress from the samples the checkpoint holds, renders only
+those it does not hold, and goes on to the frames after it. Its images are
 those of a render that never stopped, up to the rounding of the mean of
 their samples. It writes the stats files of the frames it renders, and
 replaces the file of the frame it resumes. The render nodes, their devices,
@@ -757,8 +755,8 @@ The `device` component breaks the commit and each product down per device
 at `debug`. The commit has one line per device: the bytes it holds after the commit, the
 bytes it copied into its memory, its acceleration structures kept, refitted
 and rebuilt, and its top level, each with its time. Each product's render
-gives each device's sample passes, its share of them and its time, then the
-merge of the devices' films, and the write the file's vars, channels and
+gives each device's sample passes, its share of them and its time, and the
+write the file's vars, channels and
 compression, and the same IO figures as the load's. These are a render
 node's lines, which the render node `umbra render` starts writes beside the
 coordinator's:
@@ -768,7 +766,6 @@ debug: device: commit cpu0: 38.4 KiB held, 4.5 KiB copied in 0 ms; 0 structures 
 debug: device: commit gpu0: 24.3 KiB held, 2.5 KiB copied in 1 ms; 0 structures kept, 0 refit, 8 rebuilt in 1 ms; top level 8 instances in 1 ms
 debug: device: render renders/cornell_box/final/cornell_box.exr cpu0: 144 passes (56%) in 2.75 s
 debug: device: render renders/cornell_box/final/cornell_box.exr gpu0: 112 passes (44%) in 2.67 s
-debug: device: merge renders/cornell_box/final/cornell_box.exr: 2 films, 22.0 MiB, 38 ms
 debug: oiio: write renders/cornell_box/final/cornell_box.exr: 5 vars, 15 channels, zip compression; blocked on IO 1 ms; 0 major faults, 0 B read, 412.0 KiB written
 ```
 
@@ -1007,7 +1004,7 @@ the hints that frame fired, under `hints`.
 | 0 | Success. |
 | 1 | Failure: umbra gave up, and said why on stderr as `fatal:`. |
 | 2 | Usage error: an unknown command or option, a bad value, a bad `UMBRA_LOG`, `USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY` other than 1 (see [The environment umbra needs](#the-environment-umbra-needs)), a run directory that holds files and no checkpoint (see [Where a render writes](#where-a-render-writes)), a checkpoint of a render that changed or cannot be read (see [Resuming a render](#resuming-a-render)), several frames into a product without a frame token, or frames or a movie `umbra encode` refuses (see [Making a movie](#making-a-movie)). |
-| 75 | A render suspended by SIGTERM or SIGTSTP, its frames in progress in its checkpoint. |
+| 75 | A render suspended by SIGTERM or SIGTSTP, its frame in progress in its checkpoint. |
 | 130 | A render cancelled by SIGINT, confirmed by a second within 5 seconds. |
 | 128 + signal | umbra crashed, and wrote a crash report on stderr (see [When umbra crashes](#when-umbra-crashes)); or, as 131, was ended by SIGQUIT (Ctrl+\\), after writing its threads' stacks (see [Where umbra is working](#where-umbra-is-working)). |
 

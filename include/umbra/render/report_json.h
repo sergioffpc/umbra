@@ -75,10 +75,6 @@ template <typename Item, typename ValueOf>
 [[nodiscard]] ext::json::Value DeviceRenderOf(
     const DeviceRenderStatistics& device);
 
-// A product's merge of its films: its time, the films merged and the bytes
-// they hold.
-[[nodiscard]] ext::json::Value MergeOf(const MergeStatistics& merge);
-
 // A product's denoise: its time and where it ran.
 [[nodiscard]] ext::json::Value DenoiseOf(const DenoiseStatistics& denoise);
 
