@@ -1641,9 +1641,10 @@ The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
 explicit conversions, and sanitizers in CI. The parsers of bytes from the
-network, the mDNS records decoder and the framing, handshake, cluster
-token's messages and change sets of a cluster's connections, are fuzzed by
-ClusterFuzzLite. The rules
+network, the mDNS records decoder, the framing, handshake and cluster
+token's messages of a cluster's connections, and the decoders of the
+messages of a run that cross them (`include/umbra/remote/protocol.h`), are
+fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
 requirements they serve, the threat model and the assurance case are in
 [docs/security.md](security.md).
