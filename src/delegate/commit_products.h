@@ -18,12 +18,11 @@
 #define UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
 
 #include <pxr/base/tf/token.h>
-#include <pxr/imaging/hd/renderSettings.h>
 #include <pxr/pxr.h>
+#include <pxr/usd/sdf/path.h>
 
 #include <expected>
 #include <optional>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -35,6 +34,7 @@
 #include "umbra/core/safety.h"
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/render_data.h"
+#include "umbra/render/settings_products.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -56,16 +56,14 @@ class ProductConverter {
       : inputs_(&inputs), cameras_(&cameras) {}
 
   // The products of `settings`, or their implicit one, of one color var,
-  // seen through `camera`, the settings' camera: each with its file
-  // prepared, when this process writes it, its framing, its vars and its
-  // samples per pixel, as the settings read them, and its camera's transforms
-  // at the frame, its camera given an id by the cameras. The vars umbra does
-  // not render are left out, and the lpe and primvar vars rendered as 0. Fails
-  // with kInvalidArgument when a product has no orderedVars, no camera or one
-  // that is not a Camera, no var umbra renders, a data window that holds no
-  // pixel, a file that is not .exr, or an umbra:samplesPerPixel, its own or the
-  // settings', that is not an int above 0; kUnavailable when a file cannot be
-  // written.
+  // seen through `camera`, the settings' camera, as the render module
+  // converts them (include/umbra/render/settings_products.h): each with its
+  // file, its framing, its vars and its samples per pixel, and its camera's
+  // transforms at the frame, its camera given an id by the cameras. The vars
+  // umbra does not render are left out, and the lpe and primvar vars
+  // rendered as 0. Fails as render::ProductsOf does, and with
+  // kInvalidArgument when a product's camera is not a Camera or its
+  // transform at the frame is singular.
   [[nodiscard]] std::expected<std::vector<RenderProduct>, core::Error> Products(
       const RenderSettingsPrim& settings, device::CameraId camera);
 
@@ -74,15 +72,15 @@ class ProductConverter {
   void Report(Warnings& warnings) const;
 
  private:
-  // The product `product` converts into, with what the settings read of it,
-  // `attributes`, and their own samples per pixel, `settings_samples`.
-  [[nodiscard]] std::expected<RenderProduct, core::Error> Convert(
-      const pxr::HdRenderSettings::RenderProduct& product,
-      const ProductAttributes& attributes,
-      const AuthoredSamples& settings_samples);
-  // The product of `settings` without products: one color var.
-  [[nodiscard]] std::expected<RenderProduct, core::Error> Implicit(
-      const RenderSettingsPrim& settings, device::CameraId camera);
+  // Counts the vars `converted` left out, and those of its products that
+  // every device leaves at 0.
+  void Count(const render::SettingsProducts& converted);
+  // Gives `product` the id of the camera at `camera_path`, which `owner`
+  // names, and that camera's transforms at the frame. Fails as
+  // Cameras::Index does, and when the transform is singular.
+  [[nodiscard]] std::expected<void, core::Error> SeeThrough(
+      RenderProduct& product, const pxr::SdfPath& camera_path,
+      std::string_view owner);
 
   // The settings' path, the scene's file and the frame, for file names and
   // messages.

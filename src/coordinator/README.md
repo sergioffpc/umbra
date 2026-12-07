@@ -78,8 +78,10 @@ Public headers (`include/umbra/coordinator/`):
   heartbeats say it finished that no folded film holds yet; a lost render
   node's are taken back off.
 - `products.h`: `ProductsOf`, the render products of a frame as the
-  coordinator writes them, read from the RenderSettings prim by the same
-  rules the render delegate commits them by.
+  coordinator writes them: the RenderSettings prim read without Hydra,
+  described to the render module, which converts it as it does the render
+  delegate's (`include/umbra/render/settings_products.h`), each file then
+  resolved against the run's directory and prepared for writing.
 
 Private headers (`src/coordinator/`): `members.h`, `Members`, the render
 nodes of a run, joining and accepted: the listener's thread that accepts

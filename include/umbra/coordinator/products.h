@@ -5,10 +5,10 @@
 // writes them, from the RenderSettings prim read without Hydra
 // (include/umbra/ext/usd/render_settings.h): the coordinator holds no
 // scene and no render index, yet folds each product's films and writes its
-// file, so it reads what the render delegate commits of each product by
-// the same rules (include/umbra/render/render_vars.h,
-// include/umbra/render/outputs.h): its file, its data window, its samples
-// per pixel and its vars.
+// file, so it converts each product by the render module's rules, those the
+// render delegate commits it by (include/umbra/render/settings_products.h):
+// its file, its framing, its data window, its samples per pixel and its
+// vars.
 //
 // What only the camera gives is not read here: the coordinator has no
 // camera model. A product's worldToCamera, worldToNDC and file pixel
@@ -46,15 +46,11 @@ struct ProductPlace {
   std::optional<double> frame;
 };
 
-// The products of `settings` at a frame placed by `place`, or their implicit
-// one, of one half color var, when it names none, as the render delegate
-// commits them: each file expanded, resolved and prepared for writing, the
-// vars umbra does not render left out, umbra:samplesPerPixel from the
-// product, else the settings, else 64. Fails with kInvalidArgument when a
-// product has no orderedVars, no camera, no var umbra renders, a data
-// window that holds no pixel, a file that is not .exr, or a samples per
-// pixel that is not an int above 0; kUnavailable when a file cannot be
-// written.
+// The products of `settings` at a frame placed by `place`, as
+// render::ProductsOf converts them, each file then resolved against the
+// directory unless absolute, and prepared for writing. Fails as
+// render::ProductsOf does, and with kInvalidArgument when a file is not
+// .exr, kUnavailable when one cannot be written.
 [[nodiscard]] std::expected<std::vector<render::RenderProduct>, core::Error>
 ProductsOf(const ext::usd::SettingsPrim& settings, const ProductPlace& place);
 

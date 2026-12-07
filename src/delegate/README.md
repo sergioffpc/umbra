@@ -70,7 +70,9 @@ Sources (`src/delegate/`):
   `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
   of each kind, from the synced prims and the ledger.
 - `commit_products.h`: the render products the render settings commit, as
-  the coordinator writes them.
+  the coordinator writes them: the settings prim described to the render
+  module, which converts it (`include/umbra/render/settings_products.h`),
+  and each product's camera indexed and placed at the frame.
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 - `commit_description.h`: the debug description of a commit.
 - `render_pass.h`: the render pass and the render buffers; it prepares a

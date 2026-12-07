@@ -29,6 +29,12 @@ Public headers (`include/umbra/render/`):
   whether the denoise reads it; how a RenderVar prim's sourceType,
   sourceName and dataType give its quantity, channels and channel type; and
   the image a render product renders. Its tests are in `tests/render/`.
+- `settings_products.h`: the rules that turn a RenderSettings prim into
+  render products, in one function over a plain description of the prim,
+  which the render delegate fills from Hydra and the coordinator from
+  UsdRender read without Hydra: the implicit product, the vars umbra
+  renders, the samples per pixel and their default, the data window and
+  every check of a product. Its tests are in `tests/render/`.
 - `buffer_layout.h`: the render buffers a product renders into, one per
   var and the denoise's inputs, which the render delegate creates and the
   coordinator folds films into.

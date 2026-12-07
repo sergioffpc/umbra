@@ -29,11 +29,12 @@ umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
 target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU)
 
 # The render end to end, through the public Session on a CPU device, the
-# render settings it commits against those ext::usd reads without Hydra, and
-# the frames in progress, which hold OpenUSD's render passes: they link the
-# delegate whole, with OpenUSD, and so stand apart from the tests above,
-# which build some of the delegate's sources themselves. stage_render.h is
-# the harness other tests of a whole render share.
+# products it commits against those the coordinator converts from what
+# ext::usd reads without Hydra, and the frames in progress, which hold
+# OpenUSD's render passes: they link the delegate whole, with OpenUSD, and so
+# stand apart from the tests above, which build some of the delegate's
+# sources themselves. stage_render.h is the harness other tests of a whole
+# render share.
 umbra_add_test(
   umbra_delegate_session_tests
   SOURCES
@@ -42,6 +43,7 @@ umbra_add_test(
   session_test.cc
   stage_render.cc
   DEPENDS
+  coordinator
   delegate
   device::cpu
   ext::embree
