@@ -1515,7 +1515,7 @@ To cut a release:
    version, that `vX.Y.Z` is not tagged yet, that the changelog has a dated
    section for it, and that every existing release tag is signed. The CI
    `release-image` jobs, one per architecture, each build the release image,
-   `docker/release.Dockerfile`, natively, without publishing it, and
+   `docker/umbra.Dockerfile`, natively, without publishing it, and
    `python3 -m forge release --image` checks that it runs as UID 65532, which
    owns `/work`, with no shell and no package manager, with the GPU module
    on amd64 and without one on arm64, and runs
