@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // The check that the CPU runs UMBRA_ARCH, the baseline every build of its
-// target is compiled for (docs/adr/0029-linux-arm64-is-a-native-target.md):
-// x86-64-v3 on amd64, the Apple M2's features on arm64. On a CPU without
+// target is compiled for (docs/adr/0029-linux-arm64-is-a-native-target.md,
+// docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md):
+// x86-64-v3 on amd64, the Apple M1's features on arm64. On a CPU without
 // them, the first instruction past the CPU's features would kill umbra with
 // an illegal instruction, before main and before any message.
 //
@@ -24,7 +25,7 @@
 // 3. On arm64, where user code cannot read the CPU's ID registers on its
 //    own, it reads the features the kernel found, the bits of the auxiliary
 //    vector's AT_HWCAP and AT_HWCAP2 (through getauxval), and checks each
-//    feature of -mcpu=apple-m2 that the compiler may emit in user code.
+//    feature of -mcpu=apple-m1 that the compiler may emit in user code.
 // 4. When one is missing, it writes one fatal line to stderr and exits
 //    with 1, without running destructors or atexit handlers, none of which
 //    exist yet. On arm64 the line names the missing features.
@@ -34,7 +35,7 @@
 //   Documentation/arch/arm64/elf_hwcaps.rst; the HWCAP bits and the ID
 //   register fields each one reports.
 // - Arm, "Arm Architecture Reference Manual for A-profile architecture",
-//   DDI 0487; the features of Armv8.6-A and the extensions before it.
+//   DDI 0487; the features of Armv8.5-A and the extensions before it.
 
 #include <unistd.h>
 
@@ -89,11 +90,11 @@ void CheckCpu(int /*argc*/, char** /*argv*/, char** /*envp*/) {
 
 #elifdef __aarch64__
 
-// The features below are those of -mcpu=apple-m2.
-static_assert(std::string_view(UMBRA_ARCH) == "apple-m2",
-              "the CPU check knows only apple-m2 on arm64");
+// The features below are those of -mcpu=apple-m1.
+static_assert(std::string_view(UMBRA_ARCH) == "apple-m1",
+              "the CPU check knows only apple-m1 on arm64");
 
-// A feature of the M2 that the kernel reports to user space.
+// A feature of the M1 that the kernel reports to user space.
 struct Feature {
   // The auxiliary vector entry whose bits hold it: AT_HWCAP or AT_HWCAP2.
   std::uint64_t type;
@@ -103,14 +104,12 @@ struct Feature {
   std::string_view name;
 };
 
-// Every feature of -mcpu=apple-m2 that adds instructions user code can run,
+// Every feature of -mcpu=apple-m1 that adds instructions user code can run,
 // and so that the compiler may emit, from code generation or the ACLE
-// intrinsics, by the Linux HWCAP that reports it. Armv8.6-A's features that
-// only the kernel uses (FGT, AMU, ECV, PAN, VHE and the like) are left out;
-// so are DIT and SSBS, PSTATE bits that only inline assembly sets, EVTSTRM
-// and CPUID, services of the kernel, and BTI, whose landing pads are in the
-// hint space and run as no-ops on a core without it (the arm64 runners of
-// GitHub Actions do not report it).
+// intrinsics, by the Linux HWCAP that reports it. The M1 is Armv8.4-A with
+// most of Armv8.5-A. The features that only the kernel uses (AMU, MPAM, PAN,
+// VHE and the like) are left out; so are DIT and SSBS, PSTATE bits that only
+// inline assembly sets, and EVTSTRM and CPUID, services of the kernel.
 constexpr std::array kFeatures = {
     // Armv8.0-A: floating point and Advanced SIMD (NEON).
     Feature{.type = AT_HWCAP, .bit = HWCAP_FP, .name = "FP"},
@@ -155,14 +154,11 @@ constexpr std::array kFeatures = {
     Feature{.type = AT_HWCAP2, .bit = HWCAP2_FRINT, .name = "FRINT"},
     Feature{.type = AT_HWCAP, .bit = HWCAP_SB, .name = "SB"},
     Feature{.type = AT_HWCAP2, .bit = HWCAP2_DCPODP, .name = "DPB2"},
-    // Armv8.6-A: bfloat16 and the 8-bit integer matrix multiplies.
-    Feature{.type = AT_HWCAP2, .bit = HWCAP2_BF16, .name = "BF16"},
-    Feature{.type = AT_HWCAP2, .bit = HWCAP2_I8MM, .name = "I8MM"},
 };
 
 // The fatal line is kPrefix, the names of the missing features with
-// kSeparator between them, and kSuffix: "fatal: this CPU lacks BF16, I8MM of
-// apple-m2, which umbra is built for".
+// kSeparator between them, and kSuffix: "fatal: this CPU lacks FRINT of
+// apple-m1, which umbra is built for".
 constexpr std::string_view kPrefix = "fatal: this CPU lacks ";
 constexpr std::string_view kSuffix =
     " of " UMBRA_ARCH ", which umbra is built for\n";

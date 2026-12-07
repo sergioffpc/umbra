@@ -23,13 +23,13 @@
 #   cmake --build <build> --target layer-deps
 
 # The target CPU of every dependency, umbra's own (cmake/UmbraCompiler.cmake,
-# docs/adr/0029-linux-arm64-is-a-native-target.md), by the processor the
-# layer is built on: -march=x86-64-v3 on amd64, -mcpu=apple-m2 on arm64.
+# docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md), by the processor
+# the layer is built on: -march=x86-64-v3 on amd64, -mcpu=apple-m1 on arm64.
 # The flag reaches the C, C++ and CUDA host compilers only: ISPC, which
 # compiles Open Image Denoise's CPU kernels, tunes for the build machine
 # unless it gets its own --cpu (config/oidn.cmake), and
 # python3 -m forge audit --no-sve checks that the arm64 image holds no SVE
-# that the M2 would trip on.
+# that the M1 would trip on.
 # The layer also hands the processor to config/<dependency>.cmake, as
 # UMBRA_DEPS_PROCESSOR, for the options that differ: an initial cache runs
 # before its project knows CMAKE_SYSTEM_PROCESSOR.
@@ -40,7 +40,7 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
   set(umbra_deps_arch_flag -march=x86-64-v3)
   set(umbra_deps_cuda ON)
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
-  set(umbra_deps_arch_flag -mcpu=apple-m2)
+  set(umbra_deps_arch_flag -mcpu=apple-m1)
   set(umbra_deps_cuda OFF)
 else()
   message(FATAL_ERROR

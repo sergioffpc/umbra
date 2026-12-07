@@ -44,7 +44,7 @@ README's Status).
 | Constraint | Why |
 | --- | --- |
 | Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The platform built, tested and released. |
-| Linux on arm64, at the features of the Apple M2 (`-mcpu=apple-m2`, Armv8.6-A), CPU devices only | umbra and its dependency layers build natively there, for Podman on Apple silicon ([0029](adr/0029-linux-arm64-is-a-native-target.md)). |
+| Linux on arm64, at the features of the Apple M1 (`-mcpu=apple-m1`, Armv8.4-A with most of Armv8.5-A), CPU devices only | umbra and its dependency layers build natively there, for Podman on Apple silicon ([0029](adr/0029-linux-arm64-is-a-native-target.md), [0057](adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md)). |
 | An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional, on x86-64 | The GPU device runs on CUDA and OptiX 9.1, which are not built for arm64. |
 | Scenes enter only through Hydra | umbra has no scene format of its own ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime; nvcc compiles device code only, with clang as its host compiler. |
@@ -1310,7 +1310,7 @@ user's.
  manifest list: signed, build provenance
  ┌──────────────────────────────────┬──────────────────────────────────┐
  │ linux/amd64 image                │ linux/arm64 image                │
- │ x86-64-v3                        │ -mcpu=apple-m2                   │
+ │ x86-64-v3                        │ -mcpu=apple-m1                   │
  │ libumbra-gpu.so                  │ no GPU module                    │
  │ signed, provenance, SBOM         │ signed, provenance, SBOM         │
  └────────────────┬─────────────────┴────────────────┬─────────────────┘
@@ -1337,7 +1337,7 @@ user's.
  │   NUMA node 0 ── cpu0      NUMA node 1 ── cpu1      GPU 0 ── gpu0    │
  └──────────────────────────────────────────────────────────────────────┘
 
- host: Mac with Apple M2 or later ──────────────────────────────────────┐
+ host: Mac with Apple M1 or later ──────────────────────────────────────┐
  │  Podman machine: Linux arm64 virtual machine                         │
  │  ┌────────────────────────────────────────────────────────────────┐  │
  │  │ container of the linux/arm64 image  (chiseled Ubuntu)          │  │
@@ -1399,11 +1399,12 @@ user's.
   `pipx install <url>` installs.
 - **Targets**: umbra and its toolchain and dependency layers build natively
   for two targets, each with one baseline, chosen by the processor of the
-  build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md)):
-  x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m2`, the ISA and tuning
-  of the Apple M2's cores, which ISPC gets as `--cpu=apple-a15` for Open
+  build machine ([0029](adr/0029-linux-arm64-is-a-native-target.md),
+  [0057](adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md)):
+  x86-64 at `x86-64-v3`, and arm64 at `-mcpu=apple-m1`, the ISA and tuning
+  of the Apple M1's cores, which ISPC gets as `--cpu=apple-a14` for Open
   Image Denoise's kernels. The deps workflow fails when a library of the
-  arm64 image uses SVE, which the M2 lacks and the arm64 runners have,
+  arm64 image uses SVE, which the M1 lacks and the arm64 runners have,
   outside the functions it selects at run time. The toolchain, deps and
   release images are each a manifest list of a `linux/amd64` and a
   `linux/arm64` image, built on runners of each architecture, and the

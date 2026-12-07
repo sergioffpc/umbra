@@ -1018,7 +1018,7 @@ SIGABRT), it first writes a report on stderr, and only there:
 ```text
 umbra crashed: SIGILL: illegal opcode
   fault address 0xffff8a024444, pc 0xffff8a024444
-umbra version 0.1.0 (Release, apple-m2)
+umbra version 0.1.0 (Release, apple-m1)
 stack, innermost first:
   #0 0xffff8a024444 (/opt/umbra/lib/libOpenImageDenoise_device_cpu.so.2.5.1+0x24444)
   ... (callers unknown: the unwinder found no call frame information for this frame)
@@ -1053,7 +1053,7 @@ pkill -USR1 -x umbra    # every umbra of the machine, a container's included
 ```
 
 ```text
-umbra 0.1.0 (Release, apple-m2): stacks of 14 threads on SIGUSR1, pid 4242, 12:03:41 UTC
+umbra 0.1.0 (Release, apple-m1): stacks of 14 threads on SIGUSR1, pid 4242, 12:03:41 UTC
 thread 4242 (umbra):
   #0 0xffff8a1b2c3c (/usr/lib/aarch64-linux-gnu/libc.so.6+0x95aac)
   #1 0xffff8a1b5f1f (/usr/lib/aarch64-linux-gnu/libc.so.6+0x98f1f) pthread_cond_wait+0x1ff

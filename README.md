@@ -54,10 +54,10 @@ machine's architecture:
 | Platform | CPUs | Devices |
 | --- | --- | --- |
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
-| `linux/arm64` | Apple M2 and later, AWS Graviton4: built with `-mcpu=apple-m2` | CPUs only |
+| `linux/arm64` | Apple M1 and later, AWS Graviton4: built with `-mcpu=apple-m1` | CPUs only |
 
-The arm64 image needs every feature of the Apple M2's cores: Apple M1, AWS
-Graviton2 and Graviton3 and Ampere Altra lack some, and umbra stops on them
+The arm64 image needs every feature of the Apple M1's cores: AWS Graviton2
+and Graviton3 and Ampere Altra lack some, and umbra stops on them
 with a fatal error that names what is missing. It has no GPU module: CUDA is
 not built for arm64, so `umbra devices` lists CPU devices only. Both images
 run natively, never under emulation. The entrypoint is `umbra`, which runs as
@@ -105,7 +105,7 @@ shows at most 25 unless `--limit` says otherwise):
 podman search --list-tags --limit 100 ghcr.io/sergioffpc/umbra
 ```
 
-On a Mac with Apple M2 or later, Podman runs the arm64 image natively in its
+On a Mac with Apple M1 or later, Podman runs the arm64 image natively in its
 Linux virtual machine, without Rosetta. Give the machine most of the Mac's
 cores and memory, then run umbra from the directory of your scenes:
 

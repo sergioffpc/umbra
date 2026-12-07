@@ -5,9 +5,9 @@
 Fails when an AArch64 ELF file under the given files or directories holds an
 SVE, SVE2 or SME instruction outside a function that is selected only at run
 time, after the CPU is found to have the extension. The arm64 image targets
-the Apple M2, which has no SVE, and GitHub's arm64 runners, which have it
-(docs/adr/0029-linux-arm64-is-a-native-target.md): code that uses SVE
-unconditionally runs in CI and dies with SIGILL on the M2. Files of other
+the Apple M1, which has no SVE, and GitHub's arm64 runners, which have it
+(docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md): code that uses SVE
+unconditionally runs in CI and dies with SIGILL on the M1. Files of other
 machines are skipped. Also fails when there is no ELF file at all (a wrong
 path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1, SME and
 SME2 alike: the instructions of an extension it is not given come out as

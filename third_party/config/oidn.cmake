@@ -38,11 +38,11 @@ endif()
 # ISPC tunes the kernels for the CPU it runs on unless --cpu names one, and
 # the layer's -mcpu does not reach it (layers/deps.cmake). On arm64 that CPU
 # is the build runner's, a Neoverse with SVE, and LLVM puts SVE in the
-# kernels' prologues: the Apple M2, which has none, dies with SIGILL as
-# denoising starts. ISPC knows no apple-m2; the A15 has its cores and
+# kernels' prologues: the Apple M1, which has none, dies with SIGILL as
+# denoising starts. ISPC knows no apple-m1; the A14 has its cores and
 # features. OIDN's ISPC helper extends ISPC_ADDITIONAL_ARGS, so this reaches
 # every kernel. On amd64, OIDN's targets name the ISA of each kernel it
 # dispatches at run time.
 if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
-  set(ISPC_ADDITIONAL_ARGS --cpu=apple-a15 CACHE STRING "")
+  set(ISPC_ADDITIONAL_ARGS --cpu=apple-a14 CACHE STRING "")
 endif()

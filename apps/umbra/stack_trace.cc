@@ -14,11 +14,11 @@
 //    trampoline. Stepping through the trampoline is not safe on arm64: there
 //    the unwinder may take a stale pointer-authentication state for the
 //    frame it lands on, and authenticate a return address that was never
-//    signed, which faults with SIGILL on a CPU with FEAT_FPAC, as the M2 is,
-//    killing the thread inside its own handler. The first frame is the
-//    interrupted instruction; when its code, or a caller's, has no call
-//    frame information, the unwinder cannot step out of it, and its callers
-//    are unknown.
+//    signed, which faults with SIGILL on a CPU with FEAT_FPAC, as the M2
+//    and later are, killing the thread inside its own handler. The first
+//    frame is the interrupted instruction; when its code, or a caller's, has
+//    no call frame information, the unwinder cannot step out of it, and its
+//    callers are unknown.
 // 2. Write each frame: _dl_find_object gives its object and load bias;
 //    Abseil's symbolizer the name of the function around it, from the
 //    object's symbol table, demangled; and the unwinder the function's

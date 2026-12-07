@@ -24,7 +24,7 @@ struct BuildInfo {
   std::string_view commit;
   // The CMake build type, e.g. "Release".
   std::string_view build_type;
-  // The target architecture: "x86-64-v3" on amd64, "apple-m2" on arm64
+  // The target architecture: "x86-64-v3" on amd64, "apple-m1" on arm64
   // (UMBRA_ARCH in cmake/UmbraCompiler.cmake).
   std::string_view arch;
   // The compiler name and version, e.g. "clang 23.1.6".
