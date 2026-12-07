@@ -25,6 +25,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -403,6 +404,30 @@ class FakeRenderNode {
 
   // Closes its connection, as a render node that vanishes does.
   void Vanish() { control()->Close(); }
+
+  // Sends a message of `kind` whose payload is `payload`, as it is: one
+  // that does not decode, when it is not what the kind lays out.
+  void SendRaw(MessageKind kind, std::span<const std::byte> payload) {
+    EXPECT_TRUE(control()->Send(kind, payload).has_value());
+  }
+
+  // Sends a chunk of a film of the first product of frame `frame` that
+  // holds `floats` floats: one beyond its film when the film it follows
+  // has fewer left. FilmSender never sends more than its film holds, so the
+  // chunk is laid out here, as src/remote/protocol.cc lays it out: the
+  // product frame's two numbers, then the floats' bytes.
+  void SendChunk(std::uint32_t frame, std::size_t floats) {
+    const remote::ProductFrame product{.frame = frame, .product = 0};
+    std::vector<std::byte> payload;
+    const auto put = [&payload](std::span<const std::byte> bytes) {
+      payload.insert(payload.end(), bytes.begin(), bytes.end());
+    };
+    put(std::as_bytes(std::span(&product.frame, 1)));
+    put(std::as_bytes(std::span(&product.product, 1)));
+    const std::vector<float> means(floats, 0.5F);
+    put(std::as_bytes(std::span(means)));
+    SendRaw(MessageKind::kFilmChunk, payload);
+  }
 
   // Sends its figures of frame `frame`: its devices, by name, none of
   // which rendered a pass, as far as the figures go; gives whether they

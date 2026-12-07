@@ -40,17 +40,24 @@ on:
       - cmake/UmbraWarnings.cmake
       - include/umbra/cluster/**
       - include/umbra/core/error.h
+      - include/umbra/core/io_wait.h
       - include/umbra/core/log.h
+      - include/umbra/core/progress.h
       - include/umbra/core/safety.h
-      - include/umbra/device/change_set.h
-      - include/umbra/device/render_data.h
+      - include/umbra/core/system_figures.h
+      - include/umbra/device/**
       - include/umbra/ext/mdns/records.h
+      - include/umbra/remote/protocol.h
+      - include/umbra/remote/render_node_figures.h
+      - include/umbra/render/frame_statistics.h
+      - include/umbra/render/stage_identity.h
       - src/cluster/**
       - src/core/error.cc
       - src/core/log.cc
       - src/core/stderr_output.*
+      - src/device/pass_ranges.cc
       - src/ext/mdns/records.cc
-      - src/remote/change_set_wire.*
+      - src/remote/protocol.cc
       - src/remote/wire.h
       - fuzz/**
       - sanitizers/ubsan_ignorelist.txt

@@ -5,21 +5,22 @@
 // target, as bytes, and the check that stops a run when a parser breaks its
 // contract. This file owns umbra's account of fuzzing.
 //
-// Fuzzing. umbra reads bytes from the network in two places it fuzzes: the
-// mDNS messages of any machine on the link (src/ext/mdns), and the frames
+// Fuzzing. umbra reads bytes from the network in three places it fuzzes:
+// the mDNS messages of any machine on the link (src/ext/mdns), the frames
 // and greetings of a connection between a coordinator and a render node
-// (src/cluster). A parser of such bytes must take any input: it gives a value
-// or an error, and never reads out of bounds, overflows, leaks, or allocates
-// more than the bytes it was given call for. A fuzz target hands its parser
-// inputs that libFuzzer makes up: it calls LLVMFuzzerTestOneInput once per
-// input, keeps the inputs that reach code no earlier input reached
-// (coverage-guided fuzzing) and mutates those into new ones. The sanitizers
-// (AddressSanitizer, UndefinedBehaviorSanitizer) and libc++'s hardening turn
-// every bad access and undefined operation into a crash, and so does a
-// target's check of the parser's contract, so that a wrong answer stops the
-// run too. Each target starts from a seed corpus of valid messages, written
-// by the encoders (fuzz/seeds.cc), so that it explores the messages a
-// peer really sends before it explores what lies around them.
+// (src/cluster), and the messages of a run that cross that connection once
+// its greetings are done (src/remote/protocol.cc). A parser of such bytes must
+// take any input: it gives a value or an error, and never reads out of bounds,
+// overflows, leaks, or allocates more than the bytes it was given call for. A
+// fuzz target hands its parser inputs that libFuzzer makes up: it calls
+// LLVMFuzzerTestOneInput once per input, keeps the inputs that reach code no
+// earlier input reached (coverage-guided fuzzing) and mutates those into new
+// ones. The sanitizers (AddressSanitizer, UndefinedBehaviorSanitizer) and
+// libc++'s hardening turn every bad access and undefined operation into a
+// crash, and so does a target's check of the parser's contract, so that a wrong
+// answer stops the run too. Each target starts from a seed corpus of valid
+// messages, written by the encoders (fuzz/seeds.cc), so that it explores the
+// messages a peer really sends before it explores what lies around them.
 //
 // Sources: The LLVM Project, "libFuzzer – a library for coverage-guided fuzz
 // testing", https://llvm.org/docs/LibFuzzer.html.

@@ -479,7 +479,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   second and judging silence only when nothing waits on the connection
   (`include/umbra/remote/liveness.h`); when a send to it makes no progress
   for 5 s, which a watchdog thread of the coordinator's watches, closing
-  the connection to end the send. Its films are not watched: a render
+  the connection to end the send; and when a message of it does not
+  decode, or a film of it does not fit its product, of which the
+  coordinator warns, naming it and what was wrong: a malformed message
+  costs its sender, not the run. Its films are not watched: a render
   node heard is alive, a device that fails makes it leave (below), and one
   slow to render is waited for, however long its first pass takes. A
   device that hangs while the heartbeat goes on is a bug, which the
@@ -1638,9 +1641,10 @@ The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
 explicit conversions, and sanitizers in CI. The parsers of bytes from the
-network, the mDNS records decoder and the framing, handshake, cluster
-token's messages and change sets of a cluster's connections, are fuzzed by
-ClusterFuzzLite. The rules
+network, the mDNS records decoder, the framing, handshake and cluster
+token's messages of a cluster's connections, and the decoders of the
+messages of a run that cross them (`include/umbra/remote/protocol.h`), are
+fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
 requirements they serve, the threat model and the assurance case are in
 [docs/security.md](security.md).

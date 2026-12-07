@@ -10,8 +10,9 @@
 # (Ubuntu 20.04), so they must link against that image's C library; the
 # builder's clang, libc++ and libFuzzer are built for it. umbra's toolchain
 # image is Ubuntu 26.04, whose C library is newer than the runner's, and a
-# private package. The targets need only Imath and mjansson/mdns, which
-# forge builds from the commits of their submodules, and CMake 4.2, which
+# private package. The targets need only Imath, mjansson/mdns and the
+# header-only OpenQMC, which forge builds from the commits of their
+# submodules, and CMake 4.2, which
 # umbra's CMakeLists.txt requires and the builder's CMake predates. forge
 # runs on the builder's Python, 3.11, so what fuzz --oss-fuzz imports keeps
 # to Python 3.11.
@@ -41,9 +42,9 @@ ENV PATH="/opt/cmake/bin:${PATH}"
 # SRC/umbra.
 COPY . "${SRC}/umbra"
 RUN git -C "${SRC}/umbra" submodule update --init --depth 1 \
-    third_party/Imath third_party/mdns; \
+    third_party/Imath third_party/mdns third_party/openqmc; \
   mkdir "${SRC}/deps"; \
   cp -r "${SRC}/umbra/third_party/Imath" "${SRC}/umbra/third_party/mdns" \
-    "${SRC}/deps/"
+    "${SRC}/umbra/third_party/openqmc" "${SRC}/deps/"
 WORKDIR ${SRC}/umbra
 COPY .clusterfuzzlite/build.sh "${SRC}/"

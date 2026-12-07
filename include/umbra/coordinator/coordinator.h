@@ -128,8 +128,10 @@
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
 // the coordinator sending each a heartbeat every second, when a send to it
-// makes no progress for kSilence. Its films are not watched: a render node
-// heard is alive, a device that fails makes it leave, and one slow to
+// makes no progress for kSilence, and when a message of it does not decode
+// or a film of it does not fit its product, of which it warns: a malformed
+// message costs its sender, not the run. Its films are not watched: a render
+// node heard is alive, a device that fails makes it leave, and one slow to
 // render, a first pass longer than any bound included, is waited for. Its
 // connection is closed, and every
 // pass it held returns, to be handed out again first; a film of it
@@ -401,9 +403,8 @@ struct RunFigures {
 // settings, as ProductsOf (include/umbra/coordinator/products.h) fails,
 // with kOutOfRange when the films cannot be reserved, with kUnavailable
 // when the listener fails, the last render node is lost or leaves without
-// a cluster, the render node awaited without one is gone before it joined
-// (RunRequest::awaited), or an accepted render node sends a malformed message
-// or a film that does not fit its product, with kFailedPrecondition, and
+// a cluster, or the render node awaited without one is gone before it
+// joined (RunRequest::awaited), with kFailedPrecondition, and
 // that alone, when the checkpoint to resume from cannot be resumed ("the
 // checkpoint cannot be resumed: <why>"): it cannot be read, is not of this
 // run, or its products are not the scene's; and with the denoise's, a

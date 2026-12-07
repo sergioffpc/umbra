@@ -22,7 +22,9 @@
 #include <span>
 #include <vector>
 
+#include "fuzz.h"
 #include "umbra/cluster/connection.h"
+#include "umbra/cluster/frame.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -60,6 +62,13 @@ class ReplayConnection final : public cluster::Connection {
   // Every byte sent so far, frames' headers included.
   [[nodiscard]] std::span<const std::byte> sent() const UMBRA_LIFETIMEBOUND {
     return sent_;
+  }
+  // The payload of the only message sent so far: what follows its frame's
+  // header.
+  [[nodiscard]] std::span<const std::byte> SentPayload() const
+      UMBRA_LIFETIMEBOUND {
+    Require(sent_.size() >= cluster::kFrameHeaderBytes, "a message is framed");
+    return std::span(sent_).subspan(cluster::kFrameHeaderBytes);
   }
 
  private:

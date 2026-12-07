@@ -1130,13 +1130,16 @@ real link, render on two machines with umbra itself:
 
 #### Fuzz targets
 
-The two parsers of bytes from the network, which any machine on the link
+The three parsers of bytes from the network, which any machine on the link
 can reach, have libFuzzer targets in `fuzz/`: the mDNS records
-decoder (`mdns_records_fuzzer`) and the framing and handshake of a cluster
-connection (`cluster_connection_fuzzer`). They are the one exception to the
-rules above, granted for these parsers only: they are added unrequested, and
-they call each parser through its decoding entry point even where that is a
-private header of its module (`src/cluster/handshake.h`). No other fuzz
+decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
+connection (`cluster_connection_fuzzer`), and the decoders of the messages
+of a run that cross that connection, the `Read*` functions of
+`include/umbra/remote/protocol.h` (`remote_protocol_fuzzer`). They are the
+one exception to the rules above, granted for these parsers only: they are
+added unrequested, and they call each parser through its decoding entry
+point even where that is a private header of its module
+(`src/cluster/handshake.h`). No other fuzz
 target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
 what a target checks.
 
@@ -1161,8 +1164,10 @@ what a target checks.
   OSS-Fuzz's runner image, whose C library is older than the toolchain
   image's. A crash fails the job; its input is an artifact of the run.
 - ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
-  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath and
-  mdns from their submodules' sources, then the targets with the compiler,
+  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath, mdns
+  and the header-only OpenQMC, which the run's messages reach through the
+  films' sampler, from their submodules' sources, then the targets with the
+  compiler,
   flags and fuzzing engine that ClusterFuzzLite sets, and puts each target
   in `OUT` with its seed corpus, zipped as `<target>_seed_corpus.zip`. It
   needs the variables ClusterFuzzLite sets (`CXX`, `CXXFLAGS`,

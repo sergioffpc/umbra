@@ -12,13 +12,17 @@
 // between two films, so that every pass is folded exactly once and the run
 // ends on the others. One that leaves sends its films first, and returns
 // only what no film holds. One that is silent for 5 s is lost; one that
-// is heard is waited for, however long it goes without a film. Once the
+// is heard is waited for, however long it goes without a film. One whose
+// message does not decode, or whose film does not fit, is lost as one
+// whose connection closes, and the run goes on. Once the
 // last render node is gone, the run waits for another with a cluster, and
 // fails without.
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -105,6 +109,67 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   ExpectFoldedOnce(*figures, 2);
   ASSERT_EQ(figures->render_nodes.size(), 2U);
   EXPECT_FALSE(figures->render_nodes.at(0).gone.empty());
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
+}
+
+// Two render nodes; the first, holding a pass, sends a kCommitted that does
+// not decode: it is lost, its connection closed, and its pass answers the
+// second's next request, which completes the run.
+TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
+  CoordinatorRun run(2, 1);
+  FakeRenderNode malformed(run.network(), 1, 0, "render-01");
+  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(malformed.Join().has_value());
+  ASSERT_EQ(malformed.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(malformed.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  const std::array<std::byte, 1> garbage{std::byte{0xFF}};
+  malformed.SendRaw(MessageKind::kCommitted, garbage);
+  EXPECT_EQ(malformed.Next().kind, MessageKind::kNone);
+  other.SendFilm(0, 1, 2);
+  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("malformed"))
+      << figures->render_nodes.at(0).gone;
+  EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
+}
+
+// Two render nodes; the first sends the header of its film of a pass, then
+// a chunk of more floats than the film holds: it is lost, the film is
+// discarded, and its pass answers the second's next request, which
+// completes the run.
+TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
+  CoordinatorRun run(2, 1);
+  FakeRenderNode beyond(run.network(), 1, 0, "render-01");
+  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  ASSERT_TRUE(beyond.Join().has_value());
+  ASSERT_EQ(beyond.AwaitFrame(), 0U);
+  ASSERT_TRUE(other.Join().has_value());
+  ASSERT_EQ(other.AwaitFrame(), 0U);
+
+  EXPECT_EQ(beyond.Ask(0), (Passes{0, 1}));
+  EXPECT_EQ(other.Ask(0), (Passes{1, 2}));
+  beyond.SendFilmHead(0, 0, 1);
+  beyond.SendChunk(0, scripted::kFloats + 1);
+  EXPECT_EQ(beyond.Next().kind, MessageKind::kNone);
+  other.SendFilm(0, 1, 2);
+  const std::vector<Passes> blocks = RenderTheRest(other, 2, 1);
+  EXPECT_EQ(blocks, (std::vector<Passes>{{0, 1}}));
+
+  const auto figures = run.Result();
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ExpectFoldedOnce(*figures, 2);
+  ASSERT_EQ(figures->render_nodes.size(), 2U);
+  EXPECT_TRUE(figures->render_nodes.at(0).gone.contains("beyond"))
+      << figures->render_nodes.at(0).gone;
   EXPECT_TRUE(figures->render_nodes.at(1).gone.empty());
 }
 
