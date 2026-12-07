@@ -1498,12 +1498,21 @@ changes bump the minor version until then; see
 The protocol between a coordinator and its render nodes is internal to a build
 of umbra: every machine of a cluster runs the same build, since two builds
 may compute a sample pass differently
-([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). A change to
-its frames, messages or payloads is therefore not a breaking change, before
-1.0.0 or after. Its version (`kProtocolVersion` in
-`include/umbra/cluster/message.h`), 2 since render nodes open the stage
-themselves ([ADR 0037](docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)),
-changes only when no message of a run crosses unchanged.
+([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). It has
+no version of its own: the handshake compares the two ends' builds alone
+([ADR 0057](docs/adr/0057-the-protocol-has-no-version-of-its-own.md)). A
+change to its messages or payloads is therefore not a breaking change,
+before 1.0.0 or after, and takes nothing but a new build.
+
+A few formats outlive a build, read by another build or by another
+program; they are listed in
+[docs/architecture.md](docs/architecture.md#formats-that-outlive-a-build).
+The greeting's layout and the mDNS service type and TXT key do not
+change without an ADR of their own. The stats file and the line of
+`umbra render --dry-run` carry a `schema` field: adding a field keeps it;
+renaming or removing one, or changing what it holds, bumps it, and the
+change is breaking. The run directory's file names change only with
+penumbra, which reads them, in the same pull request.
 
 ### Versioning and releases
 

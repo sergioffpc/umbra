@@ -1,5 +1,8 @@
 # Devices of other machines are reached over TCP
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md:
+the protocol has no version, and both ends refuse a peer of another build
+of umbra when their connection opens.
 Revised by
 docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md: a
 coordinator and a render node that hold a cluster token prove it to each

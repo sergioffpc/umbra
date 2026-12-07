@@ -113,7 +113,7 @@ own, and other operating systems or GPU vendors.
 | Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`; every frame is named with its function, in the handler. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
-| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
+| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), and the protocol has no version of its own ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the handshake compares builds alone: a change to the protocol takes nothing but a new build. The few formats another build or program reads are listed and kept still ([Formats that outlive a build](#formats-that-outlive-a-build)). |
 | The coordinator chooses each render node's T ([0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | Each render node sends its partial films every T = N·C/f, the shortest that keeps the films of the N render nodes, each of cost C on the coordinator, within f = 10% of its time, from 1 s to 60 s; every block carries it, as the coordinator chooses it from the films' costs as they are measured. |
 | Render nodes and coordinators prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end of a connection proves it holds it by challenge and response, through libsodium's HMAC-SHA-256, before any run crosses; the token never crosses the network, and confidentiality stays the network's. |
 | Render nodes find their coordinator by mDNS (ADR 0024, revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md) and [0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a render node browses for it. umbra speaks mDNS itself, with no daemon. |
@@ -242,7 +242,7 @@ breaks any of these rules, and on a cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
-| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra or another protocol version, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
+| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, whose line drawn in place a transient suffix may end, and the number formats they show, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the bell a thread waits past, and the safety macros. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
@@ -390,8 +390,8 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   render node, and closes its connection, and the render node warns of
   the reason once. One that cannot open the stage, or read a layer, leaves
   (`kLeave`) instead of joining, saying why, and the coordinator warns as
-  of a refusal; one of another build or protocol version is refused before,
-  by the greetings. An accepted render node is announced the current frame
+  of a refusal; one of another build is refused before, by the
+  greetings. An accepted render node is announced the current frame
   (`kFrame`), which it syncs straight from its load, commits and asks
   passes of. The coordinator's thread goes round the connections in turn,
   a message of each at a time, so that no render node waits behind
@@ -695,9 +695,11 @@ codes as the coordinator does, without payloads, checks the frames' file
 names, and names the run directory without classifying it, which is the
 business of whatever runs the render, such as penumbra
 ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). It prints
-what it resolved, the scene, the settings, the settings' directory and the
-time codes, as one line of JSON on stdout, serialized by `ext::json`, and
-creates nothing.
+the version of its fields (`schema`), then what it resolved, the scene,
+the settings, the settings' directory and the time codes, as one line of
+JSON on stdout, serialized by `ext::json`, and creates nothing. penumbra
+refuses a line of a `schema` it does not read
+([Formats that outlive a build](#formats-that-outlive-a-build)).
 
 `--devices=none` forks no render node: the coordinator then renders with
 the render nodes that join its cluster alone, so without `--cluster` it is
@@ -1053,7 +1055,7 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
  listen on every address, or --interface's    search for the coordinator of studio by mDNS
    and the loopback; announce studio          (see Finding the coordinator); one at an
                                                 address of its own: connect to 127.0.0.1
- accept: welcome, number 1, 2, ...  ◄──────── hello: protocol version, build
+ accept: welcome, number 1, 2, ...  ◄──────── hello: build
  challenge: has a token, nonce Nc   ────────► answer: has a token, nonce Nr,
  check the proof in constant time   ◄────────   HMAC(token, Nc ‖ Nr ‖ hello)
  verdict: accepted, HMAC(token,     ────────► check the coordinator's proof
@@ -1167,10 +1169,9 @@ fixed constant quality. The two bracketed steps are phases of the progress,
    and on the loopback
  probe for studio._umbra._tcp.local ×3, 250 ms   query _umbra._tcp.local after
    an answer: fatal, naming its machine            20-120 ms, then 1, 2, 4 s ... 1 h
- announce ×2, 1 s apart (SRV port, A, TXT) ────► found: SRV host and port, TXT proto,
+ announce ×2, 1 s apart (SRV port, A, TXT) ────► found: SRV host and port,
  answer queries from a thread of its own           the source address to connect to,
  while the frames render                           127.0.0.1 when it is its own
-                                                 another proto: warn once, ignore
                                                  refresh at 80-95% of the SRV's TTL
  the run ends: goodbye, TTL 0 ─────────────────► withdrawn; search for the next
 ```
@@ -1188,14 +1189,16 @@ two coordinators that probe at once break the tie by comparing their
 records, and the loser, probing again, draws the winner's answer.
 
 The render node's search, the finder, runs on its main thread until
-SIGINT or SIGTERM. It hands back a coordinator once one of its protocol is
-known and its wait has passed: after a failed try it waits 1 s, then 2 s,
+SIGINT or SIGTERM. It hands back a coordinator once one is known and its
+wait has passed: after a failed try it waits 1 s, then 2 s,
 4 s and so on up to 30 s, while it listens on, and a new coordinator is
 tried at once. A coordinator it joined is not offered again until it
 leaves it or the coordinator withdraws or expires. The records do not say
-which build of umbra a coordinator is; the handshake does, and a
+which build of umbra a coordinator is, and the render node tries every
+coordinator of its cluster; the handshake tells builds apart, and a
 coordinator of another build refuses the render node there, each end
-naming both builds ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md));
+naming both builds ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md),
+[0057](adr/0057-the-protocol-has-no-version-of-its-own.md));
 so does a coordinator whose stage the render node's is not, after it has
 opened it. The render node warns once and does not offer that coordinator
 again until it withdraws or expires or another takes its place.
@@ -1658,6 +1661,29 @@ fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
 requirements they serve, the threat model and the assurance case are in
 [docs/security.md](security.md).
+
+### Formats that outlive a build
+
+A cluster runs one build, and the handshake refuses a peer of another
+([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), so the protocol
+between a coordinator and its render nodes has no version: any change to
+its messages takes nothing but a new build ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)). A few
+formats are read by another build, or by another program, than the one
+that wrote them; they stay still from one build to the next, and a change
+to one is a decision of its own:
+
+| Format | Read by | Where | A change |
+| --- | --- | --- | --- |
+| The greeting's layout: the frame's header, the numbers of `kHello` and `kWelcome`, and the greeting's magic, role, session and build | Every build, to refuse another naming both | `include/umbra/cluster/frame.h`, `include/umbra/cluster/message.h` | One-way: builds on either side of it no longer refuse each other clearly |
+| The mDNS service type, `_umbra._tcp`, and its TXT key, `umbra` | Every build that browses the link | `include/umbra/discovery/cluster.h` | One-way: a render node no longer finds a coordinator of an earlier build |
+| The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/resume/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way: penumbra is released with umbra |
+| The stats file's schema, its `schema` field | Scripts, run after run | `apps/umbra/stats_report.cc`, [apps/umbra/README.md](../apps/umbra/README.md) | Two-way: `schema` is bumped |
+| The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/render.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way: `schema` is bumped, and penumbra refuses one it does not read |
+
+A checkpoint is not among them: a resume demands the build that wrote it
+([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), and penumbra pins
+each job's image by digest so that its resumes run that build
+([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
 
 ### Builds and CI
 
