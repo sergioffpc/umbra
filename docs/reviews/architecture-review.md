@@ -1,695 +1,623 @@
 # Architecture review
 
-A review of umbra as a whole at commit `8bf805a` (`develop`, 2026-12-01),
-against `docs/architecture.md`, `GLOSSARY.md`, ADRs 0001 to 0030 and
-`CONTRIBUTING.md`. Domain terms are the glossary's; *module*, *interface*,
-*seam*, *adapter*, *depth*, *locality* and *leverage* are used in their
-design sense: a module is deep when a small interface hides much behaviour,
-and a seam is where an interface lives.
+Reviewed: commit `ba9d576c645d2984b32a621ede451daddc129cc0` of `develop`,
+on 2026-12-07.
 
-Each finding is marked **verified** (the code that shows it was read, and
-is cited) or **suspected** (inferred from a document or a pattern). Nothing
-was built, run or reproduced: a verified finding is verified by reading.
+Checked against: `docs/architecture.md`, `GLOSSARY.md`, `CONTRIBUTING.md`,
+`CLAUDE.md`, and the ADRs 0001 to 0056 of `docs/adr/`. Number 0011 is absent
+from that range: issue #101 reserves it for the wavefront path tracer. ADRs
+0028, 0029, 0033 and 0034 were read in their decisions and consequences, not
+line by line; every other ADR was read whole.
+
+How the findings were reached: the documents were read first, then the code.
+Three subagents audited the module graph, the render node's concurrency and
+the coordinator's protocol. A finding is *verified* only where this review
+opened the code it cites; what rests on a subagent's account alone is
+*suspected*. Nothing was built or run.
+
+The review it replaces was of commit `8bf805a` (2026-12-01), before ADRs
+0031 to 0056: its `Workers` device, its change sets on the wire and its two
+frames in progress are gone, and with them the code of its findings 1 to 4
+and 11. Where a finding below was also made there, it says so. Its findings
+5 and 9 were not examined again, and its finding 10 only for the wording
+section 3 lists.
 
 ## 1. Summary
 
-Health is good where umbra is oldest (checked module graph, errors as values,
-annotated locks, deep `cluster` and `discovery`); the risk is in its newest code.
+The structure is sound: an acyclic module graph, a deep `Device` interface,
+devices that render from their own memory, one code path for a local and a
+cluster render. The risk is where a run starts, ends or fails:
 
-1. **ADR 0027's frames in progress (#348 to #350, #386) have two defects**: a
-   pass counter is read after it is destroyed, and a halt that races a commit
-   can hang the run (findings 1 and 2).
-2. **The protocol cannot grow without a new version**, and its bytes follow
-   C++ layouts with no golden bytes: after 1.0, each addition is a major (3).
-3. **`Workers` is one device only in name**: `Device` and the frame pipeline
-   each carry a second path for it, where findings 1, 2 and 6 live (4).
+1. A local render waits forever when its forked render node never joins:
+   nothing watches the child (finding 1).
+2. A frame whose write fails is reported as written, and a resumed run can
+   skip it (finding 2).
+3. A render node can free a film's buffers under the thread that is sending
+   them, when its feeds stop (finding 3).
 
 ## 2. Findings
 
-Ordered by impact.
+### The path the findings sit on
 
-### 1. A product is named by the address of its pass counter, which is read after the counter is destroyed
+One frame, from the commit to its files, with the ADR that governs each step
+and the findings that touch it.
 
-- **Severity:** high. **Status:** verified by reading; not reproduced.
-- **Concerns:** ADR 0027 ("Passes returned to a frame every device has
-  left"); `docs/architecture.md` §6, "A distributed render".
+| Step | Where | ADR | Findings |
+| --- | --- | --- | --- |
+| The coordinator opens the stage, reserves two films per product, digests the layers, then starts accepting render nodes | `src/coordinator/coordinator.cc:2701-2735` | 0035, 0037 | 1, 9 |
+| A render node connects, proves the token, receives `kRun`, opens the stage and joins with its identity | `src/cluster/tcp_transport.cc:91-117`, `src/coordinator/members.cc:140-160` | 0031, 0037, 0038 | 1, 7, 11 |
+| The render node syncs N+1 while N renders, and commits it on every device once announced; the commit blocks until every device has committed, so no sync overlaps a commit | `src/delegate/session.cc:703-713`, `src/delegate/frame_render.cc:633-642` | 0013, 0036 | 5, 6 |
+| Each device takes batches from its product's counter, fed by the coordinator's blocks, and renders rows on the hot path | `src/delegate/render_pass.cc:323`, `src/remote/render_node.cc:135-145`, `src/device/cpu/render.cc:87-88` | 0003, 0021 | 14 |
+| Every T the devices hand their films over; the films' thread merges them and sends the partial film once the coordinator lets it | `src/remote/render_node.cc:645-653`, `src/device/product_passes.cc:17-25` | 0037, 0040 | 3 |
+| The coordinator folds each chunk into the product's second film, and swaps | `include/umbra/coordinator/film_fold.h:124-129`, `src/coordinator/coordinator.cc:981` | 0035, 0036 | 10 |
+| Frame N is denoised and written on a thread of its own while N+1 renders, then reported | `src/coordinator/coordinator.cc:1976-1995`, `:2037-2050`, `:2377-2404` | 0023, 0036 | 2, 4 |
+| With a checkpoint: the periodic one is copied between two folds once the frame before is written; a resume refuses another build and starts at the checkpoint's frame | `src/coordinator/coordinator.cc:866-871`, `src/resume/resume.cc:382-391`, `:403-424` | 0026, 0039 | 2, 11 |
+| With remote render nodes: the same path; a render node lost returns its passes to the ledger, and heartbeats cross every second | `src/coordinator/coordinator.cc:1178-1191`, `src/coordinator/members.cc:341-352` | 0024, 0037 | 4, 7 |
 
-**Evidence.**
+### 1. A local render waits forever when its forked render node never joins
 
-- The render pass owns a product's pass counter in `Prepared`
-  (`src/delegate/render_pass.cc:690`), and destroys it as the product is
-  finished: `const std::unique_ptr<Prepared> prepared = std::move(prepared_);`
-  with "Destroyed as Finish returns, once nothing views it any more"
-  (`src/delegate/render_pass.cc:814-815`).
-- The frame pipeline holds copies of each `ProductRender`, raw pointers
-  included (`src/delegate/render_task.cc:452`, `renders.push_back(*render)`),
-  until the whole frame is finished (`src/delegate/render_task.cc:399`).
-- A device of the coordinator's, before each product and every 20 ms while
-  it waits for the next frame, asks whether passes were returned to each
-  product it has left (`src/delegate/frame_render.cc:827-832`, `:989-991`,
-  `:933`). It asks *before* it looks whether the product is finished:
-  `if (!remote.HasReturnedPasses(*At(products_, product).passes))`
-  (`src/delegate/frame_render.cc:499`), the slot's check coming after
-  (`:502-504`).
-- `Workers` keys its tables by that address:
-  `std::map<const device::PassCounter*, std::unique_ptr<ReturnedPasses>> returns_`
-  (`include/umbra/remote/workers.h:890`), filled in `OpenProduct`
-  (`src/remote/workers.cc:1985-1987`) and never erased. `HasReturnedPasses`
-  finds the entry (`src/remote/workers.cc:2273-2277`) and
-  `ReturnedPasses::HasReturned` dereferences the counter it was built with:
-  `return !passes_->IsStopped() && !returned_.empty();`
-  (`src/remote/returned_passes.cc:90-92`).
-- The comment at `src/remote/workers.cc:1983-1984`, "The returned passes of
-  the product the counter served before are no longer read", assumes a
-  counter that outlives its product and is reused. Since each frame's
-  `Prepared` is a fresh allocation, the entry of a finished product stays,
-  pointing at freed memory.
+- **Severity:** high. **Status:** verified for the code path; the trigger's
+  timing is suspected, not reproduced.
+- **Evidence:**
+  - The forked child connects once. When that fails it logs at debug and
+    exits: `apps/umbra/commands/join.cc:464-470`, "cannot join the
+    coordinator at {}: {}", then `return kExitFailure;`.
+  - Its connection waits 5 s for the welcome:
+    `src/cluster/tcp_transport.cc:102`, `kHandshakeTimeout{5000}` at
+    `include/umbra/cluster/transport.h:76`.
+  - The coordinator starts accepting only when `Members` is built
+    (`src/coordinator/members.cc:105`), after it has opened the stage with
+    its payloads, reserved the films, digested every layer and read the
+    checkpoint: `src/coordinator/coordinator.cc:2701-2735`.
+  - A render node lost before it joined is forgotten, with a warning:
+    `src/coordinator/members.cc:204-206`. The run is abandoned only when an
+    *accepted* render node goes: `src/coordinator/coordinator.cc:1182-1189`.
+  - The parent calls `waitpid` only to reap or kill the child at the end:
+    `apps/umbra/commands/render.cc:284`, `:309`. The code names the class of
+    failure itself at `apps/umbra/commands/render.cc:674-676`: "which the
+    coordinator would otherwise wait on forever for a render node that never
+    joins".
+  - `docs/architecture.md`, *A render*: "a child that dies is a render node
+    lost". That holds only once it has been accepted.
+- **Why it matters:** `umbra render scene.usda` without `--cluster` has one
+  render node. If the child exits before it is accepted, for a handshake
+  that timed out, a device it cannot create or a library that fails to
+  initialize, the coordinator shows no error and never ends. The 5 s timeout
+  makes this likely on a stage that takes longer than that to open and
+  digest on the coordinator, which is every production stage: the child is
+  ready to connect while the parent still composes the stage.
+- **Proposed change:** have the coordinator watch its child (a `waitpid`
+  with `WNOHANG` each round, or SIGCHLD into the `RunControl`) and fail the
+  run, without a cluster, when the child is gone and no render node is
+  accepted or joining. Start accepting before the stage opens, so the
+  welcome does not wait on it. Log the child's failure to connect at
+  warning. Two-way door.
+- **Since the last review:** the class stands since the review of commit
+  `8bf805a`, whose finding 6 was a coordinator's wait that nothing ends. The
+  code it named is gone; this wait is new.
 
-**Why it matters.** On a coordinator with devices of its own and workers,
-with a frame of two or more products, a device that reaches product 2 asks
-about product 0, already merged: `HasReturned` reads a freed
-`PassCounter::stopped_`. The slot's check then discards the answer, so the
-image is not affected today, but it is a read of freed memory on every such
-call, which AddressSanitizer would stop at, and `returns_` grows by one
-entry per distinct counter address for the whole run. `render_workers_` and
-`reserved_` (`include/umbra/remote/workers.h:893`, `:906`) use the same key,
-so a counter allocated at a reused address can meet a stale entry.
+### 2. A frame whose write fails is reported as written, and a resume can skip it
 
-**Proposed change.** Give a product an identity that the seam owns, with a
-lifetime both sides can see: the workers' device hands the render pass a
-handle for the product when it opens it, the render pass keeps the handle
-beside the counter, and destroying it erases the product's returned ranges
-and figures. Until then, two local repairs: check the slot under the
-frame's lock before asking (`ReenterReturned`), and erase the `returns_`
-entry when the product is finished. **Two-way door**: the interface is
-internal to `device`, `delegate` and `remote`.
+- **Severity:** high. **Status:** verified.
+- **Evidence:**
+  - The write's thread keeps its error, then frees every product's films
+    and says it is done: `src/coordinator/coordinator.cc:2043-2044`
+    (`result_ = std::unexpected(finished.error()); return;`), then
+    `:1991-1993` (`release_.FreeAll(); ... done_.store(true, ...)`).
+  - The report of the frame looks only at `IsDone()`, never at the result:
+    `src/coordinator/coordinator.cc:2381-2383`, then `:2400-2401` calls
+    `frame_ended`, which writes `stats.<frame>.json`
+    (`apps/umbra/commands/render.cc:638-645`).
+  - The error is read only after the *next* frame has rendered whole:
+    `src/coordinator/coordinator.cc:2184-2191`.
+  - Meanwhile the periodic checkpoint is allowed as soon as the films are
+    free: `src/coordinator/coordinator.cc:866-871`
+    (`!previous_->IsAllFree()`), and it holds the next frame alone. A resume
+    starts at the checkpoint's frame: `src/resume/resume.cc:403-424`.
+  - ADR 0026, *The checkpoint of a distributed render*: "each frame is in
+    its files or in the checkpoint, never half in each". ADR 0056: "A frame
+    whose stats file is there was written in full".
+- **Why it matters:** a disk that fills, or a network mount that drops,
+  while frame N is written gives this sequence: N+1 renders to its end, its
+  render wasted; N's stats file appears; a checkpoint of N+1 replaces the
+  one that held N; the run fails. The same command then resumes at N+1 and
+  completes with exit status 0 and no file for N. penumbra reads the stats
+  file as proof that the frame is done. `umbra encode` catches the gap only
+  when N is not the last frame of a sequence.
+- **Proposed change:** treat a failed write as the frame's failure at once.
+  Read the write's result in `SettleReport`, do not report the frame, do not
+  free the films it did not write, stop handing out passes and fail the run
+  with the films of N still checkpointed. Give `FilmRelease` a third state,
+  failed, so that `CheckpointIfDue` cannot move past N. Two-way door.
 
-### 2. A halt that races a device's commit can leave a frame that never finishes
+### 3. A partial film in flight outlives its buffers when the feeds stop
 
-- **Severity:** high. **Status:** verified by reading; not reproduced.
-- **Concerns:** ADR 0026 (suspend and cancel), ADR 0027;
-  `docs/architecture.md` §6, "Suspending, cancelling and checkpoints".
+- **Severity:** high. **Status:** verified by reading; it depends on timing
+  and was not reproduced.
+- **Evidence:**
+  - `FrameFeeds::Stop` sets `stopped_` and notifies, and does not wait for
+    the films' thread: `src/remote/render_node.cc:403-415`.
+  - With `stopped_` set, the wait for a film in flight ends at once, even
+    when one is being sent: `src/remote/render_node.cc:565-572`.
+  - That wait is what the render pass relies on before it destroys the
+    product's partial films and buffers:
+    `src/delegate/render_pass.cc:347`,
+    `~Prepared() { product_passes->Finished(index); }`.
+  - The films' thread sends outside `FrameFeeds`' lock, holding
+    `PartialFilms::mutex_` and reading the planes in place
+    (`src/device/product_passes.cc:17-25`), then uses the pointer again:
+    `src/remote/render_node.cc:646`, `:652`
+    (`granted->films->HandedOver()`).
+  - The run's end does exactly this: `feeds_->Stop();` then
+    `rendering_.reset();` at `src/remote/render_node.cc:1471-1478`.
+- **Why it matters:** when a run ends while a film goes out, on a
+  coordinator lost or silent, the frame's thread destroys `PartialFilms`,
+  its locked mutex and the buffers under the sender. That is a
+  use-after-free on a `umbra join` process meant to live from one
+  coordinator to the next. Finding 4 makes the window wider, since it ends
+  runs while render nodes are busy.
+- **Proposed change:** make the product's last wait unconditional: wait for
+  `due` to leave `kSending` whatever `stopped_` says, since a closed
+  connection ends the send promptly. Or have `Stop` join the films' thread
+  before it returns. Two-way door.
 
-**Evidence.**
+### 4. The coordinator's heartbeat stops whenever its thread blocks
 
-- `FramePipeline::Schedule::Halt` sets the schedule's flag, then takes the
-  schedule's lock, then halts each frame in turn
-  (`src/delegate/frame_render.cc:1098-1105`).
-- A device about to commit a frame reads only the schedule's flag: when it
-  is set, it counts its commit as `Entry::kLeaves`
-  (`src/delegate/frame_render.cc:958-961`), and then leaves through
-  `LeaveAll` (`:982-985`).
-- `LeaveAll` leaves product 0 "as the frame goes"
-  (`src/delegate/frame_render.cc:541-545`), and `WhatLeaves` extends that to
-  every later product only if the *frame's* flag is set or the product's
-  counter is stopped (`:556-567`).
-- Between the store of the schedule's flag and the halt of that frame,
-  neither is true yet. The device then leaves product 0 alone and returns;
-  the later products keep `slot.left > 0`, and `AwaitLeft`
-  (`src/delegate/frame_render.cc:663-669`) waits for a leave that never
-  comes.
+- **Severity:** medium. **Status:** verified for the mechanism; what the
+  render nodes then lose is inferred from it.
+- **Evidence:**
+  - Heartbeats leave only from `Members::Next`, on the thread that runs the
+    render: `src/coordinator/members.cc:152`, `:341-352`. No other thread of
+    `src/coordinator` sends one.
+  - After the last frame that thread joins the write:
+    `src/coordinator/coordinator.cc:2201`, `:2535`, `:2026`.
+  - A render node holds its coordinator lost after 5 s of silence:
+    `src/remote/render_node.cc:1001`, `:1017-1030`; `kSilence{5}` at
+    `include/umbra/remote/liveness.h:71`.
+  - `include/umbra/remote/liveness.h:15-17` says each end beats "from a
+    thread of its own, whatever else it is doing". The render node does
+    (`src/remote/render_node.cc:1665`); the coordinator does not.
+- **Why it matters:** on every run whose last frame takes more than 5 s to
+  denoise and write, each render node warns "Lost the coordinator: it was
+  silent for 5 s", ends its run as lost and never receives `kEnd`. A render
+  node sends a frame's figures on the next `kFrame` or on `kEnd`
+  (`docs/architecture.md`, *Figures*), so the last frame's never arrive:
+  the `stats.<frame>.json` of a one-frame render then holds no render node's
+  figures, and its per-node hints are not evaluated. Any later code that blocks the coordinator's thread, such as a
+  slow stats file on a network mount, fails render nodes mid-run.
+- **Proposed change:** send the coordinator's heartbeats from a thread of
+  its own, as `liveness.h` says, through the same send watch. Two-way door.
 
-**Why it matters.** With two or more render products, a suspend, a cancel
-or another device's failure that lands in that window hangs the run instead
-of writing its checkpoint: the case ADR 0026 exists for. The window is a
-few lock acquisitions wide, and wider when the halt first stops the
-counters of the older frame, each of which may call into `Workers`
-(`PassCounter::Stop`, `ReturnedPasses::OnCounterStopped`). A second signal
-ends the process as a failure, with the last periodic checkpoint.
+### 5. A GPU commit that fails skips the wait its uploads need
 
-**Proposed change.** `LeaveAll` leaves every product without asking
-`WhatLeaves`: the device was told to leave, so the decision is made. More
-generally, let one flag decide a halt, read under the lock that guards the
-slots. **Two-way door.**
+- **Severity:** medium. **Status:** verified for the code; the consequence
+  is suspected and depends on the driver.
+- **Evidence:**
+  - The only wait for the stream is the last link of a chain that an error
+    skips: `src/device/gpu/backend/device.cc:361-376`.
+  - The uploads are queued from views of the host copies, and the code says
+    what that needs: `src/device/gpu/backend/held.h:48-50`, "The upload is
+    queued; the caller waits for the stream before the views of `primvar`
+    end."
+  - A device whose commit failed still counts as committed
+    (`src/delegate/frame_render.cc:633-641`), after which the frame frees
+    the host copies (`src/delegate/frames_in_progress.cc:286-294`).
+- **Why it matters:** "a host copy lives until every device has committed"
+  (ADR 0013) is kept only when the commit succeeds. On an error the GPU may
+  still read host memory that the frame has freed.
+- **Proposed change:** wait for the stream on both branches of
+  `UploadAndBuild` before `Commit` returns. Two-way door.
 
-### 3. The protocol cannot grow without a new version, and its bytes follow C++ layouts
+### 6. No device can sit a frame out, and a frame no device fits would hang
 
-- **Severity:** high for the planned work. **Status:** verified.
-- **Concerns:** ADR 0022, ADR 0024; `CONTRIBUTING.md`, "Compatibility
-  policy"; `README.md:627-630`.
+- **Severity:** medium. **Status:** verified that no device returns the
+  code; the hang is suspected.
+- **Evidence:**
+  - `kResourceExhausted` appears in `src/`, `include/` and `apps/` only
+    where it is declared and consumed: `include/umbra/core/error.h:39`,
+    `src/delegate/frame_render.cc:635`,
+    `src/delegate/frames_in_progress.cc:257`. No device produces it.
+  - Every failure of the GPU module becomes one code:
+    `src/device/gpu/module.cc:100-107`, `ErrorCode::kUnavailable`.
+  - ADR 0036, *A device the frame does not fit sits it out*, and
+    `docs/architecture.md`, *Frames one after another*, describe it as
+    built.
+  - A render node asks for passes only while it holds fewer than the devices
+    that fit: `src/remote/render_node.cc:466-470`.
+- **Why it matters:** a GPU that runs out of memory at a commit fails the
+  render node, which leaves, where the documents promise that the other
+  devices render the frame. And once a device does report it, a frame that
+  fits no device of any render node asks for no pass, while heartbeats keep
+  every render node alive: the run would wait without a word.
+- **Proposed change:** map CUDA's and Embree's out-of-memory errors to
+  `kResourceExhausted` at the bridges, cover it with a test on a device that
+  refuses, and have the coordinator fail a frame that no device of the run
+  fits. Two-way door.
 
-**Evidence.**
+### 7. One malformed message from an accepted render node ends the run
 
-- A message of a kind the reader does not know ends the connection: "a
-  message of unknown kind" (`src/cluster/frame.cc:82-88`). The 12-byte
-  header has no flags and "never changes from one protocol version to the
-  next" (`include/umbra/cluster/frame.h:12-22`); the greeting is exactly 16
-  bytes (`src/cluster/handshake.cc:39-51`).
-- Every payload is positional. A decoder fails on trailing bytes
-  (`src/remote/change_set_wire.cc:311-313`) and on an enumerator above the
-  last it knows (`src/remote/wire.h:164-174`).
-- The leaves of the encoding are the bytes of C++ objects:
-  `WireWriter::Put` takes any trivially copyable type
-  (`src/remote/wire.h:54-58`). Whole structs (`IdCounts`, the light
-  shapes), the order of `Light::Shape`'s and `ParameterValue`'s
-  alternatives, and the implicit values of `PrimvarRate`, `Sidedness`,
-  `ShaderKind`, `VarSource`, `MotionBlur` and others are the wire format
-  (`src/remote/change_set_wire.cc`, `src/remote/messages.cc`). Only
-  `ChangeFlags` has an explicit wire table.
-- The tests round-trip and reject (`tests/remote/change_set_wire_test.cc`);
-  none pins bytes. The fuzz corpus is regenerated when an encoder changes.
-- The handshake compares the protocol version only
-  (`src/cluster/handshake.cc:132`, `:156`). Before 1.0 that version is
-  always 1 while "its frames, messages and payloads may change in any
-  release" (`CONTRIBUTING.md:1374-1376`): two releases that differ refuse
-  each other only if a decoder happens to fail.
-- The film's layout is not on the wire: both ends derive it, and the
-  coordinator checks the count of floats (`src/remote/workers.cc:2099`).
+- **Severity:** medium. **Status:** verified for `kCommitted`; the other
+  message kinds are a subagent's account.
+- **Evidence:**
+  - `src/coordinator/coordinator.cc:1076-1080`: a `kCommitted` that does not
+    decode returns `std::unexpected(Lost(...))`, the run's error.
+    `include/umbra/coordinator/coordinator.h:380-382` documents it: the run
+    fails when "an accepted render node sends a malformed message or a film
+    that does not fit its product".
+  - `fuzz/` holds two targets, the mDNS records and the framing and
+    handshake of a connection. Neither includes a header of `remote`, so the
+    decoders of `src/remote/protocol.cc` have no target.
+  - `CONTRIBUTING.md`, *Fuzz targets*: "The two parsers of bytes from the
+    network". `docs/architecture.md`, *Safety*, lists the "change sets of a
+    cluster's connections" among what is fuzzed; no change set has crossed a
+    connection since ADR 0035.
+- **Why it matters:** a render node lost costs its passes; a render node
+  that sends one bad payload costs the whole run, with no checkpoint written
+  at that moment. In a cluster without a token (ADR 0038) any machine on
+  the network can be that render node. The decoders that read those bytes
+  are the third parser of network bytes, and the one without a fuzz target.
+- **Proposed change:** treat a message that does not decode as that render
+  node's loss: close it, return its passes, warn. Add a fuzz target over the
+  `Read*` functions of `protocol.h`, and correct the two documents. Two-way
+  door.
 
-**Why it matters.**
-
-- *What the 1.0 commitment costs.* The integrator is a placeholder, and
-  the work behind it (#100 to #105, #97, #93, #233) adds render vars,
-  integrator settings, light shapes, compiled shaders and texels. Each is a
-  protocol change, and after 1.0 each is a major version of umbra.
-- *What is hard to reverse.* The fixed header and greeting; fatal unknown
-  kinds; a refactor of `include/umbra/device/render_data.h` that reorders an
-  enum silently changes the protocol and nothing fails; "releases of one
-  major version work together" (`README.md:630`) with no check that both
-  ends compute pass `s` alike, which ADR 0021 depends on. A worker whose
-  sampler or integrator differs returns a film of the right size and the
-  wrong image, silently.
-- A material's shader and a texture cross as absolute paths
-  (`include/umbra/device/render_data.h:256-261`, `:313-314`), so a worker
-  must see the coordinator's file system. ADR 0013 and ADR 0022 say
-  compiled shaders and texels cross; freezing the protocol before they do
-  freezes the paths.
-
-**Proposed change.** Before 1.0, in this order:
-
-1. Make the build part of the greeting while the version is 1 (umbra's
-   version and commit), and refuse a peer of another build: the rule
-   `CONTRIBUTING.md` states, enforced. **Two-way door** today.
-2. Give every wire enum and variant an explicit wire table, as
-   `ChangeFlags` has, and commit golden bytes of each message, so a layout
-   change fails a test. **Two-way door.**
-3. Decide how the protocol grows within a major, and record it in an ADR
-   that revises 0022: at least, a receiver skips a kind it does not know
-   (the length is in the header already), and the greeting carries what
-   each end can do. **One-way door at 1.0**: the header and the greeting
-   are what the commitment freezes.
-4. Decide whether a major's releases must render alike, and if so what
-   proves it (open question 1).
-
-### 4. `Workers` is one device only in name
-
-- **Severity:** medium, and the root of findings 1, 2 and 6. **Status:**
-  verified.
-- **Concerns:** ADR 0004, ADR 0022 ("one more device of its render"),
-  ADR 0027; `docs/architecture.md` §5.
-
-**Evidence.**
-
-- `Device` carries a way out of itself: `remote_workers()`
-  (`include/umbra/device/device.h:885`), which gives a second interface,
-  `RemoteWorkers`, of five methods (`:788-838`) that only `Workers`
-  implements (`include/umbra/remote/workers.h:244`). The class comment of
-  `Device` states the exception to its own contract: "never two at once on
-  one device, but on the device of remote workers" (`:841-849`).
-- The frame pipeline asks five times which kind it drives
-  (`src/delegate/frame_render.cc:404`, `:421`, `:820`, `:850`, `:909`) and
-  has a second path for it: lanes, a thread that commits each frame, and
-  `AwaitRoomFor` (`:429-463`, `:942-952`). The devices of the coordinator
-  gain a third: `GoBack`, `FindReturned`, `RenderReturned`, `Revisit`
-  (`:858-940`), which exists only when workers do.
-- `include/umbra/device/device.h` owns sixteen types in 914 lines. Several
-  have one client: `RemoteWorkers`, `PassFeed`, `ContinueWith` and
-  `WorkerFigures` for `remote`; `CopyRequest` and the counter of missing
-  passes for a checkpoint; `FilmMirroring` for a display; `BatchLog` for a
-  trace. The GPU module compiles all of it to receive `FrameParameters`
-  (`include/umbra/device/gpu/module_abi.h:35`).
-- `Device::IsCounted` has three meanings. It keeps the diagnostic device
-  out of a frame's figures (`include/umbra/device/device.h:887-893`); it is
-  false for `Workers`, which renders, so that its workers are listed apart
-  (`include/umbra/remote/workers.h:281`); and it decides whether a
-  checkpoint waits for the device's copy of its film
-  (`src/delegate/render_pass.cc:381-386`).
-
-**Why it matters.** The seam between the render delegate and a device is
-the one every device kind crosses, and it is shallow at exactly the point
-ADR 0027 made hard: who may render which product of which frame, and when.
-That knowledge is split between `FramePipeline::Schedule`, `FrameSchedule`
-and `Workers`, joined by counter addresses and frame numbers that each side
-counts for itself. A further device kind that renders several products at
-once, or a second `Workers`, would need a fourth path;
-`Schedule::RemoteOf` takes the first one it finds
-(`src/delegate/frame_render.cc:846-856`).
-
-**Proposed change.** Split what `device.h` holds along its reasons to
-change, then move the seam:
-
-1. Separate the files: the `Device` interface and frame parameters; the
-   pass counter and its feeds; the host film and its hand-off; the trace of
-   batches. No behaviour changes. **Two-way door.**
-2. Replace `IsCounted` with what each caller asks: whether the device
-   renders, whether its figures are its own, whether it answers a copy
-   request. **Two-way door.**
-3. Make the scheduling of products and frames one module with one
-   interface that both a device of this machine and `Workers` satisfy: a
-   device is asked for the next product it can take, and says when it
-   leaves one; passes returned are the schedule's to hand out, not a
-   question the pipeline polls `Workers` for. Two adapters exist already,
-   so the seam is real. **Two-way door**, but the largest change here;
-   design it before the wavefront integrator adds a third reason to change
-   the same file.
-
-### 5. A frame in progress has five keepers that agree by the order of calls
+### 8. The rules that turn render settings into products are written twice
 
 - **Severity:** medium. **Status:** verified.
-- **Concerns:** ADR 0013 ("The prim is its only owner"), ADR 0027;
-  `docs/architecture.md` §6, "A commit".
+- **Evidence:**
+  - `src/coordinator/products.cc:4-6` converts "by the render delegate's
+    rules (src/delegate/commit_products.cc)", in its own code. The same
+    check and message stand in both:
+    `src/coordinator/products.cc:54-59` and
+    `src/delegate/commit_products.cc:163-168`. The default of 64 samples has
+    two sources: `src/delegate/commit_products.cc:132` and
+    `src/coordinator/products.cc:79`.
+  - The test the architecture names compares the delegate's commit with the
+    reader's raw prim, and repeats the precedence rule itself:
+    `tests/delegate/render_settings_reader_test.cc:145-151`. No test
+    includes `umbra/coordinator/products.h`.
+  - ADR 0035: "Both convert them by the same rules, which the render module
+    owns". The leaf helpers are shared; the rules are not.
+- **Why it matters:** the coordinator's film and a render node's must agree
+  plane for plane. A mismatch shows at run time as a film of the wrong size,
+  which ends the run (finding 7). The 0.4.0 milestone adds render vars that
+  each touch these rules: primvar vars (#550), Cryptomatte (#574), variance
+  (#616), motion vectors (#599). ADR 0052 adds `umbra:` options per var.
+  Each lands in two places and in a test's third copy.
+- **Proposed change:** move the conversion into `render` as one function
+  from a plain settings prim to `RenderProduct`s, and give it two adapters:
+  the delegate's Hydra prim and `ext::usd`'s reader. The seam is real, since
+  two adapters exist. Two-way door.
 
-**Evidence.** Each of these counts the frames for itself and keeps two:
-
-- `FramePipeline::Schedule::frames_` (`src/delegate/frame_render.cc:801`);
-- `RenderTask::sets_` (`src/delegate/render_task.h:276`);
-- `Session::State::slots` (`src/delegate/session.cc:245`);
-- `FrameProgress::frames_` (`src/delegate/frame_progress.h:234`);
-- `Workers::frames_` and `kept_`
-  (`include/umbra/remote/workers.h:845`, `:873`), "numbered by the commits".
-
-Lifetimes follow from the order the session calls them in, not from an
-owner:
-
-- A change set views the host copies; they are freed by
-  `FreeCommitted` once `AwaitCommitted` returns
-  (`src/delegate/session.cc:923-930`), which the session must call before
-  each sync and at the last frame (`:967`, `:1025-1027`).
-- `FramePipeline::Add` ends the process when called out of turn
-  (`src/delegate/frame_render.cc:1028-1033`).
-- A render pass keeps `frame_`, a pointer into the delegate's `committed_`
-  (`src/delegate/render_task.cc:503`), which `TakeCommitted` empties as
-  `Execute` returns (`src/delegate/hydra.cc:283`,
-  `src/delegate/session.cc:681-682`). It is not read again, so nothing
-  breaks; `product_` survives only because a vector's move leaves its
-  elements in place, as the comment at `src/delegate/session.cc:698-699`
-  says.
-
-**Why it matters.** Each invariant holds today. None is local: a change to
-when the app starts or finishes a frame (`apps/umbra/commands/render.cc:613-643`)
-must keep five counters and three lifetimes in step, and the only guard is
-an abort. Finding 1 is this kind of defect: two modules that each believed
-the other owned the product.
-
-**Proposed change.** One module in the render delegate owns a frame in
-progress, from its sync to its write: its change set and the host copies it
-views, its render passes and buffers, its statistics and its entry in the
-checkpoint's progress. The session, the render task and the progress ask it
-rather than index their own arrays by `n mod 2`. **Two-way door.**
-
-### 6. Around its workers, the coordinator can wait without end, and can lose a worker's whole share of a product
-
-- **Severity:** medium. **Status:** each part is marked.
-- **Concerns:** ADR 0024 ("No pass is lost, and none is rendered twice
-  into the merge"; "nothing ends the wait but a worker or an interrupt"),
-  ADR 0026 (exit statuses 75 and 130); `docs/architecture.md` §6, "A
-  distributed render".
-
-No inconsistent lock order was found in `Workers`: `stage_mutex_`, then a
-member's send lock, then `mutex_`, then a product's `ReturnedPasses`, kept
-everywhere it was read. The defects are in what the locks are held across,
-and in the accounting of a worker that fails.
-
-**Evidence.**
-
-- **(a) A wait a stop does not end.** *Verified.* `Workers::StartRun`
-  waits with no way out but a join:
-  `while (awaited_joins_ > 0 || (own_ == OwnDevices::kNone && OpenMembers() == 0)) { changed_.wait(mutex_); }`
-  (`src/remote/workers.cc:1729-1732`), inside `Commit`, under
-  `stage_mutex_` (`:1750-1751`, `:1778-1779`). A stop request halts the
-  frame pipeline, which stops pass counters; no product is open yet, so
-  nothing wakes it, and the host thread waits in `AwaitCommitted`
-  (`src/delegate/session.cc:923-926`).
-- **(b) The stage lock is held across sends and commits.** *Verified.*
-  `Commit` holds `stage_mutex_` while every worker is sent the change set
-  (`src/remote/workers.cc:1750-1770`); `AdmitLate` while a late worker is
-  sent its snapshot (`:767-787`), on that worker's own reader thread,
-  before its silence is watched (the watch starts in `Read`, `:983-985`);
-  `CommitKept` while a device of the coordinator's commits each change set
-  kept (`:2374-2386`). No send has a timeout; TCP keepalive is the only
-  bound (`src/cluster/tcp_connection.cc:105-112`).
-- **(c) A worker lost in a product's tail loses every pass it took of the
-  product.** *Verified.* A worker's passes stop being held when it reports
-  them taken, not when its film arrives (`CountTaken`,
-  `src/remote/workers.cc:1357-1373`). In a product's tail every pass is
-  taken and counted while the films are still on their way, so the passes
-  are spent. `ReturnLost` then recalls the passes the lost worker counted
-  beyond its film (`:1161-1180`), and `Recall` gives nothing back once the
-  passes are spent (`src/remote/returned_passes.cc:66-69`).
-  `docs/architecture.md` describes this as a recall that "comes once the
-  passes are spent, every other device done"; it is the usual state of
-  every product for about the length of its last blocks and its films'
-  transfer.
-- **(d) A leave after a loss makes the worker one that left.** *Verified
-  flaw; the trigger is suspected to be rare.* `RecordLeave` sets
-  `state.role = MemberState::Role::kLeft` whatever the role was
-  (`src/remote/workers.cc:1655`). `TakeFilms` drops a film only while the
-  role is lost (`:2075`), so a film kept before the loss is merged after
-  its passes went back.
-- **(e) A commit with no receiver wakes nobody.** *Verified; the
-  consequence is suspected.* `Commit` returns at `if (receivers.empty())`
-  (`src/remote/workers.cc:1766-1768`) without waking `changed_`, on which
-  `RebuildTo` waits for `frames_` to pass the frame its device holds
-  (`:2287-2289`). After the last worker has left, that is every commit.
-
-**Why it matters.**
-
-- (a) `umbra render --cluster=x --devices=none` with no worker yet ignores
-  the first SIGINT or SIGTERM; a second ends it with status 1, not 130 or
-  75, and a scheduler's SIGTERM waits out its grace period.
-- (b) One worker that joins and stalls mid-snapshot holds every commit,
-  every other worker's next frame and every rebuild until TCP gives up.
-- (c) A worker that fails in the last moments of a product costs its whole
-  share of that product, with a warning and exit status 0: one frame of a
-  sequence noisier than its neighbours.
-- (d) Passes merged twice weigh their samples twice.
-
-**Proposed change.**
-
-- (a) Give `Workers` the run control, and have every wait on `changed_`
-  look at it.
-- (b) Keep the stage lock for the order of messages on a data connection,
-  which is what it protects, and send from a queue per worker outside it;
-  watch a member's silence from its join.
-- (c) Keep a worker's passes held until its film is taken in, or let a
-  recall return them while the product's render is open, since a device
-  of the coordinator's or another worker can still come back for them.
-- (d) Leave a lost member lost.
-- (e) Wake `changed_` whenever `frames_` changes.
-
-All are **two-way doors**; (c) changes when a product ends, so decide it
-with finding 4.
-
-### 7. A cluster coordinator holds the stage three times at the first commit, and a periodic checkpoint holds nothing its workers render
-
-- **Severity:** medium. **Status:** verified by reading; the cost is not
-  measured.
-- **Concerns:** ADR 0024 ("holds the stage a second time"), ADR 0026,
-  ADR 0027.
-
-**Evidence.**
-
-- `Workers::Commit` copies every change set, byte for byte, into
-  `kept.payload` (`src/remote/workers.cc:1756-1764`), beside the host
-  copies it was written from and the copy of the stage `AdvanceStage`
-  applies it to (`:1765`), whether or not any worker receives it.
-- `Workers` does not answer a copy request: it is not waited for
-  (`src/delegate/render_pass.cc:385`, `include/umbra/remote/workers.h:281`)
-  and writes its host film once, when the product ends.
-  `docs/architecture.md` says so: "their blocks in flight are not in it".
-
-**Why it matters.** For larger scenes, the first commit of a coordinator
-peaks at the host copies, the kept bytes and the copy of the stage, besides
-each of its own devices' render data. For clusters where the workers do
-most of the work, and always with `--devices=none`, a crash loses every
-pass of every product that is rendering, whatever the checkpoint interval:
-the checkpoint protects only products already merged.
-
-**Proposed change.** Keep a change set once: apply it to the copy of the
-stage and write late change sets from the copy, or keep the bytes and
-build the copy lazily for the first late worker. For checkpoints, have a
-worker send its film when its coordinator asks, as ADR 0022 already
-describes for a display. The first is a **two-way door**; the second adds
-a message, so decide it with finding 3.
-
-### 8. The rule of ADR 0017 is kept by convention, and has drifted
+### 9. The coordinator keeps a composed stage for the whole run
 
 - **Severity:** medium. **Status:** verified.
-- **Concerns:** ADR 0017 ("Who calls what"); `src/ext/README.md`;
-  `docs/architecture.md` §5 and §8.
+- **Evidence:**
+  - `src/coordinator/coordinator.cc:2701` opens the stage through
+    `Scene::Open`, whose `OpenStage` loads payloads by default
+    (`include/umbra/ext/usd/stage.h:52-53`). The `Run` keeps it and reads
+    the settings from it at every frame:
+    `src/coordinator/coordinator.cc:2210-2212`.
+  - The app has already opened the same stage without payloads for the
+    plan: `src/delegate/session.cc:733-737`. The forked render node opens it
+    a third time.
+  - GLOSSARY, *Coordinator*: "holds no scene". It holds no render data, but
+    it holds a composed `UsdStage`.
+- **Why it matters:** on a large stage a local render composes it twice
+  with payloads, in two processes, and the coordinator keeps its copy
+  resident while the render node needs the memory. Its composition is also
+  what delays the accept of finding 1. ADR 0035 rejected shipping change
+  sets partly because "a scene too large for one machine's memory cannot
+  render at all".
+- **Proposed change:** have the coordinator read every frame's settings and
+  the layers' digests up front, with payloads loaded only for the prims the
+  settings need, as `ReadRenderPlan` does, then drop the stage. Whether the
+  identity can be computed without loading payloads is an open question
+  (section 5). Two-way door.
+- **Since the last review:** finding 7 of the review of commit `8bf805a`
+  was a coordinator holding the stage three times. ADR 0035 removed that
+  copy; the composed stage is what remains of it.
 
-**Evidence.**
+### 10. A film is planes of floats folded float by float; the decided vars are not
 
-- ADR 0017 declares three exceptions: Hydra's headers in the render
-  delegate, Embree's API in the CPU device, OptiX's device intrinsics in
-  the GPU's programs. `CONTRIBUTING.md:512-517` repeats "The three
-  exceptions".
-- The render delegate calls OpenSubdiv's API directly: eleven headers of
-  `opensubdiv/far`, `bfr` and `sdc` (`src/delegate/subdivision.cc:67-77`),
-  and links `OpenSubdiv::osdCPU` (`src/delegate/CMakeLists.txt`). The
-  OpenSubdiv bridge only routes diagnostics: "This bridge only connects
-  OpenSubdiv's process-wide diagnostics to umbra's log"
-  (`include/umbra/ext/opensubdiv/opensubdiv.h:8-11`). No document declares
-  this exception.
-- The render delegate includes OpenUSD beyond Hydra: `usd/usd`,
-  `usd/usdRender`, `usd/usdGeom`, `usd/usdShade`, `usd/ar` in eight files.
-  It reads the stage itself (`src/delegate/session.cc:842-884`,
-  `:1148-1174`), resolves and opens assets through Ar
-  (`src/delegate/ies_profile.cc:67`, `:158`) and opens images through Hio
-  (`src/delegate/material.cc:884`). `src/ext/README.md:94-96` allows
-  "OpenUSD's"; ADR 0017 allows Hydra's, and sends "anything that can fail on
-  OpenUSD's side" through the bridge.
-- `device` includes OpenQMC, which has no bridge and no declared exception
-  (`include/umbra/device/sampler.h:109`, `src/device/CMakeLists.txt`).
-- The Embree bridge depends on `device`
-  (`src/ext/embree/CMakeLists.txt`,
-  `include/umbra/ext/embree/conversions.h:27`), and the CPU device on the
-  bridge. The graph is acyclic, but `docs/architecture.md` §5 draws `ext`
-  under `device`, and a bridge that converts light shapes holds some of
-  the device's knowledge.
+- **Severity:** medium. **Status:** verified for the interface; the strain
+  is a reading of ADRs not yet built.
+- **Evidence:**
+  - `include/umbra/coordinator/film_fold.h:124-129`: a fold takes "`bytes`
+    of float32 means" and fails when a chunk "splits a float".
+    `docs/architecture.md`, *The fold, double-buffered*: "Each chunk folds
+    ... float by float".
+  - ADR 0043 keeps, per pixel, K pairs of an ID and its coverage and folds
+    them by matching IDs and keeping the K highest. ADR 0051 folds deep
+    entries the same way. ADR 0044 replaces one count of passes per film
+    with a count per pixel, and sends a mask with the blocks.
+  - `src/coordinator/coordinator.cc:474` reserves two films per product for
+    the run; ADR 0052 lifts the limit of four channels per var.
+- **Why it matters:** the fold, the partial films' chunks, the checkpoint's
+  parts and the display all assume that any float of a film is a mean that
+  folds alone. Ranked entries fold per pixel across several floats, so a
+  chunk boundary must not split a pixel's entries, and per-pixel counts
+  change the weight of every fold. Cryptomatte (#574) and variance (#616)
+  are in 0.4.0. The coordinator's memory also grows: two films of every
+  channel per product, where 16 wavelength bands or 6 Cryptomatte pairs
+  multiply a var.
+- **Proposed change:** before #574, give each var of a film a fold kind
+  (mean, ranked entries) in `render`'s layout, and have chunks end on a
+  pixel of a var. Decide then whether the weight is per film or per pixel,
+  since ADR 0044 needs the second. One-way door once checkpoints of the new
+  layout exist; cheap now.
 
-**Why it matters.** "Nothing stops a module from including a dependency's
-headers but review" (ADR 0017). Three documents now state three different
-rules, so review has no single rule to apply, and the integrator will add
-OSL, OpenImageIO textures and OpenVDB to the devices, where the same
-question returns.
-
-**Proposed change.** Write the exceptions once, in a revision of ADR 0017:
-either OpenSubdiv joins them, as Hydra did and for the same reason, or
-`subdivision.cc`'s calls move behind the bridge. Then check the rule: a
-forge check that lists the third-party includes of each module against an
-allow-list costs little and ends the drift. Move the light-shape
-conversion out of the Embree bridge into the CPU device. **Two-way door.**
-
-### 9. `apps/umbra` holds logic that is not glue, where the policy is to write no tests
+### 11. The protocol version has three rules, and what really is frozen is not listed
 
 - **Severity:** medium. **Status:** verified.
-- **Concerns:** `tests/CMakeLists.txt:5` ("only glues the modules together
-  and has no tests"); ADR 0023 ("The report's schema is a contract"),
-  ADR 0026, ADR 0030.
+- **Evidence:**
+  - ADR 0031: "The protocol's version stays 1". ADR 0038: "The exchange
+    adds three messages to the handshake, so the protocol version is 3".
+    ADR 0040: "the field changes the protocol without a new version".
+  - `include/umbra/cluster/message.h:33-42`: "the version still changes
+    when no message of a run crosses unchanged", and `kProtocolVersion = 3`.
+    `CONTRIBUTING.md`, *Compatibility policy*, says it is 2.
+  - What cannot change is the greeting:
+    `include/umbra/cluster/connection.h:47-56`, "their layout must stay the
+    same in every build for two builds to refuse each other".
+  - A checkpoint carries no format version; a resume demands the same
+    version and commit: `src/resume/resume.cc:382-391`.
+  - `umbra render --dry-run` prints an object with no version field, which
+    penumbra reads: `apps/umbra/commands/render.cc:453-461`.
+- **Why it matters:** the version is no longer tied to the major version
+  (ADR 0031 rejected that rule), so the protocol costs no release. What it
+  costs instead is that every machine of a cluster, and every resume, needs
+  the same commit: a patch release cannot resume a suspended run, which
+  penumbra works around by pinning a job's image. With three statements of
+  when the number moves, nobody can tell whether a change needs a bump, and
+  discovery filters on it (`proto` in the TXT record). The formats that do
+  outlive a build are few and unlisted: the greeting's layout, the mDNS
+  service type and TXT keys, the run directory's file names, the stats
+  schema, and the dry-run line that penumbra, of another process, parses.
+- **Proposed change:** one ADR that supersedes the three statements: either
+  the version is frozen and only the build decides, or it names the rule in
+  `message.h`. List the frozen formats in `docs/architecture.md`, and give
+  the dry-run line a `schema` field as the stats file has. The greeting's
+  layout and the mDNS names are one-way doors already; the rest is two-way.
 
-**Evidence.** Of about 8,500 lines in `apps/umbra`:
-
-- the checkpoint's file layout and its reading back, with the run's
-  identity and the refusal of a run that changed
-  (`apps/umbra/checkpoint.cc`, 362 lines; `apps/umbra/resume.cc`, 398);
-- the report's schema (`apps/umbra/stats_report.cc`, 585 lines);
-- tev's protocol over a socket of its own (`apps/umbra/tev.cc`, 460
-  lines);
-- the frames of `--frames` and `--step`, and the rate as a fraction
-  (`apps/umbra/frames.cc`, 262 lines);
-- the emptying of a run directory, `std::filesystem::remove_all` on each
-  entry (`apps/umbra/run_directory.cc:63-71`).
-
-`tests/umbra/` went with #412, and with it the checkpoint's tests and the
-cluster test of processes that ADR 0024's "Testing" section still describes.
-
-**Why it matters.** This is the code that decides whether hours of render
-are resumed or refused, what a script reads, and which files `--overwrite`
-deletes. The decision to test only `src/` is sound for glue; these are
-modules with interfaces of their own that happen to sit beside `main`.
-
-**Proposed change.** Move them under `src/`, where the existing policy
-tests them: a module for a run's files (run directory, checkpoint file,
-report), and tev's display beside the other outputs. `apps/umbra` keeps
-the commands, their options and the order of calls. **Two-way door.**
-
-### 10. On the CPU, the hot path reads memory that is not the device's, and the checked region is a row, not a batch
-
-- **Severity:** low today, medium once the integrator reads more per
-  sample. **Status:** the reads and the annotation are verified; whether
-  oneTBB allocates or waits inside a batch is suspected.
-- **Concerns:** ADR 0003, ADR 0013; `docs/architecture.md` §8, "The hot
-  path".
-
-**Evidence.**
-
-- `CpuDevice::Render` makes `camera` and `layout` on the stack of the host
-  thread that drives it, before it enters the arena
-  (`src/device/cpu/cpu_device.cc:143-151`), and hands their addresses to
-  the batch (`:165`, `:170`). `BatchJob job` is on the same stack and every
-  worker reads it (`src/device/cpu/render.cc:153-168`).
-- `CpuDevice::State` is allocated by the constructor
-  (`src/device/cpu/cpu_device.cc:102`), on the thread that creates the
-  devices, not on the node. `Intersect` and `BaseColorOf` read it per ray
-  (`:177-195`).
-- The effect `[[clang::nonblocking]]` is on the row's lambda; the batch's
-  lambda and `tbb::parallel_for` are not annotated
-  (`src/device/cpu/render.cc:166-168`). ADR 0003 defines the hot path as
-  "a batch, from its first pixel to its last".
-- No `__rtsan::ScopedDisabler` exists in `src/`, `include/` or `apps/`:
-  ADR 0003's known exception, OpenImageIO's texture cache, has no code yet.
-- A device also touches, once per batch, the counter's stop flag, the
-  progress and the copy request (`include/umbra/device/device.h:409`,
-  `:498`, `:681`); the file's own comment still says the counter "is the
-  only data the devices share" (`:46-47`).
-- With a display, a device copies its whole film to the host after every
-  batch (`include/umbra/device/device.h:682-690`), under a lock the
-  display's merge holds for a whole film
-  (`src/delegate/render_pass.cc:180`); the display reads every 250 ms.
-
-**Why it matters.** The reads are a few cache lines and cost nothing
-measurable now. They are still what ADR 0013 forbids, on the path the
-integrator will make hundreds of times longer per sample, and nothing
-checks the rule: placement is logged for the film and the sampler's cache
-only.
-
-**Proposed change.** Copy what a batch reads into the device's own state,
-allocated on its arena, the state included. Annotate the batch, or say in
-ADR 0003 that the scheduler's work between rows is outside the hot path.
-Copy a film for a display when the display asks, as a checkpoint does with
-its copy request, rather than after every batch: one mechanism instead of
-two. **Two-way door.**
-
-### 11. Two encodings of the change set and one ABI version are kept in step by hand
+### 12. An exception can cross into modules built without them
 
 - **Severity:** low. **Status:** verified.
-- **Concerns:** ADR 0013 ("The GPU module").
+- **Evidence:**
+  - The delegate catches at its edge only around the sync:
+    `src/delegate/session.cc:654-661`. `ReadRenderPlan` calls OpenUSD with
+    no `try` (`src/delegate/session.cc:733-759`) and is called from
+    `apps/umbra`, which is built without exceptions.
+  - `src/core/cpu_topology.cc:218-220` iterates a
+    `fs::directory_iterator` in a range-for: its constructor takes the
+    `error_code`, its increment throws.
+  - `apps/umbra/commands/render.cc:657` calls the throwing overload of
+    `std::filesystem::absolute`.
+  - ADR 0017: the delegate "catches every exception at its edge". ADR 0032,
+    rule 2: "no exception enters umbra's code".
+- **Why it matters:** in a module built with `-fno-exceptions` an exception
+  ends in `std::terminate`, not in an `Error` the caller reports once.
+- **Proposed change:** wrap each public function of the delegate in the
+  same catch as the sync, and use the `error_code` overloads in the two
+  other places. Two-way door.
 
-**Evidence.**
+### 13. A module sees more headers than its dependencies, and one edge is drawn backwards
 
-- `kModuleAbiVersion` is 7, with "Bump it whenever ModuleApi or
-  ModuleStatus changes, or a type of the change set ... does"
-  (`include/umbra/device/gpu/module_abi.h:42-46`). No static check ties it
-  to a layout; the loader compares the integer.
-- The types of the change set are walked field by field in the wire
-  encoder and decoder (`src/remote/change_set_wire.cc`), in the diagnostic
-  device (`src/device/diagnostic_device.cc`), in the CPU device's copies
-  and in the GPU's.
-- The CPU and GPU devices each have their own text for an id fault
-  (`src/device/cpu/commit.cc:87-103`,
-  `src/device/gpu/backend/held.cc:43-59`), their own colour tables and
-  their own count of held bytes. The CPU applies the ids of
-  `changes.textures` (`src/device/cpu/commit.cc:134-137`); the GPU backend
-  never reads `changes.textures`, and keeps only the ids its lights refer
-  to (`src/device/gpu/backend/light.cc:49-51`).
+- **Severity:** low. **Status:** verified.
+- **Evidence:**
+  - `cmake/UmbraModules.cmake:112` links every dependency `PUBLIC`, so a
+    module sees the headers of its dependencies' dependencies.
+    `docs/architecture.md`, *Level 1*: each module "sees only the headers
+    of the modules it depends on".
+  - `forge/modules.py:31-42` checks cycles and one rule, the coordinator's
+    apartness.
+  - `delegate` depends on `remote`: `src/delegate/CMakeLists.txt:72`,
+    `include/umbra/delegate/node_stage.h:34`. The diagram of
+    `docs/architecture.md`, *Level 1*, draws `remote` driving the devices
+    "through delegate".
+- **Why it matters:** the rules the documents state (no OpenUSD type below
+  the delegate, `device` on no bridge) hold today, as a grep shows, by
+  review alone. The renderer depending on the network service is the edge a
+  reader least expects.
+- **Proposed change:** add to `APART` the rules the documents already
+  state. Move the 70-line adapter `SessionStage`
+  (`src/delegate/node_stage.cc:40-108`) to `apps/umbra`, which wires both
+  modules already, so that `delegate` no longer depends on `remote`.
+  Two-way door.
+- **Since the last review:** that the rule on who includes what is kept by
+  review alone stands since the review of commit `8bf805a` (its finding 8).
+  ADR 0032 has since replaced the rule it found broken with one the code
+  keeps.
 
-**Why it matters.** Adding a field to a prim means editing five walks, and
-forgetting one compiles. The GPU and the CPU already differ on textures.
+### 14. Between two batches a device takes a lock every device shares, and may send on the socket
 
-**Proposed change.** One description of each change-set type's members,
-from which the wire, the diagnostic digest and a layout hash for the ABI
-version are written. Share the id-fault text and the held-prims helpers in
-`device`. **Two-way door.**
+- **Severity:** low. **Status:** verified for the code; the cost is
+  suspected, not measured.
+- **Evidence:**
+  - After every batch each device takes the render node's one lock:
+    `src/remote/render_node.cc:435-437`.
+  - A device's take can post a block request, and a post sends on the
+    caller's thread when no film is going:
+    `src/remote/render_node.cc:464-478`, `src/remote/outbox.cc:30-39`.
+  - `include/umbra/device/host_film.h:66`: "The devices never wait for the
+    host".
+- **Why it matters:** ADR 0003 allows locks between batches, so no rule is
+  broken. But the claim that devices never wait is no longer true on a
+  render node, and a send that stalls holds a device's thread, on a CPU
+  device inside its arena.
+- **Proposed change:** post requests to the outbox's thread rather than
+  sending from the device's, and measure the lock under `forge bench`
+  before changing it. Two-way door.
 
-### 12. Simplifications
+### 15. Mechanisms left over from superseded designs
 
-- **Severity:** low. **Status:** verified unless marked.
+- **Severity:** low. **Status:** verified, each at the lines cited.
+- **Evidence and proposed change**, each a two-way door:
+  - `BlockFeed` measures its devices' rate and asks for blocks
+    (`include/umbra/remote/blocks.h:112-122`,
+    `src/remote/blocks.cc:245-267`), but production gives it a requester
+    that does nothing (`src/remote/render_node.cc:145`), since the
+    coordinator sizes blocks (ADR 0040) and `FrameFeeds` asks. Remove the
+    requester and the rate.
+  - `render::MergeStatistics` and `render::MergeOf`
+    (`include/umbra/render/frame_statistics.h:339`,
+    `src/render/report_json.cc:169`) have no caller: no render node merges
+    into render buffers since ADR 0035. GLOSSARY, *Phase*, still lists the
+    merge.
+  - A checkpoint may hold two frames in progress
+    (`src/resume/resume.cc:413-416`), which ADR 0036 ended; the coordinator
+    writes one (`src/coordinator/coordinator.cc:871`).
+  - `ConnectionRole` has one value
+    (`include/umbra/cluster/connection.h:57-62`). It must stay on the wire;
+    the enum and its name function need not.
+  - `RunRequest::writing` has no production user
+    (`apps/umbra/commands/render.cc:662`).
+  - `device::PassCounter` serves two users through disjoint halves: the
+    coordinator's ledger uses its count
+    (`include/umbra/coordinator/pass_ledger.h`), a device its fed batch loop
+    (`src/delegate/render_pass.cc:323`). Two types would each be simpler.
+  - `include/umbra/coordinator/` publishes nine headers; production code
+    outside the module includes two, `coordinator.h` and `frame_report.h`
+    (`apps/umbra/commands/render.cc`, `apps/umbra/stats_report.h`). The rest
+    are public for the tests' sake, as is `cluster`'s in-memory transport,
+    which no production code includes.
+  - The OSL and OpenVDB bridges are still used only to initialize the
+    libraries and list a batch width (`apps/umbra/commands/command.cc`,
+    `apps/umbra/devices.cc`). This stands since the review of commit
+    `8bf805a` (its finding 12); it is a decision ahead of its code, which
+    the release image carries meanwhile.
 
-- **The diagnostic device is a validator shaped as a device.** It renders
-  nothing (`src/device/diagnostic_device.cc:1766-1770`), is created only
-  when the device component logs at debug, and costs the interface
-  `IsCounted` and a film slot per product. Run it as a check of the change
-  set in the committer instead; the devices listed then no longer depend
-  on the log level.
-- **Three polls where an event exists.** The stop watch polls the run
-  control every 20 ms (`src/delegate/frame_render.cc:101`, `:1139-1152`), a
-  device that waits for a frame polls `Workers` every 20 ms (`:106`,
-  `:1003`), and a checkpoint polls the films every 5 ms
-  (`src/delegate/frame_progress.cc:55`, `:215-217`). The first is forced by
-  the signal handler; the other two have a condition variable on the other
-  side.
-- **Bridges ahead of their users.** `ext::osl` and `ext::openvdb` are
-  initialized (`apps/umbra/commands/command.cc:55-59`) and otherwise used
-  only to list a batch width (`apps/umbra/devices.cc:141`). They are
-  decisions that precede code, which is allowed; the release image carries
-  both libraries meanwhile.
-- **`RenderProducts`** (`src/delegate/frame_render.h:250-253`) wraps a
-  pipeline of one frame; only `tests/delegate/frame_render_test.cc` calls
-  it.
-- **`FilmMirroring` and `CopyRequest`** are two ways to ask a device for a
-  copy of its film (finding 10).
+### 16. Three bridges hold decisions that are umbra's
+
+- **Severity:** low. **Status:** verified at the lines cited; the wider
+  account of each bridge is a subagent's.
+- **Evidence:**
+  - `include/umbra/ext/mdns/records.h:93` fixes umbra's service type,
+    `_umbra._tcp.local.`, in the bridge.
+  - `src/ext/usd/render_settings.cc:68-70` names `umbra:samplesPerPixel`,
+    and `:244-248` words a command-line error ("give --settings, or
+    author...").
+  - `src/ext/oiio/oiio.cc:222-240` and `:612-627` are the same
+    write-then-rename twice.
+  - ADR 0017: "A bridge decides nothing about how umbra renders."
+- **Why it matters:** `discovery`, `render` and `resume` are where a reader
+  looks for these decisions. Each is small; together they are how the OIDN
+  and USD bridges once grew into what ADR 0017 undid.
+- **Proposed change:** pass the service type, the attribute's name and the
+  wording in from the module that owns them, and keep one rename. Two-way
+  door.
+- **Since the last review:** bridges that hold umbra's logic stand since
+  the review of commit `8bf805a` (its finding 8), in other bridges than the
+  ones it named.
 
 ## 3. Documents to update
 
-| Document | What is stale or contradicted | Change |
-| --- | --- | --- |
-| `README.md:624-625` | "If a worker fails ... the render fails with an error that names it." The code returns its passes and goes on (`src/remote/workers.cc:1094-1119`), as `docs/architecture.md` and `src/remote/README.md` say. | Rewrite the paragraph. |
-| `docs/architecture.md` §4, row "A frame renders in sample passes" | Cites ADRs 0014 and 0015, both superseded, beside 0021. | Cite 0021 and 0027. |
-| `docs/architecture.md` §5, "inside the render delegate" (`:220`) | "The render pass creates the render buffers": the render task does (`src/delegate/render_task.cc:103-117`), as `src/delegate/README.md` says. | Correct the sentence. |
-| `docs/architecture.md` §6 (`:619`, `:668`) | "frame in flight", which `GLOSSARY.md` says to avoid. | Say frame in progress. |
-| `docs/architecture.md` §8, "Threads" | Omits the checkpoints' thread, the stop watch, the progress's timer and the thread of `Workers` that sends rebuilds. | List them. |
-| `docs/architecture.md` §5, Level 1 | Draws `ext` under `device`; `ext::embree` depends on `device`. Says `core` holds "safety macros"; it also holds the system's figures, the version and build information and number formats (`include/umbra/core/`). | Redraw or fix the dependency (finding 8); complete the row. |
-| `docs/architecture.md` §8, "Bridges" | "Only the bridges and the render delegate" call libraries, without the exceptions. | Point at the revised ADR 0017. |
-| ADR 0001 | "All parallel work ... runs on one oneTBB thread pool": libaom encodes on threads of its own (`src/movie/encode.cc:511-514`), as ADR 0028 decides. Neither names the other. | Add "revised by 0028" and the exception. |
-| ADR 0007 | Reads as built: spectral transport, the uplift table, a film in CIE XYZ, `chromaticities`. None is; the code says a color "has no spectral kind" (`include/umbra/device/render_data.h:173-175`). | Mark what is decided and not built, as the README's Status does. |
-| ADR 0008 | "The OpenUSD bridge translates it": the render delegate does (`src/delegate/material.cc`). "A MaterialX bridge generates OSL": there is none. No header for 0017. | Add the header line; mark the compile as not built. |
-| ADR 0017, `CONTRIBUTING.md:512-517`, `src/ext/README.md` | The ADR's module table lists five modules; `core`, `cluster`, `discovery`, `remote` and `movie` are missing. The three documents state three sets of exceptions, none of which matches the code (finding 8). The README describes eight of the thirteen bridges. | Supersede with an ADR that states the exceptions once and how they are checked; have the other two point at it. |
-| ADR 0022 | "The control connection carries ... the frame parameters ... the progress"; "films workers send as they render" for a display. Neither is in the messages. Carries no header for 0024 or 0027. | Add the header lines; mark the display's films as not built, or drop them. Revise with the ADR of finding 3. |
-| ADR 0024 | It has no header at all. "The snapshot [is] as of the last commit": it is as of the oldest frame in progress (`GLOSSARY.md`, ADR 0027). "The host copies are freed after each commit" (`:90`). "The coordinator starts rendering ... without waiting for workers": its first commit waits up to 5 s for the joins on their way (`src/remote/workers.cc:148`, `:1729`). "The run is lost: the operator starts it again, with `--frames`": ADR 0026 resumes it. Its "Testing" section describes a test of processes on a dummy interface, as its own CI job: it went with #412; a macro benchmark on a veth pair remains. | Add "revised by 0026 and 0027", correct the sentences, and rewrite "Testing" to what runs. |
-| ADR 0025 | "A worker ... sends its hints with the figures of its render product": no message carries hints; the coordinator evaluates the workers' rules from its side. "A value only when the value follows from what umbra measured": the network hint prints the buffer umbra asks for, a constant sized for an assumed link (`src/delegate/hints.cc:358-362`). | Mark the first as not built; decide the second. |
-| ADR 0013, `GLOSSARY.md:28`, `include/umbra/device/change_set.h:7`, `src/delegate/host_copy.h:34-35` | "The prim is its only owner, from the sync to the end of the commit", "live until the commit returns": the host copies live until every device has committed the frame, and are freed before the next sync (`src/delegate/session.cc:923-930`). `src/delegate/hydra.h:49-52` and `docs/architecture.md` §8 have it right. ADR 0013 also lists ids for instancers, which have none (`include/umbra/device/change_set.h:186-192`), and says "the change set carries the compiled shader" and texels: it carries networks and paths. | Revise the lifetime in the four places; mark materials and textures as decided, not built. |
-| ADR 0012 | "For each frame, the CLI: sets the time ... runs `HdEngine::Execute` ... which ... executes the render pass" and "umbra's `HdRenderPass` runs the integrator": the session runs the engine, the render pass only prepares a product, and the devices render on the frame pipeline's threads after `Execute` returns. "Asset paths ... are resolved by Ar inside the bridge": the delegate resolves them. No header for 0021 or 0027. | Add the header lines and correct the three sentences. |
-| ADR 0021 | No header for 0026, which replaced "resets to zero for each product" and "its count of passes" with a counter of the missing passes and pass ranges. "The render pass starts [the display's thread] as the product starts": it starts when the product is the oldest not finished. "Mirror" is `HostFilm` in the code. | Add the header line. |
-| ADR 0026 | No header for 0027, under which a checkpoint holds two frames. The identity is said to hold "every option of the command that changes an image" (`:92`): it holds the version, commit, scene, settings, layers and files (`apps/umbra/checkpoint.cc:169-175`), and no option. | Add the header line; either store the options or say none changes an image. |
-| ADR 0027 | "moves to N+1 again from N+1's snapshot": the code commits the change sets kept after N again (`src/remote/workers.cc:2369-2389`). Says nothing of the product's identity across the seam. | Correct the sentence; record finding 1's decision. |
-| ADR 0003 | Defines the hot path as a batch; the checked region is a row (finding 10). | Decide and say which. |
-| `include/umbra/device/device.h:46-47`, `:841-849` | "the only data the devices share"; the contract of `Device` with its exception. | Follow findings 4 and 10. |
-| `GLOSSARY.md` | No entry for *stint*, *ledger*, *committer*, *session* or *batch*, which `docs/architecture.md` uses. *Block of passes* says a worker's devices take batches "from a counter of its own": it is a feed over the blocks (`include/umbra/remote/blocks.h`). *Phase* omits the checkpoint's write and the two of `umbra encode`. | Add the entries and correct the two. |
-| `CONTRIBUTING.md`, "Repository layout" | "`tests/<module>/` ... mirroring the module tree of `src/`": the bridges have no tests of their own. | Say so. |
-
-Superseding ADRs proposed: one for 0017 (finding 8); one that revises 0022
-on how the protocol grows and what the greeting carries (finding 3).
-ADR 0011 is still to be written (#101).
+- **`docs/architecture.md`, section 1 and 4:** the quality goals cite ADR
+  0009, which ADR 0041 supersedes. Say that linking is decided and not
+  built, and cite 0041.
+- **`docs/architecture.md`, *Level 1* diagram:** draw `delegate` depending
+  on `remote` (finding 13), and correct "sees only the headers of the
+  modules it depends on".
+- **`docs/architecture.md`, *A render*:** "a test holds what it reads equal
+  to what the delegate commits" covers the reader, not the coordinator's
+  conversion (finding 8). "A child that dies is a render node lost" holds
+  only once accepted (finding 1).
+- **`docs/architecture.md`, *Resuming a run*:** the cut of a block at a gap
+  is cited to `include/umbra/device/pass_counter.h`; the ledger that uses it
+  is `include/umbra/coordinator/pass_ledger.h`.
+- **`docs/architecture.md`, *Frames one after another*, and ADR 0036:**
+  mark "sits the frame out" as decided and not built (finding 6). ADR 0036
+  also cites `delegate::FrameCommit::kWhenAsked`, which does not exist.
+- **`docs/architecture.md`, *The hot path*:** it says a device's functions
+  are nonblocking "Within a batch of sample passes, from its first pixel to
+  its last". ADR 0003 now draws the hot path at the row, and the code marks
+  the row (`src/device/cpu/render.cc:87-88`). The review of commit `8bf805a`
+  raised the gap (its finding 10); the ADR was revised, this section was
+  not.
+- **`docs/architecture.md`, *Safety*, and `CONTRIBUTING.md`, *Fuzz
+  targets*:** drop "change sets", and count three parsers (finding 7).
+- **`docs/architecture.md`, section 7:** the penumbra image's arm64 build
+  runs under QEMU, against ADR 0029's "Neither the images nor the CI use
+  QEMU". Revise ADR 0029 to exempt an image that compiles nothing.
+- **`CONTRIBUTING.md`, *Compatibility policy*:** `kProtocolVersion` is 3,
+  not 2. Propose a superseding ADR for ADRs 0031, 0038 and 0040 on when the
+  version moves (finding 11).
+- **ADR 0013:** "When a commit fails on any device ... the render stops",
+  and its rejected option "A device dropped from the render when its commit
+  fails", are overtaken by ADR 0036 without a note in either header.
+- **ADR 0025:** "A worker's hints are decided and not built" is overtaken:
+  the coordinator evaluates the rules on each render node's figures
+  (`docs/architecture.md`, *Figures*). Add the revision note.
+- **ADR 0032:** its table "lists the modules there are today" without
+  `coordinator`, `render` and `resume`'s present role, gives `delegate` the
+  denoise and `Display`, and describes `remote` as "the coordinator's
+  workers as a device". Note that ADR 0035 revises it.
+- **ADRs 0041 and 0045:** both say what "the Scene" holds, a term ADR 0012
+  removed and GLOSSARY avoids. Say render data.
+- **ADRs 0041 to 0052:** each decides something not built. Only some say
+  so. Add the line ADRs 0007, 0008 and 0013 use: decided and not built.
+- **ADR 0011:** absent; issue #101 will record it. Until then the documents
+  cite no decision for the integrator's structure.
+- **GLOSSARY, *Phase*:** drop the merge (finding 15). **GLOSSARY,
+  *Coordinator*:** "holds no scene" needs finding 9 settled.
+- **`include/umbra/remote/liveness.h:15-17`:** true of one end only
+  (finding 4). **`include/umbra/device/host_film.h:66`:** finding 14.
+- **`src/cluster/README.md`, `src/remote/README.md`,
+  `include/umbra/remote/blocks.h`:** a subagent reports text of the two
+  connections and of `kBlockTime`, from before ADRs 0037 and 0040
+  (*suspected*).
 
 ## 4. What is working well
 
-Do not break these while fixing the findings.
-
-- **The lock discipline.** `Workers`, `FrameSchedule`, `FrameProgress` and
-  `HostFilm` annotate what each lock guards and what each function
-  requires; `stage_mutex_` before `mutex_` is stated and kept; a member's
-  outbox is filled under the lock and sent outside it. No thread is
-  detached, and none outlives the object it reads.
-- **The pass counter.** One atomic add per batch, on a cache line of its
-  own, with the returned ranges beside it rather than in it. Findings 1 and
-  4 are about what names a product, not about this.
-- **`cluster` and `discovery` are deep.** A small interface hides framing,
-  partial reads, the handshake and pairing; three adapters (TCP, memory,
-  replay) make the seam real; the mDNS state machines take time and
-  messages as arguments. The joins, leaves and failures of `remote` are
-  tested over memory, with a clock the test steps.
-- **Framing checks before it allocates**, and decoders check counts against
-  the bytes left.
-- **Devices share single-source code**, and both apply ids and plan
-  acceleration updates through the same functions.
-- **`docs/architecture.md` moved with the code**: ADR 0027's frames in
-  progress were documented in the PR that built them.
-- **Errors as values**, reported once by the caller that gives up.
+- **The `Device` interface is deep.** Four methods, `name`, `Commit`,
+  `last_commit` and `Render` (`include/umbra/device/device.h`), hide Embree,
+  CUDA and OptiX. More device kinds fit behind it unchanged.
+- **There is no remote device any more, and nothing of one is left in the
+  interface.** Since ADRs 0035 and 0037 a render node is a process, not a
+  `Device`: the rest of umbra sees devices of one machine only, and the
+  network is the coordinator's and `remote`'s alone. The seam between a
+  render node's service and its renderer, `remote::NodeStage`, is real: one
+  adapter over the session, and the tests' fakes.
+- **A device renders from its own memory.** A subagent compared every span
+  of `render_data.h` with the CPU device's copies and found each deep-copied
+  (*suspected*, not re-read here). The commit blocks the host until every
+  device has committed (`src/delegate/session.cc:710-711`), so the next sync
+  never overlaps a commit.
+- **The hot path is marked where ADR 0003 draws it.** The row is
+  `[[clang::nonblocking]]` (`src/device/cpu/render.cc:87-88`), and no code
+  disables the check.
+- **One shape for a local and a cluster render.** The fork, the loopback and
+  the one connection make a laptop exercise what a cluster runs. Findings 1
+  to 4 are all at the ends of that one path, so each fix lands once.
+- **The coordinator links no Hydra and no device backend**, and a lint keeps
+  it so. No header of `core`, `device`, `render`, `resume`, `cluster`,
+  `remote`, `coordinator` or `discovery` includes OpenUSD.
+- **Losses are accounted for.** A pass is held in the ledger until a film
+  holding it has folded, and the double buffer makes a film dropped halfway
+  cost nothing. A subagent found the lock orders of the render node
+  consistent and every message bounded before it allocates (*suspected*).
+- **The protocol is internal to a build.** Adding a field, as ADR 0040 did,
+  costs no release.
 
 ## 5. Open questions
 
-1. **Does a major's promise cover the image, or only the bytes?** If a
-   coordinator and a worker of different releases must render the same
-   pass alike, something has to prove it at the handshake. If not,
-   `README.md:630` promises too much.
-2. **Must a worker see the coordinator's file system?** Shaders and
-   textures cross as paths today. ADRs 0013 and 0022 say they will cross
-   as compiled shaders and texels; when, relative to 1.0?
-3. **Is finding 2's window reachable in practice?** It needs a halt within
-   a few lock acquisitions of a commit, on a frame of two or more
-   products. A test that halts as each device commits would settle it.
-4. **Does AddressSanitizer run a test with a coordinator's own devices,
-   workers, and two products?** If it does, finding 1 should already fail
-   it, and the reading is wrong somewhere; if not, that is the test to
-   add.
-5. **How large is a film at the planned render vars?** `kMaxFilmPlanes` is
-   16 (`include/umbra/device/film.h:79`). A device's film, its host film
-   and the render buffers each hold the data window per plane, and two
-   frames' products may be in progress at once.
-6. **Is NUMA placement real for small allocations?** Placement rests on
-   the thread's memory policy at first touch; the C library reuses pages
-   already touched, and oneTBB's threads move between arenas. Only the
-   film and the sampler's cache are logged. *Suspected*, not measured.
-7. **What does a CPU device do when oneTBB does not list its node?** The
-   arena is then unconstrained while memory stays bound; two CPU devices
-   would share every core. *Suspected.*
-8. **What holds a worker failed when its devices hang but its heartbeat
-   runs?** The heartbeat is a thread of its own, by decision (ADR 0024),
-   and the wait for a product's films has no timeout
-   (`src/remote/workers.cc:2030`). *Suspected*: such a worker holds the
-   product for ever.
-9. **Where does ADR 0011 leave the hot path?** The wavefront integrator
-   (#100 to #105) decides queues, per-thread scratch memory and the
-   texture cache's exception; findings 3, 4, 10 and 11 are cheaper to
-   settle before it than after.
+- Does the coordinator need payloads loaded to compute the stage's identity,
+  or do the layers a render node uses follow from the unloaded stage
+  (finding 9)?
+- How long does the coordinator take to reach its accept on a production
+  stage, against the child's 5 s (finding 1)? A measurement settles how
+  often the hang occurs today.
+- Is the film's weight per film or per pixel once adaptive sampling lands
+  (ADR 0044), and does a checkpoint written before that still resume
+  (finding 10)?
+- Should a patch release resume a checkpoint? ADR 0031 says no build may
+  share a film with another; a rule narrower than "same commit" would need
+  the "render revision" that ADR rejected.
+- The integrator is a placeholder. The wavefront path tracer (#100, #102)
+  will add queues and per-thread scratch memory to every device; whether
+  the commit's figures and the "frame does not fit" check cover that memory
+  cannot be settled before ADR 0011 exists.
+- ADR 0054 rejects clusters as tasks "for now" because one thread of the
+  coordinator folds every film. Whether that thread, which also sends the
+  heartbeats (finding 4), is the limit of a cluster's size has no
+  measurement in the repository.
