@@ -8,6 +8,14 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Fixed
+
+- **coordinator:** Fail the run at once when a frame cannot be written (#648)
+- **coordinator:** Fail a local run whose render node never joins (#647)
+- **remote:** Keep a film's buffers until its send has ended (#649)
+
 ## [0.2.0] - 2026-12-06
 
 ### ⚠ Breaking Changes
