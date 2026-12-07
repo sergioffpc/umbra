@@ -644,7 +644,7 @@ clang-query, the hooks and CI.
 #### Invariants
 
 Review checks these rules; no tool does
-([0057](docs/adr/0057-invariants-no-type-expresses-are-asserted.md)).
+([0059](docs/adr/0059-invariants-no-type-expresses-are-asserted.md)).
 
 - An invariant that no type expresses, and whose violation would corrupt
   state silently, gets an `UMBRA_ASSERT(condition, "why it always holds")`

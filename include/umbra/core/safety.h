@@ -6,7 +6,7 @@
 // those analyses emit are errors (see cmake/UmbraSafety.cmake). Beside them,
 // the assertions check at run time the invariants no type and no analysis
 // can see, those that hold between structures, and end the process when
-// one breaks (docs/adr/0057-invariants-no-type-expresses-are-asserted.md).
+// one breaks (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 
 #ifndef UMBRA_CORE_SAFETY_H_
 #define UMBRA_CORE_SAFETY_H_

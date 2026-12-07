@@ -72,4 +72,4 @@ Public headers (`include/umbra/core/`):
   thread safety and unsafe buffer regions, and the assertions of the
   invariants no type expresses, which abort with their message
   (`UMBRA_ASSERT`, `UMBRA_DEBUG_ASSERT`, `UMBRA_UNREACHABLE`; see
-  `docs/adr/0057-invariants-no-type-expresses-are-asserted.md`).
+  `docs/adr/0059-invariants-no-type-expresses-are-asserted.md`).

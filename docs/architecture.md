@@ -1675,7 +1675,7 @@ reads it, is asserted where it lives with `UMBRA_ASSERT`, on in every
 build: a broken one ends the process with its line and a crash report,
 rather than a frame corrupted silently or a run that hangs; the hot path
 uses `UMBRA_DEBUG_ASSERT`, compiled out of Release
-([0057](adr/0057-invariants-no-type-expresses-are-asserted.md)). The parsers of bytes from the
+([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)). The parsers of bytes from the
 network, the mDNS records decoder, the framing, handshake and cluster
 token's messages of a cluster's connections, and the decoders of the
 messages of a run that cross them (`include/umbra/remote/protocol.h`), are
