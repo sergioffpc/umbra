@@ -9,6 +9,8 @@ Each changed file is of one kind:
   clang-query rules, which only the lint job reads; except the modules the
   build jobs run: the entry points of BUILD_ENTRIES and every module of
   forge/ and checks/ they import, directly or not, packages included;
+- ``penumbra``: penumbra's project, apps/penumbra/, and the forge module
+  that runs its tests, which only the penumbra job runs, besides lint;
 - ``workflows``: the workflows other than ci.yml, which lint checks with
   actionlint, and the scanners' configurations of the vulnerabilities
   workflow, .github/vulnerabilities/, which only that workflow reads;
@@ -19,12 +21,13 @@ Each changed file is of one kind:
 
 The step outputs are ``code``, ``true`` when the pull request changes a file
 other than documentation, which the image job and lint, which needs only
-it, run on; and ``cpp``, ``true`` when it changes a ``cpp`` file, which the
+it, run on; ``cpp``, ``true`` when it changes a ``cpp`` file, which the
 build and sanitizer jobs run on, as does the coverage job, which runs on
-pushes and dispatched runs only. A skipped required
+pushes and dispatched runs only; and ``penumbra``, ``true`` when it changes
+a ``penumbra`` file, which the penumbra job runs on. A skipped required
 check counts as passed. The files are those of the whole pull request,
 renames counted by both names. Every event without a pull request (a push,
-a dispatched run) sets both to ``true``. Needs the GitHub Actions variables
+a dispatched run) sets all three to ``true``. Needs the GitHub Actions variables
 GITHUB_EVENT_PATH and GITHUB_REPOSITORY, and gh (authenticated by GH_TOKEN).
 
 Usage: python3 -m forge ci --changes
@@ -45,6 +48,7 @@ class Kind(enum.Enum):
 
     DOCS = "docs"
     PYTHON = "python"
+    PENUMBRA = "penumbra"
     WORKFLOWS = "workflows"
     CPP = "cpp"
 
@@ -67,6 +71,9 @@ BUILD_ENTRIES = (
 )
 # The repository's Python packages, which import one another.
 PACKAGES = ("forge", "checks")
+# What only the penumbra job runs, besides lint: penumbra's project, and the
+# forge module that installs its dependencies and runs its tests.
+PENUMBRA_PATHS = ("apps/penumbra/", "forge/penumbra.py")
 # The directories of what only the lint job reads.
 LINT_ONLY_DIRS = ("forge/", "checks/", ".githooks/")
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -130,6 +137,8 @@ def kind_of(path: str) -> Kind:
         return Kind.DOCS
     if path == CI_WORKFLOW or path in build_modules():
         return Kind.CPP
+    if path.startswith(PENUMBRA_PATHS):
+        return Kind.PENUMBRA
     if path.startswith((".github/workflows/", ".github/vulnerabilities/")):
         return Kind.WORKFLOWS
     if path.startswith(LINT_ONLY_DIRS):
@@ -166,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not number:
         github.set_output("code", "true")
         github.set_output("cpp", "true")
+        github.set_output("penumbra", "true")
         return 0
     kinds = set()
     for path in changed_files(number):
@@ -180,4 +190,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("No C++: the build, sanitizer and module jobs are skipped.")
     github.set_output("code", "true" if code else "false")
     github.set_output("cpp", "true" if cpp else "false")
+    github.set_output("penumbra", "true" if Kind.PENUMBRA in kinds else "false")
     return 0

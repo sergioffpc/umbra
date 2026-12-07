@@ -1,0 +1,4 @@
+# Build context of docker/penumbra.Dockerfile: the pinned dependencies of
+# penumbra; its wheel comes in the build context `wheel`.
+*
+!apps/penumbra/requirements.txt

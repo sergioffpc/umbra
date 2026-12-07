@@ -11,7 +11,10 @@ Needs the whole history, the tags and origin/main.
 On success it writes the step outputs ``version`` (X.Y.Z), ``image`` (the
 image's repository, ghcr.io/<owner>/<repository> in lowercase, from
 GITHUB_REPOSITORY) and ``tags``, the image with its tags X.Y.Z, X.Y, X and
-latest, separated by commas.
+latest, separated by commas; and the same of the penumbra image, released
+with umbra in the same registry, ``penumbra`` (ghcr.io/<owner>/penumbra)
+and ``penumbra_tags``
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 
 Usage: python3 -m forge release --tag [NAME]
 """
@@ -128,4 +131,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     github.set_output("version", version)
     github.set_output("image", image)
     github.set_output("tags", ",".join(image_tags(image, match)))
+    owner = repository.partition("/")[0]
+    penumbra = f"{REGISTRY}/{owner}/penumbra"
+    github.set_output("penumbra", penumbra)
+    github.set_output("penumbra_tags", ",".join(image_tags(penumbra, match)))
     return 0

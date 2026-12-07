@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Dependabot keeps the GitHub Actions and the Ubuntu base image up to date.
+# Dependabot keeps the GitHub Actions and the Ubuntu base image up to date,
+# and moves a Python dependency of penumbra that has a known vulnerability.
 # Submodules are bumped by the submodules workflow instead: Dependabot moves a
 # submodule to the head of a branch, while Umbra pins release tags.
 version: 2
@@ -30,6 +31,22 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+    commit-message:
+      prefix: build(deps)
+    labels:
+      - dependencies
+
+  # penumbra's Python dependencies (apps/penumbra/pyproject.toml and
+  # requirements.txt), for security updates only: no version update is
+  # opened, since each is pinned on purpose, and a vulnerable pin is moved
+  # by the pull request of its alert. Without this entry Dependabot titles
+  # such a pull request "build(deps-dev): ...", a scope the commit message
+  # check refuses.
+  - package-ecosystem: pip
+    directory: /apps/penumbra
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
     commit-message:
       prefix: build(deps)
     labels:

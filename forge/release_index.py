@@ -101,7 +101,7 @@ def index_platforms(index: bytes) -> set[str]:
     """Returns the platforms, ``os/architecture``, that an index names."""
     manifests = json.loads(index).get("manifests", ())
     return {
-        f"{entry["platform"]["os"]}/{entry["platform"]["architecture"]}"
+        "/".join((entry["platform"]["os"], entry["platform"]["architecture"]))
         for entry in manifests
         if "platform" in entry
     }
@@ -134,7 +134,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     wanted = [f"linux/{arch}" for arch in layer_image.ARCHES]
     missing = [name for name in wanted if name not in index_platforms(index)]
     if missing:
-        github.error(f"the index has no image for {", ".join(missing)}")
+        github.error("the index has no image for " + ", ".join(missing))
         return 1
     digest = f"sha256:{hashlib.sha256(index).hexdigest()}"
     pushed = f"{image}@{digest}"
@@ -147,9 +147,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     platforms = manifest_list.platforms_of(pushed)
     missing = [name for name in wanted if name not in platforms]
     if missing:
-        github.error(f"{pushed} has no image for {", ".join(missing)}")
+        github.error(f"{pushed} has no image for " + ", ".join(missing))
         return 1
-    print(f"{pushed}: {", ".join(wanted)}", flush=True)
+    print(f"{pushed}: " + ", ".join(wanted), flush=True)
     github.set_output("digest", digest)
     github.set_output("platforms", ",".join(sources))
     return 0

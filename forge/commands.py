@@ -214,6 +214,14 @@ class Options:
             assets, for release --index.
         github: The directory of the assets and notes that release --github
             publishes.
+        penumbra_assets: Whether release --assets writes those of the
+            penumbra image.
+        wheel: The directory that release --wheel writes penumbra's wheel
+            into.
+        penumbra_image: The penumbra image, in docker or in its registry,
+            whose contract release --penumbra-image checks.
+        penumbra_sbom: The penumbra image and the file of its SBOM, for
+            release --penumbra-sbom.
         shell: The shell whose completion script completion prints.
     """
 
@@ -271,6 +279,10 @@ class Options:
     assets_sbom: str | None = None
     index: tuple[str, ...] = ()
     github: str = ""
+    penumbra_assets: bool = False
+    wheel: str = ""
+    penumbra_image: str = ""
+    penumbra_sbom: tuple[str, ...] = ()
     shell: str = ""
 
     def with_preset(self, preset: Preset) -> "Options":
@@ -497,9 +509,14 @@ def check(options: Options = Options()) -> list[Step]:
     ]
 
 
+def check_penumbra(options: Options) -> list[Step]:
+    """Returns the step that runs penumbra's tests (forge.penumbra)."""
+    return [Call("forge.penumbra", ["--verbose"] if options.verbose else [])]
+
+
 def check_all(options: Options) -> list[Step]:
-    """Returns the steps of lint, the description check and check with each
-    preset of CHECK_PRESETS."""
+    """Returns the steps of lint, the description check, check with each
+    preset of CHECK_PRESETS, and penumbra's tests."""
     return [
         *lint(Options(verbose=options.verbose)),
         *descriptions(options),
@@ -508,6 +525,7 @@ def check_all(options: Options) -> list[Step]:
             for preset in CHECK_PRESETS
             for step in check(Options(preset=preset, verbose=options.verbose))
         ),
+        *check_penumbra(options),
     ]
 
 
@@ -1056,11 +1074,28 @@ def release_image(options: Options) -> list[Step]:
 def release_assets(options: Options) -> list[Step]:
     """Returns the step that writes the GitHub Release's assets and notes."""
     files = ["--arch", options.arch] if options.arch else []
+    if options.penumbra_assets:
+        files.append("--penumbra")
     for asset in release_assets_module.ASSETS:
         source = getattr(options, ASSET_FIELDS[asset.option])
         if source:
             files += [f"--{asset.option}", source]
     return [Call("forge.release_assets", [options.assets, *files])]
+
+
+def release_wheel(options: Options) -> list[Step]:
+    """Returns the step that builds penumbra's wheel."""
+    return [Call("forge.penumbra", ["--wheel", options.wheel])]
+
+
+def release_penumbra(options: Options) -> list[Step]:
+    """Returns the step that checks the penumbra image."""
+    return [Call("forge.release_penumbra", [options.penumbra_image])]
+
+
+def release_penumbra_sbom(options: Options) -> list[Step]:
+    """Returns the step that writes the penumbra image's SBOM."""
+    return [Call("forge.penumbra_sbom", list(options.penumbra_sbom))]
 
 
 def release_index(options: Options) -> list[Step]:
@@ -1311,10 +1346,24 @@ CHECK = Command(
             ),
         ),
         Flavor(
+            "Run penumbra's tests (apps/penumbra), against its pinned"
+            " dependencies.",
+            check_penumbra,
+            "--penumbra",
+            flag=switch("--penumbra", "", "run penumbra's tests"),
+            args=(VERBOSE,),
+            details=(
+                "Installs apps/penumbra/requirements.txt, by hash, into"
+                " build/penumbra/site-packages when it changed since the last"
+                " install, then runs the unittest modules *_test.py of"
+                " apps/penumbra/tests."
+            ),
+        ),
+        Flavor(
             "Run everything before a pull request: lint, the description"
-            " check, and check with each preset: "
+            " check, check with each preset: "
             + ", ".join(CHECK_PRESETS)
-            + ".",
+            + ", and penumbra's tests.",
             check_all,
             "--all",
             flag=switch("--all", "", "run lint, descriptions and every preset"),
@@ -1481,10 +1530,10 @@ LINT = Command(
             ),
             details=(
                 "The description block continues the SPDX header's comment"
-                " after a bare '//' line, in src/, include/, apps/, tests/ and"
-                " benchmarks/; only its presence is checked, review judges"
-                " what it says. The target graph is the one CMake writes,"
-                " modules, executables and tests: CMake accepts cycles"
+                " after a bare '//' line, in src/, include/, apps/umbra/,"
+                " tests/ and benchmarks/; only its presence is checked, review"
+                " judges what it says. The target graph is the one CMake"
+                " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries."
             ),
         ),
@@ -2230,6 +2279,11 @@ RELEASE = Command(
                     " describe; none for the image index",
                     choices=ARCH_CHOICES,
                 ),
+                switch(
+                    "--penumbra",
+                    "penumbra_assets",
+                    "the assets describe the penumbra image",
+                ),
                 *(
                     value(
                         f"--{asset.option}",
@@ -2246,8 +2300,9 @@ RELEASE = Command(
                 " (*-ARCH.sigstore.json) and its SBOM (*-ARCH.spdx.json), or"
                 " only the SBOM without --provenance and --signature, as in"
                 " the dry run of a release pull request. Without --arch, the"
-                " image index's build provenance and signature bundle. Each is"
-                " checked to be of its kind."
+                " image index's build provenance and signature bundle. With"
+                " --penumbra, the penumbra image's three (penumbra-X.Y.Z.*)."
+                " Each is checked to be of its kind."
             ),
         ),
         Flavor(
@@ -2270,6 +2325,48 @@ RELEASE = Command(
                 " step outputs digest and platforms."
             ),
             ci=True,
+        ),
+        Flavor(
+            "Build penumbra's command line as a wheel, of the CMake project"
+            " version, for the release's assets and the penumbra image.",
+            release_wheel,
+            "--wheel release-assets",
+            flag=value("--wheel", "wheel", "write it into DIR", "DIR"),
+            details=(
+                "penumbra-X.Y.Z-py3-none-any.whl, installable with pipx;"
+                " built from a copy of apps/penumbra."
+            ),
+        ),
+        Flavor(
+            "Check the contract of the penumbra image and start penumbra in"
+            " it.",
+            release_penumbra,
+            "--penumbra-image penumbra:test",
+            flag=value(
+                "--penumbra-image",
+                "penumbra_image",
+                "check IMAGE, in docker or in its registry",
+                "IMAGE",
+            ),
+            details=(
+                "The contract: user and group 65532, its entrypoint, command"
+                " and working directory /var/lib/penumbra. With no network,"
+                " penumbra prints the CMake project version and the engine's"
+                " and agent's help, and podman starts."
+            ),
+        ),
+        Flavor(
+            "Write the SPDX SBOM of the penumbra image: penumbra, its pinned"
+            " Python packages and the Ubuntu packages of its base.",
+            release_penumbra_sbom,
+            "--penumbra-sbom penumbra:test sbom.spdx.json",
+            flag=Arg(
+                ("--penumbra-sbom",),
+                "penumbra_sbom",
+                "describe IMAGE in FILE",
+                metavar=("IMAGE", "FILE"),
+                nargs=2,
+            ),
         ),
         Flavor(
             "Create the GitHub Release of the run's release tag from the"
