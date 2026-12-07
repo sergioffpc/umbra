@@ -2,9 +2,9 @@
 
 The transport between a coordinator and its render nodes
 (`docs/adr/0022-remote-devices-are-reached-over-tcp.md`, ADR 0024,
-`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the two
-connections a render node opens to its coordinator, the framing of every message
-on them, and the handshake that opens them and refuses a peer of another
+`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the one
+connection a render node opens to its coordinator, the framing of every message
+on it, and the handshake that opens it and refuses a peer of another
 build of umbra or another protocol version
 (`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`), then has each end
 prove it holds the cluster token

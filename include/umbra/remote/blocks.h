@@ -2,23 +2,25 @@
 // Copyright The Umbra Authors
 //
 // Blocks of passes: how the sample passes of a render product reach the
-// devices of a render node, on another machine than the counter they are taken
-// from (docs/adr/0022-remote-devices-are-reached-over-tcp.md). This file
-// owns the theory of blocks; the counter and its batches are in
+// devices of a render node, in another process than the counter they are
+// taken from, on the same machine or another
+// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). This
+// file owns the theory of blocks; the counter and its batches are in
 // include/umbra/device/pass_counter.h.
 //
 // On one machine, every device takes batches of passes from one atomic
 // counter, a fetch_add of tens of nanoseconds per batch. Across a network,
 // that fetch_add becomes a round trip, tens of microseconds or more, and a
 // device would wait for it before each batch. So the counter stays on the
-// coordinator, and a render node takes a block of passes from it at once, over
-// its connection: a range of consecutive passes [first, end), a
-// batch of the counter cut by PassCounter::Take, at least one pass, fewer
-// at the end, so a pass goes to one block of one render node's, never to
-// two (include/umbra/coordinator/pass_ledger.h). The render node's devices
-// then take their batches from
-// the render node's blocks, as they would from the counter: pass s is the same
-// computation on any device
+// coordinator, in the product frame's ledger
+// (include/umbra/coordinator/pass_ledger.h), and a render node takes a block
+// of passes from it at once, over its connection: a range of consecutive
+// passes [first, end), cut by the same PassCounter::Take a device takes its
+// batches with, at least one pass, fewer at the end. The coordinator has no
+// devices (docs/adr/0035-only-the-render-node-renders.md), so each pass goes
+// to one render node's block. The render node's devices then take their batches
+// from the render node's blocks, as they would from the counter: pass s is the
+// same computation on any device
 // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md), so a
 // block changes where a pass renders, not what it computes.
 //
