@@ -1,5 +1,9 @@
 # Render nodes and coordinators prove a shared cluster token, and the network keeps the traffic private
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md: the
+protocol has no version, so the exchange no longer makes it 3, and the
+coordinator checks the build alone.
+
 This decision revises docs/adr/0022-remote-devices-are-reached-over-tcp.md,
 under which the connections carry no authentication of their own and an
 untrusted network is the operator's tunnel to cross. It revises

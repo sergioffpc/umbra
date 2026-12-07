@@ -1,5 +1,10 @@
 # A cluster runs one build of umbra
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md: the
+protocol has no version at all, and the greeting no version field; its
+section "The protocol is internal to a build" is superseded where it keeps
+the version at 1.
+
 This decision revises
 docs/adr/0022-remote-devices-are-reached-over-tcp.md, on which coordinator
 and worker pair and on what the protocol's version means.
