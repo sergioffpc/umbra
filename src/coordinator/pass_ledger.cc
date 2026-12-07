@@ -11,6 +11,9 @@
 //    holds to the returned ranges.
 // 3. Taking ranges off others cuts each range by those of the others that
 //    overlap it, both lists sorted and disjoint.
+// 4. Since a pass is in one place at a time, a block handed out and the
+//    passes a render node returns each add all their passes where they
+//    go: asserted, as a pass counted twice would weigh its samples twice.
 
 #include "umbra/coordinator/pass_ledger.h"
 
@@ -77,7 +80,13 @@ device::PassBatch PassLedger::Take(std::uint32_t render_node,
     block = counter_.Take(std::max(size, 1U));
   }
   if (!block.IsEmpty()) {
-    held_[render_node].Add(block);
+    device::PassRanges& held = held_[render_node];
+    const std::uint64_t before = held.passes();
+    held.Add(block);
+    UMBRA_ASSERT(held.passes() == before + block.size(),
+                 "a pass is in one place at a time: the counter and the "
+                 "returned ranges hold no pass a render node holds, so the "
+                 "block adds all its passes");
   }
   return block;
 }
@@ -101,7 +110,12 @@ device::PassRanges PassLedger::Return(std::uint32_t render_node) {
   }
   device::PassRanges returned = std::move(found->second);
   held_.erase(found);
+  const std::uint64_t before = returned_.passes();
   returned_.Add(returned);
+  UMBRA_ASSERT(returned_.passes() == before + returned.passes(),
+               "a pass is in one place at a time: a returned pass is held "
+               "by no render node until it is handed out again, so those "
+               "the render node held add to the returned ones");
   return returned;
 }
 

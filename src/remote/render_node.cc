@@ -230,6 +230,13 @@ class FrameFeeds final : public device::ProductPasses {
   // asks for nothing until Committed.
   void Begin(std::uint32_t frame, std::size_t products) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
+    UMBRA_ASSERT(std::ranges::none_of(films_,
+                                      [](const ProductFilms& films) {
+                                        return films.due == Due::kSending;
+                                      }),
+                 "a frame begins once every product of the frame before has "
+                 "Finished, which waits for its film sending: the films' "
+                 "thread would read freed partial films");
     frame_ = frame;
     feeds_.clear();
     films_.clear();
@@ -654,6 +661,10 @@ class FrameFeeds final : public device::ProductPasses {
       {
         const std::scoped_lock lock(mutex_);
         ProductFilms& sent = films_.at(index);
+        UMBRA_ASSERT(sent.due == Due::kSending && sent.films == granted->films,
+                     "while a film is sending, Finished waits for it and no "
+                     "frame begins, so its product still reads the partial "
+                     "films it was taken from");
         next_due = sent.IsWanted() && granted->films->HandedOver() > 0;
         sent.due = next_due ? Due::kAsked : Due::kNo;
       }
@@ -678,10 +689,10 @@ class FrameFeeds final : public device::ProductPasses {
     }
     ProductFilms& films = films_.at(*index);
     device::PartialFilms* const UMBRA_NULLABLE partial = films.films;
-    if (partial == nullptr) {
-      // A film is granted only while due, which Finished waits for.
-      return std::nullopt;
-    }
+    UMBRA_ASSERT(partial != nullptr,
+                 "a film is granted only while due, and Finished lets its "
+                 "partial films go while one is due only once the feeds "
+                 "stop, after which none is taken");
     films.due = Due::kSending;
     films.last = Now();
     films.handing = Handing::kNo;
@@ -1076,7 +1087,7 @@ class FrameService {
       case FrameState::kFailed:
         return RunEnd::kFailed;
     }
-    return std::nullopt;
+    UMBRA_UNREACHABLE("a FrameState is one of its enumerators");
   }
 
   // Has the render node leave the run cleanly for `reason`: its feeds hand
