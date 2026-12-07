@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "umbra/core/safety.h"
@@ -90,6 +91,19 @@ struct RenderVar {
 using device::AspectRatioConformPolicy;
 using device::DepthOfField;
 using device::MotionBlur;
+
+// The attribute, in umbra's namespace, by which a RenderSettings or
+// RenderProduct prim authors the samples each pixel of a product takes: an
+// int above 0, a product's own taking precedence over its settings'.
+inline constexpr std::string_view kSamplesPerPixelName =
+    "umbra:samplesPerPixel";
+
+// What a render tells the person who started it when neither its command
+// line nor the stage's renderSettingsPrimPath names the RenderSettings prim
+// whose products it writes.
+inline constexpr std::string_view kNoSettingsMessage =
+    "no render settings: give --settings, or author the stage's "
+    "renderSettingsPrimPath";
 
 // An image file the render writes, an EXR whose layers are its vars.
 struct RenderProduct {

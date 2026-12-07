@@ -127,6 +127,7 @@
 #include "umbra/ext/usd/settings_prim.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra::delegate {
 
@@ -292,10 +293,20 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
 }
 
 // The RenderSettings prim the render uses: see ext::usd::SettingsPathOf.
+// Fails with kInvalidArgument and render::kNoSettingsMessage when neither
+// `given` nor the stage names one.
 std::expected<pxr::SdfPath, Error> SettingsPath(const pxr::UsdStage& stage,
                                                 std::string_view given) {
   return ext::usd::SettingsPathOf(stage, given)
-      .transform([](const std::string& path) { return pxr::SdfPath(path); });
+      .and_then([](const std::optional<std::string>& path)
+                    -> std::expected<pxr::SdfPath, Error> {
+        if (!path.has_value()) {
+          return std::unexpected(
+              Error(ErrorCode::kInvalidArgument,
+                    std::string(render::kNoSettingsMessage)));
+        }
+        return pxr::SdfPath(*path);
+      });
 }
 
 // The implicit surfaces (capsules, cones, cubes, cylinders, planes and

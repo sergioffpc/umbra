@@ -55,12 +55,13 @@ class Scene {
   ~Scene();
 
   // See SettingsPathOf.
-  [[nodiscard]] std::expected<std::string, core::Error> SettingsPath(
-      std::string_view given) const;
+  [[nodiscard]] std::expected<std::optional<std::string>, core::Error>
+  SettingsPath(std::string_view given) const;
 
   // See ReadRenderSettings.
   [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadSettings(
-      std::string_view path, std::optional<double> time_code) const;
+      std::string_view path, std::optional<double> time_code,
+      std::string_view samples_name) const;
 
   // The stage's timeCodesPerSecond.
   [[nodiscard]] double time_codes_per_second() const;

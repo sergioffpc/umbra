@@ -461,6 +461,22 @@ std::vector<float> ResumedFilmOf(const ProductFilm& film) {
   return floats;
 }
 
+// The path of the RenderSettings prim the run renders with, `given` or the
+// stage's, as ext::usd::SettingsPathOf finds it. Unlike it, fails with
+// kInvalidArgument and render::kNoSettingsMessage when neither names one.
+std::expected<std::string, Error> RunSettingsPath(const ext::usd::Scene& stage,
+                                                  std::string_view given) {
+  return stage.SettingsPath(given).and_then(
+      [](std::optional<std::string> path) -> std::expected<std::string, Error> {
+        if (!path.has_value()) {
+          return std::unexpected(
+              Error(ErrorCode::kInvalidArgument,
+                    std::string(render::kNoSettingsMessage)));
+        }
+        return *std::move(path);
+      });
+}
+
 // The films of the products of the frame at `time_code`, frame `frame` of
 // `request`, whose RenderSettings prim on `stage` is at `settings`; fails
 // as reading the settings, ProductsOf or FilmsOf does.
@@ -468,7 +484,7 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
     const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
   const std::optional<double> time_code = request.frames.at(frame);
-  return stage.ReadSettings(settings, time_code)
+  return stage.ReadSettings(settings, time_code, render::kSamplesPerPixelName)
       .and_then([&](const ext::usd::SettingsPrim& read) {
         return ProductsOf(read, {
                                     .scene = request.scene,
@@ -2856,7 +2872,7 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings = stage->SettingsPath(request.settings);
+  const auto settings = RunSettingsPath(*stage, request.settings);
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
