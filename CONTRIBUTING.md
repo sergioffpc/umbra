@@ -1104,15 +1104,9 @@ machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
 1. On the coordinator, `umbra render scene.usda --cluster=bench
-<<<<<<< ours
-   --devices=none --stats`, so that every pass is the render node's and
-   every byte crosses the link.
-2. On the render node, `umbra join --cluster=bench`, on the same
-=======
    --devices=none`, so that every pass is the render node's and every byte
    crosses the link.
 2. On the render node, `umbra join --cluster=bench`, on the same
->>>>>>> theirs
    network.
 3. Read the `stats.<frame>.json` files in the run directory:
    `render_nodes[]` gives the
