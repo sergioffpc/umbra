@@ -2,9 +2,9 @@
 # Copyright The Umbra Authors
 #
 # clang-tidy for umbra: the check families below, all of them errors, with
-# Google naming and the function size limits. tests/.clang-tidy relaxes the
-# size limits for test bodies. Every NOLINT names the check and gives a
-# reason (checked by checks/nolint.py).
+# Google naming and the function size limits, over apps/, src/ and include/;
+# tests/ and benchmarks/ turn every check off. Every NOLINT names the check
+# and gives a reason (checked by checks/nolint.py).
 #
 # Excluded on purpose: trailing return types, magic numbers, easily swappable
 # parameters, the platform-specific families, abseil and the hicpp aliases
@@ -52,7 +52,7 @@ CheckOptions:
   cppcoreguidelines-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
   misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
 
-  # Results are must-use, as in Rust: discarding a std::expected is an error.
+  # Results are must-use: discarding a std::expected is an error.
   # The check's default types, kept here explicitly.
   bugprone-unused-return-value.CheckedReturnTypes: "^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$"
 

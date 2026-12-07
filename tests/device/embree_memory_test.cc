@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of how a CPU device's Embree account outlives it on the threads
+// that charged it (src/device/cpu/embree_memory.h). oneTBB tells an arena's
+// observer of a thread leaving the arena only while the observer is alive:
+// the pool threads still in a CPU device's arena as the device goes stay
+// charged to its account. Their next Embree allocation, in another arena
+// or none, must charge no account, not write into the gone device's.
+// AddressSanitizer catches the write into freed memory; without it, the
+// write corrupts the heap, which aborts later. Pool threads linger in an arena
+// longest on a loaded machine, where the test catches the write on every
+// run; idle, they often leave in time.
+
+#include <embree4/rtcore.h>
+#include <gtest/gtest.h>
+#include <oneapi/tbb/parallel_for.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "umbra/device/change_set.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/render_data.h"
+#include "umbra/ext/embree/embree.h"
+#include "umbra/ext/embree/owners.h"
+
+namespace umbra::device::cpu {
+namespace {
+
+// The side, in quads, of a grid large enough that Embree builds its BVH on
+// many of the arena's threads.
+constexpr std::uint32_t kSide = 400;
+
+// A grid of kSide × kSide quads, two triangles each, at z = -1.
+struct Grid {
+  Grid() {
+    for (std::uint32_t y = 0; y <= kSide; ++y) {
+      for (std::uint32_t x = 0; x <= kSide; ++x) {
+        points.push_back(
+            {.value = {static_cast<float>(x), static_cast<float>(y), -1.0F},
+             .padding = 0.0F});
+      }
+    }
+    for (std::uint32_t y = 0; y < kSide; ++y) {
+      for (std::uint32_t x = 0; x < kSide; ++x) {
+        const std::uint32_t corner = (y * (kSide + 1)) + x;
+        triangles.push_back({corner, corner + 1, corner + kSide + 1});
+        triangles.push_back(
+            {corner + 1, corner + kSide + 2, corner + kSide + 1});
+      }
+    }
+    for (std::uint32_t face = 0; face < triangles.size(); ++face) {
+      source_faces.push_back(face);
+      face_vertex_counts.push_back(3);
+    }
+    samples = {std::span<const Float3>(points)};
+    prototype.path = "/Grid";
+    prototype.points = samples;
+    prototype.triangles = triangles;
+    prototype.source_faces = source_faces;
+    prototype.face_vertex_counts = face_vertex_counts;
+    prototype.instances = instances;
+  }
+
+  // What the prototype views: its corners, row by row, its triangles,
+  // each its own face, and its one sample of points.
+  std::vector<Float3> points;
+  std::vector<Triangle> triangles;
+  std::vector<std::uint32_t> source_faces;
+  std::vector<std::uint32_t> face_vertex_counts;
+  std::array<std::span<const Float3>, 1> samples;
+  // Its one instance, where the grid lies.
+  std::array<Imath::M44d, 1> identity = {Imath::M44d()};
+  std::array<Instance, 1> instances = {
+      Instance{.object_to_world = identity, .primvars = {}}};
+  // The grid as prototype 0.
+  Prototype prototype;
+};
+
+// Devices made and gone, each after a commit its arena's pool threads build,
+// and Embree allocations on the pool threads after each: none is charged to a
+// gone device's account.
+TEST(EmbreeMemoryTest, AGoneDevicesAccountIsChargedNoMore) {
+  ASSERT_TRUE(ext::embree::Initialize().has_value());
+  const RTCDevice UMBRA_NULLABLE embree = ext::embree::ProcessDevice();
+  ASSERT_NE(embree, nullptr);
+  const Grid grid;
+  const std::array prototypes = {grid.prototype};
+  for (int round = 0; round < 20; ++round) {
+    {
+      CpuDevice device(0);
+      ChangeSet changes;
+      changes.ids = {.prototypes = 1};
+      changes.prototypes.added = prototypes;
+      ASSERT_TRUE(device.Commit(changes).has_value());
+    }
+    // Embree allocations on the pool threads, out of any device's arena: a
+    // scene of one geometry, committed and released.
+    tbb::parallel_for(0, 64, [embree](int /*task*/) {
+      const RTCScene scene = rtcNewScene(embree);
+      const RTCGeometry geometry =
+          rtcNewGeometry(embree, RTC_GEOMETRY_TYPE_TRIANGLE);
+      rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0,
+                              RTC_FORMAT_FLOAT3, 3 * sizeof(float), 3);
+      rtcSetNewGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0,
+                              RTC_FORMAT_UINT3, 3 * sizeof(unsigned), 1);
+      rtcCommitGeometry(geometry);
+      rtcAttachGeometry(scene, geometry);
+      rtcReleaseGeometry(geometry);
+      rtcCommitScene(scene);
+      rtcReleaseScene(scene);
+    });
+  }
+}
+
+}  // namespace
+}  // namespace umbra::device::cpu

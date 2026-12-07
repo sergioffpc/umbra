@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How the running binary was built: the commit, build type, target
+// architecture and compiler, which `umbra version` shows and a bug report
+// quotes. The values are written into src/core/build_info.cc.in on every
+// build.
 
 #ifndef UMBRA_CORE_BUILD_INFO_H_
 #define UMBRA_CORE_BUILD_INFO_H_
@@ -19,13 +24,15 @@ struct BuildInfo {
   std::string_view commit;
   // The CMake build type, e.g. "Release".
   std::string_view build_type;
-  // The target architecture, e.g. "x86-64-v3".
+  // The target architecture: "x86-64-v3" on amd64, "apple-m2" on arm64
+  // (UMBRA_ARCH in cmake/UmbraCompiler.cmake).
   std::string_view arch;
   // The compiler name and version, e.g. "clang 23.1.6".
   std::string_view compiler;
 };
 
-// Returns how this binary was built.
+// Returns how this binary was built; cheap, and the same for the whole run.
+// See BuildInfo.
 BuildInfo GetBuildInfo();
 
 }  // namespace umbra::core

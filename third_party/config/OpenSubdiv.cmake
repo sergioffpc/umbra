@@ -24,14 +24,19 @@ set(NO_GLFW_X11 ON CACHE BOOL "")
 set(NO_GLEW ON CACHE BOOL "")
 
 # Compute backends: oneTBB on the CPU, sharing the process's thread pool, and
-# CUDA on the GPU. OpenSubdiv drops a backend it cannot find without a word,
-# so both are required. No OpenMP (a second thread pool) and none of the
-# graphics APIs or their patch shader sources, which serve hardware
-# tessellation in a rasterizer.
+# CUDA on the GPU, on amd64 only (arm64 has no GPU, and no osdGPU).
+# OpenSubdiv drops a backend it cannot find without a word, so each one built
+# is required. No OpenMP (a second thread pool) and none of the graphics APIs
+# or their patch shader sources, which serve hardware tessellation in a
+# rasterizer.
 set(NO_TBB OFF CACHE BOOL "")
 set(CMAKE_REQUIRE_FIND_PACKAGE_TBB ON CACHE BOOL "")
-set(NO_CUDA OFF CACHE BOOL "")
-set(CMAKE_REQUIRE_FIND_PACKAGE_CUDAToolkit ON CACHE BOOL "")
+if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
+  set(NO_CUDA ON CACHE BOOL "")
+else()
+  set(NO_CUDA OFF CACHE BOOL "")
+  set(CMAKE_REQUIRE_FIND_PACKAGE_CUDAToolkit ON CACHE BOOL "")
+endif()
 set(NO_OMP ON CACHE BOOL "")
 set(NO_OPENCL ON CACHE BOOL "")
 set(NO_CLEW ON CACHE BOOL "")

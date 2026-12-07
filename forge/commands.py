@@ -1,13 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""The steps of each forge command, and how they run.
+"""The table of forge's commands, the steps of each, and how they run.
 
-A command is a list of steps, run in order until the first that fails. A
-step is a program run as a subprocess from the repository root (cmake, ctest,
-compute-sanitizer, a script) or a module of ``checks`` or ``forge`` imported
-and called with an explicit argv. Each step is echoed to stderr before it
-runs, prefixed with ``+ ``: a program as its command line, preceded by the
-environment variables it sets, and a call as its module and arguments.
+forge has one command per domain (build, check, bench, image, ...), and each
+way to run a command is one of its flavors: the default one, or one that a
+flag selects, such as ``check --all`` or ``bench --compare``. The table,
+COMMANDS, holds each command's flavors with their options, help and an
+example; the command line, its help and the shell completion are written from
+it (forge.cli, forge.completion). The options select the steps too: ``check
+--preset asan --label gpu`` runs the labelled tests under compute-sanitizer
+(see check).
+
+A flavor's command line is a list of steps, run in order until the first
+that fails. A step is a program run as a subprocess from the repository root
+(cmake, ctest, compute-sanitizer, a script) or a module of ``checks`` or
+``forge`` imported and called with an explicit argv. Each step is echoed to
+stderr before it runs, prefixed with ``+ ``: a program as its command line,
+preceded by the environment variables it sets, and a call as its module and
+arguments.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -16,12 +26,16 @@ import enum
 import importlib
 import os
 import pathlib
+import platform
 import shlex
 import subprocess
 import sys
 
 from checks import git
+from forge import bench as bench_module
 from forge import github
+from forge import layer_image as layer_image_module
+from forge import release_assets as release_assets_module
 
 BUILD_DIR = git.REPO_ROOT / "build"
 # The exit status of a program that cannot start.
@@ -35,109 +49,207 @@ class Preset(enum.StrEnum):
     RELEASE = "release"
     ASAN = "asan"
     TSAN = "tsan"
+    RTSAN = "rtsan"
     COVERAGE = "coverage"
     # A build preset only: it writes the coverage report.
     COVERAGE_REPORT = "coverage-report"
+    FUZZ = "fuzz"
 
 
-# The presets that build and check accept: debug, or release (LTO).
+# The presets that build accepts: debug, or release (LTO).
 BUILD_PRESETS = (Preset.DEBUG, Preset.RELEASE)
-# The build trees that audit accepts.
-AUDIT_PRESETS = (Preset.DEBUG, Preset.RELEASE, Preset.ASAN, Preset.TSAN)
+# The presets that check tests, in the order check --all runs them, and the
+# build trees that audit accepts.
+CHECK_PRESETS = (
+    Preset.DEBUG,
+    Preset.RELEASE,
+    Preset.ASAN,
+    Preset.TSAN,
+    Preset.RTSAN,
+)
 # The build trees that have the GPU module: the sanitizer presets leave it out.
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
+# The machines, as platform.machine() names them, whose builds have the GPU
+# module: CUDA is not built for arm64
+# (docs/adr/0029-linux-arm64-is-a-native-target.md).
+GPU_MACHINES = ("x86_64",)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
+# The fuzz targets of the network parsers (fuzz/), each with its seed
+# corpus in fuzz/corpus/<target>/.
+FUZZ_TARGETS = (
+    "mdns_records_fuzzer",
+    "cluster_connection_fuzzer",
+)
+# How long fuzz runs each target by default, in seconds.
+FUZZ_SECONDS = 60
+# The variables that ClusterFuzzLite's compile sets for fuzz --oss-fuzz: the
+# compiler and its sanitizer and coverage flags, which CMake takes from the
+# environment; the flags that link libFuzzer; where the sources are (SRC),
+# where to build (WORK) and where to put the targets (OUT).
+OSS_FUZZ_VARIABLES = (
+    "CXX",
+    "CXXFLAGS",
+    "LIB_FUZZING_ENGINE",
+    "SRC",
+    "WORK",
+    "OUT",
+)
+# The dependencies of the fuzz targets that fuzz --oss-fuzz builds, each
+# from SRC/deps/<name>, where .clusterfuzzlite/Dockerfile copies its
+# submodule, with the options of its configure. mdns asks for a CMake older
+# than 3.5, whose compatibility CMake 4 dropped.
+OSS_FUZZ_DEPENDENCIES = {
+    "Imath": (
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DBUILD_TESTING=OFF",
+        "-DIMATH_INSTALL_PKG_CONFIG=OFF",
+    ),
+    "mdns": ("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DMDNS_BUILD_EXAMPLE=OFF"),
+}
 
-class Option(enum.Enum):
-    """The command-line options that a command may take."""
+# The CTest labels of the tests that the test presets leave out: those that
+# need a GPU.
+CTEST_LABELS = ("gpu",)
 
-    PRESET = enum.auto()
-    AUDIT_PRESET = enum.auto()
-    LABEL = enum.auto()
-    VERBOSE = enum.auto()
-    CHECK = enum.auto()
-    REF = enum.auto()
-    BRANCH = enum.auto()
-    IMAGE = enum.auto()
-    TAG = enum.auto()
-    OUTPUT = enum.auto()
-    PUSHED = enum.auto()
-    TAGS = enum.auto()
-    LAYER = enum.auto()
-    LAYER_OPTION = enum.auto()
-    TOUCH = enum.auto()
-    PATHS = enum.auto()
-    PUBLISHED_REF = enum.auto()
-    BUILDKIT_CACHE = enum.auto()
-    PIN_TAG = enum.auto()
-    PIN_BRANCH = enum.auto()
-    BASE = enum.auto()
-    PR_LABEL = enum.auto()
+# The issuer of the OIDC tokens of GitHub Actions jobs, which cosign signs
+# under.
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 
 
 @dataclasses.dataclass(frozen=True)
 class Options:
-    """The options of a command.
+    """The options of a command line, each named after its option.
+
+    An option that the command line does not give keeps its default here.
 
     Attributes:
-        preset: The preset that the command configures, builds and tests.
-        label: A regular expression. When given, only the tests with a
-            matching CTest label run, from the build tree; otherwise the test
-            preset runs, which leaves out the tests that need a GPU.
+        preset: The preset that build, check and audit configure, build, test
+            or check.
+        label: A regular expression. When given, check runs only the tests
+            with a matching CTest label, from the build tree; otherwise the
+            test preset runs, which leaves out the tests of CTEST_LABELS.
         verbose: Whether the tools print as much as they can: the
             configure's messages down to TRACE, every command the build
             runs, and the full output of every test.
+        since: The commit lint compares HEAD with, linting only what changed
+            since; None to lint every file.
+        only: The one check of lint that runs, descriptions or modules; None
+            for every check.
         check: Whether format only checks, failing when it would change a
             file.
-        ref: An image: the deps image that the current inputs hash to, for
-            pin and pin-devcontainer; the image looked up, for published.
-        branch: The release or hotfix branch, for release, None for that of
-            the GitHub Actions run; the branch to pin, for pin-devcontainer.
-        image: The release image, in docker or in its registry, for
-            release-image and sbom.
-        tag: The release tag, for release-tag; None for that of the
-            GitHub Actions run.
-        output: The file that sbom writes.
-        pushed: The pushed image by digest, IMAGE@DIGEST, for sign and
-            tag-image.
-        tags: The image's references to create, comma-separated, for
-            tag-image.
-        layer: The image layer, for layer-image and checkout-submodules.
-        touch: Whether checkout-submodules gives the files of each
+        fuzz_target: The fuzz target to run; None for every one.
+        fuzz_seconds: How long fuzz runs each target, in seconds.
+        suite: The suite of bench: quick, full or smoke.
+        bench_label: The label of the bench cases to run, gpu; None for the
+            cases that need no GPU.
+        tier: The tier of the bench cases to run; None for both.
+        bench_filter: A regular expression the names of the bench cases to
+            run match; None for every case.
+        compare: The two runs that bench compares, BASE and NEW, each a
+            results file or a commit.
+        markdown: The file that bench --compare also appends its table to.
+        no_gcc_runtime: The files and directories whose ELF files audit
+            checks for a GCC runtime.
+        no_libcuda: The files and directories whose ELF files audit checks
+            for the CUDA driver.
+        pin: The deps image that the current inputs hash to, whose pin in
+            the devcontainer deps --pin checks.
+        pin_devcontainer: The deps image that deps --pin-devcontainer pins.
+        pin_tag: Its tag.
+        branch: The branch that deps --pin-devcontainer pins the image on;
+            the release or hotfix branch that release --branch checks, None
+            for that of the GitHub Actions run.
+        base: The base branch of the pull requests of deps
+            --bump-submodules.
+        pr_label: Their label.
+        issue_label: The label of the report issue that deps
+            --check-downloads keeps; empty to only print the report.
+        checkout_submodules: The image layer whose submodules deps
+            --checkout-submodules checks out.
+        touch: Whether deps --checkout-submodules gives the files of each
             submodule its commit time.
-        paths: The files or directories that no-gcc-runtime and no-libcuda
-            check.
-        cache_action: load or save, for buildkit-cache.
-        builder: The buildx builder, for buildkit-cache.
-        cache_id: The id of the cache mount, for buildkit-cache.
-        cache_target: Where the Dockerfile mounts it, for buildkit-cache.
-        from_dir: The directory that buildkit-cache loads, if any.
-        from_package: The package whose image buildkit-cache loads, if any.
-        to_dir: The directory that buildkit-cache saves to, if any.
-        to_package: The package whose image buildkit-cache saves to, if
+        vulnerability_ignores: Whether deps --vulnerability-ignores checks
+            the vulnerabilities the scanners ignore.
+        release_sbom: The file that deps --release-sbom writes the latest
+            release's SBOM to.
+        layer: The image layer whose reference image --layer computes.
+        arch: The architecture whose platform image image --layer also
+            names; for release --assets, that of the platform image the
+            assets describe, None for the image index.
+        manifest_list: The layer image whose manifest list image
+            --manifest-list pushes.
+        published: The image that image --published looks up.
+        buildkit_cache: load or save, for image --buildkit-cache.
+        builder: The buildx builder of the cache mount.
+        cache_id: The id of the cache mount.
+        cache_target: Where the Dockerfile mounts it.
+        from_dir: The directory that the cache mount loads, if any.
+        from_package: The package whose image the cache mount loads, if any.
+        to_dir: The directory that the cache mount saves to, if any.
+        to_package: The package whose image the cache mount saves to, if
             any.
-        pin_tag: The tag of the image, for pin-devcontainer.
-        base: The base branch of the pull requests, for bump-submodules.
-        pr_label: The label of the pull requests, for bump-submodules.
+        tag_image: The pushed image, IMAGE@DIGEST, that image --tag tags,
+            and its references, comma-separated.
+        sign: The pushed image, IMAGE@DIGEST, that image --sign signs.
+        bundle: The file that image --sign writes the Sigstore bundle of the
+            signature to, if any.
+        verify: The references, comma-separated, whose signatures image
+            --verify verifies.
+        sbom: The release image whose SBOM image --sbom writes.
+        output: The file that image --sbom writes.
+        release_tag: The release tag that release --tag checks; None for
+            that of the GitHub Actions run.
+        release_image: The release image, in docker or in its registry,
+            whose contract release --image checks.
+        assets: The directory of the GitHub Release's assets and notes that
+            release --assets writes.
+        provenance: The bundle of the image's build provenance attestation,
+            for release --assets; None in a dry run.
+        signature: The bundle of the image's signature, for release
+            --assets; None in a dry run.
+        assets_sbom: The SBOM of the platform image, for release --assets.
+        index: The release image's repository and the directory of its
+            assets, for release --index.
+        github: The directory of the assets and notes that release --github
+            publishes.
+        shell: The shell whose completion script completion prints.
     """
 
     preset: Preset = Preset.DEBUG
     label: str | None = None
     verbose: bool = False
+    since: str | None = None
+    only: str | None = None
     check: bool = False
-    ref: str = ""
+    fuzz_target: str | None = None
+    fuzz_seconds: int = FUZZ_SECONDS
+    suite: str = "quick"
+    bench_label: str | None = None
+    tier: str | None = None
+    bench_filter: str | None = None
+    compare: tuple[str, ...] = ()
+    markdown: str | None = None
+    no_gcc_runtime: tuple[str, ...] = ()
+    no_libcuda: tuple[str, ...] = ()
+    no_sve: tuple[str, ...] = ()
+    pin: str = ""
+    pin_devcontainer: str = ""
+    pin_tag: str = ""
     branch: str | None = None
-    image: str = ""
-    tag: str | None = None
-    output: str = ""
-    pushed: str = ""
-    tags: str = ""
-    layer: str = ""
+    base: str = ""
+    pr_label: str = ""
+    issue_label: str = ""
+    checkout_submodules: str = ""
     touch: bool = False
-    paths: tuple[str, ...] = ()
-    cache_action: str = ""
+    vulnerability_ignores: bool = False
+    release_sbom: str = ""
+    layer: str = ""
+    arch: str | None = None
+    manifest_list: str = ""
+    published: str = ""
+    buildkit_cache: str = ""
     builder: str = ""
     cache_id: str = ""
     cache_target: str = ""
@@ -145,9 +257,21 @@ class Options:
     from_package: str | None = None
     to_dir: str | None = None
     to_package: str | None = None
-    pin_tag: str = ""
-    base: str = ""
-    pr_label: str = ""
+    tag_image: tuple[str, ...] = ()
+    sign: str = ""
+    bundle: str | None = None
+    verify: str = ""
+    sbom: str = ""
+    output: str = ""
+    release_tag: str | None = None
+    release_image: str = ""
+    assets: str = ""
+    provenance: str | None = None
+    signature: str | None = None
+    assets_sbom: str | None = None
+    index: tuple[str, ...] = ()
+    github: str = ""
+    shell: str = ""
 
     def with_preset(self, preset: Preset) -> "Options":
         """Returns these options with another preset."""
@@ -279,45 +403,66 @@ GPU_SANITIZER = (
 # the CUDA driver maps device memory, so that cudaMalloc would fail with out
 # of memory: protect_shadow_gap=0 lets the driver map it.
 ASAN_GPU_ENV = {"ASAN_OPTIONS": "protect_shadow_gap=0"}
-# memcheck: out-of-bounds and misaligned device accesses, device memory
-# leaks; initcheck: reads of uninitialized device memory.
-ASAN_GPU_RUNS = (
-    SanitizerRun(("--tool", "memcheck", "--leak-check", "full"), ASAN_GPU_ENV),
-    SanitizerRun(("--tool", "initcheck"), ASAN_GPU_ENV),
-)
-# racecheck: shared-memory races; synccheck: misused barriers.
-TSAN_GPU_RUNS = (
-    SanitizerRun(("--tool", "racecheck")),
-    SanitizerRun(("--tool", "synccheck")),
-)
+# The compute-sanitizer runs of the labelled tests of each sanitizer preset,
+# which check the kernels the tests launch. ASan + UBSan: memcheck, for
+# out-of-bounds and misaligned device accesses and device memory leaks, and
+# initcheck, for reads of uninitialized device memory. TSan + UBSan:
+# racecheck, for shared-memory races, and synccheck, for misused barriers.
+GPU_SANITIZER_RUNS = {
+    Preset.ASAN: (
+        SanitizerRun(
+            ("--tool", "memcheck", "--leak-check", "full"), ASAN_GPU_ENV
+        ),
+        SanitizerRun(("--tool", "initcheck"), ASAN_GPU_ENV),
+    ),
+    Preset.TSAN: (
+        SanitizerRun(("--tool", "racecheck")),
+        SanitizerRun(("--tool", "synccheck")),
+    ),
+}
+
+
+# A label regex that matches no label: as the label exclusion of a run
+# that a label selects, it lifts the test preset's exclusion of the
+# CTEST_LABELS.
+MATCHES_NO_LABEL = "a^"
 
 
 def ctest_args(options: Options) -> list[str]:
     """Returns the ctest command line that runs the tests of a preset.
 
+    The test preset gives the timeout and the output on failure; with a
+    label, the labelled tests run instead of the preset's selection.
+
     Args:
-        options: The preset, whose build tree is ``build/<preset>``, the
-            label that selects the tests, and the verbosity.
+        options: The preset, the label that selects the tests, and the
+            verbosity.
     """
-    if options.label is None:
-        return ["ctest", "--preset", options.preset, *options.test_flags()]
+    labels = (
+        []
+        if options.label is None
+        else ["-L", options.label, "-LE", MATCHES_NO_LABEL]
+    )
     return [
         "ctest",
-        "--test-dir",
-        f"build/{options.preset}",
-        "--output-on-failure",
-        "-L",
-        options.label,
+        "--preset",
+        options.preset,
+        *labels,
         *options.test_flags(),
     ]
+
+
+def configure(options: Options) -> Program:
+    """Returns the step that configures a preset."""
+    return Program(
+        ["cmake", "--preset", options.preset, *options.configure_flags()]
+    )
 
 
 def build(options: Options) -> list[Step]:
     """Returns the steps that configure and build a preset."""
     return [
-        Program(
-            ["cmake", "--preset", options.preset, *options.configure_flags()]
-        ),
+        configure(options),
         Program(
             [
                 "cmake",
@@ -331,25 +476,18 @@ def build(options: Options) -> list[Step]:
 
 
 def check(options: Options = Options()) -> list[Step]:
-    """Returns the steps that build a preset and run its tests."""
-    return [*build(options), Program(ctest_args(options))]
+    """Returns the steps that build a preset and run its tests.
 
-
-def sanitizer_check(
-    options: Options, gpu_runs: Sequence[SanitizerRun]
-) -> list[Step]:
-    """Returns the steps that build a sanitizer preset and run its tests.
-
-    With a label, the selected tests run under each of the compute-sanitizer
-    runs instead, which check the kernels the tests launch.
-
-    Args:
-        options: The sanitizer preset, the label and the verbosity.
-        gpu_runs: The compute-sanitizer runs of the labelled tests.
+    What runs follows from the preset and the label, a regular expression
+    that ctest matches against each test's labels: a label, with a sanitizer
+    preset of GPU_SANITIZER_RUNS, runs the labelled tests under each of its
+    compute-sanitizer runs; otherwise ctest runs the labelled tests, or the
+    test preset.
     """
-    if options.label is None:
-        return check(options)
     tests = ctest_args(options)
+    gpu_runs = GPU_SANITIZER_RUNS.get(options.preset, ())
+    if options.label is None or not gpu_runs:
+        return [*build(options), Program(tests)]
     return [
         *build(options),
         *(
@@ -359,14 +497,18 @@ def sanitizer_check(
     ]
 
 
-def check_asan(options: Options) -> list[Step]:
-    """Returns the steps of the ASan + UBSan build and tests."""
-    return sanitizer_check(options.with_preset(Preset.ASAN), ASAN_GPU_RUNS)
-
-
-def check_tsan(options: Options) -> list[Step]:
-    """Returns the steps of the TSan + UBSan build and tests."""
-    return sanitizer_check(options.with_preset(Preset.TSAN), TSAN_GPU_RUNS)
+def check_all(options: Options) -> list[Step]:
+    """Returns the steps of lint, the description check and check with each
+    preset of CHECK_PRESETS."""
+    return [
+        *lint(Options(verbose=options.verbose)),
+        *descriptions(options),
+        *(
+            step
+            for preset in CHECK_PRESETS
+            for step in check(Options(preset=preset, verbose=options.verbose))
+        ),
+    ]
 
 
 def lint(options: Options) -> list[Step]:
@@ -375,26 +517,34 @@ def lint(options: Options) -> list[Step]:
     The validators shared with the git hooks (the file validators on every
     tracked file, the current branch name, the commit messages since
     develop), the formatting, then clang-tidy, the clang-query rules, pylint,
-    actionlint and the Python embedded in the workflows.
+    actionlint and the Python embedded in the workflows: over every file, or
+    with --since over the files changed since that commit and what they
+    affect (see checks/lint.py). With --only, its one check instead.
     """
-    del options  # Unused: lint takes no options.
+    if options.only == "descriptions":
+        return descriptions(options)
+    if options.only == "modules":
+        return modules(options)
+    since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
-        Call("checks.lint"),
+        Call("checks.lint", since),
     ]
 
 
-def check_all(options: Options) -> list[Step]:
-    """Returns the steps of lint, check, check-asan and check-tsan."""
-    return [
-        *lint(options),
-        *check(options),
-        *check_asan(options),
-        *check_tsan(options),
-    ]
+def descriptions(options: Options) -> list[Step]:
+    """Returns the step that checks every C++ file opens with a description."""
+    del options  # Unused: the check takes no options.
+    return [Call("checks.file_description")]
+
+
+def modules(options: Options) -> list[Step]:
+    """Returns the step that checks that the target graph is acyclic."""
+    del options  # Unused: the check takes no options.
+    return [Call("forge.modules")]
 
 
 def coverage(options: Options) -> list[Step]:
@@ -417,9 +567,169 @@ def coverage(options: Options) -> list[Step]:
     ]
 
 
+def coverage_summary(options: Options) -> list[Step]:
+    """Returns the step that writes the coverage of each module."""
+    del options  # Unused: --summary takes no options.
+    return [Call("forge.coverage_summary")]
+
+
+def fuzz(options: Options) -> list[Step]:
+    """Returns the steps that build the fuzz targets and run each in turn.
+
+    A target starts from its seed corpus and from what earlier runs kept in
+    build/fuzz/corpus/<target>, where it keeps the inputs that reach new
+    code; the input of a crash is written to build/fuzz/<target>-crash-*.
+    """
+    targets = (
+        FUZZ_TARGETS if options.fuzz_target is None else (options.fuzz_target,)
+    )
+    steps: list[Step] = list(build(options.with_preset(Preset.FUZZ)))
+    for target in targets:
+        steps.append(
+            Program(
+                [
+                    f"build/fuzz/fuzz/{target}",
+                    f"-max_total_time={options.fuzz_seconds}",
+                    "-create_missing_dirs=1",
+                    f"-artifact_prefix=build/fuzz/{target}-",
+                    f"build/fuzz/corpus/{target}",
+                    f"fuzz/corpus/{target}",
+                ]
+            )
+        )
+    return steps
+
+
+def oss_fuzz_variable(name: str) -> str:
+    """Returns a variable of OSS_FUZZ_VARIABLES.
+
+    Raises:
+        StepError: The variable is unset or empty.
+    """
+    found = os.environ.get(name)
+    if not found:
+        raise github.StepError(
+            f"{name} is not set: fuzz --oss-fuzz runs in ClusterFuzzLite's"
+            " compile, which sets " + ", ".join(OSS_FUZZ_VARIABLES)
+        )
+    return found
+
+
+def fuzz_oss_fuzz(options: Options) -> list[Step]:
+    """Returns the steps that build the fuzz targets for ClusterFuzzLite.
+
+    Each dependency of OSS_FUZZ_DEPENDENCIES is built in WORK/<name> and
+    installed in WORK/prefix, then umbra, from its checkout in SRC/umbra, is
+    configured in WORK/umbra with UMBRA_FUZZ, which builds the targets alone,
+    against the engine of LIB_FUZZING_ENGINE. Each target goes to OUT with
+    its seed corpus zipped beside it, as <target>_seed_corpus.zip, where
+    ClusterFuzzLite finds it. The builds run as many jobs as the process may
+    use processors.
+
+    Raises:
+        StepError: A variable of OSS_FUZZ_VARIABLES is unset or empty.
+    """
+    del options  # Unused: --oss-fuzz takes no options.
+    variables = {name: oss_fuzz_variable(name) for name in OSS_FUZZ_VARIABLES}
+    src, work, out = variables["SRC"], variables["WORK"], variables["OUT"]
+    engine = variables["LIB_FUZZING_ENGINE"]
+    umbra = f"{src}/umbra"
+    prefix = f"{work}/prefix"
+    jobs = ["--parallel", str(len(os.sched_getaffinity(0)))]
+    steps: list[Step] = []
+    for name, flags in OSS_FUZZ_DEPENDENCIES.items():
+        tree = f"{work}/{name}"
+        steps += [
+            Program(
+                [
+                    "cmake",
+                    "-S",
+                    f"{src}/deps/{name}",
+                    "-B",
+                    tree,
+                    "-DCMAKE_BUILD_TYPE=Release",
+                    f"-DCMAKE_INSTALL_PREFIX={prefix}",
+                    *flags,
+                ]
+            ),
+            Program(["cmake", "--build", tree, *jobs]),
+            Program(["cmake", "--install", tree]),
+        ]
+    tree = f"{work}/umbra"
+    steps += [
+        Program(
+            [
+                "cmake",
+                "-S",
+                umbra,
+                "-B",
+                tree,
+                "-DCMAKE_BUILD_TYPE=Debug",
+                f"-DCMAKE_PREFIX_PATH={prefix}",
+                "-DUMBRA_FUZZ=ON",
+                f"-DUMBRA_FUZZ_ENGINE={engine}",
+            ]
+        ),
+        Program(["cmake", "--build", tree, *jobs, "--target", *FUZZ_TARGETS]),
+    ]
+    for target in FUZZ_TARGETS:
+        steps += [
+            Program(["cp", f"{tree}/fuzz/{target}", f"{out}/{target}"]),
+            Program(
+                [
+                    "zip",
+                    "-q",
+                    "-j",
+                    "-r",
+                    f"{out}/{target}_seed_corpus.zip",
+                    f"{umbra}/fuzz/corpus/{target}",
+                ]
+            ),
+        ]
+    return steps
+
+
 def format_sources(options: Options) -> list[Step]:
     """Returns the step that formats, or with --check checks, the sources."""
     return [Call("checks.formatting", ["--check"] if options.check else [])]
+
+
+def bench_run(options: Options) -> list[Step]:
+    """Returns the steps that build the release preset and run its
+    benchmarks, filing the results in build/bench/results."""
+    flags = {
+        "--suite": options.suite,
+        "--label": options.bench_label,
+        "--tier": options.tier,
+        "--filter": options.bench_filter,
+    }
+    return [
+        *build(options.with_preset(Preset.RELEASE)),
+        Call(
+            "forge.bench",
+            [
+                part
+                for flag, value in flags.items()
+                if value is not None
+                for part in (flag, value)
+            ],
+        ),
+    ]
+
+
+def bench_compare(options: Options) -> list[Step]:
+    """Returns the step that compares two benchmark runs."""
+    markdown = (
+        [] if options.markdown is None else ["--markdown", options.markdown]
+    )
+    return [Call("forge.bench_compare", [*options.compare, *markdown])]
+
+
+def bench_baseline(options: Options) -> list[Step]:
+    """Returns the step that fetches the results of the last successful
+    develop run."""
+    del options  # Unused: --baseline takes no options.
+    return [Call("forge.bench_baseline")]
 
 
 def relative(path: pathlib.Path) -> str:
@@ -431,7 +741,8 @@ def clean(options: Options) -> list[Step]:
     """Returns the steps that remove what the builds built.
 
     Each configured build tree is cleaned, keeping its configuration; a tree
-    that was never configured has nothing to clean.
+    that was never configured has nothing to clean. The benchmark results,
+    build/bench/results, are no build tree and are kept.
     """
     if not BUILD_DIR.is_dir():
         return []
@@ -455,164 +766,90 @@ def clean(options: Options) -> list[Step]:
     ]
 
 
-def distclean(options: Options) -> list[Step]:
+def clean_all(options: Options) -> list[Step]:
     """Returns the step that removes the build trees and their configuration."""
-    del options  # Unused: distclean takes no options.
+    del options  # Unused: --all takes no options.
     return [Program(["rm", "-rf", relative(BUILD_DIR)])]
 
 
 def audit(options: Options) -> list[Step]:
     """Returns the steps that check the build tree of a preset.
 
-    The debug and release trees must have the GPU module. No ELF file of the
-    tree may need a GCC runtime, or the CUDA driver unless it is a module
-    loaded at run time.
+    The debug and release trees must have the GPU module, on the machines
+    that build it. No ELF file of the tree may need a GCC runtime, or the
+    CUDA driver unless it is a module loaded at run time.
     """
     tree = f"build/{options.preset}"
     gpu_module = [Call("forge.gpu_module", [tree])]
+    has_gpu_module = (
+        options.preset in GPU_PRESETS and platform.machine() in GPU_MACHINES
+    )
     return [
-        *(gpu_module if options.preset in GPU_PRESETS else []),
+        *(gpu_module if has_gpu_module else []),
         *(Call(module, [tree]) for module in ELF_CHECKS),
-    ]
-
-
-def pin(options: Options) -> list[Step]:
-    """Returns the step that checks the devcontainer's deps image pin."""
-    return [Call("forge.pin", ["--ref", options.ref])]
-
-
-def pull_request(options: Options) -> list[Step]:
-    """Returns the step that checks the pull request of the run."""
-    del options  # Unused: pull-request takes no options.
-    return [Call("forge.pull_request")]
-
-
-def third_party(options: Options) -> list[Step]:
-    """Returns the step that checks the third-party versions manifest."""
-    del options  # Unused: third-party takes no options.
-    return [Call("forge.third_party")]
-
-
-def release(options: Options) -> list[Step]:
-    """Returns the step that checks a release or hotfix branch."""
-    branch = [] if options.branch is None else ["--branch", options.branch]
-    return [Call("forge.release", branch)]
-
-
-def changes(options: Options) -> list[Step]:
-    """Returns the step that tells whether a pull request changes code."""
-    del options  # Unused: changes takes no options.
-    return [Call("forge.changes")]
-
-
-def image(options: Options) -> list[Step]:
-    """Returns the step that resolves the pinned deps image."""
-    del options  # Unused: image takes no options.
-    return [Call("forge.image")]
-
-
-def release_image(options: Options) -> list[Step]:
-    """Returns the step that checks the release image and starts umbra."""
-    return [Call("forge.release_image", [options.image])]
-
-
-def release_tag(options: Options) -> list[Step]:
-    """Returns the step that checks a release tag and names the image tags."""
-    tag = [] if options.tag is None else ["--tag", options.tag]
-    return [Call("forge.release_tag", tag)]
-
-
-def sbom(options: Options) -> list[Step]:
-    """Returns the step that writes the SPDX SBOM of the release image."""
-    return [Call("forge.sbom", [options.image, "--output", options.output])]
-
-
-def sign(options: Options) -> list[Step]:
-    """Returns the step that signs a pushed image with cosign, keyless.
-
-    cosign signs under the identity of the OIDC token of the GitHub Actions
-    job, and records the signature in Sigstore's transparency log.
-    """
-    return [Program(["cosign", "sign", "--yes", options.pushed])]
-
-
-def tag_image(options: Options) -> list[Step]:
-    """Returns the step that tags a pushed image in its registry.
-
-    Each tag points to the pushed manifest itself, so that the image checked,
-    signed and attested by digest is the one the tags name.
-    """
-    tags = [tag for tag in options.tags.split(",") if tag]
-    flags = [flag for tag in tags for flag in ("--tag", tag)]
-    return [
-        Program(
-            ["docker", "buildx", "imagetools", "create", *flags, options.pushed]
-        )
-    ]
-
-
-def layer_image(options: Options) -> list[Step]:
-    """Returns the step that computes the reference of a layer image."""
-    return [Call("forge.layer_image", [options.layer])]
-
-
-def checkout_submodules(options: Options) -> list[Step]:
-    """Returns the step that checks out the submodules of a layer image."""
-    touch = ["--touch"] if options.touch else []
-    return [
-        Call("forge.checkout_submodules", ["--layer", options.layer, *touch])
     ]
 
 
 def no_gcc_runtime(options: Options) -> list[Step]:
     """Returns the step that checks ELF files for a GCC runtime."""
-    return [Call("forge.no_gcc_runtime", options.paths)]
+    return [Call("forge.no_gcc_runtime", options.no_gcc_runtime)]
 
 
 def no_libcuda(options: Options) -> list[Step]:
     """Returns the step that checks ELF files for the CUDA driver."""
-    return [Call("forge.no_libcuda", options.paths)]
+    return [Call("forge.no_libcuda", options.no_libcuda)]
 
 
-def published(options: Options) -> list[Step]:
-    """Returns the step that tells whether an image is published."""
-    return [Call("forge.published", [options.ref])]
+def no_sve(options: Options) -> list[Step]:
+    """Returns the step that checks arm64 ELF files for SVE."""
+    return [Call("forge.no_sve", options.no_sve)]
 
 
-def buildkit_cache(options: Options) -> list[Step]:
-    """Returns the step that loads or saves a BuildKit cache mount."""
-    places = {
-        "--from-dir": options.from_dir,
-        "--from-package": options.from_package,
-        "--to-dir": options.to_dir,
-        "--to-package": options.to_package,
-    }
-    return [
-        Call(
-            "forge.buildkit_cache",
-            [
-                options.cache_action,
-                "--builder",
-                options.builder,
-                "--id",
-                options.cache_id,
-                "--target",
-                options.cache_target,
-                *(
-                    argument
-                    for flag, value in places.items()
-                    if value is not None
-                    for argument in (flag, value)
-                ),
-            ],
-        )
-    ]
+def pull_request(options: Options) -> list[Step]:
+    """Returns the step that checks the pull request of the run."""
+    del options  # Unused: --pull-request takes no options.
+    return [Call("forge.pull_request")]
 
 
-def verify_toolchain(options: Options) -> list[Step]:
-    """Returns the step that verifies the toolchain image it runs in."""
-    del options  # Unused: verify-toolchain takes no options.
-    return [Call("forge.verify_toolchain")]
+def changes(options: Options) -> list[Step]:
+    """Returns the step that tells whether a pull request changes code."""
+    del options  # Unused: --changes takes no options.
+    return [Call("forge.changes")]
+
+
+def gate(options: Options) -> list[Step]:
+    """Returns the step that checks the build and sanitizer jobs passed."""
+    del options  # Unused: --gate takes no options.
+    return [Call("forge.gate")]
+
+
+def trim_ccache(options: Options) -> list[Step]:
+    """Returns the step that evicts what the build did not use from ccache."""
+    del options  # Unused: --trim-ccache takes no options.
+    return [Call("forge.ci_caches", ["--trim"])]
+
+
+def prune_caches(options: Options) -> list[Step]:
+    """Returns the step that deletes the ccaches the run's supersede."""
+    del options  # Unused: --prune-caches takes no options.
+    return [Call("forge.ci_caches", ["--prune"])]
+
+
+def drop_caches(options: Options) -> list[Step]:
+    """Returns the step that deletes a closed pull request's caches."""
+    del options  # Unused: --drop-caches takes no options.
+    return [Call("forge.ci_caches", ["--drop"])]
+
+
+def third_party(options: Options) -> list[Step]:
+    """Returns the step that checks the third-party versions manifest."""
+    del options  # Unused: --third-party takes no options.
+    return [Call("forge.third_party")]
+
+
+def pin(options: Options) -> list[Step]:
+    """Returns the step that checks the devcontainer's deps image pin."""
+    return [Call("forge.pin", ["--ref", options.pin])]
 
 
 def pin_devcontainer(options: Options) -> list[Step]:
@@ -622,7 +859,7 @@ def pin_devcontainer(options: Options) -> list[Step]:
             "forge.pin_devcontainer",
             [
                 "--ref",
-                options.ref,
+                options.pin_devcontainer,
                 "--tag",
                 options.pin_tag,
                 "--branch",
@@ -642,231 +879,1432 @@ def bump_submodules(options: Options) -> list[Step]:
     ]
 
 
-def modules(options: Options) -> list[Step]:
-    """Returns the step that checks that the target graph is acyclic."""
-    del options  # Unused: modules takes no options.
-    return [Call("forge.modules")]
+def vulnerability_ignores(options: Options) -> list[Step]:
+    """Returns the step that checks the vulnerabilities the scans ignore."""
+    del options  # Unused: --vulnerability-ignores takes no options.
+    return [Call("forge.vulnerability_ignores")]
+
+
+def release_sbom(options: Options) -> list[Step]:
+    """Returns the step that writes the latest release's image SBOM."""
+    return [
+        Call(
+            "forge.release_sbom",
+            ["--output", options.release_sbom, "--arch", options.arch or ""],
+        )
+    ]
+
+
+def check_downloads(options: Options) -> list[Step]:
+    """Returns the step that reports the pinned downloads behind upstream."""
+    issue = (
+        ["--issue-label", options.issue_label] if options.issue_label else []
+    )
+    return [Call("forge.check_downloads", issue)]
+
+
+def checkout_submodules(options: Options) -> list[Step]:
+    """Returns the step that checks out the submodules of a layer image."""
+    touch = ["--touch"] if options.touch else []
+    return [
+        Call(
+            "forge.checkout_submodules",
+            ["--layer", options.checkout_submodules, *touch],
+        )
+    ]
+
+
+def resolve_image(options: Options) -> list[Step]:
+    """Returns the step that resolves the pinned deps image."""
+    del options  # Unused: --resolve takes no options.
+    return [Call("forge.image")]
+
+
+def layer_image(options: Options) -> list[Step]:
+    """Returns the step that computes the reference of a layer image."""
+    arch = ["--arch", options.arch] if options.arch else []
+    return [Call("forge.layer_image", [options.layer, *arch])]
+
+
+def manifest_list(options: Options) -> list[Step]:
+    """Returns the step that joins the platform images of a layer image."""
+    return [Call("forge.manifest_list", [options.manifest_list])]
+
+
+def published(options: Options) -> list[Step]:
+    """Returns the step that tells whether an image is published."""
+    return [Call("forge.published", [options.published])]
+
+
+def buildkit_cache(options: Options) -> list[Step]:
+    """Returns the step that loads or saves a BuildKit cache mount."""
+    places = {
+        "--from-dir": options.from_dir,
+        "--from-package": options.from_package,
+        "--to-dir": options.to_dir,
+        "--to-package": options.to_package,
+    }
+    return [
+        Call(
+            "forge.buildkit_cache",
+            [
+                options.buildkit_cache,
+                "--builder",
+                options.builder,
+                "--id",
+                options.cache_id,
+                "--target",
+                options.cache_target,
+                *(
+                    argument
+                    for flag, value in places.items()
+                    if value is not None
+                    for argument in (flag, value)
+                ),
+            ],
+        )
+    ]
+
+
+def verify_toolchain(options: Options) -> list[Step]:
+    """Returns the step that verifies the toolchain image it runs in."""
+    del options  # Unused: --verify-toolchain takes no options.
+    return [Call("forge.verify_toolchain")]
+
+
+def tag_image(options: Options) -> list[Step]:
+    """Returns the step that tags a pushed image in its registry.
+
+    Each tag points to the pushed manifest or image index itself, so that
+    the image signed and attested by digest is the one the tags name. From a
+    single image manifest, imagetools would otherwise wrap it in a new,
+    unsigned image index; --prefer-index=false copies the manifest as it is.
+    An image index, as the release's, is copied as it is either way.
+    """
+    pushed, references = options.tag_image
+    tags = [tag for tag in references.split(",") if tag]
+    flags = [flag for tag in tags for flag in ("--tag", tag)]
+    return [
+        Program(
+            [
+                "docker",
+                "buildx",
+                "imagetools",
+                "create",
+                "--prefer-index=false",
+                *flags,
+                pushed,
+            ]
+        )
+    ]
+
+
+def sign(options: Options) -> list[Step]:
+    """Returns the step that signs a pushed image with cosign, keyless.
+
+    cosign signs under the identity of the OIDC token of the GitHub Actions
+    job, records the signature in Sigstore's transparency log and stores its
+    Sigstore bundle next to the image; with --bundle, also in a file.
+    """
+    bundle = [] if options.bundle is None else ["--bundle", options.bundle]
+    return [Program(["cosign", "sign", "--yes", *bundle, options.sign])]
+
+
+def verify_image(options: Options) -> list[Step]:
+    """Returns the steps that verify the signature of each tag of an image.
+
+    Each tag is verified as users verify it, by tag, so that a tag naming
+    anything but the signed manifest fails. The certificate must carry the
+    identity of the GitHub Actions workflow run at its ref, and the issuer of
+    GitHub Actions' OIDC tokens.
+    """
+    server = os.environ["GITHUB_SERVER_URL"]
+    workflow = os.environ["GITHUB_WORKFLOW_REF"]
+    identity = f"{server}/{workflow}"
+    flags = [
+        "--certificate-identity",
+        identity,
+        "--certificate-oidc-issuer",
+        OIDC_ISSUER,
+    ]
+    tags = [tag for tag in options.verify.split(",") if tag]
+    return [Program(["cosign", "verify", *flags, tag]) for tag in tags]
+
+
+def sbom(options: Options) -> list[Step]:
+    """Returns the step that writes the SPDX SBOM of the release image."""
+    return [Call("forge.sbom", [options.sbom, "--output", options.output])]
+
+
+def release_branch(options: Options) -> list[Step]:
+    """Returns the step that checks a release or hotfix branch."""
+    branch = [] if options.branch is None else ["--branch", options.branch]
+    return [Call("forge.release", branch)]
+
+
+def release_tag(options: Options) -> list[Step]:
+    """Returns the step that checks a release tag and names the image tags."""
+    tag = [] if options.release_tag is None else ["--tag", options.release_tag]
+    return [Call("forge.release_tag", tag)]
+
+
+def release_image(options: Options) -> list[Step]:
+    """Returns the step that checks the release image and starts umbra."""
+    return [Call("forge.release_image", [options.release_image])]
+
+
+def release_assets(options: Options) -> list[Step]:
+    """Returns the step that writes the GitHub Release's assets and notes."""
+    files = ["--arch", options.arch] if options.arch else []
+    for asset in release_assets_module.ASSETS:
+        source = getattr(options, ASSET_FIELDS[asset.option])
+        if source:
+            files += [f"--{asset.option}", source]
+    return [Call("forge.release_assets", [options.assets, *files])]
+
+
+def release_index(options: Options) -> list[Step]:
+    """Returns the step that pushes the release's image index by digest."""
+    return [Call("forge.release_index", list(options.index))]
+
+
+def github_release(options: Options) -> list[Step]:
+    """Returns the step that creates the GitHub Release of the run's tag."""
+    return [Call("forge.github_release", [options.github])]
+
+
+def completion(options: Options) -> list[Step]:
+    """Returns the step that prints the completion script of a shell."""
+    return [Call("forge.completion", [options.shell])]
+
+
+# The field of Options that holds the source of each kind of release asset.
+ASSET_FIELDS = {
+    "provenance": "provenance",
+    "signature": "signature",
+    "sbom": "assets_sbom",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class Arg:
+    """An option or positional argument of the command line.
+
+    Attributes:
+        flags: Its flags, such as ``("-v", "--verbose")``; none for a
+            positional argument.
+        dest: The field of Options that holds its value; a flavor's flag that
+            takes no value may name none of them.
+        help: What it does, for the help.
+        metavar: The name of its value, or of each of its values.
+        choices: The values it accepts; any value when empty.
+        nargs: How many values it takes, as argparse counts them: None for
+            one, "?" for one or none, "+" for one or more, or a number.
+        switch: Whether it is a flag that takes no value.
+        required: Whether its flavor needs it.
+        completions: The values the shell completion offers, when it accepts
+            others too; its choices otherwise.
+        parse: Converts its value from the command line.
+    """
+
+    flags: tuple[str, ...]
+    dest: str
+    help: str
+    metavar: str | tuple[str, ...] | None = None
+    choices: tuple[str, ...] = ()
+    nargs: int | str | None = None
+    switch: bool = False
+    required: bool = False
+    completions: tuple[str, ...] = ()
+    parse: Callable[[str], object] = str
+
+    @property
+    def name(self) -> str:
+        """The name that error messages give it: its long flag, or its
+        metavar."""
+        return self.flags[-1] if self.flags else self.value_names()[0]
+
+    @property
+    def values(self) -> tuple[str, ...]:
+        """The values the shell completion offers."""
+        return self.completions or self.choices
+
+    def value_names(self) -> tuple[str, ...]:
+        """Returns the name of each of its values."""
+        if isinstance(self.metavar, tuple):
+            return self.metavar
+        if self.metavar:
+            return (self.metavar,)
+        if self.choices:
+            return ("{" + ",".join(self.choices) + "}",)
+        return (self.dest.upper(),)
+
+    def usage(self) -> str:
+        """Returns how it is written in a usage line, such as ``--label
+        REGEX``, ``--branch [NAME]`` or ``PATH...``."""
+        names = self.value_names()
+        if self.switch:
+            values = ""
+        elif self.nargs == "?":
+            values = f"[{names[0]}]"
+        elif self.nargs == "+":
+            values = f"{names[0]}..."
+        else:
+            values = " ".join(names)
+        flag = self.flags[-1] if self.flags else ""
+        return " ".join(part for part in (flag, values) if part)
+
+
+@dataclasses.dataclass(frozen=True)
+class Flavor:
+    """One way to run a command: its default way, or one that a flag selects.
+
+    Attributes:
+        summary: What it does, for the help.
+        steps: Returns its steps for the options of the command line.
+        example: The arguments of an example of it, after the command.
+        flag: The flag that selects it; None for the command's default
+            flavor, which runs when no flag selects another.
+        args: The options and positional arguments it takes.
+        details: What its help adds to the summary: what it derives from
+            the options, and what it needs.
+        ci: Whether only CI runs it: it needs the variables of a GitHub
+            Actions run, and fails when they are not set.
+        one_of: The flags of its args of which exactly one must be given.
+    """
+
+    summary: str
+    steps: Callable[[Options], list[Step]]
+    example: str
+    flag: Arg | None = None
+    args: tuple[Arg, ...] = ()
+    details: str = ""
+    ci: bool = False
+    one_of: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The flag that selects it, or an empty string for the default
+        flavor."""
+        return self.flag.flags[-1] if self.flag else ""
 
 
 @dataclasses.dataclass(frozen=True)
 class Command:
-    """A forge command.
+    """A forge command: one domain, each of its flavors a way to run it.
 
     Attributes:
         name: The name given on the command line.
-        summary: What the command does, for its help.
-        steps: Returns the steps of the command for its options.
-        options: The command-line options it takes.
+        summary: What the command does, for the list of commands.
+        flavors: Its flavors, the default one first if it has one; the
+            flavors that a flag selects exclude one another.
     """
 
     name: str
     summary: str
-    steps: Callable[[Options], list[Step]]
-    options: tuple[Option, ...] = ()
+    flavors: tuple[Flavor, ...]
+
+    @property
+    def default(self) -> Flavor | None:
+        """The flavor that runs when no flag selects one, if any."""
+        return next((f for f in self.flavors if f.flag is None), None)
+
+    @property
+    def ci(self) -> bool:
+        """Whether only CI runs the command."""
+        return all(flavor.ci for flavor in self.flavors)
+
+    def args(self) -> tuple[Arg, ...]:
+        """Returns every option of the command once, flavors' flags first."""
+        args: dict[tuple[str, ...] | str, Arg] = {}
+        for flavor in self.flavors:
+            if flavor.flag is not None:
+                args[flavor.flag.flags] = flavor.flag
+        for flavor in self.flavors:
+            for arg in flavor.args:
+                args.setdefault(arg.flags or arg.dest, arg)
+        return tuple(args.values())
 
 
+VERBOSE = Arg(
+    ("-v", "--verbose"),
+    "verbose",
+    "print as much as each tool can: the configure's messages down to"
+    " TRACE, every command the build runs, and the full output of every test",
+    switch=True,
+)
+
+
+def preset_arg(presets: Sequence[Preset], help_text: str) -> Arg:
+    """Returns the --preset option that accepts some presets."""
+    return Arg(
+        ("--preset",),
+        "preset",
+        help_text,
+        metavar="PRESET",
+        choices=tuple(presets),
+    )
+
+
+def value(
+    flag: str, dest: str, help_text: str, metavar: str, required: bool = False
+) -> Arg:
+    """Returns an option that takes one value."""
+    return Arg((flag,), dest, help_text, metavar=metavar, required=required)
+
+
+def switch(flag: str, dest: str, help_text: str) -> Arg:
+    """Returns a flag that takes no value."""
+    return Arg((flag,), dest, help_text, switch=True)
+
+
+BUILD = Command(
+    "build",
+    "Build a preset.",
+    (
+        Flavor(
+            "Configure and build a preset.",
+            build,
+            "--preset release",
+            args=(
+                preset_arg(
+                    BUILD_PRESETS,
+                    "the CMake preset: debug (the default) or release (LTO)",
+                ),
+                VERBOSE,
+            ),
+        ),
+    ),
+)
+
+CHECK = Command(
+    "check",
+    "Build a preset and run its tests, except those that need a GPU.",
+    (
+        Flavor(
+            "Build a preset and run its tests; with --label, only the"
+            " tests with a matching CTest label.",
+            check,
+            "--preset asan --label gpu",
+            args=(
+                preset_arg(
+                    CHECK_PRESETS,
+                    "the CMake preset: debug (the default), release (LTO),"
+                    " asan (ASan + UBSan), tsan (TSan + UBSan integer checks)"
+                    " or rtsan (RTSan: the functions declared nonblocking"
+                    " neither allocate, lock nor block)",
+                ),
+                Arg(
+                    ("--label",),
+                    "label",
+                    "run only the tests with a matching CTest label, e.g."
+                    " gpu, on a GPU host",
+                    metavar="REGEX",
+                    completions=CTEST_LABELS,
+                ),
+                VERBOSE,
+            ),
+            details=(
+                "With --preset asan or tsan, --label runs the labelled tests"
+                " under compute-sanitizer: memcheck and initcheck for asan,"
+                " racecheck and synccheck for tsan."
+            ),
+        ),
+        Flavor(
+            "Run everything before a pull request: lint, the description"
+            " check, and check with each preset: "
+            + ", ".join(CHECK_PRESETS)
+            + ".",
+            check_all,
+            "--all",
+            flag=switch("--all", "", "run lint, descriptions and every preset"),
+            args=(VERBOSE,),
+            details="Stops at the first that fails.",
+        ),
+    ),
+)
+
+COVERAGE = Command(
+    "coverage",
+    "Build the coverage preset, run its tests and write the report.",
+    (
+        Flavor(
+            "Build the coverage preset, run its tests and write the report"
+            " to build/coverage/report.",
+            coverage,
+            "",
+            args=(VERBOSE,),
+            details=(
+                "Clang source-based coverage of every umbra source file, those"
+                " no test reaches at 0%; the tests and the bridges to the"
+                " dependencies are left out, and the GPU module is reported"
+                " apart. It informs and has no minimum: CI runs it on every"
+                " push to develop."
+            ),
+        ),
+        Flavor(
+            "Write the coverage of each module, from the report, to the"
+            " job's summary.",
+            coverage_summary,
+            "--summary",
+            flag=switch("--summary", "", "write the coverage of each module"),
+            details=(
+                "Outside GitHub Actions the table is printed. It never fails"
+                " for a percentage."
+            ),
+            ci=True,
+        ),
+    ),
+)
+
+FUZZ = Command(
+    "fuzz",
+    "Fuzz the network parsers.",
+    (
+        Flavor(
+            "Build the fuzz targets of the network parsers and fuzz each"
+            " one, or the one given, for a while.",
+            fuzz,
+            f"{FUZZ_TARGETS[0]} --seconds 300",
+            args=(
+                Arg(
+                    (),
+                    "fuzz_target",
+                    "the target to fuzz; every one when none is given",
+                    metavar="TARGET",
+                    choices=FUZZ_TARGETS,
+                    nargs="?",
+                ),
+                Arg(
+                    ("--seconds",),
+                    "fuzz_seconds",
+                    f"how long to fuzz each target (default {FUZZ_SECONDS})",
+                    metavar="N",
+                    parse=int,
+                ),
+                VERBOSE,
+            ),
+            details=(
+                "libFuzzer under ASan and UBSan, from each target's seed"
+                " corpus (fuzz/corpus/) and the corpus that earlier runs kept"
+                " in build/fuzz/corpus/; a crash stops the command and leaves"
+                " its input in build/fuzz/."
+            ),
+        ),
+        Flavor(
+            "Build the fuzz targets for ClusterFuzzLite, in its builder"
+            " image, and put each in OUT with its seed corpus.",
+            fuzz_oss_fuzz,
+            "--oss-fuzz",
+            flag=switch(
+                "--oss-fuzz", "", "build the fuzz targets for ClusterFuzzLite"
+            ),
+            details=(
+                "Builds "
+                + " and ".join(OSS_FUZZ_DEPENDENCIES)
+                + " from SRC/deps into WORK/prefix, then"
+                " the targets of SRC/umbra in WORK/umbra with"
+                " LIB_FUZZING_ENGINE, the"
+                " compiler CXX and its flags CXXFLAGS; each target goes to"
+                " OUT with its seed corpus as <target>_seed_corpus.zip."
+                " .clusterfuzzlite/build.sh runs it. It needs the variables"
+                " that ClusterFuzzLite's compile sets, "
+                + ", ".join(OSS_FUZZ_VARIABLES)
+                + ", and fails when one is not set."
+            ),
+        ),
+    ),
+)
+
+FORMAT = Command(
+    "format",
+    "Format the C++ and Python sources.",
+    (
+        Flavor(
+            "Format the C++ sources with clang-format and the Python ones"
+            " with pyink and isort.",
+            format_sources,
+            "",
+        ),
+        Flavor(
+            "Change no file: fail when one is not formatted.",
+            format_sources,
+            "--check",
+            flag=switch(
+                "--check", "check", "fail when a file is not formatted"
+            ),
+        ),
+    ),
+)
+
+LINT = Command(
+    "lint",
+    "Check without changing any file: validators, formatting, static"
+    " analysis.",
+    (
+        Flavor(
+            "Run the validators shared with the git hooks, the formatting"
+            " check and the static analysis.",
+            lint,
+            "--since HEAD^1",
+            args=(
+                value(
+                    "--since",
+                    "since",
+                    "analyse only the files changed since the commit BASE,"
+                    " and what they affect",
+                    "BASE",
+                ),
+            ),
+            details=(
+                "The validators are the file validators on every tracked file,"
+                " the current branch name and the commit messages since"
+                " develop; the static analysis is clang-tidy, the clang-query"
+                " rules, pylint, actionlint and the embedded Python checks."
+                " With --since BASE, the static analysis covers only the files"
+                " changed since BASE and the translation units they affect, or"
+                " every file when the change reaches them all (the build"
+                " configuration, the image, the rules)."
+            ),
+        ),
+        Flavor(
+            "Run one check: descriptions, that every C++ file in scope opens"
+            " with a description block; modules, that the target graph is"
+            " acyclic.",
+            lint,
+            "--only descriptions",
+            flag=Arg(
+                ("--only",),
+                "only",
+                "run only that check",
+                choices=("descriptions", "modules"),
+            ),
+            details=(
+                "The description block continues the SPDX header's comment"
+                " after a bare '//' line, in src/, include/, apps/, tests/ and"
+                " benchmarks/; only its presence is checked, review judges"
+                " what it says. The target graph is the one CMake writes,"
+                " modules, executables and tests: CMake accepts cycles"
+                " between static libraries."
+            ),
+        ),
+    ),
+)
+
+BENCH = Command(
+    "bench",
+    "Run the benchmarks, or compare two runs.",
+    (
+        Flavor(
+            "Build the release preset, run its benchmarks and file the"
+            " results in build/bench/results.",
+            bench_run,
+            "--suite full --tier micro",
+            args=(
+                Arg(
+                    ("--suite",),
+                    "suite",
+                    "quick (the default): 5 repetitions; full: 10, and the"
+                    " larger sizes; smoke: every case once, to catch a crash",
+                    choices=bench_module.SUITES,
+                ),
+                Arg(
+                    ("--label",),
+                    "bench_label",
+                    "run only the cases that need a GPU, which are otherwise"
+                    " left out",
+                    choices=bench_module.LABELS,
+                ),
+                Arg(
+                    ("--tier",),
+                    "tier",
+                    "run only the cases of a tier: micro, the Google Benchmark"
+                    " cases; macro, whole renders of umbra on scenes, measured"
+                    " by their stats report",
+                    choices=bench_module.TIERS,
+                ),
+                value(
+                    "--filter",
+                    "bench_filter",
+                    "run only the cases whose name matches REGEX",
+                    "REGEX",
+                ),
+                VERBOSE,
+            ),
+            details=(
+                "Informative: a failing case or a crash fails the command, a"
+                " slower number never does. The results file is named"
+                " <date>-<commit>-<machine>.json, the machine a hash of the"
+                " CPU, its cores, the GPUs and the architecture. A build type"
+                " other than Release is refused, and a CPU frequency governor"
+                " other than performance is warned about. The macro tier"
+                " renders the scenes generated in build/bench/scenes, and the"
+                " production scenes the environment variable"
+                " UMBRA_BENCH_SCENES names (paths separated by ':', each a USD"
+                " file or a directory of them), with umbra render."
+            ),
+        ),
+        Flavor(
+            "Compare two benchmark runs, each a results file or a commit,"
+            " case by case: faster, slower or within noise.",
+            bench_compare,
+            "--compare HEAD~1 HEAD",
+            flag=Arg(
+                ("--compare",),
+                "compare",
+                "compare the run BASE with the run NEW",
+                metavar=("BASE", "NEW"),
+                nargs=2,
+            ),
+            args=(
+                value(
+                    "--markdown",
+                    "markdown",
+                    "also append the table to FILE as Markdown, e.g."
+                    " $GITHUB_STEP_SUMMARY",
+                    "FILE",
+                ),
+            ),
+            details=(
+                "It builds and runs nothing. Cases are matched by name and"
+                " machine. A case is within noise when the IQR bands of the"
+                " two runs overlap or the medians differ by less than 2 %. A"
+                " commit names the newest results file of it in"
+                " build/bench/results, smoke runs left out. Exits 0 whatever"
+                " the verdicts, 1 when a run cannot be read."
+            ),
+        ),
+        Flavor(
+            "Fetch the benchmark results of the last successful develop run,"
+            " the base of the bench job's comparison.",
+            bench_baseline,
+            "--baseline",
+            flag=switch("--baseline", "", "fetch the results of develop"),
+            details=(
+                "Downloads the bench-results artifacts of the successful"
+                " develop runs, newest first, into build/bench/baseline until"
+                " one holds results of the machine and suite of the newest run"
+                " in build/bench/results, else takes the newest; its path is"
+                " the step output results, empty when no run kept any."
+            ),
+            ci=True,
+        ),
+    ),
+)
+
+CLEAN = Command(
+    "clean",
+    "Remove what the builds built.",
+    (
+        Flavor(
+            "Remove what the builds built, keeping their configuration and"
+            " the benchmark results.",
+            clean,
+            "",
+            args=(VERBOSE,),
+        ),
+        Flavor(
+            "Remove the build trees, with their configuration, and the"
+            " benchmark results.",
+            clean_all,
+            "--all",
+            flag=switch("--all", "", "remove the build directory"),
+        ),
+    ),
+)
+
+AUDIT = Command(
+    "audit",
+    "Check a build tree, or the ELF files under some paths.",
+    (
+        Flavor(
+            "Check a build tree: the GPU module (debug and release, on"
+            " amd64), no GCC runtime and no CUDA driver.",
+            audit,
+            "--preset asan",
+            args=(
+                preset_arg(
+                    CHECK_PRESETS,
+                    "the build tree, build/PRESET: debug (the default),"
+                    " release, asan, tsan or rtsan",
+                ),
+            ),
+            details=(
+                "The debug and release trees have the GPU module, except on"
+                " arm64, which does not build it; no ELF file needs a GCC"
+                " runtime; none needs the CUDA driver unless it is a module"
+                " loaded at run time."
+            ),
+        ),
+        Flavor(
+            "Check that no ELF file under the paths needs a GCC runtime,"
+            " directly or through its dependencies; every dependency must"
+            " also resolve.",
+            no_gcc_runtime,
+            "--no-gcc-runtime /usr/local",
+            flag=Arg(
+                ("--no-gcc-runtime",),
+                "no_gcc_runtime",
+                "check the ELF files under each PATH, a file or directory",
+                metavar="PATH",
+                nargs="+",
+            ),
+        ),
+        Flavor(
+            "Check that no ELF file under the paths needs the CUDA driver,"
+            " except the modules loaded at run time.",
+            no_libcuda,
+            "--no-libcuda /opt/umbra",
+            flag=Arg(
+                ("--no-libcuda",),
+                "no_libcuda",
+                "check the ELF files under each PATH, a file or directory",
+                metavar="PATH",
+                nargs="+",
+            ),
+        ),
+        Flavor(
+            "Check that no arm64 ELF file under the paths needs SVE, except"
+            " in the functions selected at run time after detecting it.",
+            no_sve,
+            "--no-sve /opt/umbra",
+            flag=Arg(
+                ("--no-sve",),
+                "no_sve",
+                "check the arm64 ELF files under each PATH, a file or"
+                " directory",
+                metavar="PATH",
+                nargs="+",
+            ),
+            details=(
+                "The arm64 image runs on the Apple M2, which has no SVE. A"
+                " function named *_sve or *_sve2 may use it: libaom selects"
+                " those only after detecting SVE."
+            ),
+        ),
+    ),
+)
+
+CI = Command(
+    "ci",
+    "Check what CI checks of its run: the pull request, the jobs it needs"
+    " and their results; keep its compiler caches.",
+    (
+        Flavor(
+            "Check the branch name, title and commits of the run's pull"
+            " request.",
+            pull_request,
+            "--pull-request",
+            flag=switch("--pull-request", "", "check the pull request"),
+            ci=True,
+        ),
+        Flavor(
+            "Tell whether the run's pull request changes more than"
+            " documentation, and C++.",
+            changes,
+            "--changes",
+            flag=switch("--changes", "", "tell which jobs the run needs"),
+            details=(
+                "The answers are the step outputs code and cpp (see"
+                " forge/changes.py)."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Pass when every build and sanitizer job the run needed passed"
+            " or was skipped.",
+            gate,
+            "--gate",
+            flag=switch("--gate", "", "check the jobs the run needed"),
+            ci=True,
+        ),
+        Flavor(
+            "Evict from the local ccache every entry the build did not use,"
+            " before the cache is saved.",
+            trim_ccache,
+            "--trim-ccache",
+            flag=switch(
+                "--trim-ccache", "", "trim the ccache to what the build used"
+            ),
+            details=(
+                "An entry last used before ccache's statistics were zeroed,"
+                " just before the build, goes (see forge/ci_caches.py)."
+            ),
+        ),
+        Flavor(
+            "Delete the ccaches on the run's ref that its passing build jobs"
+            " saved newer ones of.",
+            prune_caches,
+            "--prune-caches",
+            flag=switch("--prune-caches", "", "delete the superseded ccaches"),
+            details=(
+                "It reads the jobs' results from NEEDS; gh authenticates with"
+                " GH_TOKEN, which needs actions: write."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Delete every cache of the closed pull request's merge ref.",
+            drop_caches,
+            "--drop-caches",
+            flag=switch(
+                "--drop-caches", "", "delete the pull request's caches"
+            ),
+            details=(
+                "gh authenticates with GH_TOKEN, which needs actions: write."
+            ),
+            ci=True,
+        ),
+    ),
+)
+
+DEPS = Command(
+    "deps",
+    "Check and update the dependencies: the third-party submodules, the"
+    " pinned downloads and the deps image pin.",
+    (
+        Flavor(
+            "Check the third-party versions manifest against the submodules,"
+            " the license allow-list and the upstream tags.",
+            third_party,
+            "--third-party",
+            flag=switch("--third-party", "", "check the versions manifest"),
+        ),
+        Flavor(
+            "Check that the devcontainer pins the deps image of the current"
+            " inputs.",
+            pin,
+            "--pin ghcr.io/o/umbra-deps:0123456789abcdef",
+            flag=value(
+                "--pin",
+                "pin",
+                "check the pin against IMAGE, the deps image that the current"
+                " inputs hash to",
+                "IMAGE",
+            ),
+        ),
+        Flavor(
+            "Pin the deps image in the devcontainer configuration of a"
+            " branch, then dispatch CI on it.",
+            pin_devcontainer,
+            "--pin-devcontainer ghcr.io/o/umbra-deps:0123456789abcdef"
+            " --tag 0123456789abcdef --branch feature/1-x",
+            flag=value(
+                "--pin-devcontainer", "pin_devcontainer", "pin IMAGE", "IMAGE"
+            ),
+            args=(
+                value(
+                    "--tag", "pin_tag", "the image's tag", "TAG", required=True
+                ),
+                value(
+                    "--branch",
+                    "branch",
+                    "the branch to pin",
+                    "NAME",
+                    required=True,
+                ),
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Open a pull request per submodule with a newer upstream release"
+            " tag.",
+            bump_submodules,
+            "--bump-submodules --base develop --label dependencies",
+            flag=switch("--bump-submodules", "", "open the pull requests"),
+            args=(
+                value(
+                    "--base",
+                    "base",
+                    "the base branch of the pull requests",
+                    "BRANCH",
+                    required=True,
+                ),
+                value(
+                    "--label",
+                    "pr_label",
+                    "the label of the pull requests, created when missing",
+                    "NAME",
+                    required=True,
+                ),
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Check that every vulnerability the scans ignore says why it does"
+            " not affect umbra, and when that was checked.",
+            vulnerability_ignores,
+            "--vulnerability-ignores",
+            flag=switch(
+                "--vulnerability-ignores",
+                "vulnerability_ignores",
+                "check the ignored vulnerabilities",
+            ),
+            details=(
+                "Reads OSV-Scanner's and Grype's configurations in"
+                " .github/vulnerabilities/: every entry has its"
+                " vulnerability and a reason that starts with the date it"
+                " was checked (YYYY-MM-DD: ...), and every OSV-Scanner entry"
+                " an ignoreUntil."
+            ),
+        ),
+        Flavor(
+            "Write the SBOM of the latest release's image of an architecture,"
+            " for the vulnerability scan.",
+            release_sbom,
+            "--release-sbom sbom.spdx.json --arch amd64",
+            flag=value(
+                "--release-sbom", "release_sbom", "write it to FILE", "FILE"
+            ),
+            args=(
+                Arg(
+                    ("--arch",),
+                    "arch",
+                    "the architecture of the platform image",
+                    choices=tuple(layer_image_module.ARCHES),
+                    required=True,
+                ),
+            ),
+            details=(
+                "Sets the step output found: false, with a notice, until the"
+                " first release, whose scan is then skipped."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Report the pinned toolchain downloads that have a newer stable"
+            " release upstream.",
+            check_downloads,
+            "--check-downloads",
+            flag=switch(
+                "--check-downloads", "", "compare the pinned downloads"
+            ),
+            args=(
+                value(
+                    "--issue-label",
+                    "issue_label",
+                    "also open, update or close the report issue, labelled"
+                    " NAME, created when missing",
+                    "NAME",
+                ),
+            ),
+            details="The downloads are those that docker/toolchain.Dockerfile"
+            " and docker/deps.Dockerfile pin by version and SHA-256: CUDA, its"
+            " components, OptiX, ISPC and the prebuilt tools. It only"
+            " reports, and exits 0 whether or not one is behind; 1 when an"
+            " upstream cannot be read. --issue-label needs"
+            " GITHUB_REPOSITORY and gh.",
+        ),
+        Flavor(
+            "Check out the submodules of a layer image.",
+            checkout_submodules,
+            "--checkout-submodules toolchain --touch",
+            flag=Arg(
+                ("--checkout-submodules",),
+                "checkout_submodules",
+                "check out the submodules of LAYER",
+                metavar="LAYER",
+                choices=layer_image_module.LAYERS,
+            ),
+            args=(
+                switch(
+                    "--touch",
+                    "touch",
+                    "give the files of each submodule its commit time",
+                ),
+            ),
+            details="--touch keeps a cached build tree newer than the sources.",
+            ci=True,
+        ),
+    ),
+)
+
+ARCH_CHOICES = tuple(layer_image_module.ARCHES)
+IMAGE = Command(
+    "image",
+    "Build, publish and check the container images.",
+    (
+        Flavor(
+            "Resolve the pinned deps image and check that it is published.",
+            resolve_image,
+            "--resolve",
+            flag=switch("--resolve", "", "resolve the pinned deps image"),
+            ci=True,
+        ),
+        Flavor(
+            "Compute the content-addressed reference of a container image"
+            " layer.",
+            layer_image,
+            "--layer deps --arch arm64",
+            flag=Arg(
+                ("--layer",),
+                "layer",
+                "compute the reference of LAYER",
+                metavar="LAYER",
+                choices=layer_image_module.LAYERS,
+            ),
+            args=(
+                Arg(
+                    ("--arch",),
+                    "arch",
+                    "also write the platform image of that architecture",
+                    choices=ARCH_CHOICES,
+                ),
+            ),
+            details=(
+                "The reference is ghcr.io/<owner>/umbra-<layer>:<tag>, the tag"
+                " a hash of the layer's inputs at HEAD (and of its parent's"
+                " reference); it is written to the step outputs, with --arch"
+                " also the platform image <reference>-<arch>."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Join the platform images of a layer image into its manifest"
+            " list, and check that it names every architecture.",
+            manifest_list,
+            "--manifest-list ghcr.io/o/umbra-deps:0123456789abcdef",
+            flag=value(
+                "--manifest-list",
+                "manifest_list",
+                "push the manifest list REF",
+                "REF",
+            ),
+            details=(
+                "Pushes REF as the list of "
+                + " and ".join(f"REF-{arch}" for arch in ARCH_CHOICES)
+                + ", which must be published."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tell whether an image is published in its registry.",
+            published,
+            "--published ghcr.io/o/umbra-deps:0123456789abcdef",
+            flag=value("--published", "published", "look up REF", "REF"),
+            details=(
+                "The answer is written to the step output exists and, when"
+                " the image is published, the hex SHA-256 digest of its"
+                " manifest to sha256."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Load a directory or a package image into a BuildKit cache"
+            " mount, or save the mount into one.",
+            buildkit_cache,
+            "--buildkit-cache load --builder b --id ccache --target"
+            " /root/.cache/ccache --from-package umbra-ccache",
+            flag=Arg(
+                ("--buildkit-cache",),
+                "buildkit_cache",
+                "load into the cache mount, or save it",
+                choices=("load", "save"),
+            ),
+            args=(
+                value(
+                    "--builder",
+                    "builder",
+                    "the buildx builder",
+                    "NAME",
+                    required=True,
+                ),
+                value(
+                    "--id",
+                    "cache_id",
+                    "the id of the cache mount",
+                    "ID",
+                    required=True,
+                ),
+                value(
+                    "--target",
+                    "cache_target",
+                    "where the Dockerfile mounts it",
+                    "DIR",
+                    required=True,
+                ),
+                value(
+                    "--from-dir",
+                    "from_dir",
+                    "load a directory, then remove it",
+                    "DIR",
+                ),
+                value(
+                    "--from-package",
+                    "from_package",
+                    "load the image ghcr.io/<owner>/NAME:latest, if"
+                    " published",
+                    "NAME",
+                ),
+                value("--to-dir", "to_dir", "save into a directory", "DIR"),
+                value(
+                    "--to-package",
+                    "to_package",
+                    "save into the image ghcr.io/<owner>/NAME:latest and"
+                    " push it",
+                    "NAME",
+                ),
+            ),
+            one_of=("--from-dir", "--from-package", "--to-dir", "--to-package"),
+            ci=True,
+        ),
+        Flavor(
+            "Verify the tools and runtimes of the toolchain image it runs"
+            " in.",
+            verify_toolchain,
+            "--verify-toolchain",
+            flag=switch("--verify-toolchain", "", "verify the toolchain"),
+            details=(
+                "Also checks that its test programs use only the LLVM"
+                " runtimes."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Tag a pushed image in its registry with every given reference.",
+            tag_image,
+            "--tag ghcr.io/o/umbra@sha256:0123 ghcr.io/o/umbra:1.2.3,"
+            "ghcr.io/o/umbra:latest",
+            flag=Arg(
+                ("--tag",),
+                "tag_image",
+                "tag IMAGE@DIGEST, the image by digest, with TAGS, its"
+                " references, comma-separated",
+                metavar=("IMAGE@DIGEST", "TAGS"),
+                nargs=2,
+            ),
+            details="Each reference points to the image's manifest itself.",
+        ),
+        Flavor(
+            "Sign a pushed image with cosign, keyless, under the identity of"
+            " the GitHub Actions job.",
+            sign,
+            "--sign ghcr.io/o/umbra@sha256:0123 --bundle image.sigstore.json",
+            flag=value(
+                "--sign",
+                "sign",
+                "sign IMAGE@DIGEST, the image by digest",
+                "IMAGE@DIGEST",
+            ),
+            args=(
+                value(
+                    "--bundle",
+                    "bundle",
+                    "also write the Sigstore bundle of the signature to"
+                    " FILE",
+                    "FILE",
+                ),
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Verify the cosign signature of an image by each given"
+            " reference, under the identity of the GitHub Actions workflow"
+            " run.",
+            verify_image,
+            "--verify ghcr.io/o/umbra:1.2.3,ghcr.io/o/umbra:latest",
+            flag=value(
+                "--verify", "verify", "verify TAGS, comma-separated", "TAGS"
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Write the SPDX SBOM of the release image: its Ubuntu packages,"
+            " umbra and the submodules in it.",
+            sbom,
+            "--sbom umbra:test --output sbom.spdx.json",
+            flag=value(
+                "--sbom",
+                "sbom",
+                "describe IMAGE, in docker or in its registry",
+                "IMAGE",
+            ),
+            args=(
+                value(
+                    "--output",
+                    "output",
+                    "the file to write",
+                    "FILE",
+                    required=True,
+                ),
+            ),
+            details=(
+                "SPDX 2.3: the Ubuntu packages come from Chisel's manifest,"
+                " with their copyright files, and each submodule with its"
+                " tag, commit and license."
+            ),
+        ),
+    ),
+)
+
+COMPLETION = Command(
+    "completion",
+    "Print the bash completion script of forge's commands.",
+    (
+        Flavor(
+            "Print the bash script that completes forge's commands, their"
+            " flavors and options, and the values of the options with a fixed"
+            " set, for python3 -m forge and the alias forge.",
+            completion,
+            "bash",
+            args=(
+                Arg(
+                    (),
+                    "shell",
+                    "the shell: bash",
+                    metavar="SHELL",
+                    choices=("bash",),
+                ),
+            ),
+            details=("Source it from ~/.bashrc (see CONTRIBUTING.md)."),
+        ),
+    ),
+)
+
+RELEASE = Command(
+    "release",
+    "Check and publish a release.",
+    (
+        Flavor(
+            "Check the version, changelog and tags of a release or hotfix"
+            " branch.",
+            release_branch,
+            "--branch release/1.2.0",
+            flag=Arg(
+                ("--branch",),
+                "branch",
+                "check NAME; by default, the branch of the GitHub Actions run",
+                metavar="NAME",
+                nargs="?",
+            ),
+        ),
+        Flavor(
+            "Check that the release tag is signed, vX.Y.Z and on main, and"
+            " name the release image's tags.",
+            release_tag,
+            "--tag v1.2.0",
+            flag=Arg(
+                ("--tag",),
+                "release_tag",
+                "check NAME, vX.Y.Z; by default, the tag of the GitHub"
+                " Actions run",
+                metavar="NAME",
+                nargs="?",
+            ),
+            details=(
+                "The tag must be annotated and signed, on main, with the CMake"
+                " project version X.Y.Z; the image's tags are X.Y.Z, X.Y, X"
+                " and latest."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Check the contract of the release image and start umbra in it.",
+            release_image,
+            "--image umbra:test",
+            flag=value(
+                "--image",
+                "release_image",
+                "check IMAGE, in docker or in its registry",
+                "IMAGE",
+            ),
+            details=(
+                "The contract: user and group 65532, which own /work; its"
+                " entrypoint, command and working directory; no shell,"
+                " package manager or other program. umbra starts in it with"
+                " no network."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Write the assets of a release's GitHub Release, named after the"
+            " CMake project version, and its notes from CHANGELOG.md.",
+            release_assets,
+            "--assets release-assets --arch amd64 --sbom sbom.spdx.json",
+            flag=value("--assets", "assets", "write them into DIR", "DIR"),
+            args=(
+                Arg(
+                    ("--arch",),
+                    "arch",
+                    "the architecture of the platform image the assets"
+                    " describe; none for the image index",
+                    choices=ARCH_CHOICES,
+                ),
+                *(
+                    value(
+                        f"--{asset.option}",
+                        ASSET_FIELDS[asset.option],
+                        f"the {asset.label}",
+                        "FILE",
+                    )
+                    for asset in release_assets_module.ASSETS
+                ),
+            ),
+            details=(
+                "With --arch, those of a platform image: its build provenance"
+                " (*-ARCH.intoto.jsonl), its signature bundle"
+                " (*-ARCH.sigstore.json) and its SBOM (*-ARCH.spdx.json), or"
+                " only the SBOM without --provenance and --signature, as in"
+                " the dry run of a release pull request. Without --arch, the"
+                " image index's build provenance and signature bundle. Each is"
+                " checked to be of its kind."
+            ),
+        ),
+        Flavor(
+            "Join the platform images of a release, as its assets' build"
+            " provenances name them, into an image index pushed by digest.",
+            release_index,
+            "--index ghcr.io/o/umbra release-assets",
+            flag=Arg(
+                ("--index",),
+                "index",
+                "push the index of the repository IMAGE, from the assets in"
+                " DIR",
+                metavar=("IMAGE", "DIR"),
+                nargs=2,
+            ),
+            details=(
+                "The index must name linux/"
+                + " and linux/".join(ARCH_CHOICES)
+                + "; its digest and its platform images are written to the"
+                " step outputs digest and platforms."
+            ),
+            ci=True,
+        ),
+        Flavor(
+            "Create the GitHub Release of the run's release tag from the"
+            " assets and notes that --assets wrote.",
+            github_release,
+            "--github release-assets",
+            flag=value(
+                "--github",
+                "github",
+                "publish the assets and notes in DIR",
+                "DIR",
+            ),
+            details=(
+                "Every asset must be there and the tag must have no release"
+                " yet; gh authenticates with GH_TOKEN."
+            ),
+            ci=True,
+        ),
+    ),
+)
+
+# The commands, in the order of the listing.
 COMMANDS = (
-    Command(
-        "build",
-        "Build a preset.",
-        build,
-        (Option.PRESET, Option.VERBOSE),
-    ),
-    Command(
-        "check",
-        "Build a preset and run its tests, except those that need a GPU.",
-        check,
-        (Option.PRESET, Option.LABEL, Option.VERBOSE),
-    ),
-    Command(
-        "check-asan",
-        "Build the ASan + UBSan preset and run its tests; with --label, also"
-        " under compute-sanitizer memcheck and initcheck.",
-        check_asan,
-        (Option.LABEL, Option.VERBOSE),
-    ),
-    Command(
-        "check-tsan",
-        "Build the TSan + UBSan integer checks preset and run its tests; with"
-        " --label, also under compute-sanitizer racecheck and synccheck.",
-        check_tsan,
-        (Option.LABEL, Option.VERBOSE),
-    ),
-    Command(
-        "check-all",
-        "Run lint, check, check-asan and check-tsan: everything before a pull"
-        " request.",
-        check_all,
-        (Option.VERBOSE,),
-    ),
-    Command(
-        "coverage",
-        "Build the coverage preset, run its tests and write the report to"
-        " build/coverage/report.",
-        coverage,
-        (Option.VERBOSE,),
-    ),
-    Command(
-        "format",
-        "Format the C++ and Python sources; with --check, fail when a file"
-        " is not formatted instead.",
-        format_sources,
-        (Option.CHECK,),
-    ),
-    Command(
-        "lint",
-        "Check without changing any file: validators, formatting, static"
-        " analysis.",
-        lint,
-    ),
-    Command(
-        "clean",
-        "Remove what the builds built, keeping their configuration.",
-        clean,
-        (Option.VERBOSE,),
-    ),
-    Command(
-        "distclean",
-        "Remove the build trees, with their configuration.",
-        distclean,
-    ),
-    Command(
-        "audit",
-        "Check a build tree: the GPU module (debug and release), no GCC"
-        " runtime and no CUDA driver.",
-        audit,
-        (Option.AUDIT_PRESET,),
-    ),
-    Command(
-        "pin",
-        "Check that the devcontainer pins the deps image of the current"
-        " inputs.",
-        pin,
-        (Option.REF,),
-    ),
-    Command(
-        "pull-request",
-        "Check the branch name, title and commits of the run's pull request"
-        " (CI).",
-        pull_request,
-    ),
-    Command(
-        "third-party",
-        "Check the third-party versions manifest against the submodules, the"
-        " license allow-list and the upstream tags.",
-        third_party,
-    ),
-    Command(
-        "release",
-        "Check the version, changelog and tags of a release or hotfix"
-        " branch.",
-        release,
-        (Option.BRANCH,),
-    ),
-    Command(
-        "changes",
-        "Tell whether the run's pull request changes more than documentation"
-        " (CI).",
-        changes,
-    ),
-    Command(
-        "image",
-        "Resolve the pinned deps image and check that it is published (CI).",
-        image,
-    ),
-    Command("modules", "Check that the target graph is acyclic.", modules),
-    Command(
-        "release-image",
-        "Check the contract of the release image and start umbra in it"
-        " (CI).",
-        release_image,
-        (Option.IMAGE,),
-    ),
-    Command(
-        "release-tag",
-        "Check that the release tag is signed, vX.Y.Z and on main, and name"
-        " the release image's tags (CI).",
-        release_tag,
-        (Option.TAG,),
-    ),
-    Command(
-        "sbom",
-        "Write the SPDX SBOM of the release image: its Ubuntu packages,"
-        " umbra and the submodules in it.",
-        sbom,
-        (Option.IMAGE, Option.OUTPUT),
-    ),
-    Command(
-        "sign",
-        "Sign a pushed image with cosign, keyless, under the identity of the"
-        " GitHub Actions job (CI).",
-        sign,
-        (Option.PUSHED,),
-    ),
-    Command(
-        "tag-image",
-        "Tag a pushed image in its registry with every given reference.",
-        tag_image,
-        (Option.PUSHED, Option.TAGS),
-    ),
-    Command(
-        "layer-image",
-        "Compute the content-addressed reference of a container image layer"
-        " (CI).",
-        layer_image,
-        (Option.LAYER,),
-    ),
-    Command(
-        "published",
-        "Tell whether an image is published in its registry (CI).",
-        published,
-        (Option.PUBLISHED_REF,),
-    ),
-    Command(
-        "checkout-submodules",
-        "Check out the submodules of a layer image; with --touch, give their"
-        " files their commit time (CI).",
-        checkout_submodules,
-        (Option.LAYER_OPTION, Option.TOUCH),
-    ),
-    Command(
-        "buildkit-cache",
-        "Load a directory or a package image into a BuildKit cache mount, or"
-        " save the mount into one (CI).",
-        buildkit_cache,
-        (Option.BUILDKIT_CACHE,),
-    ),
-    Command(
-        "no-gcc-runtime",
-        "Check that no ELF file under some paths needs a GCC runtime.",
-        no_gcc_runtime,
-        (Option.PATHS,),
-    ),
-    Command(
-        "no-libcuda",
-        "Check that no ELF file under some paths needs the CUDA driver,"
-        " except the modules loaded at run time.",
-        no_libcuda,
-        (Option.PATHS,),
-    ),
-    Command(
-        "verify-toolchain",
-        "Verify the tools and runtimes of the toolchain image it runs in"
-        " (CI).",
-        verify_toolchain,
-    ),
-    Command(
-        "pin-devcontainer",
-        "Pin the deps image in the devcontainer configuration of a branch,"
-        " then dispatch CI on it (CI).",
-        pin_devcontainer,
-        (Option.REF, Option.PIN_TAG, Option.PIN_BRANCH),
-    ),
-    Command(
-        "bump-submodules",
-        "Open a pull request per submodule with a newer upstream release tag"
-        " (CI).",
-        bump_submodules,
-        (Option.BASE, Option.PR_LABEL),
-    ),
+    BUILD,
+    CHECK,
+    COVERAGE,
+    FUZZ,
+    FORMAT,
+    LINT,
+    BENCH,
+    CLEAN,
+    AUDIT,
+    CI,
+    DEPS,
+    IMAGE,
+    COMPLETION,
+    RELEASE,
 )

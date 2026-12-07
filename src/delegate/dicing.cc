@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How an edge's length on screen and the closest viewpoint are computed.
+// The theory of dicing: see src/delegate/dicing.h.
+//
+// 1. DicingViewOf conforms the camera's aperture to each image and takes
+//    the most pixels per meter of aperture over both axes and all images;
+//    for a perspective camera it multiplies by the focal length, giving
+//    pixels per radian. The camera's eyes are the translations of its
+//    camera-to-world motion samples.
+// 2. ClosestViewpoint bounds the cage's points in object space, carries the
+//    box to world space by each motion sample of each instance's transform,
+//    and keeps the transform and eye whose distance to that box is least.
+// 3. PixelLength divides an edge's world-space length by the distance from
+//    the eye to its nearer end, clamped below, and scales it to pixels.
+// 4. EdgeRate turns pixels into a count of segments.
+
+#include "dicing.h"
+
+#include <Imath/ImathBox.h>
+#include <Imath/ImathBoxAlgo.h>
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <ranges>
+#include <span>
+#include <vector>
+
+#include "host_copy.h"
+#include "umbra/device/image.h"
+#include "umbra/device/render_data.h"
+
+namespace umbra::delegate::internal::subdivision {
+namespace {
+
+// The axis-aligned bounds of `points`, in object space, in meters; empty
+// for no points.
+Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
+  Imath::Box3d box;
+  for (const device::Float3& point : points) {
+    box.extendBy(Imath::V3d(point.value));
+  }
+  return box;
+}
+
+// The squared distance from `point` to `box`, in square meters: 0 inside
+// it. Squared, to compare without a square root.
+double SquaredDistance(const Imath::V3d& point, const Imath::Box3d& box) {
+  return (point - Imath::closestPointInBox(point, box)).length2();
+}
+
+// Of every position of the camera in `eyes`, which isn't empty, the one
+// closest to `bounds` through `object_to_world`, with that transform. Sets
+// `least` to its squared distance. The box carried to world space is the
+// bounds of the transformed box's corners, so it may be larger than the
+// transformed points' bounds: the distance errs short, towards finer
+// dicing.
+Viewpoint ClosestEye(const Imath::Box3d& bounds,
+                     const Imath::M44d& object_to_world,
+                     std::span<const Imath::V3d> eyes, double& least) {
+  const Imath::Box3d world = Imath::affineTransform(bounds, object_to_world);
+  const auto eye =
+      std::ranges::min_element(eyes, {}, [&world](const Imath::V3d& position) {
+        return SquaredDistance(position, world);
+      });
+  least = SquaredDistance(*eye, world);
+  return {.object_to_world = object_to_world, .eye = *eye};
+}
+
+}  // namespace
+
+double PixelLength(const ImageScale& scale, const Imath::V3d& eye,
+                   const Imath::V3d& from, const Imath::V3d& until) {
+  const double length = (until - from).length();
+  if (scale.projection == device::Projection::kOrthographic) {
+    return length * scale.pixels_per_unit;
+  }
+  // The nearer end, so that the segment is not underestimated; the near
+  // plane, and failing that the least positive double, keep d above 0.
+  const double distance = std::max({
+      std::min((from - eye).length(), (until - eye).length()),
+      scale.near,
+      std::numeric_limits<double>::min(),
+  });
+  return length / distance * scale.pixels_per_unit;
+}
+
+std::uint32_t EdgeRate(double pixels, double dicing_rate) {
+  const double segments = std::ceil(pixels / dicing_rate);
+  // NaN and infinite lengths, as a segment at the eye has, are cut the most.
+  if (!(segments < static_cast<double>(kMaxEdgeRate))) {
+    return kMaxEdgeRate;
+  }
+  return std::max(static_cast<std::uint32_t>(std::max(segments, 1.0)), 1U);
+}
+
+Viewpoint ClosestViewpoint(
+    std::span<const device::Float3> points,
+    std::span<const std::span<const Imath::M44d>> instances,
+    std::span<const Imath::V3d> eyes) {
+  Viewpoint closest;
+  if (eyes.empty()) {
+    return closest;
+  }
+  closest.eye = eyes.front();
+  // One box in object space serves every instance: only its transform
+  // differs between them.
+  const Imath::Box3d bounds = BoundsOf(points);
+  double least = std::numeric_limits<double>::infinity();
+  for (const Imath::M44d& object_to_world : instances | std::views::join) {
+    double squared = 0.0;
+    const Viewpoint viewpoint =
+        ClosestEye(bounds, object_to_world, eyes, squared);
+    if (squared < least) {
+      least = squared;
+      closest = viewpoint;
+    }
+  }
+  return closest;
+}
+
+}  // namespace umbra::delegate::internal::subdivision
+
+namespace umbra::delegate::internal {
+namespace {
+
+// The pixels per meter of the aperture of `camera` on `image`, R / A: the
+// larger of its width's and its height's, after the aperture conforms to
+// the image's aspect ratio, so that a non-square pixel aspect still dices
+// to its denser axis. 0 when neither axis has an aperture.
+double PixelsPerAperture(const host::Camera& camera,
+                         const device::Image& image) {
+  const device::ConformedAperture conformed =
+      device::ConformAperture(camera.aperture, image.resolution,
+                              static_cast<double>(image.pixel_aspect_ratio),
+                              image.aspect_ratio_conform_policy);
+  double pixels = 0.0;
+  for (std::size_t axis = 0; axis < 2; ++axis) {
+    const double aperture = conformed.aperture.at(axis);
+    if (aperture > 0.0) {
+      pixels = std::max(
+          pixels, static_cast<double>(image.resolution.at(axis)) / aperture);
+    }
+  }
+  return pixels;
+}
+
+// How `images` scale a length seen through `camera`: the most pixels per
+// meter of aperture of any image, times the focal length for a perspective
+// camera.
+subdivision::ImageScale ImageScaleOf(const host::Camera& camera,
+                                     std::span<const device::Image> images) {
+  double pixels = 0.0;
+  for (const device::Image& image : images) {
+    pixels = std::max(pixels, PixelsPerAperture(camera, image));
+  }
+  // A perspective camera's aperture spans its focal length per radian: a
+  // ray at angle θ off the axis meets the film at f tan θ ≈ f θ.
+  const bool perspective = camera.projection == host::Projection::kPerspective;
+  return {
+      .projection = camera.projection,
+      .pixels_per_unit = perspective ? pixels * camera.focal_length : pixels,
+      .near = camera.clipping_range.at(0),
+  };
+}
+
+}  // namespace
+
+DicingView DicingViewOf(const host::Camera& camera,
+                        std::span<const device::Image> images, double rate) {
+  DicingView view{
+      .scale = ImageScaleOf(camera, images),
+      .eyes = {},
+      .rate = rate,
+  };
+  for (const Imath::M44d& camera_to_world : camera.camera_to_world) {
+    view.eyes.push_back(camera_to_world.translation());
+  }
+  return view;
+}
+
+}  // namespace umbra::delegate::internal

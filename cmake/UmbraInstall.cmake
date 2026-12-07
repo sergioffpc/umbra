@@ -5,16 +5,20 @@
 # tree a release ships (docs/adr/0005-releases-are-a-chiseled-image.md):
 #
 #   bin/umbra
-#   lib/                  the GPU module, and the libraries that umbra and
-#                         the libraries it loads need and that the system
-#                         does not provide: those of the dependency prefix
-#                         and of the toolchain
+#   lib/                  the GPU module, Open Image Denoise's devices, and
+#                         the libraries that umbra and the libraries it
+#                         loads need and that the system does not provide:
+#                         those of the dependency prefix and of the
+#                         toolchain
 #   lib/usd/              the resources of OpenUSD's libraries, through
 #                         which it loads them as plugins
 #   plugin/usd/           OpenUSD's other plugins
 #   share/licenses/<component>/
 #                         the license texts of umbra and of every component
 #                         in lib/ and plugin/
+#   share/source/FFmpeg.tar.gz
+#                         the corresponding source of FFmpeg's libraries,
+#                         which their LGPL asks for
 #
 # The binaries find their libraries through RUNPATH=$ORIGIN/../lib, so the
 # tree works from any prefix, without LD_LIBRARY_PATH. The libraries are
@@ -29,9 +33,9 @@ set(UMBRA_INSTALL_RUNTIME_SCRIPT
 
 set(umbra_installed_targets umbra)
 set(umbra_gpu_module "")
-if(TARGET umbra_gpu_backend)
-  list(APPEND umbra_installed_targets umbra_gpu_backend)
-  set(umbra_gpu_module "$<TARGET_FILE:umbra_gpu_backend>")
+if(TARGET umbra_device_gpu_backend)
+  list(APPEND umbra_installed_targets umbra_device_gpu_backend)
+  set(umbra_gpu_module "$<TARGET_FILE:umbra_device_gpu_backend>")
 endif()
 set_target_properties(${umbra_installed_targets} PROPERTIES
                       INSTALL_RPATH "\$ORIGIN/../lib")
@@ -61,6 +65,7 @@ install(CODE "
   set(EXECUTABLE \"$<TARGET_FILE:umbra>\")
   set(GPU_MODULE \"${umbra_gpu_module}\")
   set(USD_LIB_DIR \"${pxr_DIR}/lib\")
+  set(OIDN_LIB_DIR \"${OpenImageDenoise_DIR}/../..\")
   set(LICENSE_DIRS \"${umbra_license_dirs}\")
   set(SOURCE_DIR \"${PROJECT_SOURCE_DIR}\")
   include(\"${UMBRA_INSTALL_RUNTIME_SCRIPT}\")

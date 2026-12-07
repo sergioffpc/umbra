@@ -7,21 +7,31 @@
 # may include its headers directly (docs/adr/0001-onetbb-thread-pool.md);
 # executables get it through their modules.
 #
-#   umbra_add_module(<module> SOURCES <file>... [DEPENDS <module>...]
-#                    [LINK <target>...])
+#   umbra_add_module(<module> [EXCEPTIONS] SOURCES <file>...
+#                    [DEPENDS <module>...] [LINK <target>...])
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
 # sources in src/<module>/. Its public headers are include/umbra/<module>/,
 # included as "umbra/<module>/<header>.h". A module sees only its own headers
 # and those of the modules in DEPENDS; LINK names other (third-party) targets.
+# A module nested in another is named by its path, as device/cpu: its target
+# is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
+# see its parent's headers see its own too, since they lie under them.
+# EXCEPTIONS builds it as a bridge is built, with exceptions and RTTI and
+# default visibility in Release: only the render delegate, which derives from
+# Hydra's classes (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 #
-#   umbra_add_ext_module(<dependency> SOURCES <file>... [DEPENDS <module>...]
+#   umbra_add_ext_module(<dependency> [LOADABLE] SOURCES <file>...
+#                        [DEPENDS <module>...] [HEADERS <module>...]
 #                        [LINK <target>...])
 #
 # Adds the bridge module umbra_ext_<dependency> (alias umbra::ext::<dependency>)
 # from src/ext/<dependency>/, with headers in include/umbra/ext/<dependency>/.
-# It is the only kind of target built with exceptions and RTTI; see
-# src/ext/README.md.
+# It is built with exceptions and RTTI, and with default visibility in
+# Release; see src/ext/README.md. LOADABLE builds a bridge that only a
+# loadable module links: it is position-independent, and sees the public
+# headers of the modules in HEADERS but links none of them, as the loadable
+# module does.
 #
 #   umbra_add_loadable_module(<target> SOURCES <file>... [HEADERS <module>...]
 #                             [LINK <target>...])
@@ -29,27 +39,36 @@
 # Adds a shared library that umbra loads at run time with dlopen (a CMake
 # MODULE library, lib<target>.so unless OUTPUT_NAME is set). It sees the public
 # headers of the modules in HEADERS but links none of them, since they are not
-# position-independent; LINK names other (third-party) targets. Only symbols
-# marked [[gnu::visibility("default")]] are exported, and the symbols of the
-# static libraries it links stay hidden.
+# position-independent; LINK names other targets: third-party ones, and the
+# LOADABLE bridges. Only symbols marked [[gnu::visibility("default")]] are
+# exported, and the symbols of the static libraries it links stay hidden.
 #
 #   umbra_add_executable(<name> SOURCES <file>... [DEPENDS <module>...])
 #
 # Adds an executable linked against the given modules.
 #
 #   umbra_add_test(<name> SOURCES <file>... [DEPENDS <module>...]
-#                  [LABELS <label>...])
+#                  [LABELS <label>...] [TIMEOUT <seconds>])
 #
 # Adds a GoogleTest executable registered with CTest, its tests carrying the
-# given CTest labels. Its main() configures the floating-point state of the
-# thread before running the tests. Tests that need a GPU carry the label
-# "gpu": the test presets leave them out, and
+# given CTest labels. Its main() (tests/main.cc) configures the
+# floating-point state of the thread before running the tests. Tests that
+# need a GPU carry the label "gpu": the test presets leave them out, and
 # `python3 -m forge check --label gpu` runs only them (see CMakePresets.json).
+# Each test has the time limit of its test preset, or TIMEOUT seconds when
+# its tests legitimately need more, with a comment saying why; one that
+# passes it gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its threads,
+# and is killed UMBRA_TEST_STACKS_SECONDS later.
 #
-#   umbra_add_benchmark(<name> SOURCES <file>... [DEPENDS <module>...])
+#   umbra_add_benchmark(<name> [SOURCES <file>...] [DEPENDS <module>...])
 #
-# Adds a Google Benchmark executable. Its main() configures the
-# floating-point state of the thread before running the benchmarks.
+# Adds a Google Benchmark executable, in bin/ of the build tree, beside
+# umbra, so that it finds the GPU module as umbra does. Its main()
+# (benchmarks/main.cc) configures the floating-point state of the thread,
+# records the machine and the build in the context of the results, counts
+# allocations and runs the benchmarks with umbra's defaults; it links the
+# shared fixtures and helpers of benchmarks/ (umbra_benchmark_support).
+# Only benchmarks/CMakeLists.txt, which defines both, calls it.
 
 include_guard(GLOBAL)
 
@@ -88,16 +107,45 @@ function(umbra_define_module target alias header_dir)
   add_library(${target} STATIC ${arg_SOURCES})
   add_library(${alias} ALIAS ${target})
   target_include_directories(${target} PUBLIC "${include_root}")
+  umbra_map_coverage_headers(${target} PUBLIC "${include_root}")
   umbra_module_targets(dependencies ${arg_DEPENDS})
   target_link_libraries(${target} PUBLIC ${dependencies} TBB::tbb ${arg_LINK})
   umbra_apply_settings(${target})
 endfunction()
 
+# Builds a target with exceptions and RTTI. The library's classes are those
+# of its shared objects, so the target keeps their default visibility (see
+# UmbraCompiler.cmake).
+function(umbra_enable_exceptions target)
+  target_compile_options(${target} PRIVATE -fexceptions -frtti
+                         $<$<CONFIG:Release>:-fvisibility=default>)
+endfunction()
+
 function(umbra_add_module module)
-  if(module STREQUAL "ext")
+  if(module MATCHES "^ext(/|$)")
     message(FATAL_ERROR "use umbra_add_ext_module for bridge modules")
   endif()
-  umbra_define_module(umbra_${module} umbra::${module} ${module} ${ARGN})
+  cmake_parse_arguments(PARSE_ARGV 1 arg "EXCEPTIONS" "" "SOURCES;DEPENDS;LINK")
+  string(REPLACE "/" "_" name "${module}")
+  string(REPLACE "/" "::" alias "${module}")
+  umbra_define_module(umbra_${name} umbra::${alias} ${module}
+                      SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS}
+                      LINK ${arg_LINK})
+  if(arg_EXCEPTIONS)
+    umbra_enable_exceptions(umbra_${name})
+  endif()
+  umbra_add_coverage_object(umbra_${name})
+endfunction()
+
+# Lets `target` see the public headers of `scope` the modules after it,
+# without linking them.
+function(umbra_see_headers target scope)
+  foreach(module IN LISTS ARGN)
+    string(REPLACE "/" "_" name "${module}")
+    set(include_root "${UMBRA_MODULE_INCLUDE_ROOT}/umbra_${name}")
+    target_include_directories(${target} ${scope} "${include_root}")
+    umbra_map_coverage_headers(${target} ${scope} "${include_root}")
+  endforeach()
 endfunction()
 
 function(umbra_add_ext_module dependency)
@@ -105,19 +153,26 @@ function(umbra_add_ext_module dependency)
   if(NOT parent STREQUAL "${PROJECT_SOURCE_DIR}/src/ext")
     message(FATAL_ERROR "bridge modules live in src/ext/<dependency>")
   endif()
+  cmake_parse_arguments(PARSE_ARGV 1 arg "LOADABLE" ""
+                        "SOURCES;DEPENDS;HEADERS;LINK")
+  if(arg_HEADERS AND NOT arg_LOADABLE)
+    message(FATAL_ERROR "only a LOADABLE bridge sees HEADERS: link DEPENDS")
+  endif()
   set(target umbra_ext_${dependency})
   umbra_define_module(${target} umbra::ext::${dependency} ext/${dependency}
-                      ${ARGN})
-  target_compile_options(${target} PRIVATE -fexceptions -frtti)
+                      SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS}
+                      LINK ${arg_LINK})
+  umbra_enable_exceptions(${target})
+  if(arg_LOADABLE)
+    set_target_properties(${target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    umbra_see_headers(${target} PUBLIC ${arg_HEADERS})
+  endif()
 endfunction()
 
 function(umbra_add_loadable_module target)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;HEADERS;LINK")
   add_library(${target} MODULE ${arg_SOURCES})
-  foreach(module IN LISTS arg_HEADERS)
-    target_include_directories(${target} PRIVATE
-                               "${UMBRA_MODULE_INCLUDE_ROOT}/umbra_${module}")
-  endforeach()
+  umbra_see_headers(${target} PRIVATE ${arg_HEADERS})
   target_link_libraries(${target} PRIVATE TBB::tbb ${arg_LINK})
   set_target_properties(${target} PROPERTIES
     CXX_VISIBILITY_PRESET hidden
@@ -138,36 +193,57 @@ function(umbra_add_executable name)
   umbra_apply_settings(${name})
 endfunction()
 
+# The signal CTest sends a test that passes its timeout, on which its main()
+# (tests/main.cc) prints the stacks of its threads.
+set(UMBRA_TEST_TIMEOUT_SIGNAL SIGUSR1)
+# The seconds that a test passed its timeout has to print the stacks of its
+# threads with lldb before CTest kills it; CTest takes less than 60.
+set(UMBRA_TEST_STACKS_SECONDS 50)
+
 function(umbra_add_test name)
-  cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;DEPENDS;LABELS")
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "TIMEOUT" "SOURCES;DEPENDS;LABELS")
   if(NOT TARGET umbra_test_main)
     find_package(GTest CONFIG REQUIRED)
     include(GoogleTest)
     add_library(umbra_test_main OBJECT "${PROJECT_SOURCE_DIR}/tests/main.cc")
     target_link_libraries(umbra_test_main PUBLIC GTest::gtest umbra::core)
     umbra_apply_settings(umbra_test_main)
+    target_compile_definitions(umbra_test_main PRIVATE
+      UMBRA_TEST_TIMEOUT_SIGNAL=${UMBRA_TEST_TIMEOUT_SIGNAL})
   endif()
   umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
   target_link_libraries(${name} PRIVATE umbra_test_main)
+  # Without a TIMEOUT, the test preset's applies. Every test runs with the
+  # environment umbra requires, whatever the shell holds: OpenUSD reads
+  # USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY as its libraries load
+  # (Determinism in docs/architecture.md), without the banner OpenUSD prints
+  # for a setting the environment overrides.
+  set(properties TIMEOUT_SIGNAL_NAME ${UMBRA_TEST_TIMEOUT_SIGNAL}
+                 TIMEOUT_SIGNAL_GRACE_PERIOD ${UMBRA_TEST_STACKS_SECONDS}
+                 ENVIRONMENT "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1;TF_ENV_SETTING_ALERTS_ENABLED=0")
+  if(arg_TIMEOUT)
+    list(APPEND properties TIMEOUT ${arg_TIMEOUT})
+  endif()
+  # The labels stay one argument, a list, as LABELS takes them.
   if(arg_LABELS)
     gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
-                         PROPERTIES LABELS "${arg_LABELS}")
+                         PROPERTIES ${properties} LABELS "${arg_LABELS}")
   else()
-    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST
+                         PROPERTIES ${properties})
   endif()
   umbra_add_coverage_object(${name})
 endfunction()
 
 function(umbra_add_benchmark name)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;DEPENDS")
-  if(NOT TARGET umbra_benchmark_main)
-    find_package(benchmark CONFIG REQUIRED)
-    add_library(umbra_benchmark_main OBJECT
-                "${PROJECT_SOURCE_DIR}/benchmarks/main.cc")
-    target_link_libraries(umbra_benchmark_main PUBLIC benchmark::benchmark
-                                                      umbra::core)
-    umbra_apply_settings(umbra_benchmark_main)
-  endif()
-  umbra_add_executable(${name} SOURCES ${arg_SOURCES} DEPENDS ${arg_DEPENDS})
-  target_link_libraries(${name} PRIVATE umbra_benchmark_main)
+  # main.cc's object is a source of its own, so that an executable whose
+  # module has no case yet still builds.
+  umbra_add_executable(${name}
+                       SOURCES $<TARGET_OBJECTS:umbra_benchmark_main>
+                               ${arg_SOURCES}
+                       DEPENDS ${arg_DEPENDS})
+  target_link_libraries(${name} PRIVATE umbra_benchmark_support)
+  set_target_properties(${name} PROPERTIES
+                        RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 endfunction()

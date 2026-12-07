@@ -4,10 +4,12 @@
 
 The ``"image"`` line of .devcontainer/devcontainer.json pins the deps image by
 content hash. This command resolves it for the jobs that run in it, and fails
-when it is not published yet. It writes the image to the step output ``ref``
-and needs docker, logged in to the registry.
+when it is not published yet. It writes the image to the step output ``ref``,
+and the digest of its manifest in the registry to ``sha256``, by which the
+release image's Dockerfile pins it. It needs docker, logged in to the
+registry.
 
-Usage: python3 -m forge image
+Usage: python3 -m forge image --resolve
 """
 
 import argparse
@@ -32,7 +34,7 @@ def pinned_image() -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Resolves the pinned image and writes it to the step output ``ref``.
+    """Resolves the pinned image and writes the step outputs.
 
     Args:
         argv: The arguments without the program name; there are none.
@@ -47,7 +49,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not ref:
         github.error('no "image" line with the pinned image', file=PIN_FILE)
         return 1
-    if not published.is_published(ref):
+    digest = published.digest_of(ref)
+    if digest is None:
         github.error(
             f"{ref} is not published: run the deps workflow on this branch to"
             " build it, then re-run CI",
@@ -55,4 +58,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
     github.set_output("ref", ref)
+    github.set_output("sha256", digest)
     return 0

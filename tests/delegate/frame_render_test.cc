@@ -1,0 +1,820 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of FramePipeline, which renders every product of a frame on every
+// device at once, for frames one after another, each device moving to the
+// next product as soon as it finds no pass left in its own
+// (docs/adr/0036-frames-render-one-after-another.md). Its correctness is
+// that of the merge: every pass of every product reaches the product's
+// films exactly once, whichever device renders it, so that the image is
+// the mean of every sample, as with every device on one product. Beyond
+// that: a device does move on while another still renders the product
+// before, so that the tail of a product no longer idles the devices; the
+// products are finished in their order; the host can wait for every
+// device's commit of the frame, a device the frame does not fit sits it
+// out, a frame is added only once the one before is finished; and a device
+// that fails halts the render, starting no product no device has started.
+//
+// The devices here render no image: pass s of a product writes s into the
+// film's one value, so a film holds the mean of the pass numbers it
+// rendered, and the merge of a product of n passes, each once, is the mean
+// of 0 to n − 1, (n − 1) / 2.
+
+#include "frame_render.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/device/change_set.h"
+#include "umbra/device/device.h"
+#include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/pass_ranges.h"
+
+namespace umbra::delegate::internal {
+namespace {
+
+using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
+
+// How long a test waits for another thread before it gives up: long enough
+// never to fail a correct render, short enough that a wrong one fails
+// rather than hangs.
+constexpr std::chrono::seconds kPatience{10};
+
+// A batch's first pass and end, as a test compares them.
+using Range = std::pair<std::uint32_t, std::uint32_t>;
+
+// A flag one thread raises and another waits for.
+class Signal {
+ public:
+  // Raises it, waking whoever waits.
+  void Raise() {
+    {
+      const std::scoped_lock lock(mutex_);
+      state_ = State::kRaised;
+    }
+    raised_.notify_all();
+  }
+
+  // Waits until it is raised, at most kPatience: whether it was in time.
+  bool IsRaisedInTime() {
+    std::unique_lock lock(mutex_);
+    return raised_.wait_for(lock, kPatience,
+                            [this] { return state_ == State::kRaised; });
+  }
+
+ private:
+  // Whether it is raised.
+  enum class State : std::uint8_t { kLowered, kRaised };
+
+  std::mutex mutex_;
+  std::condition_variable raised_;
+  State state_ = State::kLowered;
+};
+
+// What a device's render calls after each batch: given the frame
+// parameters of the product, which tell the products apart, and the batch.
+using BatchHook =
+    std::function<void(const device::FrameParameters&, device::PassBatch)>;
+
+// A device that renders each pass s as the value s, in batches of its own
+// size, into a film of one value, calling a hook after each batch, and
+// failing the product whose frame parameters are `fails`, if any.
+class PassDevice final : public device::Device {
+ public:
+  PassDevice(std::string name, std::uint32_t batch)
+      : name_(std::move(name)), batch_(batch) {}
+
+  [[nodiscard]] std::string_view name() const UMBRA_LIFETIMEBOUND override {
+    return name_;
+  }
+
+  [[nodiscard]] std::expected<void, Error> Commit(
+      const device::ChangeSet& /*changes*/) override {
+    return {};
+  }
+
+  [[nodiscard]] std::expected<void, Error> Render(
+      const device::FrameParameters& frame, device::PassCounter& passes,
+      device::HostFilm& film, device::BatchLog& batches) override {
+    if (before_ != nullptr) {
+      before_(frame, {});
+    }
+    if (&frame == fails_) {
+      return std::unexpected(Error(ErrorCode::kInternal, "out of memory"));
+    }
+    device::PassRanges held;
+    double sum = 0.0;
+    auto rendered = passes.ForEachBatch(
+        batch_, batches,
+        [&](device::PassBatch batch) -> std::expected<void, Error> {
+          held.Add(batch);
+          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+            sum += pass;
+          }
+          if (after_ != nullptr) {
+            after_(frame, batch);
+          }
+          return {};
+        });
+    if (held.passes() == 0) {
+      return rendered;
+    }
+    const auto mean =
+        static_cast<float>(sum / static_cast<double>(held.passes()));
+    return film.Write(1, held, [mean](std::span<float> into) {
+      into.front() = mean;
+      return std::expected<void, Error>();
+    });
+  }
+
+  // Calls `hook` as each render starts, with an empty batch.
+  void BeforeEachRender(BatchHook hook) { before_ = std::move(hook); }
+  // Calls `hook` after each batch it renders.
+  void AfterEachBatch(BatchHook hook) { after_ = std::move(hook); }
+  // Fails the render of the product of `frame`.
+  void Fail(const device::FrameParameters& frame) { fails_ = &frame; }
+
+ private:
+  std::string name_;
+  std::uint32_t batch_;
+  BatchHook before_;
+  BatchHook after_;
+  const device::FrameParameters* UMBRA_NULLABLE fails_ = nullptr;
+};
+
+// One product of the frame and everything its devices render into.
+struct Product {
+  // A product of `passes` passes, rendered by `devices` devices.
+  Product(std::uint32_t passes, std::size_t devices)
+      : counter(passes), films(devices), runs(devices) {
+    frame.samples_per_pixel = passes;
+  }
+
+  device::PassCounter counter;
+  // The devices' films.
+  std::vector<device::HostFilm> films;
+  std::vector<DeviceRun> runs;
+  device::FrameParameters frame;
+
+  // What the pipeline reads of it.
+  [[nodiscard]] ProductRender Render() {
+    return {
+        .frame = &frame,
+        .passes = &counter,
+        .films = films,
+        .runs = runs,
+    };
+  }
+};
+
+// The products of a frame, of these numbers of passes, on `devices`
+// devices; a deque, since a product never moves.
+std::deque<Product> ProductsOf(std::initializer_list<std::uint32_t> passes,
+                               std::size_t devices) {
+  std::deque<Product> products;
+  for (const std::uint32_t count : passes) {
+    products.emplace_back(count, devices);
+  }
+  return products;
+}
+
+// The renders of `products`, for FramePipeline::Add.
+std::vector<ProductRender> RendersOf(std::deque<Product>& products) {
+  std::vector<ProductRender> renders;
+  renders.reserve(products.size());
+  for (Product& product : products) {
+    renders.push_back(product.Render());
+  }
+  return renders;
+}
+
+// Renders `products` on `devices` as the only frame of a pipeline, telling
+// `events`: returns once every product is finished, with what
+// FramePipeline::Finish returns.
+[[nodiscard]] std::expected<void, Error> RenderFrame(
+    std::span<device::Device* const> devices,
+    std::span<const ProductRender> products, ProductEvents& events) {
+  FramePipeline pipeline(devices);
+  pipeline.Add(products, events);
+  return pipeline.Finish();
+}
+
+// What the events said, in the order said.
+class RecordedEvents final : public ProductEvents {
+ public:
+  explicit RecordedEvents(std::size_t products)
+      : ends_(products, std::nullopt) {}
+
+  // Commits an empty change set to `device`, as the frame's would be.
+  [[nodiscard]] std::expected<void, Error> Commit(
+      device::Device& device) override {
+    if (held_ != nullptr && device.name() == holds_) {
+      static_cast<void>(held_->IsRaisedInTime());
+    }
+    if (auto committed = device.Commit(device::ChangeSet{});
+        !committed.has_value()) {
+      return committed;
+    }
+    const std::scoped_lock lock(mutex_);
+    committed_.emplace_back(device.name());
+    if (device.name() == fails_) {
+      return std::unexpected(Error(ErrorCode::kInternal, "no memory left"));
+    }
+    if (device.name() == sits_out_) {
+      return std::unexpected(
+          Error(ErrorCode::kResourceExhausted, "the frame does not fit"));
+    }
+    return {};
+  }
+  void Started(std::size_t index) override {
+    const std::scoped_lock lock(mutex_);
+    started_.push_back(index);
+  }
+  void Oldest(std::size_t index) override { oldest_.push_back(index); }
+  void Finished(std::size_t index, ProductEnd end,
+                std::chrono::steady_clock::time_point /*returned*/) override {
+    finished_.push_back(index);
+    ends_.at(index) = end;
+  }
+
+  [[nodiscard]] std::vector<std::size_t> started() {
+    const std::scoped_lock lock(mutex_);
+    return started_;
+  }
+  // The names of the devices that committed the frame, in the order they
+  // did.
+  [[nodiscard]] std::vector<std::string> committed() {
+    const std::scoped_lock lock(mutex_);
+    return committed_;
+  }
+  // Fails the commit of the device named `name`.
+  void FailCommitOf(std::string name) { fails_ = std::move(name); }
+  // Has the device named `name` find that the frame does not fit it.
+  void SitOut(std::string name) { sits_out_ = std::move(name); }
+  // Holds the commit of the device named `name` until `release`, which
+  // outlives it, is raised.
+  void HoldCommitOf(std::string name, Signal& release) {
+    holds_ = std::move(name);
+    held_ = &release;
+  }
+  [[nodiscard]] const std::vector<std::size_t>& oldest() const {
+    return oldest_;
+  }
+  [[nodiscard]] const std::vector<std::size_t>& finished() const {
+    return finished_;
+  }
+  [[nodiscard]] std::optional<ProductEnd> end(std::size_t index) const {
+    return ends_.at(index);
+  }
+
+ private:
+  std::mutex mutex_;
+  std::vector<std::string> committed_;
+  std::string fails_;
+  std::string sits_out_;
+  std::string holds_;
+  Signal* held_ = nullptr;
+  std::vector<std::size_t> started_;
+  std::vector<std::size_t> oldest_;
+  std::vector<std::size_t> finished_;
+  std::vector<std::optional<ProductEnd>> ends_;
+};
+
+// What the merge of a product's films gives.
+struct Merged {
+  // The merged value: the mean of the pass numbers merged.
+  float value = 0.0F;
+  // The passes merged, as one set.
+  device::PassRanges ranges;
+  // The passes of every film added up: as many as `ranges` holds only
+  // when no pass is in two films.
+  std::uint64_t passes = 0;
+};
+
+// Merges `product`'s films as the render pass does.
+Merged Merge(const Product& product) {
+  device::FilmLayout layout;
+  layout.count = 1;
+  layout.floats = 1;
+  Merged merged;
+  const std::array<device::FilmVar, 1> vars{
+      device::FilmVar{
+          .source = device::VarSource::kColor,
+          .pixels = std::span(&merged.value, 1),
+          .channels = 1,
+      },
+  };
+  device::MergeFilms(product.films, layout, vars, &merged.ranges);
+  for (const device::HostFilm& film : product.films) {
+    film.Read([&merged](const device::FilmView& view) {
+      merged.passes += view.passes;
+    });
+  }
+  return merged;
+}
+
+// Expects that `product`, of `passes` passes, merged each of them once.
+void ExpectEveryPassOnce(const Product& product, std::uint32_t passes) {
+  const Merged merged = Merge(product);
+  EXPECT_EQ(merged.ranges, (device::PassRanges{{.first = 0, .end = passes}}));
+  EXPECT_EQ(merged.passes, passes);
+  // The mean of 0 to n − 1.
+  EXPECT_NEAR(merged.value, (static_cast<float>(passes) - 1.0F) / 2.0F, 1e-4F);
+}
+
+TEST(FramePipelineTest, MergesEveryPassOfEveryProductExactlyOnce) {
+  PassDevice cpu0("cpu0", 1);
+  PassDevice cpu1("cpu1", 2);
+  PassDevice gpu0("gpu0", 5);
+  const std::array<device::Device*, 3> devices{&cpu0, &cpu1, &gpu0};
+  std::deque<Product> products = ProductsOf({7, 64, 1, 33}, devices.size());
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+
+  const auto rendered = RenderFrame(devices, renders, events);
+
+  ASSERT_TRUE(rendered.has_value());
+  ExpectEveryPassOnce(products.at(0), 7);
+  ExpectEveryPassOnce(products.at(1), 64);
+  ExpectEveryPassOnce(products.at(2), 1);
+  ExpectEveryPassOnce(products.at(3), 33);
+  EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1, 2, 3}));
+  EXPECT_EQ(events.oldest(), (std::vector<std::size_t>{0, 1, 2, 3}));
+  for (std::size_t index = 0; index < products.size(); ++index) {
+    EXPECT_EQ(events.end(index), ProductEnd::kRendered);
+  }
+}
+
+// The slow device holds a batch of product 0 until the fast one has
+// started product 1: with every device on one product at a time, the fast
+// one would wait for it, and neither would ever go on.
+TEST(FramePipelineTest, ADeviceStartsTheNextProductWhileAnotherFinishesOne) {
+  PassDevice slow("cpu0", 1);
+  PassDevice fast("gpu0", 1);
+  const std::array<device::Device*, 2> devices{&slow, &fast};
+  std::deque<Product> products = ProductsOf({4, 8}, devices.size());
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+  Signal slow_holds_a_batch;
+  Signal fast_started_the_next;
+  std::atomic<bool> overlapped{false};
+  const device::FrameParameters& first = products.at(0).frame;
+  const device::FrameParameters& second = products.at(1).frame;
+  std::atomic<bool> held{false};
+  slow.AfterEachBatch(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &first && !held.exchange(true)) {
+          slow_holds_a_batch.Raise();
+          overlapped = fast_started_the_next.IsRaisedInTime();
+        }
+      });
+  fast.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &first) {
+          static_cast<void>(slow_holds_a_batch.IsRaisedInTime());
+        } else if (&frame == &second) {
+          fast_started_the_next.Raise();
+        }
+      });
+
+  const auto rendered = RenderFrame(devices, renders, events);
+
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_TRUE(overlapped);
+  ExpectEveryPassOnce(products.at(0), 4);
+  ExpectEveryPassOnce(products.at(1), 8);
+}
+
+// The feeds of a render node's products, which the test hands passes to
+// and ends: a device whose feed holds nothing gives it up for now while
+// another feed holds passes, as include/umbra/remote/blocks.h's do, and
+// waits in it otherwise, until it is given passes or ended.
+class ScriptedFeeds {
+ public:
+  // The feed of the `index`th product.
+  class Feed final : public device::PassFeed {
+   public:
+    Feed(ScriptedFeeds& feeds, std::size_t index)
+        : feeds_(&feeds), index_(index) {}
+
+    [[nodiscard]] device::PassBatch Take(std::uint32_t size) override {
+      return feeds_->Take(index_, size);
+    }
+    [[nodiscard]] bool IsOver() const override {
+      return feeds_->IsOver(index_);
+    }
+    [[nodiscard]] bool HasAtHand() const override {
+      return feeds_->HasAtHand(index_);
+    }
+
+   private:
+    ScriptedFeeds* feeds_;
+    std::size_t index_;
+  };
+
+  explicit ScriptedFeeds(std::size_t products) : held_(products) {
+    for (std::size_t index = 0; index < products; ++index) {
+      feeds_.push_back(std::make_unique<Feed>(*this, index));
+    }
+  }
+
+  // The `index`th product's feed.
+  [[nodiscard]] Feed& feed(std::size_t index) { return *feeds_.at(index); }
+
+  // Hands `batch` to the `index`th product's feed.
+  void Give(std::size_t index, device::PassBatch batch) {
+    {
+      const std::scoped_lock lock(mutex_);
+      held_.at(index).push_back(batch);
+    }
+    changed_.notify_all();
+  }
+
+  // Ends every feed: no pass comes any more.
+  void End() {
+    {
+      const std::scoped_lock lock(mutex_);
+      ended_ = true;
+    }
+    changed_.notify_all();
+  }
+
+ private:
+  device::PassBatch Take(std::size_t index, std::uint32_t size) {
+    std::unique_lock lock(mutex_);
+    while (true) {
+      std::deque<device::PassBatch>& held = held_.at(index);
+      if (!held.empty()) {
+        device::PassBatch& front = held.front();
+        const device::PassBatch batch{
+            .first = front.first,
+            .end = std::min(front.end, front.first + size)};
+        front.first = batch.end;
+        if (front.IsEmpty()) {
+          held.pop_front();
+        }
+        return batch;
+      }
+      if (ended_ || std::ranges::any_of(held_, [](const auto& other) {
+            return !other.empty();
+          })) {
+        return {};
+      }
+      changed_.wait(lock);
+    }
+  }
+  bool IsOver(std::size_t index) const {
+    const std::scoped_lock lock(mutex_);
+    return ended_ && held_.at(index).empty();
+  }
+  bool HasAtHand(std::size_t index) const {
+    const std::scoped_lock lock(mutex_);
+    return !held_.at(index).empty();
+  }
+
+  mutable std::mutex mutex_;
+  std::condition_variable changed_;
+  std::vector<std::deque<device::PassBatch>> held_;
+  bool ended_ = false;
+  std::vector<std::unique_ptr<Feed>> feeds_;
+};
+
+// On a render node, a device leaves a product whose feed holds nothing for
+// a later one that holds passes, and goes back to the first when it is
+// given passes again, as passes a lost render node held return: a product
+// is finished only once its feed is over, every pass it was given
+// rendered.
+TEST(FramePipelineTest, ADeviceGoesBackToAProductItLeftForPassesGivenLater) {
+  PassDevice device("cpu0", 4);
+  const std::array<device::Device*, 1> devices{&device};
+  ScriptedFeeds feeds(2);
+  std::array<device::PassCounter, 2> counters{
+      device::PassCounter(2, feeds.feed(0)),
+      device::PassCounter(2, feeds.feed(1))};
+  std::array<device::FrameParameters, 2> frames;
+  std::array<std::vector<device::HostFilm>, 2> films{
+      std::vector<device::HostFilm>(1), std::vector<device::HostFilm>(1)};
+  std::array<std::vector<DeviceRun>, 2> runs{std::vector<DeviceRun>(1),
+                                             std::vector<DeviceRun>(1)};
+  std::vector<ProductRender> renders;
+  for (std::size_t index = 0; index < 2; ++index) {
+    renders.push_back({.frame = &frames.at(index),
+                       .passes = &counters.at(index),
+                       .films = films.at(index),
+                       .runs = runs.at(index)});
+  }
+  std::mutex mutex;
+  std::vector<std::pair<std::size_t, Range>> batches;
+  std::array<Signal, 3> rendered;
+  device.AfterEachBatch(
+      [&](const device::FrameParameters& frame, device::PassBatch batch) {
+        const std::size_t index = &frame == frames.data() ? 0 : 1;
+        std::size_t count = 0;
+        {
+          const std::scoped_lock lock(mutex);
+          batches.emplace_back(index, Range{batch.first, batch.end});
+          count = batches.size();
+        }
+        rendered.at(count - 1).Raise();
+      });
+  RecordedEvents events(2);
+  FramePipeline pipeline(devices);
+  feeds.Give(0, {.first = 0, .end = 1});
+  pipeline.Add(renders, events);
+
+  EXPECT_TRUE(rendered.at(0).IsRaisedInTime());
+  feeds.Give(1, {.first = 0, .end = 2});
+  EXPECT_TRUE(rendered.at(1).IsRaisedInTime());
+  feeds.Give(0, {.first = 1, .end = 2});
+  const bool went_back = rendered.at(2).IsRaisedInTime();
+  feeds.End();
+  ASSERT_TRUE(pipeline.Finish().has_value());
+
+  EXPECT_TRUE(went_back);
+  EXPECT_EQ(batches, (std::vector<std::pair<std::size_t, Range>>{
+                         {0, {0, 1}}, {1, {0, 2}}, {0, {1, 2}}}));
+  EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1}));
+}
+
+// gpu0 fails product 1 once cpu0 has left product 0 too, which is then
+// whole; cpu0 waits in product 1 until the failure has stopped its counter,
+// so that it cannot reach product 2 first.
+TEST(FramePipelineTest, AFailingDeviceHaltsTheFrameWithItsErrorNamingIt) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
+  std::deque<Product> products = ProductsOf({16, 16, 16}, devices.size());
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+  const device::FrameParameters& second = products.at(1).frame;
+  device::PassCounter& second_passes = products.at(1).counter;
+  gpu0.Fail(second);
+  Signal cpu0_left_the_first;
+  cpu0.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &second) {
+          cpu0_left_the_first.Raise();
+          const auto deadline = std::chrono::steady_clock::now() + kPatience;
+          while (!second_passes.IsStopped() &&
+                 std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+          }
+        }
+      });
+  gpu0.BeforeEachRender(
+      [&](const device::FrameParameters& frame, device::PassBatch /*batch*/) {
+        if (&frame == &second) {
+          static_cast<void>(cpu0_left_the_first.IsRaisedInTime());
+        }
+      });
+
+  const auto rendered = RenderFrame(devices, renders, events);
+
+  ASSERT_FALSE(rendered.has_value());
+  EXPECT_EQ(rendered.error().code(), ErrorCode::kInternal);
+  EXPECT_EQ(rendered.error().message(), "device gpu0: out of memory");
+  EXPECT_EQ(events.end(0), ProductEnd::kRendered);
+  ExpectEveryPassOnce(products.at(0), 16);
+  // The halt leaves alone a product every device had left: once finished,
+  // its render, counter included, may be gone.
+  EXPECT_FALSE(products.at(0).counter.IsStopped());
+  EXPECT_EQ(events.end(1), ProductEnd::kFailed);
+  EXPECT_EQ(events.end(2), ProductEnd::kNotStarted);
+  EXPECT_EQ(events.finished(), (std::vector<std::size_t>{0, 1, 2}));
+}
+
+// The frames of `frames`, each its products, of these numbers of passes,
+// on `devices` devices.
+std::deque<std::deque<Product>> FramesOf(
+    std::initializer_list<std::initializer_list<std::uint32_t>> frames,
+    std::size_t devices) {
+  std::deque<std::deque<Product>> out;
+  for (const std::initializer_list<std::uint32_t> passes : frames) {
+    out.push_back(ProductsOf(passes, devices));
+  }
+  return out;
+}
+
+// The frames of `frames`, their renders and their events, for a pipeline.
+struct Frames {
+  // The frames, each its products, of these numbers of passes, on
+  // `devices` devices.
+  Frames(std::initializer_list<std::initializer_list<std::uint32_t>> passes,
+         std::size_t devices)
+      : products(FramesOf(passes, devices)) {
+    for (std::deque<Product>& frame : products) {
+      renders.push_back(RendersOf(frame));
+      events.emplace_back(frame.size());
+    }
+  }
+
+  std::deque<std::deque<Product>> products;
+  std::deque<std::vector<ProductRender>> renders;
+  std::deque<RecordedEvents> events;
+
+  // Adds the `index`th frame to `pipeline`.
+  void Add(FramePipeline& pipeline, std::size_t index) {
+    pipeline.Add(renders.at(index), events.at(index));
+  }
+};
+
+// Each frame is added once the one before is finished, and renders every
+// pass of its products once, on devices that keep their threads from one
+// frame to the next.
+TEST(FramePipelineTest, MergesEveryPassOfEveryProductOfEveryFrameOnce) {
+  PassDevice cpu0("cpu0", 1);
+  PassDevice cpu1("cpu1", 2);
+  PassDevice gpu0("gpu0", 5);
+  const std::array<device::Device*, 3> devices{&cpu0, &cpu1, &gpu0};
+  Frames frames({{7, 64}, {33, 1}, {16}}, devices.size());
+  FramePipeline pipeline(devices);
+
+  std::vector<std::expected<void, Error>> finished;
+  for (std::size_t frame = 0; frame < frames.products.size(); ++frame) {
+    frames.Add(pipeline, frame);
+    finished.push_back(pipeline.Finish());
+  }
+
+  for (const std::expected<void, Error>& each : finished) {
+    ASSERT_TRUE(each.has_value()) << each.error().message();
+  }
+  ExpectEveryPassOnce(frames.products.at(0).at(0), 7);
+  ExpectEveryPassOnce(frames.products.at(0).at(1), 64);
+  ExpectEveryPassOnce(frames.products.at(1).at(0), 33);
+  ExpectEveryPassOnce(frames.products.at(1).at(1), 1);
+  ExpectEveryPassOnce(frames.products.at(2).at(0), 16);
+  EXPECT_EQ(frames.events.at(1).finished(), (std::vector<std::size_t>{0, 1}));
+  EXPECT_EQ(frames.events.at(2).finished(), (std::vector<std::size_t>{0}));
+}
+
+// The change set a frame's commit reads may change only once every device
+// has committed it: AwaitCommitted waits for the device whose commit is
+// held.
+TEST(FramePipelineTest, AwaitsTheCommitOfTheFrameOnEveryDevice) {
+  PassDevice cpu0("cpu0", 1);
+  PassDevice gpu0("gpu0", 1);
+  const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
+  Frames frames({{4}}, devices.size());
+  Signal released;
+  frames.events.at(0).HoldCommitOf("cpu0", released);
+  FramePipeline pipeline(devices);
+  frames.Add(pipeline, 0);
+  Signal awaited;
+  const std::jthread awaiting([&] {
+    pipeline.AwaitCommitted();
+    awaited.Raise();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const std::vector<std::string> committed_before =
+      frames.events.at(0).committed();
+
+  released.Raise();
+
+  EXPECT_TRUE(awaited.IsRaisedInTime());
+  EXPECT_EQ(committed_before, (std::vector<std::string>{"gpu0"}));
+  EXPECT_EQ(frames.events.at(0).committed(),
+            (std::vector<std::string>{"gpu0", "cpu0"}));
+  EXPECT_TRUE(pipeline.Finish().has_value());
+}
+
+// A device the frame does not fit sits it out, which halts nothing: the
+// other device renders every pass, and the next frame finds both devices.
+TEST(FramePipelineTest, ADeviceTheFrameDoesNotFitSitsItOut) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 2);
+  const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
+  Frames frames({{16}, {16}}, devices.size());
+  frames.events.at(0).SitOut("gpu0");
+  FramePipeline pipeline(devices);
+
+  frames.Add(pipeline, 0);
+  const auto first = pipeline.Finish();
+  frames.Add(pipeline, 1);
+  const auto second = pipeline.Finish();
+
+  ASSERT_TRUE(first.has_value()) << first.error().message();
+  ASSERT_TRUE(second.has_value()) << second.error().message();
+  ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
+  std::uint64_t sat_out = 0;
+  frames.products.at(0).at(0).films.at(1).Read(
+      [&sat_out](const device::FilmView& view) { sat_out = view.passes; });
+  EXPECT_EQ(sat_out, 0U);
+  ExpectEveryPassOnce(frames.products.at(1).at(0), 16);
+}
+
+TEST(FramePipelineTest,
+     AFailedCommitHaltsTheRenderWithItsErrorNamingTheDevice) {
+  PassDevice cpu0("cpu0", 2);
+  PassDevice gpu0("gpu0", 4);
+  const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
+  Frames frames({{16}, {16}}, devices.size());
+  frames.events.at(1).FailCommitOf("gpu0");
+  FramePipeline pipeline(devices);
+
+  frames.Add(pipeline, 0);
+  const auto first = pipeline.Finish();
+  frames.Add(pipeline, 1);
+  const auto second = pipeline.Finish();
+
+  ASSERT_TRUE(first.has_value());
+  ExpectEveryPassOnce(frames.products.at(0).at(0), 16);
+  ASSERT_FALSE(second.has_value());
+  EXPECT_EQ(second.error().message(), "device gpu0: no memory left");
+}
+
+// A frame with no product still has every device commit it, for the next
+// frame's change set: it is finished only once the slowest has.
+TEST(FramePipelineTest, AFrameWithNoProductIsFinishedOnceEveryDeviceCommitted) {
+  PassDevice cpu0("cpu0", 1);
+  PassDevice gpu0("gpu0", 1);
+  const std::array<device::Device*, 2> devices{&cpu0, &gpu0};
+  Frames frames({std::initializer_list<std::uint32_t>{}}, devices.size());
+  Signal released;
+  frames.events.at(0).HoldCommitOf("cpu0", released);
+  FramePipeline pipeline(devices);
+  frames.Add(pipeline, 0);
+  Signal finished;
+  const std::jthread finishing([&] {
+    EXPECT_TRUE(pipeline.Finish().has_value());
+    finished.Raise();
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const std::vector<std::string> committed_before =
+      frames.events.at(0).committed();
+
+  released.Raise();
+
+  EXPECT_TRUE(finished.IsRaisedInTime());
+  EXPECT_EQ(committed_before, (std::vector<std::string>{"gpu0"}));
+  EXPECT_EQ(frames.events.at(0).committed(),
+            (std::vector<std::string>{"gpu0", "cpu0"}));
+}
+
+// No device holds two frames only because a frame is added once the one
+// before is finished: a frame added before that is a fault of the caller,
+// which ends the process rather than let a device run a frame ahead.
+TEST(FramePipelineDeathTest, AFrameAddedBeforeTheOneBeforeIsFinishedAborts) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  const std::array<device::Device*, 0> devices{};
+  Frames frames({{4}, {4}}, devices.size());
+
+  EXPECT_DEATH(
+      {
+        FramePipeline pipeline(devices);
+        frames.Add(pipeline, 0);
+        frames.Add(pipeline, 1);
+      },
+      "frame 1 added while frame 0 is not finished");
+}
+
+TEST(FramePipelineTest, FinishesEveryProductWithNoDevice) {
+  const std::array<device::Device*, 0> devices{};
+  std::deque<Product> products = ProductsOf({4, 4}, devices.size());
+  const std::vector<ProductRender> renders = RendersOf(products);
+  RecordedEvents events(products.size());
+
+  const auto rendered = RenderFrame(devices, renders, events);
+
+  ASSERT_TRUE(rendered.has_value());
+  EXPECT_EQ(events.end(0), ProductEnd::kNotStarted);
+  EXPECT_EQ(events.end(1), ProductEnd::kNotStarted);
+  EXPECT_TRUE(events.oldest().empty());
+}
+
+TEST(FramePipelineTest, FailsToFinishWithNoFrameAdded) {
+  const std::array<device::Device*, 0> devices{};
+  FramePipeline pipeline(devices);
+
+  const auto finished = pipeline.Finish();
+
+  ASSERT_FALSE(finished.has_value());
+  EXPECT_EQ(finished.error().code(), ErrorCode::kInternal);
+}
+
+}  // namespace
+}  // namespace umbra::delegate::internal

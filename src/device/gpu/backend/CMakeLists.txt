@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# The GPU module, libumbra-gpu.so, which umbra loads at run time (see
+# include/umbra/device/gpu/module.h). It calls the CUDA runtime and OptiX
+# through their bridges, umbra::ext::cuda and umbra::ext::optix, which it
+# links: the CUDA runtime is linked statically, so it needs no CUDA shared
+# library, and optixInit loads the driver's OptiX runtime. It goes to lib/ of
+# the build tree, next to bin/umbra.
+
+find_package(Imath 3.2 CONFIG REQUIRED)
+find_package(OpenQMC CONFIG REQUIRED)
+
+umbra_add_loadable_module(umbra_device_gpu_backend
+  SOURCES module.cc accel.cc device.cc held.cc instances.cc light.cc
+          pipeline.cc prototype.cc render.cc support.cc
+          # The decision to refit or rebuild a prototype's GAS, the base
+          # color of each material, resolved as it is committed, the camera
+          # model, which the host makes for each render product, the film's
+          # layout, which it plans for it, and the words of the messages
+          # every device fails a commit with.
+          "${PROJECT_SOURCE_DIR}/src/device/accel_update.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/base_color.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/camera_rays.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/film.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/held_prims.cc"
+          "${PROJECT_SOURCE_DIR}/src/device/image.cc"
+  HEADERS core device
+  LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC)
+set_target_properties(umbra_device_gpu_backend PROPERTIES
+  OUTPUT_NAME umbra-gpu
+  LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
+# Needs a GPU to run: reported apart from the rest (UmbraCoverage.cmake).
+umbra_add_coverage_object(umbra_device_gpu_backend GPU)
+
+# The placeholder integrator's programs, which run the single-source code:
+# std::array's members are constexpr host functions, which device code calls
+# under --expt-relaxed-constexpr.
+umbra_add_optix_programs(umbra_device_gpu_backend SOURCES placeholder.cu
+                         FUNCTION PlaceholderPrograms
+                         NAMESPACE umbra::device::gpu::backend)
+target_link_libraries(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
+                      Imath::Imath OpenQMC::OpenQMC)
+target_compile_options(umbra_device_gpu_backend_PlaceholderPrograms_ptx PRIVATE
+                       --expt-relaxed-constexpr -Werror=all-warnings)

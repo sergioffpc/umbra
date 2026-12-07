@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// What a coordinator and its render nodes share to find each other: the name of
+// their cluster, which is the instance label the coordinator announces by
+// mDNS, the strings of its TXT record, and the coordinator as a render node
+// finds it. This file owns umbra's account of discovery; mDNS and DNS-SD
+// themselves, the records and the messages, are explained in
+// include/umbra/ext/mdns/records.h.
+//
+// A cluster is one coordinator and the render nodes that render for it, named
+// by a string both take with `--cluster` (ADR 0024). The coordinator owns the
+// DNS-SD instance
+// `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
+// control connections and the host that serves them, and its TXT record
+// holds `proto=<version>`, the version of the protocol of
+// docs/adr/0022-remote-devices-are-reached-over-tcp.md, and
+// `umbra=<version>`, umbra's own, for people to read. A render node looks for
+// the instance whose label is its cluster's.
+//
+// Discovery has two halves, each a state machine that takes the time and
+// the messages it hears as arguments and says what to send and when, with
+// no network and no clock of its own, so that a test drives it message by
+// message:
+//
+//   coordinator: Responder (responder.h), driven over the network by
+//                Announcer (announcer.h): probe for the name, announce it,
+//                answer the queries for it, withdraw it.
+//   render node: Browser (browser.h), driven by Finder (finder.h): query
+//                for the instances, keep the cluster's coordinator, choose
+//                when to connect to it, back off when that fails.
+//
+// Instance labels, like every DNS name, compare without regard to the case
+// of ASCII letters (RFC 1034, section 3.1), so the cluster `Render` is the
+// cluster `render`.
+//
+// Sources:
+// - S. Cheshire, M. Krochmal, "DNS-Based Service Discovery", RFC 6763, IETF,
+//   2013, https://www.rfc-editor.org/rfc/rfc6763; instance names (section
+//   4.1.1), TXT records (section 6).
+// - P. Mockapetris, "Domain Names - Concepts and Facilities", RFC 1034,
+//   IETF, 1987, https://www.rfc-editor.org/rfc/rfc1034; names compare
+//   without regard to case (section 3.1).
+
+#ifndef UMBRA_DISCOVERY_CLUSTER_H_
+#define UMBRA_DISCOVERY_CLUSTER_H_
+
+#include <chrono>
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <string_view>
+
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+#include "umbra/ext/mdns/records.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::discovery {
+
+// The clock every deadline of discovery is measured on: monotonic, so that
+// a change of the wall clock neither fires nor delays a probe or a query.
+using Clock = std::chrono::steady_clock;
+
+// The TXT key of the protocol version of ADR 0022, which a render node compares
+// with its own: a decimal number.
+inline constexpr std::string_view kProtocolKey = "proto";
+
+// The TXT key of umbra's version, "0.1.0", for people who browse the
+// network; no program reads it.
+inline constexpr std::string_view kVersionKey = "umbra";
+
+// Checks `name` as the name of a cluster, which is the instance label the
+// coordinator announces: 1 to 63 bytes, no dot, and no control character
+// (RFC 6763, section 4.1.1). Fails with kInvalidArgument, saying why.
+[[nodiscard]] std::expected<void, core::Error> CheckClusterName(
+    std::string_view name);
+
+// The coordinator of a cluster, as a render node finds it.
+struct Coordinator {
+  // The label of the machine that serves it, from its SRV record:
+  // "render-01" for `render-01.local.`. For messages to people.
+  std::string host;
+  // The address a render node connects to: the source of the first announcement
+  // it heard, which is the coordinator's address on the link the render node
+  // shares with it.
+  ext::mdns::Ipv4Address address;
+  // The TCP port of its control connections, from its SRV record.
+  std::uint16_t port = 0;
+
+  // Two coordinators are the same when their host and port are: a
+  // coordinator that starts again on another port is another, but one heard
+  // from two of its addresses, on two interfaces of one link, is one.
+  friend bool operator==(const Coordinator& lhs, const Coordinator& rhs) {
+    return lhs.host == rhs.host && lhs.port == rhs.port;
+  }
+};
+
+// The machine's host name up to its first dot, "render-01" of
+// "render-01.example.com": the host a coordinator's SRV record names, and
+// the name a render node gives its coordinator. Fails with kUnavailable when
+// the system cannot say it, and kInvalidArgument when it is no label of 1 to 63
+// bytes.
+[[nodiscard]] std::expected<std::string, core::Error> HostLabel();
+
+// `coordinator` for messages to people: "render-01 (192.168.1.7:41234)".
+[[nodiscard]] std::string Describe(const Coordinator& coordinator);
+
+}  // namespace umbra::discovery
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_DISCOVERY_CLUSTER_H_

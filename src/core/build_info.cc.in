@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Generated on every build by cmake/GenerateBuildInfo.cmake; do not edit.
+// The template of how the binary was built: cmake/GenerateBuildInfo.cmake
+// replaces each @VARIABLE@ on every build and writes the result to the build
+// tree; do not edit that output.
+//
+// 1. Return the four values as string literals, so that the views
+//    BuildInfo holds are of static storage.
 
 #include "umbra/core/build_info.h"
 
 namespace umbra::core {
 
+// See include/umbra/core/build_info.h.
 BuildInfo GetBuildInfo() {
   return {
       .commit = "@UMBRA_COMMIT@",

@@ -8,23 +8,46 @@
 # instrumented, so a race inside one of them is not umbra's to chase: when a
 # library is proven to report false positives (typically through
 # synchronization TSan cannot see), suppress the reports
-# that originate in it with a called_from_lib entry, never with a pattern
-# matching umbra's code.
+# that originate in it with a called_from_lib entry, or, when the race is
+# reported in another library it calls, a race entry matching its own
+# namespace; never with a pattern matching umbra's code.
 #
 # Keep this file minimal. Every entry is preceded by a comment that names the
 # library, the report it causes and why that report is not a bug in umbra:
 #
 #   # <library>: <report and why it is a false positive>.
-#   called_from_lib:<library file name>
+#   called_from_lib:<library file name>   (or race:<its namespace>::)
 #
 # oneTBB is the exception: its synchronization is in libtbb while the code
 # that relies on it is inlined into umbra, so the tsan preset links a libtbb
 # instrumented with ThreadSanitizer (see cmake/UmbraSanitizers.cmake) instead
 # of suppressing anything.
 
-# compute-sanitizer: `python3 -m forge check-tsan --label REGEX` runs the
-# tests under NVIDIA's compute-sanitizer, which injects this library into
+# Embree: its builds run on oneTBB tasks through oneTBB's headers inlined
+# into libembree4, which is not instrumented, so TSan does not see the waits
+# that order them and reports races on the task group contexts Embree keeps
+# on its stack (in tbb::detail::r1::destroy against bind_to). Every frame of
+# such a report below umbra's commit is Embree's or oneTBB's.
+race:embree::
+# On arm64 the same report, freeing the context as umbra releases the
+# scene, names no embree:: frame: oneTBB's task_group destructor is inlined
+# into libembree4's scene.cpp. umbra uses no task_group of its own.
+race:tbb::detail::d2::task_group_base::~task_group_base
+# Also on arm64, the context's own destructor is inlined into libembree4's
+# acceln.cpp, and its free in a worker races the waiter that reads it. umbra
+# keeps no task_group_context of its own.
+race:tbb::detail::d1::task_group_context::~task_group_context
+
+# compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
+# the tests under NVIDIA's compute-sanitizer, which injects this library into
 # every process. Its own threads synchronize in code TSan does not
 # instrument, so TSan reports races inside it that do not involve umbra's
 # memory.
 called_from_lib:libsanitizer-collection.so
+
+# OpenImageIO: its thread pool, which ImageInput::read_image decodes on,
+# keeps a map of its threads' ids (a tsl::robin_map) under a lock taken in
+# libOpenImageIO_Util, which is not instrumented: TSan does not see the
+# lock, and reports the pool's threads registering themselves as a race.
+# umbra uses no tsl::robin_map of its own.
+race:tsl::detail_robin_hash::robin_hash<std::__1::pair<std::__1::__thread_id

@@ -3,12 +3,13 @@
 #
 # Layer "deps": the libraries umbra builds against (GoogleTest, Google
 # Benchmark, oneTBB, Embree, OpenQMC, Imath, OpenEXR, OpenSubdiv, yaml-cpp,
-# pystring, OpenColorIO, MaterialX, {fmt}, robin-map, libtiff, pugixml, Ptex,
-# OpenImageIO, OpenVDB, OSL and OpenUSD), built with the toolchain image's
-# clang.
+# pystring, OpenColorIO, MaterialX, {fmt}, robin-map, nlohmann/json,
+# mjansson/mdns, Abseil, libtiff, pugixml, Ptex, OpenImageIO, OpenVDB, OSL,
+# Alembic, OpenUSD, Open Image Denoise, libaom, FFmpeg and libsodium),
+# built with the toolchain image's clang.
 # Every dependency is a Release shared library without LTO, against libc++,
-# for x86-64-v3, without exceptions where the project allows it, and finds
-# the libraries next to it through RUNPATH ($ORIGIN).
+# for umbra's target CPU, without exceptions where the project allows it,
+# and finds the libraries next to it through RUNPATH ($ORIGIN).
 #
 # Every dependency also exports its compile database. The last step of the
 # layer runs clangd-indexer over all of them and writes one static clangd
@@ -21,7 +22,31 @@
 #         -DCMAKE_INSTALL_PREFIX=<prefix>
 #   cmake --build <build> --target layer-deps
 
-set(umbra_deps_arch x86-64-v3)
+# The target CPU of every dependency, umbra's own (cmake/UmbraCompiler.cmake,
+# docs/adr/0029-linux-arm64-is-a-native-target.md), by the processor the
+# layer is built on: -march=x86-64-v3 on amd64, -mcpu=apple-m2 on arm64.
+# The flag reaches the C, C++ and CUDA host compilers only: ISPC, which
+# compiles Open Image Denoise's CPU kernels, tunes for the build machine
+# unless it gets its own --cpu (config/oidn.cmake), and
+# python3 -m forge audit --no-sve checks that the arm64 image holds no SVE
+# that the M2 would trip on.
+# The layer also hands the processor to config/<dependency>.cmake, as
+# UMBRA_DEPS_PROCESSOR, for the options that differ: an initial cache runs
+# before its project knows CMAKE_SYSTEM_PROCESSOR.
+#
+# arm64 has no GPU: the dependencies are built without CUDA there, and
+# umbra_deps_cuda is off.
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(umbra_deps_arch_flag -march=x86-64-v3)
+  set(umbra_deps_cuda ON)
+elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  set(umbra_deps_arch_flag -mcpu=apple-m2)
+  set(umbra_deps_cuda OFF)
+else()
+  message(FATAL_ERROR
+          "the deps layer targets x86_64 and aarch64 only (found "
+          "${CMAKE_SYSTEM_PROCESSOR})")
+endif()
 
 find_program(UMBRA_CLANGD_INDEXER clangd-indexer REQUIRED)
 
@@ -43,26 +68,29 @@ find_path(UMBRA_ZSTD_INCLUDE_DIR zstd.h REQUIRED)
 # nvcc, for the dependencies with CUDA code, as cmake/UmbraCuda.cmake sets it
 # up for the GPU module: clang and libc++ as the host compiler, which nvcc
 # does not support yet, and sm_120 SASS only.
-find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
-             REQUIRED)
-set(umbra_deps_cuda_args
-  "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
-  "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
-  "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=-march=${umbra_deps_arch}"
-  -DCMAKE_CUDA_ARCHITECTURES=120-real)
+if(umbra_deps_cuda)
+  find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
+               REQUIRED)
+  set(umbra_deps_cuda_args
+    "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
+    "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=${umbra_deps_arch_flag}"
+    -DCMAKE_CUDA_ARCHITECTURES=120-real)
+endif()
 
 # Settings shared by every dependency of the layer; config/<dependency>.cmake
 # adds the project's own options.
 set(umbra_deps_cmake_args
   -DBUILD_SHARED_LIBS=ON
   -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF
-  "-DCMAKE_C_FLAGS=-march=${umbra_deps_arch}"
-  "-DCMAKE_CXX_FLAGS=-march=${umbra_deps_arch} -stdlib=libc++"
+  "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag}"
+  "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++"
   -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags
   -DCMAKE_EXE_LINKER_FLAGS=-Wl,--enable-new-dtags
   -DCMAKE_INSTALL_LIBDIR=lib
   "-DCMAKE_INSTALL_RPATH=$ORIGIN"
-  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON)
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+  "-DUMBRA_DEPS_PROCESSOR=${CMAKE_SYSTEM_PROCESSOR}")
 
 # ccache, when the build has it (the deps image build does, see
 # docker/deps.Dockerfile): every compiler of every dependency runs through it.
@@ -79,8 +107,9 @@ endif()
 # the install prefix (under the staging directory when there is one). Each
 # comes after the ones it depends on, which ExternalProject must already know.
 set(umbra_deps googletest benchmark oneTBB embree openqmc Imath openexr OpenSubdiv
-  yaml-cpp pystring OpenColorIO fmt robin-map libtiff pugixml ptex OpenImageIO
-  openvdb OpenShadingLanguage MaterialX OpenUSD)
+  yaml-cpp pystring OpenColorIO fmt robin-map json mdns abseil-cpp libtiff
+  pugixml ptex OpenImageIO openvdb OpenShadingLanguage MaterialX alembic OpenUSD
+  oidn libaom)
 set(umbra_deps_depends_embree oneTBB)
 set(umbra_deps_depends_openexr oneTBB Imath)
 set(umbra_deps_depends_OpenColorIO yaml-cpp pystring Imath)
@@ -91,17 +120,25 @@ set(umbra_deps_depends_OpenImageIO
 set(umbra_deps_depends_OpenSubdiv oneTBB)
 set(umbra_deps_depends_openvdb oneTBB Imath)
 set(umbra_deps_depends_OpenShadingLanguage Imath OpenImageIO pugixml robin-map)
+set(umbra_deps_depends_alembic Imath)
+# OpenUSD's usdAbc file format plugin links Alembic.
 set(umbra_deps_depends_OpenUSD
-  oneTBB Imath OpenSubdiv MaterialX OpenShadingLanguage OpenImageIO)
-set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
-set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
-# OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
-# the toolkit's location.
-cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
-cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
-set(umbra_deps_args_OpenShadingLanguage
-  "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
+  oneTBB Imath OpenSubdiv MaterialX OpenShadingLanguage OpenImageIO alembic)
 set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
+# Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
+# its own, to which patches/oidn hands the CUDA settings.
+set(umbra_deps_depends_oidn oneTBB)
+if(umbra_deps_cuda)
+  set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
+  set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
+  set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
+  # OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
+  # the toolkit's location.
+  cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
+  cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
+  set(umbra_deps_args_OpenShadingLanguage
+    "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
+endif()
 foreach(dependency IN LISTS umbra_deps)
   umbra_add_dependency(${dependency}
     DEPENDS ${umbra_deps_depends_${dependency}}
@@ -111,6 +148,109 @@ foreach(dependency IN LISTS umbra_deps)
       ${umbra_deps_args_${dependency}}
       -C "${CMAKE_CURRENT_LIST_DIR}/../config/${dependency}.cmake")
 endforeach()
+
+# FFmpeg, whose build is its own configure script and make, not CMake: its
+# configure step is config/FFmpeg.cmake, which holds its options, and its
+# build and install run make (an Ubuntu package of the build stage, as are
+# nasm and pkgconf). It is built as the dependencies above are, from the
+# source in third_party/FFmpeg patched by patches/FFmpeg, in its own build
+# tree, against the layer's libaom, but without ccache: configure tells the
+# compiler's kind from the command it is given, which a launcher in front
+# would hide. It writes no compile database, and stays out of the clangd
+# index below.
+#
+# The dependencies built with make, FFmpeg and libsodium below, share its
+# jobs, one per logical core, and the environment of its install, which
+# stages it under the staging directory when there is one.
+find_program(UMBRA_MAKE make REQUIRED)
+cmake_host_system_information(RESULT umbra_make_jobs
+                              QUERY NUMBER_OF_LOGICAL_CORES)
+set(umbra_make_install_env "")
+if(UMBRA_STAGING_DIR)
+  set(umbra_make_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
+endif()
+if(UMBRA_BUILD_CACHE_DIR)
+  set(umbra_ffmpeg_binary_dir "${UMBRA_BUILD_CACHE_DIR}/FFmpeg")
+else()
+  set(umbra_ffmpeg_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/FFmpeg")
+endif()
+ExternalProject_Add(FFmpeg
+  SOURCE_DIR "${UMBRA_THIRD_PARTY_DIR}/FFmpeg"
+  BINARY_DIR "${umbra_ffmpeg_binary_dir}"
+  STAMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/stamps/FFmpeg"
+  TMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/tmp/FFmpeg"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/FFmpeg"
+                "-DPATCH_DIR=${UMBRA_THIRD_PARTY_DIR}/patches/FFmpeg"
+                -P "${UMBRA_THIRD_PARTY_DIR}/cmake/ApplyPatches.cmake"
+  CONFIGURE_COMMAND ${CMAKE_COMMAND}
+                    "-DSOURCE_DIR=<SOURCE_DIR>"
+                    "-DPREFIX=${CMAKE_INSTALL_PREFIX}"
+                    "-DSTAGING_DIR=${UMBRA_STAGING_DIR}"
+                    "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                    "-DAR=${CMAKE_AR}"
+                    "-DRANLIB=${CMAKE_RANLIB}"
+                    "-DNM=${CMAKE_NM}"
+                    "-DARCH_FLAG=${umbra_deps_arch_flag}"
+                    -P "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake"
+  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_make_jobs}
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_make_install_env}
+                  ${UMBRA_MAKE} install
+  DEPENDS libaom
+  EXCLUDE_FROM_ALL TRUE
+  USES_TERMINAL_CONFIGURE TRUE
+  USES_TERMINAL_BUILD TRUE
+  USES_TERMINAL_INSTALL TRUE)
+# Its options are in that script, so a change to it configures FFmpeg again.
+ExternalProject_Add_StepDependencies(FFmpeg configure
+  "${CMAKE_CURRENT_LIST_DIR}/../config/FFmpeg.cmake")
+
+# libsodium, whose build is its own configure script and make, as FFmpeg's:
+# its configure step is config/libsodium.cmake, which holds its options. It
+# is the configure script of the release tarball, which the release tag
+# carries, so the build needs no autotools; maintainer mode, off by default,
+# keeps make from regenerating it from the checkout's timestamps. It builds
+# in its own tree, out of the source, and without ccache, which would save
+# little: the whole library compiles in seconds. It writes no compile
+# database, and stays out of the clangd index below.
+find_program(UMBRA_LLD ld.lld REQUIRED)
+if(UMBRA_BUILD_CACHE_DIR)
+  set(umbra_sodium_binary_dir "${UMBRA_BUILD_CACHE_DIR}/libsodium")
+else()
+  set(umbra_sodium_binary_dir "${CMAKE_CURRENT_BINARY_DIR}/libsodium")
+endif()
+ExternalProject_Add(libsodium
+  SOURCE_DIR "${UMBRA_THIRD_PARTY_DIR}/libsodium"
+  BINARY_DIR "${umbra_sodium_binary_dir}"
+  STAMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/stamps/libsodium"
+  TMP_DIR "${CMAKE_CURRENT_BINARY_DIR}/tmp/libsodium"
+  DOWNLOAD_COMMAND ""
+  UPDATE_COMMAND ""
+  PATCH_COMMAND ${CMAKE_COMMAND}
+                "-DSOURCE_DIR=${UMBRA_THIRD_PARTY_DIR}/libsodium"
+                "-DPATCH_DIR=${UMBRA_THIRD_PARTY_DIR}/patches/libsodium"
+                -P "${UMBRA_THIRD_PARTY_DIR}/cmake/ApplyPatches.cmake"
+  CONFIGURE_COMMAND ${CMAKE_COMMAND}
+                    "-DSOURCE_DIR=<SOURCE_DIR>"
+                    "-DPREFIX=${CMAKE_INSTALL_PREFIX}"
+                    "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                    "-DAR=${CMAKE_AR}"
+                    "-DRANLIB=${CMAKE_RANLIB}"
+                    "-DNM=${CMAKE_NM}"
+                    "-DLD=${UMBRA_LLD}"
+                    "-DARCH_FLAG=${umbra_deps_arch_flag}"
+                    -P "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake"
+  BUILD_COMMAND ${UMBRA_MAKE} -j${umbra_make_jobs}
+  INSTALL_COMMAND ${CMAKE_COMMAND} -E env ${umbra_make_install_env}
+                  ${UMBRA_MAKE} install
+  EXCLUDE_FROM_ALL TRUE
+  USES_TERMINAL_CONFIGURE TRUE
+  USES_TERMINAL_BUILD TRUE
+  USES_TERMINAL_INSTALL TRUE)
+ExternalProject_Add_StepDependencies(libsodium configure
+  "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake")
 
 # A second libtbb, instrumented with ThreadSanitizer, for the tsan preset of
 # umbra, in its own prefix <prefix>/tsan (include/, lib/, lib/cmake/TBB/).
@@ -141,8 +281,8 @@ ExternalProject_Add_Step(oneTBB tsan
           "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
           ${umbra_deps_cmake_args}
           "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}/tsan"
-          "-DCMAKE_C_FLAGS=-march=${umbra_deps_arch} -fsanitize=thread"
-          "-DCMAKE_CXX_FLAGS=-march=${umbra_deps_arch} -stdlib=libc++ -fsanitize=thread"
+          "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag} -fsanitize=thread"
+          "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++ -fsanitize=thread"
           "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -fsanitize=thread"
           -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
           ${umbra_deps_hwloc_args}
@@ -157,13 +297,15 @@ ExternalProject_Add_Step(oneTBB tsan
 # the layer is.
 #
 # A header-only dependency compiles nothing and so writes no compile database.
-# The layer writes one for it instead, with an entry per header under the
-# directory named by umbra_deps_headers_<name>, each parsed as a C++ header
-# with the flags umbra compiles it with.
+# The layer writes one for it instead, with an entry per header (.h or .hpp)
+# under the directory named by umbra_deps_headers_<name>, each parsed as a C++
+# header with the flags umbra compiles it with.
 set(umbra_deps_index "${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}/share/clangd/deps.idx")
-set(umbra_deps_header_only openqmc robin-map)
+set(umbra_deps_header_only openqmc robin-map json mdns)
 set(umbra_deps_headers_openqmc include)
 set(umbra_deps_headers_robin-map include)
+set(umbra_deps_headers_json include)
+set(umbra_deps_headers_mdns .)
 set(umbra_deps_databases "")
 foreach(dependency IN LISTS umbra_deps)
   if(NOT dependency IN_LIST umbra_deps_header_only)
@@ -173,7 +315,8 @@ foreach(dependency IN LISTS umbra_deps)
   endif()
   ExternalProject_Get_Property(${dependency} SOURCE_DIR)
   set(include_dir "${SOURCE_DIR}/${umbra_deps_headers_${dependency}}")
-  file(GLOB_RECURSE headers LIST_DIRECTORIES false "${include_dir}/*.h")
+  file(GLOB_RECURSE headers LIST_DIRECTORIES false "${include_dir}/*.h"
+       "${include_dir}/*.hpp")
   list(SORT headers)
   set(entries "")
   foreach(header IN LISTS headers)
@@ -183,7 +326,7 @@ foreach(dependency IN LISTS umbra_deps)
     string(APPEND entries
       "  {\"directory\": \"${include_dir}\", \"file\": \"${header}\", "
       "\"arguments\": [\"${CMAKE_CXX_COMPILER}\", \"-std=c++23\", "
-      "\"-march=${umbra_deps_arch}\", \"-stdlib=libc++\", "
+      "\"${umbra_deps_arch_flag}\", \"-stdlib=libc++\", "
       "\"-I${include_dir}\", \"-x\", \"c++-header\", "
       "\"-fsyntax-only\", \"${header}\"]}")
   endforeach()
@@ -204,4 +347,5 @@ add_custom_target(deps-clangd-index
   VERBATIM)
 add_dependencies(deps-clangd-index ${umbra_deps})
 
-umbra_add_layer(deps DEPENDENCIES ${umbra_deps} deps-clangd-index)
+umbra_add_layer(deps DEPENDENCIES ${umbra_deps} FFmpeg libsodium
+                deps-clangd-index)

@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The host's half of the camera: the camera model a render product's rays
+// are generated from, and the camera's projection to NDC that its file
+// records.
+//
+// The camera model (pinhole, thin lens, orthographic, the screen window,
+// the clipping range and the camera's motion) is explained in
+// include/umbra/device/camera_rays.h; the aperture conform in
+// include/umbra/device/image.h.
+//
+// MakeCameraModel:
+// 1. Conform the camera's aperture to the image's aspect ratio and shift
+//    it by the aperture offset; divide it by the focal length for a
+//    perspective camera, which moves the film to the plane z = −1: the
+//    screen window.
+// 2. Copy the clipping range, the motion blur switch and the frame's time
+//    within the shutter, −open / (close − open), clamped to the shutter.
+// 3. Give the model a lens of radius F / (2N) and the focus distance when
+//    the product renders depth of field and the camera is perspective with
+//    a positive f-number and focus distance; a pinhole otherwise.
+// 4. Convert the first kMaxCameraSamples camera-to-world transforms to
+//    float.
+//
+// CameraToNdc:
+// 1. Compute the same screen window, in double.
+// 2. Build the matrix, for row vectors, that maps camera space to OpenEXR's
+//    NDC: x from the window's left edge to its right over [0, 1], y from
+//    its top to its bottom over [0, 1], and depth from the near plane to
+//    the far over [0, 1]. A perspective camera divides by w = −z, so its
+//    matrix puts −z in w and the window's offsets in the row that z
+//    multiplies; an orthographic camera keeps w = 1 and puts them in the
+//    translation row.
+
+#include "umbra/device/camera_rays.h"
+
+#include <Imath/ImathMatrix.h>
+#include <Imath/ImathVec.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/image.h"
+#include "umbra/device/render_data.h"
+
+namespace umbra::device {
+namespace {
+
+// When the frame is within `shutter`, from 0 when it opens to 1 when it
+// closes, at its nearer end for a frame outside it; 0 for a shutter that
+// spans no interval.
+float FrameTime(const Shutter& shutter) {
+  const double span = shutter.close - shutter.open;
+  return span > 0.0
+             ? static_cast<float>(std::clamp(-shutter.open / span, 0.0, 1.0))
+             : 0.0F;
+}
+
+// The screen window of `camera` over `image`: its bottom left and size, on
+// the plane at a distance of 1 for a perspective camera, in meters for an
+// orthographic one. A perspective camera with no focal length is taken as
+// one of focal length 1, so that the window stays finite.
+std::array<Imath::V2f, 2> ScreenWindowOf(const Camera& camera,
+                                         const Image& image) {
+  const ConformedAperture conformed =
+      ConformAperture(camera.aperture, image.resolution,
+                      static_cast<double>(image.pixel_aspect_ratio),
+                      image.aspect_ratio_conform_policy);
+  const double scale =
+      camera.projection == Projection::kPerspective && camera.focal_length > 0.0
+          ? 1.0 / camera.focal_length
+          : 1.0;
+  const auto scaled = [scale](double value) {
+    return static_cast<float>(scale * value);
+  };
+  const double width = conformed.aperture.at(0);
+  const double height = conformed.aperture.at(1);
+  return {
+      Imath::V2f(scaled(camera.aperture_offset.at(0) - (0.5 * width)),
+                 scaled(camera.aperture_offset.at(1) - (0.5 * height))),
+      Imath::V2f(scaled(width), scaled(height)),
+  };
+}
+
+// Gives `model` the lens of `camera`, when it renders depth of field: the
+// radius r = F / (2N), half the opening's diameter F / N, and the focus
+// distance. A model it leaves alone keeps its pinhole.
+void SetLens(const Camera& camera, DepthOfField depth_of_field,
+             CameraModel& model) {
+  if (camera.projection == Projection::kPerspective &&
+      depth_of_field == DepthOfField::kEnabled && camera.f_stop > 0.0 &&
+      camera.focus_distance > 0.0) {
+    model.lens_radius =
+        static_cast<float>(camera.focal_length / (2.0 * camera.f_stop));
+    model.focus_distance = static_cast<float>(camera.focus_distance);
+  }
+}
+
+// A camera's screen window, its bottom left and size, on the plane at a
+// distance of 1 for a perspective camera, and its clipping range, in
+// meters along the camera's axis: what CameraToNdc maps onto NDC's unit
+// cube.
+struct ScreenDepth {
+  // The window's left edge, the least camera-space x it spans: unitless (a
+  // tangent, x / −z) for a perspective camera, in meters for an
+  // orthographic one. Any sign; negative when the window straddles the
+  // axis.
+  double min_x = 0.0;
+  // The window's bottom edge, the least camera-space y (+Y up), in the
+  // units of min_x. Any sign.
+  double min_y = 0.0;
+  // The window's width along camera-space x, in the units of min_x;
+  // positive.
+  double width = 1.0;
+  // The window's height along camera-space y, in the units of min_x;
+  // positive.
+  double height = 1.0;
+  // The near clipping distance, in meters along the camera's −Z axis;
+  // NDC depth 0. Non-negative.
+  double near = 0.0;
+  // The far clipping distance, in meters along the camera's −Z axis;
+  // NDC depth 1. Above near, or DepthOf treats the range as empty.
+  double far = 1.0;
+};
+
+// The span of `window`'s clipping range, far − near; 1 for an empty one,
+// so that the projection never divides by 0.
+double DepthOf(const ScreenDepth& window) {
+  return window.far > window.near ? window.far - window.near : 1.0;
+}
+
+// The projection to NDC of an orthographic camera: NDC's y runs down from
+// its top. x' = (x - min_x) / width, y' = (min_y + height - y) / height,
+// z' = (-z - near) / depth, w = 1.
+Imath::M44d OrthographicToNdc(const ScreenDepth& window) {
+  const double depth = DepthOf(window);
+  return {
+      1.0 / window.width,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      -1.0 / window.height,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      -1.0 / depth,
+      0.0,
+      -window.min_x / window.width,
+      (window.min_y + window.height) / window.height,
+      -window.near / depth,
+      1.0,
+  };
+}
+
+// The projection to NDC of a perspective camera, on the plane at a distance
+// of 1: x / -z, y / -z; w = -z, and z' / w runs from 0 at the near plane to
+// 1 at the far one. With q = −z the distance along the axis:
+// x' / w = (x / q − min_x) / width, y' / w = (min_y + height − y / q) /
+// height, and z' / w = far (q − near) / ((far − near) q), which is 0 at
+// q = near and 1 at q = far.
+Imath::M44d PerspectiveToNdc(const ScreenDepth& window) {
+  const double depth = DepthOf(window);
+  return {
+      1.0 / window.width,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      -1.0 / window.height,
+      0.0,
+      0.0,
+      window.min_x / window.width,
+      -(window.min_y + window.height) / window.height,
+      -window.far / depth,
+      -1.0,
+      0.0,
+      0.0,
+      -window.far * window.near / depth,
+      0.0,
+  };
+}
+
+}  // namespace
+
+CameraModel MakeCameraModel(const Camera& camera,
+                            const FrameParameters& frame) {
+  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, frame.image);
+  CameraModel model{
+      .projection = camera.projection,
+      .camera_to_world = {},
+      .samples = 1,
+      .resolution =
+          {
+              static_cast<float>(frame.image.resolution.at(0)),
+              static_cast<float>(frame.image.resolution.at(1)),
+          },
+      .screen_min = screen.at(0),
+      .screen_size = screen.at(1),
+      .lens_radius = 0.0F,
+      .focus_distance = 0.0F,
+      .near = static_cast<float>(camera.clipping_range.at(0)),
+      .far = static_cast<float>(camera.clipping_range.at(1)),
+      .motion_blur = frame.motion_blur,
+      .frame_time = FrameTime(frame.shutter),
+  };
+  SetLens(camera, frame.depth_of_field, model);
+  const std::span<const Imath::M44d> transforms = camera.camera_to_world.first(
+      std::min(camera.camera_to_world.size(), kMaxCameraSamples));
+  std::ranges::transform(
+      transforms, model.camera_to_world.begin(),
+      [](const Imath::M44d& transform) { return Imath::M44f(transform); });
+  model.samples =
+      static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1));
+  return model;
+}
+
+Imath::M44d CameraToNdc(const Camera& camera, const Image& image) {
+  const std::array<Imath::V2f, 2> screen = ScreenWindowOf(camera, image);
+  const ScreenDepth window{
+      .min_x = static_cast<double>(screen.at(0).x),
+      .min_y = static_cast<double>(screen.at(0).y),
+      .width = static_cast<double>(screen.at(1).x),
+      .height = static_cast<double>(screen.at(1).y),
+      .near = camera.clipping_range.at(0),
+      .far = camera.clipping_range.at(1),
+  };
+  return camera.projection == Projection::kOrthographic
+             ? OrthographicToNdc(window)
+             : PerspectiveToNdc(window);
+}
+
+}  // namespace umbra::device

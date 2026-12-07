@@ -1,5 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// The process's Embree device, its errors and its ISA. See
+// include/umbra/ext/embree/embree.h for the bridge, and
+// src/device/cpu/trace.h for how the CPU device traces with Embree.
+//
+// How:
+//
+// 1. Initialize creates one device with Embree's default configuration,
+//    once; a second call finds it made.
+// 2. Every error Embree raises on it goes to umbra's log as the embree
+//    component, besides staying on the device for CheckBuild to read.
+// 3. BuildError and CheckBuild read the device's error on the calling
+//    thread, which reading clears, and turn it into kUnavailable.
+// 4. NativeIsa asks the device whether it handles 16-ray packets natively,
+//    which only its AVX-512 kernels do; on arm64 it is always 2xNEON.
 
 #include "umbra/ext/embree/embree.h"
 
@@ -10,8 +25,11 @@
 #include <string_view>
 
 #include "umbra/core/error.h"
+#include "umbra/core/handle_owner.h"
 #include "umbra/core/log.h"
 #include "umbra/core/safety.h"
+#include "umbra/ext/embree/errors.h"
+#include "umbra/ext/embree/owners.h"
 
 namespace umbra::ext::embree {
 namespace {
@@ -22,28 +40,8 @@ using ::umbra::core::LogComponent;
 using ::umbra::core::LogLevel;
 
 // The process's Embree device, released at exit.
-class UMBRA_OWNER Device {
- public:
-  Device() = default;
-  Device(const Device&) = delete;
-  Device& operator=(const Device&) = delete;
-  Device(Device&&) = delete;
-  Device& operator=(Device&&) = delete;
-  ~Device() {
-    if (device_ != nullptr) {
-      rtcReleaseDevice(device_);
-    }
-  }
-
-  [[nodiscard]] RTCDevice get() const { return device_; }
-  void reset(RTCDevice device) { device_ = device; }
-
- private:
-  RTCDevice device_ = nullptr;
-};
-
-Device& ProcessDevice() {
-  static Device device;
+core::HandleOwner<RTCDevice, rtcReleaseDevice>& OwnedDevice() {
+  static core::HandleOwner<RTCDevice, rtcReleaseDevice> device;
   return device;
 }
 
@@ -61,7 +59,7 @@ void LogError(void* /*user*/, RTCError code, const char* message) {
 }  // namespace
 
 std::expected<void, Error> Initialize() {
-  Device& device = ProcessDevice();
+  auto& device = OwnedDevice();
   if (device.get() != nullptr) {
     return {};
   }
@@ -74,6 +72,7 @@ std::expected<void, Error> Initialize() {
   }
   rtcSetDeviceErrorFunction(created, LogError, nullptr);
   device.reset(created);
+  // Embree's version as one number, major·10000 + minor·100 + patch.
   const auto version =
       rtcGetDeviceProperty(created, RTC_DEVICE_PROPERTY_VERSION);
   UMBRA_LOG_DEBUG(kEmbree, "Embree {}.{}.{}", version / 10000,
@@ -81,16 +80,40 @@ std::expected<void, Error> Initialize() {
   return {};
 }
 
+RTCDevice UMBRA_NULLABLE ProcessDevice() { return OwnedDevice().get(); }
+
+Error BuildError(RTCError code, std::string_view what) {
+  return {ErrorCode::kUnavailable, std::format("Embree cannot build {}: {}",
+                                               what, rtcGetErrorString(code))};
+}
+
+Error BuildError(RTCDevice device, std::string_view what) {
+  return BuildError(rtcGetDeviceError(device), what);
+}
+
+std::expected<void, Error> CheckBuild(RTCDevice device, std::string_view what) {
+  const RTCError code = rtcGetDeviceError(device);
+  if (code == RTC_ERROR_NONE) {
+    return {};
+  }
+  return std::unexpected(BuildError(code, what));
+}
+
 std::string_view NativeIsa() {
-  RTCDevice device = ProcessDevice().get();
+  RTCDevice device = OwnedDevice().get();
   if (device == nullptr) {
     return "none";
   }
+#ifdef __aarch64__
+  // 2xNEON is the only set of kernels umbra builds Embree with on arm64.
+  return "2xNEON";
+#else
   if (rtcGetDeviceProperty(device,
                            RTC_DEVICE_PROPERTY_NATIVE_RAY16_SUPPORTED) != 0) {
     return "AVX-512";
   }
   return "AVX2";
+#endif
 }
 
 }  // namespace umbra::ext::embree

@@ -5,124 +5,90 @@
 //
 //   umbra [--version] [-h | --help] [-q | --quiet] <command> [<args>]
 //
-// `umbra devices` lists the devices it can render on, with their hardware
-// (see devices.h); `umbra render [--devices=cpu0,gpu0]` chooses among them
-// and shows them on stderr, and renders nothing yet. `umbra version
-// [--build-options]` (or `umbra --version`) shows the version, and
-// `umbra help [<command>]` (or -h, before or after a command) the help.
-// Without a command, umbra shows its help and fails; -q silences it.
+// Each command has a file of its own in apps/umbra/commands/, with its
+// options, its help and its run: `umbra devices` lists the devices it can
+// render on (list_devices.h); `umbra render` renders a scene on them,
+// as the coordinator of its own render node and of a cluster's
+// (render.h); `umbra join` joins a cluster and renders for its coordinator
+// (join.h); `umbra encode`
+// encodes the frames of a run into movies (encode.h); `umbra version`, or
+// `umbra --version`, shows the version (version.h); and `umbra help
+// [<command>]`, or -h before or after a command, the help (help.h); and
+// `umbra completion bash` the script that completes umbra in bash
+// (completion.h). What they share, the exit statuses included, is in
+// commands/command.h, their tables gathered in program.h, and the parser
+// of the command line in command_line.h. Without a command, umbra shows
+// its help and fails; -q silences it.
 //
 // Diagnostics go to stderr (docs/adr/0002-cli-diagnostics-on-stderr.md):
 // errors, warnings and info are shown, -q shows errors only, and the
 // UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
-// umbra exits with 0 on success, 1 on failure and 2 on a usage error.
+// The progress of each phase of a render goes there too, and -q hides it.
+// umbra exits with 0 on success, 1 on failure and 2 on a usage error; a
+// render also with 75 when suspended and 130 when cancelled.
+//
+// 1. Configure the main thread as every umbra thread is: its
+//    floating-point state (subnormals flushed to zero) and its crash stack
+//    (include/umbra/core/thread_setup.h), before it computes.
+// 2. Parse the command line against the global options and the commands'
+//    tables (program.h); a malformed one is a usage error.
+// 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
+//    every later message, the libraries' included, is filtered.
+// 4. Install the diagnostic signals: the crash report (crash_report.h), so
+//    that a fatal signal in any command writes the signal and the stack on
+//    stderr before it ends umbra as it would have; and the thread stacks
+//    (thread_stacks.h), so that SIGUSR1 writes where every thread is and
+//    umbra carries on, and SIGQUIT (Ctrl+\) writes the same and ends it.
+// 5. Answer --help, --version, `help`, `version`, `completion` and a
+//    command's -h without touching the hardware or the libraries.
+// 6. For a command that does work, check that the environment holds
+//    USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1, so that every process of a
+//    cluster names a stage's native instance prototypes alike; without it
+//    umbra stops with a usage error (Determinism in docs/architecture.md).
+// 7. Have oneTBB's pool threads named as they start, which starts oneTBB, then
+//    run the command, which initializes the libraries it needs once its
+//    options are checked, and exit with its status. `umbra render` starts
+//    oneTBB itself, in each of its two processes, since it forks its render
+//    node before anything starts a thread (render.h).
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
 #include <expected>
+#include <format>
 #include <print>
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
-#include "cli/parser.h"
-#include "devices.h"
-#include "umbra/core/build_info.h"
+#include "command_line.h"
+#include "commands/command.h"
+#include "commands/completion.h"
+#include "commands/encode.h"
+#include "commands/help.h"
+#include "commands/join.h"
+#include "commands/list_devices.h"
+#include "commands/render.h"
+#include "commands/version.h"
+#include "crash_report.h"
+#include "program.h"
+#include "thread_stacks.h"
 #include "umbra/core/error.h"
-#include "umbra/core/floating_point.h"
 #include "umbra/core/log.h"
+#include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
-#include "umbra/core/version.h"
-#include "umbra/ext/embree/embree.h"
-#include "umbra/ext/ocio/ocio.h"
-#include "umbra/ext/oiio/oiio.h"
-#include "umbra/ext/opensubdiv/opensubdiv.h"
-#include "umbra/ext/openvdb/openvdb.h"
-#include "umbra/ext/osl/osl.h"
-#include "umbra/ext/usd/usd.h"
+#include "umbra/core/thread_setup.h"
 
 namespace {
 
 using ::umbra::cli::CommandSpec;
-using ::umbra::cli::OptionSpec;
 using ::umbra::cli::ParsedCommand;
+using ::umbra::commands::kCommands;
+using ::umbra::commands::kProgram;
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
 using ::umbra::core::LogFilter;
 using ::umbra::core::LogLevel;
-
-constexpr int kExitSuccess = 0;
-constexpr int kExitFailure = 1;
-constexpr int kExitUsage = 2;
-
-constexpr OptionSpec kHelpOption =
-    umbra::cli::FlagOption('h', "help", "show this help");
-
-constexpr std::array<OptionSpec, 3> kGlobalOptions = {
-    umbra::cli::FlagOption('\0', "version", "show the version"),
-    kHelpOption,
-    umbra::cli::FlagOption('q', "quiet", "show errors only"),
-};
-
-constexpr CommandSpec kProgram = {
-    .name = "umbra",
-    .summary = "umbra, a physically based path tracer.",
-    .options = kGlobalOptions,
-    .arguments = {},
-};
-
-constexpr std::array<OptionSpec, 1> kHelpOnly = {kHelpOption};
-
-constexpr std::array<OptionSpec, 2> kRenderOptions = {
-    umbra::cli::ValueOption('\0', "devices", "list", {},
-                            "the devices to render on (default: all)"),
-    kHelpOption,
-};
-
-constexpr std::array<OptionSpec, 2> kVersionOptions = {
-    umbra::cli::FlagOption('\0', "build-options", "also show build options"),
-    kHelpOption,
-};
-
-constexpr std::array<CommandSpec, 4> kCommands = {
-    CommandSpec{
-        .name = "devices",
-        .summary = "List the devices umbra can render on",
-        .options = kHelpOnly,
-        .arguments = {},
-    },
-    CommandSpec{
-        .name = "render",
-        .summary = "Render on the chosen devices",
-        .options = kRenderOptions,
-        .arguments = {},
-    },
-    CommandSpec{
-        .name = "version",
-        .summary = "Display version information",
-        .options = kVersionOptions,
-        .arguments = {},
-    },
-    CommandSpec{
-        .name = "help",
-        .summary = "Display help information about umbra",
-        .options = kHelpOnly,
-        .arguments = "[<command>]",
-    },
-};
-
-// The help of umbra: its usage and commands, then how to choose its
-// diagnostics.
-std::string ProgramHelp() {
-  return umbra::cli::FormatHelp(kProgram, kCommands) +
-         "\nUMBRA_LOG shows debug or trace messages, of every component "
-         "(debug) or one\n(gpu=trace), on stderr or in a file "
-         "(gpu=trace:/tmp/gpu.log). -q shows\nerrors only.\n";
-}
 
 // The value of an environment variable, or empty when it is unset.
 std::string_view Environment(const char* name) {
@@ -151,7 +117,7 @@ bool HasTraceThreshold(const LogFilter& filter) {
   return false;
 }
 
-// Configures diagnostics from the global options.
+// Configures diagnostics and progress from the global options.
 std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   const auto filter = LoggingFilter(global);
   if (!filter.has_value()) {
@@ -161,6 +127,9 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
       !configured.has_value()) {
     return configured;
   }
+  umbra::core::ConfigureProgress(global.Count("quiet") > 0
+                                     ? umbra::core::ProgressDisplay::kHidden
+                                     : umbra::core::ProgressDisplay::kShown);
   if (HasTraceThreshold(*filter) && !umbra::core::IsTraceCompiled()) {
     UMBRA_LOG_WARNING(kCore,
                       "trace messages exist in debug builds only; this is a "
@@ -169,132 +138,50 @@ std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
   return {};
 }
 
-// The commit umbra was built from, abbreviated to 12 hex digits, with
-// "-dirty" kept; empty when unknown.
-std::string ShortCommit(std::string_view commit) {
-  constexpr std::size_t kShortLength = 12;
-  constexpr std::string_view kDirty = "-dirty";
-  if (commit == "unknown" || commit.empty()) {
+// Installs the crash report and the thread stacks before any command
+// runs, so that they cover all of them; warns when it cannot.
+void InstallDiagnosticSignals() {
+  if (auto installed = umbra::InstallCrashReport(); !installed.has_value()) {
+    UMBRA_LOG_WARNING(kCore, "{}; a crash will not be reported",
+                      installed.error().message());
+  }
+  if (auto installed = umbra::InstallThreadStacks(); !installed.has_value()) {
+    UMBRA_LOG_WARNING(kCore, "{}; SIGUSR1 and SIGQUIT will not show them",
+                      installed.error().message());
+  }
+}
+
+// The variable that has OpenUSD name a stage's native instance prototypes
+// (/__Prototype_1, ...) by the instances' paths rather than in the order
+// composition, on many threads, happens to register them: without it, two
+// processes opening one stage may give the same prototype different names,
+// and the render nodes of a cluster disagree on the paths of the prims
+// inside it.
+constexpr const char* kDeterministicPrototypes =
+    "USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY";
+
+// Checks that the environment holds kDeterministicPrototypes=1, which a
+// command that does work requires; fails with kInvalidArgument, saying why
+// and how to set it, otherwise. umbra cannot set it itself: OpenUSD reads
+// each of its settings once, as its libraries load, before main, and keeps
+// the value, so a variable set in main would reach neither this process
+// nor the child of a fork (Determinism in docs/architecture.md).
+std::expected<void, Error> CheckDeterministicPrototypes() {
+  const std::string_view held = Environment(kDeterministicPrototypes);
+  if (held == "1") {
     return {};
   }
-  const std::string_view suffix =
-      commit.ends_with(kDirty) ? kDirty : std::string_view();
-  return std::string(commit.substr(0, kShortLength)) + std::string(suffix);
-}
-
-// `umbra --version` and `umbra version`: the version, and with
-// --build-options how umbra was built.
-void PrintVersion(const ParsedCommand& version) {
-  std::println("umbra version {}", umbra::core::Version());
-  if (version.Count("build-options") == 0) {
-    return;
-  }
-  const umbra::core::BuildInfo build = umbra::core::GetBuildInfo();
-  std::println("cpu: {}", build.arch);
-  const std::string commit = ShortCommit(build.commit);
-  if (commit.empty()) {
-    std::println("no commit associated with this build");
-  } else {
-    std::println("built from commit: {}", commit);
-  }
-  std::println("build type: {}", build.build_type);
-  std::println("compiler: {}", build.compiler);
-}
-
-// Initializes the libraries umbra uses, in order, once diagnostics are
-// configured, so that their messages reach umbra's log
-// (docs/adr/0002-cli-diagnostics-on-stderr.md).
-std::expected<void, Error> InitializeLibraries() {
-  return umbra::ext::ocio::Initialize()
-      .and_then(umbra::ext::oiio::Initialize)
-      .and_then(umbra::ext::openvdb::Initialize)
-      .and_then(umbra::ext::opensubdiv::Initialize)
-      .and_then(umbra::ext::embree::Initialize)
-      .and_then(umbra::ext::usd::Initialize)
-      .and_then(umbra::ext::osl::Initialize);
-}
-
-// Reports a usage error and returns its exit code.
-int UsageError(const Error& error) {
-  umbra::core::Log(LogLevel::kError, umbra::core::LogComponent::kCore,
-                   error.message());
-  return kExitUsage;
-}
-
-// Reports the failure umbra gives up on, as "fatal:", and returns its
-// exit code.
-int Failure(const Error& error) {
-  umbra::core::Log(LogLevel::kFatal, umbra::core::LogComponent::kCore,
-                   error.message());
-  return kExitFailure;
-}
-
-// `umbra devices`: the devices and their hardware, on stdout.
-int ListDevices() {
-  const auto hardware = umbra::devices::ReadHardware();
-  if (!hardware.has_value()) {
-    return Failure(hardware.error());
-  }
-  std::print("{}", umbra::devices::FormatHardware(*hardware));
-  return kExitSuccess;
-}
-
-// The block a render starts with, on stderr: umbra's version and build, and
-// the devices it renders on. -q hides it.
-void PrintRenderBlock(const umbra::devices::Hardware& hardware,
-                      std::span<const umbra::devices::Device> chosen) {
-  const umbra::core::BuildInfo build = umbra::core::GetBuildInfo();
-  std::print(stderr, "umbra version {} ({}, {})\n{}", umbra::core::Version(),
-             build.build_type, build.arch,
-             umbra::devices::FormatRenderDevices(hardware, chosen));
-}
-
-// `umbra render`: resolves the devices and shows them. It renders nothing
-// yet.
-int Render(const ParsedCommand& global, const ParsedCommand& render) {
-  const auto hardware = umbra::devices::ReadHardware();
-  if (!hardware.has_value()) {
-    return Failure(hardware.error());
-  }
-  const std::vector<umbra::devices::Device> devices =
-      umbra::devices::RenderDevices(*hardware);
-  const auto chosen =
-      umbra::devices::ResolveDevices(render.Value("devices"), devices);
-  if (!chosen.has_value()) {
-    return UsageError(chosen.error());
-  }
-  if (global.Count("quiet") == 0) {
-    PrintRenderBlock(*hardware, *chosen);
-  }
-  return kExitSuccess;
-}
-
-// `umbra help [<command>]`: the help of umbra, or of a command.
-int Help(const ParsedCommand& help) {
-  if (help.arguments().empty()) {
-    std::print("{}", ProgramHelp());
-    return kExitSuccess;
-  }
-  const std::string_view name = help.arguments().front();
-  const auto* const command =
-      std::ranges::find(kCommands, name, &CommandSpec::name);
-  if (command == kCommands.end()) {
-    return UsageError(umbra::cli::NotACommand(kProgram, name));
-  }
-  std::print("{}", umbra::cli::FormatCommandHelp(kProgram, *command));
-  return kExitSuccess;
-}
-
-// Runs a command that works on the hardware, once the libraries are
-// initialized.
-int RunOnHardware(const ParsedCommand& global, const ParsedCommand& command) {
-  if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
-    return Failure(initialized.error());
-  }
-  if (command.name() == "render") {
-    return Render(global, command);
-  }
-  return ListDevices();
+  // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
+  const std::string found = std::getenv(kDeterministicPrototypes) == nullptr
+                                ? "unset"
+                                : std::format("\"{}\"", held);
+  return std::unexpected(Error(
+      ErrorCode::kInvalidArgument,
+      std::format("{0} is {1}, and umbra needs it to be 1: the render nodes "
+                  "of a cluster must name a stage's native instance "
+                  "prototypes alike, which OpenUSD does only with it; run "
+                  "export {0}=1 before umbra",
+                  kDeterministicPrototypes, found)));
 }
 
 // Runs the command, or shows its help when -h is given.
@@ -303,22 +190,43 @@ int Run(const ParsedCommand& global, const ParsedCommand& command) {
     const auto* const spec =
         std::ranges::find(kCommands, command.name(), &CommandSpec::name);
     std::print("{}", umbra::cli::FormatCommandHelp(kProgram, *spec));
-    return kExitSuccess;
+    return umbra::commands::kExitSuccess;
   }
   if (command.name() == "help") {
-    return Help(command);
+    return umbra::commands::Help(command, kProgram, kCommands);
+  }
+  if (command.name() == "completion") {
+    return umbra::commands::Completion(command, kProgram, kCommands);
   }
   if (command.name() == "version") {
-    PrintVersion(command);
-    return kExitSuccess;
+    umbra::commands::PrintVersion(command);
+    return umbra::commands::kExitSuccess;
   }
-  return RunOnHardware(global, command);
+  // The commands that do work: the environment they need first, before any
+  // touches OpenUSD, then the names of oneTBB's pool threads, before any
+  // starts; a render forks first, and names them in each process.
+  if (auto checked = CheckDeterministicPrototypes(); !checked.has_value()) {
+    return umbra::commands::UsageError(checked.error());
+  }
+  if (command.name() == "render") {
+    return umbra::commands::Render(global, command);
+  }
+  umbra::core::NameThreadPoolWorkers();
+  if (command.name() == "join") {
+    return umbra::commands::Join(global, command);
+  }
+  if (command.name() == "encode") {
+    return umbra::commands::Encode(command);
+  }
+  return umbra::commands::ListDevices();
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  umbra::core::ConfigureThreadFloatingPoint();
+  // The main thread's floating point and crash stack, before it computes
+  // anything.
+  umbra::core::ConfigureThread();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN
@@ -327,30 +235,29 @@ int main(int argc, char** argv) {
   const auto command_line =
       umbra::cli::Parse(kProgram, kCommands, args.subspan(1));
   if (!command_line.has_value()) {
-    return UsageError(command_line.error());
+    return umbra::commands::UsageError(command_line.error());
   }
   const ParsedCommand& global = command_line->global;
   if (auto configured = ConfigureLogging(global); !configured.has_value()) {
     // A bad UMBRA_LOG or flag is a usage error; a log file that cannot be
     // opened is a failure.
-    return configured.error().code() == ErrorCode::kInvalidArgument
-               ? UsageError(configured.error())
-               : Failure(configured.error());
+    return umbra::commands::Refused(configured.error());
   }
+  InstallDiagnosticSignals();
   if (global.Count("help") > 0) {
-    std::print("{}", ProgramHelp());
-    return kExitSuccess;
+    std::print("{}", umbra::commands::ProgramHelp(kProgram, kCommands));
+    return umbra::commands::kExitSuccess;
   }
   if (global.Count("version") > 0) {
-    PrintVersion(global);
-    return kExitSuccess;
+    umbra::commands::PrintVersion(global);
+    return umbra::commands::kExitSuccess;
   }
   if (!command_line->command.has_value()) {
     // The help, and a failure, since there was nothing to do.
     if (global.Count("quiet") == 0) {
-      std::print("{}", ProgramHelp());
+      std::print("{}", umbra::commands::ProgramHelp(kProgram, kCommands));
     }
-    return kExitFailure;
+    return umbra::commands::kExitFailure;
   }
   return Run(global, *command_line->command);
 }

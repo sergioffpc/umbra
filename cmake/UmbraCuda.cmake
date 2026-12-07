@@ -10,22 +10,30 @@
 #   ON    always, failing when they are missing;
 #   OFF   never: umbra then builds with permissive dependencies only.
 #
+# On arm64 the module is never built, and ON fails: CUDA is not built for
+# arm64, whose devices are CPUs only
+# (docs/adr/0029-linux-arm64-is-a-native-target.md).
+#
 # UMBRA_GPU_ENABLED tells the rest of the build whether it is on.
 #
 # Device code (CUDA kernels, OptiX programs) is the one exception to the
 # LLVM-only toolchain: nvcc compiles it, for sm_120 only, with clang and libc++
 # as its host compiler. nvcc 13.5 supports clang up to 22, hence
 # -allow-unsupported-compiler for clang 23. Host code, the module's included,
-# stays clang + libc++ + lld, and calls the CUDA runtime API through
-# cudart_static (CUDA::cudart_static).
+# stays clang + libc++ + lld, and calls the CUDA runtime API, linked
+# statically (CUDA::cudart_static), and OptiX through their bridges,
+# umbra::ext::cuda and umbra::ext::optix.
 #
-#   umbra_add_optix_ir(<target> SOURCES <file.cu>... FUNCTION <name>
-#                      NAMESPACE <namespace>)
+#   umbra_add_optix_programs(<target> SOURCES <file.cu>... FUNCTION <name>
+#                            NAMESPACE <namespace>)
 #
-# Compiles OptiX programs to OptiX-IR and adds to <target> a generated source
-# that defines `std::span<const char> <namespace>::<name>()`, returning
-# the IR of the programs, linked into one module per source; with several
-# sources, only the first is returned. Debug builds compile with -G (source
+# Compiles OptiX programs to PTX and adds to <target> a generated source that
+# defines `std::span<const char> <namespace>::<name>()`, returning the PTX of
+# the programs, one module per source; with several sources, only the first
+# is returned. The driver's OptiX compiles the PTX when the module is
+# created: an R615 driver reads the PTX of nvcc 13.5, but not its OptiX-IR.
+# nvcc checks the PTX it writes with ptxas, which knows nothing of OptiX's
+# intrinsics, so that check is skipped. Debug builds compile with -G (source
 # level debugging in Nsight; the module must then be created with
 # OPTIX_COMPILE_DEBUG_LEVEL_FULL), the others with -lineinfo. Code that
 # creates OptiX modules sees UMBRA_GPU_DEVICE_DEBUG=1 in Debug builds.
@@ -40,7 +48,12 @@ if(NOT UMBRA_GPU MATCHES "^(AUTO|ON|OFF)$")
 endif()
 
 set(UMBRA_GPU_ENABLED OFF)
-if(NOT UMBRA_GPU STREQUAL "OFF")
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  if(UMBRA_GPU STREQUAL "ON")
+    message(FATAL_ERROR "UMBRA_GPU is ON, but arm64 has no GPU module")
+  endif()
+  message(STATUS "GPU module: off (arm64 has no GPU devices)")
+elseif(NOT UMBRA_GPU STREQUAL "OFF")
   find_program(UMBRA_NVCC NAMES nvcc
                HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin)
   find_path(UMBRA_OPTIX_INCLUDE_DIR NAMES optix.h
@@ -68,6 +81,15 @@ if(UMBRA_GPU_ENABLED)
   set(CMAKE_CUDA_STANDARD_REQUIRED ON)
   set(CMAKE_CUDA_EXTENSIONS OFF)
   enable_language(CUDA)
+  # Imath's half.h, outside nvcc's device pass, includes <x86intrin.h> on
+  # x86-64 (or <immintrin.h> with F16C), whose clang 23 headers call builtins
+  # that nvcc's front end does not know. CUDA sources predefine the include
+  # guards of those headers, so that nvcc's host pass never reads them, and
+  # are compiled without F16C, so that half.h takes its conversions without
+  # intrinsics. The C++ targets keep their -march and the intrinsics.
+  add_compile_options(
+    "$<$<COMPILE_LANGUAGE:CUDA>:-D__X86INTRIN_H;-D__IMMINTRIN_H>"
+    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-mno-f16c>)
   find_package(CUDAToolkit REQUIRED)
 
   add_library(umbra_optix INTERFACE)
@@ -81,16 +103,16 @@ endif()
 
 set(UMBRA_EMBED_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/GenerateEmbeddedData.cmake")
 
-function(umbra_add_optix_ir target)
+function(umbra_add_optix_programs target)
   cmake_parse_arguments(PARSE_ARGV 1 arg "" "FUNCTION;NAMESPACE" "SOURCES")
-  set(programs ${target}_${arg_FUNCTION}_optixir)
+  set(programs ${target}_${arg_FUNCTION}_ptx)
   add_library(${programs} OBJECT ${arg_SOURCES})
-  set_target_properties(${programs} PROPERTIES CUDA_OPTIX_COMPILATION ON)
+  set_target_properties(${programs} PROPERTIES CUDA_PTX_COMPILATION ON)
   target_link_libraries(${programs} PRIVATE umbra::optix)
   target_include_directories(${programs} PRIVATE
                              "${PROJECT_SOURCE_DIR}/include")
   target_compile_options(${programs} PRIVATE
-    $<IF:$<CONFIG:Debug>,-G,-lineinfo>)
+    -skip-ptx-semantics-check $<IF:$<CONFIG:Debug>,-G,-lineinfo>)
 
   set(output "${CMAKE_CURRENT_BINARY_DIR}/${arg_FUNCTION}.cc")
   add_custom_command(
@@ -102,7 +124,7 @@ function(umbra_add_optix_ir target)
             "-DNAMESPACE=${arg_NAMESPACE}"
             -P "${UMBRA_EMBED_SCRIPT}"
     DEPENDS "$<TARGET_OBJECTS:${programs}>" "${UMBRA_EMBED_SCRIPT}"
-    COMMENT "Embedding the OptiX-IR of ${arg_FUNCTION}"
+    COMMENT "Embedding the PTX of ${arg_FUNCTION}"
     VERBATIM)
   target_sources(${target} PRIVATE "${output}")
   target_compile_definitions(${target} PRIVATE

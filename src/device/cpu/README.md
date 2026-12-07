@@ -1,0 +1,45 @@
+# device/cpu
+
+The CPU device, `umbra::device::cpu`: one per NUMA node, which renders from
+Embree's BVHs, built in the node's own memory
+(`docs/adr/0004-render-devices.md`,
+`docs/adr/0013-devices-render-from-their-own-memory.md`). It implements the
+`Device` interface of `umbra::device`, which never depends on it.
+
+It calls Embree's API directly, with the handles, errors and conversions of
+the Embree bridge, `umbra::ext::embree`, and calls on its hot path only the
+functions the bridge redeclares nonblocking
+(`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`).
+
+Public headers (`include/umbra/device/cpu/`):
+
+- `cpu_device.h`: `CpuDevice`, the device of a NUMA node, and the rays it
+  intersects with its BVHs.
+
+Sources (`src/device/cpu/`):
+
+- `cpu_device.cc`: the device, which runs its commit and its renders on
+  its arena.
+- `arena.h`: its oneTBB arena, bound to the node, whose threads bind their
+  memory to the node.
+- `embree_memory.h`: the bytes Embree holds for it, charged by Embree's
+  memory monitor to the device whose arena allocates them.
+- `held.h`: what it holds of the commits, in the id tables of
+  `umbra/device/id_table.h`: its copies, its BVHs and its top level.
+- `commit.h`: its commit: the ids of the change set applied with
+  `ApplyIds`, the copies and the BVHs built, refitted or rebuilt, and the
+  top level rebuilt, with the figures it counts of them.
+  `commit_log.h` logs, at trace, what it built of each prim.
+- `copies.h`: its own copies of the prims a change set gives, in the node's
+  memory.
+- `bvh.h`: its BVHs: one per prototype, one per light with a shape, and the
+  top level that instances them.
+- `trace.h`: the intersection of a ray with its top level, and the base
+  color of what it meets, on the hot path.
+- `render.h`: its render state, everything its batches read, made on its
+  arena: its copies and BVHs, its film and sampler's cache, and the inputs
+  of the batch it renders; and the render of the sample passes it takes,
+  `kPassesPerBatch` at a time, each batch spread over the data window's
+  rows and `[[clang::nonblocking]]` within it, and the copy of its film
+  into the host's after a batch when a `CopyRequest` asks, and once at the
+  end.

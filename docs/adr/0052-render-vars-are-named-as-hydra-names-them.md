@@ -1,0 +1,45 @@
+# Render vars are named as Hydra names them, and hold the channels they need
+
+A UsdRender RenderVar says where its quantity comes from: a `sourceType` of
+`raw` names a quantity of the renderer, `lpe` a light path expression and
+`primvar` a primvar, and its `sourceName` says which. Raw source names are
+the renderer's own. umbra's are `color`, `depth`, `normal` and `albedo`,
+and a var holds at most four channels.
+
+The roadmap adds raw quantities and options of vars: motion vectors
+(#599), variance (#616), Cryptomatte (#574), wavelength bands (#615), the
+count of dropped samples (#600), the shadow catcher (#579), a camera's
+spectral response (#596) and deep pixels (#588). Each issue proposes names
+of its own, and several need more than four channels: Cryptomatte's six
+pairs are twelve, sixteen bands are sixteen.
+
+## The decision
+
+- **A raw source is named as Hydra names it.** Where Hydra has an AOV token
+  for the quantity (`HdAovTokens`: `primId`, `instanceId`, `elementId`,
+  `cameraDepth`, `Neye`, `Peye`…), the source name is that token. Where it
+  has none, the name is umbra's, in lowerCamelCase as Hydra's are, with no
+  prefix: a stage written for Hydra renderers asks for umbra's quantities
+  as it asks for theirs.
+- **A var's options are `umbra:` attributes on its RenderVar prim**, such
+  as the number of Cryptomatte pairs or of wavelength bands, or the
+  spectral response (docs/adr/0045-colors-may-be-spectra-and-vars-choose-a-response.md).
+  The `umbra:` prefix names attributes only, never a source.
+- **A var holds the channels its quantity and options need.** The limit of
+  four channels goes. The count is fixed at the commit, from the source,
+  its data type and its options, and the film is allocated then
+  (docs/adr/0003-no-allocations-on-the-hot-path.md).
+- **A source umbra does not know, or an option it does not read, is
+  reported** with the warning that unsupported vars already give, and the
+  var is left out.
+
+## Consequences
+
+- The names umbra gives its existing raw sources stay: `color` and `depth`
+  are Hydra's tokens, and `normal` and `albedo` are umbra's own.
+- Each issue that adds a var names it by this rule, and lists its options
+  as `umbra:` attributes; the names themselves stay the issues' to settle.
+- A var of many channels costs a float or a half per channel per pixel on
+  every device, in the partial films of a cluster and in the checkpoint.
+- Channels are written in OpenEXR as `<var>.<channel>`, as today, with
+  names each var's issue gives.

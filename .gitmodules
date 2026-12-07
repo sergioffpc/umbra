@@ -86,3 +86,35 @@
 	path = third_party/ptex
 	url = https://github.com/wdas/ptex.git
 	shallow = true
+[submodule "third_party/oidn"]
+	path = third_party/oidn
+	url = https://github.com/RenderKit/oidn.git
+	shallow = true
+[submodule "third_party/json"]
+	path = third_party/json
+	url = https://github.com/nlohmann/json.git
+	shallow = true
+[submodule "third_party/mdns"]
+	path = third_party/mdns
+	url = https://github.com/mjansson/mdns.git
+	shallow = true
+[submodule "third_party/libaom"]
+	path = third_party/libaom
+	url = https://aomedia.googlesource.com/aom
+	shallow = true
+[submodule "third_party/FFmpeg"]
+	path = third_party/FFmpeg
+	url = https://github.com/FFmpeg/FFmpeg.git
+	shallow = true
+[submodule "third_party/abseil-cpp"]
+	path = third_party/abseil-cpp
+	url = https://github.com/abseil/abseil-cpp.git
+	shallow = true
+[submodule "third_party/alembic"]
+	path = third_party/alembic
+	url = https://github.com/alembic/alembic.git
+	shallow = true
+[submodule "third_party/libsodium"]
+	path = third_party/libsodium
+	url = https://github.com/jedisct1/libsodium.git
+	shallow = true

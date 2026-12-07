@@ -1,12 +1,50 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Thin helpers to run git and the other tools from the repository root."""
+"""Thin helpers to run git and the other tools from the repository root.
 
-from collections.abc import Sequence
+The root is the working tree git runs in, so that a hook run from a git
+worktree checks that worktree, even when ``core.hooksPath`` names the hooks
+of another checkout.
+"""
+
+from collections.abc import Mapping, Sequence
+import os
 import pathlib
 import subprocess
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+# The checkout this package was loaded from: where its own files live.
+PACKAGE_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def checked_root() -> pathlib.Path:
+    """The working tree the checks run on.
+
+    It is the top level of the working tree git runs in, which for a hook is
+    the worktree being committed, whichever checkout the hook file itself
+    lives in. Outside a checkout of this repository, it is the checkout this
+    package was loaded from.
+
+    Returns:
+        The absolute path of the working tree's top level.
+    """
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return PACKAGE_ROOT
+    root = pathlib.Path(top).resolve() if top else PACKAGE_ROOT
+    if not (root / "checks" / "git.py").is_file():
+        return PACKAGE_ROOT
+    return root
+
+
+# The working tree the checks and commands run on, whose files they read and
+# whose build tree they use.
+REPO_ROOT = checked_root()
 
 
 def run(*args: str, stdin: str | None = None) -> str:
@@ -56,6 +94,7 @@ def call(
     stdin: str | None = None,
     capture: bool = False,
     quiet: bool = False,
+    env: Mapping[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Runs a command from the repository root; a failure does not raise.
 
@@ -66,6 +105,7 @@ def call(
             passing them through.
         quiet: Whether to discard the standard output (ignored when
             capturing).
+        env: Variables added to the environment of the command, if any.
 
     Returns:
         The finished process; its ``returncode`` is the exit status.
@@ -75,5 +115,11 @@ def call(
     else:
         output = {"stdout": subprocess.DEVNULL if quiet else None}
     return subprocess.run(
-        args, cwd=REPO_ROOT, input=stdin, text=True, check=False, **output
+        args,
+        cwd=REPO_ROOT,
+        input=stdin,
+        text=True,
+        check=False,
+        env={**os.environ, **env} if env else None,
+        **output,
     )

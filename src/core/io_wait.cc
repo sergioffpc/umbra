@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a phase's IO figures are read. What they mean: see
+// include/umbra/core/io_wait.h.
+//
+// 1. At construction the meter finds the io.pressure file of umbra's
+//    cgroup v2 (src/core/cgroup.h). A system with only cgroup v1 has none.
+// 2. A sample reads the `total` of that file's `some` line. The file is
+//    missing for the root cgroup and when the kernel has no PSI, and
+//    reading it fails when PSI is disabled at boot (psi=0); then the sample
+//    has no total.
+// 3. It also reads getrusage(RUSAGE_SELF), whose ru_majflt, ru_inblock and
+//    ru_oublock sum every thread of the process, living or joined.
+// 4. Read() takes a second sample from the same file and subtracts. A
+//    counter never falls, so a fall can only be a misread, and gives 0.
+
+#include "umbra/core/io_wait.h"
+
+#include <sys/resource.h>
+
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
+
+#include "cgroup.h"
+#include "umbra/core/number_format.h"
+
+namespace umbra::core {
+namespace {
+
+// The bytes of a block of ru_inblock and ru_oublock, whatever the device's
+// own block size.
+constexpr std::uint64_t kBlockBytes = 512;
+
+// The io.pressure file of umbra's cgroup, or empty when it has none.
+std::string PressurePath() {
+  const std::string directory = internal::CgroupDirectory();
+  return directory.empty() ? std::string() : directory + "/io.pressure";
+}
+
+// `end` − `start`, or 0 when the counter fell.
+std::uint64_t Growth(std::uint64_t start, std::uint64_t end) {
+  return end >= start ? end - start : 0;
+}
+
+// A getrusage counter, which is never negative, as unsigned.
+std::uint64_t NonNegative(std::int64_t count) {
+  return count < 0 ? 0 : static_cast<std::uint64_t>(count);
+}
+
+}  // namespace
+
+std::string FormatIoFigures(const IoFigures& figures) {
+  return std::format(
+      "blocked on IO {}; {} major faults, {} read, {} written",
+      figures.blocked.has_value() ? FormatDuration(*figures.blocked)
+                                  : std::string("unknown"),
+      FormatCount(figures.major_faults), FormatBytes(figures.read_bytes),
+      FormatBytes(figures.written_bytes));
+}
+
+IoMeter::IoMeter()
+    : pressure_path_(PressurePath()), start_(Take(pressure_path_)) {}
+
+IoFigures IoMeter::Read() const {
+  const Sample end = Take(pressure_path_);
+  IoFigures figures{
+      .blocked = std::nullopt,
+      .major_faults = Growth(start_.major_faults, end.major_faults),
+      .read_bytes = Growth(start_.read_blocks, end.read_blocks) * kBlockBytes,
+      .written_bytes =
+          Growth(start_.written_blocks, end.written_blocks) * kBlockBytes,
+  };
+  if (start_.stalled_us.has_value() && end.stalled_us.has_value()) {
+    figures.blocked =
+        std::chrono::microseconds(Growth(*start_.stalled_us, *end.stalled_us));
+  }
+  return figures;
+}
+
+IoMeter::Sample IoMeter::Take(const std::string& pressure_path) {
+  Sample sample{
+      .stalled_us = internal::PsiSomeTotal(pressure_path),
+      .major_faults = 0,
+      .read_blocks = 0,
+      .written_blocks = 0,
+  };
+  // NOLINTNEXTLINE(misc-include-cleaner): <sys/resource.h> declares it.
+  rusage usage{};
+  if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-union-access): glibc's ABI.
+    sample.major_faults = NonNegative(usage.ru_majflt);
+    sample.read_blocks = NonNegative(usage.ru_inblock);
+    sample.written_blocks = NonNegative(usage.ru_oublock);
+    // NOLINTEND(cppcoreguidelines-pro-type-union-access)
+  }
+  return sample;
+}
+
+}  // namespace umbra::core

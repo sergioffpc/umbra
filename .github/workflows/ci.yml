@@ -15,10 +15,28 @@ on:
 permissions:
   contents: read
 
+# The compiler cache of the build and sanitizer jobs, kept between runs by
+# actions/cache, one per preset, architecture and ref (see CONTRIBUTING.md,
+# Daily commands), and the coverage job's, on amd64. Each run saves a new
+# one: after a successful build, trimmed to the entries the build used, the
+# size of one build; the caches job then deletes the ones it supersedes, and
+# a closed pull request's go with it (caches.yml), so that develop's and
+# the open pull requests' fit in the repository's cache quota.
+# CCACHE_MAXSIZE is only a ceiling. A checkout gives every file a new
+# modification time, which ccache would otherwise take as a header changed
+# during the compile, and look up each file through its preprocessed source,
+# more slowly.
+env:
+  CCACHE_MAXSIZE: 500M
+  CCACHE_SLOPPINESS: include_file_ctime,include_file_mtime
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+# Each job's timeout-minutes is its usual duration, a cold compiler cache
+# included, with margin: a hung step ends the job instead of holding the
+# runner for GitHub's default of six hours.
 jobs:
   # Runs directly on the runner: it needs only Python 3 and the GitHub API,
   # not the toolchain image. On a dispatched run (after the deps workflow pins
@@ -28,6 +46,7 @@ jobs:
       github.event_name == 'pull_request'
       || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -41,12 +60,12 @@ jobs:
       # inputs. The deps workflow builds that image and commits the pin.
       - name: Compute the deps image tag
         id: deps-image
-        run: python3 -m forge layer-image deps
+        run: python3 -m forge image --layer deps
 
       - name: Devcontainer image pin
         env:
           REF: ${{ steps.deps-image.outputs.ref }}
-        run: python3 -m forge pin --ref "$REF"
+        run: python3 -m forge deps --pin "$REF"
 
       # The pull request of the event, or on a dispatched run the open pull
       # request whose head is the branch: its branch name (Dependabot's
@@ -57,7 +76,7 @@ jobs:
       - name: Pull request
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge pull-request
+        run: python3 -m forge ci --pull-request
 
   # Checks third_party/versions.md against the submodule commits recorded in
   # the tree and against the upstream release tags, and every license against
@@ -65,6 +84,7 @@ jobs:
   # git.
   third-party:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -75,20 +95,40 @@ jobs:
 
       # Licenses are SPDX expressions, compared whole.
       - name: Versions manifest and licenses
-        run: python3 -m forge third-party
+        run: python3 -m forge deps --third-party
 
-  # On release and hotfix pull requests: the version in the branch name must
-  # equal the CMake project version and git-cliff's bumped version, and
-  # CHANGELOG.md must have a dated section for it; every release tag must be
-  # signed. git-cliff comes from the pinned deps image.
+  # Every C++ file in src/, include/, apps/, tests/ and benchmarks/ opens
+  # with a description block after its SPDX header (CONTRIBUTING.md,
+  # Documentation). Only the block's presence is checked; review judges what
+  # it says. Runs directly on the runner: it needs only Python 3 and git.
+  descriptions:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: File descriptions
+        run: python3 -m forge lint --only descriptions
+
+  # On release and hotfix pull requests into main: the version in the branch
+  # name must equal the CMake project version and git-cliff's bumped version,
+  # and CHANGELOG.md must have a dated section for it; every release tag must
+  # be signed. The same branch's pull request into develop is merged after
+  # the tag, which these checks would refuse as released already. git-cliff comes from the pinned deps image.
   release:
     if: >-
-      (github.event_name == 'pull_request'
+      ((github.event_name == 'pull_request' && github.base_ref == 'main')
        || github.event_name == 'workflow_dispatch')
       && (startsWith(github.head_ref || github.ref_name, 'release/')
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
     needs: image
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
@@ -112,21 +152,23 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Versions, changelog and tags
-        run: python3 -m forge release
+        run: python3 -m forge release --branch
 
-  # Whether a pull request changes more than documentation: Markdown files and
-  # docs/. One that does not skips the image job and so every job that runs in
-  # the image (build, sanitizers, format, lint, modules); GitHub counts a
-  # skipped required check as passed. The files are those of the whole pull
-  # request, renames counted by both names. Pushes and dispatched runs always
-  # build.
+  # Which jobs a pull request needs, by the kinds of files it changes (see
+  # forge/changes.py): `code` when it changes more than documentation, which
+  # the image job and the jobs that need only the image (format, lint) run
+  # on; `cpp` when it changes the C++ code or what builds it, which the
+  # build, sanitizer and module jobs run on. GitHub counts a skipped required
+  # check as passed. Pushes and dispatched runs run every job.
   changes:
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
     outputs:
       code: ${{ steps.files.outputs.code }}
+      cpp: ${{ steps.files.outputs.cpp }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,19 +179,23 @@ jobs:
         id: files
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -m forge changes
+        run: python3 -m forge ci --changes
 
   # Resolves the deps image pinned in the devcontainer configuration, so that
   # the build jobs run in it, and fails clearly when it is not published yet.
+  # Its digest pins it in the release image's build. The image is a manifest
+  # list, from which each runner pulls the image of its own architecture.
   image:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: read
     outputs:
       ref: ${{ steps.pin.outputs.ref }}
+      sha256: ${{ steps.pin.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -165,11 +211,22 @@ jobs:
 
       - name: Pinned image
         id: pin
-        run: python3 -m forge image
+        run: python3 -m forge image --resolve
 
+  # A pull request runs the build, sanitizer and lint jobs on amd64 only;
+  # a push to develop or main, or a dispatched run, runs them on arm64 too.
   build-debug:
-    needs: image
-    runs-on: ubuntu-26.04
+    name: build-debug (${{ matrix.arch }})
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -184,19 +241,60 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset debug
 
-      # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
-      # builds the GPU module; its tests need a GPU and run on GPU hosts only.
-      # No binary needs a GCC runtime, nor the CUDA driver unless it is a
-      # module loaded at run time.
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
+      # (AUTO) builds the GPU module there; its tests need a GPU and run on
+      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
+      # runtime, nor the CUDA driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
+  # Not on pull requests: build-debug and the sanitizers run the tests
+  # there, and every push to develop runs this on both architectures.
   build-release:
-    needs: image
-    runs-on: ubuntu-26.04
+    name: build-release (${{ matrix.arch }})
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: read
@@ -211,31 +309,70 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
+        id: build
         run: python3 -m forge check --preset release
 
-      # The image carries nvcc and the OptiX headers, so UMBRA_GPU (AUTO)
-      # builds the GPU module; its tests need a GPU and run on GPU hosts only.
-      # No binary needs a GCC runtime, nor the CUDA driver unless it is a
-      # module loaded at run time.
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
+      # (AUTO) builds the GPU module there; its tests need a GPU and run on
+      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
+      # runtime, nor the CUDA driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset release
 
-  # On release and hotfix pull requests: builds the release image
-  # (docker/release.Dockerfile) on the pinned deps image, without publishing
-  # it, and checks its contract and that it starts, without network: every
-  # run loads the libraries umbra links, and devices and render also
-  # initialize each dependency, which loads OpenUSD's plugins, and load the
-  # GPU module, which without a GPU reports CUDA's error. The runner has no
-  # GPU, so the GPU path is not checked.
+  # On release and hotfix pull requests into main: builds the release image
+  # (docker/release.Dockerfile) of each architecture, natively, on the pinned
+  # deps image, without publishing it, and checks its contract and that it
+  # starts, without network: every run loads the libraries umbra links, and
+  # devices and render also initialize each dependency, which loads
+  # OpenUSD's plugins, and on amd64 load the GPU module, which without a GPU
+  # reports CUDA's error. The runners have no GPU, so the GPU path is not
+  # checked. Then the assets of the GitHub Release that it can make without
+  # publishing, the image's SBOM and the release notes, are written and kept
+  # as an artifact of the run.
   release-image:
+    name: release-image (${{ matrix.arch }})
     if: >-
-      (github.event_name == 'pull_request'
+      ((github.event_name == 'pull_request' && github.base_ref == 'main')
        || github.event_name == 'workflow_dispatch')
       && (startsWith(github.head_ref || github.ref_name, 'release/')
           || startsWith(github.head_ref || github.ref_name, 'hotfix/'))
     needs: image
-    runs-on: ubuntu-26.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -264,7 +401,9 @@ jobs:
           context: .
           file: docker/release.Dockerfile
           target: release
-          build-args: DEPS_IMAGE=${{ needs.image.outputs.ref }}
+          build-args: |
+            DEPS_IMAGE=${{ needs.image.outputs.ref }}
+            DEPS_SHA256=${{ needs.image.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
@@ -277,13 +416,40 @@ jobs:
       # a file system without a shell, a package manager or any program but
       # umbra, and umbra starting in it.
       - name: Contract and start
-        run: python3 -m forge release-image "$IMAGE"
+        run: python3 -m forge release --image "$IMAGE"
+
+      - name: SBOM
+        run: python3 -m forge image --sbom "$IMAGE" --output sbom.spdx.json
+
+      - name: Release assets
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: >-
+          python3 -m forge release --assets release-assets
+          --arch "${ARCH}" --sbom sbom.spdx.json
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets-${{ matrix.arch }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
 
   # ASan + UBSan (with pattern auto-var-init). As in the devcontainer, ptrace
   # and an unconfined seccomp profile let LeakSanitizer stop the process.
   sanitize-address:
-    needs: image
-    runs-on: ubuntu-26.04
+    name: sanitize-address (${{ matrix.arch }})
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -299,8 +465,34 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
-        run: python3 -m forge check-asan
+        id: build
+        run: python3 -m forge check --preset asan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-asan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
@@ -312,8 +504,17 @@ jobs:
   # with address space randomization disabled when the runner's randomization
   # is too strong for its memory layout.
   sanitize-thread:
-    needs: image
-    runs-on: ubuntu-26.04
+    name: sanitize-thread (${{ matrix.arch }})
+    needs: [changes, image]
+    if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -329,18 +530,60 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
       - name: Build and test
-        run: python3 -m forge check-tsan
+        id: build
+        run: python3 -m forge check --preset tsan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-tsan-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No binary needs a GCC runtime, nor the CUDA driver unless it is a
       # module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset tsan
 
-  # Fails when the formatters would change any file.
-  format:
-    needs: image
-    runs-on: ubuntu-26.04
+  # RTSan: the functions declared [[clang::nonblocking]], and what they call
+  # in third-party libraries, neither allocate, lock nor block. Not a
+  # required check: it runs on pushes to develop only, not on pull requests.
+  sanitize-realtime:
+    name: sanitize-realtime (${{ matrix.arch }})
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && github.event_name == 'push'
+      && github.ref == 'refs/heads/develop'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -355,19 +598,204 @@ jobs:
         with:
           persist-credentials: false
 
-      # The job runs as root on a checkout owned by the runner's user.
-      - name: Trust the checkout
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-
 
-      - name: Formatting
-        run: python3 -m forge format --check
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
+      - name: Build and test
+        id: build
+        run: python3 -m forge check --preset rtsan
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-rtsan-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # No binary needs a GCC runtime, nor the CUDA driver unless it is a
+      # module loaded at run time.
+      - name: Build tree
+        run: python3 -m forge audit --preset rtsan
+
+  # The coverage of every source file of src/, for information: the coverage
+  # per module goes to the job's summary and the HTML report is kept as an
+  # artifact of the run. It has no minimum and fails only when the build or
+  # a test does. Not a required check: it runs on pushes to develop and on
+  # dispatched runs, not on pull requests.
+  coverage:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
+          || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-coverage-
+
+      - name: Reset the compiler cache's statistics
+        run: ccache --zero-stats
+
+      - name: Build, test and report
+        id: build
+        run: python3 -m forge coverage
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Trim the compiler cache
+        if: steps.build.outcome == 'success'
+        run: python3 -m forge ci --trim-ccache
+
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Coverage per module
+        run: python3 -m forge coverage --summary
+
+      - name: Upload the coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: build/coverage/report/html/
+          if-no-files-found: error
+          retention-days: 14
+
+  # Keeps one compiler cache per preset and architecture on the run's ref:
+  # for each build, sanitizer or coverage job that passed, on every
+  # architecture it ran on, it deletes the older ccaches of its preset on
+  # the ref, of any image, once this run's is saved (see forge/ci_caches.py).
+  # A job that failed or was cancelled saved its cache untrimmed, and the one
+  # before stays until a successful run. It runs on the runner, where gh is, and is the only job of the
+  # workflow that can delete caches. A fork's or Dependabot's pull request
+  # gets a read-only token, so it is skipped there; its caches go when it
+  # closes, or when GitHub evicts them after a week unused.
+  caches:
+    needs:
+      - changes
+      - build-debug
+      - build-release
+      - sanitize-address
+      - sanitize-thread
+      - sanitize-realtime
+      - coverage
+    if: >-
+      always()
+      && needs.changes.outputs.cpp == 'true'
+      && (github.event_name != 'pull_request'
+          || (github.event.pull_request.head.repo.full_name == github.repository
+              && github.actor != 'dependabot[bot]'))
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Delete the superseded compiler caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m forge ci --prune-caches
+
+  # The one check the rulesets of develop and main require for the build and
+  # sanitizer jobs, whichever architectures the event runs; it needs lint's
+  # too. A matrix job that its if skips is
+  # reported under its unexpanded name, never as build-debug (amd64), so the
+  # rulesets cannot name those jobs: a pull request that changes no C++ would
+  # wait on them forever. It runs whatever they did, and passes when each
+  # passed or was skipped (see forge/gate.py); it also needs changes and
+  # image, so that their failure, which skips the builds, fails it.
+  gate:
+    needs:
+      - changes
+      - image
+      - build-debug
+      - build-release
+      - sanitize-address
+      - sanitize-thread
+      - lint
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Every build, sanitizer and lint job passed or was skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 -m forge ci --gate
 
   # The shared validators (SPDX, NOLINT, SAFETY, assume-nonnull, namespaces),
-  # then clang-tidy, the clang-query rules, pylint, actionlint and the checks
-  # of the Python embedded in the workflows.
+  # the formatting, then clang-tidy, the clang-query rules, pylint, actionlint and the checks
+  # of the Python embedded in the workflows. On a pull request, the static
+  # analysis covers only the files it changes and what they affect: the
+  # checkout is the merge of the pull request into its base, whose first
+  # parent is the base (see checks/lint.py). A push lints every file, which
+  # keeps the cache warm for the pull requests. clang-tidy's cache is
+  # restored from the latest one of the image, on the branch or else its
+  # base branch, and saved even when the job fails. Then the target graph.
+  # On a push or a dispatched run it runs on both architectures, so that the
+  # code only arm64 compiles is linted too, each with its own clang-tidy
+  # cache: the image ref names one manifest list for both.
   lint:
+    name: lint (${{ matrix.arch }})
     needs: image
-    runs-on: ubuntu-26.04
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
@@ -381,21 +809,62 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The merge commit and its parents: the base and the head.
+          fetch-depth: 2
 
       # The job runs as root on a checkout owned by the runner's user.
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - name: Lint
-        run: python3 -m forge lint
+      - name: Restore the clang-tidy cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/umbra/clang-tidy
+          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-
 
-  # The target graph (modules, executables, tests) must be acyclic. CMake
-  # accepts cycles between static libraries, so forge checks the graph that
-  # CMake writes.
-  modules:
-    needs: image
+      - name: Lint
+        env:
+          SINCE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+        run: python3 -m forge lint ${SINCE:+--since "$SINCE"}
+
+      - name: Save the clang-tidy cache
+        if: always()
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/umbra/clang-tidy
+          key: clang-tidy-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The target graph (modules, executables, tests) must be acyclic. CMake
+      # accepts cycles between static libraries, so forge checks the graph
+      # that CMake writes. arm64's graph is amd64's without the GPU module,
+      # which arm64 does not build, so it is acyclic when amd64's is: amd64
+      # alone checks it.
+      - name: Module graph
+        if: matrix.arch == 'amd64'
+        run: python3 -m forge lint --only modules
+
+  # The benchmarks, for information: every case once (smoke), which catches
+  # a case that crashes, then the quick suite, whose results are kept as the
+  # bench-results artifact of the run for 90 days, the history of the
+  # numbers. The job's summary compares them with those of the last
+  # successful develop run, on the same machine where one of the last runs
+  # was. It fails only when a case or the build does, never on a slower number, and leaves out the cases that need
+  # a GPU. Not a required check: it runs on pushes to develop and on
+  # dispatched runs, not on pull requests. Its macro cases render one scene
+  # on a cluster of render nodes on the runner, in a network namespace of its
+  # own (forge/cluster_network.py), so the container has CAP_SYS_ADMIN and
+  # CAP_NET_ADMIN.
+  bench:
+    needs: [changes, image]
+    if: >-
+      needs.changes.outputs.cpp == 'true'
+      && ((github.event_name == 'push' && github.ref == 'refs/heads/develop')
+          || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
+    timeout-minutes: 120
     permissions:
+      actions: read
       contents: read
       packages: read
     container:
@@ -403,11 +872,51 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      options: --cap-add SYS_ADMIN --cap-add NET_ADMIN
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Module graph
-        run: python3 -m forge modules
+      # The job runs as root on a checkout owned by the runner's user, which
+      # git refuses unless it is trusted: the build records the commit it
+      # built, which names the results file.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # It starts from build-release's compiler cache, and saves none.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-${{ needs.image.outputs.ref }}-release-
+          restore-keys: ccache-${{ needs.image.outputs.ref }}-release-
+
+      - name: Smoke run
+        run: python3 -m forge bench --suite smoke
+
+      - name: Quick suite
+        run: python3 -m forge bench --suite quick
+
+      - name: Upload the results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bench-results
+          path: build/bench/results/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Results of the last successful develop run
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge bench --baseline
+
+      - name: Compare with the last successful develop run
+        if: steps.baseline.outputs.results != ''
+        env:
+          BASE: ${{ steps.baseline.outputs.results }}
+        run: >-
+          python3 -m forge bench --compare "$BASE" HEAD
+          --markdown "$GITHUB_STEP_SUMMARY"

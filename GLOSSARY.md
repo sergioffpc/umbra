@@ -1,3 +1,880 @@
 # Umbra
 
 Umbra is a physically based path tracer. This glossary fixes the language of its domain.
+
+## Devices
+
+**Device**:
+What a render runs on: a CPU NUMA node (`cpu0`, `cpu1`, …) or a GPU
+(`gpu0`, `gpu1`, …). In the hot path, it reads only its own memory
+(docs/adr/0004-render-devices.md,
+docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Render data**:
+What a device builds and renders from: its acceleration structures, and
+the buffers its kernels shade from, in its own memory
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+_Avoid:_ scene
+
+**Render delegate**:
+umbra's Hydra render delegate, `src/delegate`, a render node's renderer: its
+prims sync the stage into host copies, it commits them to every device of
+the render node, and it renders each render product through a render pass
+of its own
+(docs/adr/0012-umbra-is-a-hydra-renderer.md,
+docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md,
+docs/adr/0035-only-the-render-node-renders.md).
+
+**Session**:
+A stage a render node opened for rendering: the render delegate rendering
+it frame by frame on the render node's devices, from the stage's load to
+the run's end (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Host copy**:
+What a prim of the render delegate converts its sync into, in umbra's
+types, and holds until every device has committed the frame it was synced
+for (docs/adr/0013-devices-render-from-their-own-memory.md).
+_Avoid:_ scene, render data
+
+**Change set**:
+The prims added, updated and removed since the last commit, by id, with
+what changed in each (docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Commit**:
+The hand-off of a frame's change set to a device, which applies it to its
+render data once the render node commits the frame, as its coordinator
+announces it
+(docs/adr/0013-devices-render-from-their-own-memory.md,
+docs/adr/0036-frames-render-one-after-another.md).
+
+**Ledger**:
+The render delegate's record of what the devices hold after the last
+commit: every prim, by kind, under its dense id. The next change set is the
+difference between the host copies and it
+(docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Committer**:
+The part of the render delegate that builds each frame's change set, by
+comparing the host copies with the ledger, and updates the ledger to match
+(docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Frame parameters**:
+What a device receives for each render product of a frame besides render
+data: the shutter, the active camera, the image (its resolution, data
+window, pixel aspect ratio and how the aperture conforms to it), whether it
+renders motion blur and depth of field, the samples per pixel and the render
+buffers to fill
+(docs/adr/0013-devices-render-from-their-own-memory.md).
+
+**Sample pass**:
+One sample of every pixel of a render product's data window; pass s draws
+sample s of each pixel's sequence. The unit of work devices take, in
+batches, from the counter they share while the product renders, until the
+product's samples per pixel are taken
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+
+**Batch**:
+Consecutive sample passes a device takes at once and renders over the whole
+data window before it takes more; between two batches, off the hot path, it
+may copy its film or stop
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+_Avoid:_ tile
+
+**Hot path**:
+The integrator: what a device repeats for every sample, from generating a
+pixel's camera ray to returning its color into the film. Nothing on it
+allocates. How a device divides a batch of sample passes among its threads,
+and what it does between two batches, is not on it
+(docs/adr/0003-no-allocations-on-the-hot-path.md).
+
+**Film**:
+Where a device renders its sample passes, in its own memory: the running
+mean, in float32, of the samples it has rendered of every render var over a
+render product's data window, with the ranges of passes it holds. The
+devices' films are merged into partial films, and the coordinator folds
+those into the product's film, each weighted by its count of passes
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+
+**Pass ranges**:
+Which sample passes a film's means average, as sorted, disjoint half-open
+ranges of pass numbers, written with the means, so that a merge of films
+copied while the devices render knows exactly the passes it holds.
+_Avoid:_ pass count, for which passes
+
+**Display**:
+What shows the render products while they render, the whole data window,
+the coordinator's folded film after each fold: tev, with `--display`
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+
+## Distributed renders
+
+**Cluster**:
+One coordinator and the render nodes that render for it, named by a string
+that both take with `--cluster`
+(ADR 0024,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md). Its
+machines are one resource, as the literature's cluster is (Pfister, *In
+Search of Clusters*): they share each frame's sample passes, so that each
+frame renders sooner.
+_Avoid:_ farm, for this
+
+**Render farm**:
+Machines that each render frames of their own, in runs of their own, with
+`--frames=A..B` on each: a task farm (Cole, *Algorithmic Skeletons*), which
+renders more frames in an hour but none of them sooner. Its machines may be
+clusters.
+_Avoid:_ cluster, for this
+
+**Cluster token**:
+The secret every machine of a cluster holds, of `UMBRA_CLUSTER_TOKEN` or
+`--cluster-token-file`, with which a coordinator and a render node prove to
+each other, by challenge and response, that both belong to the cluster; it
+never crosses the network
+(docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md). A
+cluster without one is open to any machine on the network.
+_Avoid:_ password, key, secret, for this
+
+**Build**:
+One version of umbra built from one commit. Every machine of a cluster runs
+the same build, and a run is resumed by the build that suspended it
+(docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
+
+**Coordinator**:
+What orchestrates a render, `umbra render`: it reads the render settings,
+hands out blocks of sample passes, folds the films, denoises and writes. It
+has no devices, runs no sync and holds no scene; with `--cluster` it
+announces its cluster by mDNS
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+
+**Render node**:
+A process of umbra that opens the stage itself and renders the blocks of
+sample passes its coordinator hands it on its machine's devices, sending
+back partial films: `umbra join`, which lives on from one
+coordinator of its cluster to the next, or the child of `umbra render`'s
+fork, which serves its parent's run alone
+(docs/adr/0035-only-the-render-node-renders.md,
+docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
+"Node" is never written alone.
+_Avoid:_ worker, node, server
+
+**Stage identity**:
+What makes two processes render the same scene: the SHA-1 of each layer of
+the stage, by its identifier, and of the OpenColorIO config its colors
+convert through. A coordinator accepts a render node only when the identity
+of the stage it opened is its own, and a checkpoint records the layers'
+digests (docs/adr/0035-only-the-render-node-renders.md).
+
+**Block of passes**:
+A range of sample passes of one product frame that the coordinator hands
+one render node at once, as many as the render node renders in its film
+interval at the rate measured from its films. Its devices take their
+batches from its blocks, and it asks for the next block before they run
+out (docs/adr/0035-only-the-render-node-renders.md).
+
+**Film interval**:
+T: how often a render node sends a partial film of each product frame it
+renders, and so how long each of its blocks keeps it busy. The coordinator
+chooses it per render node from what its films cost it, the shortest that
+keeps every render node's films within a tenth of its time, from 1 s to
+60 s, and sends it with each block
+(docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
+_Avoid:_ partial-film interval
+
+## What umbra renders
+
+**Prototype**:
+Geometry a device holds once, for every instance of it; a mesh that is not
+instanced is a prototype with one instance
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Instance**:
+A placement of a prototype: its transform, and its own primvars when it
+has them (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Light**:
+A UsdLux light, as a device holds it: its shape (sphere, rect, disk, cylinder,
+distant or dome) in meters, given by its parameters, its emission, as an
+ACEScg color and an optional blackbody temperature, and its transform. It
+only emits, lights every instance and has no artistic control
+(docs/adr/0010-lights-are-physical.md).
+_Avoid:_ light for a mesh light (an emissive mesh)
+
+**Tilt factor**:
+What scales one instance of a Light's emission when its IES profile has
+TILT data (IESNA LM-63): the profile's multiplying factor at the
+inclination of that instance at the frame, the angle between the profile's
+nadir, in world space, and the stage's down direction. It is 1 when the
+profile has no TILT data, and applies whether or not the profile is
+normalized.
+
+**Emissive mesh**:
+A mesh whose surface emits light: its emission authored by UsdLux's
+MeshLightAPI (a mesh light) or by its material. Its shape is its triangles,
+and it reflects light as well as it emits: it is geometry, not a Light.
+
+**Emitter**:
+Anything that emits light: a Light or an emissive mesh.
+
+**Limit surface**:
+The smooth surface a mesh whose `subdivisionScheme` is not `none` stands
+for, of which its points are the cage; umbra renders its triangles,
+refined from the cage
+(docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
+_Avoid:_ subdivision surface for the cage
+
+**Dicing rate**:
+The longest, in pixels, an edge of the triangles of a limit surface may
+look from the active camera: `umbra:dicingRate` on the render settings,
+1 by default (docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md).
+
+**Source face**:
+The polygon of a mesh a triangle comes from, as an index into the mesh's
+original faces: per-face texturing (Ptex) maps a hit through it.
+
+**Material network**:
+A material as it crosses from Hydra: nodes that are MaterialX nodedef ids or
+`.oso` shaders, with their parameters and connections, and no shader code
+(docs/adr/0008-materials-cross-as-neutral-networks.md).
+
+**Fallback material**:
+An 18% gray diffuse: the material of a prim whose material does not
+translate, or that has none and no `displayColor`
+(docs/adr/0008-materials-cross-as-neutral-networks.md).
+
+## Rendering
+
+**Render settings**:
+The `UsdRender` prim a render uses: its camera, resolution and render
+products (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Render product**:
+An image file a render writes, holding render vars
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Render var**:
+One quantity per pixel a render product holds, such as the color (`color`)
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+_Avoid:_ AOV
+
+**Denoised color**:
+The render var `denoised`: a render product's color, denoised through
+Open Image Denoise from its color, albedo and normal, on the whole image
+once the devices have rendered it, with the color's alpha
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Shutter**:
+The interval of time a frame integrates, from the camera's `shutter:open` to
+its `shutter:close`, relative to the frame; none when the render settings
+disable motion blur (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Motion sample**:
+The value of a transform or of a mesh's points at one of the equally spaced
+times within the shutter, for a prim that moves
+(docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Run**:
+One `umbra render` over its frames, from its first frame to its last,
+across every process that resumes it; it is pending, running, suspended,
+completed, cancelled or failed
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ job, render for the whole run
+
+**Run directory**:
+The directory that holds every file a run writes: its render products, its
+checkpoint and its report, at `<root>/<scene>/<settings>/<frames>/`, where
+`<frames>` is the run's range and step, `1-24` or `1-24x2`, so that the
+tasks of a render farm sharing a root each have their own. The movies of
+`umbra encode`, which join the frames of every run directory of a scene and
+settings, go beside them, in `<root>/<scene>/<settings>/`. What it holds
+decides what a run does: missing or empty, the run starts; holding a
+checkpoint, it resumes; holding other files, it is refused
+(docs/adr/0030-a-run-writes-into-its-own-directory.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+_Avoid:_ output directory, render folder
+
+**Frame in progress**:
+A frame of a run that is started and not finished: on the coordinator, the
+frame whose passes it hands out and folds, and which a checkpoint holds;
+on a render node, the frame its devices render, and the next, synced on
+the host ahead of them, so a render node has two at most
+(docs/adr/0036-frames-render-one-after-another.md).
+_Avoid:_ frame in flight
+
+**Checkpoint**:
+The one file that holds a run's frames in progress, their films and the
+passes they hold, with the run's identity, from which a suspended or
+failed run is resumed; written every 15 minutes while the run renders, and
+as it suspends
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+_Avoid:_ snapshot
+
+**Resume**:
+Continuing a suspended or failed run from the checkpoint in its run
+directory, which `umbra render` does whenever it finds one there, once the
+checkpoint is known to be of the same run: the frames written before it
+are skipped, and the frame in progress renders only the passes the
+checkpoint lacks
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md,
+docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+_Avoid:_ restart (a run that starts over from its first frame)
+
+**Suspend**:
+Stopping a running run so that it can be resumed: every render node is
+asked to stop, its devices finish the batch each renders and it sends its
+films, and the coordinator writes the checkpoint from its own
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ pause, for a run that ends its process
+
+**Cancel**:
+Stopping a running run for good: its devices finish the batch each renders,
+nothing of its frames in progress is written, and its checkpoint is deleted
+(docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+_Avoid:_ abort, kill
+
+**Phase**:
+One part of umbra's work that it times and reports: loading the stage, the
+sync, the commit, for each render product its render, merge, denoise and
+write, and the write of each checkpoint; and, in `umbra encode`, measuring
+a product's frames and encoding them. Loading the stage happens once; the
+sync, the commit and the products' phases once per frame
+(docs/adr/0023-phases-are-timed-and-reported.md).
+_Avoid:_ stage or step for a phase
+
+**Hint**:
+Advice umbra gives at the end of a run when its figures show the render
+waited on the system: what was measured, the state of the system that
+explains it, and the setting that would lift it, as a value or as the
+commands that measure one
+(docs/adr/0025-a-run-ends-with-measured-hints.md).
+_Avoid:_ suggestion, tip, recommendation
+
+**Movie**:
+One HDR10 AV1 file in MP4 that `umbra encode` makes from a sequence of
+render products, for people to play
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+_Avoid:_ video, clip, sequence (the frames it is made from)
+
+**Encode**:
+Turning the frames of a render product of a completed run into a movie,
+finding them in the run directory through the stage's render settings
+(docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md,
+docs/adr/0030-a-run-writes-into-its-own-directory.md).
+_Avoid:_ export, transcode, render (which makes the frames)
+
+## Color
+
+**Reference color space**:
+ACEScg: the color space of every color value in render data, and of every
+texel once the renderer reads it
+(docs/adr/0007-spectral-rendering-from-acescg.md).
+
+**Spectral uplift**:
+The conversion of an ACEScg color into a spectrum the renderer samples per
+wavelength, scaled by its spectral kind: reflectance, unbounded or
+illuminant (docs/adr/0007-spectral-rendering-from-acescg.md).
+
+## Acronyms
+
+What the acronyms and abbreviations of umbra's documents and code stand
+for. Where umbra has a term of its own for the concept, the entry names it.
+
+**AABB**:
+Axis-aligned bounding box: the smallest box, with faces parallel to the
+axes, that holds a piece of geometry; every node of a BVH holds one
+(include/umbra/device/accel_update.h).
+
+**ABI**:
+Application binary interface: how compiled code calls other compiled code,
+its calling convention, type layouts and symbol names.
+
+**ACES**:
+Academy Color Encoding System: the Academy of Motion Picture Arts and
+Sciences' framework of color spaces and transforms for film and television.
+
+**ACEScg**:
+The ACES color space for computer graphics: linear, on the AP1 primaries,
+with the ACES white point, near D60. It is umbra's reference color space.
+
+**ACLE**:
+Arm C Language Extensions: the intrinsics and macros through which C and
+C++ reach Arm instructions and system registers, such as the FPCR.
+
+**ACM**:
+Association for Computing Machinery: the society that publishes TOG and
+holds SIGGRAPH.
+
+**ADR**:
+Architecture decision record: one decision about how umbra is built, with
+its context and its consequences, in `docs/adr/`.
+
+**AOV**:
+Arbitrary output variable: a quantity per pixel a renderer writes besides
+its color; Hydra binds render buffers by AOV name. umbra says render var.
+
+**AP1**:
+ACES primaries 1: the red, green and blue primaries of ACEScg.
+
+**Ar**:
+Asset resolution: OpenUSD's library that resolves an asset path, such as a
+texture's or an `.oso` shader's, to the file it names.
+
+**ASan**:
+AddressSanitizer: a compiler instrumentation that stops a program at an
+out-of-bounds access, a use after free or a leak.
+
+**AV1**:
+AOMedia Video 1: the royalty-free video codec of the Alliance for Open
+Media, which libaom encodes; the codec of a movie.
+
+**AVX2, AVX-512**:
+Advanced Vector Extensions 2 and 512: x86 SIMD instruction sets on 256-bit
+and 512-bit registers.
+
+**BMI2**:
+Bit Manipulation Instruction Set 2: x86 instructions on the bits of an
+integer, part of `x86-64-v3`.
+
+**BOLT**:
+Binary Optimization and Layout Tool: LLVM's optimizer that reorders the
+code of a linked binary from a profile of its runs.
+
+**BRDF**:
+Bidirectional reflectance distribution function: the reflective half of a
+BSDF (src/delegate/material.h).
+
+**BSDF**:
+Bidirectional scattering distribution function: how much of the light
+arriving at a surface point from one direction leaves it in another, by
+reflection or transmission (src/delegate/material.h).
+
+**BT.709, BT.2020, BT.2100**:
+ITU-R Recommendations of the BT series (broadcasting service, television),
+also written Rec.709, Rec.2020 and Rec.2100: the color spaces of HD
+television, of UHD television's wide gamut, and of HDR television, whose
+PQ encoding a movie uses.
+
+**BTDF**:
+Bidirectional transmittance distribution function: the transmissive half
+of a BSDF (src/delegate/material.h).
+
+**BVH**:
+Bounding volume hierarchy: a tree of AABBs over geometry, through which a
+ray finds what it hits without testing every triangle. A CPU device's
+acceleration structures are BVHs, and so are OptiX's GAS and IAS on a GPU
+(include/umbra/device/accel_update.h).
+
+**CCCL**:
+CUDA Core Compute Libraries: the C++ libraries of the CUDA toolkit (Thrust,
+CUB and libcu++).
+
+**CDI**:
+Container Device Interface: the specification by which a container runtime
+gives a container its host's devices, such as its GPUs.
+
+**CI**:
+Continuous integration: the GitHub Actions workflows that build and check
+every pull request.
+
+**CIE**:
+Commission Internationale de l'Éclairage, the International Commission on
+Illumination. Its 1931 standard observer defines the XYZ color space, from
+which every RGB color space is built, and the xy chromaticities its
+primaries and white points are given in.
+
+**CLF, CTF**:
+Common LUT Format, of the Academy, and Color Transform Format, its
+OpenColorIO superset: files that hold a chain of color transforms.
+
+**CTA-861**:
+The Consumer Technology Association's standard for uncompressed video over
+digital interfaces; its part 3, CTA-861.3, defines MaxCLL and MaxFALL.
+
+**CUDA**:
+NVIDIA's platform and C++ dialect for programs that run on its GPUs;
+originally Compute Unified Device Architecture.
+
+**D60, D65**:
+CIE daylight illuminants of about 6000 K and 6504 K, used as white points:
+D60 is near the ACES white point, D65 is that of sRGB, BT.2020 and P3-D65.
+
+**DAZ**:
+Denormals are zero: a floating-point mode that reads subnormal inputs as
+zero (include/umbra/core/floating_point.h).
+
+**DCC**:
+Digital content creation: an application artists build scenes in, such as
+Houdini, Maya or Blender.
+
+**DCO**:
+Developer Certificate of Origin: the statement, in `DCO`, that a
+contributor signs off on each commit, with `git commit -s`.
+
+**DNS-SD**:
+DNS-based service discovery (RFC 6763): finding the instances of a service
+through their PTR, SRV and TXT records. Over mDNS, a render node finds its
+coordinator by it
+(ADR 0024).
+
+**DOI**:
+Digital object identifier: the persistent identifier of a paper, resolved
+at `https://doi.org/`.
+
+**DSSE**:
+Dead Simple Signing Envelope: the format of a signed attestation, which
+holds an in-toto statement and its signatures.
+
+**EGSR**:
+Eurographics Symposium on Rendering: the yearly conference on rendering of
+the Eurographics association.
+
+**ELF**:
+Executable and Linkable Format: the file format of Linux executables and
+shared libraries.
+
+**EXR**:
+OpenEXR: the high dynamic range image file format, of floating-point
+channels in one or several parts, that render products and checkpoints are
+written in.
+
+**F16C**:
+x86 instructions that convert between 16-bit and 32-bit floats.
+
+**FMA**:
+Fused multiply-add: `a × b + c` in one instruction, rounded once.
+
+**FNV-1a**:
+Fowler–Noll–Vo hash, variant 1a: a fast, non-cryptographic hash of bytes.
+
+**FPCR**:
+Floating-point control register: the arm64 register of a thread that sets
+its rounding and its FTZ mode (include/umbra/core/floating_point.h).
+
+**FTZ**:
+Flush to zero: a floating-point mode that writes subnormal results as zero
+(include/umbra/core/floating_point.h).
+
+**GAS**:
+Geometry acceleration structure: OptiX's BVH over the triangles of a
+prototype (src/device/gpu/backend/accel.h).
+
+**GHCR**:
+GitHub Container Registry, `ghcr.io`: where umbra's container images are
+published.
+
+**HDR**:
+High dynamic range: images and displays whose luminance reaches far beyond
+a paper white, as opposed to SDR.
+
+**HDR10**:
+The HDR video format of a movie: 10-bit PQ on BT.2020 primaries, with the
+static metadata of SMPTE ST 2086 and CTA-861.3
+(include/umbra/movie/hdr10.h).
+
+**HPG**:
+High-Performance Graphics: the yearly conference on the performance of
+graphics systems and algorithms.
+
+**I3D**:
+ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games.
+
+**IAS**:
+Instance acceleration structure: OptiX's BVH over the instances, each
+pointing at its prototype's GAS (src/device/gpu/backend/accel.h).
+
+**IES**:
+Illuminating Engineering Society: the North American lighting society. An
+IES profile is a file in its LM-63 format, which a light's
+`shaping:ies:file` names (src/delegate/ies_profile.h).
+
+**IESNA**:
+Illuminating Engineering Society of North America: the IES's former name,
+under which LM-63 was first published.
+
+**IETF**:
+Internet Engineering Task Force: the body that publishes the internet's
+standards as RFCs.
+
+**ISA**:
+Instruction set architecture: the instructions a processor runs, such as
+x86-64 with AVX2, or arm64 with NEON.
+
+**ISOBMFF**:
+ISO base media file format (ISO/IEC 14496-12): the structure of boxes MP4
+files are made of.
+
+**ISPC**:
+Intel Implicit SPMD Program Compiler: the compiler of Open Image Denoise's
+CPU kernels, which runs one instance of a program per SIMD lane.
+
+**IWYU**:
+Include what you use: the rule, and its tool, that a file includes the
+header of every name it uses, and no other.
+
+**JCGT**:
+Journal of Computer Graphics Techniques: an open-access journal of
+practical rendering methods.
+
+**LFS**:
+Git Large File Storage: a Git extension that keeps large files outside the
+repository, by pointer.
+
+**LM-63**:
+The IES standard file format for photometric data (ANSI/IES LM-63-19), in
+which an IES profile is written; LM names the IES's series of lighting
+measurement documents (src/delegate/ies_profile.h).
+
+**LTO**:
+Link-time optimization: optimizing across translation units when the
+program is linked; the release preset uses it.
+
+**MaxCLL, MaxFALL**:
+Maximum content light level and maximum frame-average light level
+(CTA-861.3): the brightest pixel of a movie and the brightest mean of one
+of its frames, in cd/m², which an HDR10 player reads to tone-map it.
+
+**mDNS**:
+Multicast DNS (RFC 6762): DNS questions and answers sent to every host on
+the local link, with no DNS server. A coordinator announces its cluster by
+it (ADR 0024).
+
+**MIS**:
+Multiple importance sampling: combining samples drawn from several
+distributions, each weighted by how well its distribution suits it.
+
+**MP4**:
+MPEG-4 Part 14 (ISO/IEC 14496-14): the file format, on ISOBMFF, that holds
+a movie.
+
+**MPI**:
+Message Passing Interface: the standard interface of programs that run
+across the machines of a cluster.
+
+**MXCSR**:
+The control and status register of x86 SSE: it sets a thread's rounding
+and its FTZ and DAZ modes (include/umbra/core/floating_point.h).
+
+**NDC**:
+Normalized device coordinates: positions on an image or a screen window,
+scaled so the window spans 0 to 1 on each axis
+(include/umbra/device/camera_rays.h).
+
+**NEON**:
+Arm's SIMD instruction set on 128-bit registers, Advanced SIMD; a name, not
+an acronym.
+
+**NTSC**:
+National Television System Committee: its color television slowed frame
+rates by 1000/1001, so that 24 frames per second became 23.976.
+
+**NUMA**:
+Non-uniform memory access: a machine whose memory is split among nodes,
+each closest to its own cores. A CPU device is one NUMA node.
+
+**OBU**:
+Open bitstream unit: the unit an AV1 stream is made of, a header and its
+payload.
+
+**OCI**:
+Open Container Initiative: the specifications of container images and
+runtimes that umbra's images follow.
+
+**OCIO**:
+OpenColorIO: the library of color transforms; `$OCIO` names its config.
+
+**OIDC**:
+OpenID Connect: an identity layer over OAuth 2.0; a GitHub Actions job
+proves its identity by an OIDC token when it signs a release.
+
+**OIDN**:
+Intel Open Image Denoise: the library that denoises a render product's
+color into its denoised color.
+
+**OIIO**:
+OpenImageIO: the library that reads and writes umbra's images.
+
+**OpenSSF**:
+Open Source Security Foundation: the foundation whose Best Practices badge
+umbra holds.
+
+**OSL**:
+Open Shading Language: a language of shaders for path tracers; an `.oso`
+file is a shader compiled by `oslc`.
+
+**P3, P3-D65**:
+The wide color gamut of DCI-P3, from the Digital Cinema Initiatives, here
+with the D65 white point: the mastering display of a movie.
+
+**PBRT**:
+Physically Based Rendering: From Theory to Implementation, by Pharr, Jakob
+and Humphreys, and its renderer, pbrt.
+
+**PCIe**:
+PCI Express (Peripheral Component Interconnect Express): the bus that joins
+a GPU to its host's CPU and memory.
+
+**PDF**:
+Probability density function: in a Monte Carlo estimator, the density with
+which a sample is drawn, by which its contribution is divided
+(include/umbra/device/sampler.h).
+
+**PMJ02**:
+Progressive multi-jittered (0, 2) sequence: the sequence a pixel's samples
+are drawn from, well spread at every prefix
+(include/umbra/device/sampler.h).
+
+**PQ**:
+Perceptual quantizer (SMPTE ST 2084): the transfer function of HDR10, which
+encodes absolute luminance, up to 10000 cd/m², in steps the eye cannot
+tell apart (include/umbra/movie/hdr10.h).
+
+**PSI**:
+Pressure stall information: the share of time Linux reports that tasks
+stalled waiting for CPU, memory or IO, per system and per cgroup
+(include/umbra/core/io_wait.h).
+
+**PTR, SRV, TXT**:
+DNS records: a PTR (pointer) record names an instance of a service, an SRV
+(service) record its host and port, and a TXT (text) record its
+attributes (RFC 6763).
+
+**PTX**:
+Parallel Thread Execution: NVIDIA's virtual instruction set, which its
+driver compiles to a GPU's SASS when a module is loaded.
+
+**QUIC**:
+A transport protocol over UDP, with streams and built-in encryption
+(RFC 9000); a name, not an acronym.
+
+**RDMA**:
+Remote direct memory access: one machine's network card reading or writing
+another machine's memory without either machine's CPU.
+
+**RFC**:
+Request for Comments: the IETF's numbered documents, the internet's
+standards among them.
+
+**RSS**:
+Resident set size: the memory of a process held in RAM; a run reports the
+host's peak RSS.
+
+**RTSan**:
+RealtimeSanitizer: a compiler instrumentation that stops a program when a
+function declared `[[clang::nonblocking]]` allocates, locks or makes a
+blocking call.
+
+**RTTI**:
+Run-time type information: the type data `dynamic_cast` and `typeid` read;
+umbra's code is built without it, except its bridges and its render
+delegate.
+
+**SAH**:
+Surface area heuristic: the expected cost of tracing a ray through a BVH,
+from the surface areas of its nodes; the standard measure of a tree's
+quality (include/umbra/device/accel_update.h).
+
+**SARIF**:
+Static Analysis Results Interchange Format: the JSON format of the results
+GitHub's code scanning reads.
+
+**SASS**:
+NVIDIA's native instruction set of one GPU architecture, to which PTX is
+compiled.
+
+**SBOM**:
+Software bill of materials: the list of every component of a release and
+its license, written in SPDX.
+
+**SBT**:
+Shader binding table: OptiX's table of records, each a program's header and
+its data, from which a ray's hit picks the program that shades it
+(src/device/gpu/backend/pipeline.h).
+
+**SDR**:
+Standard dynamic range: images and displays of a conventional range of
+luminance, up to a paper white of about 100 cd/m².
+
+**SHA-256**:
+Secure Hash Algorithm 2 with a 256-bit digest: the hash that pins a
+download.
+
+**SIGGRAPH**:
+The ACM's Special Interest Group on Computer Graphics and Interactive
+Techniques, and its yearly conference, whose papers appear in TOG.
+
+**SIMD**:
+Single instruction, multiple data: one instruction applied to every lane of
+a vector register, such as AVX2's or NEON's.
+
+**SLSA**:
+Supply-chain Levels for Software Artifacts: the framework whose build
+provenance a release attests, which says what workflow built it from what
+commit.
+
+**SMPTE ST 2084, ST 2086**:
+Standards of the Society of Motion Picture and Television Engineers: ST 2084
+defines PQ, and ST 2086 the metadata of a mastering display, its
+primaries, white point and range of luminance.
+
+**SPDX**:
+Software Package Data Exchange: the standard identifiers of licenses, which
+every file declares in its `SPDX-License-Identifier` header, and the format
+of an SBOM.
+
+**sRGB**:
+Standard RGB (IEC 61966-2-1): the BT.709 primaries with the D65 white point
+and an encoding near a gamma of 2.2; the usual color space of 8-bit
+textures.
+
+**SSE**:
+Streaming SIMD Extensions: the x86 SIMD instruction sets on 128-bit
+registers, whose control register is the MXCSR.
+
+**TBB**:
+Threading Building Blocks, oneTBB: the library of the thread pool and the
+parallel loops umbra's CPU work runs on
+(docs/adr/0001-onetbb-thread-pool.md).
+
+**TILT**:
+Not an acronym: the keyword of the line of an IES profile that says whether
+a lamp's output changes with the inclination of its luminaire, as `NONE`,
+`INCLUDE` or the name of a file, and the data that line points at, from
+which the tilt factor comes (src/delegate/ies_tilt.h).
+
+**TOG**:
+ACM Transactions on Graphics: the journal in which SIGGRAPH and SIGGRAPH
+Asia technical papers appear.
+
+**TSan**:
+ThreadSanitizer: a compiler instrumentation that stops a program at a data
+race.
+
+**TTL**:
+Time to live: how long, in seconds, a cache may keep a DNS record; a
+withdrawn announcement has a TTL of 0.
+
+**TU**:
+Translation unit: one source file with the headers it includes, as the
+compiler sees it.
+
+**UBSan**:
+UndefinedBehaviorSanitizer: a compiler instrumentation that stops a program
+at undefined behavior, such as a signed overflow or a misaligned access.
+
+**UCX**:
+Unified Communication X: a library of communication over RDMA and other
+fast networks.
+
+**UDIM**:
+U dimension: a texture split into tiles of 1 × 1 in UV space, the tile at
+(u, v) numbered 1001 + u + 10 v, whose files a `<UDIM>` token in its path
+names.
+
+**USD**:
+Universal Scene Description: Pixar's scene format and its library,
+OpenUSD; umbra renders USD stages through Hydra.
+
+**VFX**:
+Visual effects: imagery made or added in computer graphics for film and
+television.

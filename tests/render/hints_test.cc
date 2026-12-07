@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of the hints of include/umbra/render/hints.h, at its public
+// seam: HintsOf, from a frame's statistics and the state of the system,
+// both built by hand, to the hints they fire. A rule is right when it fires
+// where both its figures agree, with the finding and the remedy written
+// out here in full, and stays quiet where only one of them does, or where
+// the phase is too short to be worth a change of the system. A healthy
+// frame fires none.
+
+#include "umbra/render/hints.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "umbra/core/io_wait.h"
+#include "umbra/core/system_figures.h"
+#include "umbra/render/frame_statistics.h"
+
+namespace umbra::render {
+namespace {
+
+using std::chrono::duration;
+
+// A GiB, a MiB and a KiB.
+constexpr std::uint64_t kGiB = 1024ULL * 1024 * 1024;
+constexpr std::uint64_t kMiB = 1024ULL * 1024;
+constexpr std::uint64_t kKiB = 1024;
+
+// The size umbra wants for a connection's buffers.
+constexpr std::uint64_t kWanted = 6'250'000;
+
+// A frame of 40 s with one product, beauty.exr, written in 100 ms:
+// healthy, as long as its system is.
+FrameStatistics HealthyFrame() {
+  FrameStatistics frame;
+  frame.time = duration<double>(40.0);
+  frame.peak_rss_bytes = 4 * kGiB;
+  ProductStatistics product;
+  product.file = "beauty.exr";
+  product.render.time = duration<double>(38.0);
+  product.write.time = duration<double>(0.1);
+  product.write.io.blocked = duration<double>(0.01);
+  product.write.io.written_bytes = 33 * kMiB;
+  frame.products.push_back(product);
+  return frame;
+}
+
+// The connection to render02 over a frame of 40 s of render: healthy, its
+// buffers may grow to what umbra wants, and it sent almost nothing again.
+NodeLink HealthyLink() {
+  return {
+      .render_node = "render02",
+      .rendering = duration<double>(40.0),
+      .film_wait = duration<double>(0.5),
+      .received_bytes = 905'969'664,
+      .segments_sent = 128'402,
+      .segments_retransmitted = 2,
+      .buffer_wanted = kWanted,
+      .buffer_ceiling = kWanted,
+  };
+}
+
+// A load of the stage that took `time`, none of it blocked.
+LoadStatistics LoadOf(duration<double> time) {
+  LoadStatistics load;
+  load.time = time;
+  load.io.blocked = duration<double>(0.0);
+  return load;
+}
+
+// A context with no limit, local files, and the load of a frame after the
+// first.
+HintContext HealthyContext() {
+  HintContext context;
+  context.system.major_faults = 12;
+  context.system.cpus = 32;
+  context.product_file_systems = {""};
+  return context;
+}
+
+TEST(HintsTest, AHealthyFrameFiresNone) {
+  FrameStatistics frame = HealthyFrame();
+  frame.commit.time = duration<double>(4.0);
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(0.4));
+  EXPECT_TRUE(HintsOf(frame, context).empty());
+  EXPECT_TRUE(LinkHintsOf(HealthyLink()).empty());
+}
+
+TEST(HintsTest, AMemoryLimitReachedWithMajorFaultsFires) {
+  FrameStatistics frame = HealthyFrame();
+  frame.peak_rss_bytes = 16'965'120'819;  // 15.8 GiB.
+  HintContext context = HealthyContext();
+  context.system.major_faults = 18'400;
+  context.system.memory_limit = 16 * kGiB;
+  context.system.memory_limit_reached = 37;
+  const std::vector<Hint> hints = HintsOf(frame, context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "memory-limit");
+  EXPECT_EQ(hints.at(0).finding,
+            "18,400 major page faults in the frame; the container's memory "
+            "limit, 16.0 GiB, was reached 37 times, against a peak RSS of "
+            "15.8 GiB.");
+  // Half again above the limit, the larger of the two: 24 GiB.
+  EXPECT_EQ(hints.at(0).remedy,
+            "Raise the container's memory limit half again above the larger "
+            "of the two:\npodman run --memory=24g ...\ndocker run "
+            "--memory=24g ...");
+}
+
+// Reaching the limit without reading pages back from the disk held the
+// render back in nothing a hint can show.
+TEST(HintsTest, AMemoryLimitReachedWithFewMajorFaultsIsQuiet) {
+  HintContext context = HealthyContext();
+  context.system.major_faults = 500;
+  context.system.memory_limit = 16 * kGiB;
+  context.system.memory_limit_reached = 37;
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
+}
+
+TEST(HintsTest, ACpuLimitThatThrottledTheFrameFires) {
+  HintContext context = HealthyContext();
+  context.system.cpu_limit = 4.0;
+  context.system.throttled = duration<double>(12.0);
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "cpu-limit");
+  EXPECT_EQ(hints.at(0).finding,
+            "the container's CPU limit, 4 CPUs, held umbra back 12.00 s of "
+            "the frame's 40.00 s (30%); its threads may run on 32 CPUs.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Give the container the CPUs umbra runs on:\npodman run "
+            "--cpus=32 ...\ndocker run --cpus=32 ...");
+}
+
+// A limit of every CPU umbra may run on throttles only work no CPU was
+// free for: raising it would change nothing.
+TEST(HintsTest, ACpuLimitOfEveryCpuIsQuiet) {
+  HintContext context = HealthyContext();
+  context.system.cpu_limit = 32.0;
+  context.system.throttled = duration<double>(12.0);
+  EXPECT_TRUE(HintsOf(HealthyFrame(), context).empty());
+}
+
+TEST(HintsTest, ALoadBlockedOnANetworkMountFires) {
+  HintContext context = HealthyContext();
+  context.load = LoadOf(duration<double>(3.0));
+  context.load->io.blocked = duration<double>(2.1);
+  context.scene_file_system = "nfs";
+  const std::vector<Hint> hints = HintsOf(HealthyFrame(), context);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "load-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "loading the stage was blocked on IO 2.10 s of its 3.00 s (70%); "
+            "its file is on a network mount (nfs).");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Render from a copy of the scene on a local disk, or measure the "
+            "mount's read throughput against the link's:\ndd if=<file> "
+            "of=/dev/null bs=1M\nethtool <interface> | grep Speed");
+}
+
+TEST(HintsTest, AWriteBlockedOnTheDiskItWroteToFires) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(2.0);
+  frame.products.at(0).write.io.blocked = duration<double>(1.5);
+  const std::vector<Hint> hints = HintsOf(frame, HealthyContext());
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "write-io");
+  EXPECT_EQ(hints.at(0).finding,
+            "writing beauty.exr was blocked on IO 1.50 s of its 2.00 s (75%), "
+            "while umbra wrote 33.0 MiB.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Measure the disk while umbra renders:\niostat -x 1\nA %util "
+            "near 100 with an w_await above a few ms means the disk is the "
+            "limit: write the run to a faster disk.");
+}
+
+// Blocked all of its time, but for less than a second: not worth a change
+// of the system.
+TEST(HintsTest, AShortPhaseBlockedOnIoIsQuiet) {
+  FrameStatistics frame = HealthyFrame();
+  frame.products.at(0).write.time = duration<double>(0.5);
+  frame.products.at(0).write.io.blocked = duration<double>(0.5);
+  EXPECT_TRUE(HintsOf(frame, HealthyContext()).empty());
+}
+
+// Devices that waited for their films a tenth of their render, on a
+// connection whose buffers a kernel caps: the films crawl.
+TEST(HintsTest, DevicesWaitingForTheirFilmsOnACappedBufferFire) {
+  NodeLink link = HealthyLink();
+  link.film_wait = duration<double>(6.0);
+  link.buffer_ceiling = 208 * kKiB;
+  const std::vector<Hint> hints = LinkHintsOf(link);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "network-buffer");
+  EXPECT_EQ(hints.at(0).render_node, "render02");
+  EXPECT_EQ(hints.at(0).finding,
+            "the devices of render02 waited 6.00 s of their 40.00 s of render "
+            "(15%) for a film still being sent, 864.0 MiB received from it "
+            "in the frame; umbra wants 6.0 MiB for the connection's "
+            "buffers, and a kernel caps them at 208.0 KiB.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Raise the kernel's limits to the size umbra asks for, on this "
+            "machine and on render02:\nsysctl -w net.core.rmem_max=6250000 "
+            "net.core.wmem_max=6250000");
+}
+
+// The same waits, on a buffer that may grow to what umbra wants: the
+// films are slow for a reason no limit of a kernel explains.
+TEST(HintsTest, DevicesWaitingForTheirFilmsOnAnUncappedBufferAreQuiet) {
+  NodeLink link = HealthyLink();
+  link.film_wait = duration<double>(6.0);
+  EXPECT_TRUE(LinkHintsOf(link).empty());
+}
+
+// A capped buffer the devices hardly waited on costs nothing worth a
+// change of the system.
+TEST(HintsTest, ACappedBufferTheDevicesHardlyWaitedOnIsQuiet) {
+  NodeLink link = HealthyLink();
+  link.buffer_ceiling = 208 * kKiB;
+  EXPECT_TRUE(LinkHintsOf(link).empty());
+}
+
+TEST(HintsTest, SegmentsSentAgainToARenderNodeFire) {
+  NodeLink link = HealthyLink();
+  link.segments_retransmitted = 2'314;
+  const std::vector<Hint> hints = LinkHintsOf(link);
+  ASSERT_EQ(hints.size(), 1U);
+  EXPECT_EQ(hints.at(0).rule, "retransmissions");
+  EXPECT_EQ(hints.at(0).finding,
+            "1.8% of the TCP segments sent to render02 during the frame were "
+            "sent again (2,314 of 128,402); a healthy link sends almost none "
+            "again.");
+  EXPECT_EQ(hints.at(0).remedy,
+            "Check the link and its MTU, on this machine and on render02:\n"
+            "ethtool -S <interface> | grep -iE 'err|drop'\nip link show "
+            "<interface>\ntracepath render02");
+}
+
+// One pass per pixel on three render nodes of 4, 2 and 1 devices: 6 of
+// the 7 devices had nothing to render, and the render node of 4 suffices.
+TEST(HintsTest, FewerPassesThanDevicesFire) {
+  const std::optional<Hint> hint = TooFewPassesHint({
+      .passes = 1,
+      .devices = 7,
+      .render = duration<double>(2.5),
+      .announced = {2, 4, 1},
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "too-few-passes");
+  EXPECT_TRUE(hint->render_node.empty());
+  ASSERT_EQ(hint->figures.size(), 3U);
+  EXPECT_EQ(hint->figures.at(0).name, "passes");
+  EXPECT_EQ(hint->figures.at(0).value, 1.0);
+  EXPECT_EQ(hint->figures.at(1).name, "devices");
+  EXPECT_EQ(hint->figures.at(1).value, 7.0);
+  EXPECT_EQ(hint->figures.at(2).name, "idle_devices");
+  EXPECT_EQ(hint->figures.at(2).value, 6.0);
+  EXPECT_EQ(hint->finding,
+            "the frame has 1 pass for 7 devices that fit it: 6 devices had "
+            "none to render.");
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: 1 render node of the most "
+            "devices suffices for 1 pass;\nor spread the frames over "
+            "machines, with --frames=A..B on each.");
+}
+
+// Five passes over render nodes of 4, 2 and 1 devices: the render nodes
+// of 4 and 2 suffice.
+TEST(HintsTest, TheRemedyCountsTheRenderNodesThatSuffice) {
+  const std::optional<Hint> hint = TooFewPassesHint({
+      .passes = 5,
+      .devices = 7,
+      .render = duration<double>(2.5),
+      .announced = {1, 4, 2},
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: 2 render nodes of the most "
+            "devices suffice for 5 passes;\nor spread the frames over "
+            "machines, with --frames=A..B on each.");
+}
+
+// As many passes as devices keeps every device busy; a render under a
+// second is not worth the change.
+TEST(HintsTest, EnoughPassesOrAShortRenderAreQuiet) {
+  EXPECT_FALSE(TooFewPassesHint({.passes = 7,
+                                 .devices = 7,
+                                 .render = duration<double>(30.0),
+                                 .announced = {7}})
+                   .has_value());
+  EXPECT_FALSE(TooFewPassesHint({.passes = 1,
+                                 .devices = 7,
+                                 .render = duration<double>(0.5),
+                                 .announced = {7}})
+                   .has_value());
+}
+
+// Films of 2 s, nearly all of it receiving them, among 4 render nodes
+// within 10% of the coordinator's time need T = 80 s, beyond the 60 s it
+// was held at: a run of several frames is told to render as a render farm.
+TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheNetwork) {
+  const std::optional<Hint> hint = FilmIntervalHint({
+      .render_node = "render-02",
+      .film = duration<double>(2.0),
+      .fold = duration<double>(0.1),
+      .wanted = duration<double>(80.0),
+      .render_nodes = 4,
+      .longest = duration<double>(60.0),
+      .budget = 0.1,
+      .frames = 24,
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->rule, "film-interval");
+  EXPECT_EQ(hint->render_node, "render-02");
+  ASSERT_EQ(hint->figures.size(), 4U);
+  EXPECT_EQ(hint->figures.at(0).name, "film_seconds");
+  EXPECT_EQ(hint->figures.at(0).value, 2.0);
+  EXPECT_EQ(hint->figures.at(1).name, "fold_seconds");
+  EXPECT_EQ(hint->figures.at(1).value, 0.1);
+  EXPECT_EQ(hint->figures.at(2).name, "film_interval_wanted_seconds");
+  EXPECT_EQ(hint->figures.at(2).value, 80.0);
+  EXPECT_EQ(hint->figures.at(3).name, "render_nodes");
+  EXPECT_EQ(hint->figures.at(3).value, 4.0);
+  EXPECT_EQ(hint->finding,
+            "render-02's films took 2.00 s each from the coordinator's grant "
+            "to their fold, 95% of it receiving them: "
+            "keeping the films of 4 render nodes within 10% of the "
+            "coordinator's time needs a film interval of 80 s, beyond the "
+            "longest, 60 s, at which it was held.");
+  EXPECT_EQ(hint->remedy,
+            "Render the frames as a render farm: split them across machines, "
+            "or smaller clusters, each rendering frames of its own with "
+            "--frames=A..B.");
+}
+
+// Films whose time went mostly to folding them say so; a run of one frame
+// is told how many render nodes keep the films within the budget: 4 × 60 s
+// / 80 s, 3 of them.
+TEST(HintsTest, AFilmIntervalHeldAtTheLongestFiresForTheFold) {
+  const std::optional<Hint> hint = FilmIntervalHint({
+      .render_node = "render-02",
+      .film = duration<double>(2.0),
+      .fold = duration<double>(1.5),
+      .wanted = duration<double>(80.0),
+      .render_nodes = 4,
+      .longest = duration<double>(60.0),
+      .budget = 0.1,
+      .frames = 1,
+  });
+  ASSERT_TRUE(hint.has_value());
+  EXPECT_EQ(hint->finding,
+            "render-02's films took 2.00 s each from the coordinator's grant "
+            "to their fold, 75% of it folding them: keeping the films of 4 "
+            "render nodes within 10% of the coordinator's time needs a film "
+            "interval of 80 s, beyond the longest, 60 s, at which it was "
+            "held.");
+  EXPECT_EQ(hint->remedy,
+            "Join fewer render nodes to --cluster: at most 3 keep the films "
+            "within 10% of the coordinator's time.");
+}
+
+// A film interval within the longest is the budget kept; no film measured
+// is no finding.
+TEST(HintsTest, AFilmIntervalWithinTheLongestIsQuiet) {
+  EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
+                                 .film = duration<double>(0.3),
+                                 .fold = duration<double>(0.0),
+                                 .wanted = duration<double>(12.0),
+                                 .render_nodes = 4,
+                                 .longest = duration<double>(60.0),
+                                 .budget = 0.1,
+                                 .frames = 1})
+                   .has_value());
+  EXPECT_FALSE(FilmIntervalHint({.render_node = "render-02",
+                                 .film = duration<double>(0.0),
+                                 .fold = duration<double>(0.0),
+                                 .wanted = duration<double>(80.0),
+                                 .render_nodes = 4,
+                                 .longest = duration<double>(60.0),
+                                 .budget = 0.1,
+                                 .frames = 1})
+                   .has_value());
+}
+
+TEST(HintsTest, ALineIndentsItsRemedyUnderItsFinding) {
+  const Hint hint{
+      .rule = "cpu-limit",
+      .render_node = {},
+      .figures = {},
+      .finding = "the limit held umbra back.",
+      .remedy = "Give it more:\npodman run --cpus=32 ...",
+  };
+  EXPECT_EQ(HintLine(hint),
+            "hint: the limit held umbra back.\n      Give it more:\n"
+            "      podman run --cpus=32 ...");
+}
+
+// The run writes a finding once, though each frame measures it anew.
+TEST(HintsTest, AFindingIsTheSameForTheSameRuleAndRenderNode) {
+  Hint first;
+  first.rule = "network-buffer";
+  first.render_node = "render02";
+  Hint again = first;
+  again.figures = {{.name = "film_wait_seconds", .value = 3.0}};
+  Hint other = first;
+  other.render_node = "render03";
+  EXPECT_TRUE(IsSameFinding(first, again));
+  EXPECT_FALSE(IsSameFinding(first, other));
+}
+
+}  // namespace
+}  // namespace umbra::render

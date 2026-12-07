@@ -4,21 +4,27 @@
 
 The release image (docker/release.Dockerfile) runs umbra as user and group
 65532, from /work, with ``--help`` as its default command. Its file system
-holds umbra's tree under /opt/umbra and the Ubuntu libraries it needs, with
-no shell, no package manager and no other program.
+holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
+libraries it needs, with no shell, no package manager and no other program.
+The amd64 image carries the GPU module; the arm64 image has none, since CUDA
+is not built for arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md).
 
 The contract is read from the image configuration and from the file system of
 a container created from it. umbra then runs with no network: with no
-argument, ``version --build-options``, ``devices`` (where the GPU module must
-load, though without a GPU it finds no device) and ``render``. It needs
-docker, and pulls the image when docker does not have it.
+argument, ``version --build-options``, ``devices`` (where, on amd64, the GPU
+module must load, though without a GPU it finds no device) and ``render`` of
+the repository's Cornell box, mounted read-only, into /work.
+The image is one platform image, which runs on a machine of its
+architecture. It needs docker, and pulls the image when docker does not have
+it.
 
-Usage: python3 -m forge release-image IMAGE
+Usage: python3 -m forge release --image IMAGE
 """
 
 import argparse
 from collections.abc import Callable, Sequence
 import json
+import pathlib
 import re
 import subprocess
 import sys
@@ -27,6 +33,9 @@ import tarfile
 from forge import github
 
 UID = 65532
+# The repository's example scenes, and where the image sees them.
+EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
+SCENES = "/examples"
 USER = f"{UID}:{UID}"
 CONFIG = {
     "User": USER,
@@ -38,11 +47,15 @@ CONFIG = {
 OWNED = ("work", "home/umbra")
 REQUIRED = (
     "opt/umbra/bin/umbra",
-    "opt/umbra/lib/libumbra-gpu.so",
     "opt/umbra/share/licenses/umbra/LICENSE",
+    "opt/umbra/share/source/FFmpeg.tar.gz",
+    "usr/share/bash-completion/completions/umbra",
     "etc/passwd",
     "etc/group",
 )
+GPU_MODULE = "opt/umbra/lib/libumbra-gpu.so"
+# The architectures, as docker names them, whose image has the GPU module.
+GPU_ARCHES = ("amd64",)
 PROGRAM = re.compile(r"^(usr/)?s?bin/.")
 # A shell or package manager program, matched on files only: base-files
 # ships /etc/dpkg/origins, the vendor of the release, which is no program.
@@ -90,6 +103,13 @@ def ensure_local(image: str) -> None:
     )
     if present.returncode:
         docker("pull", "--quiet", image)
+
+
+def architecture(image: str) -> str:
+    """Returns the architecture of the image, as docker names it."""
+    return docker(
+        "image", "inspect", "--format", "{{.Architecture}}", image
+    ).strip()
 
 
 def config_errors(image: str) -> list[str]:
@@ -150,9 +170,20 @@ def file_system(image: str) -> dict[str, tarfile.TarInfo]:
     return export(image, lambda path: False)[0]
 
 
-def file_system_errors(entries: dict[str, tarfile.TarInfo]) -> list[str]:
-    """Returns how the image's file system breaks the contract."""
+def file_system_errors(
+    entries: dict[str, tarfile.TarInfo], arch: str
+) -> list[str]:
+    """Returns how the image's file system breaks the contract.
+
+    Args:
+        entries: The entries of the file system, by path.
+        arch: The architecture of the image, as docker names it.
+    """
     errors = []
+    if arch in GPU_ARCHES and GPU_MODULE not in entries:
+        errors.append(f"the {arch} image has no /{GPU_MODULE}")
+    if arch not in GPU_ARCHES and GPU_MODULE in entries:
+        errors.append(f"the {arch} image has a GPU module, /{GPU_MODULE}")
     programs = sorted(path for path in entries if PROGRAM.match(path))
     if programs:
         errors.append("the image has programs: " + " ".join(programs))
@@ -194,13 +225,28 @@ def shell_runs(image: str) -> bool:
     )
 
 
-def umbra(image: str, *args: str) -> str | None:
+def umbra(image: str, *args: str, mounts: Sequence[str] = ()) -> str | None:
     """Runs umbra in the image with no network, echoing its output.
+
+    Args:
+        image: The image, in docker.
+        *args: umbra's arguments.
+        mounts: docker's ``--volume`` values for the container.
 
     Returns:
         Its standard output, or None when it fails.
     """
-    command = ["docker", "run", "--rm", "--network", "none", image, *args]
+    volumes = [option for mount in mounts for option in ("--volume", mount)]
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        *volumes,
+        image,
+        *args,
+    ]
     shown = " ".join(["umbra", *args])
     print(f"+ {shown}", file=sys.stderr, flush=True)
     result = subprocess.run(
@@ -214,18 +260,26 @@ def umbra(image: str, *args: str) -> str | None:
     return result.stdout
 
 
-def starts(image: str) -> bool:
-    """Returns whether umbra starts in the image and loads the GPU module."""
+def starts(image: str, arch: str) -> bool:
+    """Returns whether umbra starts in the image.
+
+    Args:
+        image: The image, in docker.
+        arch: Its architecture: where it has the GPU module, umbra must load
+            it.
+    """
     for args in ((), ("version", "--build-options")):
         if umbra(image, *args) is None:
             return False
     devices = umbra(image, "devices")
     if devices is None:
         return False
-    if GPU_MODULE_ERROR.search(devices):
+    if arch in GPU_ARCHES and GPU_MODULE_ERROR.search(devices):
         github.error("the GPU module does not load in the image")
         return False
-    return umbra(image, "render") is not None
+    scene = f"{SCENES}/cornell_box.usda"
+    mount = f"{EXAMPLES}:{SCENES}:ro"
+    return umbra(image, "render", scene, mounts=[mount]) is not None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -242,11 +296,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("image", help="the image, in docker or in its registry")
     image = parser.parse_args(argv).image
     ensure_local(image)
-    errors = config_errors(image) + file_system_errors(file_system(image))
+    arch = architecture(image)
+    print(f"{image}: linux/{arch}", flush=True)
+    errors = config_errors(image) + file_system_errors(file_system(image), arch)
     if shell_runs(image):
         errors.append("/bin/sh runs in the image")
     for message in errors:
         github.error(message)
     if errors:
         return 1
-    return 0 if starts(image) else 1
+    return 0 if starts(image, arch) else 1

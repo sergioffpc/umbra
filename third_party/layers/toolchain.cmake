@@ -8,7 +8,19 @@
 set(UMBRA_LLVM_PARALLEL_LINK_JOBS 2 CACHE STRING
     "Concurrent link jobs in the LLVM build; links of the shared libraries need several GB each")
 
-set(umbra_llvm_triple x86_64-unknown-linux-gnu)
+# The toolchain targets the processor it is built on, natively
+# (docs/adr/0029-linux-arm64-is-a-native-target.md): its triple names the
+# directories of the runtimes, and config/llvm-project.cmake takes it, and
+# the backends to build, from UMBRA_LLVM_TRIPLE.
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(umbra_llvm_triple x86_64-unknown-linux-gnu)
+elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  set(umbra_llvm_triple aarch64-unknown-linux-gnu)
+else()
+  message(FATAL_ERROR
+          "the toolchain layer targets x86_64 and aarch64 only (found "
+          "${CMAKE_SYSTEM_PROCESSOR})")
+endif()
 file(STRINGS "${UMBRA_THIRD_PARTY_DIR}/llvm-project/cmake/Modules/LLVMVersion.cmake"
      umbra_llvm_major REGEX "set\\(LLVM_VERSION_MAJOR [0-9]+\\)")
 string(REGEX MATCH "[0-9]+" umbra_llvm_major "${umbra_llvm_major}")
@@ -21,6 +33,7 @@ set(umbra_llvm_runtime_dirs
 umbra_add_dependency(llvm-project
   SOURCE_SUBDIR llvm
   CMAKE_ARGS
+    "-DUMBRA_LLVM_TRIPLE=${umbra_llvm_triple}"
     -C "${CMAKE_CURRENT_LIST_DIR}/../config/llvm-project.cmake"
     "-DLLVM_PARALLEL_LINK_JOBS=${UMBRA_LLVM_PARALLEL_LINK_JOBS}"
     "-DBOOTSTRAP_LLVM_PARALLEL_LINK_JOBS=${UMBRA_LLVM_PARALLEL_LINK_JOBS}"

@@ -1,0 +1,95 @@
+# delegate
+
+umbra's render delegate, through which a render node renders as a Hydra
+renderer (see `docs/adr/0012-umbra-is-a-hydra-renderer.md`,
+`docs/adr/0035-only-the-render-node-renders.md`): its prims convert what
+they sync into host copies, which it commits to every device of the render
+node (`docs/adr/0013-devices-render-from-their-own-memory.md`), and it
+renders each render product through a render pass of its own, its passes
+handed out by the coordinator and its films going back to it as partial
+films. No OpenUSD type leaves it. It merges, denoises and writes nothing:
+the coordinator does. It keeps the frame's figures, which the render node
+reports, in `render`'s types (`src/render/README.md`).
+
+It derives from Hydra's classes, so it is built as the bridges are, with
+RTTI and exceptions, and catches every exception at its edge
+(`docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md`). It includes
+OpenUSD's headers; what can fail on OpenUSD's side goes through the OpenUSD
+bridge, `umbra::ext::usd`, which opens its stage.
+
+Public headers (`include/umbra/delegate/`):
+
+- `session.h`: the API a render node opens: `OpenSession` opens a stage
+  into a `Session`, which syncs it frame by frame on the host, one frame
+  ahead of the devices, and renders each frame on them once committed.
+  `ReadRenderPlan` reads what a render writes before anything slow.
+- `node_stage.h`: a render node's stage, the remote module's `NodeStage`
+  (`include/umbra/remote/render_node.h`) over a `Session` that takes its
+  passes from the coordinator and writes nothing, which `umbra join`
+  opens. It lives here, so that the render node's service in `remote`
+  holds no Hydra.
+- `render_settings.h`: the render settings the render uses, as the delegate
+  reads them from the stage, whose render products and render vars are the
+  render module's types (`include/umbra/render/render_product.h`).
+
+Sources (`src/delegate/`):
+
+- `session.cc`: the session: the stage, the scene indices from it to the
+  render index, and the render index on the delegate.
+- `device_lines.h`: the debug lines that break a phase down by device: each
+  device's commit.
+- `hydra.h`: the render delegate, which creates the prims, chooses the
+  shutter and the dicing view, places the lights, and commits.
+- `render_task.h`: the task that runs in HdEngine::Execute: it syncs, then
+  gives the frame in progress what the commit gave, has each product's
+  render pass prepare it, into the render buffers it creates for the
+  frame, and holds the frame for the devices.
+- `frames_in_progress.h`: the frames in progress, two at most, the one the
+  devices render and the one synced ahead, and the one owner of each from
+  its sync to its finish: its change set and the host copies it views,
+  which it frees once every device has committed it, its render settings,
+  its render passes and render buffers, and its statistics. The session
+  and the render task reach a frame only through it.
+- `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
+  `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
+  rprims of the types umbra does not take, which are only counted.
+- `mesh.h`, `instancer.h`, `light.h`, `material.h`: the prims' sync into
+  their host copies (`host_copy.h`).
+- `gf.h`: Gf's vectors, quaternions and matrices as the numbers the host
+  copies hold: their components, or Imath's types (`ImathOf`), which the
+  delegate converts what Hydra hands over to and computes with past that
+  read (docs/adr/0019-imath-is-the-math-framework.md).
+- `meters.h`: lengths in the stage's units in meters, as the host copies
+  hold them.
+- `scene_index.h`: a prim's data source in the terminal scene index, for
+  what the scene delegate API does not give.
+- `commit.h`, `views.h`: the commit of the host copies to the devices, as
+  the change set, checked before any device commits it when the device
+  component logs at debug level (`include/umbra/device/change_set_check.h`).
+- `ledger.h`: what the devices hold after a commit, which the next one
+  starts from: a held table per kind of prim, by key, with dense ids, and
+  the change set check when the device component logs at debug level.
+- `commit_cameras.h`, `commit_textures.h`, `commit_materials.h`,
+  `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
+  of each kind, from the synced prims and the ledger.
+- `commit_products.h`: the render products the render settings commit, as
+  the coordinator writes them.
+- `commit_warnings.h`: the warnings of the commits, each logged once.
+- `commit_description.h`: the debug description of a commit.
+- `render_pass.h`: the render pass and the render buffers; it prepares a
+  product's render, its counter fed by the coordinator's blocks and its
+  devices' films taken as partial films, which its render buffers hold as
+  each is merged.
+- `frame_render.h`: the render of a frame's products on every device at
+  once, each device moving to the next product as it finds no pass left,
+  and going back to one it left that is given passes later,
+  frames one after another, and each product finished in order on the
+  host; a device that fails halts the render.
+- `ies_profile.h`, `ies_tilt.h`: IES profiles and their TILT data.
+- `motion.h`, `motion_samples.h`: motion within the shutter.
+- `subdivision.h`, `dicing.h`: the refinement of subdivision surfaces
+  through OpenSubdiv, diced to the dicing rate for the view of the active
+  camera (`docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md`).
+- `sync_counter.h`: the phase the prims count their syncs into, and the
+  work of each type of prim and of the dicings, summed across threads.
+- `sync_lines.h`: the debug lines of loading the stage and of the sync.

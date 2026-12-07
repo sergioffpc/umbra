@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Dependabot keeps the GitHub Actions up to date. Submodules are bumped by the
-# submodules workflow instead: Dependabot moves a submodule to the head of a
-# branch, while Umbra pins release tags.
+# Dependabot keeps the GitHub Actions and the Ubuntu base image up to date.
+# Submodules are bumped by the submodules workflow instead: Dependabot moves a
+# submodule to the head of a branch, while Umbra pins release tags.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -11,6 +11,25 @@ updates:
     schedule:
       interval: weekly
     # Dependabot appends the colon: "build(deps): bump ...".
+    commit-message:
+      prefix: build(deps)
+    labels:
+      - dependencies
+
+  # The Ubuntu image that docker/toolchain.Dockerfile starts from, pinned by
+  # digest: Dependabot moves the digest when the tag is republished. Moving
+  # to another Ubuntu release is a deliberate change, so new tags are
+  # ignored. The internal images are pinned by the workflows that build on
+  # them, not here.
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: ubuntu
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
     commit-message:
       prefix: build(deps)
     labels:

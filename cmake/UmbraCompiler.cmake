@@ -8,18 +8,34 @@
 #     compiler-rt and libunwind, linked with lld: no GCC runtime library;
 #   - the LLVM binary tools (llvm-ar, llvm-ranlib, llvm-nm), required to
 #     archive the LTO bitcode of the static modules;
-#   - no exceptions and no RTTI (umbra_add_ext_module re-enables both);
-#   - every build type targets UMBRA_ARCH and uses the same floating-point
-#     flags, so Debug and Release compute identical results;
+#   - no exceptions and no RTTI (the bridges and the render delegate
+#     re-enable both, through umbra_enable_exceptions);
+#   - every build type targets UMBRA_ARCH, the one baseline of the target
+#     the build runs on, and uses the same floating-point flags, so Debug
+#     and Release compute identical results;
 #   - Release adds -O3 (CMake's default), full LTO, whole-program vtables,
 #     hidden visibility, no semantic interposition and no PLT;
+#   - hidden visibility tells LTO that a class is whole inside umbra, so
+#     whole-program vtables devirtualize its virtual calls, and gives its
+#     type_info a copy of umbra's own. Both are wrong for the classes of a
+#     third-party library, whose shared objects hold subclasses umbra never
+#     sees and the type_info that libc++ compares by address. The bridges
+#     and the render delegate, the only code that includes third-party
+#     headers, keep the default visibility (umbra_enable_exceptions), as
+#     Debug does; the rest of umbra keeps both for its own classes;
 #   - Release keeps the frame pointers, including in leaf functions, so that
 #     profilers (perf) unwind call stacks cheaply and reliably; the cost is
 #     about 1%, and the major Linux distributions build this way too;
 #   - source paths in __FILE__ and std::source_location are relative to the
-#     repository ("src/gpu/module.cc"), as trace lines show them;
+#     repository ("src/device/gpu/module.cc"), as trace lines show them;
 #   - UMBRA_TIME_TRACE writes a -ftime-trace JSON file per translation unit
-#     next to its object file.
+#     next to its object file;
+#   - ccache, when the build finds it, launches the C++ and CUDA compilers,
+#     unless the configure names another launcher. A file compiled before
+#     with the same source, flags and compiler is then taken from its cache
+#     instead of compiled again; the repository-relative source paths above
+#     keep those hits across build trees. The image carries it; a build
+#     without it compiles every file as usual.
 #
 # The settings apply through umbra_apply_compiler_settings(<target>), called
 # by the helpers in UmbraModules.cmake.
@@ -32,9 +48,50 @@ if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
           "build inside the devcontainer")
 endif()
 
-set(UMBRA_ARCH "x86-64-v3" CACHE STRING
-    "Target architecture (-march) of every build type")
+# The two targets of docs/adr/0029-linux-arm64-is-a-native-target.md, each
+# built natively, with one baseline each, chosen by the processor the build
+# runs on:
+#
+#   amd64  -march=x86-64-v3: the ISA level with AVX2, FMA and BMI2;
+#   arm64  -mcpu=apple-m2: the M2's ISA, Armv8.6-A with the extensions of its
+#          cores (FP16, DotProd, BF16, I8MM, SHA3 and AES among them), and
+#          its scheduling model, as -mtune would.
+#
+# UMBRA_ARCH_FLAG is the flag that takes UMBRA_ARCH. UMBRA_ARCH_BASELINE is
+# the value of that flag that every CPU of the target runs, the one the CPU
+# check is compiled for (apps/umbra/cpu_check.cc).
+if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+  set(UMBRA_ARCH_FLAG -march)
+  set(UMBRA_ARCH_BASELINE x86-64)
+  set(umbra_default_arch x86-64-v3)
+elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
+  set(UMBRA_ARCH_FLAG -mcpu)
+  set(UMBRA_ARCH_BASELINE generic)
+  set(umbra_default_arch apple-m2)
+else()
+  message(FATAL_ERROR
+          "umbra targets x86_64 and aarch64 only (found "
+          "${CMAKE_SYSTEM_PROCESSOR})")
+endif()
+set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
+    "Target architecture (${UMBRA_ARCH_FLAG}) of every build type")
 option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
+
+# ccache hashes the compiler's flags but not the files they name, and the
+# sanitizer presets compile with -fsanitize-ignorelist: an entry added to
+# sanitizers/ubsan_ignorelist.txt would leave the cached objects, compiled
+# without it, in use. extra_files_to_hash puts the file's content in every
+# object's key.
+find_program(UMBRA_CCACHE ccache)
+if(UMBRA_CCACHE)
+  foreach(language IN ITEMS CXX CUDA)
+    if(NOT DEFINED CMAKE_${language}_COMPILER_LAUNCHER)
+      set(CMAKE_${language}_COMPILER_LAUNCHER
+          "${UMBRA_CCACHE}"
+          "extra_files_to_hash=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
+    endif()
+  endforeach()
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -61,7 +118,7 @@ function(umbra_apply_compiler_settings target)
     -stdlib=libc++
     -fno-exceptions
     -fno-rtti
-    -march=${UMBRA_ARCH}
+    ${UMBRA_ARCH_FLAG}=${UMBRA_ARCH}
     -fno-math-errno
     -ffp-contract=on
     -fno-trapping-math
@@ -71,10 +128,15 @@ function(umbra_apply_compiler_settings target)
       -fvisibility=hidden -fvisibility-inlines-hidden
       -fno-semantic-interposition -fno-plt
       -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer>)
+  # A build ID in every binary, which lld leaves out unless asked: the crash
+  # report names each object's (apps/umbra/crash_report.h), so that
+  # a report is symbolized with the debug info of the very build it came
+  # from.
   target_link_options(${target} PRIVATE
     -stdlib=libc++
     -rtlib=compiler-rt
     -unwindlib=libunwind
     -fuse-ld=lld
+    -Wl,--build-id
     $<$<CONFIG:Release>:-flto=full -fwhole-program-vtables>)
 endfunction()

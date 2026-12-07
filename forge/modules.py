@@ -4,9 +4,13 @@
 
 CMake accepts cycles between static libraries, so this checks the graph that
 the debug configure writes with --graphviz, in build/graph/. Every edge of the
-graph is printed, and a cycle is reported with the targets along it.
+graph is printed, and a cycle is reported with the targets along it. It also
+checks that no module reaches a target it must stay apart from: the
+coordinator is no Hydra renderer and has no devices of its own
+(docs/adr/0035-only-the-render-node-renders.md), so it reaches neither
+Hydra's libraries nor the render delegate nor a device's backend.
 
-Usage: python3 -m forge modules
+Usage: python3 -m forge lint --only modules
 """
 
 import argparse
@@ -21,6 +25,21 @@ GRAPH = "build/graph/umbra.dot"
 EDGE = re.compile(
     r'^\s*"node[0-9]+" -> "node[0-9]+".*// (?P<source>.+) -> (?P<target>.+)$'
 )
+
+
+# The targets each module must not reach, directly or through others.
+APART: dict[str, tuple[str, ...]] = {
+    "umbra_coordinator": (
+        "hd",
+        "hdsi",
+        "hdx",
+        "hf",
+        "usdImaging",
+        "umbra_delegate",
+        "umbra_device_cpu",
+        "umbra_device_gpu",
+    ),
+}
 
 
 def edges(dot: str) -> list[tuple[str, str]]:
@@ -69,6 +88,29 @@ def find_cycle(pairs: Iterable[tuple[str, str]]) -> list[str]:
     return []
 
 
+def reached(pairs: Iterable[tuple[str, str]], root: str) -> set[str]:
+    """Returns the targets `root` depends on, directly or through others.
+
+    Args:
+        pairs: The edges, from a target to a target it depends on.
+        root: The target whose dependencies to follow.
+
+    Returns:
+        Every target reachable from `root`, without `root` itself.
+    """
+    successors: dict[str, list[str]] = {}
+    for source, target in pairs:
+        successors.setdefault(source, []).append(target)
+    seen: set[str] = set()
+    pending = list(successors.get(root, []))
+    while pending:
+        target = pending.pop()
+        if target not in seen and target != root:
+            seen.add(target)
+            pending.extend(successors.get(target, []))
+    return seen
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Configures the debug preset and checks its target graph.
 
@@ -76,8 +118,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments without the program name; there are none.
 
     Returns:
-        The process exit status: 0 when the graph is acyclic, the configure's
-        status when it fails, and 1 on a cycle.
+        The process exit status: 0 when the graph is acyclic and every module
+        stays apart from what APART says, the configure's status when it
+        fails, and 1 on a cycle or a module that reaches what it must not.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
@@ -100,4 +143,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
     print("The target graph is acyclic.")
-    return 0
+    status = 0
+    for module, apart in APART.items():
+        crossed = " ".join(sorted(reached(pairs, module) & set(apart)))
+        if crossed:
+            github.error(
+                f"{module} reaches {crossed}, which it must not",
+                title="Module boundary",
+            )
+            status = 1
+    return status

@@ -1,0 +1,539 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How the coordinator sums up a frame from what it measured and what its
+// render nodes sent. What each part says is in
+// include/umbra/coordinator/frame_report.h.
+//
+// 1. The hints: the coordinator's own frame statistics, its peak RSS, its
+//    frame's time and each product's write, read with its system; each
+//    render node's figures made into frame statistics of its own, its sync,
+//    commit and peak RSS over its span, read with its system and its load,
+//    each hint then naming it; each connection's link, the devices' render
+//    time and film wait against the smaller ceiling of the two kernels';
+//    each render node's films against the coordinator's budget for them,
+//    when its T was held at the longest; and the frame's passes against
+//    the devices it fit.
+// 2. The line of the report: the objects of the frame statistics as
+//    include/umbra/render/report_json.h writes them, one owner for each
+//    object.
+
+#include "umbra/coordinator/frame_report.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "umbra/cluster/tcp_transport.h"
+#include "umbra/coordinator/film_interval.h"
+#include "umbra/core/number_format.h"
+#include "umbra/core/plural.h"
+#include "umbra/core/system_figures.h"
+#include "umbra/device/device.h"
+#include "umbra/ext/json/json.h"
+#include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/hints.h"
+#include "umbra/render/report_json.h"
+
+namespace umbra::coordinator {
+namespace {
+
+using ::umbra::ext::json::Array;
+using ::umbra::ext::json::Member;
+using ::umbra::ext::json::Object;
+using ::umbra::ext::json::Value;
+using ::umbra::render::SecondsOf;
+
+// The coordinator's figures of `report` as frame statistics, for the hints
+// about its own machine: its time, its peak RSS and each product's write.
+render::FrameStatistics CoordinatorStatisticsOf(const FrameReport& report) {
+  render::FrameStatistics frame;
+  frame.frame = report.time_code;
+  frame.time = report.time;
+  frame.peak_rss_bytes = report.peak_rss_bytes;
+  for (const ProductReport& product : report.products) {
+    render::ProductStatistics& statistics = frame.products.emplace_back();
+    statistics.file = product.file;
+    statistics.write = product.write;
+  }
+  return frame;
+}
+
+// `figures`, a render node's, as frame statistics, for the hints about its
+// machine: its span, its peak RSS, its sync and its commit.
+render::FrameStatistics NodeStatisticsOf(
+    const remote::RenderNodeFigures& figures) {
+  render::FrameStatistics frame;
+  frame.time = figures.time;
+  frame.peak_rss_bytes = figures.peak_rss_bytes;
+  frame.sync = figures.sync;
+  frame.commit.time = figures.commit;
+  return frame;
+}
+
+// Its devices' time rendering the frame, summed.
+render::PhaseTime RenderingOf(const remote::RenderNodeFigures& figures) {
+  render::PhaseTime rendering{};
+  for (const remote::DeviceFigures& device : figures.devices) {
+    for (const remote::DeviceProductFigures& product : device.products) {
+      rendering += product.time;
+    }
+  }
+  return rendering;
+}
+
+// The smaller of the ceilings that are known; none when neither is.
+std::optional<std::uint64_t> SmallerOf(std::optional<std::uint64_t> one,
+                                       std::optional<std::uint64_t> other) {
+  if (!one.has_value()) {
+    return other;
+  }
+  if (!other.has_value()) {
+    return one;
+  }
+  return std::min(*one, *other);
+}
+
+// The connection of `node`, which sent `figures`, as the network rules
+// read it.
+render::NodeLink LinkOf(const RenderNodeFrame& node,
+                        const remote::RenderNodeFigures& figures) {
+  return {
+      .render_node = node.host,
+      .rendering = RenderingOf(figures),
+      .film_wait = figures.film_wait,
+      .received_bytes = node.measures.received_bytes,
+      .segments_sent = node.measures.segments_sent,
+      .segments_retransmitted = node.measures.segments_retransmitted,
+      .buffer_wanted = static_cast<std::uint64_t>(cluster::kBufferBytes),
+      .buffer_ceiling = SmallerOf(figures.send_buffer_ceiling,
+                                  node.measures.receive_buffer_ceiling),
+  };
+}
+
+// The hints about `node`'s machine and its connection, each naming it.
+std::vector<render::Hint> NodeHintsOf(const RenderNodeFrame& node) {
+  std::vector<render::Hint> hints;
+  if (!node.figures.has_value()) {
+    return hints;
+  }
+  const remote::RenderNodeFigures& figures = *node.figures;
+  const render::HintContext context{
+      .system = figures.system,
+      .load = figures.load,
+      .scene_file_system = figures.scene_file_system,
+      .product_file_systems = {},
+  };
+  for (render::Hint& hint :
+       render::HintsOf(NodeStatisticsOf(figures), context)) {
+    hint.render_node = node.host;
+    hints.push_back(std::move(hint));
+  }
+  for (render::Hint& hint : render::LinkHintsOf(LinkOf(node, figures))) {
+    hints.push_back(std::move(hint));
+  }
+  return hints;
+}
+
+// The film-interval hint of `node`, in a run of `frames` frames: its films
+// against the coordinator's budget, when its T was held at the longest.
+std::optional<render::Hint> FilmIntervalHintOf(const RenderNodeFrame& node,
+                                               std::uint64_t frames) {
+  const NodeMeasures& measures = node.measures;
+  if (!measures.film_interval_held.has_value() ||
+      !measures.film_seconds.has_value()) {
+    return std::nullopt;
+  }
+  const FilmInterval& held = *measures.film_interval_held;
+  return render::FilmIntervalHint({
+      .render_node = node.host,
+      .film = render::PhaseTime(*measures.film_seconds),
+      .fold = render::PhaseTime(measures.film_fold_seconds.value_or(0.0)),
+      .wanted = held.wanted,
+      .render_nodes = held.render_nodes,
+      .longest = kLongestFilmInterval,
+      .budget = kFilmBudget,
+      .frames = frames,
+  });
+}
+
+// The devices of `node` the frame fit: as its kCommitted said or, when the
+// frame ended before that reached the coordinator, as its own figures say;
+// none when it sent neither.
+std::optional<std::uint64_t> DevicesFitOf(const RenderNodeFrame& node) {
+  if (node.fit.has_value()) {
+    return *node.fit;
+  }
+  if (!node.figures.has_value()) {
+    return std::nullopt;
+  }
+  return static_cast<std::uint64_t>(
+      std::ranges::count(node.figures->devices, render::CommitFit::kFits,
+                         &remote::DeviceFigures::fit));
+}
+
+// The frame's passes against the devices it fit, over every render node
+// that committed it. A render node still committing when another rendered
+// the last pass counts: its devices would have had none either.
+render::PassSpread SpreadOf(const FrameReport& report) {
+  render::PassSpread spread{
+      .passes = 0,
+      .devices = 0,
+      .render = report.render,
+      .announced = {},
+  };
+  for (const ProductReport& product : report.products) {
+    spread.passes += product.samples_per_pixel;
+  }
+  for (const RenderNodeFrame& node : report.render_nodes) {
+    if (const auto fit = DevicesFitOf(node); fit.has_value()) {
+      spread.devices += *fit;
+      spread.announced.push_back(node.devices.size());
+    }
+  }
+  return spread;
+}
+
+// The name of `fit` in the report.
+std::string_view FitName(render::CommitFit fit) {
+  return fit == render::CommitFit::kFits ? "fits" : "sat_out";
+}
+
+// A device's part of the frame on a render node: its name and kind, its
+// fit, its commit, its passes and render of each product, and its time
+// waiting for work.
+Value DeviceOf(const remote::DeviceFigures& device,
+               const std::vector<remote::NodeDevice>& joined) {
+  const auto found =
+      std::ranges::find(joined, device.name, &remote::NodeDevice::name);
+  std::uint64_t passes = 0;
+  Array products;
+  products.reserve(device.products.size());
+  for (const remote::DeviceProductFigures& product : device.products) {
+    passes += product.passes;
+    products.emplace_back(Object{
+        {.name = "passes", .value = product.passes},
+        {.name = "seconds", .value = SecondsOf(product.time)},
+        {.name = "waiting_seconds", .value = SecondsOf(product.waiting)},
+    });
+  }
+  return Object{
+      {.name = "name", .value = device.name},
+      {
+          .name = "kind",
+          .value = found == joined.end()
+                       ? Value()
+                       : Value(device::DeviceKindName(found->kind)),
+      },
+      {.name = "fit", .value = FitName(device.fit)},
+      {
+          .name = "commit",
+          .value = render::DeviceCommitOf({
+              .name = device.name,
+              .figures = device.commit,
+              .fit = device.fit,
+          }),
+      },
+      {.name = "passes", .value = passes},
+      {.name = "products", .value = std::move(products)},
+      {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
+  };
+}
+
+// The state of a render node's machine over the frame.
+Value SystemOf(const core::SystemFigures& system) {
+  return Object{
+      {.name = "major_faults", .value = system.major_faults},
+      {
+          .name = "memory_stalled_seconds",
+          .value = system.memory_stalled.has_value()
+                       ? Value(system.memory_stalled->count())
+                       : Value(),
+      },
+      {
+          .name = "memory_limit_bytes",
+          .value = system.memory_limit.has_value() ? Value(*system.memory_limit)
+                                                   : Value(),
+      },
+      {.name = "memory_limit_reached", .value = system.memory_limit_reached},
+      {
+          .name = "cpu_limit",
+          .value =
+              system.cpu_limit.has_value() ? Value(*system.cpu_limit) : Value(),
+      },
+      {.name = "throttled_seconds", .value = system.throttled.count()},
+      {.name = "cpus", .value = system.cpus},
+  };
+}
+
+// The members of `node`'s entry: its number and host, then what the
+// coordinator measured of it: the passes and films folded, the bytes
+// received, the rate, the passes returned, its mean film interval and its
+// mean film cost, each null when it has none.
+Object MeasuresOf(const RenderNodeFrame& node) {
+  const NodeMeasures& measures = node.measures;
+  return Object{
+      {.name = "number", .value = node.number},
+      {.name = "host", .value = node.host},
+      {.name = "passes", .value = measures.passes},
+      {.name = "films", .value = measures.films},
+      {.name = "received_bytes", .value = measures.received_bytes},
+      {
+          .name = "rate",
+          .value = measures.rate.has_value() ? Value(*measures.rate) : Value(),
+      },
+      {.name = "passes_returned", .value = measures.passes_returned},
+      {
+          .name = "film_interval_seconds",
+          .value = measures.film_interval_seconds.has_value()
+                       ? Value(*measures.film_interval_seconds)
+                       : Value(),
+      },
+      {
+          .name = "film_seconds",
+          .value = measures.film_seconds.has_value()
+                       ? Value(*measures.film_seconds)
+                       : Value(),
+      },
+  };
+}
+
+// A product of the frame: its file and pixels, its render's samples per
+// pixel and films folded, its denoise when it has one, and its write.
+Value ProductOf(const ProductReport& product) {
+  Object members{
+      {.name = "file", .value = product.file},
+      {.name = "pixels", .value = product.pixels},
+      {
+          .name = "render",
+          .value =
+              Object{
+                  {
+                      .name = "samples_per_pixel",
+                      .value = product.samples_per_pixel,
+                  },
+                  {.name = "films", .value = product.films},
+              },
+      },
+  };
+  if (product.denoise.has_value()) {
+    members.push_back(
+        {.name = "denoise", .value = render::DenoiseOf(*product.denoise)});
+  }
+  members.push_back({.name = "write", .value = render::WriteOf(product.write)});
+  return members;
+}
+
+// A render node that sent its figures of the frame, and those figures.
+struct Sent {
+  const RenderNodeFrame* node;
+  const remote::RenderNodeFigures* figures;
+};
+
+// The render nodes of `nodes` that sent their figures of the frame.
+std::vector<Sent> SentOf(const std::vector<RenderNodeFrame>& nodes) {
+  std::vector<Sent> sent;
+  for (const RenderNodeFrame& node : nodes) {
+    if (node.figures.has_value()) {
+      sent.push_back({.node = &node, .figures = &*node.figures});
+    }
+  }
+  return sent;
+}
+
+// "; <what> <value>, <render node>" of the render node of `sent` whose
+// figures `measure` reads largest, `format` writing the value; empty when
+// none sent figures.
+template <typename Measure, typename Format>
+std::string LargestOf(const std::vector<Sent>& sent, std::string_view what,
+                      const Measure& measure, const Format& format) {
+  const auto largest = std::ranges::max_element(
+      sent, {}, [&](const Sent& one) { return measure(*one.figures); });
+  if (largest == sent.end()) {
+    return {};
+  }
+  return std::format("; {} {}, {}", what, format(measure(*largest->figures)),
+                     largest->node->Name());
+}
+
+// Whether `device` rendered a pass of the frame.
+bool HasRendered(const remote::DeviceFigures& device) {
+  return std::ranges::any_of(device.products,
+                             [](const remote::DeviceProductFigures& product) {
+                               return product.passes > 0;
+                             });
+}
+
+// The devices of `sent` that rendered a pass of the frame.
+std::uint64_t DevicesThatRendered(const std::vector<Sent>& sent) {
+  std::uint64_t devices = 0;
+  for (const Sent& one : sent) {
+    devices += static_cast<std::uint64_t>(
+        std::ranges::count_if(one.figures->devices, HasRendered));
+  }
+  return devices;
+}
+
+// "; lost <render node>, ..." of the render nodes of `nodes` lost during
+// the frame; empty when none was.
+std::string LostOf(const std::vector<RenderNodeFrame>& nodes) {
+  std::string names;
+  for (const RenderNodeFrame& node : nodes) {
+    if (node.lost == RenderNodeFrame::Lost::kYes) {
+      names += (names.empty() ? "" : ", ") + node.Name();
+    }
+  }
+  return names.empty() ? names : "; lost " + names;
+}
+
+// The members of `node`'s entry past what the coordinator measured:
+// `figures`, its own, the load first when they hold it.
+Object FiguresOf(const remote::RenderNodeFigures& figures,
+                 const RenderNodeFrame& node) {
+  Array devices;
+  devices.reserve(figures.devices.size());
+  for (const remote::DeviceFigures& device : figures.devices) {
+    devices.push_back(DeviceOf(device, node.devices));
+  }
+  Object members;
+  if (figures.load.has_value()) {
+    members.push_back({.name = "load", .value = render::LoadOf(*figures.load)});
+  }
+  for (Member& member : Object{
+           {.name = "seconds", .value = SecondsOf(figures.time)},
+           {.name = "peak_rss_bytes", .value = figures.peak_rss_bytes},
+           {.name = "sync", .value = render::SyncOf(figures.sync)},
+           {.name = "commit_seconds", .value = SecondsOf(figures.commit)},
+           {.name = "devices", .value = std::move(devices)},
+           {.name = "film_wait_seconds", .value = SecondsOf(figures.film_wait)},
+           {.name = "system", .value = SystemOf(figures.system)},
+           {
+               .name = "scene_file_system",
+               .value = render::TextOrNull(figures.scene_file_system),
+           },
+       }) {
+    members.push_back(std::move(member));
+  }
+  return members;
+}
+
+}  // namespace
+
+std::string RenderNodeFrame::Name() const {
+  return std::format("render node {} ({})", number, host);
+}
+
+std::vector<render::Hint> ReportHints(const FrameReport& report) {
+  std::vector<render::Hint> hints =
+      render::HintsOf(CoordinatorStatisticsOf(report),
+                      {
+                          .system = report.system,
+                          .load = std::nullopt,
+                          .scene_file_system = {},
+                          .product_file_systems = report.product_file_systems,
+                      });
+  for (const RenderNodeFrame& node : report.render_nodes) {
+    std::ranges::move(NodeHintsOf(node), std::back_inserter(hints));
+    if (auto held = FilmIntervalHintOf(node, report.run_frames)) {
+      hints.push_back(*std::move(held));
+    }
+  }
+  if (auto too_few = render::TooFewPassesHint(SpreadOf(report))) {
+    hints.push_back(*std::move(too_few));
+  }
+  return hints;
+}
+
+std::string SummaryLine(const FrameReport& report) {
+  std::uint64_t passes = 0;
+  std::uint64_t nodes = 0;
+  for (const RenderNodeFrame& node : report.render_nodes) {
+    passes += node.measures.passes;
+    nodes += node.measures.passes > 0 ? 1 : 0;
+  }
+  const std::vector<Sent> sent = SentOf(report.render_nodes);
+  const std::uint64_t devices = DevicesThatRendered(sent);
+  const auto duration = [](render::PhaseTime time) {
+    return core::FormatDuration(time);
+  };
+  return std::format(
+      "{}: {} {} on {} {}{} in {}{}{}{}; coordinator's peak RSS {}{}",
+      report.time_code.has_value() ? std::format("Frame {}", *report.time_code)
+                                   : std::string("Frame default"),
+      core::FormatCount(passes), core::Plural(passes, "pass", "passes"),
+      core::FormatCount(nodes),
+      core::Plural(nodes, "render node", "render nodes"),
+      devices > 0 ? std::format(", {} {}", core::FormatCount(devices),
+                                core::Plural(devices, "device", "devices"))
+                  : std::string(),
+      core::FormatDuration(report.render),
+      LargestOf(
+          sent, "slowest sync",
+          [](const remote::RenderNodeFigures& one) { return one.sync.time; },
+          duration),
+      LargestOf(
+          sent, "slowest commit",
+          [](const remote::RenderNodeFigures& one) { return one.commit; },
+          duration),
+      LargestOf(
+          sent, "peak RSS",
+          [](const remote::RenderNodeFigures& one) {
+            return one.peak_rss_bytes;
+          },
+          [](std::uint64_t bytes) { return core::FormatBytes(bytes); }),
+      core::FormatBytes(report.peak_rss_bytes), LostOf(report.render_nodes));
+}
+
+Value RenderNodeOf(const RenderNodeFrame& node) {
+  Object members = MeasuresOf(node);
+  if (node.lost == RenderNodeFrame::Lost::kYes) {
+    members.push_back({.name = "lost", .value = true});
+    members.push_back({.name = "reason", .value = node.gone});
+    return members;
+  }
+  if (!node.gone.empty()) {
+    members.push_back({.name = "left", .value = node.gone});
+  }
+  if (node.figures.has_value()) {
+    for (Member& member : FiguresOf(*node.figures, node)) {
+      members.push_back(std::move(member));
+    }
+  }
+  return members;
+}
+
+Object FrameLineOf(const FrameReport& report) {
+  Object members{
+      {.name = "frame", .value = render::TimeCodeOf(report.time_code)},
+      {.name = "seconds", .value = SecondsOf(report.time)},
+      {.name = "end_seconds", .value = SecondsOf(report.end)},
+      {.name = "render_seconds", .value = SecondsOf(report.render)},
+      {.name = "peak_rss_bytes", .value = report.peak_rss_bytes},
+      {
+          .name = "products",
+          .value = render::ArrayOf(report.products, ProductOf),
+      },
+      {
+          .name = "render_nodes",
+          .value = render::ArrayOf(report.render_nodes, RenderNodeOf),
+      },
+  };
+  if (!report.hints.empty()) {
+    members.push_back({
+        .name = "hints",
+        .value = render::ArrayOf(report.hints, render::HintOf),
+    });
+  }
+  return members;
+}
+
+}  // namespace umbra::coordinator

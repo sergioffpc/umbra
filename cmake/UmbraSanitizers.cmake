@@ -11,19 +11,27 @@
 #   thread    the tsan preset: ThreadSanitizer, with the UndefinedBehavior-
 #             Sanitizer integer checks (signed and unsigned overflow, shift,
 #             integer divide-by-zero), implicit conversions, nullability
-#             and float-cast overflow.
+#             and float-cast overflow;
+#   realtime  the rtsan preset: RealtimeSanitizer, which aborts when a
+#             function declared [[clang::nonblocking]], or what it calls,
+#             allocates, locks or makes a blocking system call, inside
+#             third-party libraries too
+#             (docs/adr/0003-no-allocations-on-the-hot-path.md).
 #
-# Both presets pattern-initialize locals, so reads of uninitialized memory
+# Every preset pattern-initializes locals, so reads of uninitialized memory
 # produce recognizable garbage instead of zeros.
 #
 # Every check is fatal (no recovery), so a test that triggers one fails. The
 # wrapping arithmetic helpers of include/umbra/core/wrapping.h are the only
-# code exempt from the overflow checks.
+# umbra code exempt from the overflow checks; the headers of a dependency
+# that overflows on purpose are exempt through sanitizers/ubsan_ignorelist.txt.
 #
 # Every executable of a sanitizer build links sanitizers/default_options.cc,
 # which sets the default runtime options (halt and abort on the first error,
-# llvm-symbolizer for file:line reports, the TSan suppressions file). The
-# environment variables (ASAN_OPTIONS, UBSAN_OPTIONS, TSAN_OPTIONS) still
+# llvm-symbolizer for file:line reports, the TSan and LSan suppressions
+# files). The
+# environment variables (ASAN_OPTIONS, UBSAN_OPTIONS, TSAN_OPTIONS,
+# RTSAN_OPTIONS) still
 # override them.
 #
 # The settings apply through umbra_apply_sanitizers(<target>), called by the
@@ -38,17 +46,19 @@
 include_guard(GLOBAL)
 
 set(UMBRA_SANITIZER "" CACHE STRING
-    "Sanitizers of the build: empty, address (ASan+UBSan) or thread (TSan)")
-set_property(CACHE UMBRA_SANITIZER PROPERTY STRINGS "" address thread)
+    "Sanitizers: empty, address (ASan+UBSan), thread (TSan), realtime (RTSan)")
+set_property(CACHE UMBRA_SANITIZER PROPERTY STRINGS "" address thread realtime)
 
 if(UMBRA_SANITIZER STREQUAL "address")
   set(UMBRA_SANITIZE_FLAGS
     -fsanitize=address,undefined,integer,implicit-conversion,nullability,float-cast-overflow
-    -fno-sanitize-recover=all)
+    -fno-sanitize-recover=all
+    "-fsanitize-ignorelist=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
 elseif(UMBRA_SANITIZER STREQUAL "thread")
   set(UMBRA_SANITIZE_FLAGS
     -fsanitize=thread,integer,implicit-conversion,nullability,float-cast-overflow
-    -fno-sanitize-recover=all)
+    -fno-sanitize-recover=all
+    "-fsanitize-ignorelist=${PROJECT_SOURCE_DIR}/sanitizers/ubsan_ignorelist.txt")
   set(umbra_tsan_prefixes "")
   # The environment variable separates its prefixes with ':'.
   string(REPLACE ":" ";" umbra_env_prefixes "$ENV{CMAKE_PREFIX_PATH}")
@@ -63,9 +73,11 @@ elseif(UMBRA_SANITIZER STREQUAL "thread")
             "<prefix>/tsan for a prefix of CMAKE_PREFIX_PATH")
   endif()
   list(PREPEND CMAKE_PREFIX_PATH ${umbra_tsan_prefixes})
+elseif(UMBRA_SANITIZER STREQUAL "realtime")
+  set(UMBRA_SANITIZE_FLAGS -fsanitize=realtime)
 elseif(NOT UMBRA_SANITIZER STREQUAL "")
   message(FATAL_ERROR
-          "UMBRA_SANITIZER must be empty, address or thread "
+          "UMBRA_SANITIZER must be empty, address, thread or realtime "
           "(found '${UMBRA_SANITIZER}')")
 endif()
 
@@ -86,7 +98,8 @@ function(umbra_add_sanitizer_options target)
                 "${PROJECT_SOURCE_DIR}/sanitizers/default_options.cc")
     target_compile_definitions(umbra_sanitizer_options PRIVATE
       UMBRA_LLVM_SYMBOLIZER="${UMBRA_LLVM_SYMBOLIZER}"
-      UMBRA_TSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/tsan.supp")
+      UMBRA_TSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/tsan.supp"
+      UMBRA_LSAN_SUPPRESSIONS="${PROJECT_SOURCE_DIR}/sanitizers/lsan.supp")
     umbra_apply_settings(umbra_sanitizer_options)
   endif()
   target_link_libraries(${target} PRIVATE umbra_sanitizer_options)

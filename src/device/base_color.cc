@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The base color of a material network. See include/umbra/device/base_color.h
+// for what it is and which shading nodes give it.
+//
+// How:
+//
+// 1. Take the node of the network's surface output, and, when it is
+//    MaterialX's ND_surface, the node its bsdf input connects to.
+// 2. Find that node's shader among the shading nodes, for the names and
+//    defaults of its color and weight inputs.
+// 3. Read each input's value from the node's parameters, or take its
+//    default; give up on an input connected to another node.
+
+#include "umbra/device/base_color.h"
+
+#include <Imath/ImathVec.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <variant>
+
+#include "umbra/core/safety.h"
+#include "umbra/device/render_data.h"
+
+namespace umbra::device {
+namespace {
+
+// What a shading node calls its base color and its weight, and their
+// defaults.
+struct ShadingInputs {
+  // The nodedef id.
+  std::string_view shader;
+  // The color input, and its default, gray.
+  std::string_view color;
+  float default_color = kFallbackBaseColor;
+  // The weight input; empty when the node has none.
+  std::string_view weight;
+  float default_weight = 1.0F;
+};
+
+// The shading nodes whose base color umbra reads, as the MaterialX nodedefs
+// declare them.
+constexpr std::array kShadingNodes = {
+    ShadingInputs{
+        .shader = "ND_UsdPreviewSurface_surfaceshader",
+        .color = "diffuseColor",
+        .default_color = kFallbackBaseColor,
+        .weight = "",
+        .default_weight = 1.0F,
+    },
+    ShadingInputs{
+        .shader = "ND_standard_surface_surfaceshader",
+        .color = "base_color",
+        .default_color = 0.8F,
+        .weight = "base",
+        .default_weight = 1.0F,
+    },
+    ShadingInputs{
+        .shader = "ND_open_pbr_surface_surfaceshader",
+        .color = "base_color",
+        .default_color = 0.8F,
+        .weight = "base_weight",
+        .default_weight = 1.0F,
+    },
+    ShadingInputs{
+        .shader = "ND_gltf_pbr_surfaceshader",
+        .color = "base_color",
+        .default_color = 1.0F,
+        .weight = "",
+        .default_weight = 1.0F,
+    },
+    ShadingInputs{
+        .shader = "ND_oren_nayar_diffuse_bsdf",
+        .color = "color",
+        .default_color = kFallbackBaseColor,
+        .weight = "weight",
+        .default_weight = 1.0F,
+    },
+    ShadingInputs{
+        .shader = "ND_burley_diffuse_bsdf",
+        .color = "color",
+        .default_color = kFallbackBaseColor,
+        .weight = "weight",
+        .default_weight = 1.0F,
+    },
+};
+
+// MaterialX's node that makes a surface shader of a BSDF, and its BSDF
+// input.
+constexpr std::string_view kSurface = "ND_surface";
+constexpr std::string_view kSurfaceBsdf = "bsdf";
+
+// The fallback material's base color.
+const Imath::V3f kFallback(kFallbackBaseColor);
+
+// The node of `material` at `index`; none when the index is out of range.
+const MaterialNode* UMBRA_NULLABLE NodeAt(const MaterialNetwork& material,
+                                          std::uint32_t index) {
+  return index < material.nodes.size()
+             ? &material.nodes.subspan(index, 1).front()
+             : nullptr;
+}
+
+// The node that holds the base color of `material`: its surface, or the
+// BSDF that an ND_surface surface connects to; none when there is none.
+const MaterialNode* UMBRA_NULLABLE
+ShadingNodeOf(const MaterialNetwork& material) {
+  const MaterialNode* UMBRA_NULLABLE const surface =
+      NodeAt(material, material.surface.node);
+  if (surface == nullptr || surface->kind != ShaderKind::kMaterialX ||
+      surface->shader != kSurface) {
+    return surface;
+  }
+  const auto bsdf =
+      std::ranges::find(surface->connections, kSurfaceBsdf, &Connection::input);
+  return bsdf == surface->connections.end() ? nullptr
+                                            : NodeAt(material, bsdf->node);
+}
+
+// Whether `node` connects its input `input` to another node.
+bool IsConnected(const MaterialNode& node, std::string_view input) {
+  return std::ranges::contains(node.connections, input, &Connection::input);
+}
+
+// The value `node` gives its input `input`; none when it gives none.
+const ParameterValue* UMBRA_NULLABLE ValueOf(const MaterialNode& node,
+                                             std::string_view input) {
+  const auto parameter =
+      std::ranges::find(node.parameters, input, &Parameter::name);
+  return parameter == node.parameters.end() ? nullptr : &parameter->value;
+}
+
+// The color `node` gives `input`, its default `fallback` in each channel
+// when it gives none; none when it is connected or not a color.
+std::optional<Imath::V3f> ColorInput(const MaterialNode& node,
+                                     std::string_view input, float fallback) {
+  if (IsConnected(node, input)) {
+    return std::nullopt;
+  }
+  const ParameterValue* UMBRA_NULLABLE const value = ValueOf(node, input);
+  if (value == nullptr) {
+    return Imath::V3f(fallback);
+  }
+  if (const auto* const color = std::get_if<Color>(value)) {
+    return Imath::V3f(color->rgb.at(0), color->rgb.at(1), color->rgb.at(2));
+  }
+  if (const auto* const rgb = std::get_if<std::array<float, 3>>(value)) {
+    return Imath::V3f(rgb->at(0), rgb->at(1), rgb->at(2));
+  }
+  return std::nullopt;
+}
+
+// The weight `node` gives `input`, `fallback` when it gives none or has no
+// weight input (`input` empty); none when it is connected or not a float.
+std::optional<float> WeightInput(const MaterialNode& node,
+                                 std::string_view input, float fallback) {
+  if (input.empty()) {
+    return fallback;
+  }
+  if (IsConnected(node, input)) {
+    return std::nullopt;
+  }
+  const ParameterValue* UMBRA_NULLABLE const value = ValueOf(node, input);
+  if (value == nullptr) {
+    return fallback;
+  }
+  const auto* const weight = std::get_if<float>(value);
+  return weight == nullptr ? std::nullopt : std::optional(*weight);
+}
+
+}  // namespace
+
+Imath::V3f BaseColorOf(const MaterialNetwork& material) {
+  const MaterialNode* UMBRA_NULLABLE const node = ShadingNodeOf(material);
+  if (node == nullptr || node->kind != ShaderKind::kMaterialX) {
+    return kFallback;
+  }
+  const auto* const inputs =
+      std::ranges::find(kShadingNodes, node->shader, &ShadingInputs::shader);
+  if (inputs == kShadingNodes.end()) {
+    return kFallback;
+  }
+  const std::optional<Imath::V3f> color =
+      ColorInput(*node, inputs->color, inputs->default_color);
+  const std::optional<float> weight =
+      WeightInput(*node, inputs->weight, inputs->default_weight);
+  if (!color.has_value() || !weight.has_value()) {
+    return kFallback;
+  }
+  return *color * *weight;
+}
+
+}  // namespace umbra::device

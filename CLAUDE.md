@@ -14,4 +14,20 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 ### Domain docs
 
-Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the architecture in `docs/architecture.md` (arc42). Read them before exploring. See `docs/agents/domain.md`.
+
+### Architecture review
+
+`/architecture-review` reviews umbra as a whole against its documents and writes `docs/reviews/architecture-review.md`. It is run by hand; its brief is `.claude/skills/architecture-review/SKILL.md`.
+
+## Documents by audience
+
+`README.md` is for users (how to use umbra), `CONTRIBUTING.md` for developers (how to develop it), `docs/architecture.md` for how umbra works and is built. A PR that changes modules, flows, boundaries or deployment updates `docs/architecture.md` in the same PR. See **Pull requests** in `CONTRIBUTING.md`.
+
+## Math
+
+Imath is the math framework. Never write a math function or type that Imath already has; OpenUSD's Gf stays at the Hydra boundary and is converted to Imath on read. See **Math** in `CONTRIBUTING.md` and `docs/adr/0019-imath-is-the-math-framework.md`.
+
+## Documentation
+
+The C++ code teaches the rendering theory it implements, to a reader who knows modern C++ and is learning computer graphics. Every C++ file opens with a description block after the SPDX header; every named declaration is documented without restating its name; each shared concept has one owner file the others point at; published methods are cited. See **Documentation** in `CONTRIBUTING.md` and `docs/adr/0020-code-teaches-rendering-theory.md`.

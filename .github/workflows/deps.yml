@@ -3,9 +3,18 @@
 #
 # Builds the prebuilt container image layers when their inputs change, or on
 # manual dispatch (e.g. on a Dependabot branch, whose token is read-only).
-# Each layer is tagged with a hash of its inputs (python3 -m forge layer-image,
-# forge/layer_image.py) and skipped when that tag is already published. The
-# deps image is built on the toolchain image, and the devcontainer pins it:
+# Each layer is tagged with a hash of its inputs (python3 -m forge image
+# --layer, forge/layer_image.py) and skipped when that tag is already
+# published.
+#
+# Each layer is built natively for linux/amd64 and linux/arm64, one job per
+# architecture on a runner of that architecture, never under QEMU
+# (docs/adr/0029-linux-arm64-is-a-native-target.md). Each job has its own
+# build cache and pushes its platform image, <ref>-<arch>; a final job joins
+# the two into the manifest list <ref> (python3 -m forge image
+# --manifest-list), from which docker and podman pull the image of the host's
+# architecture. The deps image is built on the toolchain's manifest list,
+# pinned by its digest, and the devcontainer pins the deps image by its tag:
 # when the pinned tag differs, this workflow commits the new pin to the branch.
 # Either way it then dispatches CI on the branch, whose image jobs fail until
 # the pinned image is published. Its logic is in forge commands, run on the
@@ -39,14 +48,25 @@ env:
   TOOLCHAIN_CACHE_ID: umbra-toolchain-build
   TOOLCHAIN_CACHE_TARGET: /var/cache/umbra-build
   # Cache mount of docker/deps.Dockerfile holding the ccache of the
-  # dependency build, and the private image that carries it between runs.
+  # dependency build. The deps jobs carry it between runs in a private image
+  # of their architecture's package, CCACHE_PACKAGE.
   DEPS_CCACHE_ID: umbra-deps-ccache
   DEPS_CCACHE_TARGET: /var/cache/ccache
-  DEPS_CCACHE_PACKAGE: umbra-deps-ccache
 
 jobs:
+  # One job per architecture, each on a native runner: the hosted arm64
+  # runners are the ubuntu-*-arm images.
   toolchain:
-    runs-on: ubuntu-26.04
+    name: toolchain (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
       contents: read
@@ -56,8 +76,6 @@ jobs:
       # but cannot publish it. Dispatch the workflow manually on such a
       # branch instead.
       CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
-    outputs:
-      ref: ${{ steps.image.outputs.ref }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -66,7 +84,9 @@ jobs:
 
       - name: Compute image tag
         id: image
-        run: python3 -m forge layer-image toolchain
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 -m forge image --layer toolchain --arch "${ARCH}"
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -78,29 +98,30 @@ jobs:
       - name: Check whether the image exists
         id: published
         env:
-          REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge published "${REF}"
+          REF: ${{ steps.image.outputs.platform_ref }}
+        run: python3 -m forge image --published "${REF}"
 
       # Source mtimes are set to each submodule's commit time so that a build
       # tree restored from the cache is newer than the sources and ninja
       # resumes instead of rebuilding everything.
       - name: Check out submodules
         if: steps.published.outputs.exists == 'false'
-        run: python3 -m forge checkout-submodules --layer toolchain --touch
+        run: python3 -m forge deps --checkout-submodules toolchain --touch
 
       - name: Set up Buildx
         id: buildx
         if: steps.published.outputs.exists == 'false'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
+      # One build tree per architecture, which the key names.
       - name: Restore the LLVM build tree
         id: cache
         if: steps.published.outputs.exists == 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/toolchain-build
-          key: toolchain-build-${{ steps.image.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: toolchain-build-${{ steps.image.outputs.tag }}-
+          key: toolchain-build-${{ matrix.arch }}-${{ steps.image.outputs.tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: toolchain-build-${{ matrix.arch }}-${{ steps.image.outputs.tag }}-
 
       # Copies the restored tree into the BuildKit cache mount the Dockerfile
       # builds in.
@@ -110,7 +131,7 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
           CACHE_DIR: ${{ runner.temp }}/toolchain-build
         run: >-
-          python3 -m forge buildkit-cache load --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache load --builder "${BUILDER}"
           --id "${TOOLCHAIN_CACHE_ID}" --target "${TOOLCHAIN_CACHE_TARGET}"
           --from-dir "${CACHE_DIR}"
 
@@ -130,7 +151,7 @@ jobs:
           push: false
           provenance: false
           sbom: false
-          tags: ${{ steps.image.outputs.ref }}
+          tags: ${{ steps.image.outputs.platform_ref }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       - name: Save the LLVM build tree from BuildKit
@@ -141,7 +162,7 @@ jobs:
           BUILDER: ${{ steps.buildx.outputs.name }}
           CACHE_DIR: ${{ runner.temp }}/toolchain-build
         run: >-
-          python3 -m forge buildkit-cache save --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache save --builder "${BUILDER}"
           --id "${TOOLCHAIN_CACHE_ID}" --target "${TOOLCHAIN_CACHE_TARGET}"
           --to-dir "${CACHE_DIR}"
 
@@ -163,20 +184,21 @@ jobs:
       - name: No GCC runtime in the toolchain
         if: steps.published.outputs.exists == 'false'
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-gcc-runtime /usr/local /opt/python-tools
+          python3 -B -m forge audit
+          --no-gcc-runtime /usr/local /opt/python-tools
 
       # The tools and runtimes of the toolchain, and test programs that use only
       # the LLVM runtimes.
       - name: Verify the toolchain
         if: steps.published.outputs.exists == 'false'
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge verify-toolchain
+          python3 -B -m forge image --verify-toolchain
 
       - name: Report a read-only token
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE != 'true'
@@ -185,37 +207,26 @@ jobs:
           image is not published. Run the deps workflow manually on this
           branch."
 
-      - name: Publish the image
+      - name: Publish the platform image
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ steps.image.outputs.platform_ref }}
         run: docker push "${REF}"
 
-      # A container image version is one manifest per tag here (no provenance
-      # or SBOM manifests), so this keeps the five most recent tags.
-      - name: Prune old images
-        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
-        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
-        with:
-          package-name: umbra-toolchain
-          package-type: container
-          min-versions-to-keep: 5
-
-  deps:
+  # Joins the platform images into the manifest list that the deps image
+  # builds on.
+  toolchain-manifest:
     needs: toolchain
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 10
     permissions:
-      actions: write # dispatches CI on the pin commit
-      contents: write # the devcontainer pin commit
+      contents: read
       packages: write
     env:
-      # Dependabot's token is read-only: its runs build and verify the image
-      # but can neither publish nor pin it. Dispatch the workflow manually on
-      # such a branch instead.
       CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
     outputs:
       ref: ${{ steps.image.outputs.ref }}
+      sha256: ${{ steps.published.outputs.sha256 || steps.pushed.outputs.sha256 }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -224,7 +235,7 @@ jobs:
 
       - name: Compute image tag
         id: image
-        run: python3 -m forge layer-image deps
+        run: python3 -m forge image --layer toolchain
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -237,11 +248,90 @@ jobs:
         id: published
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: python3 -m forge published "${REF}"
+        run: python3 -m forge image --published "${REF}"
+
+      - name: Publish the manifest list
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: python3 -m forge image --manifest-list "${REF}"
+
+      # A tag is three container image versions here, the two platform
+      # images and the manifest list, each one manifest (no provenance or SBOM
+      # manifests), so this keeps the five most recent tags.
+      - name: Prune old images
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
+        uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
+        with:
+          package-name: umbra-toolchain
+          package-type: container
+          min-versions-to-keep: 15
+
+      # The deps image is built on the toolchain by the digest of its manifest
+      # list: that of the list found published, or of the one pushed.
+      - name: Resolve the pushed manifest list's digest
+        id: pushed
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: python3 -m forge image --published "${REF}"
+
+  # Built on the toolchain's manifest list, pinned by its digest, from which
+  # each runner pulls the toolchain of its own architecture. Skipped when the
+  # list has no digest: a read-only token built the toolchain without
+  # publishing it, so there is no image to build on.
+  deps:
+    name: deps (${{ matrix.arch }})
+    needs: toolchain-manifest
+    if: needs.toolchain-manifest.outputs.sha256 != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Dependabot's token is read-only: its runs build and verify the image
+      # but can neither publish nor pin it. Dispatch the workflow manually on
+      # such a branch instead.
+      CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
+      # The package of this architecture's compiler cache.
+      CCACHE_PACKAGE: umbra-deps-ccache-${{ matrix.arch }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image tag
+        id: image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 -m forge image --layer deps --arch "${ARCH}"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether the image exists
+        id: published
+        env:
+          REF: ${{ steps.image.outputs.platform_ref }}
+        run: python3 -m forge image --published "${REF}"
 
       - name: Check out submodules
         if: steps.published.outputs.exists == 'false'
-        run: python3 -m forge checkout-submodules --layer deps
+        run: python3 -m forge deps --checkout-submodules deps
 
       - name: Set up Buildx
         id: buildx
@@ -249,36 +339,42 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The ccache of the dependency build lives in an image,
-      # ghcr.io/<owner>/$DEPS_CCACHE_PACKAGE:latest, not in the Actions cache,
+      # ghcr.io/<owner>/$CCACHE_PACKAGE:latest, not in the Actions cache,
       # which is scoped to a branch: the runs on develop find their image
       # published and build nothing, so a new branch would never see the cache
-      # of the previous one. Every branch reads and writes the latest tag; the
-      # build is correct whatever the cache holds. This copies the cache image,
-      # if any, into the BuildKit cache mount the Dockerfile builds in.
+      # of the previous one. Every branch reads and writes the latest tag of
+      # its architecture's package; the build is correct whatever the cache
+      # holds. This copies the cache image, if any, into the BuildKit cache
+      # mount the Dockerfile builds in.
       - name: Load the compiler cache into BuildKit
         if: steps.published.outputs.exists == 'false'
         env:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
-          python3 -m forge buildkit-cache load --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache load --builder "${BUILDER}"
           --id "${DEPS_CCACHE_ID}" --target "${DEPS_CCACHE_TARGET}"
-          --from-package "${DEPS_CCACHE_PACKAGE}"
+          --from-package "${CCACHE_PACKAGE}"
 
+      # The step timeout leaves the job time to save the compiler cache: a
+      # build that does not fit resumes from it on the next run.
       - name: Build the image
         id: build
         if: steps.published.outputs.exists == 'false'
+        timeout-minutes: 300
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: docker/deps.Dockerfile
           target: deps
-          build-args: TOOLCHAIN_IMAGE=${{ needs.toolchain.outputs.ref }}
+          build-args: |
+            TOOLCHAIN_IMAGE=${{ needs.toolchain-manifest.outputs.ref }}
+            TOOLCHAIN_SHA256=${{ needs.toolchain-manifest.outputs.sha256 }}
           builder: ${{ steps.buildx.outputs.name }}
           load: true
           push: false
           provenance: false
           sbom: false
-          tags: ${{ steps.image.outputs.ref }}
+          tags: ${{ steps.image.outputs.platform_ref }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
 
       # The toolchain's rule, extended to the dependencies: no ELF file under
@@ -286,20 +382,31 @@ jobs:
       - name: No GCC runtime in the dependencies
         if: steps.published.outputs.exists == 'false'
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-gcc-runtime /opt/umbra
+          python3 -B -m forge audit --no-gcc-runtime /opt/umbra
 
       # No library of the dependencies may link the CUDA driver, except the
       # modules loaded at run time.
       - name: No libcuda in the dependencies
         if: steps.published.outputs.exists == 'false'
         env:
-          REF: ${{ steps.image.outputs.ref }}
+          REF: ${{ steps.image.outputs.platform_ref }}
         run: >-
           docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
-          python3 -B -m forge no-libcuda /opt/umbra
+          python3 -B -m forge audit --no-libcuda /opt/umbra
+
+      # The arm64 image runs on the Apple M2, which has no SVE, while this
+      # runner has it: no library may use SVE but in the functions it selects
+      # at run time after detecting it. The amd64 image has no arm64 code.
+      - name: No SVE in the arm64 dependencies
+        if: steps.published.outputs.exists == 'false' && matrix.arch == 'arm64'
+        env:
+          REF: ${{ steps.image.outputs.platform_ref }}
+        run: >-
+          docker run --rm -e GITHUB_ACTIONS -v "${PWD}:/src:ro" -w /src "${REF}"
+          python3 -B -m forge audit --no-sve /opt/umbra
 
       # Saved even when the build failed: what it compiled is still valid.
       - name: Save the compiler cache
@@ -310,9 +417,9 @@ jobs:
         env:
           BUILDER: ${{ steps.buildx.outputs.name }}
         run: >-
-          python3 -m forge buildkit-cache save --builder "${BUILDER}"
+          python3 -m forge image --buildkit-cache save --builder "${BUILDER}"
           --id "${DEPS_CCACHE_ID}" --target "${DEPS_CCACHE_TARGET}"
-          --to-package "${DEPS_CCACHE_PACKAGE}"
+          --to-package "${CCACHE_PACKAGE}"
 
       # One manifest per version, without provenance or SBOM manifests: those
       # would be untagged versions that the tagged image needs, and this step
@@ -324,7 +431,7 @@ jobs:
           && steps.build.outcome != 'skipped'
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
         with:
-          package-name: ${{ env.DEPS_CCACHE_PACKAGE }}
+          package-name: ${{ env.CCACHE_PACKAGE }}
           package-type: container
           min-versions-to-keep: 1
           delete-only-untagged-versions: true
@@ -336,19 +443,62 @@ jobs:
           neither published nor pinned. Run the deps workflow manually on this
           branch."
 
-      - name: Publish the image
+      - name: Publish the platform image
+        if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
+        env:
+          REF: ${{ steps.image.outputs.platform_ref }}
+        run: docker push "${REF}"
+
+  # Joins the platform images into the manifest list that the devcontainer
+  # pins, then pins it.
+  deps-manifest:
+    needs: deps
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      actions: write # dispatches CI on the pin commit
+      contents: write # the devcontainer pin commit
+      packages: write
+    env:
+      CAN_WRITE: ${{ github.actor != 'dependabot[bot]' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compute image tag
+        id: image
+        run: python3 -m forge image --layer deps
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check whether the image exists
+        id: published
+        env:
+          REF: ${{ steps.image.outputs.ref }}
+        run: python3 -m forge image --published "${REF}"
+
+      - name: Publish the manifest list
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         env:
           REF: ${{ steps.image.outputs.ref }}
-        run: docker push "${REF}"
+        run: python3 -m forge image --manifest-list "${REF}"
 
+      # Three versions per tag, as for the toolchain: the five most recent
+      # tags.
       - name: Prune old images
         if: steps.published.outputs.exists == 'false' && env.CAN_WRITE == 'true'
         uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5.0.0
         with:
           package-name: umbra-deps
           package-type: container
-          min-versions-to-keep: 5
+          min-versions-to-keep: 15
 
       # The pin commit is created through the GraphQL API instead of pushed,
       # so GitHub signs it. It goes on top of the branch's current head and
@@ -367,5 +517,5 @@ jobs:
           TAG: ${{ steps.image.outputs.tag }}
           BRANCH: ${{ github.ref_name }}
         run: >-
-          python3 -m forge pin-devcontainer --ref "${REF}" --tag "${TAG}"
+          python3 -m forge deps --pin-devcontainer "${REF}" --tag "${TAG}"
           --branch "${BRANCH}"

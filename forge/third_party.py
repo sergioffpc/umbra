@@ -4,20 +4,22 @@
 
 Every row of third_party/versions.md whose Path cell is code names a
 submodule, its upstream release tag, the commit the tag points to and its
-license, an SPDX expression compared whole with LICENSES. Every gitlink of
+license, an SPDX expression compared whole with LICENSES, or with
+LIMITED_LICENSES for the submodules each one is limited to. Every gitlink of
 the tree must be listed, every listed path must be a gitlink at that commit,
 and the tag must exist upstream (its URL in .gitmodules) and point to that
 commit, peeled when annotated. Needs git and access to the upstream
-repositories. The bump-submodules command reads the manifest through this
+repositories. deps --bump-submodules reads the manifest through this
 module too.
 
-Usage: python3 -m forge third-party
+Usage: python3 -m forge deps --third-party
 """
 
 import argparse
 from collections.abc import Sequence
 import dataclasses
 import re
+import types
 
 from checks import git
 from forge import github
@@ -31,12 +33,20 @@ LICENSES = frozenset(
         "BSD-2-Clause",
         "BSD-3-Clause",
         "MIT",
+        "ISC",
         "Zlib",
         "BSL-1.0",
+        "Unlicense",
         "LicenseRef-TOST-1.0",
         "LicenseRef-Ptex",
         "libtiff",
     }
+)
+# Licenses allowed only for the submodules named: FFmpeg's LGPL, which a
+# release may ship as shared libraries only, with their source
+# (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md).
+LIMITED_LICENSES = types.MappingProxyType(
+    {"LGPL-2.1-or-later": frozenset({"third_party/FFmpeg"})}
 )
 # A table row whose Path cell is code: | Name | `path` | ...
 ROW = re.compile(r"^\|[^|]*\|\s*`")
@@ -166,7 +176,14 @@ def entry_errors(
     """
     errors = []
     path, tag, commit = entry.path, entry.tag, entry.commit
-    if entry.license not in LICENSES:
+    if entry.license in LIMITED_LICENSES:
+        limited = LIMITED_LICENSES[entry.license]
+        if path not in limited:
+            paths = " and ".join(sorted(limited))
+            errors.append(
+                f"{path}: license '{entry.license}' is allowed only for {paths}"
+            )
+    elif entry.license not in LICENSES:
         errors.append(
             f"{path}: license '{entry.license}' is not on the allow-list"
         )

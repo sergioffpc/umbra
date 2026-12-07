@@ -1,0 +1,398 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Runs the benchmarks of the release build and files their results.
+
+Two tiers of cases run. The micro tier is the Google Benchmark cases: each
+benchmark executable of build/release/bin runs with Google Benchmark's JSON
+output. The macro tier renders whole scenes with umbra and reads the
+figures of its stats report (forge/bench_macro.py), on the scenes that
+forge/bench_scenes.py generates first, which some micro cases open too.
+Every case of both goes into one results file,
+build/bench/results/<date>-<commit>-<machine>.json:
+
+- ``date``: when the run started, UTC, ``YYYYMMDDTHHMMSSZ``;
+- ``commit``: the first 12 digits of the commit built, ``-dirty`` when the
+  tree had changes;
+- ``machine``: the machine key, a hash of the CPU's model, its cores, the
+  GPUs and the architecture the build targets, so that the runs of two
+  machines, or of x86-64 and arm64, never mix.
+
+The file holds ``schema`` (1), ``date``, ``commit`` (in full), ``suite``,
+``machine``, the ``context`` of the run (benchmarks/main.cc) and ``cases``,
+each with its ``name``, ``tier`` (``micro`` or ``macro``), ``executable``,
+the ``seconds`` of an iteration in each repetition (of a phase in each run,
+for a macro case), their ``median``, ``q1``
+and ``q3`` (Hyndman and Fan's definition 7, as benchmarks/micro.cc), and
+the median of each counter over the repetitions. A run of the macro tier
+alone takes its context from a benchmark executable's ``--umbra_context``.
+
+The suites:
+
+- ``quick``: the micro defaults, 5 repetitions after a 0.5 s warm-up, and
+  3 renders of each scene after one dropped;
+- ``full``: 10 repetitions, and the cases' larger sizes, and 7 renders;
+- ``smoke``: every case once, without warm-up, to catch a case that
+  crashes; its numbers mean nothing.
+
+The suite is also given to the cases as the environment variable
+UMBRA_BENCH_SUITE (benchmarks/micro.h). Only numbers of a Release build
+count: a run of another build type is refused. A CPU frequency governor
+other than ``performance`` is warned about, since it lets the clock drop
+between repetitions. A case that fails, or an executable that crashes,
+fails the command; a slower number never does.
+
+Usage: python3 -m forge bench [--suite quick|full|smoke] [--label gpu]
+    [--tier micro|macro] [--filter REGEX]
+"""
+
+import argparse
+from collections.abc import Mapping, Sequence
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import shlex
+import statistics
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+from checks import git
+from forge import bench_macro
+from forge import bench_scenes
+from forge import github
+
+RESULTS_DIR = git.REPO_ROOT / "build" / "bench" / "results"
+BIN_DIR = git.REPO_ROOT / "build" / "release" / "bin"
+# The version of the results file's layout.
+SCHEMA = 1
+SUITES = ("quick", "full", "smoke")
+TIERS = ("micro", "macro")
+LABELS = ("gpu",)
+# The executable of the cases that need a GPU: --label gpu runs only it,
+# and without a label it is left out.
+GPU_EXECUTABLE = "umbra_gpu_benchmarks"
+# The flags of each suite, on top of the defaults of benchmarks/main.cc.
+SUITE_FLAGS = {
+    "quick": (),
+    "full": ("--benchmark_repetitions=10",),
+    "smoke": (
+        "--benchmark_repetitions=1",
+        "--benchmark_min_warmup_time=0",
+        "--benchmark_min_time=1x",
+        "--benchmark_enable_random_interleaving=false",
+    ),
+}
+# The context fields that the machine key hashes: what makes one machine's
+# numbers incomparable with another's.
+MACHINE_FIELDS = ("cpu_model", "cpu_cores", "gpu", "umbra_arch")
+# The governor that holds the CPU clock high.
+STEADY_GOVERNOR = "performance"
+# Seconds per unit of Google Benchmark's time_unit.
+TIME_UNITS = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}
+# The fields of an iteration run that are not counters.
+RUN_FIELDS = frozenset(
+    (
+        "name",
+        "family_index",
+        "per_family_instance_index",
+        "run_name",
+        "run_type",
+        "repetitions",
+        "repetition_index",
+        "threads",
+        "iterations",
+        "real_time",
+        "cpu_time",
+        "time_unit",
+        "aggregate_name",
+        "aggregate_unit",
+        "error_occurred",
+        "error_message",
+        "label",
+    )
+)
+
+
+def machine_key(context: Mapping[str, str]) -> str:
+    """Returns the key of the machine that a run's context describes.
+
+    Args:
+        context: The run's context: MACHINE_FIELDS are read, "unknown" when
+            missing.
+
+    Returns:
+        12 hexadecimal digits of the SHA-256 of the fields, as JSON so that
+        no field's end slides into the next one's start.
+    """
+    fields = [context.get(name, "unknown") for name in MACHINE_FIELDS]
+    digest = hashlib.sha256(json.dumps(fields).encode())
+    return digest.hexdigest()[:12]
+
+
+def quartiles(values: Sequence[float]) -> tuple[float, float, float]:
+    """Returns the first quartile, the median and the third of `values`.
+
+    Each interpolates linearly between the order statistics around it
+    (Hyndman and Fan's definition 7); a single value is all three.
+    """
+    if len(values) == 1:
+        return values[0], values[0], values[0]
+    q1, median, q3 = statistics.quantiles(values, n=4, method="inclusive")
+    return q1, median, q3
+
+
+def summary(seconds: Sequence[float]) -> dict[str, Any]:
+    """Returns the times of a case's repetitions with their quartiles."""
+    q1, median, q3 = quartiles(seconds)
+    return {"seconds": list(seconds), "median": median, "q1": q1, "q3": q3}
+
+
+class RunError(Exception):
+    """A case failed, or an executable's output cannot be read."""
+
+
+def cases(output: Mapping[str, Any], executable: str) -> list[dict[str, Any]]:
+    """Returns the cases of an executable's JSON output, in the results'
+    layout, those skipped left out.
+
+    Args:
+        output: The JSON that Google Benchmark wrote.
+        executable: The executable's name.
+
+    Raises:
+        RunError: A case reported an error.
+    """
+    runs: dict[str, list[Mapping[str, Any]]] = {}
+    for run in output.get("benchmarks", []):
+        if run.get("error_occurred"):
+            name = run.get("name")
+            message = run.get("error_message")
+            raise RunError(f"{executable}: {name}: {message}")
+        # A case skipped with a message (SkipWithMessage) did not run: its
+        # time is 0 and it has nothing to file.
+        if run.get("run_type", "iteration") != "iteration" or run.get(
+            "skipped"
+        ):
+            continue
+        runs.setdefault(run["run_name"], []).append(run)
+    found = []
+    for name, repetitions in runs.items():
+        seconds = [
+            run["real_time"] * TIME_UNITS[run["time_unit"]]
+            for run in repetitions
+        ]
+        counters: dict[str, list[float]] = {}
+        for run in repetitions:
+            for counter, value in run.items():
+                if counter not in RUN_FIELDS and isinstance(
+                    value, (int, float)
+                ):
+                    counters.setdefault(counter, []).append(value)
+        found.append(
+            {
+                "name": name,
+                "tier": "micro",
+                "executable": executable,
+                **summary(seconds),
+                "counters": {
+                    counter: statistics.median(values)
+                    for counter, values in counters.items()
+                },
+            }
+        )
+    return found
+
+
+def executables(label: str | None) -> list[pathlib.Path]:
+    """Returns the benchmark executables that a run with `label` runs.
+
+    Raises:
+        RunError: The build has no benchmark executable, whose context the
+            Release check and the governor's warning read; or --label gpu,
+            and the build has no GPU benchmarks.
+    """
+    every = sorted(BIN_DIR.glob("umbra_*_benchmarks"))
+    if label == "gpu":
+        gpu = [path for path in every if path.name == GPU_EXECUTABLE]
+        if not gpu:
+            raise RunError(
+                f"{GPU_EXECUTABLE} was not built: the build has no GPU module"
+            )
+        return gpu
+    chosen = [path for path in every if path.name != GPU_EXECUTABLE]
+    if not chosen:
+        raise RunError(
+            f"no benchmark executable in {BIN_DIR}: build the release preset"
+        )
+    return chosen
+
+
+def run_executable(
+    path: pathlib.Path, suite: str, pattern: str | None
+) -> dict[str, Any] | None:
+    """Runs a benchmark executable, its console output shown as it runs.
+
+    Returns:
+        Its JSON output; None when it ran no case.
+
+    Raises:
+        RunError: It failed, or its output cannot be read.
+    """
+    with tempfile.TemporaryDirectory() as scratch:
+        out = pathlib.Path(scratch) / "out.json"
+        args = [
+            str(path.relative_to(git.REPO_ROOT)),
+            f"--benchmark_out={out}",
+            "--benchmark_out_format=json",
+            *SUITE_FLAGS[suite],
+            *([f"--benchmark_filter={pattern}"] if pattern else []),
+        ]
+        command = shlex.join(args)
+        print(f"+ UMBRA_BENCH_SUITE={suite} {command}", file=sys.stderr)
+        sys.stdout.flush()
+        status = subprocess.run(
+            args,
+            cwd=git.REPO_ROOT,
+            env={**os.environ, "UMBRA_BENCH_SUITE": suite},
+            check=False,
+        ).returncode
+        if status:
+            raise RunError(f"{path.name} exited with status {status}")
+        if not out.is_file() or out.stat().st_size == 0:
+            return None
+        try:
+            return json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RunError(
+                f"{path.name}: unreadable output: {error}"
+            ) from error
+
+
+def machine_context(path: pathlib.Path) -> dict[str, str]:
+    """Returns the context that the benchmark executable `path` records,
+    without running a case: that of a run of the macro tier alone.
+
+    Raises:
+        RunError: It failed, or its output cannot be read.
+    """
+    printed = subprocess.run(
+        [str(path), "--umbra_context"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if printed.returncode:
+        raise RunError(f"{path.name} exited with status {printed.returncode}")
+    try:
+        return dict(json.loads(printed.stdout).get("context", {}))
+    except json.JSONDecodeError as error:
+        raise RunError(f"{path.name}: unreadable context: {error}") from error
+
+
+def check_build_type(context: Mapping[str, str]) -> None:
+    """Refuses the numbers of a build other than Release.
+
+    Raises:
+        RunError: The build type is not Release.
+    """
+    build_type = context.get("umbra_build_type", "unknown")
+    if build_type != "Release":
+        raise RunError(
+            f"the benchmarks were built as {build_type}: numbers count only"
+            " from the release preset"
+        )
+
+
+def warn_of_governor(context: Mapping[str, str]) -> None:
+    """Warns when the CPU frequency governor lets the clock drop."""
+    governor = context.get("cpu_governor", "unknown")
+    if governor != STEADY_GOVERNOR:
+        github.warning(
+            f"the CPU frequency governor is {governor}, not"
+            f" {STEADY_GOVERNOR}: the clock may drop between repetitions"
+        )
+
+
+def results_path(when: datetime.datetime, commit: str, machine: str) -> str:
+    """Returns the name of the results file of a run."""
+    short = commit.removesuffix("-dirty")[:12]
+    if commit.endswith("-dirty"):
+        short += "-dirty"
+    return f"{when:%Y%m%dT%H%M%SZ}-{short}-{machine}.json"
+
+
+def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Parses the command line of a run."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", choices=SUITES, default="quick")
+    parser.add_argument("--label", choices=LABELS)
+    parser.add_argument("--tier", choices=TIERS)
+    parser.add_argument("--filter", dest="pattern", metavar="REGEX")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Runs the benchmarks the command line selects and files the results.
+
+    Args:
+        argv: The arguments without the program name: --suite, --label,
+            --tier and --filter.
+
+    Returns:
+        The process exit status: 0 when every case ran, 1 otherwise.
+    """
+    args = parse_args(argv)
+    when = datetime.datetime.now(datetime.timezone.utc)
+    context: dict[str, str] = {}
+    found: list[dict[str, Any]] = []
+    try:
+        # The micro tier's session cases open the generated scenes too.
+        for name in bench_scenes.SCENES:
+            bench_scenes.generate(name)
+        paths = executables(args.label)
+        for path in paths if args.tier in (None, "micro") else []:
+            output = run_executable(path, args.suite, args.pattern)
+            if output is None:
+                continue
+            if not context:
+                context = dict(output.get("context", {}))
+                warn_of_governor(context)
+            check_build_type(output.get("context", {}))
+            found.extend(cases(output, path.name))
+        if args.tier in (None, "macro"):
+            if not context:
+                context = machine_context(paths[0])
+                warn_of_governor(context)
+                check_build_type(context)
+            found.extend(
+                bench_macro.measure(args.suite, args.label, args.pattern)
+            )
+    except (RunError, bench_macro.MacroError, bench_scenes.SceneError) as error:
+        github.error(str(error))
+        return 1
+    if not found:
+        print("No case ran: nothing to file.")
+        return 0
+    commit = context.get("umbra_commit", "unknown")
+    machine = machine_key(context)
+    results = {
+        "schema": SCHEMA,
+        "date": f"{when:%Y-%m-%dT%H:%M:%SZ}",
+        "commit": commit,
+        "suite": args.suite,
+        "label": args.label,
+        "machine": machine,
+        "context": context,
+        "cases": found,
+    }
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    path = RESULTS_DIR / results_path(when, commit, machine)
+    path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Results filed in {path.relative_to(git.REPO_ROOT)}: {len(found)}"
+        " case(s)."
+    )
+    return 0

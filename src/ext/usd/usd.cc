@@ -1,5 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
+//
+// How OpenUSD is initialized for the process.
+//
+// 1. A diagnostic delegate is registered with Tf, once, which logs each
+//    error, warning and status OpenUSD posts as the usd component, at the
+//    matching level, and skips those posted quiet.
+// 2. TF_DEBUG output is sent to stderr, keeping stdout for results.
+// 3. The plugin registry is loaded, and the .usda file format looked up as
+//    the proof that OpenUSD's plugins were found: without them no stage
+//    opens.
+// 4. OpenUSD's thread count, on the process's oneTBB pool, and its
+//    version are logged at debug.
 
 #include "umbra/ext/usd/usd.h"
 
@@ -24,9 +36,10 @@
 #include "umbra/core/log.h"
 
 namespace umbra::ext::usd {
-namespace {
 
 namespace pxr = PXR_NS;
+
+namespace {
 
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
@@ -38,6 +51,8 @@ using ::umbra::core::LogLevel;
 // reports and then aborts on. It may call the delegate from any thread.
 class LogDelegate final : public pxr::TfDiagnosticMgr::Delegate {
  public:
+  // An error, at error level; a coding error names the function that posted
+  // it, as it points at a bug rather than at the scene.
   void IssueError(const pxr::TfError& error) override {
     if (error.GetQuiet()) {
       return;
@@ -52,18 +67,21 @@ class LogDelegate final : public pxr::TfDiagnosticMgr::Delegate {
     core::Log(LogLevel::kError, LogComponent::kUsd, error.GetCommentary());
   }
 
+  // A fatal error, at fatal level, before Tf aborts.
   void IssueFatalError(const pxr::TfCallContext& context,
                        const std::string& message) override {
     core::Log(LogLevel::kFatal, LogComponent::kUsd,
               std::format("in {}: {}", context.GetFunction(), message));
   }
 
+  // A status message, at debug level: OpenUSD's progress notes.
   void IssueStatus(const pxr::TfStatus& status) override {
     if (!status.GetQuiet()) {
       core::Log(LogLevel::kDebug, LogComponent::kUsd, status.GetCommentary());
     }
   }
 
+  // A warning, at warning level.
   void IssueWarning(const pxr::TfWarning& warning) override {
     if (!warning.GetQuiet()) {
       core::Log(LogLevel::kWarning, LogComponent::kUsd,

@@ -1,0 +1,449 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a GPU uploads a prototype, builds its GAS and keeps it in step with
+// its updates. See prototype.h for what it holds, and
+// include/umbra/device/accel_update.h for the keep, refit or rebuild plan.
+//
+// 1. Add: upload the points of every motion key into one buffer, the
+//    triangles, primvars and materials; build the GAS (none without
+//    triangles), rigid; upload the records of its instances and their
+//    primvars, packed one value per instance in the records' order.
+// 2. Update: plan the GAS's update from what it holds and what changed.
+//    New topology uploads points and triangles and rebuilds. New points
+//    alone refit in place, or rebuild: the first time (to make it
+//    refittable), when the number of keys or points changed, and after
+//    kMaxRefits refits in a row, since each refit loosens its boxes.
+// 3. Upload new primvars and materials, if any.
+// 4. New placements re-upload the instance records; a GAS that moved to
+//    new memory only has the records' pointers patched.
+
+#include "prototype.h"
+
+#include <driver_types.h>
+#include <optix_types.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <ranges>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "accel.h"
+#include "held.h"
+#include "instances.h"
+#include "support.h"
+#include "umbra/core/log.h"
+#include "umbra/device/accel_update.h"
+#include "umbra/device/change_set.h"
+#include "umbra/device/render_data.h"
+#include "umbra/ext/cuda/owners.h"
+#include "umbra/ext/cuda/runtime.h"
+
+namespace umbra::device::gpu::backend {
+
+using ext::cuda::DeviceBuffer;
+using ext::cuda::Replace;
+
+namespace {
+
+using ::umbra::device::ChangeFlags;
+
+// Uploads the points of every motion key, one after another, into
+// `held.points`, which is reallocated only when its size changes, so a
+// refit writes the same memory the GAS was built from.
+Result<void> UploadPoints(
+    std::span<const std::span<const device::Float3>> points, GpuPrototype& held,
+    cudaStream_t stream) {
+  const std::size_t count = points.empty() ? 0 : points.front().size();
+  const std::size_t bytes = count * sizeof(device::Float3) * points.size();
+  if (held.points.size() != bytes) {
+    auto buffer = DeviceBuffer::Allocate(bytes);
+    if (!buffer.has_value()) {
+      return std::unexpected(buffer.error());
+    }
+    held.points = std::move(*buffer);
+  }
+  std::size_t offset = 0;
+  for (const std::span<const device::Float3> key : points) {
+    if (auto written = held.points.Write(std::as_bytes(key), offset, stream);
+        !written.has_value()) {
+      return written;
+    }
+    offset += key.size_bytes();
+  }
+  held.point_count = static_cast<std::uint32_t>(count);
+  held.motion_keys = static_cast<std::uint32_t>(points.size());
+  return {};
+}
+
+// Uploads the triangles of `prototype` and what follows them: its source
+// faces, its faces' vertex counts and its sidedness.
+Result<void> UploadTopology(const device::Prototype& prototype,
+                            GpuPrototype& held, cudaStream_t stream) {
+  held.triangle_count = static_cast<std::uint32_t>(prototype.triangles.size());
+  held.sidedness = prototype.sidedness;
+  return Replace(held.triangles, prototype.triangles, stream)
+      .and_then([&] {
+        return Replace(held.source_faces, prototype.source_faces, stream);
+      })
+      .and_then([&] {
+        return Replace(held.face_vertex_counts, prototype.face_vertex_counts,
+                       stream);
+      });
+}
+
+// Uploads the normals and the other primvars of `prototype`; replaces those
+// of `held` only once every upload succeeded.
+Result<void> UploadPrimvars(const device::Prototype& prototype,
+                            GpuPrototype& held, cudaStream_t stream) {
+  auto normals = UploadPrimvar(prototype.normals, stream);
+  if (!normals.has_value()) {
+    return std::unexpected(normals.error());
+  }
+  std::vector<HeldPrimvar> primvars;
+  primvars.reserve(prototype.primvars.size());
+  for (const device::Primvar& primvar : prototype.primvars) {
+    auto uploaded = UploadPrimvar(primvar, stream);
+    if (!uploaded.has_value()) {
+      return std::unexpected(uploaded.error());
+    }
+    primvars.push_back(std::move(*uploaded));
+  }
+  held.normals = std::move(*normals);
+  held.primvars = std::move(primvars);
+  return {};
+}
+
+// Uploads the materials of `prototype` and those of its triangles.
+Result<void> UploadMaterials(const device::Prototype& prototype,
+                             GpuPrototype& held, cudaStream_t stream) {
+  return Replace(held.materials, prototype.materials, stream).and_then([&] {
+    return Replace(held.triangle_materials, prototype.triangle_materials,
+                   stream);
+  });
+}
+
+// How a GAS is made from its prototype's arrays.
+enum class GasBuild : std::uint8_t {
+  // Anew, into memory of its own: its BVH fitted to the triangles.
+  kBuild,
+  // In place: the same BVH, its boxes grown or shrunk to the moved points.
+  kRefit,
+};
+
+// Builds the GAS of `held`, or refits it: one triangle build input, one
+// vertex buffer per motion key, with a single SBT record and no any-hit
+// program. A refittable GAS also carries OPTIX_BUILD_FLAG_ALLOW_UPDATE.
+Result<void> BuildGas(GpuPrototype& held, GasBuild build, const Gpu& gpu) {
+  // The address of each motion key's points within `held.points`; OptiX
+  // takes one vertex buffer per key, all with the same triangles.
+  std::vector<CUdeviceptr> keys;
+  keys.reserve(held.motion_keys);
+  const std::size_t key_bytes = held.point_count * sizeof(device::Float3);
+  for (std::uint32_t key = 0; key < held.motion_keys; ++key) {
+    keys.push_back(held.points.address() + (key * key_bytes));
+  }
+  const unsigned flags = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+  OptixBuildInputTriangleArray triangles{};
+  triangles.vertexBuffers = keys.data();
+  triangles.numVertices = held.point_count;
+  triangles.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
+  triangles.vertexStrideInBytes = sizeof(device::Float3);
+  triangles.indexBuffer = held.triangles.address();
+  triangles.numIndexTriplets = held.triangle_count;
+  triangles.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
+  triangles.indexStrideInBytes = sizeof(device::Triangle);
+  triangles.flags = &flags;
+  triangles.numSbtRecords = 1;
+  const std::array inputs = {
+      OptixBuildInput{
+          .type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES,
+          .triangleArray = triangles,
+      },
+  };
+  const unsigned build_flags =
+      held.deformation == Deformation::kDeforms
+          ? OPTIX_BUILD_FLAG_PREFER_FAST_TRACE | OPTIX_BUILD_FLAG_ALLOW_UPDATE
+          : OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+  return BuildAccel(
+      gpu,
+      BuildOptions(build_flags,
+                   build == GasBuild::kRefit ? OPTIX_BUILD_OPERATION_UPDATE
+                                             : OPTIX_BUILD_OPERATION_BUILD,
+                   held.motion_keys),
+      inputs, held.gas);
+}
+
+// Builds the GAS of `held`, or none for a prototype with no triangle: OptiX
+// cannot build over no primitive, and its instances then add no record.
+Result<void> BuildGasOrNone(GpuPrototype& held, const Gpu& gpu) {
+  if (held.triangle_count == 0) {
+    held.gas = {};
+    return {};
+  }
+  return BuildGas(held, GasBuild::kBuild, gpu);
+}
+
+// Copies the first `width` numbers of `from` into `into` at `offset`, as many
+// as fit.
+template <typename T>
+void CopyValue(std::span<const T> from, std::vector<T>& into,
+               std::size_t offset, std::size_t width) {
+  if (offset >= into.size()) {
+    return;
+  }
+  const std::size_t count =
+      std::min({width, from.size(), into.size() - offset});
+  std::ranges::copy(from.first(count), std::span(into).subspan(offset).begin());
+}
+
+// The primvar named as `first` of every instance of `ordered`, one value
+// each, constant: zeros for an instance that does not give it, or gives it
+// with another number of components. Floats or integers, as `first` is.
+Result<HeldPrimvar> PackPrimvar(
+    const device::Primvar& first,
+    std::span<const device::Instance* const> ordered, cudaStream_t stream) {
+  const std::size_t width = first.components;
+  const std::size_t numbers = width * ordered.size();
+  std::vector<float> floats(first.floats.empty() ? 0 : numbers);
+  std::vector<std::int32_t> integers(first.floats.empty() ? numbers : 0);
+  std::size_t offset = 0;
+  for (const device::Instance* const instance : ordered) {
+    const auto own = std::ranges::find(instance->primvars, first.name,
+                                       &device::Primvar::name);
+    if (own != instance->primvars.end() && own->components == width) {
+      CopyValue(own->floats, floats, offset, width);
+      CopyValue(own->integers, integers, offset, width);
+    }
+    offset += width;
+  }
+  const device::Primvar packed{
+      .name = first.name,
+      .rate = device::PrimvarRate::kConstant,
+      .components = first.components,
+      .floats = floats,
+      .integers = integers,
+      .indices = {},
+  };
+  return UploadPrimvar(packed, stream);
+}
+
+// The first primvar of each name among those of `ordered`, which sets the
+// name's components and kind.
+std::vector<const device::Primvar*> FirstOfEachName(
+    std::span<const device::Instance* const> ordered) {
+  std::vector<const device::Primvar*> firsts;
+  const auto primvars_of = [](const device::Instance* instance) {
+    return instance->primvars;
+  };
+  for (const device::Primvar& primvar :
+       ordered | std::views::transform(primvars_of) | std::views::join) {
+    if (!std::ranges::contains(firsts, primvar.name, &device::Primvar::name)) {
+      firsts.push_back(&primvar);
+    }
+  }
+  return firsts;
+}
+
+// Uploads the primvars of the instances, in the order of their records:
+// the i-th value of each is the i-th record's.
+Result<void> UploadInstancePrimvars(
+    std::span<const device::Instance* const> ordered, GpuPrototype& held,
+    cudaStream_t stream) {
+  std::vector<HeldPrimvar> primvars;
+  for (const device::Primvar* const first : FirstOfEachName(ordered)) {
+    auto packed = PackPrimvar(*first, ordered, stream);
+    if (!packed.has_value()) {
+      return std::unexpected(packed.error());
+    }
+    primvars.push_back(std::move(*packed));
+  }
+  held.instance_primvars = std::move(primvars);
+  return {};
+}
+
+// Uploads the records of every instance of `instances`, and their primvars,
+// and waits for them.
+Result<void> UploadInstances(std::span<const device::Instance> instances,
+                             GpuPrototype& held, const Gpu& gpu) {
+  const OrderedInstances ordered = Order(instances);
+  std::vector<const device::Instance*> all = ordered.still;
+  all.insert(all.end(), ordered.moving.begin(), ordered.moving.end());
+  const RecordKind kind{
+      .prim = std::to_underlying(held.id),
+      .sbt_offset = kTriangleHitGroup,
+      .mask = kGeometryMask,
+  };
+  return UploadRecords(ordered, kind, held.gas.handle, held.instances, gpu)
+      .and_then([&] { return UploadInstancePrimvars(all, held, gpu.stream); })
+      .and_then([&] {
+        return ext::cuda::Synchronize(gpu.stream,
+                                      "cannot upload the instances");
+      });
+}
+
+// Logs that the GAS of `held` was built or rebuilt (`done`), and why.
+void LogGas(const GpuPrototype& held, std::string_view done,
+            std::string_view why, const Gpu& gpu) {
+  Log(core::LogLevel::kTrace,
+      "{}: {} the GAS of {}{}: {} triangles, {} motion key{}{}", gpu.name, done,
+      held.path, why, held.triangle_count, held.motion_keys,
+      held.motion_keys == 1 ? "" : "s",
+      held.deformation == Deformation::kDeforms ? ", refittable" : "");
+}
+
+// Why `update` rebuilds the GAS of a prototype for new points, for the log.
+std::string_view RebuildReason(device::AccelUpdate update) {
+  switch (update) {
+    case device::AccelUpdate::kRebuildToRefit:
+      return " (it deforms)";
+    case device::AccelUpdate::kRebuildPoints:
+      return " (its motion keys or points changed)";
+    case device::AccelUpdate::kRebuildAfterRefits:
+      return " (after its refits)";
+    case device::AccelUpdate::kKeep:
+    case device::AccelUpdate::kRefit:
+    case device::AccelUpdate::kRebuildTopology:
+      break;
+  }
+  return {};
+}
+
+// Refits the GAS of `held` to its new points, or rebuilds it, as `update`
+// says: the first time its points change, so that it refits from then on,
+// when their number of motion keys or of points changed, and after
+// kMaxRefits refits in a row.
+Result<void> RefitOrRebuild(GpuPrototype& held, device::AccelUpdate update,
+                            const Gpu& gpu) {
+  if (held.gas.handle == 0) {
+    return {};
+  }
+  if (update != device::AccelUpdate::kRefit) {
+    held.deformation = Deformation::kDeforms;
+    held.refits = 0;
+    return BuildGas(held, GasBuild::kBuild, gpu).transform([&] {
+      LogGas(held, "rebuilt", RebuildReason(update), gpu);
+    });
+  }
+  ++held.refits;
+  return BuildGas(held, GasBuild::kRefit, gpu).transform([&] {
+    Log(core::LogLevel::kTrace, "{}: refitted the GAS of {} ({} of {})",
+        gpu.name, held.path, held.refits, device::kMaxRefits);
+  });
+}
+
+// The GAS of `held`, as it was built or last refitted, before an update, as
+// PlanAccelUpdate reads it.
+device::HeldAccel HeldOf(const GpuPrototype& held) {
+  return {
+      .kind = held.deformation == Deformation::kDeforms
+                  ? device::AccelKind::kRefittable
+                  : device::AccelKind::kStatic,
+      .points = {.motion_samples = held.motion_keys, .count = held.point_count},
+      .refits = static_cast<int>(held.refits),
+  };
+}
+
+// Applies the geometry of `update` to `held`: rebuilds its GAS for new
+// triangles, refits it for new points.
+Result<void> UpdateGeometry(const device::UpdatedPrototype& update,
+                            GpuPrototype& held, const Gpu& gpu) {
+  const device::AccelUpdate plan = device::PlanAccelUpdate(
+      HeldOf(held), update.changes, device::AccelPointsOf(update.prototype));
+  switch (plan) {
+    case device::AccelUpdate::kKeep:
+      return {};
+    case device::AccelUpdate::kRebuildTopology:
+      held.refits = 0;
+      return UploadPoints(update.prototype.points, held, gpu.stream)
+          .and_then([&] {
+            return UploadTopology(update.prototype, held, gpu.stream);
+          })
+          .and_then([&] { return BuildGasOrNone(held, gpu); })
+          .transform([&] {
+            LogGas(held, held.gas.handle == 0 ? "dropped" : "rebuilt",
+                   " (new topology)", gpu);
+          });
+    case device::AccelUpdate::kRefit:
+    case device::AccelUpdate::kRebuildToRefit:
+    case device::AccelUpdate::kRebuildPoints:
+    case device::AccelUpdate::kRebuildAfterRefits:
+      break;
+  }
+  return UploadPoints(update.prototype.points, held, gpu.stream).and_then([&] {
+    return RefitOrRebuild(held, plan, gpu);
+  });
+}
+
+// Applies what `update` gives besides geometry to `held`.
+Result<void> UpdateShading(const device::UpdatedPrototype& update,
+                           GpuPrototype& held, cudaStream_t stream) {
+  if (HasAny(update.changes, ChangeFlags::kPrimvars)) {
+    if (auto uploaded = UploadPrimvars(update.prototype, held, stream);
+        !uploaded.has_value()) {
+      return uploaded;
+    }
+  }
+  if (HasAny(update.changes, ChangeFlags::kMaterials)) {
+    return UploadMaterials(update.prototype, held, stream);
+  }
+  return {};
+}
+
+}  // namespace
+
+Result<GpuPrototype> AddPrototype(const device::Prototype& prototype,
+                                  const Gpu& gpu) {
+  GpuPrototype held;
+  held.id = prototype.id;
+  held.path = prototype.path;
+  return UploadPoints(prototype.points, held, gpu.stream)
+      .and_then([&] { return UploadTopology(prototype, held, gpu.stream); })
+      .and_then([&] { return UploadPrimvars(prototype, held, gpu.stream); })
+      .and_then([&] { return UploadMaterials(prototype, held, gpu.stream); })
+      .and_then([&] { return BuildGasOrNone(held, gpu); })
+      .and_then([&] {
+        LogGas(held, "built", "", gpu);
+        return UploadInstances(prototype.instances, held, gpu);
+      })
+      .transform([&] { return std::move(held); });
+}
+
+Result<void> UpdatePrototype(const device::UpdatedPrototype& update,
+                             GpuPrototype& held, const Gpu& gpu) {
+  const OptixTraversableHandle old_gas = held.gas.handle;
+  return UpdateGeometry(update, held, gpu)
+      .and_then([&] { return UpdateShading(update, held, gpu.stream); })
+      .and_then([&] -> Result<void> {
+        if (HasAny(update.changes, ChangeFlags::kPlacement)) {
+          return UploadInstances(update.prototype.instances, held, gpu);
+        }
+        if (held.gas.handle != old_gas) {
+          return PointAt(held.instances, held.gas.handle, gpu.stream);
+        }
+        return {};
+      })
+      .and_then([&] {
+        return ext::cuda::Synchronize(gpu.stream, "cannot update a prototype");
+      });
+}
+
+std::uint32_t InstanceCount(const GpuPrototype& held) {
+  return held.gas.handle == 0 ? 0 : CountOf(held.instances);
+}
+
+Result<void> CopyInstances(const GpuPrototype& held, DeviceBuffer& input,
+                           std::uint32_t first, cudaStream_t stream) {
+  if (InstanceCount(held) == 0) {
+    return {};
+  }
+  return CopyRecords(held.instances, input, first, stream);
+}
+
+}  // namespace umbra::device::gpu::backend

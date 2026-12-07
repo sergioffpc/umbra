@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The report umbra writes on stderr when a fatal signal ends it: SIGSEGV,
+// SIGILL, SIGBUS, SIGFPE or SIGABRT. Without it the process dies with
+// nothing but the shell's "Illegal instruction (core dumped)", and in a
+// container the core dump is usually out of reach. With it, the report
+// names the signal, where it struck and the stack that led there:
+//
+//   umbra crashed: SIGILL: illegal opcode
+//     fault address 0xffff8a024444, pc 0xffff8a024444
+//   umbra version 0.1.0 (Debug, apple-m2)
+//   stack, innermost first:
+//     #0 0xffff8a024444 (/opt/umbra/lib/libkernels.so+0x24444) Run+0x24
+//     #1 0xffff8a0219ab (/opt/umbra/lib/libkernels.so+0x219ab)
+//     #2 0xaaaab8c312e7 (/opt/umbra/bin/umbra+0x3c12e7)
+//     ...
+//   objects:
+//     /opt/umbra/lib/libkernels.so
+//     /opt/umbra/bin/umbra build ID 9e04...
+//
+// The first line gives the signal and why the kernel sent it (si_code,
+// signal(7)); the next, the address it reports and the program counter
+// where the thread stopped; for a signal another process or the thread
+// itself sent (kill, raise, abort), there is no fault address, and the
+// sender's process ID takes its place. The frames and the objects, and how
+// to read them, are described in stack_trace.h, which the thread stacks
+// (thread_stacks.h) share.
+//
+// Then the signal's default action runs, as if no report were installed:
+// the core dump and the exit status (128 + the signal, in a shell) stay
+// what they would be.
+//
+// The report is written only with calls that are safe in a signal handler,
+// but those that stack_trace.h lists, whose wait is bounded; how, and why,
+// is in crash_report.cc.
+
+#ifndef UMBRA_APPS_UMBRA_CRASH_REPORT_H_
+#define UMBRA_APPS_UMBRA_CRASH_REPORT_H_
+
+#include <expected>
+
+#include "umbra/core/error.h"
+#include "umbra/core/safety.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra {
+
+// Installs the report on every fatal signal, for the whole process, and
+// gives the calling thread its alternate signal stack
+// (include/umbra/core/signal_stack.h). Called once, from main, before any
+// command runs. One report per process: a fault while reporting, or in
+// another thread at the same time, dies with the signal's default action,
+// the latter after giving the first report two seconds to finish.
+//
+// Fails when a handler cannot be installed; a thread without an alternate
+// stack still reports every fault but a stack overflow.
+std::expected<void, core::Error> InstallCrashReport();
+
+}  // namespace umbra
+
+UMBRA_ASSUME_NONNULL_END
+
+#endif  // UMBRA_APPS_UMBRA_CRASH_REPORT_H_

@@ -3,4 +3,13 @@
 
 find_package(embree 4 CONFIG REQUIRED)
 
-umbra_add_ext_module(embree SOURCES embree.cc DEPENDS core LINK embree)
+umbra_add_ext_module(
+  embree
+  SOURCES
+  conversions.cc
+  embree.cc
+  DEPENDS
+  core
+  device
+  LINK
+  embree)

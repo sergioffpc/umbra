@@ -12,8 +12,16 @@
 # stage 1 against stage 1's libc++ and is what gets installed. It defaults to
 # the same LLVM runtimes, so neither the toolchain nor anything it builds
 # needs libstdc++, libgcc_s or GCC's libatomic.
+#
+# The host is the target: UMBRA_LLVM_TRIPLE, x86_64-unknown-linux-gnu or
+# aarch64-unknown-linux-gnu, comes from layers/toolchain.cmake.
 
-set(umbra_triple x86_64-unknown-linux-gnu)
+if(NOT UMBRA_LLVM_TRIPLE MATCHES "^(x86_64|aarch64)-unknown-linux-gnu$")
+  message(FATAL_ERROR
+          "UMBRA_LLVM_TRIPLE must be x86_64-unknown-linux-gnu or "
+          "aarch64-unknown-linux-gnu (found '${UMBRA_LLVM_TRIPLE}')")
+endif()
+set(umbra_triple ${UMBRA_LLVM_TRIPLE})
 set(umbra_link_flags "-rtlib=compiler-rt -unwindlib=libunwind")
 
 # Settings shared by both stages.
@@ -93,7 +101,14 @@ set(CLANG_BOOTSTRAP_EXTRA_DEPS runtimes CACHE STRING "")
 # Stage 2: the installed toolchain.
 set(BOOTSTRAP_LLVM_ENABLE_PROJECTS "clang;clang-tools-extra;lld;lldb;bolt" CACHE STRING "")
 set(BOOTSTRAP_LLVM_ENABLE_RUNTIMES "compiler-rt;libcxx;libcxxabi;libunwind" CACHE STRING "")
-set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "X86;NVPTX" CACHE STRING "")
+# The host's backend, which compiles umbra and its dependencies and with
+# which OSL JIT-compiles shaders, and on amd64 NVPTX, with which OSL compiles
+# them for OptiX. arm64 has no GPU.
+if(umbra_triple MATCHES "^aarch64-")
+  set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "AArch64" CACHE STRING "")
+else()
+  set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "X86;NVPTX" CACHE STRING "")
+endif()
 set(BOOTSTRAP_LLVM_ENABLE_LIBCXX ON CACHE BOOL "")
 set(BOOTSTRAP_LLVM_ENABLE_LLD ON CACHE BOOL "")
 set(BOOTSTRAP_CMAKE_EXE_LINKER_FLAGS "${umbra_link_flags}" CACHE STRING "")

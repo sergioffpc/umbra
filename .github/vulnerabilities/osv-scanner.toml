@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# The vulnerabilities OSV-Scanner reports in the submodules that the
+# maintainer has verified do not affect umbra; read by the vulnerabilities
+# workflow and checked by python3 -m forge deps --vulnerability-ignores.
+# Each is an [[IgnoredVulns]] table:
+#
+#   [[IgnoredVulns]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   ignoreUntil = 2027-06-01  # when OSV-Scanner reports it again
+#   reason = "2026-12-04: why umbra is not affected (what it calls, how)"

@@ -5,6 +5,17 @@ CI checks that each row matches the submodule commit recorded in the
 repository and that each license is on the allow-list. Update the row in the
 same commit that moves a submodule.
 
+The downloads below that the Dockerfiles pin by version and SHA-256 (the
+build-time downloads, the NVIDIA stack and the prebuilt tools, with the
+toolchain image's own tools: git-cliff, git-flow-next, actionlint, ShellCheck
+and ctcache) are watched, not bumped: the `submodules` workflow's weekly
+`python3 -m forge deps --check-downloads` compares each Dockerfile `ARG` with
+the newest stable release upstream and reports those behind in one issue
+labelled `dependencies`. Each is bumped by hand, its version and SHA-256 in
+the Dockerfile in the same commit as its row here; CUDA and OptiX only by a
+deliberate decision, since each raises the minimum NVIDIA driver of the GPU
+hosts. The Ubuntu packages follow the image's Ubuntu release.
+
 Columns: `Path` is the submodule path, `Tag` the upstream release tag,
 `Commit` the full commit the tag points to, and `License` an SPDX license
 expression.
@@ -32,13 +43,34 @@ disclaimer that also disclaims the warranties of non-infringement and title.
 | OpenColorIO | `third_party/OpenColorIO` | `v2.6.0` | `10a43ec1df03d072ca9a9e2fb3f26e454b0900d8` | `BSD-3-Clause` |
 | {fmt} | `third_party/fmt` | `12.2.1` | `208219daff58f2a7438f6931cc2ddc358acf33ef` | `MIT` |
 | robin-map | `third_party/robin-map` | `v1.4.1` | `bd14e6830a1474fed9d2d03f5c3b0683d818d540` | `MIT` |
+| nlohmann/json | `third_party/json` | `v3.12.0` | `55f93686c01528224f448c19128836e7df245f72` | `MIT` |
+| mjansson/mdns | `third_party/mdns` | `1.4.3` | `1727be0602941a714cb6048a737f0584b1cebf3c` | `Unlicense` |
+| Abseil | `third_party/abseil-cpp` | `20260817.0` | `2065f4ded0558c6f89fee67c8e5228feb4eb960e` | `Apache-2.0` |
 | libtiff | `third_party/libtiff` | `v4.7.2` | `d01a94be176f5f6a87f7ee1c0b32e65416aa2b4d` | `libtiff` |
 | pugixml | `third_party/pugixml` | `v1.16` | `c8033ce9d039e7f9d134877c363397b3cfe20816` | `MIT` |
 | Ptex | `third_party/ptex` | `v2.5.4` | `42787491dbea182e339074d305b782b14f1ca2be` | `LicenseRef-Ptex` |
 | OpenImageIO | `third_party/OpenImageIO` | `v3.2.2.0` | `96377f681cc9e6650c8534671f4fc36b3c8acbc1` | `Apache-2.0` |
 | OpenVDB | `third_party/openvdb` | `v14.0.0` | `ecae2bda85744412b0cd47e1b8e1e4e76beb7b88` | `Apache-2.0` |
 | OSL | `third_party/OpenShadingLanguage` | `v1.15.8.0` | `b64c29cc2540c398265942edc44650aea3a8c103` | `BSD-3-Clause` |
+| Alembic | `third_party/alembic` | `1.8.12` | `6f59e4d0c9012c67e242da510b31d96504db8e01` | `BSD-3-Clause` |
 | OpenUSD | `third_party/OpenUSD` | `v26.11.1` | `96c1989167d2aaab5bd34627f32a321a6b79866b` | `LicenseRef-TOST-1.0` |
+| Open Image Denoise | `third_party/oidn` | `v2.5.1` | `6602ee2ca38a1a2a02135beed8f6e68eed630180` | `Apache-2.0` |
+| libaom | `third_party/libaom` | `v3.15.3` | `b141d9c45db236335351c8a4b2a14b3ade27c937` | `BSD-2-Clause` |
+| FFmpeg | `third_party/FFmpeg` | `n9.1` | `74e4393595cf2b5857f0da925c4e0dd74ea306e5` | `LGPL-2.1-or-later` |
+| libsodium | `third_party/libsodium` | `1.0.22-RELEASE` | `77e1ce5d6dee871c49ef211222ba18ef0c486bda` | `ISC` |
+
+libaom carries, besides its license, the Alliance for Open Media Patent
+License 1.0 (`PATENTS`), which the install ships with it. FFmpeg is the one
+copyleft submodule, allowed for its path only
+(`docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md`): it is built
+LGPL, as shared libraries, and the install ships its corresponding source.
+
+Open Image Denoise has nested submodules of its own, pinned by its commit:
+`weights`, the trained weights of its filters, whose files are in Git LFS
+(`Apache-2.0`), and `external/cutlass`, NVIDIA's CUTLASS, which its CUDA
+device compiles in (`BSD-3-Clause`). `forge checkout-submodules` checks out
+these two and pulls the weights; it leaves out `external/composable_kernel`,
+which only the HIP device uses.
 
 ## Ubuntu packages
 
@@ -72,14 +104,35 @@ the Dockerfile pins, and, for a package it does not slice yet, ours in
 | FreeType | OpenImageIO (text rendering) | `libfreetype-dev`, `libfreetype6` | `FTL OR GPL-2.0-or-later` |
 | flex | OSL (the lexers of oslc and the .oso reader), build only | `flex` | `BSD-3-Clause` |
 | GNU Bison | OSL (their parsers), build only | `bison` | `GPL-3.0-or-later WITH Bison-exception-2.2` |
+| GNU Make | FFmpeg (its build), build only | `make` | `GPL-3.0-or-later` |
+| NASM | libaom and FFmpeg (their SIMD assembly), build only | `nasm` | `BSD-2-Clause` |
+| pkgconf | FFmpeg (finding libaom), build only | `pkgconf` | `ISC` |
+| X11 client libraries | tev (X11 window, clipboard), image only | `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxrandr2`, `libxinerama1`, `libxcursor1`, `libxi6`, `libxext6`, `libxrender1` | `MIT` |
+| xkbcommon | tev (keyboard), image only | `libxkbcommon0` | `MIT` |
+| Wayland | tev (Wayland window), image only | `libwayland-client0`, `libwayland-cursor0`, `libwayland-egl1` | `MIT` |
+| libglvnd | tev (OpenGL), image only | `libgl1`, `libegl1` | `MIT` |
+| Mesa | tev (OpenGL without the NVIDIA driver's), image only | `libgl1-mesa-dri`, `libglx-mesa0`, `libegl-mesa0` | `MIT` |
+| xauth | tev and xclip (the X11 display's cookie), image only | `xauth` | `MIT` |
+| xclip | the terminal's clipboard, image only | `xclip` | `GPL-2.0-or-later` |
+
+## Open-source build-time downloads
+
+Prebuilt tools that build a submodule and stay out of what umbra ships,
+downloaded by the `ispc` stage of `docker/toolchain.Dockerfile`, which pins
+the archive of each architecture, amd64 and arm64, by version and SHA-256.
+
+| Name | Version | Source | License |
+|---|---|---|---|
+| ISPC | 1.32.0 | `ispc/ispc` release archive | `BSD-3-Clause` |
 
 ## Proprietary build-time downloads
 
 Not submodules, and so not on the license allow-list: the NVIDIA development
 stack of the GPU module, downloaded by the `nvidia` stage of
-`docker/deps.Dockerfile`, which pins each archive by version and SHA-256.
-They are not redistributable, which is why the `umbra-deps` image is a private
-package. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
+`docker/toolchain.Dockerfile`, which pins each archive by version and SHA-256.
+They are taken for amd64 only: arm64 has no GPU module.
+They are not redistributable, which is why the `umbra-toolchain` image, and
+the `umbra-deps` image built on it, are private packages. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
 linked into `libumbra-gpu.so` and into OpenSubdiv's osdGPU, is redistributable
 inside an application under the CUDA EULA (Attachment A). The shared
 `libcudart.so` is never used: it needs libstdc++ and libgcc_s.
@@ -92,3 +145,16 @@ inside an application under the CUDA EULA (Attachment A). The shared
 | CCCL | 13.3.5.0.6 | NVIDIA CUDA redist archives | CCCL EULA |
 | cuRAND headers (no libraries) | 10.4.5.25 (CUDA 13.5.0) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
 | OptiX headers | 9.1.0 | `NVIDIA/optix-dev` release archive | NVIDIA DesignWorks SDK license (BSD-3-Clause for some headers) |
+
+## Prebuilt tools
+
+Not submodules, and so not on the license allow-list: programs of the deps
+image that umbra neither links nor loads nor runs, taken prebuilt from their
+releases by `docker/deps.Dockerfile`, for the image's architecture, which
+pins each by version and by the SHA-256 of each architecture's download
+(`docs/adr/0018-prebuilt-tools-of-the-deps-image.md`). No release image
+carries them.
+
+| Name | Version | Source | License |
+|---|---|---|---|
+| tev | 2.14.0 | `Tom94/tev` release AppImage of the architecture, unpacked into `/opt/tev`, with the libraries it bundles | `GPL-3.0-only`, with its source at the `v2.14.0` tag of `Tom94/tev` |

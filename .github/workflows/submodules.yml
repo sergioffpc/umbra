@@ -1,19 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
 #
-# Opens one pull request per submodule whose upstream has published a newer
-# release tag, moving the submodule and its third_party/versions.md row
+# The weekly check of the dependencies that the deps image pins.
+#
+# bump: opens one pull request per submodule whose upstream has published a
+# newer release tag, moving the submodule and its third_party/versions.md row
 # together. Release tags are the tags shaped like the pinned one (same prefix,
 # then X.Y.Z), so pre-releases are ignored. Dependabot handles only GitHub
 # Actions: it would move submodules to branch heads, not release tags. The
-# job runs python3 -m forge bump-submodules (forge/bump_submodules.py), which
-# skips a submodule whose bump branch exists and labels the pull requests,
-# creating the label when missing.
+# job runs python3 -m forge deps --bump-submodules
+# (forge/bump_submodules.py), which skips a submodule whose bump branch exists
+# and labels the pull requests, creating the label when missing.
 #
 # The commit is created through the REST Git database API, which can record a
 # submodule commit, so GitHub signs it. Branches and pull requests created
 # with this token start no workflow runs: dispatch the deps workflow on the
 # branch, which builds and pins the image and then dispatches CI on it.
+#
+# downloads: compares each download that the Dockerfiles pin by version and
+# SHA-256 (CUDA, its components, OptiX, ISPC and the prebuilt tools) with its
+# newest stable release upstream, with python3 -m forge deps
+# --check-downloads (forge/check_downloads.py). It only reports, in one issue
+# labelled dependencies, opened when a download is behind, updated on later
+# runs and closed once all are current: a newer CUDA or OptiX raises the
+# minimum driver of every GPU host, and CI has no GPU to prove it works, so
+# each is bumped by hand.
 name: submodules
 
 on:
@@ -48,4 +59,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
-          python3 -m forge bump-submodules --base "${BASE}" --label "${LABEL}"
+          python3 -m forge deps --bump-submodules
+          --base "${BASE}" --label "${LABEL}"
+
+  downloads:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      LABEL: dependencies
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          persist-credentials: false
+
+      - name: Report the downloads behind upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m forge deps --check-downloads --issue-label "${LABEL}"

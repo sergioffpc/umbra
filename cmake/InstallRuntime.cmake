@@ -8,18 +8,21 @@
 #   GPU_MODULE    the GPU module in the build tree, or empty
 #   USD_LIB_DIR   OpenUSD's lib/, which holds usd/, and whose ../plugin/usd/
 #                 holds its other plugins
+#   OIDN_LIB_DIR  Open Image Denoise's lib/, which holds its devices (its
+#                 lib/cmake/<package>/../..)
 #   LICENSE_DIRS  directories with a <component>/ of license texts each,
 #                 searched in order
 #   SOURCE_DIR    umbra's sources, for its own license
 #
-# It installs OpenUSD's plugins, the libraries that umbra, the GPU module and
-# the plugins need and the system does not provide, and the license texts of
-# umbra and of every component installed. A library that the table of
-# components below does not cover, or a component without license texts,
-# stops the install.
+# It installs OpenUSD's plugins, Open Image Denoise's devices, the libraries
+# that umbra, the GPU module, the plugins and the devices need and the system
+# does not provide, the license texts of umbra and of every component
+# installed, and the corresponding source of the components whose license
+# asks for it. A library that the table of components below does not cover,
+# or a component without license texts, stops the install.
 
-foreach(variable IN ITEMS EXECUTABLE GPU_MODULE USD_LIB_DIR LICENSE_DIRS
-                          SOURCE_DIR)
+foreach(variable IN ITEMS EXECUTABLE GPU_MODULE USD_LIB_DIR OIDN_LIB_DIR
+                          LICENSE_DIRS SOURCE_DIR)
   if(NOT DEFINED ${variable})
     message(FATAL_ERROR "InstallRuntime.cmake needs ${variable}")
   endif()
@@ -67,17 +70,28 @@ foreach(plug_info IN LISTS plug_infos)
 endforeach()
 list(REMOVE_DUPLICATES plugins)
 
-# The libraries of umbra, of the GPU module and of the plugins, except those
-# of the system, which the image takes from the distribution.
+# Open Image Denoise's devices, which its core loads with dlopen from its own
+# directory. Its CUDA device needs the CUDA driver, which the host provides.
+cmake_path(NORMAL_PATH OIDN_LIB_DIR)
+file(GLOB oidn_devices "${OIDN_LIB_DIR}/libOpenImageDenoise_device_*.so*")
+if(NOT oidn_devices)
+  message(FATAL_ERROR "Open Image Denoise has no device in ${OIDN_LIB_DIR}")
+endif()
+
+# The libraries of umbra, of the GPU module, of the plugins and of OIDN's
+# devices, except those of the system, which the image takes from the
+# distribution, and the CUDA driver.
 file(GET_RUNTIME_DEPENDENCIES
      EXECUTABLES "${EXECUTABLE}"
-     MODULES ${GPU_MODULE} ${plugins}
+     MODULES ${GPU_MODULE} ${plugins} ${oidn_devices}
      RESOLVED_DEPENDENCIES_VAR libraries
      UNRESOLVED_DEPENDENCIES_VAR unresolved
+     PRE_EXCLUDE_REGEXES "^libcuda\\.so"
      POST_EXCLUDE_REGEXES "^/lib/" "^/lib64/" "^/usr/lib/")
 if(unresolved)
   message(FATAL_ERROR "cannot find these libraries of umbra: ${unresolved}")
 endif()
+list(APPEND libraries ${oidn_devices})
 # OpenUSD's own libraries are plugins too, loaded only with dlopen; the
 # plugins in plugin/usd/ came with their directory.
 foreach(plugin IN LISTS plugins)
@@ -108,6 +122,7 @@ component("^libImath" Imath)
 component("^lib(Iex|IlmThread|OpenEXR)" openexr)
 component("^libMaterialX" MaterialX)
 component("^libOpenColorIO" OpenColorIO)
+component("^libOpenImageDenoise" oidn)
 component("^libOpenImageIO" OpenImageIO robin-map)
 component("^libosl" OpenShadingLanguage robin-map)
 component("^libosd" OpenSubdiv)
@@ -119,8 +134,15 @@ component("^libpystring" pystring)
 component("^libyaml-cpp" yaml-cpp)
 component("^libtiff" libtiff)
 component("^libusd_" OpenUSD)
+component("^libav(codec|format|util)\\." FFmpeg)
+component("^libaom\\." libaom)
+component("^libabsl_" abseil-cpp)
+component("^libAlembic\\." alembic)
+component("^libsodium\\." libsodium)
 
-set(components OpenUSD)
+# nlohmann/json and mjansson/mdns are components without a library:
+# header-only, they are compiled into umbra itself.
+set(components OpenUSD json mdns)
 foreach(library IN LISTS libraries)
   cmake_path(GET library FILENAME name)
   set(found)
@@ -141,8 +163,9 @@ foreach(library IN LISTS libraries)
 endforeach()
 list(REMOVE_DUPLICATES components)
 
-# The license texts, and the lists of the third-party code each component
-# contains, which some keep next to them.
+# The license texts, the lists of the third-party code each component
+# contains, which some keep next to them, and the patent licenses that come
+# with some (libaom's, of the Alliance for Open Media).
 set(licenses_dir "${CMAKE_INSTALL_PREFIX}/share/licenses")
 file(INSTALL "${SOURCE_DIR}/LICENSE" "${SOURCE_DIR}/NOTICE"
      DESTINATION "${licenses_dir}/umbra")
@@ -152,7 +175,7 @@ foreach(component IN LISTS components)
     set(base "${directory}/${component}")
     file(GLOB texts LIST_DIRECTORIES false "${base}/LICENSE*"
          "${base}/NOTICE*" "${base}/COPYING*" "${base}/THIRD-PARTY*"
-         "${base}/third-party-programs*")
+         "${base}/third-party-programs*" "${base}/PATENTS*")
     if(texts)
       break()
     endif()
@@ -162,4 +185,37 @@ foreach(component IN LISTS components)
             "no license text of ${component} in any of ${LICENSE_DIRS}")
   endif()
   file(INSTALL ${texts} DESTINATION "${licenses_dir}/${component}")
+endforeach()
+
+# The corresponding source of FFmpeg, whose LGPL asks that it come with the
+# libraries (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md): one
+# archive, share/source/FFmpeg.tar.gz, of the source the libraries were built
+# from, as the dependency prefix keeps it in src/FFmpeg/, patched, and of the
+# script that configured it, src/config/FFmpeg.cmake, which holds every
+# option of the build. Gzip, which every system reads.
+set(source_dir "${CMAKE_INSTALL_PREFIX}/share/source")
+foreach(component IN ITEMS FFmpeg)
+  if(NOT component IN_LIST components)
+    continue()
+  endif()
+  set(sources)
+  foreach(directory IN LISTS LICENSE_DIRS)
+    if(IS_DIRECTORY "${directory}/${component}"
+       AND EXISTS "${directory}/config/${component}.cmake")
+      set(sources "${directory}")
+      break()
+    endif()
+  endforeach()
+  if(NOT sources)
+    message(FATAL_ERROR
+            "no source of ${component} with its config/${component}.cmake "
+            "in any of ${LICENSE_DIRS}")
+  endif()
+  set(archive "${source_dir}/${component}.tar.gz")
+  message(STATUS "Installing: ${archive}")
+  file(MAKE_DIRECTORY "${source_dir}")
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E tar czf "${archive}"
+                          "${component}" "config/${component}.cmake"
+                  WORKING_DIRECTORY "${sources}"
+                  COMMAND_ERROR_IS_FATAL ANY)
 endforeach()

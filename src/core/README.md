@@ -13,13 +13,60 @@ Public headers (`include/umbra/core/`):
   `std::expected<T, Error>`.
 - `log.h`: the diagnostics on stderr, filtered by level per component, and
   the `UMBRA_LOG_*` macros (see `docs/adr/0002-cli-diagnostics-on-stderr.md`).
+- `log_hook.h`: a log through a function handed over at run time, and the
+  threshold it applies, header-only: the GPU module and the bridges linked
+  into it, which link no umbra module, log through umbra's diagnostics with
+  it.
+- `handle_owner.h`: the owner of a library's handle, which releases it with
+  the library's function, header-only for the same bridges.
+- `lazy_format.h`: a format string and its arguments, formatted only when
+  asked, header-only for the same bridges: they take the message of a
+  call's error this way, so that a call that succeeds formats nothing.
+- `progress.h`: the progress of each phase of umbra's work on stderr, in
+  place on a terminal and at every 10% otherwise, counted from any thread
+  without allocating or locking, and the one measurement of each phase's
+  time, which its "done." line shows with the phase's sizes; and a
+  transient suffix that ends the line drawn in place, whichever phase
+  draws it, as a cancel's countdown.
+- `io_wait.h`: the time a phase spent blocked on IO, from the pressure stall
+  information of umbra's cgroup v2, and the major faults and bytes umbra
+  read and wrote, from `getrusage`, each read as the phase starts and ends.
+  Loading the stage and writing each product report them (see
+  `docs/adr/0023-phases-are-timed-and-reported.md`).
+- `system_figures.h`: the state of the system a run's hints read, over a
+  frame: umbra's major faults, its cgroup's memory and CPU limits, the
+  times it reached them and the time they throttled it, the CPUs umbra may
+  run on, and whether a file is on a network mount (see
+  `docs/adr/0025-a-run-ends-with-measured-hints.md`). The cgroup's files
+  are found and parsed once, for it and `io_wait.h`, in `src/core/cgroup.h`.
+- `number_format.h`: the durations, rates, sizes and counts umbra shows on
+  stderr, whatever the locale.
+- `apportion.h`: shares of a whole rounded to whole numbers that still add
+  up, by Hamilton's method: the devices' percentages of a product's passes
+  and the cluster map's percentages.
+- `plural.h`: the words of a count in the messages logged ("1 mesh",
+  "3 meshes").
 - `cpu_topology.h`: the CPUs of each NUMA node, read from sysfs (model,
   cores, threads, memory, caches with the cores grouped by cache sizes), and
   the CPU's widest vector ISA. A CPU render device is one NUMA node (see
-  `docs/adr/0004-render-devices.md`).
+  `docs/adr/0004-render-devices.md`). It also parses a device's sysfs
+  `numa_node` text, which the GPU loader reads for each GPU.
+- `memory_policy.h`: a thread's NUMA memory policy, bound to a node and put
+  back, and the node a page lies on, through the kernel's system calls. A
+  CPU device binds the threads of its arena to its node (see
+  `docs/adr/0013-devices-render-from-their-own-memory.md`).
+- `bell.h`: a count that only grows, which threads ring as they change
+  what another waits for, and that thread waits past, header-only and
+  lock-free: a checkpoint waits on one for the devices' copies of their
+  films, and a device waiting for its next frame on one for the passes
+  the render nodes return.
 - `wrapping.h`: wrapping add, sub, mul and shl, the only intentional
   overflow.
-- `floating_point.h`: the per-thread FTZ/DAZ configuration, called first on
-  every thread.
+- `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
+- `signal_stack.h`: each thread's alternate signal stack, on which the
+  crash report of `apps/umbra` runs, so that a stack overflow is reported.
+- `thread_setup.h`: what every thread umbra starts, and every oneTBB pool thread
+  entering an arena of umbra's, does first: its floating point and its
+  alternate signal stack.
 - `safety.h`: the `UMBRA_` annotation macros for lifetimes, nullability,
   thread safety and unsafe buffer regions.

@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of the render settings read without Hydra,
+// include/umbra/ext/usd/render_settings.h. A stage built in memory names
+// products that author some of their framing and inherit the rest from the
+// settings, an attribute animated over time codes, targets that are not
+// products or vars, and umbra:samplesPerPixel of every kind: what the
+// reader gives is checked against the values the stage's text authors.
+
+#include "umbra/ext/usd/render_settings.h"
+
+#include <gtest/gtest.h>
+#include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/usd/stage.h>
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "umbra/core/error.h"
+#include "umbra/ext/usd/settings_prim.h"
+
+// Defined when ThreadSanitizer instruments the build. OpenUSD registers its
+// plugins on oneTBB through synchronization TSan cannot see in the
+// uninstrumented OpenUSD libraries, so under it OpenUSD's work runs on one
+// thread, as in tests/delegate/stage_render.cc.
+#ifdef __has_feature
+#if __has_feature(thread_sanitizer)
+#include <pxr/base/work/threadLimits.h>
+#define UMBRA_RENDER_SETTINGS_TEST_UNDER_TSAN
+#endif
+#endif
+
+namespace umbra::ext::usd {
+namespace {
+
+namespace pxr = PXR_NS;
+
+using ::umbra::core::ErrorCode;
+
+// Settings of two products and a target that is no product. beauty
+// authors its resolution, animated from time code 1 to 3, its camera and
+// its samples; aux authors only its data window, and inherits the rest.
+constexpr std::string_view kStage = R"usda(#usda 1.0
+(
+    startTimeCode = 1
+    endTimeCode = 3
+    renderSettingsPrimPath = "/Render/final"
+)
+
+def Camera "Main" {}
+def Camera "Side" {}
+def Xform "NotAProduct" {}
+
+def Scope "Render"
+{
+    def RenderSettings "final"
+    {
+        rel camera = </Main>
+        uniform int2 resolution = (640, 480)
+        uniform float pixelAspectRatio = 2
+        uniform bool disableMotionBlur = true
+        int umbra:samplesPerPixel = 16
+        rel products = [</Render/beauty>, </NotAProduct>, </Render/aux>]
+    }
+
+    def RenderProduct "beauty"
+    {
+        rel camera = </Side>
+        token productName = "beauty.####.exr"
+        uniform int2 resolution.timeSamples = {
+            1: (320, 240),
+            3: (160, 120),
+        }
+        uniform token aspectRatioConformPolicy = "cropAperture"
+        int umbra:samplesPerPixel = 4
+        rel orderedVars = [</Render/Vars/color>, </NotAProduct>,
+                           </Render/Vars/depth>]
+    }
+
+    def RenderProduct "aux"
+    {
+        uniform float4 dataWindowNDC = (0, 0, 0.5, 1)
+        float umbra:samplesPerPixel = 2
+        rel orderedVars = </Render/Vars/depth>
+    }
+
+    def Scope "Vars"
+    {
+        def RenderVar "color"
+        {
+            uniform string sourceName = "color"
+        }
+
+        def RenderVar "depth"
+        {
+            uniform token dataType = "float"
+            uniform string sourceName = "depth"
+        }
+    }
+}
+)usda";
+
+// The stage of the layer `usda`, in memory.
+pxr::UsdStageRefPtr StageOf(std::string_view usda) {
+#ifdef UMBRA_RENDER_SETTINGS_TEST_UNDER_TSAN
+  // Before OpenUSD's first parallel work, which loads its plugins.
+  static const bool kOneThread = [] {
+    pxr::WorkSetConcurrencyLimit(1);
+    return true;
+  }();
+  static_cast<void>(kOneThread);
+#endif
+  const pxr::SdfLayerRefPtr layer = pxr::SdfLayer::CreateAnonymous(".usda");
+  EXPECT_TRUE(layer->ImportFromString(std::string(usda)));
+  return pxr::UsdStage::Open(layer);
+}
+
+// The settings of kStage at `time_code`; fails the test when they cannot
+// be read.
+SettingsPrim SettingsAt(std::optional<double> time_code) {
+  const pxr::UsdStageRefPtr stage = StageOf(kStage);
+  auto settings = ReadRenderSettings(*stage, "/Render/final", time_code);
+  EXPECT_TRUE(settings.has_value()) << settings.error().message();
+  return settings.value_or(SettingsPrim{});
+}
+
+TEST(RenderSettingsTest, ReadsTheSettingsOwnAttributes) {
+  const SettingsPrim settings = SettingsAt(1.0);
+  EXPECT_EQ(settings.path, "/Render/final");
+  EXPECT_EQ(settings.camera, "/Main");
+  EXPECT_EQ(settings.framing.resolution,
+            (std::array<std::int32_t, 2>{640, 480}));
+  EXPECT_EQ(settings.framing.pixel_aspect_ratio, 2.0F);
+  EXPECT_EQ(settings.framing.aspect_ratio_conform_policy, "expandAperture");
+  EXPECT_EQ(settings.framing.motion_blur, MotionBlur::kDisabled);
+  EXPECT_EQ(settings.framing.depth_of_field, DepthOfField::kEnabled);
+  EXPECT_EQ(settings.samples_per_pixel.authored, Authored::kValue);
+  EXPECT_EQ(settings.samples_per_pixel.value, 16);
+}
+
+TEST(RenderSettingsTest, LeavesOutTargetsThatAreNotProductsOrVars) {
+  const SettingsPrim settings = SettingsAt(1.0);
+  ASSERT_EQ(settings.products.size(), 2U);
+  EXPECT_EQ(settings.products.at(0).path, "/Render/beauty");
+  EXPECT_EQ(settings.products.at(1).path, "/Render/aux");
+  ASSERT_EQ(settings.products.at(0).vars.size(), 2U);
+  EXPECT_EQ(settings.products.at(0).vars.at(0).path, "/Render/Vars/color");
+  EXPECT_EQ(settings.products.at(0).vars.at(1).path, "/Render/Vars/depth");
+}
+
+TEST(RenderSettingsTest, ProductKeepsWhatItAuthors) {
+  const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
+  EXPECT_EQ(beauty.name, "beauty.####.exr");
+  EXPECT_EQ(beauty.camera, "/Side");
+  EXPECT_EQ(beauty.framing.resolution, (std::array<std::int32_t, 2>{320, 240}));
+  EXPECT_EQ(beauty.framing.aspect_ratio_conform_policy, "cropAperture");
+  EXPECT_EQ(beauty.samples_per_pixel.authored, Authored::kValue);
+  EXPECT_EQ(beauty.samples_per_pixel.value, 4);
+}
+
+TEST(RenderSettingsTest, ProductInheritsWhatItDoesNotAuthor) {
+  const SettingsProduct aux = SettingsAt(1.0).products.at(1);
+  EXPECT_EQ(aux.name, "");
+  EXPECT_EQ(aux.camera, "/Main");
+  EXPECT_EQ(aux.framing.resolution, (std::array<std::int32_t, 2>{640, 480}));
+  EXPECT_EQ(aux.framing.pixel_aspect_ratio, 2.0F);
+  EXPECT_EQ(aux.framing.aspect_ratio_conform_policy, "expandAperture");
+  EXPECT_EQ(aux.framing.data_window_ndc,
+            (std::array<float, 4>{0.0F, 0.0F, 0.5F, 1.0F}));
+  EXPECT_EQ(aux.framing.motion_blur, MotionBlur::kDisabled);
+}
+
+TEST(RenderSettingsTest, SamplesOfAnotherTypeAreAuthoredAsSuch) {
+  const SettingsProduct aux = SettingsAt(1.0).products.at(1);
+  EXPECT_EQ(aux.samples_per_pixel.authored, Authored::kOtherType);
+}
+
+TEST(RenderSettingsTest, VarsGiveTheirSourceAndDataType) {
+  const SettingsProduct beauty = SettingsAt(1.0).products.at(0);
+  const SettingsVar& color = beauty.vars.at(0);
+  EXPECT_EQ(color.name, "color");
+  EXPECT_EQ(color.source_type, "raw");
+  EXPECT_EQ(color.source_name, "color");
+  EXPECT_EQ(color.data_type, "color3f");
+  EXPECT_EQ(color.data_type_authored, Authored::kNo);
+  const SettingsVar& depth = beauty.vars.at(1);
+  EXPECT_EQ(depth.data_type, "float");
+  EXPECT_EQ(depth.data_type_authored, Authored::kValue);
+}
+
+TEST(RenderSettingsTest, AttributesAreEvaluatedAtTheTimeCode) {
+  // Integers are held from one sample to the next, not interpolated.
+  EXPECT_EQ(SettingsAt(2.0).products.at(0).framing.resolution,
+            (std::array<std::int32_t, 2>{320, 240}));
+  EXPECT_EQ(SettingsAt(3.0).products.at(0).framing.resolution,
+            (std::array<std::int32_t, 2>{160, 120}));
+}
+
+TEST(RenderSettingsTest, NoTimeCodeIsTheDefaultTime) {
+  // The default time reads no time sample: an attribute authored with
+  // samples only is still authored, so not inherited, and gives the
+  // schema's fallback.
+  EXPECT_EQ(SettingsAt(std::nullopt).products.at(0).framing.resolution,
+            (std::array<std::int32_t, 2>{2048, 1080}));
+}
+
+TEST(RenderSettingsTest, SettingsWithoutProductsHaveNone) {
+  const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
+def RenderSettings "settings" {}
+)usda");
+  const auto settings = ReadRenderSettings(*stage, "/settings", std::nullopt);
+  ASSERT_TRUE(settings.has_value());
+  EXPECT_TRUE(settings->products.empty());
+  EXPECT_EQ(settings->framing.resolution,
+            (std::array<std::int32_t, 2>{2048, 1080}));
+  EXPECT_EQ(settings->samples_per_pixel.authored, Authored::kNo);
+}
+
+TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
+  const pxr::UsdStageRefPtr stage = StageOf(kStage);
+  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty", 1.0).error().code(),
+            ErrorCode::kNotFound);
+  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/none", 1.0).error().code(),
+            ErrorCode::kNotFound);
+  EXPECT_EQ(ReadRenderSettings(*stage, "Render", 1.0).error().code(),
+            ErrorCode::kInvalidArgument);
+}
+
+TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {
+  const auto time_codes = TimeCodesOf(*StageOf(kStage));
+  ASSERT_TRUE(time_codes.has_value());
+  EXPECT_EQ(time_codes->start, 1.0);
+  EXPECT_EQ(time_codes->end, 3.0);
+}
+
+TEST(RenderSettingsTest, OneAuthoredTimeCodeIsBoth) {
+  const auto time_codes =
+      TimeCodesOf(*StageOf("#usda 1.0\n(endTimeCode = 5)\n"));
+  ASSERT_TRUE(time_codes.has_value());
+  EXPECT_EQ(time_codes->start, 5.0);
+  EXPECT_EQ(time_codes->end, 5.0);
+  EXPECT_FALSE(TimeCodesOf(*StageOf("#usda 1.0\n")).has_value());
+}
+
+TEST(RenderSettingsTest, SettingsPathIsTheGivenOneOrTheStages) {
+  const pxr::UsdStageRefPtr stage = StageOf(kStage);
+  EXPECT_EQ(SettingsPathOf(*stage, "/Render/other"), "/Render/other");
+  EXPECT_EQ(SettingsPathOf(*stage, ""), "/Render/final");
+  EXPECT_EQ(SettingsPathOf(*StageOf("#usda 1.0\n"), "").error().code(),
+            ErrorCode::kInvalidArgument);
+  EXPECT_EQ(SettingsPathOf(*stage, "Render/final").error().code(),
+            ErrorCode::kInvalidArgument);
+}
+
+}  // namespace
+}  // namespace umbra::ext::usd

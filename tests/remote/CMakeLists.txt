@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# The tests of the outbox call it through the module's private header,
+# src/remote/outbox.h.
+
+umbra_add_test(
+  umbra_remote_tests
+  SOURCES
+  blocks_test.cc
+  outbox_test.cc
+  protocol_test.cc
+  render_node_frames_test.cc
+  render_node_heartbeat_test.cc
+  render_node_test.cc
+  DEPENDS
+  remote
+  device
+  cluster
+  render)
+target_include_directories(umbra_remote_tests PRIVATE
+                           "${PROJECT_SOURCE_DIR}/src/remote")

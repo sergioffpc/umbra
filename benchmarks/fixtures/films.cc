@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// The films of the merge benchmarks; see benchmarks/fixtures/films.h.
+//
+// 1. FilmLayoutOf lays the planes one after another, each w·h·c floats.
+// 2. Affordable reads MemAvailable from /proc/meminfo: the memory the
+//    kernel can hand out without swapping, page cache it may drop included.
+// 3. CopyRate times whole passes of a plain copy over the films with the steady
+//    clock and keeps the median pass.
+
+#include "fixtures/films.h"
+
+#include <benchmark/benchmark.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "umbra/device/film.h"
+#include "umbra/device/image.h"
+
+namespace umbra::fixtures {
+namespace {
+
+// The vars of a film of 4: the color, then what a denoiser reads beside it.
+constexpr std::array<device::FilmPlane, 4> kFourVars = {{
+    {.offset = 0, .channels = 4, .source = device::VarSource::kColor},
+    {.offset = 0, .channels = 3, .source = device::VarSource::kAlbedo},
+    {.offset = 0, .channels = 1, .source = device::VarSource::kDepth},
+    {.offset = 0, .channels = 3, .source = device::VarSource::kNormal},
+}};
+
+// What CopyRate repeats its passes for, at the least.
+constexpr std::chrono::duration<double> kCopyTime{0.2};
+// The fewest passes CopyRate takes its median of.
+constexpr std::size_t kCopyPasses = 3;
+
+}  // namespace
+
+device::FilmLayout FilmLayoutOf(std::uint32_t height, std::uint32_t vars) {
+  const std::uint64_t pixels =
+      std::uint64_t{height} * 16 / 9 * std::uint64_t{height};
+  const std::size_t count = vars == kFourVars.size() ? kFourVars.size() : 1;
+  device::FilmLayout layout;
+  for (std::size_t index = 0; index < count; ++index) {
+    device::FilmPlane plane = kFourVars.at(index);
+    plane.offset = layout.floats;
+    layout.storage.at(index) = plane;
+    layout.floats += pixels * plane.channels;
+  }
+  layout.count = static_cast<std::uint32_t>(count);
+  return layout;
+}
+
+std::vector<device::FilmVar> FilmVarsOver(const device::FilmLayout& layout,
+                                          std::span<float> buffer) {
+  std::vector<device::FilmVar> vars;
+  const std::span<const device::FilmPlane> planes = layout.Planes();
+  for (std::size_t index = 0; index < planes.size(); ++index) {
+    const std::uint64_t end =
+        index + 1 < planes.size() ? planes[index + 1].offset : layout.floats;
+    vars.push_back({
+        .source = planes[index].source,
+        .pixels =
+            buffer.subspan(planes[index].offset, end - planes[index].offset),
+        .channels = planes[index].channels,
+    });
+  }
+  return vars;
+}
+
+bool Affordable(std::uint64_t bytes) {
+  std::ifstream meminfo("/proc/meminfo");
+  std::string key;
+  std::uint64_t kibibytes = 0;
+  std::string unit;
+  while (meminfo >> key >> kibibytes >> unit) {
+    if (key == "MemAvailable:") {
+      return bytes <= kibibytes * 1024 / 2;
+    }
+  }
+  return true;
+}
+
+double CopyRate(std::span<const std::span<const float>> films,
+                std::span<float> into) {
+  using Clock = std::chrono::steady_clock;
+  std::uint64_t bytes = 0;
+  for (const std::span<const float> film : films) {
+    bytes += film.size_bytes();
+  }
+  std::vector<double> seconds;
+  const Clock::time_point start = Clock::now();
+  while (seconds.size() < kCopyPasses || Clock::now() - start < kCopyTime) {
+    const Clock::time_point before = Clock::now();
+    for (const std::span<const float> film : films) {
+      std::ranges::copy(film, into.begin());
+      benchmark::ClobberMemory();
+    }
+    seconds.push_back(
+        std::chrono::duration<double>(Clock::now() - before).count());
+  }
+  const auto median =
+      seconds.begin() + static_cast<std::ptrdiff_t>(seconds.size() / 2);
+  std::ranges::nth_element(seconds, median);
+  return static_cast<double>(bytes) / *median;
+}
+
+void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
+                      std::chrono::duration<double> loop, double copy_rate) {
+  const auto iterations = static_cast<double>(state.iterations());
+  state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) *
+                          static_cast<std::int64_t>(bytes));
+  const double rate = iterations * static_cast<double>(bytes) / loop.count();
+  state.counters["roofline"] = benchmark::Counter(100.0 * rate / copy_rate);
+}
+
+}  // namespace umbra::fixtures

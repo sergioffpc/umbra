@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How the coordinator holds the render nodes of a run: see members.h.
+//
+// 1. The listener's thread accepts the connections, and hands each over.
+// 2. Each round of Next first sends the run to the connections handed
+//    over, which join from then on.
+// 3. Then it looks at each connection in turn, from the one after the last
+//    that had a message: an accepted render node's message, or its
+//    connection lost, is the run's to deal with. A joining render node's
+//    join is checked against the coordinator's identity, and accepted or
+//    refused; its leave, or any other message, turns it away; a joining
+//    render node lost is forgotten.
+// 4. When no connection has anything, it rests kIdle before giving none.
+//    It polls, a Receive that waits for nothing on each connection in turn,
+//    since a cluster::Connection waits on itself alone: a wait on every
+//    connection at once would need a set of them in the cluster module, on
+//    poll(2) over TCP and on a shared condition in memory. At kIdle, the
+//    rest costs a render node's request at most a millisecond, against the
+//    T its block lasts, and an idle coordinator a wake a millisecond.
+// 5. Before the round, a heartbeat goes to each render node in the run once
+//    kHeartbeatInterval of the clock has passed since the last; in the
+//    round, a render node in the run whose connection has nothing waiting,
+//    and that was last heard from over kSilence ago, is lost.
+// 6. Every message to a render node goes through Sent, which marks the
+//    send under way for the watchdog's thread: every kWatch, it looks at
+//    how many bytes the connection has written (liveness.h's
+//    ProgressWatch), and closes it once they have not moved for kSilence.
+
+#include "members.h"
+
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <expected>
+#include <format>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stop_token>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "umbra/cluster/connection.h"
+#include "umbra/cluster/message.h"
+#include "umbra/cluster/transport.h"
+#include "umbra/core/error.h"
+#include "umbra/core/log.h"
+#include "umbra/core/plural.h"
+#include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
+#include "umbra/remote/liveness.h"
+#include "umbra/remote/protocol.h"
+#include "umbra/render/stage_identity.h"
+
+namespace umbra::coordinator {
+namespace {
+
+using ::umbra::cluster::MessageKind;
+using ::umbra::cluster::ReceiveStatus;
+
+// How long the listener waits for a connection before it looks again
+// whether to stop.
+constexpr std::chrono::milliseconds kAcceptWait{250};
+// How long it rests when a wait ended at once with none, as an in-memory
+// listener's does.
+constexpr std::chrono::milliseconds kAcceptPause{5};
+// How long Next rests when no connection has anything: short beside a
+// round trip of a block request, which a render node sends before it runs
+// out of passes.
+constexpr std::chrono::milliseconds kIdle{1};
+// How often the watchdog looks at the send under way.
+constexpr std::chrono::milliseconds kWatch{100};
+
+// `member`, which has joined, as the debug line of its join names it: its
+// name, address and devices.
+std::string JoinOf(const Member& member) {
+  const std::size_t devices = member.figures.devices.size();
+  return std::format("{}, {}, {} {}", member.Name(),
+                     cluster::FormatEndpoint(member.link.peer), devices,
+                     core::Plural(devices, "device", "devices"));
+}
+
+}  // namespace
+
+std::string Member::Name() const {
+  return std::format("render node {} ({})", figures.number,
+                     figures.host.empty() ? "joining" : figures.host);
+}
+
+Members::Members(cluster::Listener& listener, remote::RunMessage run,
+                 render::StageIdentity identity, const remote::Clock& clock)
+    : listener_(&listener),
+      run_(std::move(run)),
+      identity_(std::move(identity)),
+      clock_(&clock),
+      beat_(clock() + remote::kHeartbeatInterval),
+      accepting_([this](const std::stop_token& stop) { Accept(stop); }),
+      watching_([this](const std::stop_token& stop) { Watch(stop); }) {}
+
+Members::~Members() {
+  watching_.request_stop();
+  if (watching_.joinable()) {
+    watching_.join();
+  }
+  accepting_.request_stop();
+  if (accepting_.joinable()) {
+    accepting_.join();
+  }
+  for (const std::unique_ptr<Member>& member : members_) {
+    member->link.control->Close();
+  }
+}
+
+void Members::Accept(const std::stop_token& stop) {
+  core::ConfigureThread("accept");
+  while (!stop.stop_requested()) {
+    auto accepted = listener_->Accept(kAcceptWait);
+    if (!accepted.has_value()) {
+      const std::scoped_lock lock(mutex_);
+      failed_ = accepted.error();
+      return;
+    }
+    if (!accepted->has_value()) {
+      std::this_thread::sleep_for(kAcceptPause);
+      continue;
+    }
+    const std::scoped_lock lock(mutex_);
+    connected_.push_back(std::move(**accepted));
+  }
+}
+
+std::expected<MemberEvent, core::Error> Members::Next() {
+  std::deque<cluster::Link> connected;
+  {
+    const std::scoped_lock lock(mutex_);
+    if (failed_.has_value()) {
+      return std::unexpected(*failed_);
+    }
+    connected.swap(connected_);
+  }
+  for (cluster::Link& link : connected) {
+    Admit(std::move(link));
+  }
+  Beat();
+  for (std::size_t tried = 0; tried < members_.size(); ++tried) {
+    const std::size_t index = (next_ + tried) % members_.size();
+    if (auto event = Look(index)) {
+      next_ = index + 1;
+      return *std::move(event);
+    }
+  }
+  std::this_thread::sleep_for(kIdle);
+  return MemberEvent{};
+}
+
+std::optional<MemberEvent> Members::Look(std::size_t index) {
+  Member& member = *members_.at(index);
+  if (member.state == Member::State::kGone) {
+    return std::nullopt;
+  }
+  const auto received =
+      member.link.control->Receive(std::chrono::milliseconds(0));
+  if (received.has_value() && received->status == ReceiveStatus::kTimedOut) {
+    // Judged only once nothing is waiting: see liveness.h.
+    if (!member.IsLive() || (*clock_)() - member.heard <= remote::kSilence) {
+      return std::nullopt;
+    }
+    return MemberEvent{
+        .kind = MemberEvent::Kind::kLost,
+        .member = &member,
+        .received = {},
+        .reason =
+            std::format("it sent nothing for {} s", remote::kSilence.count()),
+    };
+  }
+  if (!received.has_value() || received->status == ReceiveStatus::kClosed) {
+    return Lost(index);
+  }
+  if (member.IsLive()) {
+    member.heard = (*clock_)();
+  }
+  return Received(index, *received);
+}
+
+MemberEvent Members::Lost(std::size_t index) {
+  Member& member = *members_.at(index);
+  if (member.state == Member::State::kAccepted) {
+    return {
+        .kind = MemberEvent::Kind::kLost,
+        .member = &member,
+        .received = {},
+        .reason = member.closed.empty() ? std::string("its connection closed")
+                                        : member.closed,
+    };
+  }
+  UMBRA_LOG_WARNING(kCluster, "Lost {} before it joined", member.Name());
+  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+  return {};
+}
+
+MemberEvent Members::Received(std::size_t index,
+                              const cluster::Received& received) {
+  Member& member = *members_.at(index);
+  if (member.state == Member::State::kAccepted) {
+    return {
+        .kind = MemberEvent::Kind::kMessage,
+        .member = &member,
+        .received = received,
+        .reason = {},
+    };
+  }
+  return Joining(index, received);
+}
+
+void Members::Admit(cluster::Link link) {
+  auto member = std::make_unique<Member>();
+  member->link = std::move(link);
+  member->figures.number = member->link.session;
+  if (auto sent = remote::Send(*member->link.control, run_);
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "join: {}, the run not sent: {}", member->Name(),
+                    sent.error().message());
+    return;
+  }
+  UMBRA_LOG_DEBUG(kCluster, "join: {} connected from {}, sent the run",
+                  member->Name(), cluster::FormatEndpoint(member->link.peer));
+  members_.push_back(std::move(member));
+}
+
+MemberEvent Members::Joining(std::size_t index,
+                             const cluster::Received& received) {
+  const Member& member = *members_.at(index);
+  if (received.kind == MessageKind::kLeave) {
+    const auto left = remote::ReadLeave(received.payload);
+    std::string reason = left.has_value() ? left->reason : "no reason";
+    UMBRA_LOG_WARNING(kCluster, "{} cannot take part in the run: {}",
+                      member.Name(), reason);
+    TurnAway(index, std::move(reason));
+    return {};
+  }
+  if (received.kind != MessageKind::kJoin) {
+    std::string reason = std::format("a {} message instead of joining",
+                                     cluster::MessageKindName(received.kind));
+    UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(), reason);
+    TurnAway(index, std::move(reason));
+    return {};
+  }
+  auto join = remote::ReadJoin(received.payload);
+  if (!join.has_value()) {
+    UMBRA_LOG_WARNING(kCluster, "Turned {} away: {}", member.Name(),
+                      join.error().message());
+    TurnAway(index, std::string(join.error().message()));
+    return {};
+  }
+  return Join(index, *std::move(join));
+}
+
+MemberEvent Members::Join(std::size_t index, remote::NodeJoin join) {
+  Member& member = *members_.at(index);
+  member.figures.host = std::move(join.host);
+  member.figures.devices = std::move(join.devices);
+  member.figures.load_time = join.load_time;
+  if (auto differs = render::IdentityDifference(identity_, join.identity)) {
+    Refuse(index, *std::move(differs));
+    return {};
+  }
+  if (auto sent = member.link.control->Send(MessageKind::kAccepted, {});
+      !sent.has_value()) {
+    UMBRA_LOG_WARNING(kCluster, "Lost {} as it joined: {}", member.Name(),
+                      sent.error().message());
+    members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+    return {};
+  }
+  const std::size_t devices = member.figures.devices.size();
+  UMBRA_LOG_DEBUG(kCluster, "join: {}, accepted", JoinOf(member));
+  UMBRA_LOG_INFO(kCluster, "Render node {} ({}) joined, with {} {}",
+                 member.figures.number, member.figures.host, devices,
+                 core::Plural(devices, "device", "devices"));
+  member.state = Member::State::kAccepted;
+  member.heard = (*clock_)();
+  accepted_.push_back(&member);
+  return {
+      .kind = MemberEvent::Kind::kJoined,
+      .member = &member,
+      .received = {},
+      .reason = {},
+  };
+}
+
+void Members::Refuse(std::size_t index, std::string reason) {
+  const Member& member = *members_.at(index);
+  UMBRA_LOG_DEBUG(kCluster, "join: {}, refused: {}", JoinOf(member), reason);
+  UMBRA_LOG_WARNING(kCluster, "Refused {}: {}", member.Name(), reason);
+  if (auto sent =
+          remote::Send(*member.link.control, remote::Refusal{.reason = reason});
+      !sent.has_value()) {
+    UMBRA_LOG_DEBUG(kCluster, "the refusal not sent: {}",
+                    sent.error().message());
+  }
+  TurnAway(index, std::move(reason));
+}
+
+void Members::TurnAway(std::size_t index, std::string reason) {
+  Member& member = *members_.at(index);
+  turned_away_.push_back({
+      .number = member.figures.number,
+      .host = member.figures.host,
+      .reason = std::move(reason),
+  });
+  member.link.control->Close();
+  members_.erase(members_.begin() + static_cast<std::ptrdiff_t>(index));
+}
+
+Member* UMBRA_NULLABLE Members::Find(std::uint32_t number) const {
+  for (Member* const member : accepted_) {
+    if (member->IsLive() && member->figures.number == number) {
+      return member;
+    }
+  }
+  return nullptr;
+}
+
+bool Members::HasLive() const {
+  return std::ranges::any_of(
+      accepted_, [](const Member* member) { return member->IsLive(); });
+}
+
+void Members::Remove(Member& member) {
+  member.state = Member::State::kGone;
+  member.link.control->Close();
+}
+
+void Members::Beat() {
+  const auto now = (*clock_)();
+  if (now < beat_) {
+    return;
+  }
+  beat_ = now + remote::kHeartbeatInterval;
+  for (Member* const member : accepted_) {
+    if (member->IsLive()) {
+      SendEmpty(*member, MessageKind::kHeartbeat);
+    }
+  }
+}
+
+void Members::SendEmpty(Member& member, MessageKind kind) {
+  Sent(member, [kind](cluster::Connection& connection) {
+    return connection.Send(kind, {});
+  });
+}
+
+void Members::Sent(
+    Member& member,
+    const std::function<std::expected<void, core::Error>(cluster::Connection&)>&
+        send) {
+  cluster::Connection& connection = *member.link.control;
+  {
+    const std::scoped_lock lock(send_mutex_);
+    sending_ = &connection;
+    ++sends_;
+    stalled_ = Stalled::kNo;
+  }
+  const auto sent = send(connection);
+  Stalled stalled = Stalled::kNo;
+  {
+    const std::scoped_lock lock(send_mutex_);
+    sending_ = nullptr;
+    stalled = stalled_;
+  }
+  if (sent.has_value()) {
+    return;
+  }
+  UMBRA_LOG_DEBUG(kCluster, "a message to {} not sent: {}", member.Name(),
+                  sent.error().message());
+  if (member.closed.empty()) {
+    member.closed =
+        stalled == Stalled::kYes
+            ? std::format("a send to it made no progress for {} s",
+                          remote::kSilence.count())
+            : std::format("a send to it failed: {}", sent.error().message());
+  }
+  connection.Close();
+}
+
+void Members::Watch(const std::stop_token& stop) {
+  core::ConfigureThread("send watch");
+  remote::ProgressWatch progress(*clock_);
+  std::uint64_t watched = 0;
+  std::mutex sleeping;
+  std::condition_variable_any wake;
+  std::unique_lock asleep(sleeping);
+  while (!wake.wait_for(asleep, stop, kWatch, [] { return false; }) &&
+         !stop.stop_requested()) {
+    const std::scoped_lock lock(send_mutex_);
+    if (sending_ == nullptr) {
+      progress.Look(remote::Backlog::kEmpty, 0);
+      continue;
+    }
+    // Another send than the one looked at last: its time runs from now.
+    if (sends_ != watched) {
+      watched = sends_;
+      progress.Look(remote::Backlog::kEmpty, 0);
+    }
+    progress.Look(remote::Backlog::kPending, sending_->figures().sent_bytes);
+    if (progress.IsLong() && stalled_ == Stalled::kNo) {
+      stalled_ = Stalled::kYes;
+      sending_->Close();
+    }
+  }
+}
+
+void Members::End() {
+  for (Member* const member : accepted_) {
+    if (member->IsLive()) {
+      SendEmpty(*member, MessageKind::kEnd);
+    }
+  }
+}
+
+void Members::Close() {
+  for (const std::unique_ptr<Member>& member : members_) {
+    member->link.control->Close();
+  }
+}
+
+}  // namespace umbra::coordinator

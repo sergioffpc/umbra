@@ -16,25 +16,45 @@ loads nothing: the build starts cold. A pushed image has one manifest, without
 provenance or SBOM manifests, and the source label of the repository. Needs
 docker with buildx, logged in to the registry for a package.
 
-Usage: python3 -m forge buildkit-cache {load,save} --builder NAME --id ID
-       --target DIR (--from-dir DIR | --from-package NAME | --to-dir DIR |
-       --to-package NAME)
+Usage: python3 -m forge image --buildkit-cache {load,save} --builder NAME
+       --id ID --target DIR (--from-dir DIR | --from-package NAME |
+       --to-dir DIR | --to-package NAME)
 """
 
 import argparse
 from collections.abc import Sequence
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
+from checks import git
 from forge import github
 from forge import published
 
-# The image that copies the files in and out of the cache mount.
-BASE = "ubuntu:26.04"
+# The Dockerfile whose base stage names the image that copies the files in
+# and out of the cache mount: the Ubuntu image of the toolchain, pinned there
+# by digest.
+TOOLCHAIN_DOCKERFILE = "docker/toolchain.Dockerfile"
+BASE_STAGE = re.compile(
+    r"^FROM[ \t]+(?P<image>\S+)[ \t]+AS[ \t]+base$", re.MULTILINE
+)
 # The tag of a package image.
 PACKAGE_TAG = "latest"
+
+
+def base_image() -> str:
+    """Returns the image of the base stage of the toolchain's Dockerfile.
+
+    Raises:
+        StepError: The Dockerfile has no base stage.
+    """
+    text = (git.REPO_ROOT / TOOLCHAIN_DOCKERFILE).read_text(encoding="utf-8")
+    match = BASE_STAGE.search(text)
+    if match is None:
+        raise github.StepError(f"no base stage in {TOOLCHAIN_DOCKERFILE}")
+    return match["image"]
 
 
 def package_ref(package: str) -> str:
@@ -64,7 +84,7 @@ def load_dockerfile(cache_id: str, target: str, source: str) -> str:
         source: The options of the bind mount, after ``type=bind``.
     """
     return (
-        f"FROM {BASE}\n"
+        f"FROM {base_image()}\n"
         f"{SHELL}"
         f"RUN {cache_mount(cache_id, target)} \\\n"
         f"  --mount=type=bind{source},target=/restore \\\n"
@@ -81,7 +101,7 @@ def save_dockerfile(cache_id: str, target: str, label: str) -> str:
         label: Lines added to the final stage, such as a LABEL.
     """
     return (
-        f"FROM {BASE} AS export\n"
+        f"FROM {base_image()} AS export\n"
         f"{SHELL}"
         f"RUN {cache_mount(cache_id, target)} \\\n"
         f"  mkdir /export \\\n"

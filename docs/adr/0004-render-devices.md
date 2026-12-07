@@ -1,5 +1,14 @@
 # Render devices are CPU NUMA nodes and GPUs, chosen per render
 
+Revised by docs/adr/0012-umbra-is-a-hydra-renderer.md and
+docs/adr/0013-devices-render-from-their-own-memory.md: each device keeps its
+own copy of the geometry, a CPU device on its node, and renders from its own
+memory only. How the work is split
+between devices is settled by
+docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md. On
+`linux/arm64` the devices are CPUs only
+(docs/adr/0029-linux-arm64-is-a-native-target.md).
+
 umbra renders on devices. A CPU device is one NUMA node: its cores and the
 memory attached to them, named `cpu0`, `cpu1`, … by node. A GPU device is one
 GPU umbra can use, named `gpu0`, `gpu1`, … by its CUDA ordinal. A machine with
@@ -12,12 +21,12 @@ command's result, so it goes to stdout:
 ```
 $ umbra devices
 cpu0  AMD Ryzen Threadripper PRO 3975WX
-      NUMA node 0: 32 cores, 64 threads, 125 GiB
-      L1d 32 KiB, L1i 32 KiB, L2 512 KiB per core, 64 B lines
-      L3 16 MiB per 4 cores, 128 MiB in 8 slices
+      NUMA node 0: 32 cores, 64 threads, 125.6 GiB
+      L1d 32.0 KiB, L1i 32.0 KiB, L2 512.0 KiB per core, 64 B lines
+      L3 16.0 MiB per 4 cores, 128.0 MiB in 8 slices
       AVX2, Embree AVX2, OSL batched 8
 gpu0  NVIDIA GeForce RTX 5070 Ti (sm_120)
-      16 GiB, NUMA node 0
+      15.5 GiB, NUMA node 0
       driver 615.71, CUDA 13.4, OptiX 9.1.0
 ```
 
