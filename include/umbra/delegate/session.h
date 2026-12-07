@@ -6,7 +6,11 @@
 // through umbra's render delegate, as a Hydra renderer
 // (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 // docs/adr/0035-only-the-render-node-renders.md). Its diagnostics go to
-// umbra's log as the usd component, and no OpenUSD type leaves it.
+// umbra's log as the usd component, and no OpenUSD type leaves it, nor any
+// exception: each function that reaches OpenUSD catches at its edge what
+// OpenUSD throws, and fails with kInternal, naming the library and the
+// exception (src/delegate/edge.h); the accessors, which give what the
+// session holds, throw nothing.
 //
 // Each frame runs in two steps: Hydra syncs the stage's prims into host
 // copies, and the delegate commits them to every device, which renders from
@@ -253,8 +257,9 @@ class Session {
   [[nodiscard]] const RenderSettings& synced() const UMBRA_LIFETIMEBOUND;
 
   // The layers of the stage, as the identity of a render node's stage
-  // digests them.
-  [[nodiscard]] std::vector<LayerSource> Layers() const;
+  // digests them. Fails with kInternal when OpenUSD throws reading one.
+  [[nodiscard]] std::expected<std::vector<LayerSource>, core::Error> Layers()
+      const;
 
   // Its state, with OpenUSD's types: the delegate's own, defined in
   // src/delegate/session.cc so that no OpenUSD type reaches this header.

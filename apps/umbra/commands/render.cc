@@ -417,17 +417,38 @@ struct RunPlan {
   umbra::Frames frames;
   // The path of its render settings prim.
   std::string settings_path;
+  // The scene's file, absolute and normal, as the render nodes open it.
+  std::string scene;
 };
+
+// The file `scene`, absolute and normal. Fails with kUnavailable when the
+// working directory cannot be read, as when it was removed.
+std::expected<std::string, Error> AbsoluteScene(std::string_view scene) {
+  std::error_code error;
+  const std::filesystem::path absolute =
+      std::filesystem::absolute(scene, error);
+  if (error) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot resolve the scene '{}': {}", scene,
+                          error.message())));
+  }
+  return absolute.lexically_normal().string();
+}
 
 // The plan of `request`: resolves its run (ResolveRun), then classifies its
 // run directory, which it leaves as it is: StartRun creates it. Reports its
 // error and gives its exit code when it fails: as ResolveRun does, or a
 // usage error when the run directory holds files and no checkpoint, a
-// failure when it cannot be used.
+// failure when it or the scene's absolute path cannot be used.
 std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
   auto run = ResolveRun(request);
   if (!run.has_value()) {
     return std::unexpected(run.error());
+  }
+  auto scene = AbsoluteScene(request.scene);
+  if (!scene.has_value()) {
+    return std::unexpected(Failure(scene.error()));
   }
   const auto state = resume::ClassifyRunDirectory(run->directory);
   if (!state.has_value()) {
@@ -442,6 +463,7 @@ std::expected<RunPlan, int> PlanRun(const RenderRequest& request) {
                    : coordinator::RunStart::kNew,
       .frames = run->frames,
       .settings_path = std::move(run->settings_path),
+      .scene = *std::move(scene),
   };
 }
 
@@ -674,8 +696,7 @@ coordinator::RunRequest RunRequestOf(const RenderRequest& request,
                                      const umbra::StatsReport& report,
                                      const umbra::RunIdentity& identity) {
   return {
-      .scene =
-          std::filesystem::absolute(request.scene).lexically_normal().string(),
+      .scene = plan.scene,
       .settings = request.settings,
       .directory = plan.directory,
       .frames = TimeCodesOf(plan.frames),
