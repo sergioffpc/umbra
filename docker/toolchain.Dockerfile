@@ -32,7 +32,7 @@
 # starts from this one, and BuildKit pulls the image of the target's
 # architecture from the index. Dependabot moves the digest when Docker Hub
 # republishes the tag, and the release stays a deliberate change of the tag.
-FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS base
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd AS base
 
 # Release binaries of git-cliff, git-flow-next, actionlint and shellcheck for
 # the target's architecture, verified by SHA256. All four are statically linked
