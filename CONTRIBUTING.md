@@ -1540,7 +1540,8 @@ To cut a release:
    The first release is 0.1.0.
 2. Create `release/X.Y.Z` from `develop`.
 3. Set the CMake project version to `X.Y.Z`
-   (`project(umbra VERSION X.Y.Z ...)`).
+   (`project(umbra VERSION X.Y.Z ...)`), and penumbra's, which is umbra's
+   (`__version__` in `apps/penumbra/penumbra/__init__.py`).
 4. Run `git cliff --bump --unreleased --strip all` and paste the dated
    `## [X.Y.Z] - YYYY-MM-DD` section it drafts into
    [CHANGELOG.md](CHANGELOG.md), right below `## [Unreleased]`, in
