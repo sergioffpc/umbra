@@ -53,11 +53,14 @@
 // one block to the next (include/umbra/coordinator/film_interval.h): the
 // render node schedules its partial films by the T of the last block it
 // received, kFirstFilmInterval before its first. A partial film is the merge of
-// the render node's devices' films of a product frame, the running mean of each
-// var over the passes of its ranges (include/umbra/device/film.h): its header
-// first, then its planes, raw float32 as the film lays them out, in chunks of
-// at most kFilmChunkBytes, so that no message on the connection waits behind a
-// whole film. A render node sends a film only once the coordinator has let it
+// the render node's devices' films of a product frame, each pixel's count of
+// samples and the running mean of each var over the passes of its ranges
+// (include/umbra/device/film.h): its header first, then its count plane and
+// its vars' planes, raw float32 as the film lays them out, in chunks of at
+// most kFilmChunkBytes, so that no message on the connection waits behind a
+// whole film. Each chunk ends on a pixel of the plane it ends in, so that no
+// chunk splits a pixel whose floats fold together, as a plane of ranked
+// entries does. A render node sends a film only once the coordinator has let it
 // (kFilmReady, then kFilmSend), one at a time per product frame, so that no
 // film waits whole in memory on either side
 // (include/umbra/coordinator/film_fold.h).
@@ -86,6 +89,7 @@
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/stage_identity.h"
@@ -96,7 +100,8 @@ namespace umbra::remote {
 
 // The most bytes of planes a kFilmChunk carries: small against the
 // connection's largest message, and against the time a heartbeat may wait
-// for it to leave.
+// for it to leave. A chunk carries fewer when a whole pixel no longer fits,
+// and one pixel when even that one does not.
 inline constexpr std::uint64_t kFilmChunkBytes = std::uint64_t{1} << 18U;
 
 // T before a render node's first block: the shortest the coordinator
@@ -263,7 +268,8 @@ struct FilmHead {
   ProductFrame product;
   // The passes its means average, as ranges.
   device::PassRanges ranges;
-  // The floats of its planes, which its chunks carry.
+  // The floats of its count plane and its vars' planes, which its chunks
+  // carry.
   std::uint64_t floats = 0;
 };
 
@@ -316,14 +322,16 @@ struct NodeLeave {
 
 // A partial film going out, one message at a time, so that a sender may
 // send others between two of its messages: its header, then its planes, the
-// film's planes in its layout's order, viewed in place, in chunks of at
-// most kFilmChunkBytes. The planes must outlive it.
+// count plane and then the vars' planes in its layout's order, viewed in
+// place, in chunks of at most kFilmChunkBytes that each end on a pixel. The
+// planes must outlive it.
 class FilmSender {
  public:
-  // The film of `product`, of the passes of `ranges`, whose planes are
-  // `planes`.
+  // The film of `product`, of the passes of `ranges`, whose count plane is
+  // `counts` and whose vars' planes are `vars` (device::FilmBuffers).
   FilmSender(ProductFrame product, device::PassRanges ranges,
-             std::span<const device::FilmVar> planes
+             std::span<const float> counts UMBRA_LIFETIME_CAPTURE_BY_THIS,
+             std::span<const device::FilmVar> vars
                  UMBRA_LIFETIME_CAPTURE_BY_THIS);
 
   // Sends its next message on `connection`; gives true once it has sent its
@@ -341,11 +349,19 @@ class FilmSender {
   // Moves next_ past the planes sent whole.
   void SkipSent();
 
+  // One plane going out.
+  struct PlaneBytes {
+    // Its bytes not yet sent: whole pixels.
+    std::span<const std::byte> rest;
+    // The bytes of one of its pixels, 4 per channel: no chunk ends within
+    // one.
+    std::size_t pixel = sizeof(float);
+  };
+
   ProductFrame product_;
   device::PassRanges ranges_;
-  // The bytes of each plane not yet sent, in order; next_ the first that
-  // has some.
-  std::vector<std::span<const std::byte>> rest_;
+  // Each plane, in order; next_ the first that has bytes not yet sent.
+  std::vector<PlaneBytes> rest_;
   std::size_t next_ = 0;
   // What goes out next.
   enum class Part : std::uint8_t { kHeader, kChunk };
@@ -357,7 +373,7 @@ class FilmSender {
 // Connection::Send does.
 [[nodiscard]] std::expected<void, core::Error> SendFilm(
     cluster::Connection& connection, ProductFrame product,
-    const device::PassRanges& ranges, std::span<const device::FilmVar> planes);
+    const device::PassRanges& ranges, const device::FilmBuffers& film);
 
 // Reads the payload of a message of its kind.
 [[nodiscard]] std::expected<RunMessage, core::Error> ReadRun(

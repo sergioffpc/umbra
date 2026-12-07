@@ -26,6 +26,10 @@ second SIGINT within 5 seconds confirms it, a suspend says that the same
 command resumes the run, and a second signal no longer ends umbra at once:
 once a run suspends or cancels, SIGINT, SIGTERM and SIGTSTP change nothing,
 and only SIGQUIT ends it at once.
+It is revised by
+docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md, under
+which a checkpoint holds, with each product's means, its count of samples
+per pixel, as a part of its own.
 
 This decision gives a render a lifecycle. Until now `umbra render` had two
 outcomes: it rendered its frames, or it gave up. A render of a few hundred

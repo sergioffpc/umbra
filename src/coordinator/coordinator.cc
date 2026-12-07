@@ -243,7 +243,8 @@ struct ProductFilm {
 
 // The film of `product`, the `index`th product of frame `frame`, ready to
 // hand out; its films are given when the frame starts. Fails with
-// kInvalidArgument when the product has more vars than a film holds.
+// kInvalidArgument when the product has no film layout (device::PlanFilm):
+// more vars than a film holds, or more samples per pixel than it counts.
 std::expected<std::unique_ptr<ProductFilm>, Error> FilmOf(
     render::RenderProduct product, std::uint32_t frame, std::size_t index) {
   auto film = std::make_unique<ProductFilm>();
@@ -252,8 +253,12 @@ std::expected<std::unique_ptr<ProductFilm>, Error> FilmOf(
   std::vector<device::FilmVar> planes;
   for (const render::BufferSlot& slot : film->slots) {
     if (const auto rendered = render::RenderVarOf(slot.source).rendered) {
-      planes.push_back(
-          {.source = *rendered, .pixels = {}, .channels = slot.channels});
+      planes.push_back({
+          .source = *rendered,
+          .pixels = {},
+          .channels = slot.channels,
+          .fold = slot.fold,
+      });
     }
   }
   device::FrameParameters parameters;
@@ -264,7 +269,9 @@ std::expected<std::unique_ptr<ProductFilm>, Error> FilmOf(
   if (!planned.has_value()) {
     return std::unexpected(Error(
         ErrorCode::kInvalidArgument,
-        std::format("{}: more vars than a film holds", film->product.file)));
+        std::format("{}: more vars than a film holds, or more samples per "
+                    "pixel than it counts ({})",
+                    film->product.file, device::kMostSamplesCounted)));
   }
   film->layout = *planned;
   film->ledger = std::make_unique<PassLedger>(film->product.samples_per_pixel);
@@ -325,6 +332,31 @@ std::string CheckpointVarName(const ProductFilm& film, std::size_t slot) {
                    render::RenderVarOf(film.slots.at(slot).source).name);
 }
 
+// Keeps in `out` the count plane and the vars' planes of `film`'s product
+// frame from `folded`, its current film; zeros when `folded` is empty, a
+// film of no pass.
+void KeepPlanes(const ProductFilm& film, std::span<const float> folded,
+                render::CheckpointProduct& out) {
+  const std::size_t pixels = PixelsOf(film.product);
+  out.samples = std::vector<float>(pixels, 0.0F);
+  if (!folded.empty()) {
+    std::ranges::copy(folded.first(pixels), out.samples.begin());
+  }
+  for (const SlotPlane& plane : PlanesOf(film)) {
+    const std::size_t floats = pixels * plane.plane.channels;
+    render::CheckpointVar& var = out.vars.emplace_back(render::CheckpointVar{
+        .name = CheckpointVarName(film, plane.slot),
+        .channels = plane.plane.channels,
+        .means = std::vector<float>(floats, 0.0F),
+    });
+    if (!folded.empty()) {
+      std::ranges::copy(
+          folded.subspan(static_cast<std::size_t>(plane.plane.offset), floats),
+          var.means.begin());
+    }
+  }
+}
+
 // `film`'s product frame as a checkpoint holds it: its current film, with
 // the passes folded into it, read between two folds; the checkpoint's it
 // resumes from, when its films have not started yet; no pass otherwise.
@@ -337,10 +369,12 @@ render::CheckpointProduct CheckpointProductOf(const ProductFilm& film) {
       .data_size = {product.window.width(), product.window.height()},
       .samples_per_pixel = product.samples_per_pixel,
       .ranges = {},
+      .samples = {},
       .vars = {},
   };
   if (film.fold == nullptr && film.resumed != nullptr) {
     out.ranges = film.resumed->ranges;
+    out.samples = film.resumed->samples;
     out.vars = film.resumed->vars;
     return out;
   }
@@ -349,20 +383,8 @@ render::CheckpointProduct CheckpointProductOf(const ProductFilm& film) {
     out.ranges = film.fold->folded();
     folded = film.fold->film();
   }
-  const std::size_t pixels = PixelsOf(product);
-  for (const SlotPlane& plane : PlanesOf(film)) {
-    const std::size_t floats = pixels * plane.plane.channels;
-    render::CheckpointVar& var = out.vars.emplace_back(render::CheckpointVar{
-        .name = CheckpointVarName(film, plane.slot),
-        .channels = plane.plane.channels,
-        .means = std::vector<float>(floats, 0.0F),
-    });
-    if (out.ranges.passes() > 0) {
-      std::ranges::copy(
-          folded.subspan(static_cast<std::size_t>(plane.plane.offset), floats),
-          var.means.begin());
-    }
-  }
+  KeepPlanes(film, out.ranges.passes() > 0 ? folded : std::span<const float>(),
+             out);
   return out;
 }
 
@@ -410,7 +432,7 @@ std::string HeldPasses(const render::CheckpointFrame& frame) {
 // the checkpoint's (ResumedFilmOf). A product of no pass in the checkpoint
 // renders from nothing. Fails with kInvalidArgument, naming the product,
 // when `resumed` is not its product, as NotResumable: another file, samples
-// per pixel or data window, or other vars.
+// per pixel or data window, or other vars, or no count per pixel.
 std::expected<void, Error> Resume(ProductFilm& film,
                                   const render::CheckpointProduct& resumed) {
   if (resumed.ranges.passes() == 0) {
@@ -426,7 +448,8 @@ std::expected<void, Error> Resume(ProductFilm& film,
   bool matches =
       resumed.file == product.file &&
       resumed.samples_per_pixel == product.samples_per_pixel &&
-      resumed.data_size == size && resumed.vars.size() == planes.size() &&
+      resumed.data_size == size && resumed.samples.size() == pixels &&
+      resumed.vars.size() == planes.size() &&
       (resumed.ranges.ranges().empty() ||
        resumed.ranges.ranges().back().end <= product.samples_per_pixel);
   for (std::size_t index = 0; matches && index < planes.size(); ++index) {
@@ -447,10 +470,11 @@ std::expected<void, Error> Resume(ProductFilm& film,
   return {};
 }
 
-// The film `film`, resumed, starts from: the means of the checkpoint's
-// vars, each in its plane.
+// The film `film`, resumed, starts from: the checkpoint's counts in the
+// count plane, and the means of its vars, each in its plane.
 std::vector<float> ResumedFilmOf(const ProductFilm& film) {
   std::vector<float> floats(static_cast<std::size_t>(film.layout.floats), 0.0F);
+  std::ranges::copy(film.resumed->samples, floats.begin());
   const std::vector<SlotPlane> planes = PlanesOf(film);
   for (std::size_t index = 0; index < planes.size(); ++index) {
     const std::vector<float>& means = film.resumed->vars.at(index).means;
@@ -1073,8 +1097,7 @@ class FrameRun {
                               films_->size(), folds_->size())));
       }
       film.fold = &folds_->at(index);
-      if (auto started = film.fold->Start(film.layout.floats);
-          !started.has_value()) {
+      if (auto started = film.fold->Start(film.layout); !started.has_value()) {
         return std::unexpected(Error(ErrorCode::kInternal,
                                      std::format("{}: {}", film.product.file,
                                                  started.error().message())));

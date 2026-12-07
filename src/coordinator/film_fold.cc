@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a product's partial films fold into the coordinator's double buffer.
-// Why the fold is the mean of the films weighted by their passes, and why
+// Why the fold is the mean of the films weighted by their counts, and why
 // it is double-buffered, is in include/umbra/coordinator/film_fold.h.
 //
 // 1. The films are allocated whole at Reserve, and zeroed, so that their
@@ -10,11 +10,21 @@
 //    vector can hold, or beyond the machine's memory, fails there, before
 //    any allocation: built without exceptions, the coordinator cannot catch
 //    an allocation the system refuses, which ends it.
-// 2. A chunk's bytes lie in a received message, at whatever alignment its
-//    header left them: each float is copied out of them before it is read.
-// 3. A chunk folds into the second film the floats it carries, at the
-//    offset the chunks before it reached; the film's last float swaps the
-//    two films and adds its passes to those folded.
+// 2. Start zeroes the current film's count plane: a frame starts with no
+//    sample in any pixel, whatever the frame before left there.
+// 3. A chunk's bytes lie in a received message, at whatever alignment its
+//    header left them: its floats are copied out of them, into a buffer
+//    reused from chunk to chunk, before they are read. A chunk must end on
+//    a pixel of the plane it ends in; the plane it starts in starts its
+//    pixel there, since the chunk before ended on one.
+// 4. A chunk folds into the second film the floats it carries, at the
+//    offset the chunks before it reached, cut into the segments of each
+//    plane it crosses: a segment of the count plane writes each pixel's
+//    n + m, a segment of a var's plane folds its pixels as the plane's
+//    fold kind says (device::FoldPixels), with n from the current film and
+//    m the second's count less n, exact since counts are whole numbers of
+//    at most 2²⁴. The film's last float swaps the two films and adds its
+//    passes to those folded.
 
 #include "umbra/coordinator/film_fold.h"
 
@@ -37,6 +47,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/device/film.h"
+#include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
 
 namespace umbra::coordinator {
@@ -61,6 +72,29 @@ Error Refused(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
 
+// The plane of a film laid out as `layout` that holds its float `offset`,
+// the count plane included; none past the film's last float.
+std::optional<device::FilmPlane> PlaneAt(const device::FilmLayout& layout,
+                                         std::uint64_t offset) {
+  if (offset < layout.pixels) {
+    return device::FilmLayout::CountPlane();
+  }
+  for (const device::FilmPlane& plane : layout.Planes()) {
+    if (offset < plane.offset + (layout.pixels * plane.channels)) {
+      return plane;
+    }
+  }
+  return std::nullopt;
+}
+
+// Whether the float `end` of a film laid out as `layout` starts a pixel of
+// its plane, or ends the film: where a chunk may end.
+bool IsPixelBoundary(const device::FilmLayout& layout, std::uint64_t end) {
+  const std::optional<device::FilmPlane> plane = PlaneAt(layout, end);
+  return !plane.has_value() ||
+         (end - plane->offset) % std::max(plane->channels, 1U) == 0;
+}
+
 }  // namespace
 
 std::expected<FilmFold, Error> FilmFold::Reserve(std::uint64_t floats) {
@@ -82,13 +116,16 @@ std::uint64_t FilmFold::reserved_bytes() const {
   return 2 * buffers_.front().size() * sizeof(float);
 }
 
-std::expected<void, Error> FilmFold::Start(std::uint64_t floats) {
-  if (floats > buffers_.front().size()) {
+std::expected<void, Error> FilmFold::Start(const device::FilmLayout& layout) {
+  if (layout.floats > buffers_.front().size()) {
     return std::unexpected(Refused(
         std::format("a frame's film of {} floats beyond the {} reserved",
-                    floats, buffers_.front().size())));
+                    layout.floats, buffers_.front().size())));
   }
-  floats_ = floats;
+  layout_ = layout;
+  std::ranges::fill(std::span(buffers_.at(current_))
+                        .first(static_cast<std::size_t>(layout.pixels)),
+                    0.0F);
   folded_ = {};
   films_ = 0;
   granted_.reset();
@@ -99,10 +136,10 @@ std::expected<void, Error> FilmFold::Start(std::uint64_t floats) {
 
 std::expected<void, Error> FilmFold::Resume(const device::PassRanges& folded,
                                             std::span<const float> film) {
-  if (film.size() != floats_) {
+  if (film.size() != layout_.floats) {
     return std::unexpected(
         Refused(std::format("a checkpoint's film of {} floats, the frame's {}",
-                            film.size(), floats_)));
+                            film.size(), layout_.floats)));
   }
   if (folded_.passes() > 0 || arriving_.has_value()) {
     return std::unexpected(
@@ -138,9 +175,9 @@ std::expected<void, Error> FilmFold::Begin(std::uint32_t sender,
     return std::unexpected(Refused(
         std::format("a film from render node {}, not granted", sender)));
   }
-  if (floats != floats_) {
-    return std::unexpected(Refused(
-        std::format("a film of {} floats for a frame of {}", floats, floats_)));
+  if (floats != layout_.floats) {
+    return std::unexpected(Refused(std::format(
+        "a film of {} floats for a frame of {}", floats, layout_.floats)));
   }
   device::PassRanges all = folded_;
   all.Add(ranges);
@@ -160,37 +197,24 @@ std::expected<bool, Error> FilmFold::Fold(std::uint32_t sender,
     return std::unexpected(Refused(
         std::format("a chunk from render node {}, with no film", sender)));
   }
+  Arriving& arriving = *arriving_;
   const std::uint64_t count = bytes.size() / sizeof(float);
-  if (bytes.size() % sizeof(float) != 0 ||
-      count > floats_ - arriving_->folded_floats) {
-    return std::unexpected(Refused(std::format(
-        "a chunk of {} bytes beyond the film's floats", bytes.size())));
+  const std::uint64_t start = arriving.folded_floats;
+  if (bytes.size() % sizeof(float) != 0 || count > layout_.floats - start ||
+      !IsPixelBoundary(layout_, start + count)) {
+    return std::unexpected(
+        Refused(std::format("a chunk of {} bytes beyond the film's floats, or "
+                            "ending within a pixel",
+                            bytes.size())));
   }
-  const device::PassCounts counts{
-      .before = folded_.passes(),
-      .batch = arriving_->ranges.passes(),
-  };
-  const auto offset = static_cast<std::size_t>(arriving_->folded_floats);
-  const std::span<const float> current =
-      std::span(buffers_.at(current_)).subspan(offset);
-  const std::span<float> second =
-      std::span(buffers_.at(1 - current_)).subspan(offset);
-  const auto floats = static_cast<std::size_t>(count);
-  std::size_t index = 0;
-  for (const auto& [into, mean] :
-       std::views::zip(second.first(floats), current.first(floats))) {
-    std::array<std::byte, sizeof(float)> raw{};
-    std::ranges::copy(bytes.subspan(index * sizeof(float), sizeof(float)),
-                      raw.begin());
-    into = device::UpdateMean(mean, std::bit_cast<float>(raw), counts);
-    ++index;
-  }
-  arriving_->folded_floats += count;
-  if (arriving_->folded_floats < floats_) {
+  CopyChunk(bytes);
+  FoldChunk(start);
+  arriving.folded_floats += count;
+  if (arriving.folded_floats < layout_.floats) {
     return false;
   }
   current_ = 1 - current_;
-  folded_.Add(arriving_->ranges);
+  folded_.Add(arriving.ranges);
   ++films_;
   arriving_.reset();
   granted_.reset();
@@ -213,7 +237,76 @@ device::PassRanges FilmFold::Drop(std::uint32_t sender) {
 
 std::span<const float> FilmFold::film() const {
   return std::span(buffers_.at(current_))
-      .first(static_cast<std::size_t>(floats_));
+      .first(static_cast<std::size_t>(layout_.floats));
+}
+
+void FilmFold::CopyChunk(std::span<const std::byte> bytes) {
+  chunk_.resize(bytes.size() / sizeof(float));
+  std::size_t index = 0;
+  for (float& value : chunk_) {
+    std::array<std::byte, sizeof(float)> raw{};
+    std::ranges::copy(bytes.subspan(index * sizeof(float), sizeof(float)),
+                      raw.begin());
+    value = std::bit_cast<float>(raw);
+    ++index;
+  }
+}
+
+void FilmFold::FoldChunk(std::uint64_t start) {
+  const std::uint64_t end = start + chunk_.size();
+  std::uint64_t offset = start;
+  while (offset < end) {
+    // Within the film, as Fold checked: some plane holds the float.
+    const std::optional<device::FilmPlane> plane = PlaneAt(layout_, offset);
+    if (!plane.has_value()) {
+      return;
+    }
+    const std::uint64_t segment_end =
+        std::min(end, plane->offset + (layout_.pixels * plane->channels));
+    const std::span<const float> segment =
+        std::span<const float>(chunk_).subspan(
+            static_cast<std::size_t>(offset - start),
+            static_cast<std::size_t>(segment_end - offset));
+    if (plane->offset == 0 && layout_.pixels > 0) {
+      FoldCounts(offset, segment);
+    } else {
+      FoldMeans(*plane, offset, segment);
+    }
+    offset = segment_end;
+  }
+}
+
+void FilmFold::FoldCounts(std::uint64_t offset, std::span<const float> chunk) {
+  const auto first = static_cast<std::size_t>(offset);
+  const std::span<const float> current(buffers_.at(current_));
+  const std::span<float> second(buffers_.at(1 - current_));
+  for (const auto& [into, held, added] :
+       std::views::zip(second.subspan(first, chunk.size()),
+                       current.subspan(first, chunk.size()), chunk)) {
+    into =
+        static_cast<float>(device::SamplesOf(held) + device::SamplesOf(added));
+  }
+}
+
+void FilmFold::FoldMeans(const device::FilmPlane& plane, std::uint64_t offset,
+                         std::span<const float> chunk) {
+  const std::span<const float> current(buffers_.at(current_));
+  const std::span<float> second(buffers_.at(1 - current_));
+  const auto first = static_cast<std::size_t>(offset);
+  const auto channels = static_cast<std::size_t>(std::max(plane.channels, 1U));
+  const std::size_t pixel =
+      (first - static_cast<std::size_t>(plane.offset)) / channels;
+  const std::size_t pixels = chunk.size() / channels;
+  const std::span<const float> held = current.subspan(pixel, pixels);
+  added_.resize(pixels);
+  for (const auto& [added, before, total] :
+       std::views::zip(added_, held, second.subspan(pixel, pixels))) {
+    added = static_cast<float>(device::SamplesOf(total) -
+                               device::SamplesOf(before));
+  }
+  device::FoldPixels(plane, current.subspan(first, chunk.size()), chunk,
+                     {.held = held, .added = added_},
+                     second.subspan(first, chunk.size()));
 }
 
 }  // namespace umbra::coordinator

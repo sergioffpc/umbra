@@ -19,9 +19,11 @@
 // changes how.
 //
 // What a run has rendered of a frame in progress is the films of its
-// products: for each render var a device renders, the running mean of the
-// samples of the passes rendered so far, and which passes those are
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// products: for each pixel, the samples rendered of it so far, and for each
+// render var a device renders, the running mean of those samples, and which
+// passes those are
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+// docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 // Pass s draws sample s of every pixel's sequence, so the passes a film
 // holds say exactly which samples its means average, and a resumed run
 // renders the others: its images are those of a run that never stopped, up
@@ -160,6 +162,11 @@ struct CheckpointProduct {
   std::uint32_t samples_per_pixel = 0;
   // The passes its means average.
   device::PassRanges ranges;
+  // The count plane of its film: each pixel's samples, the weight of its
+  // means in a fold (see include/umbra/device/film.h), one float per pixel
+  // of the data window, the pixels row by row from its top left; all 0 for
+  // a product of no pass.
+  std::vector<float> samples;
   // The vars the devices render, in the order of its render buffers.
   std::vector<CheckpointVar> vars;
 };

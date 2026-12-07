@@ -110,9 +110,12 @@ void BM_MergeFilms(benchmark::State& state) {
   std::vector<HostFilm> films(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     const float value = 0.25F * static_cast<float>(index + 1);
-    const std::expected<void, core::Error> written = films[index].Write(
-        layout.floats, PassesOf(index, count), [&](std::span<float> into) {
-          std::ranges::fill(into, value);
+    const PassRanges passes = PassesOf(index, count);
+    const auto samples = static_cast<float>(passes.passes());
+    const std::expected<void, core::Error> written =
+        films[index].Write(layout, passes, [&](std::span<float> into) {
+          std::ranges::fill(into.first(layout.pixels), samples);
+          std::ranges::fill(into.subspan(layout.pixels), value);
           return std::expected<void, core::Error>();
         });
     if (!written.has_value()) {
@@ -122,12 +125,16 @@ void BM_MergeFilms(benchmark::State& state) {
   }
   std::vector<float> buffers(layout.floats);
   const std::vector<FilmVar> vars = fixtures::FilmVarsOver(layout, buffers);
+  const FilmBuffers into{
+      .counts = std::span(buffers).first(layout.pixels),
+      .vars = vars,
+  };
 
   const auto start = std::chrono::steady_clock::now();
   for (auto _ : state) {
     PassRanges ranges;
     std::uint64_t merged =
-        MergeFilms(films, layout, vars, with_ranges ? &ranges : nullptr);
+        MergeFilms(films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
   }

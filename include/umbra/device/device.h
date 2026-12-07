@@ -34,7 +34,7 @@
 // balances the load without measuring anything (see
 // include/umbra/device/pass_counter.h). Each device's film holds the
 // running mean of the samples it rendered, and the devices' films are
-// merged, each weighted by its passes, into the mean of all the samples
+// merged, each pixel weighted by its counts, into the mean of all the samples
 // (see include/umbra/device/host_film.h): on a render node, into the
 // partial films it sends its coordinator
 // (include/umbra/device/product_passes.h).
@@ -122,7 +122,8 @@ class Device {
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders
   // each into its own film, as a running mean over the passes it renders,
-  // then writes its film and its count of passes into `film`, once after
+  // then writes its film, each pixel's count included, and the ranges of
+  // its passes into `film`, once after
   // its last batch and, whenever `frame`'s copy request asks, after the
   // batch it is rendering
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).

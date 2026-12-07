@@ -320,6 +320,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                             .data_size = {2, 2},
                             .samples_per_pixel = 8,
                             .ranges = PassRanges({{.first = 0, .end = 1}}),
+                            .samples = std::vector<float>(4, 1.0F),
                             .vars = {{.name = "color",
                                       .channels = 4,
                                       .means = std::vector<float>(16, 0.5F)}}}},

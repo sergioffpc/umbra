@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "umbra/core/safety.h"
+#include "umbra/device/image.h"
 #include "umbra/render/render_product.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -28,12 +29,16 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::render {
 
 // One render buffer of a product: the AOV of `source` it binds, with
-// `channels` float32 channels per pixel.
+// `channels` float32 channels per pixel, and how its plane of a film folds.
 struct BufferSlot {
   // What the buffer holds, and so the name of the AOV it binds.
   RenderVarSource source = RenderVarSource::kColor;
   // 1 to 4, from the var, or from kRenderVars for a denoise input.
   std::uint32_t channels = 1;
+  // From kRenderVars: how the devices' films, the partial films, the
+  // coordinator's fold and the checkpoint fold this var, pixel by pixel
+  // (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+  device::FoldKind fold = device::FoldKind::kMean;
 
   friend bool operator==(const BufferSlot&, const BufferSlot&) = default;
 };
@@ -54,7 +59,7 @@ struct BufferLayout {
 // The render buffers of `product`: one per var, in its order, then, for a
 // product with a denoised var, one per input of its denoise it has no
 // var of, in the order of kRenderVars (color, normal, albedo), with the
-// channels of its source.
+// channels of its source; each with its source's fold kind.
 [[nodiscard]] BufferLayout LayoutOf(const RenderProduct& product);
 
 }  // namespace umbra::render

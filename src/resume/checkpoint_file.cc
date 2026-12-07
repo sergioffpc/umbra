@@ -4,9 +4,10 @@
 // How a checkpoint file is written; the file is described in
 // include/umbra/resume/checkpoint_file.h.
 //
-// 1. Lay the checkpoint out as parts, one per var of each product, with the
-//    run's identity and the product's passes and resolution in every
-//    header, and one display window that every part shares.
+// 1. Lay the checkpoint out as parts, one for the counts of each product,
+//    then one per var of it, with the run's identity and the product's
+//    passes and resolution in every header, and one display window that
+//    every part shares.
 // 2. Write them through the OpenImageIO bridge, which flushes the file and
 //    renames it over the last.
 
@@ -110,13 +111,18 @@ struct RunTexts {
   std::string files;
 };
 
-// The var of a product a part holds, with the texts of its header.
+// The var of a product a part holds, or its counts, with the texts of its
+// header.
 struct PartVar {
-  // The frame, the product, its index and the var.
+  // The frame, the product and its index.
   const render::CheckpointFrame* frame;
   const render::CheckpointProduct* product;
   std::size_t index;
-  const render::CheckpointVar* var;
+  // The var's name, kSamplesVar for the counts, its channels and its
+  // values, viewed in the product.
+  std::string_view var;
+  std::uint32_t channels;
+  std::span<const float> pixels;
   // "<product>/<var>".
   std::string name;
   // The product's passes, as RangesText gives them.
@@ -140,7 +146,7 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
   if (!product.file.empty()) {
     attributes.push_back({.name = "umbra:file", .value = product.file});
   }
-  attributes.push_back({.name = "umbra:var", .value = part.var->name});
+  attributes.push_back({.name = "umbra:var", .value = part.var});
   attributes.push_back({.name = "umbra:resolution", .value = part.resolution});
   attributes.push_back({
       .name = "umbra:samplesPerPixel",
@@ -159,37 +165,46 @@ std::vector<ext::oiio::ExrAttribute> AttributesOf(
   return attributes;
 }
 
-// The vars of the products of `frame`, one per part, with their names and
-// the texts of their products' passes.
+// The counts and vars of the products of `frame`, one per part, each
+// product's counts first, with their names and the texts of their
+// products' passes.
 std::vector<PartVar> PartVarsOf(
     const render::CheckpointFrame& frame UMBRA_LIFETIMEBOUND) {
   std::vector<PartVar> vars;
   for (std::size_t index = 0; index < frame.products.size(); ++index) {
     const render::CheckpointProduct& product = frame.products.at(index);
-    for (const render::CheckpointVar& var : product.vars) {
+    const auto add = [&](std::string_view var, std::uint32_t channels,
+                         std::span<const float> pixels) {
       vars.push_back({
           .frame = &frame,
           .product = &product,
           .index = index,
-          .var = &var,
-          .name = std::format("{}/{}", index, var.name),
+          .var = var,
+          .channels = channels,
+          .pixels = pixels,
+          .name = std::format("{}/{}", index, var),
           .ranges = RangesText(product.ranges),
           .resolution = ResolutionText(product.resolution),
       });
+    };
+    add(kSamplesVar, 1, product.samples);
+    for (const render::CheckpointVar& var : product.vars) {
+      add(var.name, var.channels, var.means);
     }
   }
   return vars;
 }
 
-// The layer of `part`'s var: its channels, float32, and its means.
+// The layer of `part`'s var: its channels, float32, and its means, or the
+// counts.
 ext::oiio::ExrLayer LayerOf(const PartVar& part UMBRA_LIFETIMEBOUND) {
   return {
-      .name = part.var->name,
+      .name = part.var,
       .channels = std::span(kChannelNames)
-                      .first(std::min<std::size_t>(part.var->channels,
+                      .first(std::min<std::size_t>(part.channels,
                                                    kChannelNames.size())),
       .format = ext::oiio::ChannelFormat::kFloat,
-      .pixels = part.var->means,
+      .pixels = part.pixels,
   };
 }
 

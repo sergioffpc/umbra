@@ -103,6 +103,7 @@ own, and other operating systems or GPU vendors.
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the delegate hands every device a change set; each device builds its own render data from it, in its own memory. |
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
+| Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
@@ -309,10 +310,15 @@ breaks any of these rules, and on a cycle.
                           memory)       level)                   ▼
  pass counter ─► render a batch of passes ─► after the last batch (or a
                  into the film's running       batch after a partial film
-                 means (camera rays,           is due): hand the film and
-                 sampler, trace, integrator)   its count of passes over to
-                                               the host, and restart it
+                 means and each pixel's        is due): hand the film, its
+                 count (camera rays,           counts and its ranges of
+                 sampler, trace, integrator)   passes over to the host, and
+                                               restart it
 ```
+
+A film's first plane is its count plane, each pixel's samples, and its
+vars' planes follow, each with its var's fold kind
+([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
 renders a few passes per batch over every pixel on its arena's threads; the
@@ -405,8 +411,9 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   and zero (`include/umbra/device/host_film.h`): when a partial film is
   due, each device hands its film over after the batch it renders and
   restarts it at zero passes, and `device::PartialFilms` merges the
-  hand-overs, weighted by their passes, into the partial film the render
-  node sends.
+  hand-overs, each pixel weighted by its counts, into the partial film the
+  render node sends: the render buffers of its vars, and a count plane of
+  its own.
 - **The block size.** A block holds the passes a render node renders in
   T at its rate on the product: at least one, at most those left. The
   coordinator measures the rate per render node and product, in passes
@@ -516,15 +523,21 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   a product is in flight, so no film waits whole in memory on either side,
   and a slow link stretches the interval between films by itself. The
   render node sends the film from its merged planes where they lie, header
-  then chunks of at most 256 KiB, through its outbox (`src/remote/outbox.h`),
-  which sends the block requests and heartbeats posted meanwhile between two
-  chunks, so that none waits behind a whole film.
+  then its count plane and its vars' planes in chunks of at most 256 KiB,
+  each ending on a pixel of the plane it ends in, through its outbox
+  (`src/remote/outbox.h`), which sends the block requests and heartbeats
+  posted meanwhile between two chunks, so that none waits behind a whole
+  film.
 - **The fold, double-buffered.** Each chunk folds from the product's
-  current film into its second film, float by float, as a batch of the
-  film's passes taken into the mean of those folded
-  (`device::UpdateMean`): the result is the mean of the films weighted by
-  their passes, in any order, and no buffer holds a whole film as it
-  arrives. Once the film's last chunk has folded, the two films swap and
+  current film into its second film, pixel by pixel, as its plane's fold
+  kind says (`device::FoldPixels`): a count is the sum of both films',
+  and a mean takes the film's m samples of the pixel into the n folded
+  (`device::UpdateMean`), the pixel's m being the second film's count less
+  the current's. The result is the mean of the films weighted by their
+  counts of each pixel, in any order, and no buffer holds a whole film as
+  it arrives; a chunk that ends within a pixel is refused
+  ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
+  Once the film's last chunk has folded, the two films swap and
   the next film waiting is let go. Films fold in arrival order, one product
   at a time on the coordinator's thread. A film whose connection drops
   halfway is discarded with the second film: the current one is intact,
@@ -845,7 +858,8 @@ they hold, each device finishing the batch it renders, and leave once
 their films have gone (`kStop`, then `kLeave`).
 
 A checkpoint is each product's current film (`FilmFold`, the passes folded
-into it with their ranges), copied between two folds on the coordinator's
+into it with their ranges), its count plane a part of its own beside its
+vars' (`umbra:samples`), copied between two folds on the coordinator's
 thread, which alone folds; the render nodes hear nothing of it. Every film
 carries the ranges of passes its means average (`PassRanges`,
 `include/umbra/device/pass_ranges.h`), so a checkpoint knows exactly which
@@ -891,8 +905,8 @@ how many passes of each of that frame's products the checkpoint holds.
    ─► refusal: kFailedPrecondition, "the checkpoint cannot be resumed: ..."
  each product frame of the checkpoint's frame:
    check its file, samples, data window and vars ─► PassLedger(spp, held)
-   its films start ─► FilmFold::Resume: the checkpoint's means and ranges
-   are the current film ─► the render nodes' films fold into it
+   its films start ─► FilmFold::Resume: the checkpoint's counts, means
+   and ranges are the current film ─► the render nodes' films fold into it
 ```
 
 `resume` (`include/umbra/resume/resume.h`) reads the checkpoint back
@@ -999,10 +1013,10 @@ pixel's sequence, so a pass computes the same on any device and on any
 render node ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)).
 Each device takes batches of passes from its product's counter, fed by the
 blocks the coordinator hands its render node, so a faster device simply
-takes more. Each film holds the running mean of its device's samples; the
-merge into a partial film, and the coordinator's fold of the partial
-films, weigh each by its count of passes, which makes the mean of every
-sample.
+takes more. Each film holds the running mean of its device's samples and
+each pixel's count of them; the merge into a partial film, and the
+coordinator's fold of the partial films, weigh each pixel by its counts,
+which makes the mean of every sample of it.
 
 The products of a frame overlap on the devices:
 

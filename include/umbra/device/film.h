@@ -11,16 +11,38 @@
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 //
 // The film covers the product's data window, w × h pixels (see
-// include/umbra/device/image.h), and holds one plane per render var, in
-// the order of the product's vars. A plane of c channels is w·h·c floats:
-// the pixels row by row from the window's top left, each pixel's c
-// channels together. The pixel at column x and row y of a window whose top
-// left is (x₀, y₀) is the pixel of index (y − y₀)·w + (x − x₀), and its
-// channels start at that index times c. The planes follow one another, so
-// the whole film is one array of floats. The render buffers are laid out the
-// same way, plane for plane, so the merge of the devices' films into them
-// (include/umbra/device/host_film.h) reads and writes the same index in both,
-// with no conversion.
+// include/umbra/device/image.h), and holds first its count plane, then one
+// plane per render var, in the order of the product's vars
+// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md). A
+// plane of c channels is w·h·c floats: the pixels row by row from the
+// window's top left, each pixel's c channels together. The pixel at column
+// x and row y of a window whose top left is (x₀, y₀) is the pixel of index
+// (y − y₀)·w + (x − x₀), and its channels start at that index times c. The
+// planes follow one another, so the whole film is one array of floats. The
+// render buffers are laid out the same way, plane for plane, so the merge
+// of the devices' films into them (include/umbra/device/host_film.h) reads
+// and writes the same index in both, with no conversion.
+//
+// Counts. The count plane holds, for each pixel, n, the number of samples
+// its means average, one float per pixel: every fold and merge of two films
+// weighs each pixel by its own n, not by one count for the whole film, so
+// that a pixel that took fewer samples than its neighbours, as adaptive
+// sampling will have
+// (docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md), weighs
+// what it holds. A count is a whole number held in a float32, exact up to
+// 2²⁴ (kMostSamplesCounted), which bounds the samples per pixel a film
+// counts. A film that holds no pass has a count of 0 in every pixel,
+// whatever its count plane holds, so that a film need not be cleared
+// between products or after a hand-over.
+//
+// Fold kinds. Each plane says how it folds (FoldKind): as running means,
+// as every var a device renders does today, or as ranked entries, the K
+// pairs of an ID and its coverage of Cryptomatte
+// (docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md) and
+// the K surfaces of a deep pixel
+// (docs/adr/0051-deep-pixels-hold-ranked-surfaces.md), which fold per
+// pixel across several floats. Every fold dispatches on it, and none splits
+// a pixel of a plane.
 //
 // Accumulation. A pixel's value is the Monte Carlo estimate of the image
 // filtered by the pixel filter (see include/umbra/device/sampler.h and
@@ -79,39 +101,62 @@ struct FrameParameters;
 // of a fixed size, which a GPU reads as the host writes it.
 inline constexpr std::uint32_t kMaxFilmPlanes = 16;
 
-// Where a render var's plane lies in the film, and what it holds.
+// The most samples a pixel's count holds exactly: a float32 holds every
+// whole number up to 2²⁴, and rounds 2²⁴ + 1 to 2²⁴.
+inline constexpr std::uint64_t kMostSamplesCounted = std::uint64_t{1} << 24U;
+
+// Where a plane lies in the film, and what it holds.
 struct FilmPlane {
   // Its first float in the film, an index, not a byte offset.
   std::uint64_t offset = 0;
   // The floats per pixel its render buffer takes, c: 4 for an RGBA color,
-  // 1 for a depth, and as the product asks otherwise.
+  // 1 for a depth or a count, and as the product asks otherwise.
   std::uint32_t channels = 1;
-  // The quantity it holds.
+  // The quantity it holds; meaningless for the count plane.
   VarSource source = VarSource::kColor;
+  // How it folds.
+  FoldKind fold = FoldKind::kMean;
 };
 
-// The planes of a film, in the order of its product's vars, and the floats
-// they take: plain data, which a GPU reads as the host writes it.
+// The count plane and the planes of a film's vars, in the order of its
+// product's vars, and the floats they take: plain data, which a GPU reads
+// as the host writes it.
 struct FilmLayout {
-  // Room for kMaxFilmPlanes planes: the first `count` are the film's.
+  // Room for kMaxFilmPlanes planes: the first `count` are the vars'.
   std::array<FilmPlane, kMaxFilmPlanes> storage{};
-  // The number of planes, one per var: at most kMaxFilmPlanes.
+  // The number of var planes, one per var: at most kMaxFilmPlanes.
   std::uint32_t count = 0;
-  // The floats the whole film takes, every plane's w·h·c: the size of the
-  // device's allocation.
+  // The pixels of the data window, w·h: the floats of the count plane,
+  // which starts the film, so that the vars' planes start at this index.
+  std::uint64_t pixels = 0;
+  // The floats the whole film takes, the count plane's w·h and every var
+  // plane's w·h·c: the size of the device's allocation.
   std::uint64_t floats = 0;
 
-  // The film's planes, the first `count` of storage. Cheap. Host code only:
+  // The vars' planes, the first `count` of storage. Cheap. Host code only:
   // device code walks the planes by index, for the reason AccumulatePixel
   // gives.
   [[nodiscard]] std::span<const FilmPlane> Planes() const UMBRA_NONBLOCKING {
     return std::span(storage).first(count);
   }
+
+  // The count plane: one float per pixel, at the film's start.
+  [[nodiscard]] static constexpr FilmPlane CountPlane() UMBRA_NONBLOCKING {
+    return {
+        .offset = 0,
+        .channels = 1,
+        .source = VarSource::kColor,
+        .fold = FoldKind::kMean,
+    };
+  }
 };
 
-// The film's layout for the vars of `frame`, over its data window; none
-// when it has more than kMaxFilmPlanes vars. An empty window takes no
-// floats. Host code, once per product.
+// The film's layout for the vars of `frame`, over its data window: its
+// count plane, then one plane per var. None when it has more than
+// kMaxFilmPlanes vars, a var that folds as ranked entries, which no fold
+// takes yet, or more samples per pixel than a count holds
+// (kMostSamplesCounted). An empty window takes no floats. Host code, once
+// per product.
 [[nodiscard]] std::optional<FilmLayout> PlanFilm(const FrameParameters& frame);
 
 // The index of the pixel at `column` and `row` in a plane over `window`:
@@ -152,6 +197,19 @@ struct PassCounts {
   // The samples of the batch, m.
   std::uint64_t batch = 0;
 };
+
+// The samples a pixel's count holds, n, from its float in a count plane:
+// a whole number from 0 to kMostSamplesCounted, to which a count read from
+// elsewhere, such as the network, is clamped, a NaN counting 0.
+UMBRA_HOST_DEVICE [[nodiscard]] inline std::uint64_t SamplesOf(float count)
+    UMBRA_NONBLOCKING {
+  constexpr auto kMost = static_cast<float>(kMostSamplesCounted);
+  if (count > 0.0F) {
+    return count < kMost ? static_cast<std::uint64_t>(count)
+                         : kMostSamplesCounted;
+  }
+  return 0U;
+}
 
 // The mean of n + m samples, from `mean`, μ, the mean of the first n, and
 // `batch`, x, the mean of the other m, as `counts` gives n and m:
@@ -210,12 +268,21 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline std::span<const float> ChannelsOf(
 
 // Takes `value`, the mean of a batch of the pixel of index `pixel` in the
 // data window (see PixelIndex), into each plane of `layout` in `film`, as
-// UpdateMean does with `counts`: the first channels of its source, as many
-// as the plane takes, and 0 in those it has beyond them, so that RGB drops
-// the alpha of a color and a 2-channel depth holds 0 in its second.
+// UpdateMean does: the first channels of its source, as many as the plane
+// takes, and 0 in those it has beyond them, so that RGB drops the alpha of
+// a color and a 2-channel depth holds 0 in its second. `counts` gives the
+// passes the whole film holds before the batch and the batch's, m: the
+// pixel's own n is its count's, or 0 when the film holds no pass, and its
+// count becomes n + m.
 UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const PixelValue& value, const PassCounts& counts, std::uint64_t pixel,
     const FilmLayout& layout, std::span<float> film) UMBRA_NONBLOCKING {
+  // The count plane starts the film: the pixel's count is its index.
+  float& count = film.subspan(pixel, 1).front();
+  const PassCounts own{
+      .before = counts.before == 0 ? 0U : SamplesOf(count),
+      .batch = counts.batch,
+  };
   // By index up to `count`: on a GPU, `layout` lies in the launch
   // parameters, in constant memory (src/device/gpu/backend/placeholder.cu),
   // and OptiX miscompiles a loop over them that ends when a pointer into
@@ -230,16 +297,19 @@ UMBRA_HOST_DEVICE inline void AccumulatePixel(
     const std::span<float> out =
         film.subspan(plane.offset + (pixel * plane.channels), plane.channels);
     const std::span<const float> given = ChannelsOf(value, plane.source);
+    // Every plane a device renders holds means: PlanFilm refuses one of
+    // ranked entries.
     auto next = out.begin();
     for (const float channel :
          given.first(given.size() < out.size() ? given.size() : out.size())) {
-      *next = UpdateMean(*next, channel, counts);
+      *next = UpdateMean(*next, channel, own);
       ++next;
     }
     for (; next != out.end(); ++next) {
-      *next = UpdateMean(*next, 0.0F, counts);
+      *next = UpdateMean(*next, 0.0F, own);
     }
   }
+  count = static_cast<float>(own.before + own.batch);
 }
 
 // The first hit of a camera ray, as a device's trace finds it.
