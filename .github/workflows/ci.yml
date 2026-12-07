@@ -97,7 +97,7 @@ jobs:
       - name: Versions manifest and licenses
         run: python3 -m forge deps --third-party
 
-  # Every C++ file in src/, include/, apps/, tests/ and benchmarks/ opens
+  # Every C++ file in src/, include/, apps/umbra/, tests/ and benchmarks/ opens
   # with a description block after its SPDX header (CONTRIBUTING.md,
   # Documentation). Only the block's presence is checked; review judges what
   # it says. Runs directly on the runner: it needs only Python 3 and git.
@@ -169,6 +169,7 @@ jobs:
     outputs:
       code: ${{ steps.files.outputs.code }}
       cpp: ${{ steps.files.outputs.cpp }}
+      penumbra: ${{ steps.files.outputs.penumbra }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,7 +347,7 @@ jobs:
         run: python3 -m forge audit --preset release
 
   # On release and hotfix pull requests into main: builds the release image
-  # (docker/release.Dockerfile) of each architecture, natively, on the pinned
+  # (docker/umbra.Dockerfile) of each architecture, natively, on the pinned
   # deps image, without publishing it, and checks its contract and that it
   # starts, without network: every run loads the libraries umbra links, and
   # devices and render also initialize each dependency, which loads
@@ -354,7 +355,9 @@ jobs:
   # reports CUDA's error. The runners have no GPU, so the GPU path is not
   # checked. Then the assets of the GitHub Release that it can make without
   # publishing, the image's SBOM and the release notes, are written and kept
-  # as an artifact of the run.
+  # as an artifact of the run. The penumbra image is built and checked
+  # beside it, natively too, with penumbra's wheel and the image's SBOM
+  # among the assets.
   release-image:
     name: release-image (${{ matrix.arch }})
     if: >-
@@ -378,6 +381,7 @@ jobs:
       packages: read
     env:
       IMAGE: umbra:release-check
+      PENUMBRA: penumbra:release-check
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -399,7 +403,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: docker/release.Dockerfile
+          file: docker/umbra.Dockerfile
           target: release
           build-args: |
             DEPS_IMAGE=${{ needs.image.outputs.ref }}
@@ -427,6 +431,41 @@ jobs:
         run: >-
           python3 -m forge release --assets release-assets
           --arch "${ARCH}" --sbom sbom.spdx.json
+
+      # The penumbra image, from the wheel of penumbra's command line, as
+      # the release builds them
+      # (docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+      - name: penumbra's wheel
+        run: python3 -m forge release --wheel release-assets
+
+      - name: Build the penumbra image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/penumbra.Dockerfile
+          build-contexts: wheel=release-assets
+          builder: ${{ steps.buildx.outputs.name }}
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.PENUMBRA }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      # Its user, entrypoint, command and working directory, and penumbra,
+      # of the CMake project version, and podman starting in it.
+      - name: penumbra's contract and start
+        run: python3 -m forge release --penumbra-image "$PENUMBRA"
+
+      - name: penumbra's SBOM
+        run: >-
+          python3 -m forge release --penumbra-sbom "$PENUMBRA"
+          penumbra.spdx.json
+
+      - name: penumbra's release assets
+        run: >-
+          python3 -m forge release --assets release-assets --penumbra
+          --sbom penumbra.spdx.json
 
       - name: Upload the release assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -757,6 +796,7 @@ jobs:
       - sanitize-address
       - sanitize-thread
       - lint
+      - penumbra
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -843,6 +883,31 @@ jobs:
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules
+
+  # penumbra's tests (apps/penumbra), in the deps image, whose pip installs
+  # its dependencies by hash: on a pull request that changes it, and on every
+  # push and dispatched run. Its Python is linted by lint.
+  penumbra:
+    needs: [changes, image]
+    if: needs.changes.outputs.penumbra == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.image.outputs.ref }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: penumbra's tests
+        run: python3 -m forge check --penumbra --verbose
 
   # The benchmarks, for information: every case once (smoke), which catches
   # a case that crashes, then the quick suite, whose results are kept as the

@@ -16,34 +16,42 @@ machine, or of each render node of a cluster, renders it in sample passes, and
 writes its render products as OpenEXR files, denoised, with checkpoints to
 suspend and resume a run. What it does not have yet is an integrator that
 shades light: `color` holds the unlit base color of what each camera ray
-meets first (see the README's *Status*).
+meets first (see the README's *Status*). penumbra, its render farm
+manager, queues jobs of frames across hosts and runs each chunk of frames
+as a container of umbra's release image (see the README's *penumbra*).
 
 ## Releases
 
-The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer whose stage
-kernels are written once and compiled for the CPU and for CUDA. Its tasks
-open the three releases after 0.3.0; each later release builds on what the
-one before it renders. Within a release, the order below is the order of the
-work.
+The first two releases settle the command line and give umbra a render
+farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
+whose stage kernels are written once and compiled for the CPU and for CUDA.
+Its tasks open the three releases after them; each later release builds on
+what the one before it renders. Within a release, the order below is the
+order of the work.
 
-### [0.3.0: penumbra, the render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
+### [0.2.0: the command line settles](https://github.com/sergioffpc/umbra/milestone/8)
 
-umbra's own render farm manager, penumbra, splits a job's frames into small
-chunks, queues them first in, first out, and runs each as a container of
-umbra's release image on the farm's hosts
+Done, to be released: the run directory decides what a run does
+([#563](https://github.com/sergioffpc/umbra/issues/563)), the coordinator chooses the film interval
+([#565](https://github.com/sergioffpc/umbra/issues/565)), `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)), a movie is never
+overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)), tev is named as a URL ([#562](https://github.com/sergioffpc/umbra/issues/562)), and Ctrl-C is
+confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)).
+
+### [0.3.0: penumbra, umbra's render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
+
+Jobs split into chunks of frames, queued first in, first out, and run as
+containers of umbra's release image by an agent on each host
 ([ADR 0054](docs/adr/0054-penumbra-is-umbras-render-farm-manager.md),
 [ADR 0055](docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md),
 [ADR 0056](docs/adr/0056-a-tasks-run-directory-decides-its-state.md)).
 
-1. Check a render without rendering it, with `umbra render --dry-run`
-   ([#630](https://github.com/sergioffpc/umbra/issues/630)), and make room for penumbra in `apps/penumbra`
-   ([#631](https://github.com/sergioffpc/umbra/issues/631)).
-2. The engine, which holds the queue and the hosts ([#632](https://github.com/sergioffpc/umbra/issues/632)), and the
-   agent, which runs each task in a container ([#633](https://github.com/sergioffpc/umbra/issues/633)).
-3. The command line: `render`, `status`, `log`, `stop` and `host`
-   ([#634](https://github.com/sergioffpc/umbra/issues/634)).
-4. Publish the `penumbra` image and its command line with umbra's release
-   ([#635](https://github.com/sergioffpc/umbra/issues/635)), and document penumbra for its users ([#636](https://github.com/sergioffpc/umbra/issues/636)).
+1. `umbra render --dry-run`, which checks a render without rendering it
+   ([#630](https://github.com/sergioffpc/umbra/issues/630)).
+2. The engine, which holds the queue and the hosts ([#631](https://github.com/sergioffpc/umbra/issues/631), [#632](https://github.com/sergioffpc/umbra/issues/632)), and
+   its HTTP API for scripts and tools ([#640](https://github.com/sergioffpc/umbra/issues/640), [#641](https://github.com/sergioffpc/umbra/issues/641)).
+3. The agent, which runs each task in a container ([#633](https://github.com/sergioffpc/umbra/issues/633)).
+4. The command line ([#634](https://github.com/sergioffpc/umbra/issues/634)), the penumbra image and wheel
+   ([#635](https://github.com/sergioffpc/umbra/issues/635)), and the users' documentation ([#636](https://github.com/sergioffpc/umbra/issues/636)).
 
 ### [0.4.0: the path tracer on the CPU](https://github.com/sergioffpc/umbra/milestone/1)
 
@@ -64,8 +72,7 @@ umbra shades light end to end on `cpu0`, and the command line settles.
    are named as Hydra names its outputs
    ([ADR 0052](docs/adr/0052-render-vars-are-named-as-hydra-names-them.md)); panoramic cameras ([#575](https://github.com/sergioffpc/umbra/issues/575)), stereoscopic
    rendering ([#576](https://github.com/sergioffpc/umbra/issues/576)) and extra clipping planes ([#603](https://github.com/sergioffpc/umbra/issues/603)).
-5. The command line: the report of a render on stderr
-   ([#71](https://github.com/sergioffpc/umbra/issues/71)).
+5. The command line: the report of a render on stderr ([#71](https://github.com/sergioffpc/umbra/issues/71)).
 
 ### [0.5.0: every device](https://github.com/sergioffpc/umbra/milestone/2)
 

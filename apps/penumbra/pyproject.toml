@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+#
+# penumbra, umbra's render farm manager
+# (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md): one package, the
+# penumbra command, released and versioned with umbra. Its dependencies are
+# pinned here as in requirements.txt, which pins their own by hash too.
+
+[build-system]
+requires = ["setuptools==80.9.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "penumbra"
+dynamic = ["version"]
+description = "umbra's render farm manager"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic==1.20.1",
+    "fastapi==0.165.2",
+    "httpx==0.29.0",
+    "pydantic==2.14.4",
+    "sqlalchemy==2.1.10",
+    "uvicorn==0.55.0",
+]
+
+[project.scripts]
+penumbra = "penumbra.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "penumbra.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["penumbra*"]
+
+# The repository's Python formatting (../../pyproject.toml), which pyink and
+# isort find here first for the files of this project.
+[tool.pyink]
+line-length = 80
+pyink-indentation = 4
+target-version = ["py314"]
+
+[tool.isort]
+profile = "google"
+known_first_party = ["penumbra", "tests"]

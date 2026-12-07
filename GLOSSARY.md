@@ -181,6 +181,61 @@ keeps every render node's films within a tenth of its time, from 1 s to
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
 
+## The render farm
+
+**Engine**:
+penumbra's daemon, `penumbra engine`, one per render farm: it holds the
+queue, the hosts and the history of every invocation in its database, and
+serves them over HTTP to the agents and to clients. It never connects to a
+host (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md,
+docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ server, scheduler, master
+
+**Agent**:
+`penumbra agent`, a container on each host: it introduces the host to the
+engine, asks it for work, runs each task it is given as a container of
+umbra's release image through the host's podman, sends a heartbeat with
+its output, and stops its task after F seconds without the engine
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ worker, daemon, client
+
+**Host**:
+A machine of a render farm whose agent runs tasks, one at a time: enabled,
+disabled by hand, or quarantined after K faults of its own in a row
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ node, worker, render node, for this
+
+**Job**:
+What a user submits to a render farm: a scene and the options of `umbra
+render` that choose its frames and where they go, resolved and split into
+tasks, and pinned to one image of umbra by digest. A job is not a run: it
+is many runs, one per task
+(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+_Avoid:_ run, render, for this
+
+**Task**:
+A chunk of a job's consecutive frames, rendered as one run,
+`umbra render --frames=a..b`, in a run directory of its own, named as
+umbra names it, `<a>-<b>` or `<a>-<b>x<step>`: queued, running, completed,
+failed, stopped or cancelled. What its run directory holds decides whether
+it is queued again (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
+_Avoid:_ chunk, frame, for this
+
+**Invocation**:
+One process of a task on one host, a container its agent starts: a task
+suspended and resumed, retried, or lost with its host and queued again has
+several. Each ends exited, with its exit status, lost, or faulted, when its
+host could not run it
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ attempt, execution
+
+**Farm token**:
+The secret the engine, its agents and its clients share, sent as a bearer
+token on every call of the engine's API, from `PENUMBRA_TOKEN` or a file
+only its owner can read
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ cluster token, for this
+
 ## What umbra renders
 
 **Prototype**:

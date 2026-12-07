@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 #
 # Chisel slices of libminizip-ng4t64, which canonical/chisel-releases does
-# not slice yet, in its format. docker/release.Dockerfile adds this file to
+# not slice yet, in its format. docker/umbra.Dockerfile adds this file to
 # the pinned chisel-releases tree.
 package: libminizip-ng4t64
 

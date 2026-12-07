@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Tests of the engine's schema migrations, against SQLite."""
+
+import pathlib
+import tempfile
+import unittest
+
+from alembic import autogenerate
+from alembic import migration
+from alembic import script
+import sqlalchemy as sa
+
+from penumbra.engine import database
+from penumbra.engine import schema
+
+
+class MigrationsTest(unittest.TestCase):
+    """The migrations build the schema of penumbra.engine.schema."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.engine = database.connect(
+            f"sqlite:///{pathlib.Path(directory.name)}/penumbra.db"
+        )
+        self.addCleanup(self.engine.dispose)
+        self.scripts = script.ScriptDirectory.from_config(
+            database.migrations_config()
+        )
+
+    def differences(self) -> list:
+        """Returns how the database's schema differs from the tables'."""
+        with self.engine.connect() as connection:
+            context = migration.MigrationContext.configure(connection)
+            return autogenerate.compare_metadata(context, schema.metadata)
+
+    def current(self) -> str | None:
+        """Returns the database's revision."""
+        with self.engine.connect() as connection:
+            return migration.MigrationContext.configure(
+                connection
+            ).get_current_revision()
+
+    def test_an_empty_database_is_migrated_to_the_tables(self):
+        database.migrate(self.engine)
+        self.assertEqual(self.current(), self.scripts.get_current_head())
+        self.assertEqual(self.differences(), [])
+
+    def test_each_revision_migrates_the_one_before(self):
+        revisions = list(reversed(list(self.scripts.walk_revisions())))
+        for revision in revisions:
+            database.migrate(self.engine, revision.revision)
+            self.assertEqual(self.current(), revision.revision)
+        self.assertEqual(self.differences(), [])
+
+    def test_migrating_a_migrated_database_changes_nothing(self):
+        database.migrate(self.engine)
+        with self.engine.begin() as connection:
+            connection.execute(
+                schema.hosts.insert().values(
+                    name="h1",
+                    state="enabled",
+                    cpus=1,
+                    gpus=0,
+                    memory=1,
+                    version="0",
+                    last_seen=0,
+                    faults=0,
+                    missing="",
+                )
+            )
+        database.migrate(self.engine)
+        with self.engine.connect() as connection:
+            count = connection.execute(
+                sa.select(sa.func.count()).select_from(schema.hosts)
+            ).scalar()
+        self.assertEqual(count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

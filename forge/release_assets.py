@@ -19,6 +19,15 @@ The index, which the release's tags name, has the first two without the
 architecture, ``umbra-X.Y.Z.intoto.jsonl`` and ``umbra-X.Y.Z.sigstore.json``,
 and no SBOM: what it holds is its platform images, which have theirs.
 
+The penumbra image, the engine's and the agents'
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md), is one
+image index too, whose three assets, with --penumbra, are
+``penumbra-X.Y.Z.intoto.jsonl``, ``penumbra-X.Y.Z.sigstore.json`` and
+``penumbra-X.Y.Z.spdx.json``; the dry run gives only the SBOM. Beside them,
+the release carries penumbra's command line as a wheel,
+``penumbra-X.Y.Z-py3-none-any.whl``, which ``python3 -m forge release
+--wheel`` writes (forge.penumbra).
+
 X.Y.Z is the CMake project version. The notes are the body of the version's
 section of CHANGELOG.md, without its heading, and are written to
 ``notes.md``. Each asset is read before it is copied, so that a file of the
@@ -28,6 +37,7 @@ transparency log: the dry run of a release pull request gives only the SBOM
 of each platform image.
 
 Usage: python3 -m forge release --assets DIR --arch ARCH --sbom FILE
+       python3 -m forge release --assets DIR --penumbra --sbom FILE ...
     [--provenance FILE --signature FILE]
        python3 -m forge release --assets DIR --provenance FILE
     --signature FILE
@@ -46,9 +56,14 @@ from typing import Any
 from checks import git
 from forge import github
 from forge import layer_image
+from forge import penumbra
 from forge import release
 
 NOTES = "notes.md"
+# The images a release publishes.
+UMBRA = "umbra"
+PENUMBRA = "penumbra"
+WHEEL_TITLE = "penumbra's command line, for pipx"
 SPDX_VERSION = "SPDX-2.3"
 BUNDLE_MEDIA_TYPE = "application/vnd.dev.sigstore.bundle"
 IN_TOTO_PAYLOAD_TYPE = "application/vnd.in-toto+json"
@@ -74,26 +89,30 @@ class Asset:
     suffix: str
     errors: Callable[[str], list[str]]
 
-    def name(self, version: str, arch: str | None) -> str:
+    def name(self, version: str, arch: str | None, image: str = UMBRA) -> str:
         """Returns the asset's name in the release of a version.
 
         Args:
             version: The version, X.Y.Z.
             arch: The architecture of the platform image it describes, one
                 of layer_image.ARCHES, or None for the image index.
+            image: The image it describes, umbra's or penumbra's.
         """
         platform = f"-{arch}" if arch else ""
-        return f"umbra-{version}{platform}{self.suffix}"
+        return f"{image}-{version}{platform}{self.suffix}"
 
-    def title(self, arch: str | None) -> str:
+    def title(self, arch: str | None, image: str = UMBRA) -> str:
         """Returns what the release's page shows for the asset.
 
         Args:
             arch: The architecture of the platform image it describes, or
                 None for the image index.
+            image: The image it describes, umbra's or penumbra's.
         """
-        image = f"the {arch} image" if arch else "the image index"
-        return f"{self.label} of {image}"
+        if image != UMBRA:
+            return f"{self.label} of the {image} image"
+        described = f"the {arch} image" if arch else "the image index"
+        return f"{self.label} of {described}"
 
 
 def sbom_errors(text: str) -> list[str]:
@@ -189,17 +208,25 @@ def release_files(version: str) -> list[tuple[str, str]]:
         version: The version, X.Y.Z.
 
     Returns:
-        The name and the title of each asset: those of the image index, then
-        those of each platform image.
+        The name and the title of each asset: those of the image index,
+        those of each platform image, those of the penumbra image, then
+        penumbra's wheel.
     """
     images: list[tuple[str | None, tuple[Asset, ...]]] = [
         (None, INDEX_ASSETS),
         *((arch, ASSETS) for arch in layer_image.ARCHES),
     ]
     return [
-        (asset.name(version, arch), asset.title(arch))
-        for arch, assets in images
-        for asset in assets
+        *(
+            (asset.name(version, arch), asset.title(arch))
+            for arch, assets in images
+            for asset in assets
+        ),
+        *(
+            (asset.name(version, None, PENUMBRA), asset.title(None, PENUMBRA))
+            for asset in ASSETS
+        ),
+        (penumbra.wheel_name(version), WHEEL_TITLE),
     ]
 
 
@@ -306,6 +333,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         choices=layer_image.ARCHES,
         help="the architecture of the platform image; none for the index",
     )
+    parser.add_argument(
+        "--penumbra",
+        action="store_true",
+        help="the assets of the penumbra image",
+    )
     for asset in ASSETS:
         parser.add_argument(
             f"--{asset.option}", metavar="FILE", help=f"the {asset.label}"
@@ -317,11 +349,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         for asset in ASSETS
         if getattr(args, asset.option)
     }
+    image = PENUMBRA if args.penumbra else UMBRA
+    if args.penumbra and (arch or SBOM not in sources):
+        parser.error("the penumbra image needs its --sbom, and no --arch")
     if (PROVENANCE in sources) != (SIGNATURE in sources):
         parser.error("give both --provenance and --signature, or neither")
     if arch and SBOM not in sources:
         parser.error("a platform image needs its --sbom")
-    if not arch and set(sources) != set(INDEX_ASSETS):
+    if not arch and not args.penumbra and set(sources) != set(INDEX_ASSETS):
         parser.error(
             "the image index has --provenance and --signature, and no --sbom"
         )
@@ -342,9 +377,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     directory = pathlib.Path(args.dir)
     directory.mkdir(parents=True, exist_ok=True)
     for asset, source in sources.items():
-        target = directory / asset.name(version, arch)
+        target = directory / asset.name(version, arch, image)
         shutil.copyfile(source, target)
-        print(f"{target}: the {asset.title(arch)}", flush=True)
+        print(f"{target}: the {asset.title(arch, image)}", flush=True)
     (directory / NOTES).write_text(notes + "\n", encoding="utf-8")
     print(f"{directory / NOTES}: the release notes of {version}", flush=True)
     return 0

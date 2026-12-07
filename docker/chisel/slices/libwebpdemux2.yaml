@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 #
 # Chisel slices of libwebpdemux2, which canonical/chisel-releases does not
-# slice yet, in its format. docker/release.Dockerfile adds this file to the
+# slice yet, in its format. docker/umbra.Dockerfile adds this file to the
 # pinned chisel-releases tree.
 package: libwebpdemux2
 

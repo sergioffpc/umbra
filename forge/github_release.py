@@ -6,10 +6,11 @@ Creates the release of the tag vX.Y.Z, titled umbra X.Y.Z, from the
 directory that release --assets wrote: its notes are notes.md, and its assets
 the build provenance and the signature bundle of the image index, and the
 build provenance, the signature bundle and the SBOM of each platform image,
-each named umbra-X.Y.Z, then -<arch> for a platform image, with its suffix
-(see release_assets). Every asset must be there, and the tag must have no
-release yet: a release is created whole, once. The tag is that of the
-GitHub Actions run. Needs gh, with a token that may write the
+each named umbra-X.Y.Z, then -<arch> for a platform image, with its suffix,
+then those three of the penumbra image, named penumbra-X.Y.Z, and
+penumbra's wheel (see release_assets). Every asset must be there, and the
+tag must have no release yet: a release is created whole, once. The tag is
+that of the GitHub Actions run. Needs gh, with a token that may write the
 repository's contents in ``GH_TOKEN``.
 
 Usage: python3 -m forge release --github DIR
