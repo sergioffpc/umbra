@@ -27,7 +27,7 @@
 //    announced ends every feed of the frame before, if the devices are
 //    still on it. A commit that cannot be sent is the connection's
 //    failure, which this thread sees.
-// 4. Each feed is a BlockFeed whose own requests are not sent: FrameFeeds
+// 4. Each feed is a BlockFeed, which asks for nothing itself: FrameFeeds
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
 //    devices that fit the frame, and asks then, one request at a time. The
@@ -129,7 +129,7 @@ constexpr std::chrono::milliseconds kPoll{250};
 
 class FrameFeeds;
 
-// The feed of one product frame: a BlockFeed that asks nothing itself,
+// The feed of one product frame: a BlockFeed, which asks for nothing,
 // whose devices' takes FrameFeeds watches to ask for passes, and the
 // schedule of the product frame's partial films, which FrameFeeds keeps.
 class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
@@ -142,7 +142,7 @@ class NodeFeed final : public device::PassFeed, public device::FilmSchedule {
       : owner_(&owner),
         index_(index),
         board_(std::move(board)),
-        blocks_(1, [](std::uint32_t, std::uint64_t) {}, board_.get(), index) {}
+        blocks_(board_.get(), index) {}
 
   // Asks for passes when due, takes a batch from the blocks, waiting for
   // one when none is at hand, and asks again when due.
