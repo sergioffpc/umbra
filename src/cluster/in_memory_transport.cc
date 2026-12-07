@@ -140,7 +140,7 @@ class InMemoryConnection final : public Connection {
 
 // The greeting of an end of protocol `version` and of `build`, for a
 // connection of `role` and of `session`.
-Greeting MakeGreeting(std::uint32_t version, ConnectionRole role,
+Greeting MakeGreeting(std::uint32_t version, std::uint32_t role,
                       std::uint32_t session, const Build& build) {
   return {
       .version = version,
@@ -257,11 +257,9 @@ std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_, .port = render_nodes_};
-  const Greeting hello =
-      MakeGreeting(version, ConnectionRole::kControl, 0, build);
-  const Greeting welcome =
-      MakeGreeting(coordinator_version_, ConnectionRole::kControl,
-                   next_session_, coordinator_build_);
+  const Greeting hello = MakeGreeting(version, kControlRole, 0, build);
+  const Greeting welcome = MakeGreeting(coordinator_version_, kControlRole,
+                                        next_session_, coordinator_build_);
   ConnectionPair control = MakeConnectionPair();
   const auto session = Handshake(control,
                                  {

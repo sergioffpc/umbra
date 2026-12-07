@@ -49,8 +49,8 @@
 namespace umbra::fuzz {
 namespace {
 
-using cluster::ConnectionRole;
 using cluster::Greeting;
+using cluster::kControlRole;
 using cluster::MessageKind;
 using cluster::ReceiveStatus;
 using core::ErrorCode;
@@ -135,7 +135,7 @@ void ReadAsCoordinator(std::span<const std::byte> stream) {
           "an accepted hello is of the coordinator's version");
   Require(hello->build == RecordedBuild(),
           "an accepted hello is of the coordinator's build");
-  Require(hello->role == ConnectionRole::kControl,
+  Require(hello->role == kControlRole,
           "an accepted hello is for a connection of a role");
   // The greeting, sent again, is the frame it was read from.
   const std::size_t greeting_end = connection.consumed();
@@ -185,13 +185,13 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
 // The entry point libFuzzer calls with each input, `size` bytes at `data`.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
-  using umbra::cluster::ConnectionRole;
+  using umbra::cluster::kControlRole;
   using umbra::cluster::kProtocolVersion;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
   umbra::fuzz::ReadAsCoordinator(stream);
   umbra::fuzz::ReadAsRenderNode(stream,
                                 {.version = kProtocolVersion,
-                                 .role = ConnectionRole::kControl,
+                                 .role = kControlRole,
                                  .session = 0,
                                  .build = umbra::fuzz::RecordedBuild()});
   return 0;
