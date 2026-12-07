@@ -38,7 +38,9 @@ Public headers (`include/umbra/device/`):
   walk checks, as it compiles, that the list hands on every member it
   binds (`ListsEveryMember`).
 - `device.h`: the `Device` interface, which commits a change set into the
-  device's own memory and renders a render product from it.
+  device's own memory and renders a render product from it. A commit that
+  runs out of memory fails with `kResourceExhausted`, and the device then
+  sits out the rest of the run.
   `DeviceName` names every device, `cpu<node>` and `gpu<ordinal>`.
   `Device::last_commit` hands back the figures a device counted of its last
   commit. `Device::HasOwnFigures` says whether a frame's figures list the

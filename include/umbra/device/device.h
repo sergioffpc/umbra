@@ -104,11 +104,13 @@ class Device {
   // Copies what `changes` gives into its own memory and builds or updates
   // its render data from it, dropping what it built from the prims removed.
   // It reads `changes` only during the call. Fails with kResourceExhausted
-  // when the frame's render data does not fit its memory: it then sits the
-  // frame out, rendering none of its products, which is no error, and
-  // takes the next frame's change set as the change from this frame's, so
-  // that it keeps the record of what `changes` gave, if not its render
-  // data. Fails with the cause when it cannot otherwise: the render then
+  // when it runs out of memory as it commits them, which is no error of the
+  // render: it may then hold a part of the frame's render data, which no
+  // later change set can complete, so it sits out the rest of the run,
+  // given no change set and no pass again
+  // (docs/adr/0036-frames-render-one-after-another.md). It may drop what it
+  // holds then, and the CPU device does; whatever it keeps goes as it is
+  // destroyed. Fails with the cause when it cannot otherwise: the render then
   // stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;

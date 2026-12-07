@@ -46,7 +46,9 @@ Sources (`src/delegate/`):
   its sync to its finish: its change set and the host copies it views,
   which it frees once every device has committed it, its render settings,
   its render passes and render buffers, and its statistics. The session
-  and the render task reach a frame only through it.
+  and the render task reach a frame only through it. It retires a device
+  whose commit runs out of memory (`kResourceExhausted`): the device sits
+  out every later frame, given no change set and no pass.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
