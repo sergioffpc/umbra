@@ -206,6 +206,21 @@ using FrameWriting = std::function<void(std::uint32_t frame)>;
 // frame that could not be written.
 using FrameEnded = std::function<void(const FrameReport& report)>;
 
+// Whether the render node a run without a cluster counts on, the one its
+// command started, may still join it.
+enum class Awaited : std::uint8_t {
+  // It runs: it may be opening the stage, which takes what it takes.
+  kMayJoin,
+  // It has ended: no render node will join the run.
+  kGone,
+};
+
+// Asked on the coordinator's thread, each round of a run without a cluster
+// while no render node is in the run or joining it. A run whose answer is
+// kGone fails, saying so, rather than wait for a render node that will
+// never come.
+using RenderNodeAwaited = std::function<Awaited()>;
+
 // Whether render nodes may join a run from a cluster (--cluster).
 enum class Cluster : std::uint8_t {
   // No: once the last render node is lost or leaves, the run fails.
@@ -280,6 +295,10 @@ struct RunRequest {
   // run, which requests the cancel in it once a second interrupt confirms
   // the first (include/umbra/coordinator/cancel_confirmation.h).
   render::RunControl* UMBRA_NULLABLE control = nullptr;
+  // Whether the render node the run counts on without a cluster may still
+  // join, if set: `umbra render` answers for the render node of its fork,
+  // which may end before it joins. Unset, one may always join.
+  RenderNodeAwaited awaited = nullptr;
 };
 
 // What the coordinator folded of one product frame.
@@ -382,7 +401,8 @@ struct RunFigures {
 // settings, as ProductsOf (include/umbra/coordinator/products.h) fails,
 // with kOutOfRange when the films cannot be reserved, with kUnavailable
 // when the listener fails, the last render node is lost or leaves without
-// a cluster, or an accepted render node sends a malformed message
+// a cluster, the render node awaited without one is gone before it joined
+// (RunRequest::awaited), or an accepted render node sends a malformed message
 // or a film that does not fit its product, with kFailedPrecondition, and
 // that alone, when the checkpoint to resume from cannot be resumed ("the
 // checkpoint cannot be resumed: <why>"): it cannot be read, is not of this

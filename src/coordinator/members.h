@@ -113,12 +113,11 @@ struct MemberEvent {
 // listener's thread, which is its own.
 class Members {
  public:
-  // The render nodes that connect to `listener`, each sent `run`, its
-  // current frame updated by SetCurrentFrame, and accepted when its
-  // stage's identity is `identity`, their liveness timed by `clock`;
-  // `listener` and `clock` outlive it. Starts accepting at once.
+  // The render nodes that connect to `listener`, their liveness timed by
+  // `clock`; `listener` and `clock` outlive it. Starts accepting at once,
+  // before the run is known: each connection is greeted, and waits for its
+  // run, until Begin.
   Members(cluster::Listener& listener UMBRA_LIFETIME_CAPTURE_BY_THIS,
-          remote::RunMessage run, render::StageIdentity identity,
           const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS);
   Members(const Members&) = delete;
   Members& operator=(const Members&) = delete;
@@ -130,6 +129,15 @@ class Members {
   // The frame in progress, which the run sent to a render node that
   // connects from now on names.
   void SetCurrentFrame(std::uint32_t frame) { run_.current_frame = frame; }
+
+  // The run is known: each render node, those that connected before
+  // included, is sent `run`, its current frame updated by SetCurrentFrame,
+  // and accepted when its stage's identity is `identity`. Call it once,
+  // before the first Next.
+  void Begin(remote::RunMessage run, render::StageIdentity identity) {
+    run_ = std::move(run);
+    identity_ = std::move(identity);
+  }
 
   // Sends the run to each render node that has connected since, and a
   // heartbeat to each accepted when one is due, then looks at the next
@@ -167,6 +175,11 @@ class Members {
 
   // Whether a render node accepted is still in the run.
   [[nodiscard]] bool HasLive() const;
+
+  // Whether a render node is on its way into the run: its connection open,
+  // sent the run, and not accepted yet, or accepted by the listener and
+  // not admitted yet.
+  [[nodiscard]] bool HasJoining() UMBRA_EXCLUDES(mutex_);
 
   // The render nodes refused, or unable to open the stage.
   [[nodiscard]] const std::vector<TurnedAway>& turned_away() const

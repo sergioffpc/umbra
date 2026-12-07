@@ -355,8 +355,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   before any render node joins.
 - **Joining, and the identity check.** Any number of render nodes take
   part in a run, each joining at any time: the coordinator accepts their
-  connections on a thread of its own (`src/coordinator/members.h`) and
-  sends each the run (`kRun`), with the frame in progress. The render node
+  connections on a thread of its own (`src/coordinator/members.h`), from
+  before it opens the stage, so that no render node's handshake waits on
+  it, and sends each the run (`kRun`), with the frame in progress, once it
+  has read the settings and the stage's identity. The render node
   opens the stage itself, which may take minutes while the others render
   on, and joins (`kJoin`) with the identity of the stage it opened
   (`include/umbra/render/stage_identity.h`): each layer it used, by its
@@ -644,7 +646,12 @@ whether the run suspends or cancels, and tells the render node as it tells
 any. It writes on the inherited stderr what a standalone render node
 writes, each line in one `write(2)`, but no progress, which the coordinator
 shows. It ends when its connection closes, and the coordinator reaps it; a
-child that dies is a render node lost.
+child that dies is a render node lost. One that ends before it joins, as
+when it cannot reach the coordinator or create its devices, closes no
+connection the coordinator holds: the coordinator asks the parent each
+round whether its child still runs (`RunRequest::awaited`), and fails the
+run without a cluster once it has ended and no other render node is in
+the run or joining it, rather than wait for one that never comes.
 
 `--devices=none` forks no render node: the coordinator then renders with
 the render nodes that join its cluster alone, so without `--cluster` it is

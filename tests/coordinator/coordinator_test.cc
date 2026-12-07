@@ -1497,6 +1497,46 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
   }
 }
 
+// A run without a cluster counts on the render node its command started.
+// When that one ends before it joins, nothing closes a connection of the
+// coordinator's: the run asks whether it may still join, and fails, saying
+// so, once it may not, rather than wait for a render node that never comes.
+TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  int asked = 0;
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                      .cluster = Cluster::kNo,
+                                      .checkpoints = std::nullopt,
+                                      .control = nullptr,
+                                      .awaited =
+                                          [&asked] {
+                                            asked += 1;
+                                            return asked < 3 ? Awaited::kMayJoin
+                                                             : Awaited::kGone;
+                                          },
+                                  },
+                                  StillClock());
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kUnavailable);
+  EXPECT_TRUE(figures.error().message().contains("ended before it joined"))
+      << figures.error().message();
+  EXPECT_EQ(asked, 3);
+  EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));
+}
+
 // A CPU device whose render fails, as a device that loses its GPU does.
 class FailingDevice final : public device::Device {
  public:

@@ -463,10 +463,10 @@ int ServeForkedRenderNode(std::string_view devices,
   cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
-    // Its coordinator stopped before its run started, and said why.
-    UMBRA_LOG_DEBUG(kCluster, "cannot join the coordinator at {}: {}",
-                    cluster::FormatEndpoint(coordinator),
-                    link.error().message());
+    // Its coordinator stopped before its run started, which it says
+    // itself, or never answered: the coordinator then fails the run, as
+    // its render node gone, and this line says why.
+    UMBRA_LOG_WARNING(kCluster, "{}", link.error().message());
     return kExitFailure;
   }
   UMBRA_LOG_DEBUG(kCluster, "joined the coordinator at {} as render node {}",

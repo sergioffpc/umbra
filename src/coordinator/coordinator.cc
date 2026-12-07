@@ -5,6 +5,9 @@
 // fold of the partial films is the image of every pass rendered, is in
 // include/umbra/coordinator/coordinator.h.
 //
+// 0. Start accepting render nodes (Members, members.h) before anything
+//    slow: each that connects is greeted at once, and waits for its run,
+//    so that none gives up on a welcome while the stage opens.
 // 1. Open the stage, with every payload loaded as a render node loads it,
 //    find the RenderSettings prim the render uses, and compute the stage's
 //    identity: the digests of the layers it used, read as the render
@@ -13,9 +16,11 @@
 //    product's two films (FilmFold) for its largest frame: the floats of
 //    the planes of the vars a device renders, as the render delegate lays
 //    them out (render::LayoutOf, device::PlanFilm).
-// 3. Start accepting render nodes (Members, members.h): each that connects
-//    is sent the run, with the frame in progress, and its join is accepted
-//    when its identity is the coordinator's, refused otherwise.
+// 3. Begin the run among the render nodes: each that connected, or
+//    connects, is sent the run, with the frame in progress, and its join is
+//    accepted when its identity is the coordinator's, refused otherwise.
+//    Without a cluster, a run with no render node in it or joining fails
+//    once the one it counts on has ended (RunRequest::awaited).
 // 4. For each frame: read the settings at its time code and convert their
 //    products; give each a ledger of passes and a progress line. Announce
 //    the frame with its products' paths to every render node, and to each
@@ -608,7 +613,8 @@ using Settle = std::function<std::expected<void, Error>()>;
 // index, reserved for the run, which of them the frame before's write
 // still holds, what sizes the blocks from frame to frame, whether render
 // nodes may join from a cluster, which the run then waits for once it has
-// none, what asks the run to stop, if anything, and what confirms its
+// none, and whether the one it counts on without a cluster may still join,
+// what asks the run to stop, if anything, and what confirms its
 // cancel, its checkpoints, if any,
 // where the render nodes' figures go, and what the run does between two
 // rounds.
@@ -617,6 +623,7 @@ struct FrameShares {
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
+  const RenderNodeAwaited* awaited;
   render::RunControl* UMBRA_NULLABLE control;
   CancelConfirmation* confirmation;
   Checkpoints* UMBRA_NULLABLE checkpoints;
@@ -665,6 +672,7 @@ class FrameRun {
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
+        awaited_(shares.awaited),
         control_(shares.control),
         confirmation_(shares.confirmation),
         checkpoints_(shares.checkpoints),
@@ -777,6 +785,7 @@ class FrameRun {
     if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
       return stopped;
     }
+    LookForTheAwaited();
     if (abandoned_.has_value()) {
       return FrameEnd::kAbandoned;
     }
@@ -851,6 +860,22 @@ class FrameRun {
         members_->SendEmpty(*member, MessageKind::kStop);
       }
     }
+  }
+
+  // Abandons the run when it waits for a render node that will never
+  // come: without a cluster, with none in the run and none joining it, the
+  // one it counts on is gone (RunRequest::awaited). A render node that
+  // ends before it joins closes no connection the coordinator holds, so
+  // nothing else tells it.
+  void LookForTheAwaited() {
+    if (cluster_ == Cluster::kYes || abandoned_.has_value() || !*awaited_ ||
+        members_->HasLive() || members_->HasJoining() ||
+        (*awaited_)() == Awaited::kMayJoin) {
+      return;
+    }
+    abandoned_ = Lost(
+        "no render node is left to join the run: the one it started ended "
+        "before it joined");
   }
 
   // Whether the run has been asked to stop, suspended or cancelled.
@@ -1716,8 +1741,10 @@ class FrameRun {
   std::vector<FilmFold>* folds_;
   const FilmRelease* previous_;
   Pace* pace_;
-  // Whether render nodes may join from a cluster.
+  // Whether render nodes may join from a cluster, and, without one,
+  // whether the render node the run counts on may still join.
   Cluster cluster_;
+  const RenderNodeAwaited* awaited_;
   // What asks the run to stop, and its checkpoints; null for none.
   render::RunControl* UMBRA_NULLABLE control_;
   // What confirms a cancel, over the run's frames.
@@ -2554,6 +2581,7 @@ class Run {
                      .previous = &previous,
                      .pace = &pace_,
                      .cluster = request_->cluster,
+                     .awaited = &request_->awaited,
                      .control = request_->control,
                      .confirmation = &confirmation_,
                      .checkpoints = checkpoints_.get(),
@@ -2735,14 +2763,18 @@ std::expected<RunStartAt, Error> StartOf(
   };
 }
 
-// The checkpoints of the run of `request`, `asked`, whose RenderSettings
-// prim is at `settings` and whose stage is `identity`, timed by `clock`,
-// and where the run starts, as StartOf gives it; fails as StartOf does.
+// The checkpoints of the run of `request`, whose RenderSettings prim is at
+// `settings` and whose stage is `identity`, timed by `clock`, and where the
+// run starts, as StartOf gives it; a new run with none when the request
+// asks for none. Fails as StartOf does.
 std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
-CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
-              const std::string& settings,
+CheckpointsOf(const RunRequest& request, const std::string& settings,
               const render::StageIdentity& identity,
               const remote::Clock& clock) {
+  if (!request.checkpoints.has_value()) {
+    return std::pair(RunStartAt{}, std::unique_ptr<Checkpoints>());
+  }
+  const RunCheckpoints& asked = *request.checkpoints;
   resume::CheckpointIdentity run{
       .umbra = asked.version,
       .commit = asked.commit,
@@ -2764,6 +2796,10 @@ CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
+  // Render nodes are greeted from now on, while the stage opens, which may
+  // take longer than a render node waits for its welcome: each then waits
+  // for its run.
+  Members members(listener, clock);
   const auto stage = ext::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
@@ -2780,25 +2816,19 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!identity.has_value()) {
     return std::unexpected(identity.error());
   }
-  RunStartAt start;
-  std::unique_ptr<Checkpoints> checkpoints;
-  if (request.checkpoints.has_value()) {
-    auto started = CheckpointsOf(request, *request.checkpoints, *settings,
-                                 *identity, clock);
-    if (!started.has_value()) {
-      return std::unexpected(started.error());
-    }
-    start = std::move(started->first);
-    checkpoints = std::move(started->second);
+  auto started = CheckpointsOf(request, *settings, *identity, clock);
+  if (!started.has_value()) {
+    return std::unexpected(started.error());
   }
-  Members members(listener,
-                  {
-                      .scene = request.scene,
-                      .settings = *settings,
-                      .time_codes = request.frames,
-                      .current_frame = start.frame,
-                  },
-                  *std::move(identity), clock);
+  auto& [start, checkpoints] = *started;
+  members.Begin(
+      {
+          .scene = request.scene,
+          .settings = *settings,
+          .time_codes = request.frames,
+          .current_frame = start.frame,
+      },
+      *std::move(identity));
   return Run(request, *stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();
