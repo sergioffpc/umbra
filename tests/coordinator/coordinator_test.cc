@@ -1531,7 +1531,7 @@ TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
                                   StillClock());
   ASSERT_FALSE(figures.has_value());
   EXPECT_EQ(figures.error().code(), core::ErrorCode::kUnavailable);
-  EXPECT_TRUE(figures.error().message().contains("ended before it joined"))
+  EXPECT_TRUE(figures.error().message().contains("ended without joining it"))
       << figures.error().message();
   EXPECT_EQ(asked, 3);
   EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));

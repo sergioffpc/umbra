@@ -274,16 +274,9 @@ class ForkedRenderNode {
   // Whether the child may still join the run: kGone once it has ended,
   // reaped then. A child that ends before it joins closes no connection
   // the coordinator holds, so the coordinator asks.
-  [[nodiscard]] coordinator::Awaited Awaited() {
-    if (child_ < 0) {
-      return coordinator::Awaited::kGone;
-    }
-    const pid_t ended = waitpid(child_, nullptr, WNOHANG);
-    if (ended == child_ || (ended < 0 && errno != EINTR)) {
-      child_ = -1;
-      return coordinator::Awaited::kGone;
-    }
-    return coordinator::Awaited::kMayJoin;
+  [[nodiscard]] coordinator::Awaited JoinOutlook() {
+    return HasEnded() ? coordinator::Awaited::kGone
+                      : coordinator::Awaited::kMayJoin;
   }
 
   // Waits for the child to end, at most `patience`: its run is over, and
@@ -295,9 +288,7 @@ class ForkedRenderNode {
     }
     const auto deadline = std::chrono::steady_clock::now() + patience;
     while (std::chrono::steady_clock::now() < deadline) {
-      const pid_t ended = waitpid(child_, nullptr, WNOHANG);
-      if (ended == child_ || (ended < 0 && errno != EINTR)) {
-        child_ = -1;
+      if (HasEnded()) {
         return;
       }
       std::this_thread::sleep_for(kReapPoll);
@@ -313,6 +304,21 @@ class ForkedRenderNode {
   // polls it with WNOHANG, once per run, as the child ends on its own
   // within moments of its connection's close.
   static constexpr std::chrono::milliseconds kReapPoll{10};
+
+  // Whether the child has ended, or there is none: reaps it, without
+  // waiting, if it has. An interrupted look says it has not; the next
+  // tells.
+  [[nodiscard]] bool HasEnded() {
+    if (child_ < 0) {
+      return true;
+    }
+    const pid_t ended = waitpid(child_, nullptr, WNOHANG);
+    if (ended == child_ || (ended < 0 && errno != EINTR)) {
+      child_ = -1;
+      return true;
+    }
+    return false;
+  }
 
   // Kills the child, if any, and reaps it.
   void Kill() {
@@ -678,7 +684,7 @@ int CoordinateRender(const RenderRequest& request, Listening& listening,
   if (HasOwnRenderNode(request)) {
     // The render node of the fork, which outlives the run, said gone once
     // it ends.
-    run.awaited = [&child] { return child.Awaited(); };
+    run.awaited = [&child] { return child.JoinOutlook(); };
   }
   return ExitOf(*plan, coordinator::Coordinate(*listening.listener, run));
 }

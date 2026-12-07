@@ -785,7 +785,7 @@ class FrameRun {
     if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
       return stopped;
     }
-    LookForTheAwaited();
+    AbandonIfTheAwaitedIsGone();
     if (abandoned_.has_value()) {
       return FrameEnd::kAbandoned;
     }
@@ -867,15 +867,15 @@ class FrameRun {
   // one it counts on is gone (RunRequest::awaited). A render node that
   // ends before it joins closes no connection the coordinator holds, so
   // nothing else tells it.
-  void LookForTheAwaited() {
-    if (cluster_ == Cluster::kYes || abandoned_.has_value() || !*awaited_ ||
-        members_->HasLive() || members_->HasJoining() ||
+  void AbandonIfTheAwaitedIsGone() {
+    if (cluster_ == Cluster::kYes || abandoned_.has_value() ||
+        *awaited_ == nullptr || members_->HasLive() || members_->HasJoining() ||
         (*awaited_)() == Awaited::kMayJoin) {
       return;
     }
     abandoned_ = Lost(
         "no render node is left to join the run: the one it started ended "
-        "before it joined");
+        "without joining it");
   }
 
   // Whether the run has been asked to stop, suspended or cancelled.
@@ -2001,8 +2001,9 @@ struct WrittenFrame {
 // current film, then frees the product's films for the next frame. When a
 // product cannot be written, the write ends there, failed: that product's
 // films and those after it stay the frame's, which a checkpoint then holds
-// (Unwritten), since a frame is in its files or in the checkpoint, never
-// lost between them (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
+// (CheckpointOfFailed), since a frame is in its files or in the
+// checkpoint, never lost between them
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 class FrameWrite {
  public:
   // Writes `films`, of `frame`, with `denoiser`, after calling `writing`,
@@ -2050,7 +2051,7 @@ class FrameWrite {
   // their films are the next frame's by now, and a resumed run renders them
   // again; the product that failed and those after it hold their films,
   // folded whole, which a resumed run only writes.
-  [[nodiscard]] render::CheckpointFrame Unwritten(
+  [[nodiscard]] render::CheckpointFrame CheckpointOfFailed(
       std::optional<double> time_code) {
     for (std::size_t index = 0; index < reports_.size(); ++index) {
       films_.at(index)->fold = nullptr;
@@ -2383,7 +2384,7 @@ class Run {
       return why;
     }
     if (auto kept = checkpoints_->WriteNow(
-            {writing_->Unwritten(request_->frames.at(written_))});
+            {writing_->CheckpointOfFailed(request_->frames.at(written_))});
         !kept.has_value()) {
       return {why.code(),
               std::format("{}; and its checkpoint could not be written: {}",

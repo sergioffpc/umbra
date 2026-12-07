@@ -46,6 +46,7 @@
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
+#include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
@@ -340,56 +341,75 @@ class FakeStage final : public NodeStage {
 class WriteHold {
  public:
   // Holds the render node's next write.
-  void Arm() {
+  void Arm() UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    armed_ = true;
+    state_ = State::kArmed;
   }
 
-  // Waits until a write is held; whether one was within `timeout`.
-  bool AwaitHeld(std::chrono::milliseconds timeout) {
-    std::unique_lock lock(mutex_);
-    return changed_.wait_for(lock, timeout, [this] { return held_; });
+  // Whether a write is held within `timeout`, waiting for one so long.
+  bool IsHeldWithin(std::chrono::milliseconds timeout) UMBRA_EXCLUDES(mutex_) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    const std::scoped_lock lock(mutex_);
+    while (state_ != State::kHolding &&
+           std::chrono::steady_clock::now() < deadline) {
+      changed_.wait_until(mutex_, deadline);
+    }
+    return state_ == State::kHolding;
   }
 
   // Lets the write held, and every later one, go.
-  void Release() {
+  void Release() UMBRA_EXCLUDES(mutex_) {
     {
       const std::scoped_lock lock(mutex_);
-      released_ = true;
+      state_ = State::kReleased;
     }
     changed_.notify_all();
   }
 
   // Called by each write: waits while it is the one held.
-  void Pass() {
-    std::unique_lock lock(mutex_);
-    if (!armed_ || released_) {
+  void Pass() UMBRA_EXCLUDES(mutex_) {
+    const std::scoped_lock lock(mutex_);
+    if (state_ != State::kArmed) {
       return;
     }
-    held_ = true;
+    state_ = State::kHolding;
     changed_.notify_all();
-    changed_.wait(lock, [this] { return released_; });
+    while (state_ != State::kReleased) {
+      changed_.wait(mutex_);
+    }
   }
 
  private:
+  // Where the hold is: writes go until it is armed, the next is held, and
+  // all go once it is released.
+  enum class State : std::uint8_t { kIdle, kArmed, kHolding, kReleased };
+
+  // Guards state_.
   std::mutex mutex_;
-  std::condition_variable changed_;
-  bool armed_ = false;
-  bool held_ = false;
-  bool released_ = false;
+  // Signalled as state_ changes.
+  std::condition_variable_any changed_;
+  State state_ UMBRA_GUARDED_BY(mutex_) = State::kIdle;
 };
+
+// Whether more bytes may come through a held pipe.
+enum class PipeEnd : std::uint8_t { kOpen, kClosed };
 
 // The bytes one end of a held connection has written, for the other.
 struct HeldPipe {
+  // Guards bytes and end, which both ends touch.
   std::mutex mutex;
-  std::vector<std::byte> bytes;
-  bool closed = false;
+  // The bytes written and not yet read.
+  std::vector<std::byte> bytes UMBRA_GUARDED_BY(mutex);
+  // Whether either end has closed it.
+  PipeEnd end UMBRA_GUARDED_BY(mutex) = PipeEnd::kOpen;
 };
 
 // One end of a connection in memory, as cluster::MakeConnectionPair's,
 // whose writes `hold`, if any, may hold.
 class HeldConnection final : public cluster::Connection {
  public:
+  // The end that writes to `outgoing` and reads from `incoming`, its
+  // writes held by `hold`, if any, which outlives it.
   HeldConnection(std::shared_ptr<HeldPipe> outgoing,
                  std::shared_ptr<HeldPipe> incoming,
                  WriteHold* UMBRA_NULLABLE hold)
@@ -409,7 +429,7 @@ class HeldConnection final : public cluster::Connection {
       hold_->Pass();
     }
     const std::scoped_lock lock(outgoing_->mutex);
-    if (outgoing_->closed) {
+    if (outgoing_->end == PipeEnd::kClosed) {
       return std::unexpected(
           core::Error(core::ErrorCode::kUnavailable, "the connection closed"));
     }
@@ -421,9 +441,10 @@ class HeldConnection final : public cluster::Connection {
       std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
     const std::scoped_lock lock(incoming_->mutex);
     if (incoming_->bytes.empty()) {
-      return Chunk{
-          .stream = incoming_->closed ? Stream::kEnded : Stream::kQuiet,
-          .bytes = 0};
+      return Chunk{.stream = incoming_->end == PipeEnd::kClosed
+                                 ? Stream::kEnded
+                                 : Stream::kQuiet,
+                   .bytes = 0};
     }
     const std::size_t count = std::min(incoming_->bytes.size(), into.size());
     std::ranges::copy(std::span(incoming_->bytes).first(count), into.begin());
@@ -436,15 +457,17 @@ class HeldConnection final : public cluster::Connection {
   void Shut() override {
     {
       const std::scoped_lock lock(outgoing_->mutex);
-      outgoing_->closed = true;
+      outgoing_->end = PipeEnd::kClosed;
     }
     const std::scoped_lock lock(incoming_->mutex);
-    incoming_->closed = true;
+    incoming_->end = PipeEnd::kClosed;
     incoming_->bytes.clear();
   }
 
+  // The pipe to the peer, and the one from it, shared with it.
   std::shared_ptr<HeldPipe> outgoing_;
   std::shared_ptr<HeldPipe> incoming_;
+  // What holds its writes; null for none.
   WriteHold* UMBRA_NULLABLE hold_;
 };
 
@@ -1214,7 +1237,7 @@ TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
   ASSERT_TRUE(
       Send(*run.coordinator(), FilmGrant{.product = {.frame = 0, .product = 0}})
           .has_value());
-  ASSERT_TRUE(hold.AwaitHeld(kPatience)) << "the film was not sent";
+  ASSERT_TRUE(hold.IsHeldWithin(kPatience)) << "the film was not sent";
 
   run.Close();
   std::this_thread::sleep_for(kQuiet);
