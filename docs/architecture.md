@@ -503,7 +503,7 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   (`ProductProgress::Lost`). A render node leaves cleanly on `kStop`, when
   asked to stop (`ServeRun`'s stop token, which SIGINT and SIGTERM on
   `umbra join` request), or when a device fails with an error other
-  than "the frame does not fit", which halts its render: its feeds hand out
+  than "out of memory", which halts its render: its feeds hand out
   no more batches, its devices finish theirs, the film of every product
   frame in progress goes as at the product frame's end, and then `kLeave`,
   with the reason and, for a failure, the error; it then waits for the
@@ -555,11 +555,17 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   holding the frame from the devices (`delegate::Session::CommitFrame`),
   and commits it on every device only on N+1's announcement, once it has
   checked the products announced against its own sync's, leaving
-  (`kLeave`) on a mismatch. A device the frame's render data does not fit
-  (`kResourceExhausted` at its commit) sits the frame out, which is no
-  error; `kCommitted` reports each device's fit and the memory it holds,
-  and only the devices that fit count toward the render node's requests
-  and its blocks. A frame that no device of any render node in the run
+  (`kLeave`) on a mismatch. A device that runs out of memory at its commit
+  (`kResourceExhausted`: Embree's or CUDA's out of memory, or OptiX's,
+  through the GPU module's `ModuleOutcome::kOutOfMemory`) sits the frame
+  out, which is no error, and every frame after it: its commit stopped
+  halfway, and the host copies that could make it whole again are freed,
+  so the frames in progress retire it and give it no change set and no
+  pass again (`src/delegate/frames_in_progress.h`); the CPU device drops
+  what it holds then. `kCommitted` reports each device's fit and the
+  memory it holds, a retired device sitting out each frame, and only the
+  devices that fit count toward the render node's requests and its
+  blocks. A frame that no device of any render node in the run
   fits, every one of them having committed it, would be asked for by none:
   the coordinator fails the run with `kResourceExhausted`, naming the
   frame, rather than wait.

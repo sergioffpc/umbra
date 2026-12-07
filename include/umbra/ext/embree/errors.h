@@ -2,7 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Embree's errors as umbra's: a build that fails is kUnavailable, with
-// Embree's message.
+// Embree's message, or kResourceExhausted when Embree ran out of memory,
+// which has the device that builds it sit out the rest of the run
+// (include/umbra/device/device.h).
 //
 // Embree's calls return no status: each records its error on the device,
 // per thread, where it waits to be read. A build is a series of such calls
@@ -25,7 +27,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::ext::embree {
 
 // The error of a build of `what` that failed with `code`: kUnavailable,
-// "Embree cannot build <what>: <Embree's text for code>". `what` names the
+// or kResourceExhausted for RTC_ERROR_OUT_OF_MEMORY, "Embree cannot build
+// <what>: <Embree's text for code>". `what` names the
 // prototype's path, "a light" or "the top level".
 [[nodiscard]] core::Error BuildError(RTCError code, std::string_view what);
 

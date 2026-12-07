@@ -95,15 +95,18 @@ core::LogLevel GpuThreshold() {
   return shown == kLevels.end() ? core::LogLevel::kError : *shown;
 }
 
-// A module status as the result of a loader call: ok, or kUnavailable with
-// the status's message, up to its terminating NUL.
+// A module status as the result of a loader call: ok, or an error with the
+// status's message, up to its terminating NUL: kResourceExhausted when the
+// module ran out of memory, kUnavailable otherwise.
 std::expected<void, Error> ResultOf(const ModuleStatus& status) {
   if (status.outcome == ModuleOutcome::kOk) {
     return {};
   }
   const auto* const end = std::ranges::find(status.message, '\0');
-  return std::unexpected(
-      Error(ErrorCode::kUnavailable, std::string(status.message.begin(), end)));
+  return std::unexpected(Error(status.outcome == ModuleOutcome::kOutOfMemory
+                                   ? ErrorCode::kResourceExhausted
+                                   : ErrorCode::kUnavailable,
+                               std::string(status.message.begin(), end)));
 }
 
 // The first line of a file, without its newline, or empty when it cannot be
