@@ -66,6 +66,7 @@ constexpr Ipv4Address kRivalAddress{.octets = {192, 168, 1, 8}};
 // TXT record a coordinator announces.
 Instance RenderInstance(std::string host, std::uint16_t port) {
   return {
+      .service_type = std::string(kServiceType),
       .name = "render",
       .host = std::move(host),
       .port = port,
@@ -315,10 +316,10 @@ TEST(ResponderTest, AnswersAServiceQueryAfter20To120Milliseconds) {
   Announced announced = Announce(7);
   const Clock::time_point asked = LastSent(announced) + seconds(5);
 
-  EXPECT_FALSE(
-      announced.responder
-          .Receive(Heard(ext::mdns::EncodeQuery()), kRivalAddress, asked)
-          .has_value());
+  EXPECT_FALSE(announced.responder
+                   .Receive(Heard(ext::mdns::EncodeQuery(kServiceType)),
+                            kRivalAddress, asked)
+                   .has_value());
 
   const Clock::time_point due = announced.responder.Deadline();
   EXPECT_GE(due, asked + milliseconds(20));
@@ -383,11 +384,10 @@ TEST(ResponderTest, DefendsItsNameAgainstAProbeWithinAQuarterSecond) {
 // The PTR record of `_umbra._tcp.local.` that points at the instance, with
 // half its TTL of 4500 s or more left (section 7.1).
 Message QueryKnowing(std::uint32_t ttl) {
-  Message query =
-      Question(std::string(ext::mdns::kServiceType), RecordType::kPtr);
+  Message query = Question(std::string(kServiceType), RecordType::kPtr);
   query.records.push_back({
       .section = Section::kAnswer,
-      .name = std::string(ext::mdns::kServiceType),
+      .name = std::string(kServiceType),
       .ttl = ttl,
       .data = PtrData{.target = std::string(kInstanceName)},
   });

@@ -8,7 +8,8 @@ queries for it until its run ends; a render node looks for its cluster's
 coordinator, ignores one of another protocol or one that refused it at the
 handshake, as of another build, and backs off while it cannot connect to
 it. It speaks mDNS through the bridge `umbra::ext::mdns` and
-holds the policy the bridge leaves out: when to probe, query, answer and
+holds what the bridge leaves out: umbra's service type,
+`_umbra._tcp.local.`, and the policy, when to probe, query, answer and
 withdraw, what a conflict is, and when to try a coordinator again. It
 depends on `core` and `ext::mdns`.
 
@@ -19,10 +20,10 @@ of both state machines, in `tests/discovery/`, drive them that way.
 
 Public headers (`include/umbra/discovery/`):
 
-- `cluster.h`: the cluster's name and its check, the TXT keys, the
-  coordinator as a render node finds it, the clock of every deadline, and the
-  machine's host label, which a coordinator announces and a render node joins
-  with.
+- `cluster.h`: the service type, the cluster's name and its check, the
+  TXT keys, the coordinator as a render node finds it, the clock of every
+  deadline, and the machine's host label, which a coordinator announces and
+  a render node joins with.
 - `responder.h`: the coordinator's state machine: probing, the tie-break of
   simultaneous probes, announcing, answering queries and conflicts.
 - `announcer.h`: its driver: probes on the caller's thread, then announces

@@ -10,7 +10,7 @@
 //
 // A cluster is one coordinator and the render nodes that render for it, named
 // by a string both take with `--cluster` (ADR 0024). The coordinator owns the
-// DNS-SD instance
+// DNS-SD instance of umbra's service type, kServiceType,
 // `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
 // control connections and the host that serves them, and its TXT record
 // holds `proto=<version>`, the version of the protocol of
@@ -62,6 +62,10 @@ namespace umbra::discovery {
 // The clock every deadline of discovery is measured on: monotonic, so that
 // a change of the wall clock neither fires nor delays a probe or a query.
 using Clock = std::chrono::steady_clock;
+
+// The DNS-SD service type of umbra, as a name, whose instances are the
+// coordinators of clusters.
+inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 
 // The TXT key of the protocol version of ADR 0022, which a render node compares
 // with its own: a decimal number.

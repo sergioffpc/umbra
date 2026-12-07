@@ -37,7 +37,7 @@ namespace umbra::discovery {
 std::expected<Finder, core::Error> Finder::Create(
     std::vector<ext::mdns::Socket> sockets, std::string_view cluster,
     std::uint32_t protocol) {
-  auto query = ext::mdns::EncodeQuery();
+  auto query = ext::mdns::EncodeQuery(kServiceType);
   if (!query.has_value()) {
     return std::unexpected(query.error());
   }

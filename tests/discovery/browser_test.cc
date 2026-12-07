@@ -67,6 +67,7 @@ constexpr Ipv4Address kOtherAddress{.octets = {192, 168, 1, 8}};
 Instance MakeInstance(std::string cluster, std::string host, std::uint16_t port,
                       std::string protocol) {
   return {
+      .service_type = std::string(kServiceType),
       .name = std::move(cluster),
       .host = std::move(host),
       .port = port,

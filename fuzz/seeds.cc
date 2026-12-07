@@ -84,7 +84,11 @@ const T& Encoded(const std::expected<T, core::Error>& encoded) {
 // Writes the mDNS messages into `dir`.
 void WriteMdnsSeeds(const std::filesystem::path& dir) {
   using ext::mdns::Instance;
+  // umbra's service type, which discovery owns, written out: the seeds link
+  // only the bridge.
+  constexpr std::string_view kServiceType = "_umbra._tcp.local.";
   const Instance full{
+      .service_type = std::string(kServiceType),
       .name = "render-01",
       .host = "render-01",
       .port = 7300,
@@ -92,13 +96,14 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
       .txt = {{.key = "version", .value = "2"}, {.key = "gpu", .value = ""}},
   };
   const Instance bare{
+      .service_type = std::string(kServiceType),
       .name = "worker",
       .host = "node",
       .port = 1,
       .addresses = {},
       .txt = {},
   };
-  WriteSeed(dir, "query", Encoded(ext::mdns::EncodeQuery()));
+  WriteSeed(dir, "query", Encoded(ext::mdns::EncodeQuery(kServiceType)));
   WriteSeed(dir, "probe", Encoded(ext::mdns::EncodeProbe(full)));
   WriteSeed(dir, "announcement", Encoded(ext::mdns::EncodeAnnouncement(full)));
   WriteSeed(dir, "goodbye", Encoded(ext::mdns::EncodeGoodbye(full)));
