@@ -1,5 +1,12 @@
 # A run ends with hints, each drawn from what it measured
 
+Revised by docs/adr/0035-only-the-render-node-renders.md: a worker is a
+render node, and its hints are built otherwise than the section on a
+worker's machine below says. A render node evaluates no rule: it sends its
+raw figures of each frame (`kFigures`), and the coordinator evaluates the
+rules on them and names the render node in the hints they fire
+(docs/architecture.md, *Figures*).
+
 This decision extends docs/adr/0023-phases-are-timed-and-reported.md, which
 measures each phase of a render and reports its time and sizes, with
 advice: when those figures show that a render waited on something outside

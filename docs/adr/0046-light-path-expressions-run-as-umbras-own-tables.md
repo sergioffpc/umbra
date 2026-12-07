@@ -1,5 +1,8 @@
 # Light path expressions run as umbra's own tables
 
+It is decided and not built: a render var whose source is an LPE is kept,
+and stays 0.
+
 A light path expression (LPE) is a regular expression over the events of a
 light path: where it starts, what each vertex does to the light, and where
 it ends. `C<RD>L` is the light that reaches the camera after one diffuse

@@ -7,6 +7,12 @@ is the release image running in Podman on a Mac with Apple silicon,
 natively, without Rosetta. Everything else ADR 0005 decides stands: one
 chiseled image, its contract, and how it is signed and attested.
 
+This decision was revised for the penumbra image (#635): an image that
+compiles nothing, as the penumbra image installs a Python wheel and its
+pinned dependencies, may build its arm64 image under QEMU, since emulation
+costs it little and tests nothing of the hardware. The section "No
+emulation" holds for every image that compiles, and for CI.
+
 ## Two targets, each with one baseline
 
 - `linux/amd64` stays at `x86-64-v3` (AVX2, FMA, BMI2), as before.

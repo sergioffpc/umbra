@@ -1,5 +1,7 @@
 # Deep pixels hold a fixed number of ranked surfaces
 
+It is decided and not built: umbra writes no deep image.
+
 A deep OpenEXR image holds, per pixel, a list of samples, each with its
 depth, front and back, its color and its opacity (#588). Compositing then
 merges renders by depth, a character with fog rendered apart, without the

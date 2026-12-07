@@ -9,7 +9,14 @@ devices share after the commit, and by
 docs/adr/0027-devices-run-one-frame-ahead.md, under which each device takes
 the commit of a frame when it moves to that frame, and by
 docs/adr/0035-only-the-render-node-renders.md: the coordinator of a
-distributed render has no devices.
+distributed render has no devices. Last, it is revised by
+docs/adr/0036-frames-render-one-after-another.md: a device whose memory a
+frame's render data does not fit says so at its commit and sits the frame
+out, which is no error, and still takes the next frame's change set; the
+render stops only when a commit fails otherwise. No device reports a
+frame that does not fit yet (#657). The option this decision
+rejects, a device dropped from the render when its commit fails, is thus
+taken for a frame that does not fit, one frame at a time.
 
 Every device renders as if it were a machine of its own. A device's hot
 path reads only its own memory: its acceleration structures, its geometry,

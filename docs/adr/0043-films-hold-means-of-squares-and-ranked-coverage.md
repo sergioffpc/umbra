@@ -4,6 +4,9 @@ This decision revises
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
 which every render var is the mean of its samples.
 
+It is decided and not built: a film holds the mean of each var's samples
+alone, and umbra renders no variance and no Cryptomatte var.
+
 A film holds, for every render var of a product, the running mean of each
 pixel's samples with the number of passes behind it (ADR 0021). That is what
 makes the films of devices, of render nodes
