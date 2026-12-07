@@ -36,7 +36,10 @@
 // dome whose texture does not resolve, warn and render without them; a var
 // umbra does not render is left out with a warning; and the debug lines of the
 // USD component break down the load, the sync and the commit of a stage that
-// holds every kind of prim, with no warning.
+// holds every kind of prim, with no warning. One more checks the delegate's
+// edge: an exception thrown inside OpenUSD while the render plan is read
+// comes back as an error, not through the caller, which is built without
+// exceptions.
 //
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
@@ -47,7 +50,10 @@
 #include <gtest/gtest.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/notice.h>
 #include <pxr/base/tf/token.h>
+#include <pxr/base/tf/weakBase.h>
+#include <pxr/base/tf/weakPtr.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/pxr.h>
@@ -56,6 +62,7 @@
 #include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/common.h>
+#include <pxr/usd/usd/notice.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
 
@@ -70,6 +77,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1394,6 +1402,47 @@ TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
   const std::string lines = ::testing::internal::GetCapturedStderr();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   EXPECT_TRUE(lines.contains("missing.exr does not resolve")) << lines;
+}
+
+// Throws from inside OpenUSD whenever a stage's contents change, as a
+// stage does when it loads a prim: what a failure deep in OpenUSD looks
+// like to the code that called it.
+class ThrowingListener : public pxr::TfWeakBase {
+ public:
+  // Starts listening to every stage.
+  ThrowingListener() {
+    key_ = pxr::TfNotice::Register(pxr::TfCreateWeakPtr(this),
+                                   &ThrowingListener::Throw);
+  }
+  ThrowingListener(const ThrowingListener&) = delete;
+  ThrowingListener& operator=(const ThrowingListener&) = delete;
+  ThrowingListener(ThrowingListener&&) = delete;
+  ThrowingListener& operator=(ThrowingListener&&) = delete;
+  ~ThrowingListener() { pxr::TfNotice::Revoke(key_); }
+
+ private:
+  // Throws, whatever the notice.
+  void Throw(const pxr::UsdNotice::StageContentsChanged& /*notice*/) {
+    throw std::runtime_error("listener failed");
+  }
+
+  // The registration Revoke ends.
+  pxr::TfNotice::Key key_;
+};
+
+// An exception thrown inside OpenUSD while the plan is read, as it loads
+// the settings' prim, comes back as an error that carries its message:
+// the delegate catches at its edge, so that the program that asked, built
+// without exceptions, reports it instead of terminating.
+TEST(SessionTest, AnExceptionInsideOpenUsdReadingThePlanIsAnError) {
+  auto render = StageRender::Open(OrthographicStageWith(""));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const ThrowingListener listener;
+  const auto plan = ReadRenderPlan((*render)->scene().string(), "");
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code(), core::ErrorCode::kInternal);
+  EXPECT_TRUE(plan.error().message().contains("listener failed"))
+      << plan.error().message();
 }
 
 }  // namespace

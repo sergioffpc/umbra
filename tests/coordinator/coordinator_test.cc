@@ -263,7 +263,10 @@ class SessionStage final : public remote::NodeStage {
   }
 
   std::expected<render::StageIdentity, core::Error> Identity() const override {
-    return render::IdentityOf(session_->Layers());
+    return session_->Layers().and_then(
+        [](const std::vector<render::LayerSource>& layers) {
+          return render::IdentityOf(layers);
+        });
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(

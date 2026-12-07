@@ -7,7 +7,8 @@
 // node: see include/umbra/core/cpu_topology.h.
 //
 // 1. Find the nodes with CPUs: each sys/devices/system/node/nodeN and its
-//    cpulist, or one node 0 with every online CPU when there is none.
+//    cpulist, or one node 0 with every online CPU when there is none; a
+//    node directory that cannot be read fails the read.
 // 2. Read every CPU's model from proc/cpuinfo once, for all nodes: its model
 //    name on x86-64, or on arm64 the core its implementer and part numbers
 //    stand for.
@@ -212,21 +213,34 @@ std::vector<CpuCache> CachesOf(const fs::path& root, int cpu) {
 }
 
 // The NUMA nodes with CPUs, and their CPUs: those of sysfs, or one node 0
-// with every online CPU when the kernel describes no node.
-std::map<int, std::vector<int>> NodeCpus(const fs::path& root) {
+// with every online CPU when the kernel describes no node, its node
+// directory missing. Fails with kUnavailable when that directory is there
+// but cannot be read.
+std::expected<std::map<int, std::vector<int>>, Error> NodeCpus(
+    const fs::path& root) {
   std::map<int, std::vector<int>> nodes;
+  const fs::path directory = root / "sys/devices/system/node";
+  // The iterator advances with an error_code, as its increment would
+  // otherwise throw.
   std::error_code error;
-  for (const fs::directory_entry& entry :
-       fs::directory_iterator(root / "sys/devices/system/node", error)) {
-    const std::string name = entry.path().filename().string();
+  for (fs::directory_iterator entry(directory, error), end;
+       error == std::error_code() && entry != end; entry.increment(error)) {
+    const std::string name = entry->path().filename().string();
     const auto node = std::string_view(name).starts_with("node")
                           ? ParseNumber(std::string_view(name).substr(4))
                           : std::nullopt;
     std::vector<int> cpus =
-        ParseCpuList(ReadText(entry.path() / "cpulist").value_or(""));
+        ParseCpuList(ReadText(entry->path() / "cpulist").value_or(""));
     if (node.has_value() && !cpus.empty()) {
       nodes.emplace(static_cast<int>(*node), std::move(cpus));
     }
+  }
+  if (error != std::error_code() &&
+      error != std::errc::no_such_file_or_directory) {
+    return std::unexpected(
+        Error(ErrorCode::kUnavailable,
+              std::format("cannot read {}: {}", directory.string(),
+                          error.message())));
   }
   if (nodes.empty()) {
     std::vector<int> online = ParseCpuList(
@@ -528,7 +542,11 @@ CpuNode ReadNode(const fs::path& root, int node, const std::vector<int>& cpus,
 
 std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
     const std::filesystem::path& root) {
-  const std::map<int, std::vector<int>> nodes = NodeCpus(root);
+  const auto read = NodeCpus(root);
+  if (!read.has_value()) {
+    return std::unexpected(read.error());
+  }
+  const std::map<int, std::vector<int>>& nodes = *read;
   if (nodes.empty()) {
     return std::unexpected(Error(
         ErrorCode::kUnavailable,

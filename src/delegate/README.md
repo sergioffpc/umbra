@@ -31,6 +31,8 @@ Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `edge.h`: the delegate's edge, where every public function that reaches
+  OpenUSD turns what it throws into an error.
 - `device_lines.h`: the debug lines that break a phase down by device: each
   device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the

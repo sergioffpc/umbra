@@ -11,6 +11,11 @@
 // 3. CommitFrame hands the frame to the devices and gives each one's fit
 //    and memory held; FinishFrame waits for its products and ends it, and
 //    FrameFigures gives the figures the session kept of it.
+//
+// None of them, nor OpenNodeStage, catches exceptions of its own: each
+// reaches OpenUSD only through the session's public functions, which catch
+// at the delegate's edge (src/delegate/edge.h), and adds only copies of
+// what they give.
 
 #include "node_stage.h"
 
@@ -45,7 +50,10 @@ class SessionStage final : public remote::NodeStage {
 
   [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
       const override {
-    return render::IdentityOf(session_->Layers());
+    return session_->Layers().and_then(
+        [](const std::vector<render::LayerSource>& layers) {
+          return render::IdentityOf(layers);
+        });
   }
 
   std::expected<std::vector<std::string>, core::Error> SyncFrame(
