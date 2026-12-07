@@ -556,13 +556,18 @@ class FrameFeeds final : public device::ProductPasses {
   // Waits for the `index`th product's film in flight, if any, and gives
   // whether its devices have handed over passes since: its last film is
   // then due, and said so. Once none is, or the feeds stop, the product
-  // frame's partial films are done with.
+  // frame's partial films are done with. A film the films' thread is
+  // sending is waited for even once the feeds stop: it reads the partial
+  // films and the render buffers in place, which the caller frees once
+  // this returns false. Its send ends promptly then, since a run's
+  // connection is closed, or read, as its feeds stop.
   [[nodiscard]] bool IsLastFilmDue(std::size_t index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     if (index >= films_.size() || films_.at(index).films == nullptr) {
       return false;
     }
-    while (stopped_ == Stopped::kNo && films_.at(index).due != Due::kNo) {
+    while ((stopped_ == Stopped::kNo && films_.at(index).due != Due::kNo) ||
+           films_.at(index).due == Due::kSending) {
       films_changed_.wait(mutex_);
     }
     ProductFilms& films = films_.at(index);
@@ -1363,13 +1368,15 @@ class FrameService {
         std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
     // A commit that cannot be said is the connection's failure, which the
     // calling thread sees and ends the run for: the frame goes on until
-    // then.
-    if (auto sent = outbox_->Post([&](cluster::Connection& connection) {
-          return Send(connection, CommittedFrame{
-                                      .frame = number,
-                                      .devices = *committed,
-                                      .views = views,
-                                  });
+    // then. The message is the post's own: while a film goes, the outbox
+    // sends it later, from the films' thread, once this frame is gone.
+    if (auto sent = outbox_->Post([message =
+                                       CommittedFrame{
+                                           .frame = number,
+                                           .devices = *committed,
+                                           .views = std::move(views),
+                                       }](cluster::Connection& connection) {
+          return Send(connection, message);
         });
         !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "the commit of frame {} not sent: {}", number,

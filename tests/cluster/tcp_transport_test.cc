@@ -40,6 +40,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include "umbra/cluster/connection.h"
@@ -284,6 +285,41 @@ TEST(TcpTransportTest, AcceptsARenderNodeOfItsVersion) {
   ExpectCarried(*coordinator.control, *link->control, MessageKind::kFrame);
   ExpectCarried(*coordinator.control, *link->control, MessageKind::kRun);
   ExpectCarried(*link->control, *coordinator.control, MessageKind::kFilmChunk);
+}
+
+// A render node that waits longer than kHandshakeTimeout for its welcome,
+// as the one `umbra render` forks does, is accepted by a coordinator that
+// starts accepting only after that timeout, as one does once it has read a
+// large stage's plan; and one whose coordinator closes its listener first
+// stops waiting at once, its connection reset.
+TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
+  const auto listener = OpenListener();
+  ASSERT_NE(listener, nullptr);
+  const std::uint16_t port = listener->port();
+  auto render_node = std::async(std::launch::async, [port] {
+    TcpDialer dialer(kProtocolVersion, std::nullopt, 4 * kHandshakeTimeout);
+    return dialer.Connect({.address = kLoopback, .port = port});
+  });
+  EXPECT_EQ(render_node.wait_for(kHandshakeTimeout + kHandshakeTimeout / 5),
+            std::future_status::timeout);
+  const auto accepted = listener->Accept(kStep);
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
+  ASSERT_TRUE(link.has_value()) << link.error().message();
+  ASSERT_TRUE(accepted.has_value() && accepted->has_value());
+  EXPECT_EQ((*accepted)->session, link->session);
+
+  auto closed = OpenListener();
+  ASSERT_NE(closed, nullptr);
+  const std::uint16_t closed_port = closed->port();
+  auto refused = std::async(std::launch::async, [closed_port] {
+    TcpDialer dialer(kProtocolVersion, std::nullopt, 4 * kHandshakeTimeout);
+    return dialer.Connect({.address = kLoopback, .port = closed_port});
+  });
+  std::this_thread::sleep_for(kPoll * 10);
+  closed.reset();
+  ASSERT_EQ(refused.wait_for(kHandshakeTimeout), std::future_status::ready);
+  EXPECT_FALSE(refused.get().has_value());
 }
 
 // A render node of another version is refused on both ends over TCP, as in

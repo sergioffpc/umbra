@@ -106,9 +106,10 @@ class ProductPasses {
 
   // Every device has returned from the `index`th product: what they handed
   // over since the last partial film is the last of the product, which it
-  // takes from the PartialFilms given to Rendering, and uses no more.
-  // Called once per product Rendering was called for, on the thread that
-  // finishes the frame.
+  // takes from the PartialFilms given to Rendering, and uses no more once
+  // it returns, a film being sent included, so that the caller may free
+  // them. Called once per product Rendering was called for, on the thread
+  // that finishes the frame.
   virtual void Finished(std::size_t index) = 0;
 };
 

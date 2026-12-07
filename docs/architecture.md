@@ -355,8 +355,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   before any render node joins.
 - **Joining, and the identity check.** Any number of render nodes take
   part in a run, each joining at any time: the coordinator accepts their
-  connections on a thread of its own (`src/coordinator/members.h`) and
-  sends each the run (`kRun`), with the frame in progress. The render node
+  connections on a thread of its own (`src/coordinator/members.h`), from
+  before it opens the stage, so that no render node's handshake waits on
+  it, and sends each the run (`kRun`), with the frame in progress, once it
+  has read the settings and the stage's identity. The render node
   opens the stage itself, which may take minutes while the others render
   on, and joins (`kJoin`) with the identity of the stage it opened
   (`include/umbra/render/stage_identity.h`): each layer it used, by its
@@ -441,7 +443,11 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   whole passes only,
   so a render node whose batches outlast T sends one per batch; and once
   every device has left the product frame, what they handed over since
-  goes at once, as its last film.
+  goes at once, as its last film. A product frame's partial films and
+  render buffers outlive every film of them in flight: a run that ends,
+  its coordinator lost or gone, still waits for the film being sent, whose
+  send its closed connection ends at once, before the frame frees them
+  (`FrameFeeds::Finished`, `src/remote/render_node.cc`).
 - **The protocol** (`include/umbra/remote/protocol.h`), under protocol
   version 3, carries the run, the frames, the blocks, each with its T, and
   the partial films, each film's planes in chunks; no scene crosses it.
@@ -638,13 +644,22 @@ libraries it uses itself. The child runs `umbra join`'s entry point
 (`apps/umbra/commands/join.h`), given the coordinator's loopback
 endpoint instead of a cluster to search, with the options already read,
 `-q` and `UMBRA_LOG` among them; it closes its copies of the parent's
-sockets. It ignores the signals a terminal sends to its foreground process
+sockets. It waits for its welcome as long as its parent lives, not
+`kHandshakeTimeout`: the parent starts accepting only once it has read the
+stage's plan and begun the run, which a large stage makes slow, and a
+parent that ends first closes its listening socket, which resets the
+connection waiting there. It ignores the signals a terminal sends to its foreground process
 group, which reach the coordinator too: the coordinator alone decides
 whether the run suspends or cancels, and tells the render node as it tells
 any. It writes on the inherited stderr what a standalone render node
 writes, each line in one `write(2)`, but no progress, which the coordinator
 shows. It ends when its connection closes, and the coordinator reaps it; a
-child that dies is a render node lost.
+child that dies is a render node lost. One that ends before it joins, as
+when it cannot reach the coordinator or create its devices, closes no
+connection the coordinator holds: the coordinator asks the parent each
+round whether its child still runs (`RunRequest::awaited`), and fails the
+run without a cluster once it has ended and no other render node is in
+the run or joining it, rather than wait for one that never comes.
 
 `--devices=none` forks no render node: the coordinator then renders with
 the render nodes that join its cluster alone, so without `--cluster` it is
@@ -756,6 +771,8 @@ render node for one.
                  the frame before written ─► write `checkpoint`
    last render node gone, no cluster ─► the frame before written
      ─► write `checkpoint` ─► the run fails, resumable
+   the frame before could not be written ─► write `checkpoint`, of that
+     frame ─► the run fails, resumable
    interval past, the frame before written whole ─► copy each product's
      current film and its folded ranges ─► checkpoints' thread
      (src/coordinator/checkpoints.h) writes `checkpoint` while the
@@ -792,6 +809,17 @@ holds one frame, the current one: a periodic one due while the frame before
 is written waits for the write to end, and the checkpoints of a suspend and
 of a run without render nodes are written once it has. A product whose
 films the write still held holds no pass then, or its resumed checkpoint's.
+A frame is thus in its files or in the checkpoint, and a write that fails
+keeps it so: the write's thread frees a product's films only once the
+product is in its file, so no periodic checkpoint of the next frame
+replaces the last, the coordinator finds the failure at its next round,
+reports no such frame, and ends the run with the write's error, having
+written the checkpoint of the frame that failed (`FrameWrite::CheckpointOfFailed`,
+`src/coordinator/coordinator.cc`). In it the products written before the
+failure hold no pass, their films the next frame's by then, and are
+rendered again; the product that failed and those after it hold their
+films, folded whole, and are only written. What the next frame had
+rendered is given up.
 `resume` (`include/umbra/resume/checkpoint_file.h`) writes the parts
 through `ext::oiio`, beside the last and renamed over it, with the run's
 identity in every header: umbra's version and commit, the scene and
