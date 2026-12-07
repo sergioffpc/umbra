@@ -182,6 +182,13 @@ Error Lost(std::string_view message) {
   return {ErrorCode::kUnavailable, std::string(message)};
 }
 
+// What was wrong with a message of an accepted render node, which loses
+// that render node and not the run: a message that does not decode, or a
+// film that does not fit its product. Any machine on the network can be a
+// render node of a cluster without a token, so one bad payload must cost
+// its sender alone.
+using Fault = std::string;
+
 // One product frame on the coordinator: its ledger of passes, and its
 // films, into which the partial films fold.
 struct ProductFilm {
@@ -966,7 +973,8 @@ class FrameRun {
   }
 
   // Acts on `event`: announces the frame to a render node that joined, acts
-  // on an accepted one's message, and returns the passes of one lost.
+  // on an accepted one's message, and returns the passes of one lost, or
+  // of one whose message is at fault, warning of it.
   [[nodiscard]] std::expected<void, Error> Handle(const MemberEvent& event) {
     switch (event.kind) {
       case MemberEvent::Kind::kNone:
@@ -983,9 +991,16 @@ class FrameRun {
       case MemberEvent::Kind::kLost:
         UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
                           event.reason);
-        return Gone(*event.member, event.reason, Loss::kLost);
+        Gone(*event.member, event.reason, Loss::kLost);
+        return {};
       case MemberEvent::Kind::kMessage:
-        return Handle(*event.member, event.received);
+        if (auto acted = Act(*event.member, event.received);
+            !acted.has_value()) {
+          UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
+                            acted.error());
+          Gone(*event.member, acted.error(), Loss::kLost);
+        }
+        return {};
     }
     return {};
   }
@@ -1067,8 +1082,8 @@ class FrameRun {
     }
   }
 
-  // Acts on one message of `member`.
-  [[nodiscard]] std::expected<void, Error> Handle(
+  // Acts on one message of `member`; fails with what was wrong with it.
+  [[nodiscard]] std::expected<void, Fault> Act(
       Member& member, const cluster::Received& received) {
     switch (received.kind) {
       case MessageKind::kCommitted:
@@ -1096,12 +1111,12 @@ class FrameRun {
 
   // Keeps `member`'s commit of the frame, each device's fit, and logs it;
   // the first commit of the frame that carries its products' views gives
-  // them to the products, for their files.
-  [[nodiscard]] std::expected<void, Error> Committed(
+  // them to the products, for their files. Fails when it does not decode.
+  [[nodiscard]] std::expected<void, Fault> Committed(
       Member& member, std::span<const std::byte> payload) {
     auto committed = remote::ReadCommitted(payload);
     if (!committed.has_value()) {
-      return std::unexpected(Lost(committed.error().message()));
+      return std::unexpected(Fault(committed.error().message()));
     }
     const std::vector<remote::NodeDevice>& devices = member.figures.devices;
     std::string line;
@@ -1147,12 +1162,13 @@ class FrameRun {
     viewed_ = Viewed::kYes;
   }
 
-  // Keeps `member`'s figures of a frame, for the frame's report.
-  [[nodiscard]] std::expected<void, Error> Figures(
+  // Keeps `member`'s figures of a frame, for the frame's report. Fails
+  // when they do not decode.
+  [[nodiscard]] std::expected<void, Fault> Figures(
       const Member& member, std::span<const std::byte> payload) {
     auto figures = remote::ReadFigures(payload);
     if (!figures.has_value()) {
-      return std::unexpected(Lost(figures.error().message()));
+      return std::unexpected(Fault(figures.error().message()));
     }
     UMBRA_LOG_DEBUG(kCluster, "figures: {}, frame {}", member.Name(),
                     figures->frame);
@@ -1162,21 +1178,26 @@ class FrameRun {
 
   // `member` leaves the run, its films sent: a warning when a failure made
   // it leave, a line at info otherwise; the passes it held return. The
-  // figures of a clean leave are kept for the frame's report.
-  [[nodiscard]] std::expected<void, Error> Left(
+  // figures of a clean leave are kept for the frame's report. Fails when
+  // its leave does not decode.
+  [[nodiscard]] std::expected<void, Fault> Left(
       Member& member, std::span<const std::byte> payload) {
     auto left = remote::ReadLeave(payload);
-    if (left.has_value() && left->figures.has_value()) {
+    if (!left.has_value()) {
+      return std::unexpected(Fault(left.error().message()));
+    }
+    if (left->figures.has_value()) {
       book_->Keep(member.figures.number, *std::move(left->figures));
     }
-    std::string why = left.has_value() ? left->reason : "no reason";
-    if (left.has_value() && !left->message.empty()) {
+    std::string why = left->reason;
+    if (!left->message.empty()) {
       why += ": " + left->message;
       UMBRA_LOG_WARNING(kCluster, "{} left the run: {}", member.Name(), why);
     } else {
       UMBRA_LOG_INFO(kCluster, "{} left the run: {}", member.Name(), why);
     }
-    return Gone(member, "left: " + why, Loss::kLeft);
+    Gone(member, "left: " + why, Loss::kLeft);
+    return {};
   }
 
   // `member` is gone, lost or left, as `why` says: it is removed from the
@@ -1186,11 +1207,9 @@ class FrameRun {
   // in the progress. Without a render node left, the run waits for one
   // with a cluster, and the frame is abandoned without; a run suspending
   // waits for none.
-  [[nodiscard]] std::expected<void, Error> Gone(Member& member,
-                                                std::string_view why,
-                                                Loss loss) {
+  void Gone(Member& member, std::string_view why, Loss loss) {
     if (!member.IsLive()) {
-      return {};
+      return;
     }
     member.figures.gone = std::string(why);
     Taking& taking = TakingOf(member);
@@ -1204,15 +1223,14 @@ class FrameRun {
                     member.Name(), why, taking.measures.passes_returned);
     AnswerWaitingRequests();
     if (members_->HasLive() || suspending_ == Suspending::kYes) {
-      return {};
+      return;
     }
     if (cluster_ == Cluster::kNo) {
       abandoned_ = Lost(
           std::format("lost the last render node, {}: {}", member.Name(), why));
-      return {};
+      return;
     }
     UMBRA_LOG_INFO(kCluster, "Waiting for a render node to join");
-    return {};
   }
 
   // Has every pass `member`, gone, held of each product frame return, drops
@@ -1243,12 +1261,12 @@ class FrameRun {
   }
 
   // Answers `member`'s block request, unless it is of another frame, which
-  // waits for its own: see Serve.
-  [[nodiscard]] std::expected<void, Error> Answer(
+  // waits for its own: see Serve. Fails when it does not decode.
+  [[nodiscard]] std::expected<void, Fault> Answer(
       Member& member, std::span<const std::byte> payload) {
     const auto request = remote::ReadPassRequest(payload);
     if (!request.has_value()) {
-      return std::unexpected(Lost(request.error().message()));
+      return std::unexpected(Fault(request.error().message()));
     }
     if (request->frame == frame_) {
       Serve(member);
@@ -1429,13 +1447,14 @@ class FrameRun {
     AnswerWaitingRequests();
   }
 
-  // The film of the product frame `product`, when it is of this frame.
-  [[nodiscard]] std::expected<ProductFilm*, Error> FilmOf(
+  // The film of the product frame `product`; fails when it is not of this
+  // frame.
+  [[nodiscard]] std::expected<ProductFilm*, Fault> FilmOf(
       remote::ProductFrame product) const {
     if (product.frame != frame_ || product.product >= films_->size()) {
       return std::unexpected(
-          Lost(std::format("a film of frame {}, product {}, not rendering",
-                           product.frame, product.product)));
+          std::format("a film of frame {}, product {}, not rendering",
+                      product.frame, product.product));
     }
     return films_->at(product.product).get();
   }
@@ -1443,12 +1462,13 @@ class FrameRun {
   // A film of a product frame is due on `member`: lets it go at once when
   // the product's films are free, else once those before it have folded;
   // a film of a product whose films the frame before's write still holds
-  // waits for them.
-  [[nodiscard]] std::expected<void, Error> Authorize(
+  // waits for them. Fails when it does not decode or is not of a product
+  // of this frame.
+  [[nodiscard]] std::expected<void, Fault> Authorize(
       Member& member, std::span<const std::byte> payload) {
     const auto ready = remote::ReadFilmReady(payload);
     if (!ready.has_value()) {
-      return std::unexpected(Lost(ready.error().message()));
+      return std::unexpected(Fault(ready.error().message()));
     }
     const auto film = FilmOf(ready->product);
     if (!film.has_value()) {
@@ -1499,12 +1519,13 @@ class FrameRun {
   }
 
   // Begins a partial film of `member`, from its header: it must fit its
-  // product, hold no pass folded before, and have been let go.
-  [[nodiscard]] std::expected<void, Error> Begin(
+  // product, hold no pass folded before, and have been let go; fails
+  // otherwise, or when it does not decode.
+  [[nodiscard]] std::expected<void, Fault> Begin(
       const Member& member, std::span<const std::byte> payload) {
     auto head = remote::ReadFilmHead(payload);
     if (!head.has_value()) {
-      return std::unexpected(Lost(head.error().message()));
+      return std::unexpected(Fault(head.error().message()));
     }
     const auto film = FilmOf(head->product);
     if (!film.has_value()) {
@@ -1512,8 +1533,8 @@ class FrameRun {
     }
     ProductFilm& into = **film;
     if (into.fold == nullptr) {
-      return std::unexpected(Lost(
-          std::format("a film of {} that was not let go", into.product.file)));
+      return std::unexpected(
+          std::format("a film of {} that was not let go", into.product.file));
     }
     const bool beyond =
         !head->ranges.ranges().empty() &&
@@ -1525,9 +1546,9 @@ class FrameRun {
                         : into.fold->Begin(member.figures.number, head->ranges,
                                            head->floats);
     if (!begun.has_value()) {
-      return std::unexpected(
-          Lost(std::format("a film of {} that does not fold: {}",
-                           into.product.file, begun.error().message())));
+      return std::unexpected(std::format("a film of {} that does not fold: {}",
+                                         into.product.file,
+                                         begun.error().message()));
     }
     into.arriving = std::move(head->ranges);
     return {};
@@ -1535,12 +1556,13 @@ class FrameRun {
 
   // Folds the next chunk of a partial film of `member`; once the film is
   // whole, measures the render node's rate from it, and lets the next film
-  // of the product go, if one waits.
-  [[nodiscard]] std::expected<void, Error> Take(
+  // of the product go, if one waits. Fails when it does not decode, or does
+  // not fold: of no film let go, or beyond its film.
+  [[nodiscard]] std::expected<void, Fault> Take(
       Member& member, std::span<const std::byte> payload) {
     const auto chunk = remote::ReadFilmChunk(payload);
     if (!chunk.has_value()) {
-      return std::unexpected(Lost(chunk.error().message()));
+      return std::unexpected(Fault(chunk.error().message()));
     }
     const auto film = FilmOf(chunk->product);
     if (!film.has_value()) {
@@ -1548,17 +1570,17 @@ class FrameRun {
     }
     ProductFilm& into = **film;
     if (into.fold == nullptr) {
-      return std::unexpected(Lost(
-          std::format("a chunk of {} that was not let go", into.product.file)));
+      return std::unexpected(
+          std::format("a chunk of {} that was not let go", into.product.file));
     }
     const std::uint64_t before = into.fold->folded().passes();
     const auto start = (*pace_->clock)();
     const auto whole = into.fold->Fold(member.figures.number, chunk->bytes);
     into.folding += (*pace_->clock)() - start;
     if (!whole.has_value()) {
-      return std::unexpected(
-          Lost(std::format("a chunk of a film of {}: {}", into.product.file,
-                           whole.error().message())));
+      return std::unexpected(std::format("a chunk of a film of {}: {}",
+                                         into.product.file,
+                                         whole.error().message()));
     }
     if (*whole) {
       Folded(member, into, chunk->product, before);
@@ -1673,12 +1695,12 @@ class FrameRun {
 
   // A heartbeat of `member`: counts the passes it says it has finished of
   // each product frame of this frame into their progress; one of another
-  // frame counts nothing.
-  [[nodiscard]] std::expected<void, Error> Hear(
+  // frame counts nothing. Fails when it does not decode.
+  [[nodiscard]] std::expected<void, Fault> Hear(
       const Member& member, std::span<const std::byte> payload) {
     const auto heartbeat = remote::ReadHeartbeat(payload);
     if (!heartbeat.has_value()) {
-      return std::unexpected(Lost(heartbeat.error().message()));
+      return std::unexpected(Fault(heartbeat.error().message()));
     }
     if (heartbeat->frame != frame_) {
       return {};
