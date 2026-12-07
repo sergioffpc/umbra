@@ -641,6 +641,35 @@ clang-query, the hooks and CI.
   time, so a signal may lengthen it
   ([0033](docs/adr/0033-diagnostic-signals-are-handled-in-process.md)).
 
+#### Invariants
+
+Review checks these rules; no tool does
+([0057](docs/adr/0057-invariants-no-type-expresses-are-asserted.md)).
+
+- An invariant that no type expresses, and whose violation would corrupt
+  state silently, gets an `UMBRA_ASSERT(condition, "why it always holds")`
+  from the safety header, where it lives: the sentence says why the
+  condition holds, not what it is. A broken one writes its line on stderr
+  and aborts, in every build, so that the crash report shows it.
+- In practice that means:
+  1. invariants between structures: the passes a ledger holds and the
+     render nodes that hold them, a film and the write or send that reads
+     it;
+  2. the transitions of a state machine, such as `Member::State`,
+     `FrameFeeds`' `Due` and `FilmRelease`;
+  3. what a caller owes a module that the compiler cannot see, such as
+     `Members::Begin` before the first `Next`;
+  4. the arithmetic of passes and films: ranges sorted and disjoint, a
+     chunk within its film, counts that add up.
+- Not for input or failures of the system (bytes from the network, files,
+  OpenUSD), which stay `std::expected`, and not on every function, where
+  an assertion would restate the signature.
+- The hot path uses `UMBRA_DEBUG_ASSERT`, compiled out of Release builds
+  ([0003](docs/adr/0003-no-allocations-on-the-hot-path.md)); it may stand
+  in a nonblocking function.
+- An exhaustive `switch` ends with `UMBRA_UNREACHABLE("why")` rather than
+  a return no value reaches.
+
 #### Style and lint
 
 C++ follows the
