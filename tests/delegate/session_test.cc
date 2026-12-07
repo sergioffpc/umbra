@@ -84,7 +84,9 @@
 #include <vector>
 
 #include "stage_render.h"
+#include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra::delegate {
 namespace {
@@ -277,6 +279,15 @@ TEST(SessionTest,
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 1), 0.0F, kRounding);
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 2), 1.0F, kRounding);
   }
+}
+
+// A stage that names no RenderSettings prim, opened with none given, is
+// refused with the render's wording, which says how to name one.
+TEST(SessionTest, AStageThatNamesNoSettingsIsRefused) {
+  const auto opened = StageRender::Open("#usda 1.0\n");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code(), core::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(opened.error().message(), render::kNoSettingsMessage);
 }
 
 // A view with nothing in it: every ray meets nothing, so every pixel is

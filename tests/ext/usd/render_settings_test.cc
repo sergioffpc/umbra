@@ -6,7 +6,8 @@
 // products that author some of their framing and inherit the rest from the
 // settings, an attribute animated over time codes, targets that are not
 // products or vars, and umbra:samplesPerPixel of every kind: what the
-// reader gives is checked against the values the stage's text authors.
+// reader gives is checked against the values the stage's text authors. The
+// samples' name is the test's, as it is the caller's in a render.
 
 #include "umbra/ext/usd/render_settings.h"
 
@@ -40,6 +41,10 @@ namespace {
 namespace pxr = PXR_NS;
 
 using ::umbra::core::ErrorCode;
+
+// The name of the samples per pixel the reader is given, as render names
+// it.
+constexpr std::string_view kSamples = "umbra:samplesPerPixel";
 
 // Settings of two products and a target that is no product. beauty
 // authors its resolution, animated from time code 1 to 3, its camera and
@@ -123,7 +128,8 @@ pxr::UsdStageRefPtr StageOf(std::string_view usda) {
 // be read.
 SettingsPrim SettingsAt(std::optional<double> time_code) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
-  auto settings = ReadRenderSettings(*stage, "/Render/final", time_code);
+  auto settings =
+      ReadRenderSettings(*stage, "/Render/final", time_code, kSamples);
   EXPECT_TRUE(settings.has_value()) << settings.error().message();
   return settings.value_or(SettingsPrim{});
 }
@@ -212,7 +218,8 @@ TEST(RenderSettingsTest, SettingsWithoutProductsHaveNone) {
   const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
 def RenderSettings "settings" {}
 )usda");
-  const auto settings = ReadRenderSettings(*stage, "/settings", std::nullopt);
+  const auto settings =
+      ReadRenderSettings(*stage, "/settings", std::nullopt, kSamples);
   ASSERT_TRUE(settings.has_value());
   EXPECT_TRUE(settings->products.empty());
   EXPECT_EQ(settings->framing.resolution,
@@ -222,12 +229,30 @@ def RenderSettings "settings" {}
 
 TEST(RenderSettingsTest, NoRenderSettingsPrimIsNotFound) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
-  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty", 1.0).error().code(),
+  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/beauty", 1.0, kSamples)
+                .error()
+                .code(),
             ErrorCode::kNotFound);
-  EXPECT_EQ(ReadRenderSettings(*stage, "/Render/none", 1.0).error().code(),
-            ErrorCode::kNotFound);
-  EXPECT_EQ(ReadRenderSettings(*stage, "Render", 1.0).error().code(),
+  EXPECT_EQ(
+      ReadRenderSettings(*stage, "/Render/none", 1.0, kSamples).error().code(),
+      ErrorCode::kNotFound);
+  EXPECT_EQ(ReadRenderSettings(*stage, "Render", 1.0, kSamples).error().code(),
             ErrorCode::kInvalidArgument);
+}
+
+TEST(RenderSettingsTest, SamplesAreReadByTheNameGiven) {
+  const pxr::UsdStageRefPtr stage = StageOf(R"usda(#usda 1.0
+def RenderSettings "settings"
+{
+    int studio:samples = 7
+    int umbra:samplesPerPixel = 16
+}
+)usda");
+  const auto settings =
+      ReadRenderSettings(*stage, "/settings", std::nullopt, "studio:samples");
+  ASSERT_TRUE(settings.has_value());
+  EXPECT_EQ(settings->samples_per_pixel.authored, Authored::kValue);
+  EXPECT_EQ(settings->samples_per_pixel.value, 7);
 }
 
 TEST(RenderSettingsTest, TimeCodesAreTheStagesStartAndEnd) {
@@ -250,8 +275,7 @@ TEST(RenderSettingsTest, SettingsPathIsTheGivenOneOrTheStages) {
   const pxr::UsdStageRefPtr stage = StageOf(kStage);
   EXPECT_EQ(SettingsPathOf(*stage, "/Render/other"), "/Render/other");
   EXPECT_EQ(SettingsPathOf(*stage, ""), "/Render/final");
-  EXPECT_EQ(SettingsPathOf(*StageOf("#usda 1.0\n"), "").error().code(),
-            ErrorCode::kInvalidArgument);
+  EXPECT_EQ(SettingsPathOf(*StageOf("#usda 1.0\n"), ""), std::nullopt);
   EXPECT_EQ(SettingsPathOf(*stage, "Render/final").error().code(),
             ErrorCode::kInvalidArgument);
 }
