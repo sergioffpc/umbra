@@ -1459,6 +1459,11 @@ TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
     EXPECT_TRUE(figures.error().message().contains("aux.0001.exr"))
         << figures.error().message();
     EXPECT_TRUE(ended.empty()) << "frame " << ended.front() << " reported";
+    // Nothing after the frame that failed is written: the run stopped at
+    // the round that found the failure, the frame after given up.
+    EXPECT_FALSE(std::filesystem::exists(out / "beauty.0002.exr"));
+    EXPECT_FALSE(std::filesystem::exists(out / "aux.0002.exr"));
+    EXPECT_FALSE(std::filesystem::exists(out / "beauty.0003.exr"));
 
     const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
     ASSERT_TRUE(stored.has_value()) << stored.error().message();
@@ -1535,6 +1540,73 @@ TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
       << figures.error().message();
   EXPECT_EQ(asked, 3);
   EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));
+}
+
+// A render node on its way into a run without a cluster, connected and
+// not joined yet, as one that opens a large stage is, holds the run even
+// though the render node the run counts on is gone: the run asks nothing
+// while one joins, and fails only once that one is gone too.
+TEST_F(CoordinatorTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  auto joining = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(joining.has_value()) << joining.error().message();
+  std::atomic<int> asked{0};
+  std::expected<RunFigures, core::Error> figures =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::atomic<bool> ended{false};
+  std::thread coordinating([&] {
+    figures = Coordinate(network,
+                         {
+                             .scene = (*local)->scene().string(),
+                             .settings = {},
+                             .directory = out.string(),
+                             .frames = {std::nullopt},
+                             .display = nullptr,
+                             .writing = {},
+                             .frame_ended = {},
+                             .cluster = Cluster::kNo,
+                             .checkpoints = std::nullopt,
+                             .control = nullptr,
+                             .awaited =
+                                 [&asked] {
+                                   asked += 1;
+                                   return Awaited::kGone;
+                                 },
+                         },
+                         StillClock());
+    ended = true;
+  });
+  // The run it is sent, which it never answers; a connection in memory
+  // never waits, so it is looked for until it comes.
+  std::optional<cluster::MessageKind> first;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!first.has_value() && std::chrono::steady_clock::now() < deadline) {
+    const auto received =
+        joining->control->Receive(std::chrono::milliseconds(0));
+    ASSERT_TRUE(received.has_value()) << received.error().message();
+    if (received->status == cluster::ReceiveStatus::kMessage) {
+      first = received->kind;
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  EXPECT_EQ(first, cluster::MessageKind::kRun);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  EXPECT_FALSE(ended) << "the run failed while a render node joined it";
+  EXPECT_EQ(asked, 0);
+
+  joining->control->Close();
+  coordinating.join();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_TRUE(figures.error().message().contains("ended without joining it"))
+      << figures.error().message();
+  EXPECT_GT(asked, 0);
 }
 
 // A CPU device whose render fails, as a device that loses its GPU does.
