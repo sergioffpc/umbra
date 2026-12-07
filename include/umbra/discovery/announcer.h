@@ -48,10 +48,6 @@ struct Service {
   // The TCP port the coordinator listens on for its render nodes' control
   // connections, from 1 to 65535.
   std::uint16_t port = 0;
-  // The version of the protocol of
-  // docs/adr/0022-remote-devices-are-reached-over-tcp.md the coordinator
-  // speaks, which the TXT record's `proto` gives.
-  std::uint32_t protocol = 0;
 };
 
 // A coordinator's claim to its cluster's name, announced from a thread of

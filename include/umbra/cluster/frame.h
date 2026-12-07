@@ -17,9 +17,9 @@
 // Every integer of the protocol is little-endian, the byte order of every
 // host umbra builds for, so neither end swaps bytes. The length is 64 bits
 // because a change set or a film may exceed 4 GiB. The header never
-// changes from one protocol version to the next, so that two versions can
-// always read each other's greeting and refuse each other with both
-// versions named.
+// changes from one build to the next, so that two builds can always read
+// each other's greeting and refuse each other with both builds named
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
 // A FrameReader rebuilds the messages from the stream, a piece at a time:
 // it says where the next bytes go, the rest of the header or of the

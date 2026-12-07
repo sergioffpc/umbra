@@ -29,8 +29,7 @@ enum class ErrorCode : std::uint8_t {
   // The operating system or a library failed to perform an operation.
   kUnavailable,
   // The operation was refused for what it was asked of, and asking again
-  // unchanged is refused again: a peer of another build of umbra or of
-  // another protocol version.
+  // unchanged is refused again: a peer of another build of umbra.
   kFailedPrecondition,
   // An invariant of umbra itself was broken.
   kInternal,

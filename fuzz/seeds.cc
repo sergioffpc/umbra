@@ -15,7 +15,7 @@
 //    (fuzz/replay_connection.h): each end's greetings, the render node's
 //    followed by its answer to the token's challenge and the coordinator's
 //    by its challenge and its verdict, accepted or refused, a refusal of
-//    another protocol version and one of another build, and a control
+//    another build, and a control
 //    connection's hello and answer followed by the first messages of a
 //    run.
 // 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
@@ -134,7 +134,6 @@ void WriteStream(const std::filesystem::path& dir, std::string_view name,
 
 // Writes the streams of a connection into `dir`.
 void WriteClusterSeeds(const std::filesystem::path& dir) {
-  constexpr std::uint32_t kVersion = cluster::kProtocolVersion;
   const cluster::Build build = RecordedBuild();
   const std::array<std::byte, 8> small{};
   struct Stream {
@@ -158,26 +157,13 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   for (const Stream& stream : {
            Stream{"hello-control",
                   MessageKind::kHello,
-                  {.version = kVersion,
-                   .role = kControlRole,
-                   .session = 0,
-                   .build = build}},
+                  {.role = kControlRole, .session = 0, .build = build}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
-                  {.version = kVersion,
-                   .role = kControlRole,
-                   .session = 1,
-                   .build = build}},
-           Stream{"refusal",
-                  MessageKind::kWelcome,
-                  {.version = kVersion + 1,
-                   .role = kControlRole,
-                   .session = 0,
-                   .build = build}},
+                  {.role = kControlRole, .session = 1, .build = build}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
-                  {.version = kVersion,
-                   .role = kControlRole,
+                  {.role = kControlRole,
                    .session = 0,
                    .build = {.version = build.version, .commit = "another"}}},
        }) {
@@ -195,10 +181,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
-        {.version = kVersion,
-         .role = kControlRole,
-         .session = 1,
-         .build = build});
+        {.role = kControlRole, .session = 1, .build = build});
   sent(cluster::SendChallenge(
       refused, {.token = cluster::TokenHeld::kNo, .nonce = nonce}));
   sent(cluster::SendVerdict(refused,
@@ -206,10 +189,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.version = kVersion,
-         .role = kControlRole,
-         .session = 0,
-         .build = build});
+        {.role = kControlRole, .session = 0, .build = build});
   sent(cluster::SendAnswer(run, answer));
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);

@@ -45,7 +45,6 @@
 #include "device_listing.h"
 #include "devices.h"
 #include "node_stage.h"
-#include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
@@ -281,7 +280,7 @@ cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
 std::optional<cluster::Link> ConnectToCoordinator(
     const discovery::Coordinator& coordinator, discovery::Finder& finder,
     const std::optional<cluster::ClusterToken>& token) {
-  cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
+  cluster::TcpDialer dialer(token);
   auto link = dialer.Connect(EndpointOf(coordinator));
   if (!link.has_value()) {
     // A coordinator of another build, or of another cluster token, refuses
@@ -376,8 +375,7 @@ std::expected<discovery::Finder, Error> OpenFinder(
   if (!sockets.has_value()) {
     return std::unexpected(sockets.error());
   }
-  auto finder = discovery::Finder::Create(std::move(*sockets), cluster,
-                                          umbra::cluster::kProtocolVersion);
+  auto finder = discovery::Finder::Create(std::move(*sockets), cluster);
   if (!finder.has_value()) {
     return std::unexpected(finder.error());
   }
@@ -471,8 +469,7 @@ int ServeForkedRenderNode(std::string_view devices,
   // Its parent greets it once it starts accepting, which it may do only
   // after opening the stage: the welcome is waited for as long as the
   // parent lives, which a reset connection says.
-  cluster::TcpDialer dialer(cluster::kProtocolVersion, token,
-                            kForkedWelcomeWait);
+  cluster::TcpDialer dialer(token, kForkedWelcomeWait);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
     // Its coordinator stopped before its run started, which it says

@@ -1850,10 +1850,9 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherColorConfiguration) {
       });
 }
 
-// A render node of another protocol version, or of another build, is
-// refused by the greetings, each end naming both; the run goes on with one
-// of this build.
-TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuildOrProtocolVersion) {
+// A render node of another build is refused by the greetings, each end
+// naming both; the run goes on with one of this build.
+TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuild) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1861,23 +1860,9 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuildOrProtocolVersion) {
   cluster::InMemoryNetwork network;
   CoordinatorThread coordinating(network, **local, out);
 
-  const std::uint32_t other_version = cluster::kProtocolVersion + 1;
-  testing::internal::CaptureStderr();
-  const auto other =
-      network.ConnectSpeaking(cluster::Endpoint{}, other_version);
-  const std::string version_warning = testing::internal::GetCapturedStderr();
-  ASSERT_FALSE(other.has_value());
-  EXPECT_NE(other.error().message().find(std::to_string(other_version)),
-            std::string_view::npos)
-      << other.error().message();
-  EXPECT_NE(version_warning.find(std::to_string(other_version)),
-            std::string::npos)
-      << version_warning;
-
   const cluster::Build build{.version = "0.0.1", .commit = "0123456789abcdef"};
   testing::internal::CaptureStderr();
-  const auto older = network.ConnectSpeaking(cluster::Endpoint{},
-                                             cluster::kProtocolVersion, build);
+  const auto older = network.ConnectAs(cluster::Endpoint{}, build);
   const std::string build_warning = testing::internal::GetCapturedStderr();
   ASSERT_FALSE(older.has_value());
   EXPECT_NE(older.error().message().find("0123456789abcdef"),

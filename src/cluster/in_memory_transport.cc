@@ -138,12 +138,11 @@ class InMemoryConnection final : public Connection {
   std::shared_ptr<Pipe> incoming_;
 };
 
-// The greeting of an end of protocol `version` and of `build`, for a
-// connection of `role` and of `session`.
-Greeting MakeGreeting(std::uint32_t version, std::uint32_t role,
-                      std::uint32_t session, const Build& build) {
+// The greeting of an end of `build`, for a connection of `role` and of
+// `session`.
+Greeting MakeGreeting(std::uint32_t role, std::uint32_t session,
+                      const Build& build) {
   return {
-      .version = version,
       .role = role,
       .session = session,
       .build = build,
@@ -157,7 +156,7 @@ struct Ends {
   Greeting hello;
   // The render node's token, if any.
   std::optional<ClusterToken> render_node_token;
-  // The coordinator's welcome, of its version and build.
+  // The coordinator's welcome, of its build.
   Greeting welcome;
   // The coordinator's token, if any.
   std::optional<ClusterToken> coordinator_token;
@@ -207,8 +206,7 @@ std::expected<std::uint32_t, Error> Handshake(ConnectionPair& pair,
     return std::unexpected(sent.error());
   }
   constexpr std::chrono::milliseconds kNow{0};
-  const auto hello = AwaitHello(*pair.coordinator, ends.welcome.version,
-                                ends.welcome.build, kNow);
+  const auto hello = AwaitHello(*pair.coordinator, ends.welcome.build, kNow);
   if (!hello.has_value()) {
     WarnRefused(peer, hello.error());
     return AwaitWelcome(*pair.render_node, ends.hello, kNow);
@@ -242,24 +240,23 @@ ConnectionPair MakeConnectionPair() {
 
 std::expected<Link, Error> InMemoryNetwork::Connect(
     const Endpoint& coordinator) {
-  return ConnectSpeaking(coordinator, kProtocolVersion, ThisBuild(),
-                         coordinator_token_);
+  return ConnectAs(coordinator, ThisBuild(), coordinator_token_);
 }
 
 std::expected<Link, Error> InMemoryNetwork::ConnectHolding(
     const Endpoint& coordinator, const std::optional<ClusterToken>& token) {
-  return ConnectSpeaking(coordinator, kProtocolVersion, ThisBuild(), token);
+  return ConnectAs(coordinator, ThisBuild(), token);
 }
 
-std::expected<Link, Error> InMemoryNetwork::ConnectSpeaking(
-    const Endpoint& coordinator, std::uint32_t version, const Build& build,
+std::expected<Link, Error> InMemoryNetwork::ConnectAs(
+    const Endpoint& coordinator, const Build& build,
     const std::optional<ClusterToken>& token) {
   const std::scoped_lock lock(mutex_);
   ++render_nodes_;
   const Endpoint peer{.address = peer_address_, .port = render_nodes_};
-  const Greeting hello = MakeGreeting(version, kControlRole, 0, build);
-  const Greeting welcome = MakeGreeting(coordinator_version_, kControlRole,
-                                        next_session_, coordinator_build_);
+  const Greeting hello = MakeGreeting(kControlRole, 0, build);
+  const Greeting welcome =
+      MakeGreeting(kControlRole, next_session_, coordinator_build_);
   ConnectionPair control = MakeConnectionPair();
   const auto session = Handshake(control,
                                  {

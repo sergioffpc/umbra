@@ -60,7 +60,6 @@
 #include "frames.h"
 #include "stats_report.h"
 #include "tev.h"
-#include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
@@ -248,8 +247,7 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
                         : cluster::Endpoint().address;
     where.port = options.port.value_or(0);
   }
-  auto listener = cluster::TcpListener::Open(where, cluster::kProtocolVersion,
-                                             options.token);
+  auto listener = cluster::TcpListener::Open(where, options.token);
   if (!listener.has_value()) {
     return std::unexpected(listener.error());
   }
@@ -663,7 +661,6 @@ std::expected<std::unique_ptr<discovery::Announcer>, Error> Announce(
   const discovery::Service service{
       .cluster = *options.cluster,
       .port = listening.listener->port(),
-      .protocol = cluster::kProtocolVersion,
   };
   auto announcer =
       discovery::Announcer::Start(std::move(listening.sockets), service);

@@ -40,15 +40,14 @@ namespace umbra::cluster {
 // docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, so
 // this is the one role there is; the greetings still carry it, since their
 // layout must stay the same in every build for two builds to refuse each
-// other (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md).
+// other (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 inline constexpr std::uint32_t kControlRole = 1;
 
 // A hello or a welcome: its fields after the magic, each fixed field a
 // little-endian 32-bit number on the wire, each string of the build a
 // little-endian 32-bit length and its bytes (kMaxGreetingBytes at most).
+// Its layout is the same in every build (include/umbra/cluster/message.h).
 struct Greeting {
-  // The protocol version of the end that sends it.
-  std::uint32_t version = kProtocolVersion;
   // The role of the connection it opens: kControlRole, unless the peer is
   // not umbra.
   std::uint32_t role = kControlRole;
@@ -132,21 +131,20 @@ struct TokenVerdict {
 
 // The render node's second step, after it sent `hello`: waits at most `timeout`
 // for the coordinator's welcome and checks it, giving the session id. Fails
-// with kFailedPrecondition when its version or its build is not hello's,
-// naming both; with kUnavailable when none comes, when it is not a
-// welcome, or when its role or session do not answer hello.
+// with kFailedPrecondition when its build is not hello's, naming both; with
+// kUnavailable when none comes, when it is not a welcome, or when its role
+// or session do not answer hello.
 [[nodiscard]] std::expected<std::uint32_t, core::Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
 // The coordinator's step: waits at most `timeout` for a render node's hello and
-// checks it against `version` and `build`, the coordinator's own, giving
-// it. When either differs, it sends a welcome of its own version and build
-// and of session 0, closes the connection and fails with
-// kFailedPrecondition, naming both; it fails with kUnavailable when no
-// hello comes or it is not one.
+// checks it against `build`, the coordinator's own, giving it. When the
+// builds differ, it sends a welcome of its own build and of session 0,
+// closes the connection and fails with kFailedPrecondition, naming both; it
+// fails with kUnavailable when no hello comes or it is not one.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
-    Connection& connection, std::uint32_t version, const Build& build,
+    Connection& connection, const Build& build,
     std::chrono::milliseconds timeout);
 
 // Sends `challenge` as kChallenge.

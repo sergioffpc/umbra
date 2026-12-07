@@ -15,10 +15,9 @@
 // welcome to its hello, the challenge and the verdict
 // (include/umbra/cluster/token.h). On any stream:
 // - the handshake gives a greeting that passes its checks or fails with
-//   kUnavailable, or with kFailedPrecondition for another version or
-//   build: the coordinator's hello is of its version, its build and a
-//   role, and encodes back into the bytes it came from; the render node's
-//   session is not 0;
+//   kUnavailable, or with kFailedPrecondition for another build: the
+//   coordinator's hello is of its build and a role, and encodes back into
+//   the bytes it came from; the render node's session is not 0;
 // - the token's challenge, answer and verdict each decode or fail with
 //   kUnavailable, and each that decodes encodes back into the bytes it came
 //   from; the proofs are not checked, since the parsers are the target;
@@ -124,15 +123,12 @@ void ReadMessages(ReplayConnection& connection,
 // Reads `stream` as a coordinator: its hello, then the messages after it.
 void ReadAsCoordinator(std::span<const std::byte> stream) {
   ReplayConnection connection(stream);
-  const auto hello = cluster::AwaitHello(connection, cluster::kProtocolVersion,
-                                         RecordedBuild(), kNow);
+  const auto hello = cluster::AwaitHello(connection, RecordedBuild(), kNow);
   if (!hello.has_value()) {
     Require(IsHandshakeFailure(hello.error().code()),
             "a refused hello fails with kUnavailable or kFailedPrecondition");
     return;
   }
-  Require(hello->version == cluster::kProtocolVersion,
-          "an accepted hello is of the coordinator's version");
   Require(hello->build == RecordedBuild(),
           "an accepted hello is of the coordinator's build");
   Require(hello->role == kControlRole,
@@ -186,12 +182,10 @@ void ReadAsRenderNode(std::span<const std::byte> stream,
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
                                       std::size_t size) {
   using umbra::cluster::kControlRole;
-  using umbra::cluster::kProtocolVersion;
   const std::span<const std::byte> stream = umbra::fuzz::InputBytes(data, size);
   umbra::fuzz::ReadAsCoordinator(stream);
   umbra::fuzz::ReadAsRenderNode(stream,
-                                {.version = kProtocolVersion,
-                                 .role = kControlRole,
+                                {.role = kControlRole,
                                  .session = 0,
                                  .build = umbra::fuzz::RecordedBuild()});
   return 0;

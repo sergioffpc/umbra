@@ -3,19 +3,18 @@
 //
 // How the greetings are written, read and checked.
 //
-// 1. A greeting's payload is the magic "UMBR", then the version, the role
-//    and the session, each a little-endian 32-bit number, then the build:
-//    its version and its commit, each a little-endian 32-bit length and
-//    that many bytes of printable ASCII.
+// 1. A greeting's payload is the magic "UMBR", then the role and the
+//    session, each a little-endian 32-bit number, then the build: its
+//    version and its commit, each a little-endian 32-bit length and that
+//    many bytes of printable ASCII.
 // 2. Reading one, the magic is checked first, so that a peer that is not
-//    umbra is refused before its bytes are read as a version. Each length
+//    umbra is refused before its bytes are read as a greeting. Each length
 //    is checked against kMaxBuildFieldBytes before the bytes it counts are
 //    read, each byte is printable, so that a peer's build reaches the log
 //    as text, and nothing may follow the commit.
-// 3. Then the version and the build are compared with this end's, the
-//    version first, so that two versions or two builds refuse each other
-//    naming both; then the role and the session, which only the same build
-//    sends.
+// 3. Then the build is compared with this end's, so that two builds
+//    refuse each other naming both; then the role and the session, which
+//    only the same build sends.
 // 4. The challenge, the answer and the verdict of the cluster token are of
 //    a fixed size each: a little-endian 32-bit field, then a nonce, a
 //    proof, or both. A payload of another size, or a field out of its
@@ -61,14 +60,13 @@ constexpr std::array<std::byte, 4> kMagic = {
     std::byte{'R'},
 };
 
-// Where each fixed field of a greeting's payload starts, in bytes.
-constexpr std::size_t kVersionOffset = 4;
-// See kVersionOffset.
-constexpr std::size_t kRoleOffset = 8;
-// See kVersionOffset.
-constexpr std::size_t kSessionOffset = 12;
+// Where each fixed field of a greeting's payload starts, in bytes, after
+// the magic.
+constexpr std::size_t kRoleOffset = 4;
+// See kRoleOffset.
+constexpr std::size_t kSessionOffset = 8;
 // Where the build starts, after the fixed fields.
-constexpr std::size_t kBuildOffset = 16;
+constexpr std::size_t kBuildOffset = 12;
 
 static_assert(kSessionOffset + sizeof(std::uint32_t) == kBuildOffset);
 static_assert(kBuildOffset +
@@ -79,17 +77,10 @@ static_assert(kBuildOffset +
 Error Failed(std::string_view reason) { return HandshakeFailed(reason); }
 
 // The refusal of a peer, `peer_name` ("the coordinator"), whose greeting
-// `peer` is of another protocol version or build than this umbra's,
-// `version` and `build`; none when it is of both. The version is compared
-// first: a peer of another protocol is refused for it, whatever its build.
+// `peer` is of another build than this umbra's, `build`; none when it is of
+// the same.
 std::optional<Error> Mismatch(std::string_view peer_name, const Greeting& peer,
-                              std::uint32_t version, const Build& build) {
-  if (peer.version != version) {
-    return Error(ErrorCode::kFailedPrecondition,
-                 std::format("{} speaks protocol version {} and this umbra "
-                             "version {}; both must be the same",
-                             peer_name, peer.version, version));
-  }
+                              const Build& build) {
   if (peer.build != build) {
     return Error(
         ErrorCode::kFailedPrecondition,
@@ -182,7 +173,6 @@ std::optional<Greeting> DecodeGreeting(std::span<const std::byte> payload) {
         payload.subspan(offset).first<sizeof(std::uint32_t)>());
   };
   return Greeting{
-      .version = field(kVersionOffset),
       .role = field(kRoleOffset),
       .session = field(kSessionOffset),
       .build =
@@ -350,7 +340,6 @@ std::expected<std::vector<std::byte>, Error> EncodeGreeting(
   std::array<std::byte, kMaxGreetingBytes> payload{};
   const auto out = std::span(payload);
   std::ranges::copy(kMagic, out.begin());
-  PutBytes(greeting.version, out.subspan<kVersionOffset, 4>());
   PutBytes(greeting.role, out.subspan<kRoleOffset, 4>());
   PutBytes(greeting.session, out.subspan<kSessionOffset, 4>());
   const std::span<std::byte> after_version =
@@ -417,8 +406,7 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
   if (!welcome.has_value()) {
     return std::unexpected(welcome.error());
   }
-  if (auto mismatch =
-          Mismatch("the coordinator", *welcome, hello.version, hello.build)) {
+  if (auto mismatch = Mismatch("the coordinator", *welcome, hello.build)) {
     return std::unexpected(std::move(*mismatch));
   }
   const bool is_answer =
@@ -434,19 +422,16 @@ std::expected<std::uint32_t, Error> AwaitWelcome(
 }
 
 std::expected<Greeting, Error> AwaitHello(Connection& connection,
-                                          std::uint32_t version,
                                           const Build& build,
                                           std::chrono::milliseconds timeout) {
   auto hello = AwaitGreeting(connection, MessageKind::kHello, timeout);
   if (!hello.has_value()) {
     return std::unexpected(hello.error());
   }
-  if (auto mismatch = Mismatch("the render node", *hello, version, build)) {
-    // The welcome tells the render node this end's version and build, so that
-    // its own error names both; the refusal stands whether or not it
-    // arrives.
+  if (auto mismatch = Mismatch("the render node", *hello, build)) {
+    // The welcome tells the render node this end's build, so that its own
+    // error names both; the refusal stands whether or not it arrives.
     const Greeting refusal{
-        .version = version,
         .role = hello->role,
         .session = 0,
         .build = build,
