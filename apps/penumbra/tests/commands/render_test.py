@@ -25,10 +25,12 @@ TOKEN = "s3cret"
 
 class FakePodman:
     """podman on the submitting machine: an image resolves to IMAGE, and the
-    dry-run gives the time codes the test sets."""
+    dry-run gives the time codes the test sets, in a line of the schema the
+    test sets, or of none."""
 
     def __init__(self):
         self.time_codes: list[float | None] = [1, 2, 3]
+        self.schema: int | None = 1
         self.refusal: str | None = None
         self.dry_runs: list[list[str]] = []
 
@@ -49,6 +51,8 @@ class FakePodman:
             "directory": f"{root}/{scene}/final",
             "frames": self.time_codes,
         }
+        if self.schema is not None:
+            line = {"schema": self.schema, **line}
         return subprocess.CompletedProcess(arguments, 0, json.dumps(line), "")
 
 
@@ -136,6 +140,20 @@ class RenderTest(CommandTestCase):
         status, _, err = self.render()
         self.assertEqual(status, 2)
         self.assertIn("no RenderSettings prim", err)
+        self.assertEqual(self.farm.jobs(), [])
+
+    def test_a_dry_run_of_another_schema_is_refused(self):
+        self.podman.schema = 2
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn("schema 2", err)
+        self.assertEqual(self.farm.jobs(), [])
+
+    def test_a_dry_run_without_a_schema_is_refused(self):
+        self.podman.schema = None
+        status, _, err = self.render()
+        self.assertEqual(status, 2)
+        self.assertIn("no schema", err)
         self.assertEqual(self.farm.jobs(), [])
 
     def test_a_job_of_a_queued_jobs_run_directories_is_refused(self):
