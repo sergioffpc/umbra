@@ -19,7 +19,7 @@
 // time is handed back to the caller, which keeps it in the frame
 // statistics (include/umbra/render/frame_statistics.h). The line, the
 // summaries and the report thus show one time per phase, measured by two
-// reads of the clock. A phase that writes no line (the merge of the films)
+// reads of the clock. A phase that writes no line (a periodic checkpoint)
 // is timed the same way. A suffix (SetProgressSuffix) may end the line drawn
 // in place for a while, whatever phase draws it: a notice that must stay in
 // view, as the countdown of a cancel.

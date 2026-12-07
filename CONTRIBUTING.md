@@ -1054,7 +1054,7 @@ they add no timer.
   deleted after it.
 - A scene's cases are `macro/<scene>/<cpu|gpu>/<phase>`
   (`macro/external/<scene>/...` for a production scene): `load`, `sync`,
-  `commit`, `render`, `merge`, `denoise` (when a product denoises),
+  `commit`, `render`, `denoise` (when a product denoises),
   `write` and `frame`, each phase's seconds summed over the frames of a
   run. Their counters are the millions of triangles a second of the sync
   and the commit, the bytes the devices hold after the last commit, the

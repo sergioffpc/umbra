@@ -367,8 +367,8 @@ struct WriteStatistics {
 // The checkpoints written while a frame rendered, from the end of the frame
 // before to the end of this one, summed.
 struct CheckpointStatistics {
-  // Their time: each merged from the devices' films and written, flushed
-  // and renamed into place, summed.
+  // Their time: each copied from the coordinator's films and written,
+  // flushed and renamed into place, summed.
   PhaseTime time{};
   // How many were written.
   std::uint64_t written = 0;

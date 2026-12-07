@@ -117,8 +117,8 @@ class BlockFeed final : public device::PassFeed {
 
   // Ends the feed for a render node that leaves: every Take, those waiting
   // included, gives nothing more, but keeps the blocks it holds, for Held
-  // to return. A block that arrives after is
-  // dropped: the coordinator returns it itself.
+  // to return. A block that arrives after is dropped: the coordinator
+  // returns it itself.
   void Leave() UMBRA_EXCLUDES(mutex_);
 
   // Has a Take that waits look again: another feed of its board may have

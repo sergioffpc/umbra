@@ -152,6 +152,7 @@ device::PassBatch BlockFeed::Taken(std::uint32_t size,
       arrived_.wait(mutex_);
       continue;
     }
+    // kReturn's batch, or, under kMoveOn, none for now.
     mutex_.unlock();
     return step.batch;
   }

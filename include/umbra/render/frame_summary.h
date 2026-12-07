@@ -12,8 +12,7 @@
 //     peak RSS 9.8 GiB
 //
 // (each one line). A frame's render, denoise and write are summed over its
-// products; the merge is named in neither line, though the totals include
-// it. Denoise is named only when a product denoised. The peak RSS is the
+// products. Denoise is named only when a product denoised. The peak RSS is the
 // process's own, since it started: a property of umbra's work alone, which
 // two runs of the same scene give alike, unlike the free memory of the
 // machine.
@@ -40,7 +39,7 @@ struct PhaseSums {
   PhaseTime sync{};
   // The commits' time: one per frame.
   PhaseTime commit{};
-  // The renders' time: one per product of each frame, the merges left out.
+  // The renders' time: one per product of each frame.
   PhaseTime render{};
   // The writes' time: one file per product of each frame.
   PhaseTime write{};
