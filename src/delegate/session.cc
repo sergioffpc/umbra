@@ -731,8 +731,8 @@ std::vector<LayerSource> LayersOf(const pxr::UsdStage& stage) {
 }
 
 // See delegate::ReadRenderPlan.
-std::expected<RenderPlan, Error> ReadPlan(std::string_view path,
-                                          std::string_view settings) {
+std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
+                                                  std::string_view settings) {
   const auto stage =
       ext::usd::OpenStage(std::string(path), ext::usd::Payloads::kUnloaded);
   if (!stage.has_value()) {
@@ -760,7 +760,7 @@ std::expected<RenderPlan, Error> ReadPlan(std::string_view path,
 }
 
 // See delegate::OpenSession.
-std::expected<std::unique_ptr<Session>, Error> Open(
+std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices) {
   render::LoadStatistics load;
@@ -811,14 +811,15 @@ std::expected<std::vector<LayerSource>, Error> Session::Layers() const {
 
 std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
                                                 std::string_view settings) {
-  return internal::AtEdge("OpenUSD", [&] { return ReadPlan(path, settings); });
+  return internal::AtEdge("OpenUSD",
+                          [&] { return ReadRenderPlanOf(path, settings); });
 }
 
 std::expected<std::unique_ptr<Session>, Error> OpenSession(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices) {
-  return internal::AtEdge("OpenUSD",
-                          [&] { return Open(path, options, devices); });
+  return internal::AtEdge(
+      "OpenUSD", [&] { return OpenSessionOf(path, options, devices); });
 }
 
 }  // namespace umbra::delegate

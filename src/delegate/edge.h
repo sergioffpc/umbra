@@ -14,7 +14,15 @@
 // body through AtEdge, which turns what it throws into a core::Error. A
 // public function that does not is one that cannot throw: an accessor that
 // gives a reference to what the session holds, or one that reaches OpenUSD
-// only through another public function, which catches.
+// only through another public function, which catches. The session's
+// destructor is the one exception: it cannot return an error, and it
+// destroys OpenUSD's objects, whose destructors are noexcept, as every C++
+// destructor is unless declared otherwise, so that a throw there would end
+// in std::terminate wherever it were caught.
+//
+// The error names the library a function drives: "Hydra" for the frame's
+// functions, which run the render index and its task, and "OpenUSD" for
+// those that only read the stage.
 
 #ifndef UMBRA_DELEGATE_EDGE_H_
 #define UMBRA_DELEGATE_EDGE_H_

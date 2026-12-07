@@ -7,10 +7,8 @@
 // (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 // docs/adr/0035-only-the-render-node-renders.md). Its diagnostics go to
 // umbra's log as the usd component, and no OpenUSD type leaves it, nor any
-// exception: each function that reaches OpenUSD catches at its edge what
-// OpenUSD throws, and fails with kInternal, naming the library and the
-// exception (src/delegate/edge.h); the accessors, which give what the
-// session holds, throw nothing.
+// exception: what OpenUSD throws fails a function with kInternal
+// (src/delegate/edge.h).
 //
 // Each frame runs in two steps: Hydra syncs the stage's prims into host
 // copies, and the delegate commits them to every device, which renders from
@@ -111,6 +109,8 @@ class Session {
   Session& operator=(const Session&) = delete;
   Session(Session&&) = delete;
   Session& operator=(Session&&) = delete;
+  // Closes the stage and destroys its render index; catches nothing, as no
+  // destructor can report an error (src/delegate/edge.h).
   ~Session();
 
   // The render settings of the frame finished last, once one is; empty
