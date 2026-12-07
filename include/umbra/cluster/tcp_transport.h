@@ -38,8 +38,8 @@
 // while nobody reads it (tcp(7)). The heartbeats notice a silent peer
 // sooner; keepalive notices a dead one whose connection nothing reads.
 //
-// Neither end checks who it talks to beyond the handshake's magic, version
-// and build: a cluster runs on a network its machines trust.
+// Neither end checks who it talks to beyond the handshake's magic and
+// build: a cluster runs on a network its machines trust.
 //
 // Sources: J. Nagle, "Congestion Control in IP/TCP Internetworks", RFC 896,
 // IETF, 1984, https://www.rfc-editor.org/rfc/rfc896. W. Eddy (ed.),
@@ -95,16 +95,17 @@ class TcpListener final : public Listener {
   };
 
  public:
-  // Listens at `where`, speaking protocol `version`, holding `token` or
-  // none (include/umbra/cluster/token.h), and on the loopback
+  // Listens at `where`, holding `token` or none
+  // (include/umbra/cluster/token.h), as `build`, ThisBuild but in a test of
+  // the refusal of another, and on the loopback
   // too, at the same port, when `where` is one address of the machine
   // other than the loopback's: a coordinator always accepts connections on
   // the loopback, from the render nodes of its own machine. A port of 0 has
   // the system choose one; port() says which. Fails with kUnavailable when
   // the address is not the machine's or the port is taken, on either.
   [[nodiscard]] static std::expected<std::unique_ptr<TcpListener>, core::Error>
-  Open(const Endpoint& where, std::uint32_t version = kProtocolVersion,
-       std::optional<ClusterToken> token = std::nullopt);
+  Open(const Endpoint& where, std::optional<ClusterToken> token = std::nullopt,
+       Build build = ThisBuild());
 
   // The port it listens on, the one the system chose when Open was given 0;
   // render nodes connect to it.
@@ -112,7 +113,7 @@ class TcpListener final : public Listener {
 
   // Takes over the listening `sockets`, each bound to `port`; see Open.
   TcpListener(Key key, std::vector<int> sockets, std::uint16_t port,
-              std::uint32_t version, std::optional<ClusterToken> token);
+              std::optional<ClusterToken> token, Build build);
   TcpListener(const TcpListener&) = delete;
   TcpListener& operator=(const TcpListener&) = delete;
   TcpListener(TcpListener&&) = delete;
@@ -146,11 +147,8 @@ class TcpListener final : public Listener {
   std::vector<int> sockets_;
   // See port().
   std::uint16_t port_ = 0;
-  // The protocol version it speaks, kProtocolVersion but in a check of the
-  // refusal of another.
-  std::uint32_t version_ = kProtocolVersion;
   // The build it is, which its welcomes carry and each hello is checked
-  // against.
+  // against: ThisBuild but in a test of the refusal of another.
   Build build_ = ThisBuild();
   // The cluster token each render node must prove it holds; none for a
   // cluster open to any machine.
@@ -163,13 +161,13 @@ class TcpListener final : public Listener {
 // dialer may connect to a coordinator again after a Link closes.
 class TcpDialer final : public Dialer {
  public:
-  // A dialer that speaks protocol `version`, kProtocolVersion but in a
-  // check of the refusal of another, and holds `token`, or none; it waits
-  // at most `welcome_wait` for the coordinator's welcome.
-  explicit TcpDialer(std::uint32_t version = kProtocolVersion,
-                     std::optional<ClusterToken> token = std::nullopt,
-                     std::chrono::milliseconds welcome_wait = kHandshakeTimeout)
-      : version_(version),
+  // A dialer that holds `token`, or none, and waits at most `welcome_wait`
+  // for the coordinator's welcome, as `build`, ThisBuild but in a test of
+  // the refusal of another.
+  explicit TcpDialer(std::optional<ClusterToken> token = std::nullopt,
+                     std::chrono::milliseconds welcome_wait = kHandshakeTimeout,
+                     Build build = ThisBuild())
+      : build_(std::move(build)),
         token_(std::move(token)),
         welcome_wait_(welcome_wait) {}
 
@@ -179,8 +177,6 @@ class TcpDialer final : public Dialer {
       const Endpoint& coordinator) override;
 
  private:
-  // See the constructor.
-  std::uint32_t version_ = kProtocolVersion;
   // The build it is, which its hellos carry.
   Build build_ = ThisBuild();
   // The cluster token it proves it holds, and the coordinator must prove

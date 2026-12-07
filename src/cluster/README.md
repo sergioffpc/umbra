@@ -5,8 +5,9 @@ The transport between a coordinator and its render nodes
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the one
 connection a render node opens to its coordinator, the framing of every message
 on it, and the handshake that opens it and refuses a peer of another
-build of umbra or another protocol version
-(`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`), then has each end
+build of umbra (`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`; the
+protocol has no version of its own,
+`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`), then has each end
 prove it holds the cluster token
 (`docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`). It
 runs over TCP between machines, or in memory, in one process, with no
@@ -15,7 +16,7 @@ HMAC-SHA-256 and random nonces.
 
 Public headers (`include/umbra/cluster/`):
 
-- `message.h`: the protocol version, the kinds of message and the largest
+- `message.h`: the kinds of message and the largest
   payload of each, checked before a payload is read; the largest greeting
   and the longest string of its build; the sizes of the token's nonces,
   proofs and messages.

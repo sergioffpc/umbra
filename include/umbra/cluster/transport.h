@@ -17,30 +17,27 @@
 // The handshake. The render node opens it, and the coordinator only
 // listens, so it needs to know no render node in advance. The connection
 // opens with two greetings, the render node's hello and the coordinator's
-// welcome, each the magic "UMBR", the protocol version of the end that
-// sends it (include/umbra/cluster/message.h), the connection's role, a
-// session id and the Build of umbra that sends it:
+// welcome, each the magic "UMBR", the connection's role, a session id and
+// the Build of umbra that sends it:
 //
 //   render node                            coordinator
-//   hello   (version, control, 0,        ───►  checks the version and the
-//            build)                            build, gives the next
-//                                              session id, counting up
-//                                              from 1
-//           ◄───  welcome (version, control, id, build)
-//   checks the version and the build
+//   hello   (control, 0, build)    ───►  checks the build, gives the next
+//                                        session id, counting up from 1
+//           ◄───  welcome (control, id, build)
+//   checks the build
 //
-// Both ends check the version and the build. A cluster runs one build of
-// umbra, the same version built from the same commit, since two builds may
-// compute a sample pass differently and a film of passes from two builds
-// is an image of neither
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the build, more
-// than the protocol version, tells two builds apart. A
-// coordinator that finds the render node's version or build differs answers
-// with its own and a session id of 0, and closes the connection; each end
-// then fails with an error that names both versions, or both builds. The
-// frame's header and the greetings are laid out alike in every build, so
-// any two builds get that far. The magic refuses a peer that is
-// not umbra before its bytes are read as a version.
+// Both ends check the build. A cluster runs one build of umbra, the same
+// version built from the same commit, since two builds may compute a
+// sample pass differently and a film of passes from two builds is an image
+// of neither (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the
+// build is all two ends compare, the protocol having no version of its own
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A coordinator
+// that finds the render node's build differs answers with its own and a
+// session id of 0, and closes the connection; each end then fails with an
+// error that names both builds. The frame's header and the greetings are
+// laid out alike in every build, so any two builds get that far. The magic
+// refuses a peer that is not umbra before its bytes are read as a
+// greeting.
 //
 // After the welcome, each end proves it holds the cluster token, or both
 // agree that neither has one: the coordinator's challenge, the render
@@ -177,8 +174,8 @@ class Dialer {
 
   // Opens the connection to the coordinator at `coordinator`, with its
   // greetings, and gives the Link. Fails
-  // with kFailedPrecondition when the coordinator is of another build or
-  // protocol version, which the error names, both its and this umbra's, or
+  // with kFailedPrecondition when the coordinator is of another build,
+  // which the error names, both its and this umbra's, or
   // when the two ends' cluster tokens do not prove each other, saying why:
   // the render node would be refused on every try. Fails with kUnavailable when
   // the coordinator cannot be reached, does not answer within

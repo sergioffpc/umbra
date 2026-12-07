@@ -63,10 +63,6 @@ Instance InstanceOf(const Service& service, std::string_view host) {
       .txt =
           {
               {
-                  .key = std::string(kProtocolKey),
-                  .value = std::to_string(service.protocol),
-              },
-              {
                   .key = std::string(kVersionKey),
                   .value = std::string(core::Version()),
               },

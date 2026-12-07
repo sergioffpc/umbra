@@ -23,8 +23,8 @@
 // image of neither. So it refuses it (kRefused), saying what differs, warns
 // naming the render node and the difference, and closes its connection. A
 // render node that cannot open the stage leaves (kLeave), saying why,
-// which the coordinator warns of as of a refusal. One of another build or
-// protocol version is refused before, by the greetings
+// which the coordinator warns of as of a refusal. One of another build is
+// refused before, by the greetings
 // (include/umbra/cluster/transport.h). An accepted render node is
 // announced the current frame (kFrame), which it syncs straight from the
 // load, commits, and asks for passes of, as every other render node does.
