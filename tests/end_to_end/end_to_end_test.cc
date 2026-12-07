@@ -187,12 +187,14 @@ std::string Contents(const std::filesystem::path& path) {
 }
 
 // A process of umbra, started with its arguments, in a process group of
-// its own, its stderr in a file; killed, with its group, if the test ends
-// before it does.
+// its own, its stderr in a file, and its stdout in another when one is
+// given; killed, with its group, if the test ends before it does.
 class Umbra {
  public:
-  // Starts umbra with `arguments`, its stderr in `errors`.
-  Umbra(std::vector<std::string> arguments, std::filesystem::path errors)
+  // Starts umbra with `arguments`, its stderr in `errors` and its stdout in
+  // `output`, unless it is empty.
+  Umbra(std::vector<std::string> arguments, std::filesystem::path errors,
+        const std::filesystem::path& output = {})
       : errors_(std::move(errors)) {
     std::vector<char*> argv;
     std::string program = UMBRA_EXECUTABLE;
@@ -205,6 +207,10 @@ class Umbra {
     posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, errors_.c_str(),
                                      O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (!output.empty()) {
+      posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output.c_str(),
+                                       O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    }
     posix_spawnattr_t attributes;
     posix_spawnattr_init(&attributes);
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
@@ -526,6 +532,23 @@ class EndToEndTest : public testing::Test {
     return std::make_unique<Umbra>(
         std::move(arguments),
         directory_ / std::format("{}-{}.log", root, renders_++));
+  }
+
+  // `umbra render --dry-run <options> <scene>` under `root`: how it ended,
+  // and its stdout.
+  std::pair<Ended, std::string> DryRun(const std::filesystem::path& scene,
+                                       std::vector<std::string> options = {}) {
+    std::vector<std::string> arguments{
+        "render", "--dry-run",
+        std::format("--root={}", (directory_ / "run").string())};
+    std::ranges::move(options, std::back_inserter(arguments));
+    arguments.push_back(scene.string());
+    const std::filesystem::path output =
+        directory_ / std::format("dry-run-{}.json", renders_);
+    Umbra umbra(std::move(arguments),
+                directory_ / std::format("dry-run-{}.log", renders_++), output);
+    Ended ended = umbra.Wait();
+    return {std::move(ended), Contents(output)};
   }
 
   // `umbra join <options>`, its stderr in a file named after `name`.
@@ -1048,6 +1071,54 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
       "--devices=none needs --cluster: without devices of its own, the "
       "coordinator renders only with render nodes that join it"))
       << ended.errors;
+}
+
+// --dry-run checks a render without rendering it, and prints what it
+// would render: the scene, the settings, their directory and the frames. It
+// creates nothing, not even the root.
+TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
+  const auto scene = WriteScene(StageOf(6, 24, 16, 8));
+  const auto [ended, output] =
+      DryRun(scene, {"--frames=2..6", "--step=2", "--devices=cpu99"});
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_EQ(output, std::format("{{\"scene\":\"scene\",\"settings\":\"final\","
+                                "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
+                                "6.0]}}\n",
+                                SettingsOf("run").string()));
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
+}
+
+// Without --frames, a dry run gives the stage's range.
+TEST_F(EndToEndTest, ADryRunWithoutFramesGivesTheStagesRange) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const auto [ended, output] = DryRun(scene);
+  EXPECT_EQ(ended.status, 0) << ended.errors;
+  EXPECT_TRUE(output.contains("\"frames\":[1.0,2.0,3.0]")) << output;
+}
+
+// A dry run refuses what a render refuses, with its message and 2.
+TEST_F(EndToEndTest, ADryRunRefusesSettingsThatAreNotThere) {
+  const auto scene = WriteScene(StageOf(3, 24, 16, 8));
+  const auto [ended, output] = DryRun(scene, {"--settings=/Render/draft"});
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("/Render/draft")) << ended.errors;
+  EXPECT_TRUE(output.empty()) << output;
+}
+
+// Over several frames, a product whose name has no frame token would write
+// each frame over the last: a dry run refuses it, as a render does.
+TEST_F(EndToEndTest, ADryRunRefusesAProductWithoutAFrameTokenOverFrames) {
+  std::string stage = StageOf(3, 24, 16, 8);
+  const std::string_view named = "beauty.$F4.exr";
+  stage.replace(stage.find(named), named.size(), "beauty.exr");
+  const auto scene = WriteScene(stage);
+  const auto [ended, output] = DryRun(scene);
+  EXPECT_EQ(ended.status, 2) << ended.errors;
+  EXPECT_TRUE(ended.errors.contains("beauty.exr")) << ended.errors;
+  EXPECT_TRUE(output.empty()) << output;
+  const auto [one, line] = DryRun(scene, {"--frames=2"});
+  EXPECT_EQ(one.status, 0) << one.errors;
+  EXPECT_FALSE(std::filesystem::exists(directory_ / "run"));
 }
 
 // The render node of the fork would refuse it, and never join: the

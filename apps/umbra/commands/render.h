@@ -4,7 +4,7 @@
 // `umbra render [--devices=cpu0,gpu0 | --devices=none] [--settings=<prim>]
 // [--frames=<start>..<end>] [--step=<step>] [--display=tev[://host[:port]]]
 // [--root=<dir>] [--cluster=<name> [--interface=<name>] [--port=<port>]
-// [--cluster-token-file=<path>]] <scene>` renders
+// [--cluster-token-file=<path>]] [--dry-run] <scene>` renders
 // each frame of the scene (apps/umbra/frames.h) into its run directory
 // (include/umbra/resume/run_directory.h), as the coordinator of a
 // distributed render (include/umbra/coordinator/coordinator.h), on one
@@ -76,6 +76,22 @@
 // render only the samples the checkpoint's frame does not hold, and
 // replaces the stats file of that frame.
 //
+// With --dry-run, it checks the render without rendering it: it reads the
+// render's plan as step 4 below does, from the scene's layers without their
+// payloads, makes every check a render makes before it reads its run
+// directory, and prints on stdout one line of JSON with what it resolved:
+//   {"scene":"shot010","settings":"final",
+//    "directory":"/mnt/renders/shot010/final","frames":[1.0,2.0,3.0]}
+// `directory` is the settings' directory, absolute, the parent of the run
+// directories; `frames` are the time codes the run would render, after
+// --step, the stage's range without --frames, and [null] for the default
+// time alone. It writes nothing, creates no directory, and does not look at
+// the run directory: a render farm reads its tasks' run directories itself
+// (docs/adr/0056-a-tasks-run-directory-decides-its-state.md). It forks no
+// render node, claims no cluster, and leaves --devices to the machine that
+// renders. It exits with 0 when the render would start, and 2, with the
+// error a render would report, when it would not.
+//
 // 1. Check its options before anything slow, so a usage error costs
 //    nothing: --devices=none without --cluster among them.
 // 2. Open the sockets it listens on: on the loopback alone, or, with
@@ -131,7 +147,7 @@ inline constexpr cli::OptionSpec kPortOption = cli::ValueOption(
 // The options of `umbra render`; their values are checked by the functions
 // that read them (ResolveDevices, ParseFrames, ParseStep, ParseDisplay,
 // ClassifyRunDirectory, ParseClusterOptions).
-inline constexpr std::array<cli::OptionSpec, 11> kRenderOptions = {
+inline constexpr std::array<cli::OptionSpec, 12> kRenderOptions = {
     cli::ValueOption('\0', "devices", "list", {},
                      "the devices of its own render node, or none for the "
                      "render nodes of --cluster alone (default: all)"),
@@ -155,6 +171,9 @@ inline constexpr std::array<cli::OptionSpec, 11> kRenderOptions = {
     kInterfaceOption,
     kPortOption,
     kClusterTokenFileOption,
+    cli::FlagOption('\0', "dry-run",
+                    "check the render without rendering it, and print what "
+                    "it would render as one line of JSON"),
     kHelpOption,
 };
 

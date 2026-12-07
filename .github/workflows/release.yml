@@ -3,9 +3,11 @@
 name: release
 
 # A signed vX.Y.Z tag on main publishes the release image, a manifest list of
-# a linux/amd64 and a linux/arm64 image, and the GitHub Release of the tag
+# a linux/amd64 and a linux/arm64 image, the penumbra image, and the GitHub
+# Release of the tag, with penumbra's wheel among its assets
 # (docs/adr/0005-releases-are-a-chiseled-image.md,
-# docs/adr/0029-linux-arm64-is-a-native-target.md).
+# docs/adr/0029-linux-arm64-is-a-native-target.md,
+# docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
 on:
   push:
     tags: ['v*.*.*']
@@ -22,8 +24,8 @@ concurrency:
 jobs:
   # The tag must be vX.Y.Z, annotated and signed, on a commit of main whose
   # CMake project version is X.Y.Z. Names the image and its tags: X.Y.Z,
-  # X.Y, X and latest. Runs directly on the runner: it needs only Python 3
-  # and git.
+  # X.Y, X and latest, and the penumbra image and its tags alike. Runs
+  # directly on the runner: it needs only Python 3 and git.
   tag:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -33,6 +35,8 @@ jobs:
       version: ${{ steps.tag.outputs.version }}
       image: ${{ steps.tag.outputs.image }}
       tags: ${{ steps.tag.outputs.tags }}
+      penumbra: ${{ steps.tag.outputs.penumbra }}
+      penumbra_tags: ${{ steps.tag.outputs.penumbra_tags }}
     steps:
       # The whole history, the tags and origin/main.
       - name: Check out
@@ -284,11 +288,140 @@ jobs:
           PLATFORMS: ${{ steps.index.outputs.platforms }}
         run: python3 -m forge image --verify "${TAGS},${PLATFORMS}"
 
-  # The GitHub Release of the tag, from the assets and notes of index: the
-  # only job that may write the repository's contents. Runs directly on the
-  # runner: it needs only Python 3 and gh.
+  # The penumbra image, the engine's and the agents', from the wheel of
+  # penumbra's command line, which the GitHub Release carries too. It
+  # compiles nothing, so one build makes both platform images, the arm64
+  # one under QEMU, and pushes their image index by digest, untagged. The
+  # index is checked as the release pull requests check it (on amd64),
+  # described by its SPDX SBOM, signed and attested as umbra's index is, and
+  # only then tagged X.Y.Z, X.Y, X and latest. Its assets and the wheel are
+  # passed on to the GitHub Release as an artifact of their own.
+  penumbra:
+    needs: tag
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ${{ needs.tag.outputs.penumbra }}
+      TAGS: ${{ needs.tag.outputs.penumbra_tags }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: penumbra's wheel
+        run: python3 -m forge release --wheel penumbra-assets
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        id: buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push the image by digest
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/penumbra.Dockerfile
+          build-contexts: wheel=penumbra-assets
+          platforms: linux/amd64,linux/arm64
+          builder: ${{ steps.buildx.outputs.name }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          sbom: false
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.tag.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Contract and start
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: python3 -m forge release --penumbra-image "${IMAGE}@${DIGEST}"
+
+      - name: SBOM
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: >-
+          python3 -m forge release --penumbra-sbom "${IMAGE}@${DIGEST}"
+          sbom.spdx.json
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: >-
+          python3 -m forge image --sign "${IMAGE}@${DIGEST}"
+          --bundle signature.sigstore.json
+
+      - name: Attest the build provenance
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      # Named penumbra-X.Y.Z with its kind's suffix, beside the wheel;
+      # before the tags, so that an asset that fails leaves the image
+      # untagged.
+      - name: Release assets
+        env:
+          PROVENANCE: ${{ steps.provenance.outputs.bundle-path }}
+        run: >-
+          python3 -m forge release --assets penumbra-assets --penumbra
+          --sbom sbom.spdx.json --provenance "${PROVENANCE}"
+          --signature signature.sigstore.json
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: penumbra-assets
+          path: penumbra-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Tag the image
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: python3 -m forge image --tag "${IMAGE}@${DIGEST}" "${TAGS}"
+
+      - name: Verify the tags
+        run: python3 -m forge image --verify "${TAGS}"
+
+  # The GitHub Release of the tag, from the assets and notes of index and
+  # penumbra: the only job that may write the repository's contents. Runs
+  # directly on the runner: it needs only Python 3 and gh.
   github-release:
-    needs: index
+    needs: [index, penumbra]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
@@ -303,6 +436,12 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
+          path: release-assets/
+
+      - name: Download penumbra's release assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: penumbra-assets
           path: release-assets/
 
       - name: Create the GitHub Release

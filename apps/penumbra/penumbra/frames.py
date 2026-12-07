@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Time codes as umbra writes them, and the command line of a task's run.
+
+umbra names a run directory after its frames, ``<first>-<last>``, with
+``x<step>`` after them when the step is not 1 (include/umbra/resume/
+run_directory.h), each time code in fixed notation, the shortest decimal
+that reads back to the same double: ``1``, ``2.5``, ``-5``. penumbra names
+its tasks, and so their run directories, the same way, so that a task's run
+directory is the one ``umbra render`` writes into.
+
+Its frame files carry the frame's number, the whole part padded to four
+digits and the fraction as the shortest text gives it: ``0001``,
+``0012.5`` (include/umbra/render/outputs.h); so do the stats files,
+``stats.<frame>.json``, whose presence says the frame was written in full
+(docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
+"""
+
+from collections.abc import Sequence
+import decimal
+import math
+
+
+def time_code_text(time_code: float) -> str:
+    """Returns a time code as umbra writes it in a run directory's name.
+
+    Args:
+        time_code: The time code.
+
+    Returns:
+        Its shortest round-trip decimal in fixed notation: ``1``, ``2.5``,
+        ``0.1``; ``0`` for negative zero.
+    """
+    if time_code == 0:
+        return "0"
+    if float(time_code).is_integer():
+        return str(int(time_code))
+    return format(decimal.Decimal(repr(float(time_code))), "f")
+
+
+def frames_name(first: float, last: float, step: float) -> str:
+    """Returns the name umbra gives the run directory of a run of frames.
+
+    Args:
+        first: The first time code.
+        last: The last time code.
+        step: The time codes between two frames.
+
+    Returns:
+        ``<first>-<last>``, then ``x<step>`` when step is not 1.
+    """
+    name = f"{time_code_text(first)}-{time_code_text(last)}"
+    if step != 1:
+        name += f"x{time_code_text(step)}"
+    return name
+
+
+def frame_number(frame: float) -> str:
+    """Returns a frame's number as umbra's file names hold it.
+
+    Args:
+        frame: The frame's time code.
+
+    Returns:
+        The whole part, padded to 4 digits, then the fraction as the
+        shortest text gives it: ``0001``, ``0012.5``, ``-005``.
+    """
+    text = time_code_text(frame)
+    point = text.find(".")
+    fraction = "" if point < 0 else text[point:]
+    return f"{math.trunc(frame):04d}{fraction}"
+
+
+def stats_file(frame: float | None) -> str:
+    """Returns the name of the stats file umbra writes for a frame.
+
+    Args:
+        frame: The frame's time code; None for the default time.
+    """
+    if frame is None:
+        return "stats.json"
+    return f"stats.{frame_number(frame)}.json"
+
+
+def render_arguments(
+    scene: str,
+    root: str,
+    settings: str | None,
+    first: float,
+    last: float,
+    step: float,
+) -> list[str]:
+    """Returns the arguments of ``umbra`` that render a task.
+
+    Args:
+        scene: The path of the scene's USD file.
+        root: The root of the run directories.
+        settings: The RenderSettings prim of --settings, if any.
+        first: The task's first time code.
+        last: The task's last time code.
+        step: The time codes between two frames.
+
+    Returns:
+        ``render --frames=<first>..<last> [--step=<step>] [--settings=...]
+        --root=<root> <scene>``.
+    """
+    arguments: list[str] = [
+        "render",
+        f"--frames={time_code_text(first)}..{time_code_text(last)}",
+    ]
+    if step != 1:
+        arguments.append(f"--step={time_code_text(step)}")
+    if settings:
+        arguments.append(f"--settings={settings}")
+    arguments += [f"--root={root}", scene]
+    return arguments
+
+
+def chunks(frames: Sequence[float], size: int) -> list[list[float]]:
+    """Splits frames, in their order, into chunks of consecutive frames.
+
+    Args:
+        frames: The time codes of a job.
+        size: The frames of a chunk, above 0; the last may hold fewer.
+
+    Returns:
+        The chunks, each a list of time codes.
+    """
+    return [list(frames[i : i + size]) for i in range(0, len(frames), size)]
