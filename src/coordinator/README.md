@@ -17,7 +17,13 @@ module but the bridges and the render delegate; it must reach no Hydra
 library, no render delegate and no device's backend, which
 `forge lint --only modules` checks.
 
-Public headers (`include/umbra/coordinator/`):
+Public headers (`include/umbra/coordinator/`). Code outside the module
+includes only `coordinator.h` and `frame_report.h` (`apps/umbra`); the
+others but `products.h` are public so that their tests reach them, since
+a test exercises a module's public interface only (**Testing policy** in
+`CONTRIBUTING.md`), and each of these parts, the ledger of passes, the
+fold of films, the choice of T, the cluster map, is checked apart, where
+a run through `Coordinate` could not reach its edges:
 
 - `coordinator.h`: `Coordinate`, the run of a distributed render with the
   render nodes that connect to it at any time, each accepted only when the

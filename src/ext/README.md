@@ -44,7 +44,10 @@ OpenSubdiv's own API.
 
 The OpenVDB bridge, `umbra::ext::openvdb`, initializes OpenVDB: it
 registers its grid types and logs its version, and turns what OpenVDB
-throws into a `core::Error` (`openvdb.h`).
+throws into a `core::Error` (`openvdb.h`). Nothing in umbra reads a
+volume yet: the bridge stays, and the release image carries OpenVDB,
+ahead of the volumes it will read, so that the library is built, linked
+and initialized by every release meanwhile.
 
 ## Devices
 
@@ -82,6 +85,9 @@ the messages of OSL's shading systems into the log, logs OSL's version,
 and measures the widest batch of shading points OSL can shade on the CPU:
 16 or 8 lanes, or 0 where it shades one point at a time, as on arm64
 (`osl.h`). `apps/umbra` lists that width with the CPU's devices.
+Nothing in umbra compiles or runs a shader yet: the bridge stays, and the
+release image carries OSL, ahead of the materials it will shade, so that
+the library is built, linked and initialized by every release meanwhile.
 
 ## Images and color
 

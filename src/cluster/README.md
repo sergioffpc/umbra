@@ -39,7 +39,10 @@ Public headers (`include/umbra/cluster/`):
   films.
 - `in_memory_transport.h`: the transport in memory, deterministic, which
   never waits; a test closes a connection, or sends nothing, to make a
-  network fail.
+  network fail. No production code includes it: it is public because the
+  tests of other modules, `remote`'s and `coordinator`'s, and the
+  connection benchmark run their coordinators and render nodes over it,
+  and a test reaches a module through its public headers only.
 
 Private headers (`src/cluster/`): `handshake.h`, the greetings and the
 token's challenge, answer and verdict both transports exchange, read and
