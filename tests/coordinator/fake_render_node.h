@@ -413,8 +413,9 @@ class FakeRenderNode {
 
   // Sends a chunk of a film of the first product of frame `frame` that
   // holds `floats` floats: one beyond its film when the film it follows
-  // has fewer left. The chunk's fields cross as protocol.h lays them
-  // out: the product frame's two numbers, then the floats' bytes.
+  // has fewer left. FilmSender never sends more than its film holds, so the
+  // chunk is laid out here, as src/remote/protocol.cc lays it out: the
+  // product frame's two numbers, then the floats' bytes.
   void SendChunk(std::uint32_t frame, std::size_t floats) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
     std::vector<std::byte> payload;

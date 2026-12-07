@@ -37,7 +37,6 @@
 #include "fuzz.h"
 #include "replay_connection.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/frame.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
 #include "umbra/remote/protocol.h"
@@ -66,11 +65,7 @@ std::vector<std::byte> Encode(const T& message) {
   ReplayConnection connection;
   Require(remote::Send(connection, message).has_value(),
           "a decoded message can be sent again");
-  const std::span<const std::byte> sent = connection.sent();
-  Require(sent.size() >= cluster::kFrameHeaderBytes,
-          "a message sent is framed");
-  const std::span<const std::byte> payload =
-      sent.subspan(cluster::kFrameHeaderBytes);
+  const std::span<const std::byte> payload = connection.SentPayload();
   return {payload.begin(), payload.end()};
 }
 

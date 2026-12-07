@@ -36,7 +36,6 @@
 #include <optional>
 #include <print>
 #include <span>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -44,7 +43,6 @@
 #include "fuzz.h"
 #include "handshake.h"
 #include "replay_connection.h"
-#include "umbra/cluster/frame.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"
@@ -218,14 +216,6 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "control-run", run);
 }
 
-// The payload of the last message `connection` recorded, which it recorded
-// alone: what follows its frame's header.
-std::span<const std::byte> LastPayload(const ReplayConnection& connection) {
-  const std::span<const std::byte> sent = connection.sent();
-  Require(sent.size() >= cluster::kFrameHeaderBytes, "a message is framed");
-  return sent.subspan(cluster::kFrameHeaderBytes);
-}
-
 // Writes into `dir`, as `name`, a seed of remote_protocol_fuzzer: the
 // number of `kind`, then `payload`.
 void WriteMessageSeed(const std::filesystem::path& dir, std::string_view name,
@@ -242,7 +232,7 @@ void WriteRemoteSeed(const std::filesystem::path& dir, std::string_view name,
                      MessageKind kind, const T& message) {
   ReplayConnection connection;
   Require(remote::Send(connection, message).has_value(), "a message is sent");
-  WriteMessageSeed(dir, name, kind, LastPayload(connection));
+  WriteMessageSeed(dir, name, kind, connection.SentPayload());
 }
 
 // The figures of a frame of a render node of one device.
@@ -328,7 +318,7 @@ void WriteRemoteSeeds(const std::filesystem::path& dir) {
         std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
     ReplayConnection connection;
     Require(film.SendNext(connection).has_value(), "a film's message is sent");
-    WriteMessageSeed(dir, name, kind, LastPayload(connection));
+    WriteMessageSeed(dir, name, kind, connection.SentPayload());
   }
 }
 

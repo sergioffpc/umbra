@@ -183,10 +183,8 @@ Error Lost(std::string_view message) {
 }
 
 // What was wrong with a message of an accepted render node, which loses
-// that render node and not the run: a message that does not decode, or a
-// film that does not fit its product. Any machine on the network can be a
-// render node of a cluster without a token, so one bad payload must cost
-// its sender alone.
+// that render node and not the run (see Losses and leaving in
+// include/umbra/coordinator/coordinator.h): the reason its loss gives.
 using Fault = std::string;
 
 // One product frame on the coordinator: its ledger of passes, and its
@@ -818,13 +816,14 @@ class FrameRun {
   }
 
   // Acts on the next event among the render nodes, waiting a moment for
-  // one; fails as Members::Next or acting on it does.
+  // one; fails as Members::Next does.
   [[nodiscard]] std::expected<void, Error> Listen() {
     const auto event = members_->Next();
     if (!event.has_value()) {
       return std::unexpected(event.error());
     }
-    return Handle(*event);
+    Handle(*event);
+    return {};
   }
 
   // Acts on what the run was asked: takes the interrupts counted since
@@ -975,10 +974,10 @@ class FrameRun {
   // Acts on `event`: announces the frame to a render node that joined, acts
   // on an accepted one's message, and returns the passes of one lost, or
   // of one whose message is at fault, warning of it.
-  [[nodiscard]] std::expected<void, Error> Handle(const MemberEvent& event) {
+  void Handle(const MemberEvent& event) {
     switch (event.kind) {
       case MemberEvent::Kind::kNone:
-        return {};
+        return;
       case MemberEvent::Kind::kJoined:
         StartTaking(*event.member);
         Retime();
@@ -987,22 +986,23 @@ class FrameRun {
         } else {
           Announce(*event.member);
         }
-        return {};
+        return;
       case MemberEvent::Kind::kLost:
-        UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
-                          event.reason);
-        Gone(*event.member, event.reason, Loss::kLost);
-        return {};
+        Lose(*event.member, event.reason);
+        return;
       case MemberEvent::Kind::kMessage:
         if (auto acted = Act(*event.member, event.received);
             !acted.has_value()) {
-          UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", event.member->Name(),
-                            acted.error());
-          Gone(*event.member, acted.error(), Loss::kLost);
+          Lose(*event.member, acted.error());
         }
-        return {};
+        return;
     }
-    return {};
+  }
+
+  // `member` is lost, as `why` says: warns of it, and has it gone.
+  void Lose(Member& member, std::string_view why) {
+    UMBRA_LOG_WARNING(kCluster, "Lost {}: {}", member.Name(), why);
+    Gone(member, why, Loss::kLost);
   }
 
   // Announces the frame to `member`, which has just joined: it syncs it
