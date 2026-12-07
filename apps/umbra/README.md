@@ -185,14 +185,17 @@ would give, when it would not. On stdout, it prints one line of JSON with
 what it resolved:
 
 ```json
-{"scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
+{"schema":1,"scene":"shot010","settings":"final","directory":"/mnt/renders/shot010/final","frames":[1.0,3.0,5.0]}
 ```
 
-`directory` is `<root>/<scene>/<settings>`, absolute, the parent of the run
-directories (see [Where a render writes](#where-a-render-writes)); `frames`
-are the time codes the render would render, after `--step`, the stage's
-range without `--frames`, and `[null]` for a stage that renders its default
-time alone. A render farm checks a job this way before it queues it.
+`schema` is the version of these fields, 1, under the stats file's rule
+(see [Reporting a render's figures](#reporting-a-renders-figures)): adding
+a field keeps it; renaming or removing one, or changing what it holds,
+bumps it. `directory` is `<root>/<scene>/<settings>`, absolute, the parent
+of the run directories (see [Where a render writes](#where-a-render-writes));
+`frames` are the time codes the render would render, after `--step`, the
+stage's range without `--frames`, and `[null]` for a stage that renders its
+default time alone. A render farm checks a job this way before it queues it.
 
 ## Making a movie
 

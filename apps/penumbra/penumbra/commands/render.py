@@ -14,7 +14,8 @@
 3. runs ``umbra render --dry-run`` in it, with the farm's mounts, which
    checks the render as umbra would and says its scene, settings, the
    parent of its run directories and its time codes; a refusal is umbra's,
-   with its message;
+   with its message, and a line of a schema other than DRY_RUN_SCHEMA is
+   refused, since its fields may mean something else;
 4. splits the time codes into tasks of --chunk consecutive frames, each
    named as umbra names its run directory, ``<a>-<b>`` or
    ``<a>-<b>x<step>``;
@@ -49,6 +50,13 @@ from penumbra.commands import run_directory
 
 # How often --wait asks the engine for the job's state, in seconds.
 POLL = 2.0
+
+# The version of the fields of umbra render --dry-run's line that penumbra
+# reads (apps/umbra/README.md, "Checking a render without rendering it"):
+# the line is one of the formats that outlive a build
+# (docs/adr/0057-the-protocol-has-no-version-of-its-own.md), since a job's
+# image may hold another release of umbra than penumbra's.
+DRY_RUN_SCHEMA = 1
 
 
 class LocalPodman:
@@ -207,6 +215,26 @@ def dry_run_arguments(
     return [*command, f"--root={root}", scene]
 
 
+def read_dry_run(stdout: str) -> dict:
+    """Returns the line umbra render --dry-run printed, as an object.
+
+    Raises:
+        common.CommandError: The line is of another schema than
+            DRY_RUN_SCHEMA, or says none, as an umbra before the field did.
+    """
+    resolved = json.loads(stdout)
+    schema = resolved.get("schema") if isinstance(resolved, dict) else None
+    if schema != DRY_RUN_SCHEMA:
+        said = "no schema" if schema is None else f"schema {schema}"
+        raise common.CommandError(
+            common.EXIT_USAGE,
+            f"the job's image prints a dry-run of {said}, and this penumbra"
+            f" reads schema {DRY_RUN_SCHEMA}: render it with an image of"
+            " penumbra's release",
+        )
+    return resolved
+
+
 def tasks_of(
     resolved: dict, step: float, chunk: int
 ) -> list[tuple[models.TaskSubmission, list[float]]]:
@@ -290,7 +318,7 @@ def render(arguments: argparse.Namespace) -> int:
             common.EXIT_USAGE,
             "umbra refuses the job: " + checked.stderr.strip(),
         )
-    resolved = json.loads(checked.stdout)
+    resolved = read_dry_run(checked.stdout)
     step = float(arguments.step) if arguments.step else 1.0
     queued, resumes, completed = classify(
         tasks_of(resolved, step, arguments.chunk)

@@ -476,9 +476,16 @@ std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
   return time_codes;
 }
 
+// The version of the fields of the line `umbra render --dry-run` prints,
+// which the README documents and penumbra checks: a format that outlives a
+// build, since penumbra reads the line of whichever build a job's image
+// holds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+constexpr int kDryRunSchema = 1;
+
 // The line `umbra render --dry-run` prints for `run` of `request`: the
-// scene's name, the settings' name, the settings' directory, absolute, and
-// the time codes it would render, null for the default time.
+// version of its fields, the scene's name, the settings' name, the
+// settings' directory, absolute, and the time codes it would render, null
+// for the default time.
 ext::json::Value DryRunLine(const RenderRequest& request,
                             const ResolvedRun& run) {
   ext::json::Array frames;
@@ -494,6 +501,7 @@ ext::json::Value DryRunLine(const RenderRequest& request,
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
   return ext::json::Object{
+      {.name = "schema", .value = kDryRunSchema},
       {.name = "scene", .value = std::move(scene)},
       {.name = "settings", .value = run.settings},
       {.name = "directory", .value = directory.lexically_normal().string()},

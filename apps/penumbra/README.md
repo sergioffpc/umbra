@@ -146,7 +146,8 @@ frames and where they go, `--frames`, `--step`, `--settings` and
   `umbra render --dry-run` in it (see
   [Checking a render without rendering it](../umbra/README.md#checking-a-render-without-rendering-it)):
   a scene, settings or frames that umbra refuses refuse the job, with
-  umbra's message;
+  umbra's message, and so does an image whose umbra prints that line in
+  another `schema` than this penumbra reads;
 - splits the frames into tasks of `--chunk` frames, 1 by default, named
   as umbra names their run directories, `1-8`, `9-16`, …, or `1-15x2`
   with a step;
