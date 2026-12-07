@@ -443,7 +443,11 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   whole passes only,
   so a render node whose batches outlast T sends one per batch; and once
   every device has left the product frame, what they handed over since
-  goes at once, as its last film.
+  goes at once, as its last film. A product frame's partial films and
+  render buffers outlive every film of them in flight: a run that ends,
+  its coordinator lost or gone, still waits for the film being sent, whose
+  send its closed connection ends at once, before the frame frees them
+  (`FrameFeeds::Finished`, `src/remote/render_node.cc`).
 - **The protocol** (`include/umbra/remote/protocol.h`), under protocol
   version 3, carries the run, the frames, the blocks, each with its T, and
   the partial films, each film's planes in chunks; no scene crosses it.

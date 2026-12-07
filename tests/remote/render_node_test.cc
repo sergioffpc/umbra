@@ -189,6 +189,9 @@ struct DeviceWatch {
   std::uint32_t held_wait = 0;
   // The passes it has rendered so far.
   std::atomic<std::uint32_t> rendered{0};
+  // Whether the stage is done with its product's partial films and render
+  // buffer, which the render delegate then frees.
+  std::atomic<bool> finished{false};
 };
 
 // A stage of one product, /Render/product, whose one device renders
@@ -292,6 +295,9 @@ class FakeStage final : public NodeStage {
       rendered = hand_off.AtTheEnd(kFloats, copy);
     }
     passes_->Finished(0);
+    // Its partial films and render buffer are done with from here: the
+    // render delegate frees them.
+    watch_->finished = true;
     return rendered;
   }
 
@@ -328,6 +334,130 @@ class FakeStage final : public NodeStage {
   Frame committed_;
 };
 
+// What holds the render node's writes of a held connection: once armed,
+// its next write waits until the test releases it, whatever happens to
+// the connection meanwhile, as a send stalled in the kernel does.
+class WriteHold {
+ public:
+  // Holds the render node's next write.
+  void Arm() {
+    const std::scoped_lock lock(mutex_);
+    armed_ = true;
+  }
+
+  // Waits until a write is held; whether one was within `timeout`.
+  bool AwaitHeld(std::chrono::milliseconds timeout) {
+    std::unique_lock lock(mutex_);
+    return changed_.wait_for(lock, timeout, [this] { return held_; });
+  }
+
+  // Lets the write held, and every later one, go.
+  void Release() {
+    {
+      const std::scoped_lock lock(mutex_);
+      released_ = true;
+    }
+    changed_.notify_all();
+  }
+
+  // Called by each write: waits while it is the one held.
+  void Pass() {
+    std::unique_lock lock(mutex_);
+    if (!armed_ || released_) {
+      return;
+    }
+    held_ = true;
+    changed_.notify_all();
+    changed_.wait(lock, [this] { return released_; });
+  }
+
+ private:
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  bool armed_ = false;
+  bool held_ = false;
+  bool released_ = false;
+};
+
+// The bytes one end of a held connection has written, for the other.
+struct HeldPipe {
+  std::mutex mutex;
+  std::vector<std::byte> bytes;
+  bool closed = false;
+};
+
+// One end of a connection in memory, as cluster::MakeConnectionPair's,
+// whose writes `hold`, if any, may hold.
+class HeldConnection final : public cluster::Connection {
+ public:
+  HeldConnection(std::shared_ptr<HeldPipe> outgoing,
+                 std::shared_ptr<HeldPipe> incoming,
+                 WriteHold* UMBRA_NULLABLE hold)
+      : outgoing_(std::move(outgoing)),
+        incoming_(std::move(incoming)),
+        hold_(hold) {}
+  HeldConnection(const HeldConnection&) = delete;
+  HeldConnection& operator=(const HeldConnection&) = delete;
+  HeldConnection(HeldConnection&&) = delete;
+  HeldConnection& operator=(HeldConnection&&) = delete;
+  ~HeldConnection() override { Shut(); }
+
+ private:
+  std::expected<std::size_t, core::Error> WriteSome(
+      std::span<const std::byte> bytes, Flush /*flush*/) override {
+    if (hold_ != nullptr) {
+      hold_->Pass();
+    }
+    const std::scoped_lock lock(outgoing_->mutex);
+    if (outgoing_->closed) {
+      return std::unexpected(
+          core::Error(core::ErrorCode::kUnavailable, "the connection closed"));
+    }
+    outgoing_->bytes.insert(outgoing_->bytes.end(), bytes.begin(), bytes.end());
+    return bytes.size();
+  }
+
+  std::expected<Chunk, core::Error> ReadSome(
+      std::span<std::byte> into, std::chrono::nanoseconds /*wait*/) override {
+    const std::scoped_lock lock(incoming_->mutex);
+    if (incoming_->bytes.empty()) {
+      return Chunk{
+          .stream = incoming_->closed ? Stream::kEnded : Stream::kQuiet,
+          .bytes = 0};
+    }
+    const std::size_t count = std::min(incoming_->bytes.size(), into.size());
+    std::ranges::copy(std::span(incoming_->bytes).first(count), into.begin());
+    incoming_->bytes.erase(
+        incoming_->bytes.begin(),
+        incoming_->bytes.begin() + static_cast<std::ptrdiff_t>(count));
+    return Chunk{.stream = Stream::kBytes, .bytes = count};
+  }
+
+  void Shut() override {
+    {
+      const std::scoped_lock lock(outgoing_->mutex);
+      outgoing_->closed = true;
+    }
+    const std::scoped_lock lock(incoming_->mutex);
+    incoming_->closed = true;
+    incoming_->bytes.clear();
+  }
+
+  std::shared_ptr<HeldPipe> outgoing_;
+  std::shared_ptr<HeldPipe> incoming_;
+  WriteHold* UMBRA_NULLABLE hold_;
+};
+
+// A connection in memory whose render node's writes `hold` may hold.
+cluster::ConnectionPair HeldConnectionPair(WriteHold& hold) {
+  auto up = std::make_shared<HeldPipe>();
+  auto down = std::make_shared<HeldPipe>();
+  return {
+      .render_node = std::make_unique<HeldConnection>(up, down, &hold),
+      .coordinator = std::make_unique<HeldConnection>(down, up, nullptr),
+  };
+}
+
 // A partial film as the coordinator receives it: the passes its means
 // average, and the means.
 struct Film {
@@ -345,14 +475,14 @@ struct Message {
 // The coordinator the test plays, and the render node it serves, of
 // `devices` devices, on a thread of its own, whose stage renders as
 // `rendering` says; T is `film_interval` in every block it is handed,
-// unless the test says otherwise.
+// unless the test says otherwise. They talk over `pair`, in memory.
 class RenderNodeRun {
  public:
   RenderNodeRun(std::uint32_t devices, Rendering rendering,
                 std::chrono::milliseconds film_interval, bool gated = false,
-                std::uint32_t frames = 1)
+                std::uint32_t frames = 1,
+                cluster::ConnectionPair pair = cluster::MakeConnectionPair())
       : gate_(!gated), film_interval_(film_interval), frames_(frames) {
-    cluster::ConnectionPair pair = cluster::MakeConnectionPair();
     coordinator_ = std::move(pair.coordinator);
     link_.session = 1;
     link_.control = std::move(pair.render_node);
@@ -612,6 +742,11 @@ class RenderNodeRun {
 
   // What the stage's device does and counts.
   [[nodiscard]] DeviceWatch& watch() { return watch_; }
+
+  // The coordinator's end of the connection.
+  [[nodiscard]] cluster::Connection* coordinator() {
+    return coordinator_.get();
+  }
 
   // The clock the render node and its stage read.
   [[nodiscard]] ManualClock& clock() { return clock_; }
@@ -1052,6 +1187,42 @@ TEST(RenderNodeTest, LeavesOnStopOnceItsFilmsAreSent) {
   EXPECT_EQ(left->figures->devices.front().name, "cpu0");
   run.Close();
   EXPECT_EQ(run.Ended(), RunEnd::kLeft);
+}
+
+// A run that ends while a partial film is being sent waits for the send
+// to end before it frees what the film is sent from: the product's
+// partial films and render buffers, which the films' thread reads in
+// place. Here the coordinator closes the connection while the film's
+// first write is held, as a send stalled in the kernel is, and the stage
+// is not done with its product until that write is let go.
+TEST(RenderNodeTest, ARunThatEndsWhileAFilmGoesWaitsForItsSend) {
+  WriteHold hold;
+  RenderNodeRun run(
+      1,
+      {.samples = 4, .batch = 1, .pass_time = std::chrono::milliseconds(400)},
+      std::chrono::milliseconds(10000), false, 1, HeldConnectionPair(hold));
+  run.watch().hands_over_waiting = true;
+  run.Start();
+  ASSERT_EQ(run.NextOf(MessageKind::kBlockRequest, kPatience).kind,
+            MessageKind::kBlockRequest);
+  run.Hand(0, 2);
+  // The device waits for passes once it has rendered both, and hands its
+  // film over: the film is due.
+  ASSERT_EQ(run.NextOf(MessageKind::kFilmReady, kPatience).kind,
+            MessageKind::kFilmReady);
+  hold.Arm();
+  ASSERT_TRUE(
+      Send(*run.coordinator(), FilmGrant{.product = {.frame = 0, .product = 0}})
+          .has_value());
+  ASSERT_TRUE(hold.AwaitHeld(kPatience)) << "the film was not sent";
+
+  run.Close();
+  std::this_thread::sleep_for(kQuiet);
+  EXPECT_FALSE(run.watch().finished)
+      << "the product's films were freed while one was being sent";
+  hold.Release();
+  EXPECT_EQ(run.Ended(), RunEnd::kCoordinatorLost);
+  EXPECT_TRUE(run.watch().finished);
 }
 
 // A render node that hears nothing from its coordinator for kSilence of
