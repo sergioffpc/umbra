@@ -1,5 +1,7 @@
 # Opacity is decided in traversal by a presence program
 
+It is decided and not built: every surface is opaque to every ray.
+
 Leaves, hair cards and fences are often flat cards with an opacity texture
 that cuts their shape out. `UsdPreviewSurface`'s `opacity` with
 `opacityThreshold`, and OpenPBR's `geometry_opacity`, say where a ray

@@ -5,6 +5,8 @@ docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
 which a sample pass is one sample of every pixel, and settles what it left
 to a later decision: how pixels stop once they have converged (#233).
 
+It is decided and not built: every pixel takes every pass of its product.
+
 Adaptive sampling stops sampling a pixel once its estimate has converged, so
 that samples go where the image is still noisy. Whether a pixel has
 converged depends on the samples it holds. If each device, or each render

@@ -1,5 +1,7 @@
 # Gaussian splats are captured light
 
+It is decided and not built: umbra renders no Gaussian splat field.
+
 A Gaussian splat field (`UsdVolParticleField3DGaussianSplat`, #602)
 reconstructs a real place from photographs: millions of small elliptical
 Gaussians, each with an opacity and a color that varies with the direction

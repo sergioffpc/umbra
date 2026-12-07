@@ -5,6 +5,9 @@ which decides that light is transported as spectra, sampled per
 wavelength, and leaves open how many wavelengths a path carries and how
 they are weighted.
 
+It is decided and not built: the integrator is a placeholder that
+shades no light (README, "Status").
+
 A path that carries one wavelength estimates one point of the spectrum per
 sample: a pixel's color then converges far more slowly than its brightness,
 and the image shows color noise. Carrying several wavelengths along the

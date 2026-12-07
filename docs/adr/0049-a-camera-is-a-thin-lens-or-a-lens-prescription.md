@@ -4,6 +4,9 @@ This decision revises
 docs/adr/0016-subdivision-surfaces-are-diced-in-the-sync.md on how a
 length on screen is measured.
 
+It is decided and not built: umbra's camera is a pinhole, an orthographic
+camera or a thin lens, and none of the six issues below is.
+
 umbra's camera is a thin lens: an ideal lens with an aperture and a focus
 distance, whose rays start on a disc and focus on a plane parallel to the
 film. Six issues widen it:
