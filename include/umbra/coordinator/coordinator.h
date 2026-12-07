@@ -201,8 +201,9 @@ namespace umbra::coordinator {
 using FrameWriting = std::function<void(std::uint32_t frame)>;
 
 // Called on the coordinator's thread with the report of each frame, once
-// the frame is over, in the order of the frames: what its
-// `stats.<frame>.json` is written from.
+// the frame is over, every product of it in its file, in the order of the
+// frames: what its `stats.<frame>.json` is written from. Never called for a
+// frame that could not be written.
 using FrameEnded = std::function<void(const FrameReport& report)>;
 
 // Whether render nodes may join a run from a cluster (--cluster).
@@ -368,7 +369,10 @@ struct RunFigures {
 // writes its checkpoint every interval; a run asked to suspend writes it
 // and ends, a run that completes or is cancelled deletes it, and a run
 // that loses its last render node without a cluster writes it, and then
-// fails, as Checkpoints, suspend, cancel and resume above says.
+// fails, as Checkpoints, suspend, cancel and resume above says. A run
+// whose frame cannot be denoised or written fails with that error as soon
+// as the write fails, the frame after it given up, and writes the
+// checkpoint of the frame that failed first, so that it resumes there.
 // `clock` times the films' rates and costs, the render nodes' liveness and
 // the checkpoints' interval. Logs at debug each render node's T as it
 // changes, and at

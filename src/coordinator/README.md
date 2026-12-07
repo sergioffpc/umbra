@@ -32,7 +32,8 @@ Public headers (`include/umbra/coordinator/`):
   nodes lost or that leave, whose passes are handed out again, the run
   waiting for another once it has none with a cluster, failing without;
   the run's checkpoint, written from its own films every interval, as it
-  suspends and as it loses its last render node without a cluster, a
+  suspends, as it loses its last render node without a cluster and as a
+  frame cannot be written, which fails the run at once, a
   suspend that stops every render node, a cancel, and the resume of a run
   from its checkpoint (`RunCheckpoints`, `RunRequest::control`); the
   figures of what it folded, of the render nodes that joined, and

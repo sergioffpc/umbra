@@ -42,6 +42,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <memory>
@@ -1406,6 +1407,91 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
   }
   EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
   for (const int frame : {1, 2}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
+  }
+}
+
+// A frame whose write fails ends the run with the write's error while the
+// next frame renders, and is not reported as written. It stays the run's
+// to resume: the checkpoint holds it, the product written before the
+// failure with no pass, its films the next frame's by then, and the one
+// that failed folded whole. The same run again then writes every frame.
+TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  // Where the first frame's second product goes, a directory that holds a
+  // file by the time it is written: nothing is renamed over it.
+  const std::filesystem::path blocked = out / "aux.0001.exr";
+  {
+    cluster::InMemoryNetwork network;
+    SteppedClock clock;
+    TestRenderNode node(network, (*local)->directory() / "node",
+                        clock.AsClock());
+    std::vector<std::uint32_t> ended;
+    const auto figures =
+        Coordinate(network,
+                   {
+                       .scene = (*local)->scene().string(),
+                       .settings = {},
+                       .directory = out.string(),
+                       .frames = {1.0, 2.0, 3.0},
+                       .display = nullptr,
+                       .writing =
+                           [&blocked](std::uint32_t frame) {
+                             if (frame == 0) {
+                               std::filesystem::create_directories(blocked);
+                               std::ofstream(blocked / "held") << "held";
+                             }
+                           },
+                       .frame_ended =
+                           [&ended](const FrameReport& report) {
+                             ended.push_back(report.frame);
+                           },
+                       .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                       .control = nullptr,
+                   },
+                   StillClock());
+    EXPECT_NE(node.Join(), remote::RunEnd::kRunEnded);
+    ASSERT_FALSE(figures.has_value());
+    EXPECT_TRUE(figures.error().message().contains("aux.0001.exr"))
+        << figures.error().message();
+    EXPECT_TRUE(ended.empty()) << "frame " << ended.front() << " reported";
+
+    const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
+    ASSERT_TRUE(stored.has_value()) << stored.error().message();
+    ASSERT_EQ(stored->frames.size(), 1U);
+    EXPECT_EQ(stored->frames.front().frame, 1.0);
+    ASSERT_EQ(stored->frames.front().products.size(), 2U);
+    EXPECT_EQ(stored->frames.front().products.front().ranges.passes(), 0U);
+    EXPECT_EQ(stored->frames.front().products.back().ranges.passes(), 3U);
+  }
+
+  std::filesystem::remove_all(blocked);
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "again",
+                      clock.AsClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .frames = {1.0, 2.0, 3.0},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                     .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                     .control = nullptr,
+                 },
+                 StillClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
+  for (const int frame : {1, 2, 3}) {
     ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }

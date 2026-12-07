@@ -756,6 +756,8 @@ render node for one.
                  the frame before written ─► write `checkpoint`
    last render node gone, no cluster ─► the frame before written
      ─► write `checkpoint` ─► the run fails, resumable
+   the frame before could not be written ─► write `checkpoint`, of that
+     frame ─► the run fails, resumable
    interval past, the frame before written whole ─► copy each product's
      current film and its folded ranges ─► checkpoints' thread
      (src/coordinator/checkpoints.h) writes `checkpoint` while the
@@ -792,6 +794,17 @@ holds one frame, the current one: a periodic one due while the frame before
 is written waits for the write to end, and the checkpoints of a suspend and
 of a run without render nodes are written once it has. A product whose
 films the write still held holds no pass then, or its resumed checkpoint's.
+A frame is thus in its files or in the checkpoint, and a write that fails
+keeps it so: the write's thread frees a product's films only once the
+product is in its file, so no periodic checkpoint of the next frame
+replaces the last, the coordinator finds the failure at its next round,
+reports no such frame, and ends the run with the write's error, having
+written the checkpoint of the frame that failed (`FrameWrite::Unwritten`,
+`src/coordinator/coordinator.cc`). In it the products written before the
+failure hold no pass, their films the next frame's by then, and are
+rendered again; the product that failed and those after it hold their
+films, folded whole, and are only written. What the next frame had
+rendered is given up.
 `resume` (`include/umbra/resume/checkpoint_file.h`) writes the parts
 through `ext::oiio`, beside the last and renamed over it, with the run's
 identity in every header: umbra's version and commit, the scene and
