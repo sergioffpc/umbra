@@ -644,7 +644,11 @@ libraries it uses itself. The child runs `umbra join`'s entry point
 (`apps/umbra/commands/join.h`), given the coordinator's loopback
 endpoint instead of a cluster to search, with the options already read,
 `-q` and `UMBRA_LOG` among them; it closes its copies of the parent's
-sockets. It ignores the signals a terminal sends to its foreground process
+sockets. It waits for its welcome as long as its parent lives, not
+`kHandshakeTimeout`: the parent starts accepting only once it has read the
+stage's plan and begun the run, which a large stage makes slow, and a
+parent that ends first closes its listening socket, which resets the
+connection waiting there. It ignores the signals a terminal sends to its foreground process
 group, which reach the coordinator too: the coordinator alone decides
 whether the run suspends or cancels, and tells the render node as it tells
 any. It writes on the inherited stderr what a standalone render node
@@ -810,7 +814,7 @@ keeps it so: the write's thread frees a product's films only once the
 product is in its file, so no periodic checkpoint of the next frame
 replaces the last, the coordinator finds the failure at its next round,
 reports no such frame, and ends the run with the write's error, having
-written the checkpoint of the frame that failed (`FrameWrite::Unwritten`,
+written the checkpoint of the frame that failed (`FrameWrite::CheckpointOfFailed`,
 `src/coordinator/coordinator.cc`). In it the products written before the
 failure hold no pass, their films the next frame's by then, and are
 rendered again; the product that failed and those after it hold their

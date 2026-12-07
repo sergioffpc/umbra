@@ -86,11 +86,13 @@ std::expected<std::unique_ptr<Connection>, Error> Dial(
   return connection;
 }
 
-// Opens a connection to `coordinator`, greets it with `hello` and proves
-// `token` to it, giving the connection and the session id of its welcome.
+// Opens a connection to `coordinator`, greets it with `hello`, waits at
+// most `welcome_wait` for its welcome, and proves `token` to it, giving the
+// connection and the session id of the welcome.
 std::expected<std::pair<std::unique_ptr<Connection>, std::uint32_t>, Error>
 OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
-            const std::optional<ClusterToken>& token) {
+            const std::optional<ClusterToken>& token,
+            std::chrono::milliseconds welcome_wait) {
   auto connection = Dial(coordinator);
   if (!connection.has_value()) {
     return std::unexpected(connection.error());
@@ -99,7 +101,7 @@ OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
       !sent.has_value()) {
     return std::unexpected(sent.error());
   }
-  const auto session = AwaitWelcome(**connection, hello, kHandshakeTimeout);
+  const auto session = AwaitWelcome(**connection, hello, welcome_wait);
   if (!session.has_value()) {
     return std::unexpected(session.error());
   }
@@ -272,7 +274,7 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
                                  .session = 0,
                                  .build = build_,
                              },
-                             token_);
+                             token_, welcome_wait_);
   if (!control.has_value()) {
     return failed(control.error());
   }

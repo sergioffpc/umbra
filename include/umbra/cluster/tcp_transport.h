@@ -164,12 +164,17 @@ class TcpListener final : public Listener {
 class TcpDialer final : public Dialer {
  public:
   // A dialer that speaks protocol `version`, kProtocolVersion but in a
-  // check of the refusal of another, and holds `token`, or none.
+  // check of the refusal of another, and holds `token`, or none; it waits
+  // at most `welcome_wait` for the coordinator's welcome.
   explicit TcpDialer(std::uint32_t version = kProtocolVersion,
-                     std::optional<ClusterToken> token = std::nullopt)
-      : version_(version), token_(std::move(token)) {}
+                     std::optional<ClusterToken> token = std::nullopt,
+                     std::chrono::milliseconds welcome_wait = kHandshakeTimeout)
+      : version_(version),
+        token_(std::move(token)),
+        welcome_wait_(welcome_wait) {}
 
-  // See Dialer. The connection must connect within kHandshakeTimeout.
+  // See Dialer. The connection must connect within kHandshakeTimeout, and
+  // be welcomed within the dialer's wait.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) override;
 
@@ -181,6 +186,8 @@ class TcpDialer final : public Dialer {
   // The cluster token it proves it holds, and the coordinator must prove
   // it holds too; none for a cluster open to any machine.
   std::optional<ClusterToken> token_;
+  // The longest it waits for the coordinator's welcome.
+  std::chrono::milliseconds welcome_wait_ = kHandshakeTimeout;
 };
 
 }  // namespace umbra::cluster

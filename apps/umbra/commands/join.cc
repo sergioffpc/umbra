@@ -86,6 +86,14 @@ extern "C" void RequestStop(int /*signal*/) { stop_requested.store(true); }
 // How often the watcher of a run looks for a stop request.
 constexpr std::chrono::milliseconds kStopPoll{50};
 
+// How long the render node of `umbra render`'s fork waits for its parent's
+// welcome: as long as the parent lives, in effect. The parent greets it
+// only once it starts accepting, after reading the stage's plan, which a
+// large stage makes slower than kHandshakeTimeout; a parent that fails or
+// ends first closes its listening socket, which resets the connection
+// waiting there and ends the wait at once.
+constexpr std::chrono::milliseconds kForkedWelcomeWait = std::chrono::hours(24);
+
 // Has SIGINT and SIGTERM stop the render node, once each: a second one,
 // while it leaves a run, ends it at once, as the default action does.
 // Without SA_RESTART, a signal interrupts the search's wait, which then
@@ -460,7 +468,11 @@ int ServeForkedRenderNode(std::string_view devices,
   if (!host.has_value()) {
     return Failure(host.error());
   }
-  cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
+  // Its parent greets it once it starts accepting, which it may do only
+  // after opening the stage: the welcome is waited for as long as the
+  // parent lives, which a reset connection says.
+  cluster::TcpDialer dialer(cluster::kProtocolVersion, token,
+                            kForkedWelcomeWait);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
     // Its coordinator stopped before its run started, which it says
