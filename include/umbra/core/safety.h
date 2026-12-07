@@ -3,10 +3,20 @@
 //
 // Safety annotation macros. They give clang the information its lifetime,
 // nullability, thread-safety and buffer-usage analyses need; the warnings
-// those analyses emit are errors (see cmake/UmbraSafety.cmake).
+// those analyses emit are errors (see cmake/UmbraSafety.cmake). Beside them,
+// the assertions check at run time the invariants no type and no analysis
+// can see, those that hold between structures, and end the process when
+// one breaks (docs/adr/0057-invariants-no-type-expresses-are-asserted.md).
 
 #ifndef UMBRA_CORE_SAFETY_H_
 #define UMBRA_CORE_SAFETY_H_
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <source_location>
+#include <string_view>
 
 // Lifetimes.
 
@@ -76,5 +86,126 @@
 // sound.
 #define UMBRA_UNSAFE_BUFFER_BEGIN _Pragma("clang unsafe_buffer_usage begin")
 #define UMBRA_UNSAFE_BUFFER_END _Pragma("clang unsafe_buffer_usage end")
+
+// Invariants.
+//
+// An invariant that no type expresses, and whose violation would corrupt
+// state silently, is asserted where it lives, with a sentence that says why
+// it always holds: UMBRA_ASSERT(condition, "why it always holds"). The
+// criterion, and what is not asserted (input and failures of the system,
+// which stay std::expected), are in CONTRIBUTING.md, "Invariants".
+//
+// A broken assertion writes one line on stderr, then abort()s, so that the
+// crash report of apps/umbra/crash_report.h follows it with the stack:
+//
+//   fatal: invariant broken: <why> (<condition>), at <file>:<line> in <f>
+//
+// with <f> the function it stands in. The line is written straight to the
+// C library's stderr, which is unbuffered, not through the log
+// (include/umbra/core/log.h): an invariant may break where the log's own
+// lock is held, or in a module that links no log, such as the GPU module,
+// and nothing is formatted, so nothing is allocated.
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::core::safety_internal {
+
+// Writes `text` on stderr.
+inline void WriteError(std::string_view text) {
+  // SAFETY: fwrite reads text.size() bytes from text.data(), which the
+  // view holds.
+  UMBRA_UNSAFE_BUFFER_BEGIN
+  // A write that fails leaves the abort that follows to say it.
+  static_cast<void>(std::fwrite(text.data(), 1, text.size(), stderr));
+  UMBRA_UNSAFE_BUFFER_END
+}
+
+// Writes `number`, in decimal, on stderr: a source line, without a format
+// that may allocate.
+inline void WriteDecimal(std::uint_least32_t number) {
+  // The 10 digits of the largest 32-bit number, filled from the last.
+  std::array<char, 10> digits{};
+  // The index of the first digit written; 0 has one digit too.
+  std::size_t first = digits.size();
+  while (first > 0) {
+    --first;
+    digits.at(first) = static_cast<char>('0' + (number % 10));
+    number /= 10;
+    if (number == 0) {
+      break;
+    }
+  }
+  WriteError(std::string_view(digits.data(), digits.size()).substr(first));
+}
+
+// Writes the line of a broken assertion, `what` and `why` of the code at
+// `where`, with the text of its `condition` unless empty, and ends the
+// process with abort(). Declared nonblocking, as the hot path's functions
+// are (docs/adr/0003-no-allocations-on-the-hot-path.md), so that
+// UMBRA_DEBUG_ASSERT may stand in them: the stdio it calls may block,
+// but only as the process ends, past any real-time guarantee.
+[[noreturn]] inline void Abort(std::string_view what, std::string_view why,
+                               std::string_view condition,
+                               std::source_location where)
+    [[clang::nonblocking]] {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wfunction-effects"
+  WriteError("fatal: ");
+  WriteError(what);
+  WriteError(why);
+  if (!condition.empty()) {
+    WriteError(" (");
+    WriteError(condition);
+    WriteError(")");
+  }
+  WriteError(", at ");
+  WriteError(where.file_name());
+  WriteError(":");
+  WriteDecimal(where.line());
+  WriteError(" in ");
+  WriteError(where.function_name());
+  WriteError("\n");
+  // abort() without <cstdlib>, whose POSIX types would reach every file
+  // that includes this header as if they came from it.
+  __builtin_abort();
+#pragma clang diagnostic pop
+}
+
+}  // namespace umbra::core::safety_internal
+
+UMBRA_ASSUME_NONNULL_END
+
+// NOLINTBEGIN(cppcoreguidelines-macro-usage): an assertion names its
+// condition's text and its caller's line, and the debug one must not
+// evaluate its condition in Release, which a function cannot do.
+
+// Checks `condition`, an invariant no type expresses, in every build;
+// `why`, a string literal, says why it always holds. Not on the hot path:
+// use UMBRA_DEBUG_ASSERT there.
+#define UMBRA_ASSERT(condition, why)                        \
+  ((condition) ? void()                                     \
+               : ::umbra::core::safety_internal::Abort(     \
+                     "invariant broken: ", why, #condition, \
+                     std::source_location::current()))
+
+// UMBRA_ASSERT for the hot path, whose cost a Release build cannot pay
+// (docs/adr/0003-no-allocations-on-the-hot-path.md): in Release, its
+// condition is type-checked but never evaluated, and nothing is checked.
+// It may stand in a nonblocking function.
+#ifdef NDEBUG
+#define UMBRA_DEBUG_ASSERT(condition, why) \
+  (false ? UMBRA_ASSERT(condition, why) : void())
+#else
+#define UMBRA_DEBUG_ASSERT(condition, why) UMBRA_ASSERT(condition, why)
+#endif
+
+// Marks the end of an exhaustive switch, which no value reaches; `why`, a
+// string literal, says why. Reached, it ends the process as a broken
+// UMBRA_ASSERT does, in every build.
+#define UMBRA_UNREACHABLE(why)                                    \
+  ::umbra::core::safety_internal::Abort("unreachable: ", why, "", \
+                                        std::source_location::current())
+
+// NOLINTEND(cppcoreguidelines-macro-usage)
 
 #endif  // UMBRA_CORE_SAFETY_H_
