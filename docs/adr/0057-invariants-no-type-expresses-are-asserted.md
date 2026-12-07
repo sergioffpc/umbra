@@ -72,6 +72,19 @@ links, may use them.
   what the types already say, and the few that matter would drown among
   them.
 
+## What is not asserted yet
+
+Two invariants of 0.2.1's bugs are kept otherwise, or not yet:
+
+- A run without a cluster has a render node in it, joining it, or on its
+  way (#647). Whether one is on its way depends on another process, so it
+  stays a failure of the run, which the coordinator reports when the
+  render node it started has ended without joining.
+- `ProductPasses::Finished` once per `Rendering`. The render node names a
+  product by its index alone, which the frame syncing ahead shares with
+  the frame rendering, so a second `Finished` cannot be told from the
+  first of another frame without naming the frame.
+
 ## Consequences
 
 - A broken invariant ends a run, its render node or its coordinator,

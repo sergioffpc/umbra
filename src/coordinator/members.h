@@ -252,9 +252,10 @@ class Members {
   void Watch(const std::stop_token& stop);
 
   cluster::Listener* listener_;
+  // Whether Begin has been called.
+  enum class Begun : std::uint8_t { kNo, kYes };
   // Whether Begin has given the run, which Next sends to each render node:
   // without it, a render node would be sent an empty run.
-  enum class Begun : std::uint8_t { kNo, kYes };
   Begun begun_ = Begun::kNo;
   remote::RunMessage run_;
   render::StageIdentity identity_;

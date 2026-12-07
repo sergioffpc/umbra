@@ -103,15 +103,18 @@
 // with <f> the function it stands in. The line is written straight to the
 // C library's stderr, which is unbuffered, not through the log
 // (include/umbra/core/log.h): an invariant may break where the log's own
-// lock is held, or in a module that links no log, such as the GPU module,
-// and nothing is formatted, so nothing is allocated.
+// lock is held, or in a module that links no log, such as the GPU module and
+// the bridges, and nothing is formatted, so nothing is allocated. The line
+// goes in pieces, so two threads that break invariants at once may mix
+// theirs; the first abort ends the process.
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::core::safety_internal {
 
-// Writes `text` on stderr.
-inline void WriteError(std::string_view text) {
+// Writes `text` on stderr as it is, at once: stderr is unbuffered, so it is
+// out before the abort that follows.
+inline void WriteStderr(std::string_view text) {
   // SAFETY: fwrite reads text.size() bytes from text.data(), which the
   // view holds.
   UMBRA_UNSAFE_BUFFER_BEGIN
@@ -121,7 +124,8 @@ inline void WriteError(std::string_view text) {
 }
 
 // Writes `number`, in decimal, on stderr: a source line, without a format
-// that may allocate.
+// that may allocate. By hand rather than with std::to_chars, whose pointer
+// range would need an unsafe buffer region.
 inline void WriteDecimal(std::uint_least32_t number) {
   // The 10 digits of the largest 32-bit number, filled from the last.
   std::array<char, 10> digits{};
@@ -135,7 +139,7 @@ inline void WriteDecimal(std::uint_least32_t number) {
       break;
     }
   }
-  WriteError(std::string_view(digits.data(), digits.size()).substr(first));
+  WriteStderr(std::string_view(digits.data(), digits.size()).substr(first));
 }
 
 // Writes the line of a broken assertion, `what` and `why` of the code at
@@ -149,22 +153,24 @@ inline void WriteDecimal(std::uint_least32_t number) {
                                std::source_location where)
     [[clang::nonblocking]] {
 #pragma clang diagnostic push
+  // Its stdio calls block, which the process ending makes harmless: see
+  // above.
 #pragma clang diagnostic ignored "-Wfunction-effects"
-  WriteError("fatal: ");
-  WriteError(what);
-  WriteError(why);
+  WriteStderr("fatal: ");
+  WriteStderr(what);
+  WriteStderr(why);
   if (!condition.empty()) {
-    WriteError(" (");
-    WriteError(condition);
-    WriteError(")");
+    WriteStderr(" (");
+    WriteStderr(condition);
+    WriteStderr(")");
   }
-  WriteError(", at ");
-  WriteError(where.file_name());
-  WriteError(":");
+  WriteStderr(", at ");
+  WriteStderr(where.file_name());
+  WriteStderr(":");
   WriteDecimal(where.line());
-  WriteError(" in ");
-  WriteError(where.function_name());
-  WriteError("\n");
+  WriteStderr(" in ");
+  WriteStderr(where.function_name());
+  WriteStderr("\n");
   // abort() without <cstdlib>, whose POSIX types would reach every file
   // that includes this header as if they came from it.
   __builtin_abort();
