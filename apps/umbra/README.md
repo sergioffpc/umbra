@@ -488,7 +488,7 @@ SIGTERM:
 ```text
 Looking for the coordinator of cluster 'studio'
 Found the coordinator of cluster 'studio': render-01 (192.168.1.7:41234)
-Joined render-01 (192.168.1.7:41234) as render node 2
+Render node 2 (render-02) joined the run of /mnt/projects/shot010/shot010.usda
 The run of render-01 (192.168.1.7:41234) ended
 The coordinator of cluster 'studio' on render-01 (192.168.1.7:41234) withdrew its announcement
 ```

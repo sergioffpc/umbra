@@ -8,16 +8,141 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
-### Changed
+## [0.2.0] - 2026-12-06
 
-- **Breaking:** `umbra worker` became `umbra render-node`, with no alias:
-  run `umbra render-node --cluster=<name>` where `umbra worker
-  --cluster=<name>` ran. `umbra render` now renders through a coordinator
-  and a render node of its own, two processes over the loopback, on one
-  machine as on a cluster; `--film-interval=<loopback>,<network>` sets how
-  often a render node sends what it rendered, and `--devices=none` needs
-  `--cluster`. `stats.jsonl` lines follow schema 2: each render node's
-  figures under `render_nodes`.
+### ⚠ Breaking Changes
+
+- **delegate:** Name the denoised color's source 'denoised' (#332)
+- Coordinator, render settings without Hydra, deterministic USD (#540)
+- Render through the coordinator and its render nodes (#546)
+- Name the run directory after its frames, for farm tasks of a root (#571)
+- **cluster:** Prove a shared cluster token on every connection (#605)
+- Umbra encode refuses a movie that exists; drop --overwrite (#606)
+- Name the tev viewer as a URL, --display=tev://host[:port] (#608)
+- **coordinator:** Choose each render node's film interval (#610)
+- **render:** Let the run directory decide what a run does (#609)
+- Rename umbra render-node to umbra join (#607)
+- **coordinator:** Confirm a cancel with a second Ctrl-C (#621)
+
+### Added
+
+- **core:** Show the progress of each phase on stderr (#76)
+- Open the stage of the scene umbra render is given (#79)
+- Sync the camera and render settings through hydra into the scene (#80)
+- Sync polygonal meshes through hydra into the scene (#81)
+- Sync instancing through hydra into the scene (#82)
+- Sample motion within the shutter into the scene (#85)
+- Sync materials into the scene as neutral material networks (#86)
+- Sync usdlux lights through hydra into the scene
+- Sync prims into host copies and commit them to the devices (#120)
+- Render a range of frames, committing only what changed (#121)
+- **ext:** Read lpe and primvar render vars (#131)
+- Read portal lights, tied to their domes (#138)
+- **gpu:** Commit into GPUs and build OptiX acceleration structures (#140)
+- **ext:** Read the camera's physical exposure (#132)
+- Read IES profiles into the lights (#136)
+- Read MeshLightAPI emission into the meshes (#137)
+- Commit into CPU devices and build Embree BVHs (#139)
+- **ext:** Keep meshes whose primvars have an elementSize (#144)
+- **ext:** Read skinned points from UsdSkel's ext computations (#148)
+- **ext:** Keep the sample at the frame among the motion samples (#146)
+- **ext:** Apply IES profiles' TILT data (#147)
+- Render the first image on the CPU with a placeholder integrator (#149)
+- Annotate the hot path nonblocking and bind arenas' memory (#152)
+- Show the render live in tev beside the OpenEXR files (#153)
+- Denoise render products through Open Image Denoise (#154)
+- Render on the GPU through OptiX with the placeholder integrator (#155)
+- **ext:** Render subdivision surfaces through OpenSubdiv (#164)
+- **lint:** Cache clang-tidy results across runs (#167) (#168)
+- Render frames in sample passes from one counter (#232) (#240)
+- Measure and report every phase of a frame's pipeline (#268)
+- **remote:** Render a frame on workers of a cluster (#294)
+- Write framesPerSecond into render products (#299)
+- **delegate:** Report the time load and write spend blocked on io (#300)
+- **remote:** Let workers join a run in progress and leave cleanly (#301)
+- Write each render into its own run directory (#311)
+- Let the coordinator listen on a port that --port names (#317)
+- Publish each release as a github release with signed assets (#313)
+- **delegate:** Name the default time's frame 'Frame default' (#318)
+- Fuzz the parsers of bytes from the network with ClusterFuzzLite (#319)
+- Encode the frames of a run into HDR10 AV1 movies (#322)
+- Suspend and cancel a run, with periodic checkpoints (#323)
+- **device:** Render the base color of what each camera ray meets (#331)
+- **remote:** Report each worker's network and work time (#339)
+- **remote:** Hold a silent or disconnected peer failed, and recover (#345)
+- Resume a run from its checkpoint (#344)
+- **delegate:** Hint at the end of a run what the system held back (#346)
+- **delegate:** Render the products of a frame overlapped on the devices (#353)
+- Build, test and release umbra natively on amd64 and arm64 (#387)
+- Informative benchmarks (#388)
+- Add umbra completion bash, generated from the command tables (#409)
+- **delegate:** Run devices one frame ahead (#386)
+- **cluster:** Refuse a peer of another build of umbra at the handshake (#461)
+- **delegate:** Copy a device's film for a display only when it asks (#472)
+- Report the signal and the stack when umbra crashes (#476)
+- Print the stacks of a running umbra on SIGUSR1 and SIGQUIT (#489)
+- **remote:** Hold the workers' passes in a periodic checkpoint (#485)
+- Name umbra's own functions in the stack reports (#497)
+- **coordinator:** Render a run across a changing cluster (#545)
+
+### Fixed
+
+- **lint:** Accept merge commits on release and hotfix branches (#75)
+- Keep default visibility for third-party classes in the bridges (#84)
+- Read light textures with no color space as sRGB or scene-linear
+- **ext:** Write half EXR channels as half (#157)
+- **lint:** Check the worktree being committed (#166)
+- **device:** Read a gpu's numa node without a sign change (#198) (#201)
+- **ci:** Tag the signed manifest, not a new image index (#213)
+- **devcontainer:** Draw tev with Mesa's software renderer (#215) (#216)
+- **deps:** Add xauth so tev can use the forwarded X11 display (#214) (#218)
+- **core:** List oidn among the log filter's components (#234)
+- **core:** Cut the progress line at a UTF-8 code point boundary (#235)
+- **ext:** Open the built-in config ADR 0007 names (#236)
+- **delegate:** Normalize instance rotations before making matrices (#237)
+- Accept an IPv6 tev host only in brackets in --display (#238)
+- **delegate:** Refuse primvar vars of more than 4 components (#239)
+- **delegate:** Count a quaternion dataType as 4 components (#243)
+- Render the cornell box's meshes as authored polygons (#252)
+- **device:** Write every plane of a gpu device's film (#254)
+- **device:** Build every embree scene of a cpu device robust (#264)
+- **cluster:** Keep the protocol at version 1 until umbra 1.0.0 (#328)
+- **cluster:** Give the program's cluster test a target of its own (#371)
+- Write the checkpoint of products of different resolutions (#354)
+- **delegate:** Sync the edits made to the stage between frames (#394)
+- Match a resumed scene by its canonical path (#401)
+- Round the tev packet's half values a block at a time (#403)
+- **device:** Grow a film's pass ranges instead of reserving one per pass (#402)
+- **ci:** Check an optional TARGET's choices only when it is given (#414)
+- **ci:** Pass SUPPRESS through the type of an optional TARGET (#417)
+- Read no pass counter of a product once it is finished (#420)
+- **delegate:** Leave every product of a frame the device finds halted (#422)
+- **device:** Have a cpu batch read only memory on its node (#456)
+- **remote:** Send each worker's data from a queue outside the stage lock (#459)
+- **remote:** Encode the structs that cross the wire member by member (#457)
+- **remote:** Wake the waits on Workers at every commit (#464)
+- **core:** Name arm64 CPUs and leave unknown cache sizes out (#465)
+- **remote:** Keep a change set once on a cluster coordinator (#469)
+- **remote:** Have a halted render end the workers' waits for a worker (#471)
+- **remote:** Hold a worker's passes until its film is taken in (#462)
+- **remote:** Ring the return bell on every return of passes (#481)
+- **remote:** Keep a worker lost when its leave is read after the loss (#482)
+- Report the crashing frame when its code has no unwind info (#480)
+- **deps:** Build OIDN's ISPC kernels for the M2, and audit arm64 for SVE (#475)
+- **remote:** Hold failed a worker whose send makes no progress (#483)
+- Lint on arm64 too, and clear its clang-tidy errors (#490)
+- Name the Cornell box's render settings final (#488)
+- **coordinator:** Double the no-rate film allowance per render node lost (#560)
+- **coordinator:** Lose no render node for the films it does not send (#566)
+- **core:** Write a render node's lines below the progress line
+- **remote:** Name the render node that joined a run
+
+### Performance
+
+- Format CUDA and OptiX errors only when they fail (#184) (#205)
+- **delegate:** Keep render buffers across frames (#189) (#202)
+- **delegate:** Refine the faces of one subdivision mesh in parallel (#269)
+- **delegate:** Wait on a bell where devices and checkpoints polled (#478)
 
 ## [0.1.0] - 2026-11-25
 

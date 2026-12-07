@@ -82,8 +82,14 @@ ARG CHISEL_SHA256_AMD64=caa1f84ef144c3311d95ee464c1b72dd237e99055a8c58b791a5591a
 ARG CHISEL_SHA256_ARM64=081cd2fb438f735cc79a0e6310ffe43f3a06abb312027a7e4b59afa7a2399769
 ARG CHISEL_RELEASES_COMMIT=660fe6b93063ce85286fb51f759cc55ddf24d9a1
 ARG CHISEL_RELEASES_SHA256=83e24785e902c14fed2aac3b7829240a964269806ff608eac401816bc86913aa
+ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 WORKDIR /tmp/chisel
+# The deps image has no curl: this stage, which the release image leaves
+# behind, installs it to download Chisel and its slices.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/*
 RUN case "${TARGETARCH}" in \
     amd64) readonly CHISEL_SHA256="${CHISEL_SHA256_AMD64}" ;; \
     arm64) readonly CHISEL_SHA256="${CHISEL_SHA256_ARM64}" ;; \

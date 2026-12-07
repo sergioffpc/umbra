@@ -12,7 +12,8 @@ is not built for arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md).
 The contract is read from the image configuration and from the file system of
 a container created from it. umbra then runs with no network: with no
 argument, ``version --build-options``, ``devices`` (where, on amd64, the GPU
-module must load, though without a GPU it finds no device) and ``render``.
+module must load, though without a GPU it finds no device) and ``render`` of
+the repository's Cornell box, mounted read-only, into /work.
 The image is one platform image, which runs on a machine of its
 architecture. It needs docker, and pulls the image when docker does not have
 it.
@@ -23,6 +24,7 @@ Usage: python3 -m forge release --image IMAGE
 import argparse
 from collections.abc import Callable, Sequence
 import json
+import pathlib
 import re
 import subprocess
 import sys
@@ -31,6 +33,9 @@ import tarfile
 from forge import github
 
 UID = 65532
+# The repository's example scenes, and where the image sees them.
+EXAMPLES = pathlib.Path(__file__).resolve().parent.parent / "examples"
+SCENES = "/examples"
 USER = f"{UID}:{UID}"
 CONFIG = {
     "User": USER,
@@ -220,13 +225,28 @@ def shell_runs(image: str) -> bool:
     )
 
 
-def umbra(image: str, *args: str) -> str | None:
+def umbra(image: str, *args: str, mounts: Sequence[str] = ()) -> str | None:
     """Runs umbra in the image with no network, echoing its output.
+
+    Args:
+        image: The image, in docker.
+        *args: umbra's arguments.
+        mounts: docker's ``--volume`` values for the container.
 
     Returns:
         Its standard output, or None when it fails.
     """
-    command = ["docker", "run", "--rm", "--network", "none", image, *args]
+    volumes = [option for mount in mounts for option in ("--volume", mount)]
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        *volumes,
+        image,
+        *args,
+    ]
     shown = " ".join(["umbra", *args])
     print(f"+ {shown}", file=sys.stderr, flush=True)
     result = subprocess.run(
@@ -257,7 +277,9 @@ def starts(image: str, arch: str) -> bool:
     if arch in GPU_ARCHES and GPU_MODULE_ERROR.search(devices):
         github.error("the GPU module does not load in the image")
         return False
-    return umbra(image, "render") is not None
+    scene = f"{SCENES}/cornell_box.usda"
+    mount = f"{EXAMPLES}:{SCENES}:ro"
+    return umbra(image, "render", scene, mounts=[mount]) is not None
 
 
 def main(argv: Sequence[str] | None = None) -> int:

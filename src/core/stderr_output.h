@@ -23,7 +23,9 @@ namespace umbra::core::internal {
 void WriteAll(int output, std::string_view text);
 
 // Writes lines to stderr with one write, above the progress line: clears
-// it first and draws it again after, when one is shown.
+// it first and draws it again after, when one is shown. On a terminal it
+// clears the line even when this process shows none, so that the lines
+// never follow another process's progress line on the same terminal.
 void WriteAboveProgressLine(std::string_view text);
 
 // Shows `line` as the progress line on the terminal, in place of the one
