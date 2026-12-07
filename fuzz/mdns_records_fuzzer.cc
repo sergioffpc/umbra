@@ -184,8 +184,7 @@ void RoundTrip(const Instance& instance) {
   }
   const auto decoded = ext::mdns::Decode(*encoded);
   Require(decoded.has_value(), "an announcement decodes");
-  const std::string name =
-      instance.name + "." + std::string(ext::mdns::kServiceType);
+  const std::string name = instance.name + "." + std::string(kServiceType);
   const std::string host = instance.host + std::string(kLocalSuffix);
   const auto* srv = FirstOf<SrvData>(*decoded, name);
   Require(srv != nullptr && srv->port == instance.port && srv->target == host,
