@@ -7,7 +7,7 @@
 # pinned here as in requirements.txt, which pins their own by hash too.
 
 [build-system]
-requires = ["setuptools==80.9.0"]
+requires = ["setuptools==84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
