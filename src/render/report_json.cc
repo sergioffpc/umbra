@@ -166,14 +166,6 @@ Value DeviceRenderOf(const DeviceRenderStatistics& device) {
   };
 }
 
-Value MergeOf(const MergeStatistics& merge) {
-  return Object{
-      {.name = "seconds", .value = SecondsOf(merge.time)},
-      {.name = "films", .value = merge.films},
-      {.name = "bytes", .value = merge.bytes},
-  };
-}
-
 Value DenoiseOf(const DenoiseStatistics& denoise) {
   return Object{
       {.name = "seconds", .value = SecondsOf(denoise.time)},
