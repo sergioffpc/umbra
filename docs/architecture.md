@@ -546,7 +546,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   (`kResourceExhausted` at its commit) sits the frame out, which is no
   error; `kCommitted` reports each device's fit and the memory it holds,
   and only the devices that fit count toward the render node's requests
-  and its blocks.
+  and its blocks. A frame that no device of any render node in the run
+  fits, every one of them having committed it, would be asked for by none:
+  the coordinator fails the run with `kResourceExhausted`, naming the
+  frame, rather than wait.
 - **Display and progress, from the coordinator's side alone.** The display
   (`include/umbra/render/display.h`, the interface tev implements) shows the coordinator's own film of one product frame
   at a time, the oldest of the frame not yet whole: `Begin` as its turn
