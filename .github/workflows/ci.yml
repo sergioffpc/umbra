@@ -347,7 +347,7 @@ jobs:
         run: python3 -m forge audit --preset release
 
   # On release and hotfix pull requests into main: builds the release image
-  # (docker/release.Dockerfile) of each architecture, natively, on the pinned
+  # (docker/umbra.Dockerfile) of each architecture, natively, on the pinned
   # deps image, without publishing it, and checks its contract and that it
   # starts, without network: every run loads the libraries umbra links, and
   # devices and render also initialize each dependency, which loads
@@ -403,7 +403,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: docker/release.Dockerfile
+          file: docker/umbra.Dockerfile
           target: release
           build-args: |
             DEPS_IMAGE=${{ needs.image.outputs.ref }}

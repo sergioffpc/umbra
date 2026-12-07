@@ -2,7 +2,7 @@
 # Copyright The Umbra Authors
 """The contract of the release image, and that umbra starts in it.
 
-The release image (docker/release.Dockerfile) runs umbra as user and group
+The release image (docker/umbra.Dockerfile) runs umbra as user and group
 65532, from /work, with ``--help`` as its default command. Its file system
 holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
 libraries it needs, with no shell, no package manager and no other program.

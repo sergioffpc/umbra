@@ -31,7 +31,7 @@
 #
 # Build from the repository root on the deps image the devcontainer pins
 # (no submodules needed: the deps image carries the dependencies):
-#   docker buildx build -f docker/release.Dockerfile \
+#   docker buildx build -f docker/umbra.Dockerfile \
 #     --build-arg DEPS_IMAGE=ghcr.io/<owner>/umbra-deps:<tag> \
 #     --build-arg DEPS_SHA256=<digest> .
 #
