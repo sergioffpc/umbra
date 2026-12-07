@@ -24,7 +24,7 @@
 // 6. The heartbeat's thread reads the clock every kBeatPoll, and once
 //    kHeartbeatInterval of it has passed since the last heartbeat, sends
 //    one to each render node in the run: those accepted, kept apart in
-//    beating_ under a lock of their own, so that it never reads the round's
+//    in_run_ under a lock of their own, so that it never reads the round's
 //    state, which is the coordinator's thread's alone.
 // 7. Every message to a render node goes through Sent, on whichever
 //    thread: it holds wire_mutex_ for the whole send, so that the two
@@ -87,6 +87,19 @@ constexpr std::chrono::milliseconds kWatch{100};
 // to see whether a heartbeat is due: a heartbeat goes out at most this late.
 constexpr std::chrono::milliseconds kBeatPoll{100};
 
+// Sleeps for `duration`, or less once `stop` is requested, as a thread of
+// Members does between two looks; gives whether to look again: false
+// once stopped.
+bool ShouldLookAgain(const std::stop_token& stop,
+                     std::chrono::milliseconds duration) {
+  std::mutex sleeping;
+  std::condition_variable_any wake;
+  std::unique_lock asleep(sleeping);
+  static_cast<void>(
+      wake.wait_for(asleep, stop, duration, [] { return false; }));
+  return !stop.stop_requested();
+}
+
 // `member`, which has joined, as the debug line of its join names it: its
 // name, address and devices.
 std::string JoinOf(const Member& member) {
@@ -108,14 +121,14 @@ Members::Members(cluster::Listener& listener, const remote::Clock& clock)
       clock_(&clock),
       accepting_([this](const std::stop_token& stop) { Accept(stop); }),
       watching_([this](const std::stop_token& stop) { Watch(stop); }),
-      beating_thread_([this](const std::stop_token& stop) { Beat(stop); }) {}
+      beating_([this](const std::stop_token& stop) { Beat(stop); }) {}
 
 Members::~Members() {
   // The heartbeat first, while the watchdog still ends a send of its that
   // makes no progress.
-  beating_thread_.request_stop();
-  if (beating_thread_.joinable()) {
-    beating_thread_.join();
+  beating_.request_stop();
+  if (beating_.joinable()) {
+    beating_.join();
   }
   watching_.request_stop();
   if (watching_.joinable()) {
@@ -203,7 +216,7 @@ std::optional<MemberEvent> Members::Look(std::size_t index) {
 MemberEvent Members::Lost(std::size_t index) {
   Member& member = *members_.at(index);
   if (member.state == Member::State::kAccepted) {
-    const std::scoped_lock lock(wire_mutex_);
+    const std::scoped_lock lock(member.closed_mutex);
     return {
         .kind = MemberEvent::Kind::kLost,
         .member = &member,
@@ -299,8 +312,8 @@ MemberEvent Members::Join(std::size_t index, remote::NodeJoin join) {
   member.heard = (*clock_)();
   accepted_.push_back(&member);
   {
-    const std::scoped_lock lock(beating_mutex_);
-    beating_.push_back(&member);
+    const std::scoped_lock lock(in_run_mutex_);
+    in_run_.push_back(&member);
   }
   return {
       .kind = MemberEvent::Kind::kJoined,
@@ -363,8 +376,8 @@ bool Members::HasJoining() {
 
 void Members::Remove(Member& member) {
   {
-    const std::scoped_lock lock(beating_mutex_);
-    std::erase(beating_, &member);
+    const std::scoped_lock lock(in_run_mutex_);
+    std::erase(in_run_, &member);
   }
   member.state = Member::State::kGone;
   member.link.control->Close();
@@ -372,22 +385,17 @@ void Members::Remove(Member& member) {
 
 void Members::Beat(const std::stop_token& stop) {
   core::ConfigureThread("heartbeat");
-  // An interruptible sleep, as the watchdog's.
-  std::mutex sleeping;
-  std::condition_variable_any wake;
-  std::unique_lock asleep(sleeping);
   auto next = (*clock_)() + remote::kHeartbeatInterval;
-  while (!wake.wait_for(asleep, stop, kBeatPoll, [] { return false; }) &&
-         !stop.stop_requested()) {
+  while (ShouldLookAgain(stop, kBeatPoll)) {
     if ((*clock_)() < next) {
       continue;
     }
-    std::vector<Member*> beating;
+    std::vector<Member*> in_run;
     {
-      const std::scoped_lock lock(beating_mutex_);
-      beating = beating_;
+      const std::scoped_lock lock(in_run_mutex_);
+      in_run = in_run_;
     }
-    for (Member* const member : beating) {
+    for (Member* const member : in_run) {
       SendEmpty(*member, MessageKind::kHeartbeat);
     }
     next = (*clock_)() + remote::kHeartbeatInterval;
@@ -424,6 +432,7 @@ void Members::Sent(
   }
   UMBRA_LOG_DEBUG(kCluster, "a message to {} not sent: {}", member.Name(),
                   sent.error().message());
+  const std::scoped_lock lock(member.closed_mutex);
   if (member.closed.empty()) {
     member.closed =
         stalled == Stalled::kYes
@@ -438,11 +447,7 @@ void Members::Watch(const std::stop_token& stop) {
   core::ConfigureThread("send watch");
   remote::ProgressWatch progress(*clock_);
   std::uint64_t watched = 0;
-  std::mutex sleeping;
-  std::condition_variable_any wake;
-  std::unique_lock asleep(sleeping);
-  while (!wake.wait_for(asleep, stop, kWatch, [] { return false; }) &&
-         !stop.stop_requested()) {
+  while (ShouldLookAgain(stop, kWatch)) {
     const std::scoped_lock lock(send_mutex_);
     if (sending_ == nullptr) {
       progress.Look(remote::Backlog::kEmpty, 0);
@@ -471,8 +476,8 @@ void Members::End() {
 
 void Members::Close() {
   {
-    const std::scoped_lock lock(beating_mutex_);
-    beating_.clear();
+    const std::scoped_lock lock(in_run_mutex_);
+    in_run_.clear();
   }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();
