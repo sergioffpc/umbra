@@ -140,14 +140,11 @@ struct FilmLayout {
     return std::span(storage).first(count);
   }
 
-  // The count plane: one float per pixel, at the film's start.
+  // The count plane: one float per pixel, at the film's start. FilmPlane's
+  // defaults are its offset 0, its one channel and its mean; the CUDA
+  // translation units that include this header take no designators.
   [[nodiscard]] static constexpr FilmPlane CountPlane() UMBRA_NONBLOCKING {
-    return {
-        .offset = 0,
-        .channels = 1,
-        .source = VarSource::kColor,
-        .fold = FoldKind::kMean,
-    };
+    return FilmPlane{};
   }
 };
 
