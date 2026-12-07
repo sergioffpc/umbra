@@ -1216,7 +1216,7 @@ class FrameRun {
     StopTaking(member, taking);
     taking.loss = loss;
     taking.gone = std::string(why);
-    Members::Remove(member);
+    members_->Remove(member);
     Retime();
     taking.measures.passes_returned += ReturnHeld(member);
     UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned",
@@ -2441,7 +2441,7 @@ class Run {
         break;
       }
       if (event->kind == MemberEvent::Kind::kLost) {
-        Members::Remove(*event->member);
+        members_->Remove(*event->member);
       } else if (event->kind == MemberEvent::Kind::kMessage) {
         KeepFigures(*event->member, event->received);
       }
@@ -2461,7 +2461,7 @@ class Run {
           left.has_value() && left->figures.has_value()) {
         book_.Keep(member.figures.number, *std::move(left->figures));
       }
-      Members::Remove(member);
+      members_->Remove(member);
     }
   }
 

@@ -56,6 +56,7 @@
 #include <variant>
 #include <vector>
 
+#include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/in_memory_transport.h"
@@ -340,20 +341,24 @@ class SessionStage final : public remote::NodeStage {
 // cpu0, which runs a run of the coordinator of `network` on a thread of its
 // own until it ends, writing its own product files, if any, in
 // `directory`. It waits at `meeting`, if set, before its first commit, and
-// connects only once `after`'s run, if set, has ended.
+// connects only once `after`'s run, if set, has ended. It times its
+// coordinator's silence by `silence`, by default a clock that stands still,
+// as StillClock says of the coordinator's.
 class TestRenderNode {
  public:
   TestRenderNode(cluster::InMemoryNetwork& network,
                  std::filesystem::path directory, remote::Clock clock,
                  std::vector<device::Device*> devices = {},
                  std::string host = "render-01", Rendezvous* meeting = nullptr,
-                 const TestRenderNode* after = nullptr)
+                 const TestRenderNode* after = nullptr,
+                 remote::Clock silence = StillClock())
       : host_(std::move(host)),
         directory_(std::move(directory)),
         devices_(devices.empty() ? std::vector<device::Device*>{&device_}
                                  : std::move(devices)),
-        thread_([this, &network, clock = std::move(clock), meeting, after] {
-          Serve(network, clock, meeting, after);
+        thread_([this, &network, clock = std::move(clock), meeting, after,
+                 silence = std::move(silence)] {
+          Serve(network, clock, meeting, after, silence);
           ended_.set_value();
         }) {}
 
@@ -370,7 +375,8 @@ class TestRenderNode {
  private:
   // Serves the run, as the class says.
   void Serve(cluster::InMemoryNetwork& network, const remote::Clock& clock,
-             Rendezvous* meeting, const TestRenderNode* after) {
+             Rendezvous* meeting, const TestRenderNode* after,
+             const remote::Clock& silence) {
     if (after != nullptr) {
       after->AwaitEnd();
     }
@@ -399,7 +405,7 @@ class TestRenderNode {
           }
           return std::make_unique<SessionStage>(std::move(*session), meeting);
         },
-        clock, {}, StillClock());
+        clock, {}, silence);
   }
 
   std::string host_;
@@ -1877,6 +1883,79 @@ TEST_F(CoordinatorTest, ARenderNodeThatCannotOpenTheSceneTakesNoPart) {
       figures->turned_away.front().reason,
       std::format("cannot open {}: no such file", (*local)->scene().string()));
   EXPECT_EQ(figures->render_nodes.size(), 1U);
+}
+
+// The coordinator's thread blocks for longer than kSilence joining the
+// write of the last frame, its denoise and write on a slow machine: its
+// heartbeats go on from a thread of their own, so that the render node,
+// which times its coordinator's silence on the same clock, stays in the
+// run, receives kEnd and sends its figures of that frame.
+TEST_F(CoordinatorTest, ARenderNodeOutlastsALastWriteLongerThanTheSilence) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  // The write of the frame waits until the test lets it go.
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool writing = false;
+  bool written = false;
+  const FrameWriting hold = [&](std::uint32_t /*frame*/) {
+    std::unique_lock lock(mutex);
+    writing = true;
+    changed.notify_all();
+    changed.wait(lock, [&] { return written; });
+  };
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  // Stands still, as StillClock does, until the write starts.
+  scripted::ManualClock liveness;
+  TestRenderNode node(network, (*local)->directory() / "node", clock.AsClock(),
+                      {}, "render-01", nullptr, nullptr, liveness.AsClock());
+  std::expected<RunFigures, core::Error> figures =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::thread coordinating([&] {
+    figures = Coordinate(network,
+                         {
+                             .scene = (*local)->scene().string(),
+                             .settings = {},
+                             .directory = out.string(),
+                             .frames = {std::nullopt},
+                             .display = nullptr,
+                             .writing = hold,
+                             .frame_ended = {},
+                         },
+                         liveness.AsClock());
+  });
+  {
+    std::unique_lock lock(mutex);
+    changed.wait(lock, [&] { return writing; });
+  }
+  // Past kSilence a heartbeat at a time, slowly enough in real time for
+  // each heartbeat to reach the render node before the next is due.
+  constexpr std::chrono::milliseconds kRealBeat{500};
+  for (auto held = std::chrono::seconds(0);
+       held <= remote::kSilence + remote::kHeartbeatInterval;
+       held += remote::kHeartbeatInterval) {
+    liveness.Advance(remote::kHeartbeatInterval);
+    std::this_thread::sleep_for(kRealBeat);
+  }
+  {
+    const std::scoped_lock lock(mutex);
+    written = true;
+  }
+  changed.notify_all();
+  coordinating.join();
+
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  ASSERT_EQ(figures->frames.size(), 1U);
+  ASSERT_EQ(figures->frames.front().render_nodes.size(), 1U);
+  const RenderNodeFrame& stayed = figures->frames.front().render_nodes.front();
+  EXPECT_EQ(stayed.lost, RenderNodeFrame::Lost::kNo);
+  ASSERT_TRUE(stayed.figures.has_value());
+  EXPECT_EQ(stayed.figures->frame, 0U);
 }
 
 }  // namespace

@@ -127,11 +127,12 @@
 //
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
-// the coordinator sending each a heartbeat every second, when a send to it
-// makes no progress for kSilence, and when a message of it does not decode
-// or a film of it does not fit its product, of which it warns: a malformed
-// message costs its sender, not the run. Its films are not watched: a render
-// node heard is alive, a device that fails makes it leave, and one slow to
+// the coordinator sending each a heartbeat every second from a thread of
+// its own, whatever the rest of it is doing, when a send to it makes no
+// progress for kSilence, and when a message of it does not decode or a film
+// of it does not fit its product, of which it warns: a malformed message
+// costs its sender, not the run. Its films are not watched: a render node
+// heard is alive, a device that fails makes it leave, and one slow to
 // render, a first pass longer than any bound included, is waited for. Its
 // connection is closed, and every
 // pass it held returns, to be handed out again first; a film of it
