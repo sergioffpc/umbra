@@ -232,7 +232,7 @@ bool HasKnownAnswer(const Message& message, std::string_view name) {
   return std::ranges::any_of(message.records, [&](const auto& record) {
     const auto* ptr = std::get_if<PtrData>(&record.data);
     return ptr != nullptr && record.section == Section::kAnswer &&
-           EqualsIgnoringCase(record.name, ext::mdns::kServiceType) &&
+           EqualsIgnoringCase(record.name, kServiceType) &&
            EqualsIgnoringCase(ptr->target, name) && record.ttl >= kPtrTtl / 2;
   });
 }
@@ -389,9 +389,8 @@ void Responder::ReceiveQuery(const Message& message, Clock::time_point now) {
   for (const auto& question : message.questions) {
     unique = unique || (EqualsIgnoringCase(question.name, instance_name_) &&
                         IsInstanceQuestion(question.type));
-    shared =
-        shared || (EqualsIgnoringCase(question.name, ext::mdns::kServiceType) &&
-                   IsPointerQuestion(question.type));
+    shared = shared || (EqualsIgnoringCase(question.name, kServiceType) &&
+                        IsPointerQuestion(question.type));
   }
   if (unique) {
     ScheduleAnswer(now, theirs.empty() ? Clock::duration(kAnswerInterval)
