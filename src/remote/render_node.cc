@@ -745,11 +745,12 @@ class FrameFeeds final : public device::ProductPasses {
   // Takes what the devices handed over of `product` from `partial`, merged,
   // and sends it, its planes where they lie.
   void SendMerged(device::PartialFilms& partial, ProductFrame product) {
-    const auto send = [&](std::span<const device::FilmVar> planes,
+    const auto send = [&](const device::FilmBuffers& film,
                           const device::PassRanges& ranges) {
       UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
                       product.frame, product.product, ranges.passes());
-      if (auto sent = outbox_->SendFilm(FilmSender(product, ranges, planes));
+      if (auto sent = outbox_->SendFilm(
+              FilmSender(product, ranges, film.counts, film.vars));
           !sent.has_value()) {
         UMBRA_LOG_DEBUG(kCluster,
                         "the film of frame {}, product {} not sent: {}",

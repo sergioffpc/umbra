@@ -16,7 +16,7 @@
 // sample passes in blocks, which feed the counter the devices take them
 // from, and the devices render them into their films as running means; a
 // partial film merges the films the devices handed over, each pixel the
-// mean of the devices' means weighted by their passes, into the render
+// mean of the devices' means weighted by their counts of it, into the render
 // buffers, from which it goes to the coordinator (see
 // include/umbra/device/product_passes.h and include/umbra/device/film.h).
 // The coordinator folds the partial films, denoises and writes them; the

@@ -22,7 +22,7 @@
 //    rays of the batch's samples, traces each to its first hit, looks up
 //    the base color of what it meets and averages them, and the average is
 //    taken into each var's plane of the film as a running mean over the
-//    passes the device has rendered.
+//    samples the pixel's count holds, and the count grows by the batch's.
 // 5. The film and the ranges of the passes it holds are copied into the
 //    host's film as device::FilmHandOff decides: after the batch that
 //    follows a copy request, and once after the last batch when no copy
@@ -165,9 +165,8 @@ void StartProduct(RenderState& state, const device::CameraModel& camera,
 std::expected<void, core::Error> RenderBatches(
     RenderState& state, const device::FrameParameters& frame,
     const BatchSource& passes, device::HostFilm& host) {
-  device::FilmHandOff hand_off(frame, host);
+  device::FilmHandOff hand_off(frame, state.inputs.layout, host);
   const auto copy = CopyOf(state);
-  const std::uint64_t floats = state.inputs.layout.floats;
   const std::span<float> film(state.film.planes);
   auto result = passes.counter->ForEachBatch(
       kPassesPerBatch, *passes.log,
@@ -184,13 +183,13 @@ std::expected<void, core::Error> RenderBatches(
             read.inputs.window.y_min, read.inputs.window.y_end,
             [&read, film](std::int32_t row)
                 [[clang::nonblocking]] { RenderRow(read, film, row); });
-        return hand_off.AfterBatch(batch, floats, copy);
+        return hand_off.AfterBatch(batch, copy);
       },
-      [&] { return hand_off.BeforeWait(floats, copy); });
+      [&] { return hand_off.BeforeWait(copy); });
   if (!result.has_value()) {
     return result;
   }
-  return hand_off.AtTheEnd(floats, copy);
+  return hand_off.AtTheEnd(copy);
 }
 
 }  // namespace umbra::device::cpu::internal

@@ -67,6 +67,9 @@ struct FilmVar {
   // the render product's file, which may be fewer or more than the var's
   // quantity has (see include/umbra/device/film.h).
   std::uint32_t channels = 1;
+  // How its plane folds, as the product's layout gives it (see FoldKind in
+  // include/umbra/device/film.h).
+  FoldKind fold = FoldKind::kMean;
 };
 
 // What a device renders a render product with, besides its render data:

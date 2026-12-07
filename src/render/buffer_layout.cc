@@ -4,11 +4,11 @@
 // How a product's buffer layout is built.
 //
 // 1. One slot per var of the product, in its order, with the var's
-//    channels, so that the first slots line up with the product's vars,
-//    from which the file's layers are written.
+//    channels and its source's fold kind, so that the first slots line up
+//    with the product's vars, from which the file's layers are written.
 // 2. If the product has a denoised var, one slot per source the
 //    denoise reads (DenoiseRole::kInput in kRenderVars) of which it has no
-//    var, in the table's order, with the source's channels.
+//    var, in the table's order, with the source's channels and fold kind.
 
 #include "umbra/render/buffer_layout.h"
 
@@ -42,14 +42,22 @@ BufferLayout LayoutOf(const RenderProduct& product) {
   };
   layout.slots.reserve(product.vars.size() + kRenderVars.size());
   for (const RenderVar& var : product.vars) {
-    layout.slots.push_back({.source = var.source, .channels = var.channels});
+    layout.slots.push_back({
+        .source = var.source,
+        .channels = var.channels,
+        .fold = RenderVarOf(var.source).fold,
+    });
   }
   if (!HasVar(product, RenderVarSource::kDenoisedColor)) {
     return layout;
   }
   for (const RenderVarTraits& var : kRenderVars) {
     if (IsMissingInput(product, var)) {
-      layout.slots.push_back({.source = var.source, .channels = var.channels});
+      layout.slots.push_back({
+          .source = var.source,
+          .channels = var.channels,
+          .fold = var.fold,
+      });
     }
   }
   return layout;

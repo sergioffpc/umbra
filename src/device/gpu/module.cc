@@ -194,9 +194,9 @@ class ModuleBackedDevice final : public device::Device {
       return prepared;
     }
     // The module planned the same layout: prepare_render fails without one.
-    const std::uint64_t floats =
-        device::PlanFilm(frame).value_or(device::FilmLayout()).floats;
-    device::FilmHandOff hand_off(frame, film);
+    const device::FilmLayout layout =
+        device::PlanFilm(frame).value_or(device::FilmLayout());
+    device::FilmHandOff hand_off(frame, layout, film);
     // Has the module copy its film into the span it is given.
     const auto copy = [this](std::span<float> into) {
       return ResultOf(api_->copy_film(held_, into));
@@ -209,13 +209,13 @@ class ModuleBackedDevice final : public device::Device {
               !launched.has_value()) {
             return launched;
           }
-          return hand_off.AfterBatch(batch, floats, copy);
+          return hand_off.AfterBatch(batch, copy);
         },
-        [&] { return hand_off.BeforeWait(floats, copy); });
+        [&] { return hand_off.BeforeWait(copy); });
     if (!result.has_value()) {
       return result;
     }
-    return hand_off.AtTheEnd(floats, copy);
+    return hand_off.AtTheEnd(copy);
   }
 
  private:

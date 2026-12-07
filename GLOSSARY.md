@@ -90,10 +90,19 @@ and what it does between two batches, is not on it
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
-render product's data window, with the ranges of passes it holds. The
-devices' films are merged into partial films, and the coordinator folds
-those into the product's film, each weighted by its count of passes
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+render product's data window, with each pixel's count of those samples and
+the ranges of passes it holds. The devices' films are merged into partial
+films, and the coordinator folds those into the product's film, each pixel
+weighted by its counts, each render var as its fold kind says
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+
+**Fold kind**:
+How a render var's plane of a film folds with another film's, pixel by
+pixel: as running means, each float alone, or as ranked entries, a pixel's
+K keys and their means combined by key and the K highest kept. Each var of
+a product's layout declares it, and no fold splits a pixel
+(docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 
 **Pass ranges**:
 Which sample passes a film's means average, as sorted, disjoint half-open

@@ -5,10 +5,11 @@
 // include/umbra/resume/resume.h for why, and
 // include/umbra/resume/checkpoint_file.h for the file.
 //
-// 1. Read every part of the file. Each part is one var of one product: the
-//    product's index, file, resolution, samples per pixel and ranges of
-//    passes, the var's name, and its channels' means over the product's
-//    data window, which the part's pixels hold in the order the checkpoint
+// 1. Read every part of the file. Each part is one var of one product, or
+//    its counts: the product's index, file, resolution, samples per pixel
+//    and ranges of passes, the var's name, kSamplesVar for the counts, and
+//    its channels' means, or each pixel's count, over the product's data
+//    window, which the part's pixels hold in the order the checkpoint
 //    keeps them, every channel of a pixel together. Group the vars by
 //    product, in the order of their parts. Every part gives the frame's
 //    time code, the first's: a part of another frame refuses the file.
@@ -202,7 +203,8 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
   return frame.products.at(index);
 }
 
-// Adds `part`, one var of one product, to `frame`, the product's figures
+// Adds `part`, one var of one product or its counts, to `frame`, the
+// product's figures
 // with it. Gives why it cannot, when the part lacks one of them.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                                          render::CheckpointFrame& frame) {
@@ -228,6 +230,14 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
   product.ranges = *ranges;
+  if (*var == kSamplesVar) {
+    if (part.channels.size() != 1) {
+      return std::unexpected(std::format(
+          "its part '{}' holds counts of more than one channel", part.name));
+    }
+    product.samples = std::move(part.pixels);
+    return {};
+  }
   product.vars.push_back({
       .name = *std::move(var),
       .channels = static_cast<std::uint32_t>(part.channels.size()),

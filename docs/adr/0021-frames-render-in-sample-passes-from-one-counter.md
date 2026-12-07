@@ -31,6 +31,12 @@ It is revised by
 docs/adr/0044-adaptive-sampling-decides-at-pass-boundaries.md, under
 which a pass covers only the pixels still active, from a mask the
 coordinator computes at fixed passes, and films count samples per pixel.
+It is revised by
+docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md, under
+which every film holds a count of samples per pixel, its first plane, the
+weight of every merge and fold of it instead of one count of passes per
+film, each var declares how its plane folds, and a partial film's chunks
+end on a pixel.
 
 umbra's render pass renders a frame one render product at a time, each with
 its camera, its image, its render vars and its samples per pixel. Until

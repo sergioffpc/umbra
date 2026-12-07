@@ -79,7 +79,9 @@ struct LaunchParams {
   device::PixelWindow window;
   // The passes of the batch: each pixel draws one sample per pass.
   device::PassBatch passes{};
-  // The passes the film holds before the batch: n of its running means.
+  // The passes the film holds before the batch: 0 when it holds none, and
+  // its pixels' counts are then 0 whatever the count plane holds (see
+  // AccumulatePixel in include/umbra/device/film.h).
   std::uint64_t rendered = 0;
 };
 

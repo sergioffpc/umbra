@@ -3,7 +3,8 @@
 //
 // The films of the merge benchmarks; see benchmarks/fixtures/films.h.
 //
-// 1. FilmLayoutOf lays the planes one after another, each w·h·c floats.
+// 1. FilmLayoutOf lays the count plane, w·h floats, then the vars' planes
+//    one after another, each w·h·c floats.
 // 2. Affordable reads MemAvailable from /proc/meminfo: the memory the
 //    kernel can hand out without swapping, page cache it may drop included.
 // 3. CopyRate times whole passes of a plain copy over the films with the steady
@@ -49,6 +50,8 @@ device::FilmLayout FilmLayoutOf(std::uint32_t height, std::uint32_t vars) {
       std::uint64_t{height} * 16 / 9 * std::uint64_t{height};
   const std::size_t count = vars == kFourVars.size() ? kFourVars.size() : 1;
   device::FilmLayout layout;
+  layout.pixels = pixels;
+  layout.floats = pixels;
   for (std::size_t index = 0; index < count; ++index) {
     device::FilmPlane plane = kFourVars.at(index);
     plane.offset = layout.floats;

@@ -57,8 +57,9 @@ inline constexpr std::uint32_t k8K = 4320;
 [[nodiscard]] device::FilmLayout FilmLayoutOf(std::uint32_t height,
                                               std::uint32_t vars);
 
-// The render buffers over `buffer`, one var per plane of `layout`, each the
-// plane's floats: what the render pass hands MergeFilms. `buffer` holds
+// The render buffers of the vars over `buffer`, one var per plane of
+// `layout`, each the plane's floats: with the count plane, the first of
+// `buffer`, what the render pass hands MergeFilms. `buffer` holds
 // layout.floats floats.
 [[nodiscard]] std::vector<device::FilmVar> FilmVarsOver(
     const device::FilmLayout& layout,

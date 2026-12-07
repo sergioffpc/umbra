@@ -301,10 +301,17 @@ TEST(ProtocolTest, FiguresCutShortAreRefused) {
 
 TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
-  // Two planes, the first longer than a chunk, so that a chunk carries the
-  // end of one plane and the start of the next.
-  std::vector<float> color((kFilmChunkBytes / sizeof(float)) + 3);
-  std::vector<float> depth(5);
+  // The count plane, then two planes, the first longer than a chunk, so
+  // that a chunk carries the end of one plane and the start of the next.
+  // The counts take a number of bytes that leaves the first chunk room for
+  // a part of a color's pixel, which it must not carry.
+  constexpr std::size_t kPixels = (kFilmChunkBytes / 16) + 3;
+  std::vector<float> counts(kPixels);
+  std::vector<float> color(kPixels * 4);
+  std::vector<float> depth(kPixels);
+  for (std::size_t index = 0; index < counts.size(); ++index) {
+    counts.at(index) = static_cast<float>(index % 7);
+  }
   for (std::size_t index = 0; index < color.size(); ++index) {
     color.at(index) = static_cast<float>(index);
   }
@@ -318,14 +325,16 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
   const device::PassRanges ranges{{.first = 0, .end = 2},
                                   {.first = 5, .end = 6}};
   const ProductFrame product{.frame = 3, .product = 1};
-  ASSERT_TRUE(SendFilm(*pair.render_node, product, ranges, planes).has_value());
+  ASSERT_TRUE(SendFilm(*pair.render_node, product, ranges,
+                       {.counts = counts, .vars = planes})
+                  .has_value());
 
   const auto head =
       ReadFilmHead(Next(*pair.coordinator, MessageKind::kFilmHeader));
   ASSERT_TRUE(head.has_value()) << head.error().message();
   EXPECT_EQ(head->product, product);
   EXPECT_EQ(head->ranges, ranges);
-  EXPECT_EQ(head->floats, color.size() + depth.size());
+  EXPECT_EQ(head->floats, counts.size() + color.size() + depth.size());
   std::vector<float> arrived;
   while (arrived.size() < head->floats) {
     const std::vector<std::byte> payload =
@@ -338,10 +347,44 @@ TEST(ProtocolTest, AFilmArrivesAsItsPlanesInOrderAcrossChunks) {
     std::ranges::copy(chunk->bytes,
                       std::as_writable_bytes(std::span(floats)).begin());
     arrived.insert(arrived.end(), floats.begin(), floats.end());
+    // Every chunk ends on a pixel: within the color's plane, on a multiple
+    // of its 4 channels.
+    const std::size_t end = arrived.size();
+    if (end > counts.size() && end < counts.size() + color.size()) {
+      EXPECT_EQ((end - counts.size()) % 4, 0U) << "a chunk ends at " << end;
+    }
   }
-  std::vector<float> expected = color;
+  std::vector<float> expected = counts;
+  expected.insert(expected.end(), color.begin(), color.end());
   expected.insert(expected.end(), depth.begin(), depth.end());
   EXPECT_EQ(arrived, expected);
+}
+
+TEST(ProtocolTest, APixelLargerThanAChunkGoesAloneInOne) {
+  const cluster::ConnectionPair pair = cluster::MakeConnectionPair();
+  // One var of two pixels, each of more floats than a chunk carries.
+  constexpr std::uint32_t kChannels = (kFilmChunkBytes / sizeof(float)) + 1;
+  std::vector<float> counts(2, 1.0F);
+  std::vector<float> wide(2 * std::size_t{kChannels}, 0.5F);
+  const std::vector<device::FilmVar> planes{
+      {.source = device::VarSource::kColor,
+       .pixels = wide,
+       .channels = kChannels}};
+  ASSERT_TRUE(SendFilm(*pair.render_node, {.frame = 0, .product = 0},
+                       {{.first = 0, .end = 1}},
+                       {.counts = counts, .vars = planes})
+                  .has_value());
+  ASSERT_TRUE(ReadFilmHead(Next(*pair.coordinator, MessageKind::kFilmHeader))
+                  .has_value());
+  // The counts, then each pixel in a chunk of its own.
+  for (const std::size_t floats :
+       {std::size_t{2}, std::size_t{kChannels}, std::size_t{kChannels}}) {
+    const std::vector<std::byte> payload =
+        Next(*pair.coordinator, MessageKind::kFilmChunk);
+    const auto chunk = ReadFilmChunk(payload);
+    ASSERT_TRUE(chunk.has_value());
+    EXPECT_EQ(chunk->bytes.size(), floats * sizeof(float));
+  }
 }
 
 // A block carries the T its size was computed with, which the render node

@@ -8,7 +8,7 @@
 // join it over TCP on the loopback, the same machine's.
 //
 // A pass computes the same on any CPU device and in any process, and a
-// film is a running mean weighted by its passes, so two renders of one
+// film is a running mean weighted by its counts, so two renders of one
 // stage, however their passes were spread over render nodes, give the same
 // images up to the rounding of the films' merges. So does a render
 // suspended, its frame in progress kept in its checkpoint, then resumed.

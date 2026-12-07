@@ -95,9 +95,11 @@ def Scope "Render"
 }
 )";
 
-// The floats of each product's film: 8 pixels of 4 channels, and of 1.
-constexpr std::uint64_t kBeautyFloats = 4 * 2 * 4;
-constexpr std::uint64_t kAuxFloats = 4 * 2;
+// The pixels of each product, and the floats of its var's plane: 4
+// channels, and 1.
+constexpr std::uint64_t kPixels = 4 * 2;
+constexpr std::uint64_t kBeautyFloats = kPixels * 4;
+constexpr std::uint64_t kAuxFloats = kPixels;
 
 // A display that records each call, and the first value of the first var
 // at each Update.
@@ -150,8 +152,9 @@ std::vector<std::byte> Expect(cluster::Connection& connection,
   return {};
 }
 
-// Sends a film of `product`, of the passes of `ranges`, every one of its
-// `floats` floats `value`, once the coordinator lets it go.
+// Sends a film of `product`, of the passes of `ranges` in each of its
+// kPixels pixels, every one of the `floats` floats of its var's plane
+// `value`, once the coordinator lets it go.
 void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
               const device::PassRanges& ranges, std::uint64_t floats,
               float value) {
@@ -160,11 +163,13 @@ void SendFilm(cluster::Connection& connection, remote::ProductFrame product,
   Expect(connection, cluster::MessageKind::kFilmSend);
   // One plane of every float: the coordinator reads the planes as one
   // stream, however the film cuts it.
+  std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
   std::vector<float> means(floats, value);
   const std::vector<device::FilmVar> planes{
       {.source = device::VarSource::kColor, .pixels = means, .channels = 1}};
-  ASSERT_TRUE(
-      remote::SendFilm(connection, product, ranges, planes).has_value());
+  ASSERT_TRUE(remote::SendFilm(connection, product, ranges,
+                               {.counts = counts, .vars = planes})
+                  .has_value());
 }
 
 class CoordinatorDisplayTest : public testing::Test {

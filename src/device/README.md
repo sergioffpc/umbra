@@ -75,10 +75,12 @@ Public headers (`include/umbra/device/`):
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
   after a batch when a render node's partial film raises a `CopyRequest`,
-  and `MergeFilms` merges the devices' films into the render buffers, the mean of their
-  means weighted by their passes, in the devices' order, with the ranges
-  of the passes merged
-  (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+  and `MergeFilms` merges the devices' films into the render buffers and
+  a count plane, each pixel the mean of their means weighted by their
+  counts of it, each plane as its fold kind says (`FoldPixels`), in the
+  devices' order, with the ranges of the passes merged
+  (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+  docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
   `MergeFilm` merges one film into render buffers already holding a merge
   of others, the step `MergeFilms` repeats, and which the coordinator folds
   the render nodes' partial films with. On a render node, a
