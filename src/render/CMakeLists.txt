@@ -21,6 +21,7 @@ umbra_add_module(
   product_file.cc
   render_vars.cc
   report_json.cc
+  settings_products.cc
   stage_identity.cc
   DEPENDS
   core

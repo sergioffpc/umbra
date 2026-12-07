@@ -169,7 +169,7 @@ std::size_t RenderDelegate::PrimCount() const {
 host::Shutter RenderDelegate::ShutterOf(const pxr::SdfPath& settings) const {
   const auto found = prims_.settings.find(settings);
   if (found == prims_.settings.end() ||
-      found->second->base().motion_blur == MotionBlur::kDisabled) {
+      found->second->framing().motion_blur == MotionBlur::kDisabled) {
     return {};
   }
   const auto camera = prims_.cameras.find(found->second->CameraPath());

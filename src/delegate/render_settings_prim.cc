@@ -10,10 +10,14 @@
 // 2. umbra:dicingRate, from their namespaced settings: a float or a double
 //    above 0 and finite, else 1 with the reason it is invalid.
 // 3. umbra:samplesPerPixel, from their namespaced settings and from each
-//    product's: an int above 0, else invalid; absent when not authored.
-// 4. Each var's channel type, from its dataType, which Hydra gives with
-//    its fallback filled in: whether the dataType is authored is read from
-//    the stage, so that an unauthored color3f stays half.
+//    product's, unchecked: an int, a value of another type, or none when
+//    not authored.
+// 4. Each var's description, from Hydra's flattened var, which gives its
+//    dataType with its fallback filled in: whether the dataType is
+//    authored is read from the stage, so that an unauthored color3f stays
+//    half.
+// 5. DescriptionOf gathers them with Hydra's flattened products, for the
+//    render module to convert.
 //
 // Every value is read at time 0 of the data source, the frame the scene
 // index is set to.
@@ -32,7 +36,6 @@
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
-#include <pxr/usd/usdRender/tokens.h>
 #include <pxr/usd/usdRender/var.h>
 #include <pxr/usdImaging/usdImaging/usdRenderProductSchema.h>
 #include <pxr/usdImaging/usdImaging/usdRenderSettingsSchema.h>
@@ -41,9 +44,8 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
-#include <optional>
+#include <ranges>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -54,7 +56,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
 #include "umbra/render/frame_statistics.h"
-#include "umbra/render/render_vars.h"
+#include "umbra/render/settings_products.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -73,18 +75,21 @@ T ValueOr(const Handle<T>& source, T fallback) {
 
 // The settings' attributes that their products inherit, from the prim's
 // UsdRender data source in the terminal scene index.
-SettingsBase ReadSettingsBase(const pxr::HdContainerDataSourceHandle& prim) {
+render::SettingsFraming ReadSettingsFraming(
+    const pxr::HdContainerDataSourceHandle& prim) {
   const pxr::UsdImagingUsdRenderSettingsSchema schema =
       pxr::UsdImagingUsdRenderSettingsSchema::GetFromParent(prim);
-  SettingsBase base;
+  render::SettingsFraming base;
   if (const auto resolution = schema.GetResolution(); resolution != nullptr) {
     base.resolution =
         Components<std::int32_t, 2>(resolution->GetTypedValue(0.0F));
   }
   base.pixel_aspect_ratio =
       ValueOr(schema.GetPixelAspectRatio(), base.pixel_aspect_ratio);
-  base.aspect_ratio_conform_policy =
-      ValueOr(schema.GetAspectRatioConformPolicy(), pxr::TfToken());
+  if (const auto policy = schema.GetAspectRatioConformPolicy();
+      policy != nullptr) {
+    base.aspect_ratio_conform_policy = policy->GetTypedValue(0.0F).GetString();
+  }
   if (const auto window = schema.GetDataWindowNDC(); window != nullptr) {
     base.data_window_ndc = Components<float, 4>(window->GetTypedValue(0.0F));
   }
@@ -154,21 +159,21 @@ std::array<float, 4> DataWindow(const pxr::GfRange2f& window) {
   return {min.at(0), min.at(1), max.at(0), max.at(1)};
 }
 
-// The image of a product of the framing `base`, before its data window is
-// resolved into pixels.
-device::Image BaseImage(const SettingsBase& base) {
+// The image of a product of `framing`, before its data window is resolved
+// into pixels.
+device::Image FramedImage(const render::SettingsFraming& framing) {
   return {
-      .resolution = base.resolution,
+      .resolution = framing.resolution,
       .window = {},
-      .pixel_aspect_ratio = base.pixel_aspect_ratio,
+      .pixel_aspect_ratio = framing.pixel_aspect_ratio,
       .aspect_ratio_conform_policy =
-          ConformPolicy(base.aspect_ratio_conform_policy),
+          render::ConformPolicyOf(framing.aspect_ratio_conform_policy),
   };
 }
 
 // umbra:samplesPerPixel, from `settings`, a prim's namespacedSettings in the
 // terminal scene index, at the frame.
-AuthoredSamples ReadSamplesPerPixel(
+render::AuthoredSamples ReadSamplesPerPixel(
     const pxr::HdContainerDataSourceHandle& settings) {
   const auto source = Namespaced(settings, SamplesPerPixelName());
   if (source == nullptr) {
@@ -179,27 +184,32 @@ AuthoredSamples ReadSamplesPerPixel(
   if (value.IsEmpty()) {
     return {};
   }
-  if (!value.IsHolding<int>() || value.UncheckedGet<int>() <= 0) {
-    return {.samples = std::nullopt, .validity = SamplesValidity::kInvalid};
+  if (!value.IsHolding<int>()) {
+    return {.authored = render::SamplesAuthored::kOtherType, .value = 0};
   }
   return {
-      .samples = static_cast<std::uint32_t>(value.UncheckedGet<int>()),
-      .validity = SamplesValidity::kValid,
+      .authored = render::SamplesAuthored::kInt,
+      .value = value.UncheckedGet<int>(),
   };
 }
 
-// The channel type of `var`: see ProductAttributes::var_types. Whether its
-// prim authors its dataType is read from `stage`, as Hydra does not tell.
-ChannelType ChannelTypeOf(
+// `var`, as Hydra flattened it. Whether its prim authors its dataType is
+// read from `stage`, as Hydra does not tell.
+render::VarDescription DescriptionOf(
     const pxr::HdRenderSettings::RenderProduct::RenderVar& var,
     const pxr::UsdStage* UMBRA_NULLABLE stage) {
   const bool authored =
       stage != nullptr && pxr::UsdRenderVar(stage->GetPrimAtPath(var.varPath))
                               .GetDataTypeAttr()
                               .HasAuthoredValue();
-  const std::string data_type = var.dataType.GetString();
-  return render::ChannelTypeOf(
-      authored ? std::optional<std::string_view>(data_type) : std::nullopt);
+  return {
+      .name = var.varPath.GetName(),
+      .source_type = var.sourceType.GetString(),
+      .source_name = var.sourceName,
+      .data_type = var.dataType.GetString(),
+      .data_type_authored = authored ? render::DataTypeAuthored::kYes
+                                     : render::DataTypeAuthored::kNo,
+  };
 }
 
 // What the settings read of `product`, whose prim in the terminal scene
@@ -212,40 +222,25 @@ ProductAttributes ReadProductAttributes(
       .samples_per_pixel = ReadSamplesPerPixel(
           pxr::UsdImagingUsdRenderProductSchema::GetFromParent(prim)
               .GetNamespacedSettings()),
-      .var_types = {},
+      .vars = {},
   };
-  attributes.var_types.reserve(product.renderVars.size());
+  attributes.vars.reserve(product.renderVars.size());
   for (const pxr::HdRenderSettings::RenderProduct::RenderVar& var :
        product.renderVars) {
-    attributes.var_types.push_back(ChannelTypeOf(var, stage));
+    attributes.vars.push_back(DescriptionOf(var, stage));
   }
   return attributes;
 }
 
 }  // namespace
 
-AspectRatioConformPolicy ConformPolicy(const pxr::TfToken& token) {
-  using enum AspectRatioConformPolicy;
-  if (token == pxr::UsdRenderTokens->cropAperture) {
-    return kCropAperture;
-  }
-  if (token == pxr::UsdRenderTokens->adjustApertureWidth) {
-    return kAdjustApertureWidth;
-  }
-  if (token == pxr::UsdRenderTokens->adjustApertureHeight) {
-    return kAdjustApertureHeight;
-  }
-  if (token == pxr::UsdRenderTokens->adjustPixelAspectRatio) {
-    return kAdjustPixelAspectRatio;
-  }
-  return kExpandAperture;
-}
-
-SettingsBase ProductBase(const pxr::HdRenderSettings::RenderProduct& product) {
+render::SettingsFraming FramingOf(
+    const pxr::HdRenderSettings::RenderProduct& product) {
   return {
       .resolution = Components<std::int32_t, 2>(product.resolution),
       .pixel_aspect_ratio = product.pixelAspectRatio,
-      .aspect_ratio_conform_policy = product.aspectRatioConformPolicy,
+      .aspect_ratio_conform_policy =
+          product.aspectRatioConformPolicy.GetString(),
       .data_window_ndc = DataWindow(product.dataWindowNDC),
       .motion_blur = product.disableMotionBlur ? MotionBlur::kDisabled
                                                : MotionBlur::kEnabled,
@@ -266,7 +261,7 @@ void RenderSettingsPrim::_Sync(
   const SyncTimer timer(counter_, render::PrimType::kSettings);
   const pxr::HdContainerDataSourceHandle prim =
       PrimDataSource(*scene_delegate, GetId());
-  base_ = ReadSettingsBase(prim);
+  framing_ = ReadSettingsFraming(prim);
   dicing_rate_ = ReadDicingRate(prim);
   samples_per_pixel_ = ReadSamplesPerPixel(
       pxr::UsdImagingUsdRenderSettingsSchema::GetFromParent(prim)
@@ -287,16 +282,39 @@ pxr::SdfPath RenderSettingsPrim::CameraPath() const {
                                           : pxr::SdfPath();
 }
 
+render::SettingsDescription DescriptionOf(const RenderSettingsPrim& settings) {
+  render::SettingsDescription description{
+      .path = settings.GetId().GetString(),
+      .camera = settings.CameraPath().GetString(),
+      .framing = settings.framing(),
+      .samples_per_pixel = settings.samples_per_pixel(),
+      .products = {},
+  };
+  description.products.reserve(settings.GetRenderProducts().size());
+  for (const auto& [product, attributes] : std::views::zip(
+           settings.GetRenderProducts(), settings.product_attributes())) {
+    description.products.push_back({
+        .path = product.productPath.GetString(),
+        .name = product.name.GetString(),
+        .camera = product.cameraPath.GetString(),
+        .framing = FramingOf(product),
+        .samples_per_pixel = attributes.samples_per_pixel,
+        .vars = attributes.vars,
+    });
+  }
+  return description;
+}
+
 std::vector<device::Image> ImagesOf(const RenderSettingsPrim& settings) {
   std::vector<device::Image> images;
   for (const pxr::HdRenderSettings::RenderProduct& product :
        settings.GetRenderProducts()) {
     if (product.cameraPath == settings.CameraPath()) {
-      images.push_back(BaseImage(ProductBase(product)));
+      images.push_back(FramedImage(FramingOf(product)));
     }
   }
   if (images.empty()) {
-    images.push_back(BaseImage(settings.base()));
+    images.push_back(FramedImage(settings.framing()));
   }
   return images;
 }
