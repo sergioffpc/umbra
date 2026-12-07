@@ -14,7 +14,9 @@
 # with the encoders (the fuzz-seeds target runs it).
 #
 # Each target compiles its parser's sources itself, so that the parsers need
-# only Imath and mjansson/mdns, not the dependencies of a render. Two builds
+# only Imath, mjansson/mdns and, for the run's messages, whose films include
+# the sampler's headers, the header-only OpenQMC, not the dependencies of a
+# render. Two builds
 # configure it:
 #
 #   the fuzz preset           umbra's toolchain and settings, with the
@@ -33,6 +35,7 @@
 
 find_package(Imath 3.2 CONFIG REQUIRED)
 find_package(mdns 1 CONFIG REQUIRED)
+find_package(OpenQMC CONFIG REQUIRED)
 
 # mdns.h, next to the package under the prefix's include/: the package's
 # target names no include directory.
@@ -121,12 +124,14 @@ umbra_add_fuzz_executable(remote_protocol_fuzzer
   SOURCES remote_protocol_fuzzer.cc ${umbra_fuzz_remote_sources}
     ${umbra_fuzz_cluster_sources}
   LINK ${UMBRA_FUZZ_ENGINE})
+target_link_libraries(remote_protocol_fuzzer PRIVATE OpenQMC::OpenQMC)
 
 # The seed corpora, written into corpus/ by the encoders whose messages the
 # parsers read.
 umbra_add_fuzz_executable(umbra_fuzz_seeds
   SOURCES seeds.cc ${umbra_fuzz_mdns_sources} ${umbra_fuzz_cluster_sources}
     ${umbra_fuzz_remote_sources})
+target_link_libraries(umbra_fuzz_seeds PRIVATE OpenQMC::OpenQMC)
 set_target_properties(umbra_fuzz_seeds PROPERTIES EXCLUDE_FROM_ALL ON)
 add_custom_target(fuzz-seeds
   COMMAND umbra_fuzz_seeds "${CMAKE_CURRENT_SOURCE_DIR}/corpus"

@@ -1164,8 +1164,10 @@ what a target checks.
   OSS-Fuzz's runner image, whose C library is older than the toolchain
   image's. A crash fails the job; its input is an artifact of the run.
 - ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
-  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath and
-  mdns from their submodules' sources, then the targets with the compiler,
+  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath, mdns
+  and the header-only OpenQMC, which the run's messages reach through the
+  films' sampler, from their submodules' sources, then the targets with the
+  compiler,
   flags and fuzzing engine that ClusterFuzzLite sets, and puts each target
   in `OUT` with its seed corpus, zipped as `<target>_seed_corpus.zip`. It
   needs the variables ClusterFuzzLite sets (`CXX`, `CXXFLAGS`,

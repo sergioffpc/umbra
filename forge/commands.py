@@ -100,7 +100,8 @@ OSS_FUZZ_VARIABLES = (
 # The dependencies of the fuzz targets that fuzz --oss-fuzz builds, each
 # from SRC/deps/<name>, where .clusterfuzzlite/Dockerfile copies its
 # submodule, with the options of its configure. mdns asks for a CMake older
-# than 3.5, whose compatibility CMake 4 dropped.
+# than 3.5, whose compatibility CMake 4 dropped. OpenQMC installs its headers
+# only, with its scalar code: the fuzz build sets no -march.
 OSS_FUZZ_DEPENDENCIES = {
     "Imath": (
         "-DBUILD_SHARED_LIBS=OFF",
@@ -108,6 +109,12 @@ OSS_FUZZ_DEPENDENCIES = {
         "-DIMATH_INSTALL_PKG_CONFIG=OFF",
     ),
     "mdns": ("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DMDNS_BUILD_EXAMPLE=OFF"),
+    "openqmc": (
+        "-DOPENQMC_BUILD_TOOLS=OFF",
+        "-DOPENQMC_BUILD_TESTING=OFF",
+        "-DOPENQMC_ENABLE_BINARY=OFF",
+        "-DOPENQMC_ARCH_TYPE=Scalar",
+    ),
 }
 
 # The CTest labels of the tests that the test presets leave out: those that
