@@ -8,9 +8,9 @@
 // changes alone (umbra's version, the commit, the scene, the render
 // settings prim, a layer's contents, a layer gone or added, a texture's
 // size or time) refuses the resume with an error that names it. Where the
-// resumed run starts is right when it is the checkpoint's oldest frame
-// among the frames to render, and refused when the frames in progress are
-// not among them, one after the other.
+// resumed run starts is right when it is the checkpoint's frame among the
+// frames to render, and refused when the frame in progress is not among
+// them.
 
 #include "umbra/resume/resume.h"
 
@@ -71,16 +71,15 @@ render::FileStamp StampOf(const std::filesystem::path& path) {
   };
 }
 
-// A checkpoint of the run `identity`, whose frames in progress are
-// `frames`, the oldest first, the devices holding `files`.
+// A checkpoint of the run `identity`, whose frame in progress is `frame`,
+// the devices holding `files`.
 StoredCheckpoint CheckpointOf(const CheckpointIdentity& identity,
-                              const std::vector<std::optional<double>>& frames,
+                              std::optional<double> frame,
                               const std::vector<render::FileStamp>& files) {
-  StoredCheckpoint stored{.identity = identity, .frames = {}};
-  for (const std::optional<double> frame : frames) {
-    stored.frames.push_back({.frame = frame, .products = {}, .files = files});
-  }
-  return stored;
+  return {
+      .identity = identity,
+      .frame = {.frame = frame, .products = {}, .files = files},
+  };
 }
 
 // Expects the resume of `stored` as the run `now` to be refused, naming
@@ -211,15 +210,15 @@ std::optional<double> TenFrames(std::uint64_t index) {
 // The count of TenFrames' frames: any index from it on is past the last.
 constexpr std::uint64_t kTenFrames = 10;
 
-TEST(FirstFrameToRenderTest, StartsAtTheOldestFrameInProgress) {
+TEST(FirstFrameToRenderTest, StartsAtTheFrameInProgress) {
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1004.0, 1005.0}, {}), kTenFrames, TenFrames);
+      CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames, TenFrames);
 
   ASSERT_TRUE(first.has_value()) << first.error().message();
   EXPECT_EQ(*first, 3U);
 }
 
-TEST(FirstFrameToRenderTest, TakesOneFrameInProgressAtTheLastFrame) {
+TEST(FirstFrameToRenderTest, TakesTheLastFrame) {
   const auto first = FirstFrameToRender(
       CheckpointOf(RunIdentity(), {1010.0}, {}), kTenFrames, TenFrames);
 
@@ -248,21 +247,13 @@ TEST(FirstFrameToRenderTest, RefusesAFrameNotAmongTheFramesToRender) {
       << first.error().message();
 }
 
-TEST(FirstFrameToRenderTest, RefusesASecondFrameThatIsNotTheNext) {
-  // --step=2 after a run of step 1: 1001, 1003, ...
+TEST(FirstFrameToRenderTest, RefusesAFrameAStepChangedSkips) {
+  // --step=2 after a run of step 1 suspended at 1004: 1001, 1003, 1005, ...
   const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1003.0, 1004.0}, {}), kTenFrames,
+      CheckpointOf(RunIdentity(), {1004.0}, {}), kTenFrames,
       [](std::uint64_t index) {
         return std::optional(1001.0 + (2.0 * static_cast<double>(index)));
       });
-
-  ASSERT_FALSE(first.has_value());
-  EXPECT_EQ(first.error().code(), ErrorCode::kInvalidArgument);
-}
-
-TEST(FirstFrameToRenderTest, RefusesASecondFrameAfterTheLast) {
-  const auto first = FirstFrameToRender(
-      CheckpointOf(RunIdentity(), {1010.0, 1011.0}, {}), kTenFrames, TenFrames);
 
   ASSERT_FALSE(first.has_value());
   EXPECT_EQ(first.error().code(), ErrorCode::kInvalidArgument);

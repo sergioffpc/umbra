@@ -4,8 +4,8 @@
 // Tests of the checkpoint's file, include/umbra/resume/checkpoint_file.h,
 // and of its reading back, include/umbra/resume/resume.h. A resumed run is
 // the run that stopped only when it gets back exactly what was written: a
-// checkpoint of two frames in progress, whose products have resolutions,
-// data windows and ranges of passes of their own, one of them not started,
+// checkpoint of a frame in progress, whose products have resolutions, data
+// windows and ranges of passes of their own, one of them not started,
 // is read back equal, field by field and mean by mean, with the run's
 // identity. A file that is no checkpoint, truncated, of another program, or
 // not OpenEXR at all, is refused with an error, and never read as one.
@@ -79,12 +79,11 @@ CheckpointIdentity RunIdentity() {
   };
 }
 
-// Two frames in progress, 1001 and the one after it, of two products of
-// resolutions of their own: in 1001 both render, the first with passes
-// that have a gap, as a crash's periodic checkpoint leaves them, the second
-// over a data window inside its image; in 1002 the first has not started,
-// and the second has rendered its first passes.
-std::vector<render::CheckpointFrame> TwoFrames() {
+// A frame in progress, 1001, of three products of resolutions of their
+// own: the first with passes that have a gap, as a crash's periodic
+// checkpoint leaves them, the second over a data window inside its image,
+// and the third not started.
+render::CheckpointFrame AFrame() {
   const std::vector<render::FileStamp> files = {
       {.path = "/textures/wood.exr",
        .bytes = 1'048'576,
@@ -112,26 +111,17 @@ std::vector<render::CheckpointFrame> TwoFrames() {
       .vars = {},
   };
   depth.vars.push_back(VarOf("depth", 1, PixelsOf(depth.data_size), 3.0F));
-  render::CheckpointFrame oldest{
-      .frame = 1001.0,
-      .products = {beauty, depth},
-      .files = files,
-  };
   render::CheckpointProduct waiting = beauty;
   waiting.file.clear();
   waiting.ranges = {};
   for (render::CheckpointVar& var : waiting.vars) {
     std::ranges::fill(var.means, 0.0F);
   }
-  render::CheckpointProduct started = depth;
-  started.file = "depth.1002.exr";
-  started.ranges = {{.first = 0, .end = 2}};
-  render::CheckpointFrame next{
-      .frame = 1002.0,
-      .products = {waiting, started},
+  return {
+      .frame = 1001.0,
+      .products = {beauty, depth, waiting},
       .files = files,
   };
-  return {oldest, next};
 }
 
 // Expects `read` to be `written`, product by product and var by var.
@@ -180,12 +170,12 @@ void ExpectSameIdentity(const CheckpointIdentity& read,
   }
 }
 
-TEST(CheckpointFileTest, ReadsBackTwoFramesInProgressAsWritten) {
+TEST(CheckpointFileTest, ReadsBackTheFrameInProgressAsWritten) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  const std::vector<render::CheckpointFrame> frames = TwoFrames();
+  const render::CheckpointFrame frame = AFrame();
 
-  const auto written = WriteCheckpoint(path, RunIdentity(), frames);
+  const auto written = WriteCheckpoint(path, RunIdentity(), frame);
   ASSERT_TRUE(written.has_value()) << written.error().message();
   EXPECT_EQ(written->bytes, std::filesystem::file_size(path));
   EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
@@ -193,63 +183,44 @@ TEST(CheckpointFileTest, ReadsBackTwoFramesInProgressAsWritten) {
   const auto stored = ReadCheckpoint(path);
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
   ExpectSameIdentity(stored->identity, RunIdentity());
-  ASSERT_EQ(stored->frames.size(), 2U);
-  ExpectSameFrame(stored->frames.at(0), frames.at(0));
-  ExpectSameFrame(stored->frames.at(1), frames.at(1));
+  ExpectSameFrame(stored->frame, frame);
 }
 
 TEST(CheckpointFileTest, ReadsBackTheDefaultTime) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  std::vector<render::CheckpointFrame> frames = TwoFrames();
-  frames.resize(1);
-  frames.front().frame = std::nullopt;
+  render::CheckpointFrame frame = AFrame();
+  frame.frame = std::nullopt;
 
-  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frames).has_value());
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);
 
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
-  ASSERT_EQ(stored->frames.size(), 1U);
-  ExpectSameFrame(stored->frames.front(), frames.front());
+  ExpectSameFrame(stored->frame, frame);
 }
 
 TEST(CheckpointFileTest, WritesOverTheLastCheckpoint) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  std::vector<render::CheckpointFrame> frames = TwoFrames();
-  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frames).has_value());
-  frames.resize(1);
-  frames.front().products.front().ranges = {{.first = 0, .end = 12}};
+  render::CheckpointFrame frame = AFrame();
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
+  frame.products.pop_back();
+  frame.products.front().ranges = {{.first = 0, .end = 12}};
 
-  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frames).has_value());
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), frame).has_value());
   const auto stored = ReadCheckpoint(path);
 
   ASSERT_TRUE(stored.has_value()) << stored.error().message();
-  ASSERT_EQ(stored->frames.size(), 1U);
-  ExpectSameFrame(stored->frames.front(), frames.front());
+  ExpectSameFrame(stored->frame, frame);
 }
 
-TEST(CheckpointFileTest, RefusesMoreFramesThanAreInProgress) {
+TEST(CheckpointFileTest, RefusesAFrameWithNoVar) {
   const ScratchDirectory scratch;
-  std::vector<render::CheckpointFrame> frames = TwoFrames();
-  frames.push_back(frames.back());
+  const render::CheckpointFrame frame{
+      .frame = 1.0, .products = {}, .files = {}};
 
   const auto written = WriteCheckpoint((scratch.path() / "checkpoint").string(),
-                                       RunIdentity(), frames);
-
-  ASSERT_FALSE(written.has_value());
-  EXPECT_EQ(written.error().code(), ErrorCode::kInternal);
-  EXPECT_FALSE(std::filesystem::exists(scratch.path() / "checkpoint"));
-}
-
-TEST(CheckpointFileTest, RefusesFramesWithNoVar) {
-  const ScratchDirectory scratch;
-  const std::vector<render::CheckpointFrame> frames = {
-      {.frame = 1.0, .products = {}, .files = {}},
-  };
-
-  const auto written = WriteCheckpoint((scratch.path() / "checkpoint").string(),
-                                       RunIdentity(), frames);
+                                       RunIdentity(), frame);
 
   ASSERT_FALSE(written.has_value());
   EXPECT_EQ(written.error().code(), ErrorCode::kInternal);
@@ -267,7 +238,7 @@ TEST(CheckpointFileTest, ReadingNoFileFailsAsNotFound) {
 TEST(CheckpointFileTest, RefusesATruncatedFile) {
   const ScratchDirectory scratch;
   const std::string path = (scratch.path() / "checkpoint").string();
-  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), TwoFrames()).has_value());
+  ASSERT_TRUE(WriteCheckpoint(path, RunIdentity(), AFrame()).has_value());
   // Cut where a crash of a copy, or a full disk, would: past the headers,
   // within the pixels, and within the headers.
   const std::uintmax_t bytes = std::filesystem::file_size(path);
@@ -321,6 +292,64 @@ TEST(CheckpointFileTest, RefusesAnOpenExrFileOfAnotherProgram) {
   ASSERT_FALSE(stored.has_value());
   EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
   EXPECT_TRUE(stored.error().message().contains("identity of its run"))
+      << stored.error().message();
+}
+
+// A checkpoint holds one frame in progress: a file whose parts are of two
+// frames, as no umbra since frames render one after another writes, is
+// refused rather than read as one frame of both frames' vars.
+TEST(CheckpointFileTest, RefusesPartsOfTwoFrames) {
+  const ScratchDirectory scratch;
+  const std::string path = (scratch.path() / "checkpoint").string();
+  const std::array<std::string_view, 1> channels = {"R"};
+  const std::vector<float> pixels(1, 0.5F);
+  const std::array<ext::oiio::ExrLayer, 1> layers = {{{
+      .name = "depth",
+      .channels = channels,
+      .format = ext::oiio::ChannelFormat::kFloat,
+      .pixels = pixels,
+  }}};
+  // The attributes of a part of frame `frame`, with the run's identity.
+  const auto attributes_of = [](double frame) {
+    return std::vector<ext::oiio::ExrAttribute>{
+        {.name = "umbra:frame", .value = frame},
+        {.name = "umbra:product", .value = 0},
+        {.name = "umbra:var", .value = "depth"},
+        {.name = "umbra:resolution", .value = "1 1"},
+        {.name = "umbra:samplesPerPixel", .value = 4},
+        {.name = "umbra:passes", .value = 2},
+        {.name = "umbra:passRanges", .value = "[0,2)"},
+        {.name = "umbra:version", .value = "1.4.0"},
+        {.name = "umbra:commit", .value = "8bf805a"},
+        {.name = "umbra:scene", .value = "/shots/shot010.usda"},
+        {.name = "umbra:settings", .value = "/Render/final"},
+        {.name = "umbra:layers", .value = ""},
+        {.name = "umbra:files", .value = ""},
+    };
+  };
+  const std::vector<ext::oiio::ExrAttribute> first = attributes_of(1001.0);
+  const std::vector<ext::oiio::ExrAttribute> second = attributes_of(1002.0);
+  const std::array<ext::oiio::ExrPart, 2> parts = {{
+      {.name = "0/depth",
+       .resolution = {1, 1},
+       .data_origin = {0, 0},
+       .data_size = {1, 1},
+       .layers = layers,
+       .attributes = first},
+      {.name = "next/0/depth",
+       .resolution = {1, 1},
+       .data_origin = {0, 0},
+       .data_size = {1, 1},
+       .layers = layers,
+       .attributes = second},
+  }};
+  ASSERT_TRUE(ext::oiio::WriteMultipartExr(path, parts).has_value());
+
+  const auto stored = ReadCheckpoint(path);
+
+  ASSERT_FALSE(stored.has_value());
+  EXPECT_EQ(stored.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(stored.error().message().contains("next/0/depth"))
       << stored.error().message();
 }
 

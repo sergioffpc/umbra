@@ -892,7 +892,7 @@ class FrameRun {
         !checkpoints_->IsDue()) {
       return;
     }
-    checkpoints_->WriteLater({CheckpointOf(announced_->time_code, *films_)});
+    checkpoints_->WriteLater(CheckpointOf(announced_->time_code, *films_));
   }
 
   // Starts measuring `member` over the frame, unless it is already.
@@ -2115,11 +2115,11 @@ class FrameWrite {
 };
 
 // Where a run starts: the index of its first frame to render, and the
-// frames in progress of the checkpoint it resumes from, the first that
-// frame's; none for a new run.
+// frame in progress of the checkpoint it resumes from, that frame's; none
+// for a new run.
 struct RunStartAt {
   std::uint32_t frame = 0;
-  std::vector<render::CheckpointFrame> resumed;
+  std::optional<render::CheckpointFrame> resumed;
 };
 
 // A frame that has rendered and is not reported yet: its report so far,
@@ -2257,7 +2257,7 @@ class Run {
   }
 
   // The films of the products of frame `frame`, resumed from the
-  // checkpoint's when the frame is one of its frames in progress; fails as
+  // checkpoint's when the frame is its frame in progress; fails as
   // FrameFilmsOf and ResumeFrame do.
   [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error>
   FilmsOfFrame(std::uint32_t frame) {
@@ -2272,15 +2272,14 @@ class Run {
   }
 
   // Has the product frames of `films`, frame `frame`'s, resume from the
-  // checkpoint's, when the run resumes and the frame is one of its frames
-  // in progress. Fails as Resume does.
+  // checkpoint's, when the run resumes and the frame is its frame in
+  // progress. Fails as Resume does.
   [[nodiscard]] std::expected<void, Error> ResumeFrame(
       std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>>& films) {
-    const std::size_t position = frame - from_.frame;
-    if (position >= from_.resumed.size()) {
+    if (!from_.resumed.has_value() || frame != from_.frame) {
       return {};
     }
-    const render::CheckpointFrame& resumed = from_.resumed.at(position);
+    const render::CheckpointFrame& resumed = *from_.resumed;
     const std::size_t products =
         std::min(films.size(), resumed.products.size());
     for (std::size_t index = 0; index < products; ++index) {
@@ -2305,7 +2304,7 @@ class Run {
       return render::RunStop::kSuspend;
     }
     if (auto written = checkpoints_->WriteNow(
-            {CheckpointOf(request_->frames.at(frame), films)});
+            CheckpointOf(request_->frames.at(frame), films));
         !written.has_value()) {
       return std::unexpected(written.error());
     }
@@ -2329,7 +2328,7 @@ class Run {
       return why;
     }
     if (auto written = checkpoints_->WriteNow(
-            {CheckpointOf(request_->frames.at(frame), films)});
+            CheckpointOf(request_->frames.at(frame), films));
         !written.has_value()) {
       return {why.code(),
               std::format("{}; and its checkpoint could not be written: {}",
@@ -2384,7 +2383,7 @@ class Run {
       return why;
     }
     if (auto kept = checkpoints_->WriteNow(
-            {writing_->CheckpointOfFailed(request_->frames.at(written_))});
+            writing_->CheckpointOfFailed(request_->frames.at(written_)));
         !kept.has_value()) {
       return {why.code(),
               std::format("{}; and its checkpoint could not be written: {}",
@@ -2727,9 +2726,9 @@ namespace {
 
 // Where the run of `request`, whose checkpoints are `checkpoints`, and
 // which `identity` is, starts: at its first frame, or, when it resumes, at
-// its checkpoint's frame, taking up the checkpoint's frames in progress.
+// its checkpoint's frame, taking up the checkpoint's frame in progress.
 // Fails, as NotResumable, when the checkpoint cannot be read, is not of
-// this run, or its frames are not among the run's.
+// this run, or its frame is not among the run's.
 std::expected<RunStartAt, Error> StartOf(
     const RunRequest& request, const RunCheckpoints& checkpoints,
     const resume::CheckpointIdentity& identity) {
@@ -2749,18 +2748,18 @@ std::expected<RunStartAt, Error> StartOf(
   if (!first.has_value()) {
     return std::unexpected(NotResumable(first.error().message()));
   }
-  const render::CheckpointFrame& oldest = stored->frames.front();
+  const render::CheckpointFrame& in_progress = stored->frame;
   UMBRA_LOG_INFO(kCluster,
                  "Resuming the run in '{}' from its checkpoint, at {}, which "
                  "holds {}",
                  request.directory,
-                 oldest.frame.has_value()
-                     ? std::format("frame {}", *oldest.frame)
+                 in_progress.frame.has_value()
+                     ? std::format("frame {}", *in_progress.frame)
                      : std::string("the default time"),
-                 HeldPasses(oldest));
+                 HeldPasses(in_progress));
   return RunStartAt{
       .frame = static_cast<std::uint32_t>(*first),
-      .resumed = std::move(stored->frames),
+      .resumed = std::move(stored->frame),
   };
 }
 

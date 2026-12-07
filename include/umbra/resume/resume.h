@@ -23,11 +23,10 @@
 //
 // The frames a run renders are not part of its identity: --frames and
 // --step choose which frames are rendered, not what a frame looks like. The
-// checkpoint's frames in progress must still be among them, the second, if
-// any, right after the first, or the resumed run would have no frame to
-// take them up in. The frames before the oldest were written, and are
-// skipped. What the resumed run then does with the frames in progress, at
-// most two, is the coordinator's
+// checkpoint's frame in progress must still be among them, or the resumed
+// run would have no frame to take it up in. The frames before it were
+// written, and are skipped. What the resumed run then does with the frame
+// in progress is the coordinator's
 // (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 
 #ifndef UMBRA_RESUME_RESUME_H_
@@ -38,7 +37,6 @@
 #include <functional>
 #include <optional>
 #include <string_view>
-#include <vector>
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -53,9 +51,8 @@ namespace umbra::resume {
 struct StoredCheckpoint {
   // The run it belongs to.
   CheckpointIdentity identity;
-  // Its frames in progress, the oldest first, one or two, each with the
-  // textures the devices held.
-  std::vector<render::CheckpointFrame> frames;
+  // Its frame in progress, with the textures the devices held.
+  render::CheckpointFrame frame;
 };
 
 // Reads the checkpoint at `path`, written by WriteCheckpoint. Fails with
@@ -76,10 +73,8 @@ struct StoredCheckpoint {
 using FrameAt = std::function<std::optional<double>(std::uint64_t)>;
 
 // The index, among the `count` frames a run renders, which `frame_at`
-// gives, of the oldest frame in progress of `stored`: where the resumed run
-// starts. Fails with kInvalidArgument when that frame is not among them, or
-// the frame after it among them is not `stored`'s second frame in progress,
-// when it has one.
+// gives, of the frame in progress of `stored`: where the resumed run
+// starts. Fails with kInvalidArgument when that frame is not among them.
 [[nodiscard]] std::expected<std::uint64_t, core::Error> FirstFrameToRender(
     const StoredCheckpoint& stored, std::uint64_t count,
     const FrameAt& frame_at);
