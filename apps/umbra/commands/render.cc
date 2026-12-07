@@ -272,6 +272,14 @@ class ForkedRenderNode {
   // Becomes the child of process id `child`, forked.
   void Adopt(pid_t child) { child_ = child; }
 
+  // Whether the child may still join the run: kGone once it has ended,
+  // reaped then. A child that ends before it joins closes no connection
+  // the coordinator holds, so the coordinator asks.
+  [[nodiscard]] coordinator::Awaited JoinOutlook() {
+    return HasEnded() ? coordinator::Awaited::kGone
+                      : coordinator::Awaited::kMayJoin;
+  }
+
   // Waits for the child to end, at most `patience`: its run is over, and
   // its connection closed, so it ends by itself; one that takes longer is
   // killed.
@@ -281,9 +289,7 @@ class ForkedRenderNode {
     }
     const auto deadline = std::chrono::steady_clock::now() + patience;
     while (std::chrono::steady_clock::now() < deadline) {
-      const pid_t ended = waitpid(child_, nullptr, WNOHANG);
-      if (ended == child_ || (ended < 0 && errno != EINTR)) {
-        child_ = -1;
+      if (HasEnded()) {
         return;
       }
       std::this_thread::sleep_for(kReapPoll);
@@ -299,6 +305,21 @@ class ForkedRenderNode {
   // polls it with WNOHANG, once per run, as the child ends on its own
   // within moments of its connection's close.
   static constexpr std::chrono::milliseconds kReapPoll{10};
+
+  // Whether the child has ended, or there is none: reaps it, without
+  // waiting, if it has. An interrupted look says it has not; the next
+  // tells.
+  [[nodiscard]] bool HasEnded() {
+    if (child_ < 0) {
+      return true;
+    }
+    const pid_t ended = waitpid(child_, nullptr, WNOHANG);
+    if (ended == child_ || (ended < 0 && errno != EINTR)) {
+      child_ = -1;
+      return true;
+    }
+    return false;
+  }
 
   // Kills the child, if any, and reaps it.
   void Kill() {
@@ -707,9 +728,11 @@ std::expected<void, Error> ShowDevices(const cli::ParsedCommand& global,
 // Coordinates the render of `request` with the render nodes that connect
 // to `listening`, once the libraries are initialized: plans the run,
 // announces its cluster, if any, starts the run, renders it with the
-// coordinator, and writes each frame's file of its report. Gives
-// umbra's exit status.
-int CoordinateRender(const RenderRequest& request, Listening& listening) {
+// coordinator, and writes each frame's file of its report. The run fails
+// once `child`, the render node of the fork, if any, ends before it joins.
+// Gives umbra's exit status.
+int CoordinateRender(const RenderRequest& request, Listening& listening,
+                     ForkedRenderNode& child) {
   const auto plan = PlanRun(request);
   if (!plan.has_value()) {
     return plan.error();
@@ -738,9 +761,14 @@ int CoordinateRender(const RenderRequest& request, Listening& listening) {
       .scene = std::string(request.scene),
       .settings = plan->settings_path,
   };
-  const coordinator::RunRequest run =
+  coordinator::RunRequest run =
       RunRequestOf(request, *plan, display.has_value() ? &*display : nullptr,
                    *report, identity);
+  if (HasOwnRenderNode(request)) {
+    // The render node of the fork, which outlives the run, said gone once
+    // it ends.
+    run.awaited = [&child] { return child.JoinOutlook(); };
+  }
   return ExitOf(*plan, coordinator::Coordinate(*listening.listener, run));
 }
 
@@ -800,7 +828,7 @@ int RenderOn(const cli::ParsedCommand& global, const RenderRequest& request) {
   if (auto shown = ShowDevices(global, request); !shown.has_value()) {
     return UsageError(shown.error());
   }
-  const int status = CoordinateRender(request, *listening);
+  const int status = CoordinateRender(request, *listening, child);
   // The run is over: its connections are closed, and the render node of
   // the fork ends once it sees it; the sockets close first, so that a
   // child still starting finds no coordinator.

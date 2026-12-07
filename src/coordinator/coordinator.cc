@@ -5,6 +5,9 @@
 // fold of the partial films is the image of every pass rendered, is in
 // include/umbra/coordinator/coordinator.h.
 //
+// 0. Start accepting render nodes (Members, members.h) before anything
+//    slow: each that connects is greeted at once, and waits for its run,
+//    so that none gives up on a welcome while the stage opens.
 // 1. Open the stage, with every payload loaded as a render node loads it,
 //    find the RenderSettings prim the render uses, and compute the stage's
 //    identity: the digests of the layers it used, read as the render
@@ -13,9 +16,11 @@
 //    product's two films (FilmFold) for its largest frame: the floats of
 //    the planes of the vars a device renders, as the render delegate lays
 //    them out (render::LayoutOf, device::PlanFilm).
-// 3. Start accepting render nodes (Members, members.h): each that connects
-//    is sent the run, with the frame in progress, and its join is accepted
-//    when its identity is the coordinator's, refused otherwise.
+// 3. Begin the run among the render nodes: each that connected, or
+//    connects, is sent the run, with the frame in progress, and its join is
+//    accepted when its identity is the coordinator's, refused otherwise.
+//    Without a cluster, a run with no render node in it or joining fails
+//    once the one it counts on has ended (RunRequest::awaited).
 // 4. For each frame: read the settings at its time code and convert their
 //    products; give each a ledger of passes and a progress line. Announce
 //    the frame with its products' paths to every render node, and to each
@@ -56,7 +61,10 @@
 //    each product with a denoised var on the host, from the color, albedo
 //    and normal planes of its film, write its file from its film's planes
 //    where they lie, and free its films. The write's thread is the only
-//    user of the denoiser, one write at a time.
+//    user of the denoiser, one write at a time. A product that cannot be
+//    written ends the write there, its films and those of the products
+//    after it still held: the loop finds it at its next round, reports no
+//    such frame, writes the checkpoint of that frame and fails the run.
 // 6. Keep the figures each render node sends of each frame (kFigures, or
 //    with a clean kLeave), and what the coordinator measured of each over
 //    the frame: the passes and films folded, the bytes received, the rate,
@@ -523,8 +531,9 @@ std::expected<render::StageIdentity, Error> IdentityOfStage(
 }
 
 // Which products' films a frame being written still holds: the films of
-// a product are free for the next frame's folds once the write of its
-// frame's film has ended. Thread-safe.
+// a product are free for the next frame's folds once its frame's film is in
+// its file. A write that fails frees no film it did not write, so that the
+// frame stays in the run's films, for its checkpoint. Thread-safe.
 class FilmRelease {
  public:
   // Nothing held.
@@ -538,8 +547,8 @@ class FilmRelease {
     return index >= held_.size() || held_.at(index) == Films::kFree;
   }
 
-  // Whether every product's films are free: the write has ended, every
-  // product of its frame in its file.
+  // Whether every product's films are free: every product of its frame is
+  // in its file. Never, once the write has failed.
   [[nodiscard]] bool IsAllFree() const UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
     return std::ranges::all_of(
@@ -552,12 +561,6 @@ class FilmRelease {
     if (index < held_.size()) {
       held_.at(index) = Films::kFree;
     }
-  }
-
-  // Frees every product's films.
-  void FreeAll() UMBRA_EXCLUDES(mutex_) {
-    const std::scoped_lock lock(mutex_);
-    held_.assign(held_.size(), Films::kFree);
   }
 
  private:
@@ -602,14 +605,16 @@ class FrameBook {
 };
 
 // What the run does between two rounds of a frame's loop: reports the frame
-// before, once it is over. Fails as the report's hook may.
+// before, once it is over. Fails when that frame could not be written, with
+// the write's error.
 using Settle = std::function<std::expected<void, Error>()>;
 
 // What a frame shares with its run: the two films of each product, by
 // index, reserved for the run, which of them the frame before's write
 // still holds, what sizes the blocks from frame to frame, whether render
 // nodes may join from a cluster, which the run then waits for once it has
-// none, what asks the run to stop, if anything, and what confirms its
+// none, and whether the one it counts on without a cluster may still join,
+// what asks the run to stop, if anything, and what confirms its
 // cancel, its checkpoints, if any,
 // where the render nodes' figures go, and what the run does between two
 // rounds.
@@ -618,6 +623,7 @@ struct FrameShares {
   const FilmRelease* previous;
   Pace* pace;
   Cluster cluster;
+  const RenderNodeAwaited* awaited;
   render::RunControl* UMBRA_NULLABLE control;
   CancelConfirmation* confirmation;
   Checkpoints* UMBRA_NULLABLE checkpoints;
@@ -666,6 +672,7 @@ class FrameRun {
         previous_(shares.previous),
         pace_(shares.pace),
         cluster_(shares.cluster),
+        awaited_(shares.awaited),
         control_(shares.control),
         confirmation_(shares.confirmation),
         checkpoints_(shares.checkpoints),
@@ -778,6 +785,7 @@ class FrameRun {
     if (const std::optional<FrameEnd> stopped = Stop(); stopped.has_value()) {
       return stopped;
     }
+    AbandonIfTheAwaitedIsGone();
     if (abandoned_.has_value()) {
       return FrameEnd::kAbandoned;
     }
@@ -852,6 +860,22 @@ class FrameRun {
         members_->SendEmpty(*member, MessageKind::kStop);
       }
     }
+  }
+
+  // Abandons the run when it waits for a render node that will never
+  // come: without a cluster, with none in the run and none joining it, the
+  // one it counts on is gone (RunRequest::awaited). A render node that
+  // ends before it joins closes no connection the coordinator holds, so
+  // nothing else tells it.
+  void AbandonIfTheAwaitedIsGone() {
+    if (cluster_ == Cluster::kYes || abandoned_.has_value() ||
+        *awaited_ == nullptr || members_->HasLive() || members_->HasJoining() ||
+        (*awaited_)() == Awaited::kMayJoin) {
+      return;
+    }
+    abandoned_ = Lost(
+        "no render node is left to join the run: the one it started ended "
+        "without joining it");
   }
 
   // Whether the run has been asked to stop, suspended or cancelled.
@@ -1717,8 +1741,10 @@ class FrameRun {
   std::vector<FilmFold>* folds_;
   const FilmRelease* previous_;
   Pace* pace_;
-  // Whether render nodes may join from a cluster.
+  // Whether render nodes may join from a cluster, and, without one,
+  // whether the render node the run counts on may still join.
   Cluster cluster_;
+  const RenderNodeAwaited* awaited_;
   // What asks the run to stop, and its checkpoints; null for none.
   render::RunControl* UMBRA_NULLABLE control_;
   // What confirms a cancel, over the run's frames.
@@ -1972,7 +1998,12 @@ struct WrittenFrame {
 
 // The write of one frame, folded whole, on a thread of its own, while the
 // next frame renders: denoises and writes each product in turn from its
-// current film, then frees the product's films for the next frame.
+// current film, then frees the product's films for the next frame. When a
+// product cannot be written, the write ends there, failed: that product's
+// films and those after it stay the frame's, which a checkpoint then holds
+// (CheckpointOfFailed), since a frame is in its files or in the
+// checkpoint, never lost between them
+// (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 class FrameWrite {
  public:
   // Writes `films`, of `frame`, with `denoiser`, after calling `writing`,
@@ -1988,7 +2019,6 @@ class FrameWrite {
         writing(frame.frame);
       }
       WriteAll(frame, denoiser);
-      release_.FreeAll();
       ended_ = std::chrono::steady_clock::now();
       done_.store(true, std::memory_order_release);
     });
@@ -2007,6 +2037,27 @@ class FrameWrite {
   // Whether the write has ended: Join then returns at once.
   [[nodiscard]] bool IsDone() const {
     return done_.load(std::memory_order_acquire);
+  }
+
+  // Once it has ended: why a product could not be written; none when every
+  // product is in its file.
+  [[nodiscard]] std::optional<Error> failure() const {
+    return result_.has_value() ? std::nullopt
+                               : std::optional<Error>(result_.error());
+  }
+
+  // Once it has ended, failed: the frame, at `time_code`, as a checkpoint
+  // holds it. The products written before the failure hold no pass, since
+  // their films are the next frame's by now, and a resumed run renders them
+  // again; the product that failed and those after it hold their films,
+  // folded whole, which a resumed run only writes.
+  [[nodiscard]] render::CheckpointFrame CheckpointOfFailed(
+      std::optional<double> time_code) {
+    for (std::size_t index = 0; index < reports_.size(); ++index) {
+      films_.at(index)->fold = nullptr;
+      films_.at(index)->resumed = nullptr;
+    }
+    return CheckpointOf(time_code, films_);
   }
 
   // Once it has ended: when, and each product's report, in order; those
@@ -2033,7 +2084,8 @@ class FrameWrite {
 
  private:
   // Denoises and writes each product of `frame` in turn with `denoiser`,
-  // freeing its films once written; stops at the first error, kept.
+  // freeing its films once written; stops at the first error, kept, with
+  // the films of that product and of those after it still held.
   void WriteAll(const WrittenFrame& frame, RunDenoiser& denoiser) {
     for (std::size_t index = 0; index < films_.size(); ++index) {
       ProductFilm& film = *films_.at(index);
@@ -2111,7 +2163,7 @@ class Run {
         },
         from_(std::move(from)),
         checkpoints_(std::move(checkpoints)),
-        settle_([this] { return SettleReport(Force::kNo); }) {}
+        settle_([this] { return Settled(); }) {}
 
   // Renders every frame, then ends the run, waits for the last frame's
   // figures, reports it, and closes the connections; or stops it as it is
@@ -2321,6 +2373,28 @@ class Run {
                                        "the run stopped for no reason"))));
   }
 
+  // The frame rendered last could not be written, for `why`: writes the
+  // checkpoint of that frame, when the run has checkpoints, so that the
+  // run resumes at it and no later frame's checkpoint leaves it behind.
+  // What the frame after it rendered meanwhile is given up. Gives the run's
+  // error: `why`, saying where the checkpoint is, or why it could not be
+  // written.
+  [[nodiscard]] Error Unwritten(const Error& why) {
+    if (checkpoints_ == nullptr) {
+      return why;
+    }
+    if (auto kept = checkpoints_->WriteNow(
+            {writing_->CheckpointOfFailed(request_->frames.at(written_))});
+        !kept.has_value()) {
+      return {why.code(),
+              std::format("{}; and its checkpoint could not be written: {}",
+                          why.message(), kept.error().message())};
+    }
+    return {why.code(),
+            std::format("{}; the run resumes from its checkpoint, {}",
+                        why.message(), checkpoints_->path())};
+  }
+
   // Waits for the write under way, if any, as Joined does, and reports
   // its frame, its figures in or not; fails as either does.
   [[nodiscard]] std::expected<void, Error> JoinedAndReported(
@@ -2370,10 +2444,26 @@ class Run {
     }
   }
 
+  // What the run does between two rounds of a frame's loop. A frame whose
+  // write has failed is not written, so it is not reported: fails then,
+  // with the write's error, which ends the frame that renders meanwhile,
+  // and the run, whose error Joined gives. Reports the frame that rendered
+  // last otherwise, once it is over, as SettleReport does.
+  [[nodiscard]] std::expected<void, Error> Settled() {
+    if (writing_ != nullptr && writing_->IsDone()) {
+      if (const std::optional<Error> failure = writing_->failure()) {
+        return std::unexpected(*failure);
+      }
+    }
+    return SettleReport(Force::kNo);
+  }
+
   // Reports the frame that rendered last, if it is not yet, once its write
   // has ended and every render node of it still in the run has sent its
   // figures; with kYes, its write joined, even though some are missing.
-  // Fails as the request's frame_ended may not: never.
+  // Its write did not fail (Settled, Joined): a frame that could not be
+  // written is never reported. Fails as the request's frame_ended may not:
+  // never.
   [[nodiscard]] std::expected<void, Error> SettleReport(Force force) {
     if (!pending_.has_value() || writing_ == nullptr) {
       return {};
@@ -2492,6 +2582,7 @@ class Run {
                      .previous = &previous,
                      .pace = &pace_,
                      .cluster = request_->cluster,
+                     .awaited = &request_->awaited,
                      .control = request_->control,
                      .confirmation = &confirmation_,
                      .checkpoints = checkpoints_.get(),
@@ -2516,6 +2607,7 @@ class Run {
   // The write of `films`, frame `frame`'s, folded whole, started.
   [[nodiscard]] std::unique_ptr<FrameWrite> WriteOf(
       std::uint32_t frame, std::vector<std::unique_ptr<ProductFilm>> films) {
+    written_ = frame;
     return std::make_unique<FrameWrite>(
         WrittenFrame{
             .frame = frame,
@@ -2526,7 +2618,8 @@ class Run {
   }
 
   // Waits for the write under way, if any, to end, and adds its products'
-  // figures to `figures`; it stays, done, for the frame's report.
+  // figures to `figures`; it stays, done, for the frame's report. Fails
+  // when the frame could not be written, as Unwritten says.
   [[nodiscard]] std::expected<void, Error> Joined(RunFigures& figures) {
     if (writing_ == nullptr || joined_ == writing_.get()) {
       return {};
@@ -2534,7 +2627,7 @@ class Run {
     joined_ = writing_.get();
     auto written = writing_->Join();
     if (!written.has_value()) {
-      return std::unexpected(written.error());
+      return std::unexpected(Unwritten(written.error()));
     }
     figures.products.insert(figures.products.end(), written->begin(),
                             written->end());
@@ -2599,8 +2692,10 @@ class Run {
   std::unique_ptr<Checkpoints> checkpoints_;
   // Serves every frame's write, one at a time.
   RunDenoiser denoiser_;
-  // The write of the frame rendered last, and that write once joined.
+  // The write of the frame rendered last, that frame's number, and that
+  // write once joined.
   std::unique_ptr<FrameWrite> writing_;
+  std::uint32_t written_ = 0;
   const FrameWrite* UMBRA_NULLABLE joined_ = nullptr;
   // The figures the render nodes sent, until their frames' reports take
   // them; the frame rendered last, until reported; the reports so far.
@@ -2610,7 +2705,7 @@ class Run {
   // When the run started, which the frames' ends count from.
   std::chrono::steady_clock::time_point start_ =
       std::chrono::steady_clock::now();
-  // What a frame's loop does between two rounds: SettleReport.
+  // What a frame's loop does between two rounds: Settled.
   Settle settle_;
   // Whether a cancel is pending, from frame to frame; its prompt goes as
   // the run ends.
@@ -2669,14 +2764,18 @@ std::expected<RunStartAt, Error> StartOf(
   };
 }
 
-// The checkpoints of the run of `request`, `asked`, whose RenderSettings
-// prim is at `settings` and whose stage is `identity`, timed by `clock`,
-// and where the run starts, as StartOf gives it; fails as StartOf does.
+// The checkpoints of the run of `request`, whose RenderSettings prim is at
+// `settings` and whose stage is `identity`, timed by `clock`, and where the
+// run starts, as StartOf gives it; a new run with none when the request
+// asks for none. Fails as StartOf does.
 std::expected<std::pair<RunStartAt, std::unique_ptr<Checkpoints>>, Error>
-CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
-              const std::string& settings,
+CheckpointsOf(const RunRequest& request, const std::string& settings,
               const render::StageIdentity& identity,
               const remote::Clock& clock) {
+  if (!request.checkpoints.has_value()) {
+    return std::pair(RunStartAt{}, std::unique_ptr<Checkpoints>());
+  }
+  const RunCheckpoints& asked = *request.checkpoints;
   resume::CheckpointIdentity run{
       .umbra = asked.version,
       .commit = asked.commit,
@@ -2698,6 +2797,10 @@ CheckpointsOf(const RunRequest& request, const RunCheckpoints& asked,
 std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
                                             const RunRequest& request,
                                             const remote::Clock& clock) {
+  // Render nodes are greeted from now on, while the stage opens, which may
+  // take longer than a render node waits for its welcome: each then waits
+  // for its run.
+  Members members(listener, clock);
   const auto stage = ext::usd::Scene::Open(request.scene);
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
@@ -2714,25 +2817,19 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   if (!identity.has_value()) {
     return std::unexpected(identity.error());
   }
-  RunStartAt start;
-  std::unique_ptr<Checkpoints> checkpoints;
-  if (request.checkpoints.has_value()) {
-    auto started = CheckpointsOf(request, *request.checkpoints, *settings,
-                                 *identity, clock);
-    if (!started.has_value()) {
-      return std::unexpected(started.error());
-    }
-    start = std::move(started->first);
-    checkpoints = std::move(started->second);
+  auto started = CheckpointsOf(request, *settings, *identity, clock);
+  if (!started.has_value()) {
+    return std::unexpected(started.error());
   }
-  Members members(listener,
-                  {
-                      .scene = request.scene,
-                      .settings = *settings,
-                      .time_codes = request.frames,
-                      .current_frame = start.frame,
-                  },
-                  *std::move(identity), clock);
+  auto& [start, checkpoints] = *started;
+  members.Begin(
+      {
+          .scene = request.scene,
+          .settings = *settings,
+          .time_codes = request.frames,
+          .current_frame = start.frame,
+      },
+      *std::move(identity));
   return Run(request, *stage, *settings, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();

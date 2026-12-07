@@ -42,6 +42,7 @@
 #include <expected>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <future>
 #include <memory>
@@ -1409,6 +1410,203 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
     ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
     ExpectFrameOf(out, frame, **local);
   }
+}
+
+// A frame whose write fails ends the run with the write's error while the
+// next frame renders, and is not reported as written. It stays the run's
+// to resume: the checkpoint holds it, the product written before the
+// failure with no pass, its films the next frame's by then, and the one
+// that failed folded whole. The same run again then writes every frame.
+TEST_F(CoordinatorTest, AFrameWhoseWriteFailsEndsTheRunWhichResumesAtIt) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+  // Where the first frame's second product goes, a directory that holds a
+  // file by the time it is written: nothing is renamed over it.
+  const std::filesystem::path blocked = out / "aux.0001.exr";
+  {
+    cluster::InMemoryNetwork network;
+    SteppedClock clock;
+    TestRenderNode node(network, (*local)->directory() / "node",
+                        clock.AsClock());
+    std::vector<std::uint32_t> ended;
+    const auto figures =
+        Coordinate(network,
+                   {
+                       .scene = (*local)->scene().string(),
+                       .settings = {},
+                       .directory = out.string(),
+                       .frames = {1.0, 2.0, 3.0},
+                       .display = nullptr,
+                       .writing =
+                           [&blocked](std::uint32_t frame) {
+                             if (frame == 0) {
+                               std::filesystem::create_directories(blocked);
+                               std::ofstream(blocked / "held") << "held";
+                             }
+                           },
+                       .frame_ended =
+                           [&ended](const FrameReport& report) {
+                             ended.push_back(report.frame);
+                           },
+                       .checkpoints = CheckpointsIn(out, RunStart::kNew),
+                       .control = nullptr,
+                   },
+                   StillClock());
+    EXPECT_NE(node.Join(), remote::RunEnd::kRunEnded);
+    ASSERT_FALSE(figures.has_value());
+    EXPECT_TRUE(figures.error().message().contains("aux.0001.exr"))
+        << figures.error().message();
+    EXPECT_TRUE(ended.empty()) << "frame " << ended.front() << " reported";
+    // Nothing after the frame that failed is written: the run stopped at
+    // the round that found the failure, the frame after given up.
+    EXPECT_FALSE(std::filesystem::exists(out / "beauty.0002.exr"));
+    EXPECT_FALSE(std::filesystem::exists(out / "aux.0002.exr"));
+    EXPECT_FALSE(std::filesystem::exists(out / "beauty.0003.exr"));
+
+    const auto stored = resume::ReadCheckpoint((out / "checkpoint").string());
+    ASSERT_TRUE(stored.has_value()) << stored.error().message();
+    ASSERT_EQ(stored->frames.size(), 1U);
+    EXPECT_EQ(stored->frames.front().frame, 1.0);
+    ASSERT_EQ(stored->frames.front().products.size(), 2U);
+    EXPECT_EQ(stored->frames.front().products.front().ranges.passes(), 0U);
+    EXPECT_EQ(stored->frames.front().products.back().ranges.passes(), 3U);
+  }
+
+  std::filesystem::remove_all(blocked);
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TestRenderNode node(network, (*local)->directory() / "again",
+                      clock.AsClock());
+  const auto figures =
+      Coordinate(network,
+                 {
+                     .scene = (*local)->scene().string(),
+                     .settings = {},
+                     .directory = out.string(),
+                     .frames = {1.0, 2.0, 3.0},
+                     .display = nullptr,
+                     .writing = {},
+                     .frame_ended = {},
+                     .checkpoints = CheckpointsIn(out, RunStart::kResume),
+                     .control = nullptr,
+                 },
+                 StillClock());
+  EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_TRUE(figures.has_value()) << figures.error().message();
+  EXPECT_FALSE(std::filesystem::exists(out / "checkpoint"));
+  for (const int frame : {1, 2, 3}) {
+    ASSERT_TRUE((*local)->RenderFrame(frame).has_value());
+    ExpectFrameOf(out, frame, **local);
+  }
+}
+
+// A run without a cluster counts on the render node its command started.
+// When that one ends before it joins, nothing closes a connection of the
+// coordinator's: the run asks whether it may still join, and fails, saying
+// so, once it may not, rather than wait for a render node that never comes.
+TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  int asked = 0;
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {std::nullopt},
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                      .cluster = Cluster::kNo,
+                                      .checkpoints = std::nullopt,
+                                      .control = nullptr,
+                                      .awaited =
+                                          [&asked] {
+                                            asked += 1;
+                                            return asked < 3 ? Awaited::kMayJoin
+                                                             : Awaited::kGone;
+                                          },
+                                  },
+                                  StillClock());
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kUnavailable);
+  EXPECT_TRUE(figures.error().message().contains("ended without joining it"))
+      << figures.error().message();
+  EXPECT_EQ(asked, 3);
+  EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));
+}
+
+// A render node on its way into a run without a cluster, connected and
+// not joined yet, as one that opens a large stage is, holds the run even
+// though the render node the run counts on is gone: the run asks nothing
+// while one joins, and fails only once that one is gone too.
+TEST_F(CoordinatorTest, AJoiningRenderNodeHoldsARunWhoseAwaitedIsGone) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  auto joining = network.Connect(cluster::Endpoint{});
+  ASSERT_TRUE(joining.has_value()) << joining.error().message();
+  std::atomic<int> asked{0};
+  std::expected<RunFigures, core::Error> figures =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "not run"));
+  std::atomic<bool> ended{false};
+  std::thread coordinating([&] {
+    figures = Coordinate(network,
+                         {
+                             .scene = (*local)->scene().string(),
+                             .settings = {},
+                             .directory = out.string(),
+                             .frames = {std::nullopt},
+                             .display = nullptr,
+                             .writing = {},
+                             .frame_ended = {},
+                             .cluster = Cluster::kNo,
+                             .checkpoints = std::nullopt,
+                             .control = nullptr,
+                             .awaited =
+                                 [&asked] {
+                                   asked += 1;
+                                   return Awaited::kGone;
+                                 },
+                         },
+                         StillClock());
+    ended = true;
+  });
+  // The run it is sent, which it never answers; a connection in memory
+  // never waits, so it is looked for until it comes.
+  std::optional<cluster::MessageKind> first;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(20);
+  while (!first.has_value() && std::chrono::steady_clock::now() < deadline) {
+    const auto received =
+        joining->control->Receive(std::chrono::milliseconds(0));
+    ASSERT_TRUE(received.has_value()) << received.error().message();
+    if (received->status == cluster::ReceiveStatus::kMessage) {
+      first = received->kind;
+    } else {
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+  }
+  EXPECT_EQ(first, cluster::MessageKind::kRun);
+  std::this_thread::sleep_for(std::chrono::milliseconds(300));
+  EXPECT_FALSE(ended) << "the run failed while a render node joined it";
+  EXPECT_EQ(asked, 0);
+
+  joining->control->Close();
+  coordinating.join();
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_TRUE(figures.error().message().contains("ended without joining it"))
+      << figures.error().message();
+  EXPECT_GT(asked, 0);
 }
 
 // A CPU device whose render fails, as a device that loses its GPU does.

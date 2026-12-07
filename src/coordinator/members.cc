@@ -95,11 +95,8 @@ std::string Member::Name() const {
                      figures.host.empty() ? "joining" : figures.host);
 }
 
-Members::Members(cluster::Listener& listener, remote::RunMessage run,
-                 render::StageIdentity identity, const remote::Clock& clock)
+Members::Members(cluster::Listener& listener, const remote::Clock& clock)
     : listener_(&listener),
-      run_(std::move(run)),
-      identity_(std::move(identity)),
       clock_(&clock),
       beat_(clock() + remote::kHeartbeatInterval),
       accepting_([this](const std::stop_token& stop) { Accept(stop); }),
@@ -331,6 +328,19 @@ Member* UMBRA_NULLABLE Members::Find(std::uint32_t number) const {
 bool Members::HasLive() const {
   return std::ranges::any_of(
       accepted_, [](const Member* member) { return member->IsLive(); });
+}
+
+bool Members::HasJoining() {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (!connected_.empty()) {
+      return true;
+    }
+  }
+  return std::ranges::any_of(members_,
+                             [](const std::unique_ptr<Member>& member) {
+                               return member->state == Member::State::kJoining;
+                             });
 }
 
 void Members::Remove(Member& member) {

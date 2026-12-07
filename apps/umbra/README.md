@@ -383,6 +383,11 @@ the checkpoint holds:
 Resuming the run in 'renders/scene/final/1-24' from its checkpoint, at frame 7, which holds 412 of the 1024 passes of renders/scene/final/1-24/beauty.0007.exr
 ```
 
+A render that cannot write a frame, on a disk that is full or a mount that
+is gone, fails as soon as that write fails, with the write's error, and
+keeps the frame in its checkpoint: once the disk has room, the same command
+resumes at that frame.
+
 The resumed render skips the frames written before the checkpoint, starts
 the frames in progress from the samples the checkpoint holds, renders only
 those it does not hold, and goes on to the frames after them. Its images are
