@@ -44,6 +44,7 @@
 #include "commands/command.h"
 #include "device_listing.h"
 #include "devices.h"
+#include "node_stage.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/token.h"
@@ -55,7 +56,6 @@
 #include "umbra/core/progress.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
-#include "umbra/delegate/node_stage.h"
 #include "umbra/device/device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/product_passes.h"
@@ -228,7 +228,7 @@ std::expected<remote::RunEnd, Error> ServeOneRun(cluster::Link& link,
       link, RenderNodeOf(node, host),
       [devices](std::string_view scene, std::string_view settings,
                 device::ProductPasses& passes) {
-        return delegate::OpenNodeStage(scene, settings, passes, devices);
+        return OpenNodeStage(scene, settings, passes, devices);
       },
       remote::SteadyClock(), std::move(leave));
 }

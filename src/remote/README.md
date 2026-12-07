@@ -8,7 +8,7 @@ protocol between them. It runs over the connections of `cluster`, and
 depends on `core`, `cluster`, `device`, and `render`, whose stage identity
 a render node joins with. It holds no Hydra: the stage it renders is the
 `NodeStage` its caller opens with the render delegate
-(`include/umbra/delegate/node_stage.h`).
+(`apps/umbra/node_stage.h`), and neither module depends on the other.
 
 Public headers (`include/umbra/remote/`):
 

@@ -12,15 +12,13 @@
 // while the devices render the one before. It writes nothing: the
 // coordinator folds the films and writes the files.
 //
-// It lives in the delegate, which depends on the remote module for it, and
-// not in the remote module, so that the render node's service, which the
-// coordinator's tests drive too, holds no Hydra; nor in the app, so that the
-// tests of a whole run open a render node's stage as `umbra join`
-// does. The delegate is a render node's renderer, and this is its face to
-// the service.
+// It lives in the app, which wires the two modules for `umbra join`, so
+// that neither depends on the other: the render node's service, which the
+// coordinator's tests drive too, holds no Hydra, and the render delegate
+// knows nothing of the network.
 
-#ifndef UMBRA_DELEGATE_NODE_STAGE_H_
-#define UMBRA_DELEGATE_NODE_STAGE_H_
+#ifndef UMBRA_APPS_UMBRA_NODE_STAGE_H_
+#define UMBRA_APPS_UMBRA_NODE_STAGE_H_
 
 #include <expected>
 #include <memory>
@@ -35,21 +33,21 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::delegate {
+namespace umbra {
 
 // Opens the stage of the file `scene` with the RenderSettings prim at
 // `settings`, empty for the stage's, on `devices`, which outlive it, as a
 // render node's stage: its products' passes from `passes`, which outlives
 // it, and each frame committed when the service asks. Its identity digests
 // the stage's layers and the color configuration; its figures are the
-// session's. Fails as OpenSession does.
+// session's. Fails as delegate::OpenSession does.
 [[nodiscard]] std::expected<std::unique_ptr<remote::NodeStage>, core::Error>
 OpenNodeStage(std::string_view scene, std::string_view settings,
               device::ProductPasses& passes,
               std::span<device::Device* const> devices);
 
-}  // namespace umbra::delegate
+}  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_DELEGATE_NODE_STAGE_H_
+#endif  // UMBRA_APPS_UMBRA_NODE_STAGE_H_

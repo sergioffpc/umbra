@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How a render node's stage maps the service's calls onto its session. See
-// include/umbra/delegate/node_stage.h.
+// node_stage.h.
 //
 // 1. SyncFrame starts the frame in the session, which syncs it on the host
 //    and holds it from the devices, and gives its products' prim paths.
@@ -12,7 +12,7 @@
 //    and memory held; FinishFrame waits for its products and ends it, and
 //    FrameFigures gives the figures the session kept of it.
 
-#include "umbra/delegate/node_stage.h"
+#include "node_stage.h"
 
 #include <expected>
 #include <memory>
@@ -33,14 +33,14 @@
 #include "umbra/render/render_product.h"
 #include "umbra/render/stage_identity.h"
 
-namespace umbra::delegate {
+namespace umbra {
 namespace {
 
 // The stage a render node opened, over its session.
 class SessionStage final : public remote::NodeStage {
  public:
   // Takes `session`, opened with the service's passes.
-  explicit SessionStage(std::unique_ptr<Session> session)
+  explicit SessionStage(std::unique_ptr<delegate::Session> session)
       : session_(std::move(session)) {}
 
   [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
@@ -104,7 +104,7 @@ class SessionStage final : public remote::NodeStage {
 
  private:
   // Never null.
-  std::unique_ptr<Session> session_;
+  std::unique_ptr<delegate::Session> session_;
 };
 
 }  // namespace
@@ -112,7 +112,7 @@ class SessionStage final : public remote::NodeStage {
 std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
     std::string_view scene, std::string_view settings,
     device::ProductPasses& passes, std::span<device::Device* const> devices) {
-  auto session = OpenSession(
+  auto session = delegate::OpenSession(
       scene, {.settings = std::string(settings), .passes = &passes}, devices);
   if (!session.has_value()) {
     return std::unexpected(session.error());
@@ -120,4 +120,4 @@ std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
   return std::make_unique<SessionStage>(std::move(*session));
 }
 
-}  // namespace umbra::delegate
+}  // namespace umbra

@@ -118,7 +118,7 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
 | `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
@@ -710,9 +710,16 @@ clang-tidy families and the function limits below), this document wins.
 
 #### Modules
 
-- Each module is an isolated static CMake library that sees only the headers
-  of the modules it explicitly depends on. The module graph must be acyclic;
-  CI checks it.
+- Each module is a static CMake library that sees its own headers and those
+  of the modules it depends on. It links them publicly, so it also sees,
+  through them, the headers of their dependencies; include only the headers
+  of the modules it names in `DEPENDS`, which review checks.
+- The module graph must be acyclic, and no module may reach a target the
+  rules of `docs/architecture.md` (*Level 1*) keep it apart from: no
+  OpenUSD below the render delegate, no bridge under `device`, no Hydra in
+  the coordinator, `remote` or `resume`, and no edge between `delegate` and
+  `remote`. `python3 -m forge lint --only modules` checks both, and
+  CI runs it; its table of rules is `APART` in `forge/modules.py`.
 - Each module has a short README stating its single responsibility.
 
 #### Licensing
