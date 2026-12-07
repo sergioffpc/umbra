@@ -55,6 +55,9 @@
 //    is dropped and the next film let go, its unsent passes leave the
 //    progress, and the requests that waited are answered again. Without a
 //    render node left, wait for one with a cluster, fail without.
+// 4c. Once every render node in the run, none joining, has committed the
+//    frame and none has a device it fits, fail the run, naming the frame:
+//    none of them would ask for a pass of it.
 // 5. Once every product of the frame holds every pass, wait for the frame
 //    before's write to end, then write this frame on a thread of its own
 //    (FrameWrite) while the next frame is announced and renders: denoise
@@ -801,7 +804,34 @@ class FrameRun {
     if (abandoned_.has_value()) {
       return FrameEnd::kAbandoned;
     }
+    if (auto fits = CheckSomeDeviceFits(); !fits.has_value()) {
+      return std::unexpected(fits.error());
+    }
     return std::nullopt;
+  }
+
+  // Fails with kResourceExhausted, naming the frame, once every live render
+  // node has committed it with no device that fits (a fit of 0; one not
+  // known yet is none); not while one joins, which may fit it, nor while the
+  // run stops, its render nodes leaving.
+  [[nodiscard]] std::expected<void, Error> CheckSomeDeviceFits() const {
+    if (IsStopping() || !members_->HasLive() || members_->HasJoining()) {
+      return {};
+    }
+    const auto unfit = [](const Member* member) {
+      return !member->IsLive() || member->fit == 0U;
+    };
+    if (!std::ranges::all_of(members_->accepted(), unfit)) {
+      return {};
+    }
+    return std::unexpected(Error(
+        ErrorCode::kResourceExhausted,
+        std::format("{} fits no device of any render node in the run: every "
+                    "device sat it out, its memory too small for the frame's "
+                    "render data",
+                    announced_->time_code.has_value()
+                        ? std::format("frame {}", *announced_->time_code)
+                        : std::string("the frame at the default time"))));
   }
 
   // Begins a round: does what the run does between two rounds, moves the

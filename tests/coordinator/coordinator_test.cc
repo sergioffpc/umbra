@@ -833,6 +833,49 @@ TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
   }
 }
 
+// A frame whose render data fits no device of any render node in the run is
+// asked for by none of them: each asks for passes only for its devices that
+// fit, and its heartbeats keep it in the run. The coordinator, which holds
+// every render node's fit from its kCommitted, fails the run, naming the
+// frame, rather than wait for passes no one will ask for. The frame before
+// it, which fit, is written.
+TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
+  auto local = StageRender::Open(MovingStage());
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path out = (*local)->directory() / "cluster";
+  std::filesystem::create_directories(out);
+
+  cluster::InMemoryNetwork network;
+  SteppedClock clock;
+  TightDevice first(1);
+  TightDevice second(1);
+  TestRenderNode one(network, (*local)->directory() / "one", clock.AsClock(),
+                     {&first});
+  TestRenderNode two(network, (*local)->directory() / "two", clock.AsClock(),
+                     {&second}, "render-02");
+  const auto figures = Coordinate(network,
+                                  {
+                                      .scene = (*local)->scene().string(),
+                                      .settings = {},
+                                      .directory = out.string(),
+                                      .frames = {1.0, 2.0, 3.0},
+                                      .display = nullptr,
+                                      .writing = {},
+                                      .frame_ended = {},
+                                  },
+                                  StillClock());
+  EXPECT_NE(one.Join(), remote::RunEnd::kRunEnded);
+  EXPECT_NE(two.Join(), remote::RunEnd::kRunEnded);
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_EQ(figures.error().code(), core::ErrorCode::kResourceExhausted);
+  EXPECT_TRUE(figures.error().message().contains("frame 2 fits no device"))
+      << figures.error().message();
+  EXPECT_EQ(first.renders().at(1), 0);
+  EXPECT_EQ(second.renders().at(1), 0);
+  EXPECT_TRUE(std::filesystem::exists(out / "beauty.0001.exr"));
+  EXPECT_FALSE(std::filesystem::exists(out / "beauty.0003.exr"));
+}
+
 TEST_F(CoordinatorTest, KnowsTheRenderNodeThatJoinedAndItsLoad) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();

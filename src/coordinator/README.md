@@ -37,6 +37,7 @@ a run through `Coordinate` could not reach its edges:
   the products' files of each frame while the next renders; the render
   nodes lost or that leave, whose passes are handed out again, the run
   waiting for another once it has none with a cluster, failing without;
+  the run failing a frame that fits no device of any render node in it;
   the run's checkpoint, written from its own films every interval, as it
   suspends, as it loses its last render node without a cluster and as a
   frame cannot be written, which fails the run at once, a

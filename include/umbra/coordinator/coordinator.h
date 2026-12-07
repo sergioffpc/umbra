@@ -394,7 +394,12 @@ struct RunFigures {
 // fails, as Checkpoints, suspend, cancel and resume above says. A run
 // whose frame cannot be denoised or written fails with that error as soon
 // as the write fails, the frame after it given up, and writes the
-// checkpoint of the frame that failed first, so that it resumes there.
+// checkpoint of the frame that failed first, so that it resumes there. A
+// frame whose render data fits no device of any render node in the run,
+// every one of which committed it and sat it out, fails the run with
+// kResourceExhausted naming the frame, rather than wait for passes no
+// render node asks for; a render node still joining puts the failure off,
+// since it may fit the frame.
 // `clock` times the films' rates and costs, the render nodes' liveness and
 // the checkpoints' interval. Logs at debug each render node's T as it
 // changes, and at
