@@ -17,7 +17,7 @@ umbra_add_executable(umbra
                              commands/list_devices.cc commands/render.cc
                              commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
-                             frames.cc movies.cc
+                             frames.cc movies.cc node_stage.cc
                              stack_trace.cc stats_report.cc tev.cc
                              thread_stacks.cc
                      DEPENDS core cluster coordinator delegate device device::cpu

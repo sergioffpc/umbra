@@ -12,8 +12,11 @@
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
 # sources in src/<module>/. Its public headers are include/umbra/<module>/,
-# included as "umbra/<module>/<header>.h". A module sees only its own headers
-# and those of the modules in DEPENDS; LINK names other (third-party) targets.
+# included as "umbra/<module>/<header>.h". A module sees its own headers and
+# those of the modules in DEPENDS, which it links publicly, since its public
+# headers include theirs: so it sees their dependencies' headers too, and
+# includes only those of DEPENDS by review. LINK names other (third-party)
+# targets.
 # A module nested in another is named by its path, as device/cpu: its target
 # is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
 # see its parent's headers see its own too, since they lie under them.
