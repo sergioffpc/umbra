@@ -94,7 +94,8 @@ nodes of a run, joining and accepted: the listener's thread that accepts
 their connections, the run each is sent, the check of its join against
 the coordinator's identity, the round of the connections, one message
 of each at a time, that the coordinator's thread receives by, the
-heartbeats it sends each render node, the silence it loses one for, and
+heartbeats it sends each render node from a thread of its own, the
+silence it loses one for, and
 the watchdog that closes a connection whose send makes no progress;
 `checkpoints.h`, `Checkpoints`, the run's checkpoints on the coordinator:
 the periodic one, written on a thread of its own while the coordinator

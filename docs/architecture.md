@@ -476,7 +476,9 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   holds a pass until a film of its holding it has folded. A render node is
   lost when its connection closes or fails; when it has been silent for
   5 s, the coordinator sending each a heartbeat (`kHeartbeat`) every
-  second and judging silence only when nothing waits on the connection
+  second from a thread of its own, whatever the thread that runs the
+  render is doing, joining the last frame's write included, and judging
+  silence only when nothing waits on the connection
   (`include/umbra/remote/liveness.h`); when a send to it makes no progress
   for 5 s, which a watchdog thread of the coordinator's watches, closing
   the connection to end the send; and when a message of it does not
@@ -1614,7 +1616,9 @@ syncs and commits each frame from a second (`frame`), sends its partial
 films from a third (`films`) and its heartbeats from a fourth
 (`heartbeat`). The coordinator answers its render nodes from the thread
 that runs the render, accepts them on a thread of its own (`accept`),
-watches its sends from another (`send watch`), writes each frame from
+sends its heartbeats from another (`heartbeat`), taking turns with that
+thread to send, one whole message at a time, watches its sends from
+another (`send watch`), writes each frame from
 another while the next renders (`write`) and its periodic checkpoints from
 another (`checkpoint`), and announces its cluster from another
 (`announcer`). Each phase whose progress line is shown has a timer thread
