@@ -4,6 +4,14 @@ Revised by docs/adr/0023-phases-are-timed-and-reported.md: its rules for
 durations and counts on stderr, in the paragraph on the numbers on stderr,
 are replaced by those of ADR 0023.
 
+Revised by docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md:
+the rules below for what the user sees on stderr stay, and are the rules of
+`apps/umbra`. `core` reports the messages and the phases through sinks, and
+writes nothing; the app's sinks format the lines, draw the progress line,
+keep the log lines above it and open the files `UMBRA_LOG` names. Where this
+record says the logger or the progress is in `core` or shares its writer,
+read the app's sinks.
+
 umbra is a command-line program. Results go to stdout, and only results, so
 that they can be piped. Diagnostics go to stderr, one line each, as plain
 text:
