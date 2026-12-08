@@ -17,8 +17,7 @@
 // include/umbra/render/checkpoint.h's, and when the coordinator takes one
 // include/umbra/coordinator/coordinator.h's.
 
-#ifndef UMBRA_COORDINATOR_PRODUCT_FILM_H_
-#define UMBRA_COORDINATOR_PRODUCT_FILM_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -135,5 +134,3 @@ std::vector<float> ResumedFilmOf(const ProductFilm& film);
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_PRODUCT_FILM_H_

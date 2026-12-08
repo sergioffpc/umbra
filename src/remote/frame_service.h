@@ -12,8 +12,7 @@
 // src/remote/render_node.cc; what the render node exchanges with the
 // coordinator is in include/umbra/remote/render_node.h.
 
-#ifndef UMBRA_REMOTE_FRAME_SERVICE_H_
-#define UMBRA_REMOTE_FRAME_SERVICE_H_
+#pragma once
 
 #include <chrono>
 #include <condition_variable>
@@ -295,5 +294,3 @@ class FrameService {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_FRAME_SERVICE_H_
