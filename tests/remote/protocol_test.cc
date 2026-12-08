@@ -21,8 +21,8 @@
 #include <span>
 #include <vector>
 
+#include "in_memory_transport.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
 #include "umbra/device/device.h"

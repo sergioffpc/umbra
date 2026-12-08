@@ -57,9 +57,9 @@
 #include <vector>
 
 #include "fake_render_node.h"
+#include "in_memory_transport.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/frame_report.h"

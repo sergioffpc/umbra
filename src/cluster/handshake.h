@@ -9,7 +9,8 @@
 // checks the greetings; the token's proofs are computed and checked in
 // src/cluster/authentication.h, so that the fuzz target of these parsers
 // (fuzz/cluster_connection_fuzzer.cc) needs no cryptography. Each step is a
-// function of its own, so that a transport in memory runs both ends' steps
+// function of its own, so that the tests' transport in memory
+// (tests/cluster/in_memory_transport.h) runs both ends' steps
 // in turn, in one thread, and a TCP transport runs each end's on its own
 // machine.
 

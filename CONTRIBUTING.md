@@ -120,7 +120,7 @@ of the repository:
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
@@ -747,7 +747,9 @@ clang-tidy families and the function limits below), this document wins.
   OpenUSD below the render delegate, no bridge under `device`, no Hydra in
   the coordinator, `remote` or `resume`, and no edge between `delegate` and
   `remote`. `python3 -m forge lint --only modules` checks both, and
-  CI runs it; its table of rules is `APART` in `forge/modules.py`.
+  CI runs it; its table of rules is `APART` in `forge/modules.py`. It also
+  fails when a target other than a test or a benchmark reaches a
+  test-support library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
 
 #### Licensing
@@ -913,6 +915,21 @@ double focus_distance = 0.0;
 
 - Tests use GoogleTest through CTest and exercise the **public interface** of
   a module only, never generated headers or internal plumbing.
+- **No code in `src/`, `include/` or `apps/` exists only to support the
+  tests.** A test double, a fixture or a helper the tests share lives under
+  `tests/`; a function or type that no production code calls is either
+  called by production code, or deleted with its tests. A test checks what
+  production calls, never a twin of it written for the test: when
+  production computes something another way, the test checks that way, and
+  production never changes its behaviour only to give a function a caller.
+  Test support that the tests of several modules or the benchmarks share is
+  a static library of `tests/<module>/`, `umbra_<module>_test_support`
+  (`umbra_add_test_support` in `cmake/UmbraModules.cmake`), linked by the
+  test and benchmark targets that need it, such as cluster's transport in
+  memory (`tests/cluster/in_memory_transport.h`); support that one test
+  executable compiles in, such as `tests/delegate/stage_render.h`, stays
+  beside its tests. `python3 -m forge lint --only modules` fails when any
+  other target reaches a test-support library.
 - A pull request that adds major new functionality adds tests of it to the
   automated suite, in the same pull request, whatever the module: rendering,
   the network, the command line or files. A smaller change adds tests when

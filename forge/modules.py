@@ -7,7 +7,10 @@ the debug configure writes with --graphviz, in build/graph/. Every edge of the
 graph is printed, and a cycle is reported with the targets along it. It also
 checks that no module reaches a target it must stay apart from: APART holds
 the rules that docs/architecture.md (Level 1) states and explains, such as no
-OpenUSD below the render delegate and no bridge under `device`.
+OpenUSD below the render delegate and no bridge under `device`. And it checks
+that only tests and benchmarks reach a test-support library
+(umbra_add_test_support): no code umbra ships exists only for the tests
+(Testing policy in CONTRIBUTING.md).
 
 Usage: python3 -m forge lint --only modules
 """
@@ -77,6 +80,13 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_device_cpu": BELOW_DELEGATE,
     "umbra_device_gpu": BELOW_DELEGATE,
 }
+
+
+# The test-support libraries of tests/<module>/ (umbra_add_test_support), and
+# the targets that may reach them: the tests, the benchmarks and their own
+# support.
+TEST_SUPPORT = "umbra_*_test_support"
+TEST_TARGETS = ("*_tests", "*_benchmarks", "umbra_benchmark_*", TEST_SUPPORT)
 
 
 def edges(dot: str) -> list[tuple[str, str]]:
@@ -166,6 +176,28 @@ def crossing(targets: Iterable[str], apart: Iterable[str]) -> list[str]:
     )
 
 
+def reaching_test_support(
+    pairs: Sequence[tuple[str, str]],
+) -> dict[str, list[str]]:
+    """Returns the targets other than tests that reach test-support code.
+
+    Args:
+        pairs: The edges, from a target to a target it depends on.
+
+    Returns:
+        Each target that is not a test, a benchmark or their support, and
+        reaches a test-support library, with the libraries it reaches.
+    """
+    found = {}
+    for target in sorted({source for source, _ in pairs}):
+        if any(fnmatch.fnmatchcase(target, test) for test in TEST_TARGETS):
+            continue
+        crossed = crossing(reached(pairs, target), (TEST_SUPPORT,))
+        if crossed:
+            found[target] = crossed
+    return found
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Configures the debug preset and checks its target graph.
 
@@ -174,8 +206,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     Returns:
         The process exit status: 0 when the graph is acyclic and every module
-        stays apart from what APART says, the configure's status when it
-        fails, and 1 on a cycle or a module that reaches what it must not.
+        stays apart from what APART says and no target but a test or a
+        benchmark reaches test-support code, the configure's status when it
+        fails, and 1 on a cycle or a target that reaches what it must not.
     """
     argparse.ArgumentParser(description=__doc__.splitlines()[0]).parse_args(
         argv
@@ -207,4 +240,12 @@ def main(argv: Sequence[str] | None = None) -> int:
                 title="Module boundary",
             )
             status = 1
+    for target, crossed in reaching_test_support(pairs).items():
+        libraries = " ".join(crossed)
+        github.error(
+            f"{target} reaches {libraries}, test-support code that only"
+            " tests and benchmarks link",
+            title="Test support",
+        )
+        status = 1
     return status

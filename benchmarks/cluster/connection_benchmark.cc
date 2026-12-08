@@ -15,7 +15,7 @@
 // 99th percentile of its iterations, in microseconds). A large round trip
 // times both: two transfers back to back.
 //
-// The connection in memory (include/umbra/cluster/in_memory_transport.h)
+// The connection in memory (tests/cluster/in_memory_transport.h)
 // costs the framing, the copies into and out of its queue and the locks, with
 // no kernel: what every message costs whatever the link. Over TCP each message
 // also crosses the kernel's socket buffers. On the loopback ("loopback" in the
@@ -47,9 +47,9 @@
 #include <utility>
 #include <vector>
 
+#include "in_memory_transport.h"
 #include "micro.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"

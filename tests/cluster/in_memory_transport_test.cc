@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Tests of the handshake over the transport in memory (see
-// include/umbra/cluster/in_memory_transport.h, and the handshake in
+// tests/cluster/in_memory_transport.h, and the handshake in
 // include/umbra/cluster/transport.h). Two ends of a protocol must agree on
 // it before either reads the other's messages, and two builds of umbra may
 // lay its messages out differently, or compute a sample pass differently;
@@ -17,7 +17,7 @@
 // thread, so these tests are deterministic. The failures of a peer that
 // closes or sends garbage need a socket, and are in tcp_transport_test.cc.
 
-#include "umbra/cluster/in_memory_transport.h"
+#include "in_memory_transport.h"
 
 #include <gtest/gtest.h>
 

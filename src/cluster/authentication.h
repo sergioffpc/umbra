@@ -5,7 +5,8 @@
 // greetings: each end's proof, computed and checked
 // (include/umbra/cluster/token.h). As the greetings' steps
 // (src/cluster/handshake.h), each is a function of its own, so that a
-// transport in memory runs both ends' in turn, in one thread:
+// tests' transport in memory (tests/cluster/in_memory_transport.h) runs
+// both ends' in turn, in one thread:
 //
 //   coordinator: SendTokenChallenge          after its welcome
 //   render node: AnswerTokenChallenge        after the welcome
