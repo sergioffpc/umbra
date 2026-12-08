@@ -159,7 +159,7 @@ class TcpListener final : public Listener {
 
 // The render node's side over TCP: it holds nothing between connects, so one
 // dialer may connect to a coordinator again after a Link closes.
-class TcpDialer final : public Dialer {
+class TcpDialer final {
  public:
   // A dialer that holds `token`, or none, and waits at most `welcome_wait`
   // for the coordinator's welcome, as `build`, ThisBuild but in a test of
@@ -171,10 +171,17 @@ class TcpDialer final : public Dialer {
         token_(std::move(token)),
         welcome_wait_(welcome_wait) {}
 
-  // See Dialer. The connection must connect within kHandshakeTimeout, and
-  // be welcomed within the dialer's wait.
+  // Opens the connection to the coordinator at `coordinator`, with its
+  // greetings, and gives the Link. The connection must connect within
+  // kHandshakeTimeout, and be welcomed within the dialer's wait. Fails with
+  // kFailedPrecondition when the coordinator is of another build, which the
+  // error names, both its and this umbra's, or when the two ends' cluster
+  // tokens do not prove each other, saying why: the render node would be
+  // refused on every try. Fails with kUnavailable when the coordinator
+  // cannot be reached, does not answer in time, or refuses the render node
+  // otherwise.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator) override;
+      const Endpoint& coordinator);
 
  private:
   // The build it is, which its hellos carry.

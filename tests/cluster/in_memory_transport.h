@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // A transport in memory, in one process, with no network: a coordinator's
-// Listener and its render nodes' Dialer in one object, whose connections carry
+// Listener and its render nodes' end in one object, whose connections carry
 // the same frames as TCP's (include/umbra/cluster/frame.h) and open with the
 // same handshake (include/umbra/cluster/transport.h), through queues of bytes.
 //
@@ -67,7 +67,7 @@ struct ConnectionPair {
 
 // One coordinator and the render nodes that connect to it, in memory. Its
 // methods may be called from any thread.
-class InMemoryNetwork final : public Listener, public Dialer {
+class InMemoryNetwork final : public Listener {
  public:
   // A network whose coordinator is of `coordinator_build`: ThisBuild but in
   // a test of the refusal of another.
@@ -83,7 +83,7 @@ class InMemoryNetwork final : public Listener, public Dialer {
   // A render node of this build connects, holding the coordinator's token,
   // if any; see ConnectAs.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator) override;
+      const Endpoint& coordinator);
 
   // A render node of this build connects, holding `token`, or none,
   // whatever the coordinator's; see ConnectAs.
@@ -95,7 +95,7 @@ class InMemoryNetwork final : public Listener, public Dialer {
   // Link waits for Accept. The coordinator's end has
   // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
   // render nodes that tried to connect, this one included, as the port. It
-  // holds `token`, or none. Fails as Dialer::Connect, when the builds
+  // holds `token`, or none. Fails as TcpDialer::Connect, when the builds
   // differ, naming both, or the cluster tokens do not prove each other,
   // saying why, and the coordinator warns as Listener::Accept does.
   [[nodiscard]] std::expected<Link, core::Error> ConnectAs(
