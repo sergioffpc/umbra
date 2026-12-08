@@ -3,7 +3,8 @@
 """Runs every file validator.
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
-assume-nonnull headers and namespaces matching their directory. This module
+assume-nonnull headers, #pragma once in headers and namespaces matching
+their directory. This module
 validates the given files, all tracked files when none is given, or with
 --staged the staged content of the staged files (the pre-commit hook).
 
@@ -16,6 +17,7 @@ import sys
 from checks import assume_nonnull
 from checks import namespace
 from checks import nolint
+from checks import pragma_once
 from checks import report
 from checks import safety_comment
 from checks import sources
@@ -27,6 +29,7 @@ VALIDATORS = (
     ("invalid NOLINT", nolint),
     ("unjustified unsafe region", safety_comment),
     ("header without assume-nonnull", assume_nonnull),
+    ("header without #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
 )
 

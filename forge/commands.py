@@ -542,8 +542,10 @@ def lint(options: Options) -> list[Step]:
 
     The validators shared with the git hooks (the file validators on every
     tracked file, the current branch name, the commit messages since
-    develop), the formatting, then clang-tidy, the clang-query rules, pylint,
-    actionlint and the Python embedded in the workflows: over every file, or
+    develop), the validators' own tests (the unittest modules
+    ``checks/*_test.py``), the formatting, then clang-tidy, the clang-query
+    rules, pylint, actionlint and the Python embedded in the workflows: over
+    every file, or
     with --since over the files changed since that commit and what they
     affect (see checks/lint.py). With --only, its one check instead.
     """
@@ -554,6 +556,20 @@ def lint(options: Options) -> list[Step]:
     since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
+        Program(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "--start-directory",
+                "checks",
+                "--top-level-directory",
+                ".",
+                "--pattern",
+                "*_test.py",
+            ]
+        ),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
@@ -1516,7 +1532,8 @@ LINT = Command(
             details=(
                 "The validators are the file validators on every tracked file,"
                 " the current branch name and the commit messages since"
-                " develop; the static analysis is clang-tidy, the clang-query"
+                " develop, and their own tests (checks/*_test.py); the static"
+                " analysis is clang-tidy, the clang-query"
                 " rules, pylint, actionlint and the embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"

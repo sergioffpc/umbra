@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright The Umbra Authors
+"""Every header is included once by #pragma once, never by a guard.
+
+A header's first preprocessor directive, after its SPDX header and
+description block, is ``#pragma once``, and the header has no include guard:
+no ``#ifndef NAME`` whose next directive is a bare ``#define NAME``
+(CONTRIBUTING.md, Style and lint).
+
+Usage: python3 -m checks.pragma_once [--staged] [PATH...]
+"""
+
+from collections.abc import Sequence
+import re
+import sys
+
+from checks import sources
+
+PRAGMA_ONCE = "#pragma once"
+# A header of CUDA device code, included only by .cu files.
+DEVICE_HEADER_SUFFIX = ".cuh"
+DIRECTIVE = re.compile(r"^\s*#")
+IFNDEF = re.compile(r"^\s*#\s*ifndef\s+(\w+)\s*$")
+DEFINE = re.compile(r"^\s*#\s*define\s+(\w+)\s*$")
+
+
+def applies_to(path: str) -> bool:
+    """Returns whether the file is a header, of host or device code."""
+    return sources.is_header(path) or path.endswith(DEVICE_HEADER_SUFFIX)
+
+
+def directives(text: str) -> list[tuple[int, str]]:
+    """Returns the preprocessor directives of a file.
+
+    Args:
+        text: The content of the file.
+
+    Returns:
+        Each directive's line number and its line, stripped.
+    """
+    return [
+        (number, line.strip())
+        for number, line in enumerate(text.splitlines(), 1)
+        if DIRECTIVE.match(line)
+    ]
+
+
+def guards(text: str) -> list[tuple[int, str]]:
+    """Returns the include guards of a file.
+
+    Args:
+        text: The content of the file.
+
+    Returns:
+        The line number of each guard's ``#ifndef`` and the guard's name.
+    """
+    found = []
+    lines = directives(text)
+    for (number, line), (_, following) in zip(lines, lines[1:]):
+        ifndef, define = IFNDEF.match(line), DEFINE.match(following)
+        if ifndef and define and ifndef.group(1) == define.group(1):
+            found.append((number, ifndef.group(1)))
+    return found
+
+
+def validate(path: str, text: str) -> list[str]:
+    """Validates that a header opens with #pragma once.
+
+    Args:
+        path: The header, relative to the repository root.
+        text: The content of the header.
+
+    Returns:
+        The human-readable errors; empty when the header is valid.
+    """
+    errors = [
+        f"{path}:{number}: include guard {name}; '{PRAGMA_ONCE}' replaces it"
+        for number, name in guards(text)
+    ]
+    first = next(iter(directives(text)), (1, ""))
+    if first[1] != PRAGMA_ONCE:
+        errors.insert(
+            0,
+            f"{path}:{first[0]}: the first directive of a header is "
+            f"'{PRAGMA_ONCE}', after the SPDX header and description block",
+        )
+    return errors
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Validates the given headers.
+
+    Args:
+        argv: The arguments without the program name; ``sys.argv[1:]`` when
+            None.
+
+    Returns:
+        The process exit status: 0 when every header is valid, 1 otherwise.
+    """
+    return sources.validator_main(
+        "header without #pragma once", applies_to, validate, argv
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())
