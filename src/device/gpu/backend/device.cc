@@ -374,13 +374,11 @@ Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
           })
           .and_then([&] { return UploadLightShapes(changes.ids.lights); })
           .and_then([&] { return UploadColors(changes.ids); });
-  // A copy queued on the stream is asynchronous: the GPU reads its host
-  // memory, a view of the change set, whenever the stream reaches it. A
-  // step that fails leaves the copies queued before it in flight, so the
-  // wait comes on every path, an error's included, for the change set's
-  // views to end with the call (ADR 0013).
-  Result<void> waited =
-      ext::cuda::Synchronize(stream_.get(), "the commit failed");
+  // Outside the chain, which an error ends: a queued copy reads its host
+  // memory only when the stream reaches it (ADR 0013). The first error is
+  // the commit's.
+  Result<void> waited = ext::cuda::Synchronize(
+      stream_.get(), "cannot wait for the commit's copies");
   if (!applied.has_value()) {
     if (!waited.has_value()) {
       Log(core::LogLevel::kWarning, "{}: {}", name_, waited.error());
