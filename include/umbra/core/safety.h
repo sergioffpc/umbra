@@ -152,9 +152,9 @@ inline void WriteDecimal(std::uint_least32_t number) {
 // are (docs/adr/0003-no-allocations-on-the-hot-path.md), so that
 // UMBRA_DEBUG_ASSERT may stand in them: the stdio it calls may block,
 // but only as the process ends, past any real-time guarantee. That makes
-// it an exception of that ADR, marked for the RealtimeSanitizer as well as
-// for clang, so that the line said is the invariant's, not RTSan's report
-// of the first fwrite.
+// it an exception of the kind that ADR allows, marked for the
+// RealtimeSanitizer as well as for clang, so that the line written is the
+// invariant's, not RTSan's report of the first fwrite.
 [[noreturn]] inline void Abort(std::string_view what, std::string_view why,
                                std::string_view condition,
                                std::source_location where)
@@ -164,8 +164,10 @@ inline void WriteDecimal(std::uint_least32_t number) {
   // above.
 #pragma clang diagnostic ignored "-Wfunction-effects"
 #if __has_feature(realtime_sanitizer)
-  // Off for the rest of the process, which ends here: the disabler's
-  // destructor, which would turn RTSan back on, never runs.
+  // Off for this thread until the process ends here: the disabler's
+  // destructor, which would turn RTSan back on, never runs. RTSan still checks
+  // the other threads, whose report may come first, as another thread's broken
+  // invariant may (see above).
   const __rtsan::ScopedDisabler rtsan_off;
 #endif
   WriteStderr("fatal: ");
