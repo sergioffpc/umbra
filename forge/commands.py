@@ -1750,7 +1750,7 @@ AUDIT = Command(
                 nargs="+",
             ),
             details=(
-                "The arm64 image runs on the Apple M1, which has no SVE. A"
+                "The arm64 image targets Armv8.2-A, without SVE. A"
                 " function named *_sve or *_sve2 may use it: libaom selects"
                 " those only after detecting SVE."
             ),

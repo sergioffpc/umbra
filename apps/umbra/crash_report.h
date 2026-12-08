@@ -9,7 +9,7 @@
 //
 //   umbra crashed: SIGILL: illegal opcode
 //     fault address 0xffff8a024444, pc 0xffff8a024444
-//   umbra version 0.1.0 (Debug, apple-m1)
+//   umbra version 0.1.0 (Debug, armv8.2-a+fp16+dotprod+rcpc)
 //   stack, innermost first:
 //     #0 0xffff8a024444 (/opt/umbra/lib/libkernels.so+0x24444) Run+0x24
 //     #1 0xffff8a0219ab (/opt/umbra/lib/libkernels.so+0x219ab)

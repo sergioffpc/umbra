@@ -189,7 +189,7 @@ class ObjectList {
 // Called by each report's installer; calling it again is harmless.
 void PrepareStackTraces();
 
-// The version, build type and CPU, "0.1.0 (Debug, apple-m1)", as the
+// The version, build type and CPU, "0.1.0 (Debug, x86-64-v3)", as the
 // start block of a render shows them; empty until PrepareStackTraces.
 std::string_view VersionText();
 

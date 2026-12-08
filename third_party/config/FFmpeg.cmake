@@ -18,8 +18,8 @@
 # no library configure would detect on the system by itself.
 #
 # Like every library of the layer, it is a Release build without debug
-# symbols for umbra's target CPU, x86-64-v3 on amd64 and apple-m1 on arm64
-# (FFmpeg picks its SIMD at run time), with RUNPATH $ORIGIN, so that
+# symbols for umbra's target CPU, x86-64-v3 on amd64 and
+# armv8.2-a+fp16+dotprod+rcpc on arm64 (FFmpeg picks its SIMD at run time), with RUNPATH $ORIGIN, so that
 # libavformat finds libavcodec and libavcodec finds libaom next to it. Its
 # x86 assembly is nasm's, an Ubuntu package of the build stage of
 # docker/deps.Dockerfile; its arm64 assembly is the compiler's. pkgconf
