@@ -29,7 +29,7 @@ Public headers (`include/umbra/device/`):
 - `change_set.h`: the change set of a commit, the prims added, updated and
   removed by id, with the change flags of an updated prototype, and
   `kPrototypeMemberChanges`, the flags that give each member of a
-  prototype, which `Updated` applies an update in part by.
+  prototype, by which the change set check applies an update in part.
 - `members.h`: member lists, how each struct of `render_data.h` and
   `change_set.h` names its members once, as `Members`, for the walks that
   visit every member: the wire's encoder and decoder, and the change set

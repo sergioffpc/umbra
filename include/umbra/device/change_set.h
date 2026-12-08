@@ -142,8 +142,9 @@ struct UpdatedPrototype {
 // The flags that give each member of a Prototype, in the order of its
 // member list: an update gives a member when its flags hold any of them,
 // as UpdatedPrototype lists them, and every update gives the id and the
-// path. Updated applies an update by it, so whoever keeps a whole copy of a
-// prototype that is updated in part reads the flags of each member here.
+// path. Whoever keeps a whole copy of a prototype that is updated in part
+// reads the flags of each member here, as the change set check does for
+// its record of each prototype (src/device/change_set_check.cc).
 inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
     kEveryChange,                                   // id
     kEveryChange,                                   // path
@@ -161,20 +162,6 @@ inline constexpr auto kPrototypeMemberChanges = std::to_array<ChangeFlags>({
 });
 static_assert(kPrototypeMemberChanges.size() == kMemberCount<Prototype>,
               "one entry per member of Prototype's member list");
-
-// `held`, a whole prototype, with the members `update` gives in place of
-// its own: those its flags name (kPrototypeMemberChanges).
-[[nodiscard]] inline Prototype Updated(const Prototype& held,
-                                       const UpdatedPrototype& update) {
-  const auto kept = Members(held);
-  const auto given = Members(update.prototype);
-  return FromMembers<Prototype>([&](auto index) {
-    constexpr std::size_t kIndex = decltype(index)::value;
-    return HasAny(update.changes, kPrototypeMemberChanges.at(kIndex))
-               ? std::get<kIndex>(given)
-               : std::get<kIndex>(kept);
-  });
-}
 
 // The prims of one kind added, updated and removed. A light, a material or
 // a camera is updated whole. A texture is never updated: it is added when a
