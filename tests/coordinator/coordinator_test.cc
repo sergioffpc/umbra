@@ -516,8 +516,7 @@ TEST_F(CoordinatorTest, OneRenderNodeRendersTheImagesOfALocalRender) {
   ExpectSameImage(
       VarOf(beauty->at(0), "color", render::RenderVarSource::kColor, 4),
       (*local)->Pixels("color", 0), "color");
-  const render::RenderProduct& seen =
-      (*local)->session().settings().products.at(0);
+  const render::RenderProduct& seen = (*local)->settings().products.at(0);
   EXPECT_EQ(MatrixOf(beauty->at(0), "worldToCamera"),
             FloatsOf(seen.world_to_camera));
   EXPECT_EQ(MatrixOf(beauty->at(0), "worldToNDC"), FloatsOf(seen.world_to_ndc));

@@ -132,11 +132,6 @@ class MeshPrim final : public pxr::HdMesh {
   [[nodiscard]] bool IsRefined() const {
     return state_ == MeshState::kConverted && !subdivision_scheme_.empty();
   }
-  // The subdivisionScheme it asks for, once synced: empty for none.
-  [[nodiscard]] const std::string& subdivision_scheme() const
-      UMBRA_LIFETIMEBOUND {
-    return subdivision_scheme_;
-  }
   // Why it is invalid, for the warning; stale unless state() is kInvalid.
   [[nodiscard]] const std::string& invalid_reason() const UMBRA_LIFETIMEBOUND {
     return invalid_reason_;
@@ -287,7 +282,7 @@ class MeshPrim final : public pxr::HdMesh {
   std::size_t instance_count_ = 0;
   // See changes().
   device::ChangeFlags changes_ = device::ChangeFlags::kNone;
-  // See subdivision_scheme().
+  // The subdivisionScheme it asks for, once synced: empty for none.
   std::string subdivision_scheme_;
   // See invalid_reason().
   std::string invalid_reason_;

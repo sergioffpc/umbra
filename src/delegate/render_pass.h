@@ -189,11 +189,6 @@ class RenderPass final : public pxr::HdRenderPass {
       render::ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
       ProductSource source);
 
-  // The devices it renders on.
-  [[nodiscard]] std::span<device::Device* const> devices() const {
-    return devices_;
-  }
-
   // The render of the product the last Execute prepared, for the
   // FramePipeline; null when none is prepared: before Execute, when it
   // failed, as TakeResult then says, and once the product is finished. It

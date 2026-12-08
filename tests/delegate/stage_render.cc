@@ -294,7 +294,8 @@ std::expected<void, Error> StageRender::RenderFrame(
   if (auto started = session().StartFrame(frame); !started.has_value()) {
     return std::unexpected(started.error());
   }
-  passes_->Begin(session().synced().products);
+  settings_ = session().synced();
+  passes_->Begin(settings_.products);
   if (auto committed = session().CommitFrame(); !committed.has_value()) {
     return std::unexpected(committed.error());
   }
@@ -306,7 +307,7 @@ std::span<const float> StageRender::Pixels(std::string_view var,
   if (session_ == nullptr) {
     return {};
   }
-  const std::vector<RenderProduct>& products = session_->settings().products;
+  const std::vector<RenderProduct>& products = settings_.products;
   const ProductPlanes* const UMBRA_NULLABLE planes = passes_->Rendered(product);
   if (product >= products.size() || planes == nullptr) {
     return {};
@@ -331,6 +332,8 @@ Session& StageRender::session() {
   // Open sets it before handing the render out.
   return *session_;
 }
+
+const RenderSettings& StageRender::settings() const { return settings_; }
 
 const std::filesystem::path& StageRender::scene() const { return scene_; }
 

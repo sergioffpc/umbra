@@ -268,9 +268,6 @@ class LightPrim final : public pxr::HdLight {
   [[nodiscard]] const host::Light& light() const UMBRA_LIFETIMEBOUND {
     return light_;
   }
-  // The instances it placed when it last synced, which its host copy no
-  // longer holds once committed.
-  [[nodiscard]] std::size_t instance_count() const { return instance_count_; }
   // Whether it synced since its host copy was last committed.
   [[nodiscard]] bool IsChanged() const { return changed_ == Changed::kYes; }
   // Whether it is converted, with an instance or more, once placed.
@@ -339,7 +336,8 @@ class LightPrim final : public pxr::HdLight {
   std::optional<core::Error> fatal_;
   // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
-  // See instance_count().
+  // The instances it placed when it last synced, which its host copy no
+  // longer holds once committed.
   std::size_t instance_count_ = 0;
   // See Changed.
   Changed changed_ = Changed::kNo;

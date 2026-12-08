@@ -212,7 +212,7 @@ render::CommitStatistics CommitTally::Read() {
 
 FrameInProgress::FrameInProgress(FramesInProgress& owner,
                                  std::optional<double> time)
-    : owner_(&owner), time_(time) {
+    : owner_(&owner) {
   statistics_.frame = time;
 }
 

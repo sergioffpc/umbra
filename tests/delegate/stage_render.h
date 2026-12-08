@@ -32,6 +32,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
@@ -88,6 +89,10 @@ class StageRender {
   [[nodiscard]] std::span<const float> Pixels(
       std::string_view var, std::size_t product = 0) const UMBRA_LIFETIMEBOUND;
 
+  // The render settings of the frame rendered last, with its products, as
+  // Session::synced gave them while it was in progress; empty before.
+  [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
+
   // The session, for what the methods above do not reach.
   [[nodiscard]] Session& session() UMBRA_LIFETIMEBOUND;
 
@@ -123,6 +128,8 @@ class StageRender {
   std::unique_ptr<WholePasses> passes_;
   // Null until Open has opened it.
   std::unique_ptr<Session> UMBRA_NULLABLE session_;
+  // See settings().
+  RenderSettings settings_;
 };
 
 }  // namespace umbra::delegate

@@ -201,7 +201,7 @@ void ExpectConvertedAlike(std::string_view usda) {
     const auto converted = coordinator::ProductsOf(
         *read, {.scene = scene, .directory = directory, .frame = time_code});
     ASSERT_TRUE(converted.has_value()) << converted.error().message();
-    const RenderSettings& committed = (*render)->session().settings();
+    const RenderSettings& committed = (*render)->settings();
     EXPECT_EQ(committed.path, read->path);
     ASSERT_EQ(committed.products.size(), converted->size());
     for (std::size_t index = 0; index < converted->size(); ++index) {
