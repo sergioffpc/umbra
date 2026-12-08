@@ -4,6 +4,15 @@ Revised by docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md:
 the partial-film interval that bounds a frame's tail is each render node's
 own T, which the coordinator chooses, from 1 s to 60 s.
 
+This decision revises docs/adr/0013-devices-render-from-their-own-memory.md,
+under which a commit that fails on any device stops the render: a device
+the frame does not fit sits it out instead, which no device reports yet
+(#657). The hold it names
+`delegate::FrameCommit::kWhenAsked` is `delegate::Session::StartFrame`,
+which holds the frame it syncs from the devices until
+`delegate::Session::CommitFrame` hands it to them
+(`include/umbra/delegate/session.h`).
+
 This decision supersedes docs/adr/0027-devices-run-one-frame-ahead.md, under
 which a device that ran out of passes of frame N committed and started N+1
 while other devices still rendered N, and a device came back to N, its render

@@ -33,7 +33,7 @@ README's Status).
 
 | Priority | Goal | What it means |
 | --- | --- | --- |
-| 1 | Physical realism | Lights are physical and light everything; controls with no physical meaning are ignored, with a warning ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)). Every color is converted to one reference color space, ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)). |
+| 1 | Physical realism | Lights are physical; controls with no physical meaning are ignored, with a warning ([0010](adr/0010-lights-are-physical.md)). Lights honor their light and shadow linking, decided and not built: until it is, every light lights everything and linking is ignored, with a warning ([0041](adr/0041-lights-link-and-prims-choose-their-rays.md)). Every color is converted to one reference color space, ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)). |
 | 2 | Throughput on all the hardware | Every CPU NUMA node and GPU renders the same frame at once, each from its own memory, so no device waits on another's memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)). |
 | 3 | A predictable hot path | Rendering never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)). |
 | 4 | Safety | C++ gets as many safety guarantees as it allows: memory, lifetime, thread, nullability and conversion safety, enforced by the compiler, the analyzers and CI. |
@@ -106,7 +106,7 @@ own, and other operating systems or GPU vendors.
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
-| Lights are physical ([0009](adr/0009-lights-light-everything.md), [0010](adr/0010-lights-are-physical.md)) | Light linking and artistic controls are ignored, with a warning. |
+| Lights are physical ([0010](adr/0010-lights-are-physical.md)), and honor their linking ([0041](adr/0041-lights-link-and-prims-choose-their-rays.md)) | Artistic controls are ignored, with a warning. Linking is decided and not built: it is ignored, with a warning. |
 | oneTBB is the one thread pool ([0001](adr/0001-onetbb-thread-pool.md)) | The CPU devices, the libraries that thread (OpenImageIO, Open Image Denoise) and umbra share it. |
 | A bridge makes a dependency ergonomic, and is not a gateway to it ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md), [0032](adr/0032-a-bridge-is-not-a-gateway.md)) | Any module may call a dependency directly, through its bridge where the bridge offers what it needs. |
 | Imath is the math framework ([0019](adr/0019-imath-is-the-math-framework.md)) | One set of vector and matrix types from the delegate to the GPU kernels; Gf stays at the Hydra boundary. |
@@ -911,13 +911,13 @@ starts with the checkpoint's passes folded, so that its counter hands out
 only the others: when the passes missing are one range up to the samples
 per pixel, as after a suspend, it starts there; when they have gaps, as a
 crash's periodic checkpoint leaves them, each block is cut at the end of
-the gap it falls in (`include/umbra/device/pass_counter.h`), so no block
-spans a held pass. Its fold (`include/umbra/coordinator/film_fold.h`)
-starts from the checkpoint's film, as if one film of those passes had
-folded; a product the checkpoint holds whole ends at once, and its progress
-starts from them. Every pass thus reaches the fold exactly once, and the
-count-weighted mean is the image of a run that never stopped, up to the
-rounding of the fold. The render nodes that render the rest, their number
+the gap it falls in, by the `device::PassCounter` the ledger holds
+(`include/umbra/device/pass_counter.h`), so no block spans a held pass.
+Its fold (`include/umbra/coordinator/film_fold.h`) starts from the
+checkpoint's film, as if one film of those passes had folded; a product the
+checkpoint holds whole ends at once, and its progress starts from them.
+Every pass thus reaches the fold exactly once, and the count-weighted mean
+is the image of a run that never stopped, up to the rounding of the fold. The render nodes that render the rest, their number
 and the cluster need not be the first run's.
 
 ### A commit
@@ -1368,9 +1368,10 @@ user's.
   podman client, running as UID 65532 from `/var/lib/penumbra`, the
   engine's data directory (`docker/penumbra.Dockerfile`). It compiles
   nothing, so the release workflow builds its `linux/amd64` and
-  `linux/arm64` images in one build, the arm64 one under QEMU; their image
-  index is signed with cosign and carries its SLSA provenance and SPDX
-  SBOM.
+  `linux/arm64` images in one build, the arm64 one under QEMU, which
+  [0029](adr/0029-linux-arm64-is-a-native-target.md) allows an image that
+  compiles nothing; their image index is signed with cosign and carries its
+  SLSA provenance and SPDX SBOM.
 - **The release image** holds umbra, the libraries it loads and their
   license texts, with no shell and no package manager. FFmpeg's libraries
   come with their corresponding source, which their LGPL asks for, and
@@ -1474,10 +1475,12 @@ the film. Everything that allocates (copies, acceleration structures,
 films, samplers' caches) happens at the commit or at a device's first
 render, or between two batches, where the ranges of passes a film holds
 grow as it gains them rather than being reserved for the samples per pixel
-asked for. Within a batch of sample passes, from its first pixel to its last, a
-device's functions are declared `[[clang::nonblocking]]`: clang rejects a call to
-anything not declared so, and the `rtsan` preset fails if one
-allocates, locks or blocks at run time
+asked for. Within a batch of sample passes, the render of a row of pixels,
+from its first pixel to its last, is declared `[[clang::nonblocking]]`
+(`src/device/cpu/render.cc`), with every function it calls; the hand-out of
+a batch's rows to a device's threads is the scheduler's work, outside the
+hot path. clang rejects a call to anything not declared so, and the `rtsan`
+preset fails if one allocates, locks or blocks at run time
 ([0003](adr/0003-no-allocations-on-the-hot-path.md)). A bridge redeclares
 nonblocking the library functions the hot path calls.
 

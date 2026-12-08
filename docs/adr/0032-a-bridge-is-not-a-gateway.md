@@ -9,6 +9,17 @@ exception to that rule. What a bridge holds, and the migration, stay as
 ADR 0017 decided them; its table keeps the modules it drew, and the table
 below lists the modules there are today.
 
+Revised by docs/adr/0035-only-the-render-node-renders.md: the table below
+lists the modules as they were when this decision was taken.
+`coordinator` and `render` have been added since: `render` holds the
+denoise, `Display` and what a render does with a frame once its passes are
+rendered, which `delegate` no longer does; `remote` is a render node's
+service of its coordinator, no longer a device of the coordinator's
+render; and `resume`'s checkpoint is the coordinator's, which links no
+Hydra, while `--overwrite` is gone
+(docs/adr/0039-a-run-directorys-contents-decide-what-a-run-does.md).
+docs/architecture.md, *Level 1*, lists the modules there are today.
+
 A bridge, `umbra::ext::<dep>` under `src/ext/<dep>`, is an extension point
 over one dependency that makes it ergonomic to integrate into umbra: it
 turns a call that throws into one that returns an explicit error, owns the

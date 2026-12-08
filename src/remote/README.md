@@ -4,7 +4,8 @@ A distributed render's render node
 (`docs/adr/0035-only-the-render-node-renders.md`,
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): its
 service of the coordinator of `include/umbra/coordinator/`, and the
-protocol between them. It runs over the connections of `cluster`, and
+protocol between them. It runs over a render node's one connection of
+`cluster`, and
 depends on `core`, `cluster`, `device`, and `render`, whose stage identity
 a render node joins with. It holds no Hydra: the stage it renders is the
 `NodeStage` its caller opens with the render delegate
@@ -16,9 +17,10 @@ Public headers (`include/umbra/remote/`):
   holds the other failed, the clock that times them, `SilenceWatch`, and
   `ProgressWatch`, which times a send that makes no progress.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
-  product's counter and sizes, and `BlockFeed`, how a render node hands
-  their passes to its devices, and how it stops handing them out when the
-  render node leaves.
+  product's counter, each sized to the render node's T
+  (`docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md`), and
+  `BlockFeed`, how a render node hands their passes to its devices, and how
+  it stops handing them out when the render node leaves.
 - `render_node.h`: `ServeRun`, the render node's service of the coordinator
   of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`):
   given the run, it opens the

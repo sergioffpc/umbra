@@ -90,8 +90,8 @@ class InMemoryNetwork final : public Listener, public Dialer {
       const Endpoint& coordinator, const std::optional<ClusterToken>& token);
   // A render node of protocol `version` and of `build` connects to the
   // network's coordinator, whatever `coordinator` says, which becomes its
-  // Link's peer: both its connections open, control first, and the
-  // coordinator's end of its Link waits for Accept. The coordinator's end has
+  // Link's peer: its one connection opens, and the coordinator's end of its
+  // Link waits for Accept. The coordinator's end has
   // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
   // render nodes that tried to connect, this one included, as the port. It
   // holds `token`, or none. Fails as Dialer::Connect, when the versions or

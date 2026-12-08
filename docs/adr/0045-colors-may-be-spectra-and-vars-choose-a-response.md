@@ -4,6 +4,9 @@ This decision revises docs/adr/0007-spectral-rendering-from-acescg.md at
 both of its ends: where every color is ACEScg RGB, and where the film
 accumulates CIE XYZ through the CIE 1931 observer.
 
+It is decided and not built: every color is ACEScg RGB, and the integrator
+is a placeholder that shades no light (README, "Status").
+
 umbra transports light as spectra, but ADR 0007 fixes the two ends of that
 transport to RGB: every color a stage gives is uplifted from ACEScg to a
 smooth spectrum, and every spectral sample is reduced to what a human eye
@@ -24,8 +27,8 @@ sees. Some spectra are not smooth, and some images are not for an eye:
 
 ## The decision
 
-- **A color may be a spectrum.** Where the Scene holds a color, it may hold
-  a spectrum instead of ACEScg RGB: one named from a table umbra ships with
+- **A color may be a spectrum.** Where the render data holds a color, it may
+  hold a spectrum instead of ACEScg RGB: one named from a table umbra ships with
   (measured metals and glasses, the CIE standard illuminants), or one the
   stage tabulates. A spectrum is not uplifted; it keeps the spectral kind
   the field gives any color (reflectance, unbounded, illuminant), and the
