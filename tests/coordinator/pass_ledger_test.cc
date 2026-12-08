@@ -35,7 +35,7 @@ TEST(PassLedgerTest, CutsBlocksInOrderUntilNoPassIsLeft) {
   EXPECT_EQ(PassesOf(ledger.Take(1, 2)), (Passes{0, 2}));
   EXPECT_EQ(PassesOf(ledger.Take(2, 4)), (Passes{2, 5}));
   EXPECT_TRUE(ledger.Take(1, 1).IsEmpty());
-  EXPECT_FALSE(ledger.HasPassesLeft());
+  EXPECT_EQ(ledger.PassesLeft(), 0U);
 }
 
 TEST(PassLedgerTest, ARenderNodeHoldsWhatNoFilmOfItHasFolded) {
@@ -59,7 +59,7 @@ TEST(PassLedgerTest, ARenderNodeGoneReturnsWhatItHeld) {
   ledger.Folded(1, PassRanges{{.first = 0, .end = 1}});
   EXPECT_EQ(ledger.Return(1), (PassRanges{{.first = 1, .end = 4}}));
   EXPECT_EQ(ledger.Held(1), PassRanges());
-  EXPECT_TRUE(ledger.HasPassesLeft());
+  EXPECT_EQ(ledger.PassesLeft(), 3U);
   // A render node gone twice returns nothing the second time.
   EXPECT_EQ(ledger.Return(1), PassRanges());
 }
@@ -77,7 +77,7 @@ TEST(PassLedgerTest, ReturnedPassesGoBeforeNewOnes) {
   EXPECT_EQ(PassesOf(ledger.Take(2, 4)), (Passes{6, 10}));
   EXPECT_EQ(ledger.Held(2),
             (PassRanges{{.first = 0, .end = 1}, {.first = 3, .end = 10}}));
-  EXPECT_FALSE(ledger.HasPassesLeft());
+  EXPECT_EQ(ledger.PassesLeft(), 0U);
 }
 
 TEST(PassLedgerTest, KnowsWhetherAPassMayStillComeBack) {
@@ -93,7 +93,7 @@ TEST(PassLedgerTest, AResumedProductFrameHandsOutOnlyThePassesItLacks) {
                     PassRanges{{.first = 0, .end = 3}, {.first = 5, .end = 7}});
   EXPECT_EQ(PassesOf(ledger.Take(1, 4)), (Passes{3, 5}));
   EXPECT_EQ(PassesOf(ledger.Take(1, 4)), (Passes{7, 10}));
-  EXPECT_FALSE(ledger.HasPassesLeft());
+  EXPECT_EQ(ledger.PassesLeft(), 0U);
   EXPECT_EQ(ledger.Held(1),
             (PassRanges{{.first = 3, .end = 5}, {.first = 7, .end = 10}}));
 }

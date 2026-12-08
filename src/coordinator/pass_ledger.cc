@@ -128,10 +128,6 @@ std::uint64_t PassLedger::PassesLeft() const {
   return returned_.passes() + (counter_.count() - counter_.taken());
 }
 
-bool PassLedger::HasPassesLeft() const {
-  return returned_.passes() > 0 || counter_.taken() < counter_.count();
-}
-
 bool PassLedger::IsHeld() const { return !held_.empty(); }
 
 }  // namespace umbra::coordinator
