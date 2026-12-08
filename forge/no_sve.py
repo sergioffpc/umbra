@@ -5,13 +5,14 @@
 Fails when an AArch64 ELF file under the given files or directories holds an
 SVE, SVE2 or SME instruction outside a function that is selected only at run
 time, after the CPU is found to have the extension. The arm64 image targets
-the Apple M1, which has no SVE, and GitHub's arm64 runners, which have it
-(docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md): code that uses SVE
-unconditionally runs in CI and dies with SIGILL on the M1. Files of other
-machines are skipped. Also fails when there is no ELF file at all (a wrong
-path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1, SME and
-SME2 alike: the instructions of an extension it is not given come out as
-<unknown>. The deps workflow checks the arm64 deps image with it.
+Armv8.2-A without SVE, which the Apple M1 and the Neoverse N1 lack and
+GitHub's arm64 runners have
+(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md): code that uses SVE
+unconditionally runs in CI and dies with SIGILL on the M1 or the N1. Files
+of other machines are skipped. Also fails when there is no ELF file at all (a
+wrong path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1,
+SME and SME2 alike: the instructions of an extension it is not given come out
+as <unknown>. The deps workflow checks the arm64 deps image with it.
 
 A function is selected at run time when its name says so, by one of two
 conventions: a suffix ``_sve``, ``_sve2``, ``_sme`` or ``_sme2``, as libaom

@@ -3,12 +3,15 @@
 #
 # GoogleTest tests, one directory per module, mirroring src/. The umbra
 # program of apps/umbra/ mostly glues the modules together: end_to_end/ runs
-# the executable as a user does, and umbra/ tests the one part it owns
-# beyond the glue, how it presents the diagnostics core reports.
+# the executable as a user does, umbra/ tests the one part it owns beyond
+# the glue, how it presents the diagnostics core reports, and cpu_check/
+# tests the one part of it that a user cannot reach, the CPU check, on the
+# features of CPUs other than the host's.
 
 add_subdirectory(cluster)
 add_subdirectory(coordinator)
 add_subdirectory(core)
+add_subdirectory(cpu_check)
 add_subdirectory(delegate)
 add_subdirectory(device)
 add_subdirectory(discovery)

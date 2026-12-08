@@ -38,11 +38,11 @@ umbra_add_executable(umbra
                              ext::embree ext::usd ext::osl ext::json
                              ext::ffmpeg)
 # The CPU check runs before anything else, on any CPU of the target
-# (cpu_check.cc): the last ${UMBRA_ARCH_FLAG} wins over the one of every
+# (cpu_check.cc): the last -march wins over the one of every
 # build.
 set_source_files_properties(cpu_check.cc PROPERTIES
                             COMPILE_OPTIONS
-                              "${UMBRA_ARCH_FLAG}=${UMBRA_ARCH_BASELINE}"
+                              "-march=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics)

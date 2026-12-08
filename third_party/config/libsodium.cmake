@@ -11,17 +11,17 @@
 # of a cluster to each other: HMAC-SHA-256, a comparison in constant time,
 # and random bytes from the operating system. It is built whole, as a shared
 # library only, like every library of the layer: a Release build for umbra's
-# target CPU, x86-64-v3 on amd64 and apple-m1 on arm64, which still picks
-# its SIMD implementations at run time. Setting CFLAGS replaces the
-# optimization libsodium chooses when none are given, so they carry its
-# default, -O3. It depends on no other library, so it needs no RUNPATH.
+# target CPU, x86-64-v3 on amd64 and armv8.2-a+fp16+dotprod+rcpc on arm64,
+# which still picks its SIMD implementations at run time. Setting CFLAGS
+# replaces the optimization libsodium chooses when none are given, so they
+# carry its default, -O3. It depends on no other library, so it needs no RUNPATH.
 # libtool, which links it, looks for a linker named ld: the toolchain has
 # only LLVM's, lld, which clang links with, so LD names it.
 #
 # Run as:
 #   cmake -DSOURCE_DIR=<libsodium> -DPREFIX=<prefix> -DC_COMPILER=<cc> \
 #         -DAR=<ar> -DRANLIB=<ranlib> -DNM=<nm> -DLD=<ld.lld> \
-#         -DARCH_FLAG=<-march=... or -mcpu=...> -P libsodium.cmake
+#         -DARCH_FLAG=<-march=...> -P libsodium.cmake
 
 cmake_minimum_required(VERSION 4.2)
 

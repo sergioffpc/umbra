@@ -46,7 +46,7 @@ set(CUDA_TARGET_ARCH sm_120 CACHE STRING "")
 # when the CPU supports it and the renderer allows FMA in the JIT
 # (llvm_jit_fma).
 #
-# CPU on arm64: one point at a time only, under the layer's -mcpu. OSL's
+# CPU on arm64: one point at a time only, under the layer's -march. OSL's
 # SIMD options and its batched shading are built for x86-64 ISAs only.
 if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
   set(USE_SIMD "" CACHE STRING "")

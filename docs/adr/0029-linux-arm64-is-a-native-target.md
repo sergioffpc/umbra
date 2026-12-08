@@ -2,7 +2,9 @@
 
 This decision is revised by docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md,
 under which `linux/arm64` is built with `-mcpu=apple-m1` and the Apple M1 is
-supported.
+supported, and its baseline in turn by
+docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md, under which it is
+built with `-march=armv8.2-a+fp16+dotprod+rcpc` and generic tuning.
 
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md, under
 which the release image is `linux/amd64` only. umbra gains a second target,
