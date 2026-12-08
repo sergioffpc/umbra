@@ -368,13 +368,6 @@ class FilmSender {
   Part part_ = Part::kHeader;
 };
 
-// Sends the partial film of `product` on `connection`, whole, as a
-// FilmSender does, with nothing between its messages. Fails as
-// Connection::Send does.
-[[nodiscard]] std::expected<void, core::Error> SendFilm(
-    cluster::Connection& connection, ProductFrame product,
-    const device::PassRanges& ranges, const device::FilmBuffers& film);
-
 // Reads the payload of a message of its kind.
 [[nodiscard]] std::expected<RunMessage, core::Error> ReadRun(
     std::span<const std::byte> payload);

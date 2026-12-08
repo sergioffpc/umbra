@@ -8,7 +8,7 @@
 //    first block, dropping the block once it is empty (Next). Holding
 //    nothing, it waits for Give or Stop, unless the feed has ended.
 // 2. Leave, like Stop, has every Take give nothing, but keeps the blocks,
-//    which Held lists, the first one cut where its devices stopped.
+//    the first one cut where its devices stopped.
 // 3. TakeOrIdle, about to wait for the first time, releases the lock and
 //    has the device hand its film over (device::FeedIdle), then looks
 //    again: a block may have come meanwhile.
@@ -103,11 +103,6 @@ void BlockFeed::Leave() {
     Post();
   }
   arrived_.notify_all();
-}
-
-std::vector<device::PassBatch> BlockFeed::Held() const {
-  const std::scoped_lock lock(mutex_);
-  return {blocks_.begin(), blocks_.end()};
 }
 
 void BlockFeed::Stop() {

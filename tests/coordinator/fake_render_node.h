@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "in_memory_transport.h"
+#include "send_film.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
