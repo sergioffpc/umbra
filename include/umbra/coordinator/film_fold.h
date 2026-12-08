@@ -5,18 +5,26 @@
 // product, and how the render nodes' partial films fold into it: the owner
 // of the double-buffered fold.
 //
-// A partial film holds, per float, the running mean of the passes of its
-// ranges (include/umbra/device/film.h), so folding it into a film that
-// holds the mean μ of n passes, as a batch x of its m passes, gives
-// μ + (x − μ)·m / (n + m), the mean of all n + m: the mean of the films
-// weighted by their passes, exact up to float rounding, in whatever order
-// they arrive. Each float of a film folds on its own, so a film folds as
-// its chunks arrive, with no buffer that holds it whole.
+// A partial film holds, per pixel, the count of the samples its means
+// average, then, per var, the running mean of those samples
+// (include/umbra/device/film.h), so folding a pixel of it, of mean x over
+// m samples, into a film whose pixel holds the mean μ of n samples gives
+// μ + (x − μ)·m / (n + m), the mean of all n + m, and a count of n + m:
+// the mean of the films weighted by their counts, pixel by pixel, exact up
+// to float rounding, in whatever order they arrive. Each pixel of a film
+// folds on its own, as its plane's fold kind says
+// (device::FoldPixels), so a film folds as its chunks arrive, with no
+// buffer that holds it whole: its count plane comes first, so a pixel's m
+// is known before any of its means, and each chunk ends on a pixel, so
+// that no pixel's floats are split between two folds.
 //
 // Two films, double-buffered. Each chunk folds from the current film into
-// the second, at the same floats: μ from the current, x from the chunk, the
-// result in the second. Once the film's last chunk has folded, the second
-// holds the new mean everywhere and the two swap. Until then the current
+// the second, at the same floats: μ and n from the current, x from the
+// chunk, the result in the second. The chunks of the count plane write n +
+// m into the second film, so that a pixel's m is the second's count less
+// the current's when its means fold, and no third buffer holds it. Once
+// the film's last chunk has folded, the second holds the new film
+// everywhere and the two swap. Until then the current
 // film is untouched: a film whose connection drops halfway is discarded
 // with the second film, the current one still holds every pass folded, and
 // the interrupted film's passes go back to be rendered again, so that no
@@ -55,6 +63,7 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/device/film.h"
 #include "umbra/device/pass_ranges.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
@@ -75,16 +84,18 @@ class FilmFold {
   // The bytes both films hold.
   [[nodiscard]] std::uint64_t reserved_bytes() const;
 
-  // Starts a product frame whose film takes `floats` floats: no pass folded,
-  // no film arriving, and no render node waiting. Fails with
-  // kInvalidArgument for more floats than were reserved.
-  [[nodiscard]] std::expected<void, core::Error> Start(std::uint64_t floats);
+  // Starts a product frame whose film is laid out as `layout`: no pass
+  // folded, every pixel's count 0, no film arriving, and no render node
+  // waiting. Fails with kInvalidArgument for more floats than were
+  // reserved.
+  [[nodiscard]] std::expected<void, core::Error> Start(
+      const device::FilmLayout& layout);
 
   // Has the product frame just started hold `film`, the film of its
-  // checkpoint, of the passes of `folded`, as if one film of them had
-  // folded: a run resumed takes up its product frame there. Fails with
-  // kInvalidArgument, holding nothing, unless `film` is of the frame's
-  // floats and nothing is folded or arriving yet.
+  // checkpoint, its counts and means, of the passes of `folded`, as if one
+  // film of them had folded: a run resumed takes up its product frame
+  // there. Fails with kInvalidArgument, holding nothing, unless `film` is
+  // of the frame's floats and nothing is folded or arriving yet.
   [[nodiscard]] std::expected<void, core::Error> Resume(
       const device::PassRanges& folded, std::span<const float> film);
 
@@ -120,11 +131,12 @@ class FilmFold {
       std::uint32_t sender, const device::PassRanges& ranges,
       std::uint64_t floats);
 
-  // Folds the next chunk of `sender`'s film, `bytes` of float32 means, into
-  // the second film; gives true once the film is whole, the films swapped,
-  // and the grant released. Fails with kInvalidArgument when `sender` has
-  // no film arriving, or the chunk goes beyond its floats or splits a
-  // float.
+  // Folds the next chunk of `sender`'s film, `bytes` of float32 counts and
+  // means, into the second film, each pixel as its plane's fold kind says;
+  // gives true once the film is whole, the films swapped, and the grant
+  // released. Fails with kInvalidArgument when `sender` has no film
+  // arriving, or the chunk goes beyond its floats or ends within a pixel
+  // of a plane, a float included.
   [[nodiscard]] std::expected<bool, core::Error> Fold(
       std::uint32_t sender, std::span<const std::byte> bytes);
 
@@ -134,8 +146,9 @@ class FilmFold {
   // hold: none when it had none arriving.
   [[nodiscard]] device::PassRanges Drop(std::uint32_t sender);
 
-  // The current film: the frame's floats, the mean of the passes folded,
-  // valid until the next Fold or Start.
+  // The current film: the frame's floats, each pixel's count of the
+  // samples folded and their means, laid out as the frame's layout, valid
+  // until the next Fold or Start.
   [[nodiscard]] std::span<const float> film() const UMBRA_LIFETIMEBOUND;
   // The passes folded into it.
   [[nodiscard]] const device::PassRanges& folded() const UMBRA_LIFETIMEBOUND {
@@ -155,12 +168,32 @@ class FilmFold {
     std::uint64_t folded_floats = 0;
   };
 
+  // Copies `bytes`, a chunk's float32 values at whatever alignment its
+  // message left them, into chunk_.
+  void CopyChunk(std::span<const std::byte> bytes);
+  // Folds chunk_, the film's floats from `start` on, into the second film,
+  // one segment per plane it crosses, each whole pixels of its plane.
+  void FoldChunk(std::uint64_t start);
+  // Writes into the second film the counts n + m of the pixels from the
+  // count plane's float `offset` on, m the floats of `chunk`.
+  void FoldCounts(std::uint64_t offset, std::span<const float> chunk);
+  // Folds into the second film the floats of `chunk` from the film's float
+  // `offset` on, whole pixels of the var's `plane`, as its fold kind says,
+  // each pixel's m its count in the second film less its n in the current.
+  void FoldMeans(const device::FilmPlane& plane, std::uint64_t offset,
+                 std::span<const float> chunk);
+
   // The two films, each of the reserved floats; current_ is the index of
   // the current one.
   std::array<std::vector<float>, 2> buffers_;
   std::size_t current_ = 0;
-  // The floats of the frame's film.
-  std::uint64_t floats_ = 0;
+  // How the frame's film lays out its count plane and its vars' planes;
+  // its floats are the frame's.
+  device::FilmLayout layout_;
+  // A chunk's floats, copied out of its bytes, and the counts of the
+  // pixels whose means it folds, m: reused from chunk to chunk.
+  std::vector<float> chunk_;
+  std::vector<float> added_;
   // See folded() and films().
   device::PassRanges folded_;
   std::uint64_t films_ = 0;

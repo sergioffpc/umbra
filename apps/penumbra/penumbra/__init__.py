@@ -15,4 +15,4 @@ how to stop a run without losing work and how to resume it
 penumbra is released and versioned with umbra: __version__ is umbra's.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.1"

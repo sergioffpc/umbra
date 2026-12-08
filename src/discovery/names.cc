@@ -12,7 +12,7 @@
 #include <string>
 #include <string_view>
 
-#include "umbra/ext/mdns/records.h"
+#include "umbra/discovery/cluster.h"
 
 namespace umbra::discovery::internal {
 namespace {
@@ -37,7 +37,7 @@ std::string FirstLabel(std::string_view name) {
 }
 
 std::string InstanceName(std::string_view cluster) {
-  return std::format("{}.{}", cluster, ext::mdns::kServiceType);
+  return std::format("{}.{}", cluster, kServiceType);
 }
 
 }  // namespace umbra::discovery::internal

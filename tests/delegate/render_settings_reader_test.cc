@@ -195,7 +195,8 @@ void ExpectConvertedAlike(std::string_view usda) {
     const auto frame = (*render)->RenderFrame(time_code);
     ASSERT_TRUE(frame.has_value()) << frame.error().message();
     const auto read =
-        ext::usd::ReadRenderSettings(**stage, "/Render/settings", time_code);
+        ext::usd::ReadRenderSettings(**stage, "/Render/settings", time_code,
+                                     umbra::render::kSamplesPerPixelName);
     ASSERT_TRUE(read.has_value()) << read.error().message();
     const auto converted = coordinator::ProductsOf(
         *read, {.scene = scene, .directory = directory, .frame = time_code});

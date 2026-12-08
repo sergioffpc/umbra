@@ -1,5 +1,8 @@
 # The coordinator chooses each render node's T
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md: the
+protocol has no version, so no field of it needs one.
+
 This decision revises
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, under
 which T, how often a render node sends a partial film, was the loopback's

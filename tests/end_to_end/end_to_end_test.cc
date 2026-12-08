@@ -8,7 +8,7 @@
 // join it over TCP on the loopback, the same machine's.
 //
 // A pass computes the same on any CPU device and in any process, and a
-// film is a running mean weighted by its passes, so two renders of one
+// film is a running mean weighted by its counts, so two renders of one
 // stage, however their passes were spread over render nodes, give the same
 // images up to the rounding of the films' merges. So does a render
 // suspended, its frame in progress kept in its checkpoint, then resumed.
@@ -1074,14 +1074,16 @@ TEST_F(EndToEndTest, DevicesNoneWithoutAClusterIsAUsageError) {
 }
 
 // --dry-run checks a render without rendering it, and prints what it
-// would render: the scene, the settings, their directory and the frames. It
-// creates nothing, not even the root.
+// would render: the version of its fields, which penumbra checks, the
+// scene, the settings, their directory and the frames. It creates nothing,
+// not even the root.
 TEST_F(EndToEndTest, ADryRunPrintsWhatItWouldRenderAndWritesNothing) {
   const auto scene = WriteScene(StageOf(6, 24, 16, 8));
   const auto [ended, output] =
       DryRun(scene, {"--frames=2..6", "--step=2", "--devices=cpu99"});
   EXPECT_EQ(ended.status, 0) << ended.errors;
-  EXPECT_EQ(output, std::format("{{\"scene\":\"scene\",\"settings\":\"final\","
+  EXPECT_EQ(output, std::format("{{\"schema\":1,\"scene\":\"scene\","
+                                "\"settings\":\"final\","
                                 "\"directory\":\"{}\",\"frames\":[2.0,4.0,"
                                 "6.0]}}\n",
                                 SettingsOf("run").string()));

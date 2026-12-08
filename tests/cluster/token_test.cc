@@ -60,7 +60,6 @@ ClusterToken TokenOf(std::string_view text) {
 // The hello of a render node of this umbra.
 Greeting ThisHello() {
   return {
-      .version = kProtocolVersion,
       .role = kControlRole,
       .session = 0,
       .build = ThisBuild(),

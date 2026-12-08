@@ -13,7 +13,7 @@
 // not hang on how fast each runs.
 //
 // A pass computes the same whichever device renders it, and a film is a
-// running mean weighted by its passes, so the images the coordinator writes
+// running mean weighted by its counts, so the images the coordinator writes
 // must be those a local render of the same stage gives, up to the rounding
 // of the merge, and every pass of every product must be folded once and
 // only once: a pass folded twice, or lost, would still give a plausible
@@ -937,9 +937,9 @@ TEST_F(CoordinatorTest, ReservesTwoFilmsOfEachProductsLargestFrame) {
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
-  // Two films of 32 × 20 pixels of float32: the beauty's 4 channels of
-  // color, the aux's 1 of depth and 3 of normal.
-  constexpr std::uint64_t kLargest = 32 * 20 * 4 * sizeof(float);
+  // Two films of 32 × 20 pixels of float32: each pixel's count, then the
+  // beauty's 4 channels of color, the aux's 1 of depth and 3 of normal.
+  constexpr std::uint64_t kLargest = 32 * 20 * (1 + 4) * sizeof(float);
   EXPECT_EQ(figures->film_bytes,
             (std::vector<std::uint64_t>{2 * kLargest, 2 * kLargest}));
 }
@@ -1094,7 +1094,8 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
 
   // The beauty's first film, half sent, then a second film of it ready: it
   // waits until the first has folded.
-  constexpr std::uint64_t kFloats = 24 * 16 * 4;
+  // A film of 24 × 16 pixels: their counts, then 4 channels of each.
+  constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
   const remote::ProductFrame beauty{.frame = 0, .product = 0};
   ASSERT_TRUE(remote::Send(connection, remote::FilmReady{.product = beauty})
                   .has_value());
@@ -1190,7 +1191,8 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
                    })
           .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
-  constexpr std::uint64_t kFloats = 24 * 16 * 4;
+  // A film of 24 × 16 pixels: their counts, then 4 channels of each.
+  constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
   // Frame 0, whole in one film of each product.
   Expect(connection, cluster::MessageKind::kFrame);
   for (const std::uint32_t product : {0U, 1U}) {
@@ -1850,10 +1852,9 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherColorConfiguration) {
       });
 }
 
-// A render node of another protocol version, or of another build, is
-// refused by the greetings, each end naming both; the run goes on with one
-// of this build.
-TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuildOrProtocolVersion) {
+// A render node of another build is refused by the greetings, each end
+// naming both; the run goes on with one of this build.
+TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuild) {
   auto local = StageRender::Open(kStage);
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -1861,23 +1862,9 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuildOrProtocolVersion) {
   cluster::InMemoryNetwork network;
   CoordinatorThread coordinating(network, **local, out);
 
-  const std::uint32_t other_version = cluster::kProtocolVersion + 1;
-  testing::internal::CaptureStderr();
-  const auto other =
-      network.ConnectSpeaking(cluster::Endpoint{}, other_version);
-  const std::string version_warning = testing::internal::GetCapturedStderr();
-  ASSERT_FALSE(other.has_value());
-  EXPECT_NE(other.error().message().find(std::to_string(other_version)),
-            std::string_view::npos)
-      << other.error().message();
-  EXPECT_NE(version_warning.find(std::to_string(other_version)),
-            std::string::npos)
-      << version_warning;
-
   const cluster::Build build{.version = "0.0.1", .commit = "0123456789abcdef"};
   testing::internal::CaptureStderr();
-  const auto older = network.ConnectSpeaking(cluster::Endpoint{},
-                                             cluster::kProtocolVersion, build);
+  const auto older = network.ConnectAs(cluster::Endpoint{}, build);
   const std::string build_warning = testing::internal::GetCapturedStderr();
   ASSERT_FALSE(older.has_value());
   EXPECT_NE(older.error().message().find("0123456789abcdef"),

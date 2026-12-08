@@ -8,7 +8,7 @@
 // Over TCP the two ends run in two threads, as on two machines: the
 // coordinator's Accept in the test's thread, the render node's Connect in
 // another. A coordinator listens to whatever connects, so it must also
-// refuse, and promptly, a peer that is not an umbra of its version: one
+// refuse, and promptly, a peer that is not an umbra of its build: one
 // that closes before or within its hello, or sends bytes that are no frame
 // at all, as a port scanner or a misdirected HTTP client would. So must a
 // render node whose coordinator's address answers with such bytes. Here those
@@ -34,7 +34,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <format>
 #include <future>
 #include <memory>
 #include <optional>
@@ -66,16 +65,20 @@ constexpr std::chrono::milliseconds kPoll{20};
 // The loopback, where the listener listens.
 constexpr std::array<std::uint8_t, 4> kLoopback = {127, 0, 0, 1};
 
-// See in_memory_transport_test.cc.
-constexpr std::uint32_t kOtherVersion = kProtocolVersion + 41;
+// A build other than this umbra's: the same version, built from another
+// commit, as of a machine left on a branch's earlier commit.
+Build OtherCommit() {
+  return {.version = ThisBuild().version,
+          .commit = "0123456789abcdef0123456789abcdef01234567"};
+}
 
 // What a web client sends first: twelve bytes of it read as a frame's
 // header give a length of terabytes and a kind that is none.
 constexpr std::string_view kGarbage = "GET / HTTP/1.1\r\nHost: umbra\r\n\r\n";
 
-// Whether `text` names protocol version `version`, as "version 42".
-bool ContainsVersion(std::string_view text, std::uint32_t version) {
-  return text.contains(std::format("version {}", version));
+// Whether `text` names both the version and the commit of `build`.
+bool NamesBuild(std::string_view text, const Build& build) {
+  return text.contains(build.version) && text.contains(build.commit);
 }
 
 // A raw TCP socket of the test's own, closed when destroyed.
@@ -178,26 +181,25 @@ void Drain(const RawSocket& socket) {
   }
 }
 
-// A listener on the loopback at a port the system picks, speaking
-// `version`.
-std::unique_ptr<TcpListener> OpenListener(
-    std::uint32_t version = kProtocolVersion) {
-  auto listener = TcpListener::Open({.address = kLoopback, .port = 0}, version);
+// A listener on the loopback at a port the system picks, of `build`.
+std::unique_ptr<TcpListener> OpenListener(Build build = ThisBuild()) {
+  auto listener = TcpListener::Open({.address = kLoopback, .port = 0},
+                                    std::nullopt, std::move(build));
   EXPECT_TRUE(listener.has_value()) << listener.error().message();
   return listener.has_value() ? std::move(*listener) : nullptr;
 }
 
-// A render node of `version` connecting to the loopback at `port`, in a thread
+// A render node of `build` connecting to the loopback at `port`, in a thread
 // of its own, holding `token` or none; its Link or its error comes in the
 // future.
 std::future<std::expected<Link, Error>> Dial(
-    std::uint16_t port, std::uint32_t version,
+    std::uint16_t port, Build build = ThisBuild(),
     std::optional<ClusterToken> token = std::nullopt) {
-  return std::async(
-      std::launch::async, [port, version, token = std::move(token)] {
-        TcpDialer dialer(version, token);
-        return dialer.Connect({.address = kLoopback, .port = port});
-      });
+  return std::async(std::launch::async, [port, build = std::move(build),
+                                         token = std::move(token)] {
+    TcpDialer dialer(token, kHandshakeTimeout, build);
+    return dialer.Connect({.address = kLoopback, .port = port});
+  });
 }
 
 // The token of `text`, which must be one.
@@ -244,11 +246,11 @@ void ExpectCarried(Connection& sender, Connection& receiver, MessageKind kind) {
   EXPECT_TRUE(std::ranges::equal(received->payload, payload));
 }
 
-// Checks that `listener` accepts a render node of its version after the peers
+// Checks that `listener` accepts a render node of its build after the peers
 // before it were refused: the refusals cost it no listening, and did not
 // hang it.
 void ExpectAcceptsARenderNode(TcpListener& listener) {
-  auto render_node = Dial(listener.port(), kProtocolVersion);
+  auto render_node = Dial(listener.port());
   const auto accepted = listener.Accept(kStep);
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -259,13 +261,13 @@ void ExpectAcceptsARenderNode(TcpListener& listener) {
   EXPECT_EQ((*accepted)->session, link->session);
 }
 
-// A render node of the listener's version is accepted over TCP: both ends hold
+// A render node of the listener's build is accepted over TCP: both ends hold
 // a Link of the first session, the render node's peer is the coordinator's
 // endpoint, and its socket carries messages both ways.
-TEST(TcpTransportTest, AcceptsARenderNodeOfItsVersion) {
+TEST(TcpTransportTest, AcceptsARenderNodeOfItsBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  auto render_node = Dial(listener->port(), kProtocolVersion);
+  auto render_node = Dial(listener->port());
   auto accepted = listener->Accept(kStep);
   ASSERT_TRUE(IsReadyInTime(render_node));
   auto link = render_node.get();
@@ -297,7 +299,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   ASSERT_NE(listener, nullptr);
   const std::uint16_t port = listener->port();
   auto render_node = std::async(std::launch::async, [port] {
-    TcpDialer dialer(kProtocolVersion, std::nullopt, 4 * kHandshakeTimeout);
+    TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = port});
   });
   EXPECT_EQ(render_node.wait_for(kHandshakeTimeout + kHandshakeTimeout / 5),
@@ -313,7 +315,7 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   ASSERT_NE(closed, nullptr);
   const std::uint16_t closed_port = closed->port();
   auto refused = std::async(std::launch::async, [closed_port] {
-    TcpDialer dialer(kProtocolVersion, std::nullopt, 4 * kHandshakeTimeout);
+    TcpDialer dialer(std::nullopt, 4 * kHandshakeTimeout);
     return dialer.Connect({.address = kLoopback, .port = closed_port});
   });
   std::this_thread::sleep_for(kPoll * 10);
@@ -322,10 +324,6 @@ TEST(TcpTransportTest, ARenderNodeThatWaitsLongerIsWelcomedLate) {
   EXPECT_FALSE(refused.get().has_value());
 }
 
-// A render node of another version is refused on both ends over TCP, as in
-// memory: its Connect fails with kFailedPrecondition naming both versions,
-// which the coordinator's welcome told it, and the coordinator gives no
-// Link, warning with both versions named.
 // An IPv4 address of this machine other than the loopback's, of an
 // interface that is up; none when it has none.
 std::optional<std::array<std::uint8_t, 4>> OtherAddress() {
@@ -374,7 +372,7 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   }
   auto listener = TcpListener::Open({.address = *other, .port = 0});
   ASSERT_TRUE(listener.has_value()) << listener.error().message();
-  auto render_node = Dial((*listener)->port(), kProtocolVersion);
+  auto render_node = Dial((*listener)->port());
   const auto accepted = (*listener)->Accept(kStep);
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -383,11 +381,15 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
   EXPECT_TRUE(IsLoopback((*accepted)->peer));
 }
 
-TEST(TcpTransportTest, RefusesARenderNodeOfAnotherVersion) {
+// A render node of another build is refused on both ends over TCP, as in
+// memory: its Connect fails with kFailedPrecondition naming both builds,
+// the coordinator's from its welcome, and the coordinator gives no Link,
+// warning with both builds named.
+TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
   testing::internal::CaptureStderr();
-  auto render_node = Dial(listener->port(), kOtherVersion);
+  auto render_node = Dial(listener->port(), OtherCommit());
   const bool has_accepted = HasAcceptedWhile(*listener, render_node);
   const std::string warning = testing::internal::GetCapturedStderr();
 
@@ -396,16 +398,38 @@ TEST(TcpTransportTest, RefusesARenderNodeOfAnotherVersion) {
   ASSERT_FALSE(link.has_value());
   EXPECT_EQ(link.error().code(), ErrorCode::kFailedPrecondition);
   const std::string_view error = link.error().message();
-  EXPECT_TRUE(ContainsVersion(error, kOtherVersion)) << error;
-  EXPECT_TRUE(ContainsVersion(error, kProtocolVersion)) << error;
+  EXPECT_TRUE(NamesBuild(error, OtherCommit())) << error;
+  EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
   EXPECT_FALSE(has_accepted);
-  EXPECT_TRUE(ContainsVersion(warning, kOtherVersion)) << warning;
-  EXPECT_TRUE(ContainsVersion(warning, kProtocolVersion)) << warning;
+  EXPECT_TRUE(NamesBuild(warning, OtherCommit())) << warning;
+  EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
+}
+
+// A coordinator of another build refuses a render node of this one alike,
+// whichever end is the newer.
+TEST(TcpTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
+  const auto listener = OpenListener(OtherCommit());
+  ASSERT_NE(listener, nullptr);
+  testing::internal::CaptureStderr();
+  auto render_node = Dial(listener->port());
+  const bool has_accepted = HasAcceptedWhile(*listener, render_node);
+  const std::string warning = testing::internal::GetCapturedStderr();
+
+  ASSERT_TRUE(IsReadyInTime(render_node));
+  const auto link = render_node.get();
+  ASSERT_FALSE(link.has_value());
+  EXPECT_EQ(link.error().code(), ErrorCode::kFailedPrecondition);
+  const std::string_view error = link.error().message();
+  EXPECT_TRUE(NamesBuild(error, OtherCommit())) << error;
+  EXPECT_TRUE(NamesBuild(error, ThisBuild())) << error;
+  EXPECT_FALSE(has_accepted);
+  EXPECT_TRUE(NamesBuild(warning, OtherCommit())) << warning;
+  EXPECT_TRUE(NamesBuild(warning, ThisBuild())) << warning;
 }
 
 // A peer that closes before its hello, one that closes halfway through the
 // hello's frame header, and one that sends garbage are each refused at
-// once, in the order they connected; the render node of the listener's version
+// once, in the order they connected; the render node of the listener's build
 // that comes after them is still accepted, within kStep, so none of them
 // held the listener up.
 TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
@@ -441,7 +465,7 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
 TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
-  auto render_node = Dial(port, kProtocolVersion);
+  auto render_node = Dial(port);
   const RawSocket coordinator = AcceptRaw(listening);
   ASSERT_GE(coordinator.get(), 0);
   Drain(coordinator);
@@ -458,7 +482,7 @@ TEST(TcpTransportTest, RefusesACoordinatorThatSendsGarbage) {
 TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
   const auto [listening, port] = ListenRaw();
   ASSERT_GE(listening.get(), 0);
-  auto render_node = Dial(port, kProtocolVersion);
+  auto render_node = Dial(port);
   RawSocket coordinator = AcceptRaw(listening);
   ASSERT_GE(coordinator.get(), 0);
   Drain(coordinator);
@@ -476,12 +500,12 @@ TEST(TcpTransportTest, RefusesACoordinatorThatCloses) {
 // listening (include/umbra/cluster/token.h).
 TEST(TcpTransportTest, ProvesTheClusterToken) {
   constexpr std::string_view kToken = "3f6c1a9e0b7d4e2f8a5c6b1d9e0f7a3c";
-  auto listener = TcpListener::Open({.address = kLoopback, .port = 0},
-                                    kProtocolVersion, TokenOf(kToken));
+  auto listener =
+      TcpListener::Open({.address = kLoopback, .port = 0}, TokenOf(kToken));
   ASSERT_TRUE(listener.has_value()) << listener.error().message();
 
   testing::internal::CaptureStderr();
-  auto stranger = Dial((*listener)->port(), kProtocolVersion,
+  auto stranger = Dial((*listener)->port(), ThisBuild(),
                        TokenOf("d41d8cd98f00b204e9800998ecf8427e"));
   const bool has_accepted_stranger = HasAcceptedWhile(**listener, stranger);
   testing::internal::GetCapturedStderr();
@@ -493,7 +517,7 @@ TEST(TcpTransportTest, ProvesTheClusterToken) {
       << refused.error().message();
   EXPECT_FALSE(has_accepted_stranger);
 
-  auto member = Dial((*listener)->port(), kProtocolVersion, TokenOf(kToken));
+  auto member = Dial((*listener)->port(), ThisBuild(), TokenOf(kToken));
   const auto accepted = (*listener)->Accept(kStep);
   ASSERT_TRUE(IsReadyInTime(member));
   const auto link = member.get();

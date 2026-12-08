@@ -179,15 +179,14 @@ class WholePasses final : public device::ProductPasses {
       films = films_.at(index);
     }
     ProductPlanes kept;
-    static_cast<void>(
-        films->Take([&kept](std::span<const device::FilmVar> planes,
-                            const device::PassRanges& ranges) {
-          for (const device::FilmVar& plane : planes) {
-            kept.planes[plane.source].assign(plane.pixels.begin(),
-                                             plane.pixels.end());
-          }
-          kept.ranges = ranges;
-        }));
+    static_cast<void>(films->Take([&kept](const device::FilmBuffers& film,
+                                          const device::PassRanges& ranges) {
+      for (const device::FilmVar& plane : film.vars) {
+        kept.planes[plane.source].assign(plane.pixels.begin(),
+                                         plane.pixels.end());
+      }
+      kept.ranges = ranges;
+    }));
     const std::scoped_lock lock(mutex_);
     rendered_[index] = std::move(kept);
   }

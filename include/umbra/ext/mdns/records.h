@@ -3,8 +3,9 @@
 //
 // The bridge to mjansson/mdns, the half that works on bytes: it encodes the
 // messages by which a machine probes for, announces and withdraws a DNS-SD
-// service instance of umbra's, and the query by which a machine looks for
-// one, and decodes any mDNS message into umbra's plain types. Nothing
+// service instance, and the query by which a machine looks for the
+// instances of a service type, and decodes any mDNS message into umbra's
+// plain types. The service type is the caller's. Nothing
 // here touches the network; include/umbra/ext/mdns/socket.h sends and
 // receives the bytes. This file owns umbra's account of mDNS and DNS-SD.
 //
@@ -39,22 +40,22 @@
 // follow section 10: 120 s for the records of a host name, the SRV and A
 // records here, and 4500 s, 75 minutes, for the rest.
 //
-// DNS-SD (RFC 6763) names services with these records. A service type, here
-// `_umbra._tcp.local.`, has a PTR record per instance, which points at the
-// instance's name, `<instance>._umbra._tcp.local.`, whose first label
-// names the instance among the others. The instance name has an SRV record,
-// which gives the port of the service and the host that serves it,
-// `<host>.local.`, and a TXT record, which holds key=value strings. The host
-// name has an A record per IPv4 address. A machine that asks for the PTR
-// records of
-// `_umbra._tcp` learns every instance on the link; the owner of an
-// instance answers with all four kinds, so one response tells where to
-// connect.
+// DNS-SD (RFC 6763) names services with these records. A service type,
+// `_<service>._tcp.local.`, has a PTR record per instance, which points at
+// the instance's name, `<instance>._<service>._tcp.local.`, whose first
+// label names the instance among the others. The instance name has an SRV
+// record, which gives the port of the service and the host that serves it,
+// `<host>.local.`, and a TXT record, which holds key=value strings. The
+// host name has an A record per IPv4 address. A machine that asks for the
+// PTR records of the service type learns every instance on the link; the
+// owner of an instance answers with all four kinds, so one response tells
+// where to connect.
 //
 // Every name and TXT string is checked before it is encoded: a label of 1
 // to 63 bytes without a dot (the library splits names at dots, so a dot in
-// a label would make two labels), a TXT key of printable US-ASCII without
-// `=`, and a TXT string of at most 255 bytes (RFC 6763, section 6).
+// a label would make two labels), a service type of such labels each
+// followed by a dot, a TXT key of printable US-ASCII without `=`, and a TXT
+// string of at most 255 bytes (RFC 6763, section 6).
 //
 // Sources:
 // - S. Cheshire, M. Krochmal, "Multicast DNS", RFC 6762, IETF, 2013,
@@ -89,9 +90,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::mdns {
 
-// The DNS-SD service type of umbra, as a name.
-inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
-
 // The largest mDNS message a machine sends or receives, in bytes, UDP
 // payload only (RFC 6762, section 17).
 inline constexpr std::size_t kMaxMessageSize = 9000;
@@ -118,12 +116,14 @@ struct TxtEntry {
   std::string value;
 };
 
-// A DNS-SD service instance of kServiceType, and everything a machine
-// needs to reach it: what the probe, the announcement and the goodbye
-// carry.
+// A DNS-SD service instance, and everything a machine needs to reach it:
+// what the probe, the announcement and the goodbye carry.
 struct Instance {
+  // The service type it is an instance of, as a name with a dot after each
+  // label: `_<service>._tcp.local.`.
+  std::string service_type;
   // The instance label, unique on the link: 1 to 63 bytes, no dot. The
-  // instance's name is `<name>._umbra._tcp.local.`.
+  // instance's name is `<name>.<service_type>`.
   std::string name;
   // The label of the machine that serves the instance, as its SRV record
   // names it and its A records resolve it: 1 to 63 bytes, no dot. The host
@@ -140,10 +140,13 @@ struct Instance {
   std::vector<TxtEntry> txt;
 };
 
-// The query a machine sends to learn the instances of kServiceType: one
-// question for its PTR records. It asks for multicast answers, which every
-// socket on port 5353 of the machine hears.
-[[nodiscard]] std::expected<std::vector<std::byte>, core::Error> EncodeQuery();
+// The query a machine sends to learn the instances of `service_type`, a
+// name such as Instance::service_type: one question for its PTR records.
+// It asks for multicast answers, which every socket on port 5353 of the
+// machine hears. Fails with kInvalidArgument when `service_type` is
+// malformed (see the file's description).
+[[nodiscard]] std::expected<std::vector<std::byte>, core::Error> EncodeQuery(
+    std::string_view service_type);
 
 // The probe for `instance`'s name (RFC 6762, section 8.1): a question for
 // every record of the name, with the SRV and TXT records the machine
@@ -157,8 +160,8 @@ struct Instance {
     const Instance& instance);
 
 // The response that announces `instance` (RFC 6762, section 8.3), and that
-// answers a query for it: in the answer section, the PTR record of
-// kServiceType, then the SRV, TXT and A records of the instance, the SRV
+// answers a query for it: in the answer section, the PTR record of its
+// service type, then the SRV, TXT and A records of the instance, the SRV
 // and TXT with the cache-flush bit, with the TTLs of section 10. Fails as
 // EncodeProbe does.
 [[nodiscard]] std::expected<std::vector<std::byte>, core::Error>
@@ -215,7 +218,7 @@ enum class Section : std::uint8_t {
 
 // The data of a PTR record.
 struct PtrData {
-  // The name it points to: for kServiceType, an instance's name.
+  // The name it points to: for a service type, an instance's name.
   std::string target;
 };
 
@@ -271,9 +274,10 @@ struct Message {
 [[nodiscard]] std::expected<Message, core::Error> Decode(
     std::span<const std::byte> bytes);
 
-// The instance label of `name` when it is an instance of kServiceType,
-// `<label>._umbra._tcp.local.` in any case; nullopt otherwise.
-[[nodiscard]] std::optional<std::string> InstanceLabel(std::string_view name);
+// The instance label of `name` when it is an instance of `service_type`,
+// `<label>.<service_type>` in any case; nullopt otherwise.
+[[nodiscard]] std::optional<std::string> InstanceLabel(
+    std::string_view name, std::string_view service_type);
 
 }  // namespace umbra::ext::mdns
 

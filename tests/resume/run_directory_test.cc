@@ -189,6 +189,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .data_size = {1, 1},
       .samples_per_pixel = 4,
       .ranges = {{.first = 0, .end = 2}},
+      .samples = {2.0F},
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
   const render::CheckpointFrame frame{

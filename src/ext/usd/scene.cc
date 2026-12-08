@@ -43,14 +43,15 @@ Scene::Scene(Scene&&) noexcept = default;
 Scene& Scene::operator=(Scene&&) noexcept = default;
 Scene::~Scene() = default;
 
-std::expected<std::string, core::Error> Scene::SettingsPath(
+std::expected<std::optional<std::string>, core::Error> Scene::SettingsPath(
     std::string_view given) const {
   return SettingsPathOf(*held_->stage, given);
 }
 
 std::expected<SettingsPrim, core::Error> Scene::ReadSettings(
-    std::string_view path, std::optional<double> time_code) const {
-  return ReadRenderSettings(*held_->stage, path, time_code);
+    std::string_view path, std::optional<double> time_code,
+    std::string_view samples_name) const {
+  return ReadRenderSettings(*held_->stage, path, time_code, samples_name);
 }
 
 double Scene::time_codes_per_second() const {

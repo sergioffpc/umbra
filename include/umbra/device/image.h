@@ -102,6 +102,17 @@ enum class VarSource : std::uint8_t {
   kAlbedo,
 };
 
+// How a render var's plane of a film folds with the same plane of another
+// film of the product, pixel by pixel; include/umbra/device/film.h owns
+// the folds and explains each kind.
+enum class FoldKind : std::uint8_t {
+  // Each float is a running mean, and folds alone.
+  kMean,
+  // A pixel's floats are K ranked entries, and fold together; no film holds
+  // one yet.
+  kRankedEntries,
+};
+
 // Whether a render product integrates the shutter, or the frame's instant
 // (see src/delegate/motion.h for motion blur).
 enum class MotionBlur : std::uint8_t {

@@ -101,6 +101,17 @@ class Signal {
 using BatchHook =
     std::function<void(const device::FrameParameters&, device::PassBatch)>;
 
+// The layout of the devices' films: one pixel, its count then its one
+// value.
+device::FilmLayout OnePixel() {
+  device::FilmLayout layout;
+  layout.storage.at(0) = {.offset = 1, .channels = 1};
+  layout.count = 1;
+  layout.pixels = 1;
+  layout.floats = 2;
+  return layout;
+}
+
 // A device that renders each pass s as the value s, in batches of its own
 // size, into a film of one value, calling a hook after each batch, and
 // failing the product whose frame parameters are `fails`, if any.
@@ -146,8 +157,10 @@ class PassDevice final : public device::Device {
     }
     const auto mean =
         static_cast<float>(sum / static_cast<double>(held.passes()));
-    return film.Write(1, held, [mean](std::span<float> into) {
-      into.front() = mean;
+    const auto count = static_cast<float>(held.passes());
+    return film.Write(OnePixel(), held, [count, mean](std::span<float> into) {
+      into.front() = count;
+      into.back() = mean;
       return std::expected<void, Error>();
     });
   }
@@ -318,10 +331,8 @@ struct Merged {
 
 // Merges `product`'s films as the render pass does.
 Merged Merge(const Product& product) {
-  device::FilmLayout layout;
-  layout.count = 1;
-  layout.floats = 1;
   Merged merged;
+  float count = 0.0F;
   const std::array<device::FilmVar, 1> vars{
       device::FilmVar{
           .source = device::VarSource::kColor,
@@ -329,7 +340,9 @@ Merged Merge(const Product& product) {
           .channels = 1,
       },
   };
-  device::MergeFilms(product.films, layout, vars, &merged.ranges);
+  device::MergeFilms(product.films, OnePixel(),
+                     {.counts = std::span(&count, 1), .vars = vars},
+                     &merged.ranges);
   for (const device::HostFilm& film : product.films) {
     film.Read([&merged](const device::FilmView& view) {
       merged.passes += view.passes;

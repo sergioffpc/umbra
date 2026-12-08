@@ -29,8 +29,8 @@ struct TimeCodes {
   double end = 0.0;
 };
 
-// How a value of umbra's namespace (umbra:samplesPerPixel) is authored on a
-// prim.
+// How a value of umbra's namespace, such as the samples per pixel, is
+// authored on a prim.
 enum class Authored : std::uint8_t {
   // No value: the attribute is absent, or declared without one.
   kNo,
@@ -114,7 +114,7 @@ struct SettingsProduct {
   std::string camera;
   // Its framing: each attribute it authors, else the settings'.
   Framing framing;
-  // Its umbra:samplesPerPixel.
+  // Its samples per pixel, the attribute its reader names.
   AuthoredValue<std::int32_t> samples_per_pixel;
   // Its orderedVars, in their order.
   std::vector<SettingsVar> vars;
@@ -129,7 +129,8 @@ struct SettingsPrim {
   // Its own framing, which its products inherit, and which the one product
   // a render implies when it names none takes.
   Framing framing;
-  // Its umbra:samplesPerPixel, which a product's own takes precedence over.
+  // Its samples per pixel, the attribute its reader names, which a
+  // product's own takes precedence over.
   AuthoredValue<std::int32_t> samples_per_pixel;
   // Its products, in their order; empty when it names none.
   std::vector<SettingsProduct> products;

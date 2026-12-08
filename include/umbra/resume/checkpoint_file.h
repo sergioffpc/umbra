@@ -8,11 +8,14 @@
 // layout. What a checkpoint holds, and why, is in
 // include/umbra/render/checkpoint.h.
 //
-// The file has one part per render var of each product of the frame in
-// progress, one frame, since frames render one after another
-// (docs/adr/0036-frames-render-one-after-another.md), named
+// The file has, for each product of the frame in progress, one frame,
+// since frames render one after another
+// (docs/adr/0036-frames-render-one-after-another.md), one part of its count
+// plane, each pixel's samples, then one part per render var, named
 // "<product>/<var>", the product by its index in the render settings
-// ("0/color"), each a float32 image of the var's channels over the
+// ("0/color", and "0/umbra:samples" for the counts: kSamplesVar), each a
+// float32 image of the var's channels, or of the one channel of the
+// counts, over the
 // product's data window, compressed with ZIP. OpenEXR requires the parts of
 // one file to share their display window, and the products may each have a
 // resolution of their own: every part's display window is the widest width
@@ -23,7 +26,7 @@
 //                           time)
 //   umbra:product           the product's index in the render settings
 //   umbra:file              its file, once its frame has started
-//   umbra:var               the var's name
+//   umbra:var               the var's name, or kSamplesVar for the counts
 //   umbra:resolution        the product's resolution: "1920 1080"; a
 //                           checkpoint without it has each part's display
 //                           window the product's resolution
@@ -87,6 +90,10 @@ struct CheckpointIdentity {
 // it; their canonical paths tell them apart. The path as given when it
 // cannot be resolved.
 [[nodiscard]] std::string CanonicalScenePath(std::string_view path);
+
+// The umbra:var of the part that holds a product's count plane: a name no
+// RenderVar prim, nor AOV, can have, since neither holds a colon.
+inline constexpr std::string_view kSamplesVar = "umbra:samples";
 
 // Writes the checkpoint of `frame`, the frame in progress of the run
 // `identity`, at `path`, as the file this header describes. Fails when the

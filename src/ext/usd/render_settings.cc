@@ -16,8 +16,9 @@
 //    Hydra's render delegate is given.
 // 4. Each forwarded target of a product's orderedVars that is a RenderVar
 //    gives a var.
-// 5. umbra:samplesPerPixel is read as the VtValue the prim holds at the
-//    time code: empty is unauthored.
+// 5. The samples per pixel, of the settings and of each product, are read
+//    from the attribute the caller names, as the VtValue the prim holds at
+//    the time code: empty is unauthored.
 //
 // Every attribute is read at the time code given, or at the default time:
 // UsdRender's attributes are uniform, but a stage may still author time
@@ -63,13 +64,6 @@ namespace {
 
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
-
-// The name of the samples per pixel on a RenderSettings or RenderProduct
-// prim.
-const pxr::TfToken& SamplesPerPixelName() {
-  static const pxr::TfToken kName("umbra:samplesPerPixel");
-  return kName;
-}
 
 // The path `text` names, or the empty path when it is not the absolute path
 // of a prim.
@@ -162,10 +156,11 @@ Framing FramingOf(const pxr::UsdRenderSettingsBase& base, pxr::UsdTimeCode time,
   return framing;
 }
 
-// umbra:samplesPerPixel of `prim` at `time`.
+// The samples per pixel of `prim` at `time`, its attribute `name`.
 AuthoredValue<std::int32_t> SamplesOf(const pxr::UsdPrim& prim,
+                                      const pxr::TfToken& name,
                                       pxr::UsdTimeCode time) {
-  const pxr::UsdAttribute attribute = prim.GetAttribute(SamplesPerPixelName());
+  const pxr::UsdAttribute attribute = prim.GetAttribute(name);
   pxr::VtValue value;
   if (!attribute || !attribute.Get(&value, time) || value.IsEmpty()) {
     return {};
@@ -194,9 +189,11 @@ SettingsVar VarOf(const pxr::UsdRenderVar& var, pxr::UsdTimeCode time) {
 }
 
 // The product of the RenderProduct `product` at `time`, which inherits
-// from `settings`.
+// from `settings`, its samples per pixel the attribute `samples_name`.
 SettingsProduct ProductOf(const pxr::UsdRenderProduct& product,
-                          const SettingsPrim& settings, pxr::UsdTimeCode time) {
+                          const SettingsPrim& settings,
+                          const pxr::TfToken& samples_name,
+                          pxr::UsdTimeCode time) {
   const pxr::UsdStagePtr stage = product.GetPrim().GetStage();
   const std::string camera = FirstTarget(product.GetCameraRel());
   SettingsProduct read{
@@ -206,7 +203,7 @@ SettingsProduct ProductOf(const pxr::UsdRenderProduct& product,
       .camera = camera.empty() ? settings.camera : camera,
       .framing =
           FramingOf(product, time, settings.framing, Unauthored::kInherited),
-      .samples_per_pixel = SamplesOf(product.GetPrim(), time),
+      .samples_per_pixel = SamplesOf(product.GetPrim(), samples_name, time),
       .vars = {},
   };
   for (const pxr::SdfPath& target : Targets(product.GetOrderedVarsRel())) {
@@ -234,18 +231,15 @@ std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
   return TimeCodes{.start = start, .end = end};
 }
 
-std::expected<std::string, Error> SettingsPathOf(const pxr::UsdStage& stage,
-                                                 std::string_view given) {
+std::expected<std::optional<std::string>, Error> SettingsPathOf(
+    const pxr::UsdStage& stage, std::string_view given) {
   std::string text(given);
   if (text.empty() &&
       !stage.GetMetadata(pxr::UsdRenderTokens->renderSettingsPrimPath, &text)) {
     text.clear();
   }
   if (text.empty()) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "no render settings: give --settings, or author the stage's "
-              "renderSettingsPrimPath"));
+    return std::nullopt;
   }
   if (PrimPathOf(text).IsEmpty()) {
     return std::unexpected(Error(
@@ -259,7 +253,7 @@ std::expected<std::string, Error> SettingsPathOf(const pxr::UsdStage& stage,
 
 std::expected<SettingsPrim, Error> ReadRenderSettings(
     const pxr::UsdStage& stage, std::string_view path,
-    std::optional<double> time_code) {
+    std::optional<double> time_code, std::string_view samples_name) {
   const pxr::SdfPath prim_path = PrimPathOf(path);
   if (prim_path.IsEmpty()) {
     return std::unexpected(Error(
@@ -278,18 +272,19 @@ std::expected<SettingsPrim, Error> ReadRenderSettings(
                                     ? pxr::UsdTimeCode(*time_code)
                                     : pxr::UsdTimeCode::Default();
   const pxr::UsdRenderSettings settings(prim);
+  const pxr::TfToken samples{std::string(samples_name)};
   SettingsPrim read{
       .path = prim_path.GetString(),
       .camera = FirstTarget(settings.GetCameraRel()),
       .framing = FramingOf(settings, time, Framing{}, Unauthored::kFallback),
-      .samples_per_pixel = SamplesOf(prim, time),
+      .samples_per_pixel = SamplesOf(prim, samples, time),
       .products = {},
   };
   for (const pxr::SdfPath& target : Targets(settings.GetProductsRel())) {
     if (const pxr::UsdPrim product = stage.GetPrimAtPath(target);
         IsA<pxr::UsdRenderProduct>(product)) {
       read.products.push_back(
-          ProductOf(pxr::UsdRenderProduct(product), read, time));
+          ProductOf(pxr::UsdRenderProduct(product), read, samples, time));
     }
   }
   return read;

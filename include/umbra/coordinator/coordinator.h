@@ -23,8 +23,8 @@
 // image of neither. So it refuses it (kRefused), saying what differs, warns
 // naming the render node and the difference, and closes its connection. A
 // render node that cannot open the stage leaves (kLeave), saying why,
-// which the coordinator warns of as of a refusal. One of another build or
-// protocol version is refused before, by the greetings
+// which the coordinator warns of as of a refusal. One of another build is
+// refused before, by the greetings
 // (include/umbra/cluster/transport.h). An accepted render node is
 // announced the current frame (kFrame), which it syncs straight from the
 // load, commits, and asks for passes of, as every other render node does.
@@ -74,10 +74,11 @@
 // first block of one pass per device that fit the frame, as its kCommitted
 // says, which every such device starts on at once.
 //
-// Folding films. A partial film holds, per var, the running mean of the
-// passes of its ranges, and a pass computes the same on any device, so
-// folding the films into the product frame's film as they arrive, each
-// weighted by its passes, gives the mean of every pass rendered, the image
+// Folding films. A partial film holds, per pixel, its count of samples and,
+// per var, the running mean of the passes of its ranges, and a pass
+// computes the same on any device, so folding the films into the product
+// frame's film as they arrive, each pixel weighted by its counts, gives
+// the mean of every pass rendered, the image
 // one render node rendering every pass gives, up to the rounding of the
 // merge, in any order. Each
 // product holds two films for the run, reserved at its start for the

@@ -56,6 +56,7 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/image.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_product.h"
 #include "umbra/render/settings_products.h"
 
 namespace umbra::delegate::internal {
@@ -109,9 +110,9 @@ const pxr::TfToken& DicingRateName() {
 }
 
 // The name of the samples per pixel on a RenderSettings or RenderProduct
-// prim.
+// prim: render::kSamplesPerPixelName, as a token.
 const pxr::TfToken& SamplesPerPixelName() {
-  static const pxr::TfToken kName("umbra:samplesPerPixel");
+  static const pxr::TfToken kName{std::string(render::kSamplesPerPixelName)};
   return kName;
 }
 

@@ -67,7 +67,7 @@ TEST(OutboxTest, HeartbeatsAndBlockRequestsCrossBetweenAFilmsChunks) {
   };
   const device::PassRanges ranges{{.first = 0, .end = 1}};
   Outbox outbox(*pair.render_node);
-  outbox.Begin(FilmSender({.frame = 0, .product = 0}, ranges, planes));
+  outbox.Begin(FilmSender({.frame = 0, .product = 0}, ranges, {}, planes));
 
   // The header, then a heartbeat and a block request posted meanwhile,
   // then the next chunk.
@@ -115,7 +115,7 @@ TEST(OutboxTest, SendsAFilmAsItsHeaderAndChunks) {
   Outbox outbox(*pair.render_node);
   ASSERT_TRUE(outbox
                   .SendFilm(FilmSender({.frame = 1, .product = 0},
-                                       {{.first = 0, .end = 2}}, planes))
+                                       {{.first = 0, .end = 2}}, {}, planes))
                   .has_value());
   EXPECT_EQ(KindsOn(*pair.coordinator),
             (std::vector<MessageKind>{MessageKind::kFilmHeader,

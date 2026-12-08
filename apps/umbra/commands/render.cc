@@ -60,7 +60,6 @@
 #include "frames.h"
 #include "stats_report.h"
 #include "tev.h"
-#include "umbra/cluster/message.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
@@ -248,8 +247,7 @@ std::expected<Listening, Error> Listen(const ClusterOptions& options) {
                         : cluster::Endpoint().address;
     where.port = options.port.value_or(0);
   }
-  auto listener = cluster::TcpListener::Open(where, cluster::kProtocolVersion,
-                                             options.token);
+  auto listener = cluster::TcpListener::Open(where, options.token);
   if (!listener.has_value()) {
     return std::unexpected(listener.error());
   }
@@ -478,9 +476,16 @@ std::vector<std::optional<double>> TimeCodesOf(const umbra::Frames& frames) {
   return time_codes;
 }
 
+// The version of the fields of the line `umbra render --dry-run` prints,
+// which the README documents and penumbra checks: a format that outlives a
+// build, since penumbra reads the line of whichever build a job's image
+// holds (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+constexpr int kDryRunSchema = 1;
+
 // The line `umbra render --dry-run` prints for `run` of `request`: the
-// scene's name, the settings' name, the settings' directory, absolute, and
-// the time codes it would render, null for the default time.
+// version of its fields, the scene's name, the settings' name, the
+// settings' directory, absolute, and the time codes it would render, null
+// for the default time.
 ext::json::Value DryRunLine(const RenderRequest& request,
                             const ResolvedRun& run) {
   ext::json::Array frames;
@@ -496,6 +501,7 @@ ext::json::Value DryRunLine(const RenderRequest& request,
   }
   std::string scene = std::filesystem::path(request.scene).stem().string();
   return ext::json::Object{
+      {.name = "schema", .value = kDryRunSchema},
       {.name = "scene", .value = std::move(scene)},
       {.name = "settings", .value = run.settings},
       {.name = "directory", .value = directory.lexically_normal().string()},
@@ -663,7 +669,6 @@ std::expected<std::unique_ptr<discovery::Announcer>, Error> Announce(
   const discovery::Service service{
       .cluster = *options.cluster,
       .port = listening.listener->port(),
-      .protocol = cluster::kProtocolVersion,
   };
   auto announcer =
       discovery::Announcer::Start(std::move(listening.sockets), service);

@@ -103,6 +103,7 @@ own, and other operating systems or GPU vendors.
 | Devices are CPU NUMA nodes and GPUs, each rendering from its own memory ([0004](adr/0004-render-devices.md), [0013](adr/0013-devices-render-from-their-own-memory.md)) | At each commit the delegate hands every device a change set; each device builds its own render data from it, in its own memory. |
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
+| Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
@@ -113,7 +114,7 @@ own, and other operating systems or GPU vendors.
 | Diagnostic signals are handled in-process ([0033](adr/0033-diagnostic-signals-are-handled-in-process.md), [0034](adr/0034-stack-reports-name-their-functions.md)) | SIGUSR1 writes every thread's stack and umbra carries on; SIGQUIT writes it and dies; every blocking call retries `EINTR`; every frame is named with its function, in the handler. |
 | Releases are a chiseled image ([0005](adr/0005-releases-are-a-chiseled-image.md)) | No shell, no package manager; only what umbra loads. |
 | Only the render node renders ([0035](adr/0035-only-the-render-node-renders.md)), reached over one TCP connection ([0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)) | A render's coordinator reads the render settings without Hydra, hands out passes and folds films, with no scene and no devices; each render node, the one `umbra render` forks and those of its cluster, opens the stage itself, syncs and commits it on its own devices, and renders the passes it is handed. |
-| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the protocol between them is internal to it: a change to it is not a breaking change. |
+| A cluster runs one build of umbra ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), and the protocol has no version of its own ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)) | Two builds may compute a sample pass differently, so every machine of a cluster runs the same one, and the handshake compares builds alone: a change to the protocol takes nothing but a new build. The few formats another build or program reads are listed and kept still ([Formats that outlive a build](#formats-that-outlive-a-build)). |
 | The coordinator chooses each render node's T ([0040](adr/0040-the-coordinator-chooses-each-render-nodes-t.md)) | Each render node sends its partial films every T = N·C/f, the shortest that keeps the films of the N render nodes, each of cost C on the coordinator, within f = 10% of its time, from 1 s to 60 s; every block carries it, as the coordinator chooses it from the films' costs as they are measured. |
 | Render nodes and coordinators prove a shared cluster token ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | With a token, each end of a connection proves it holds it by challenge and response, through libsodium's HMAC-SHA-256, before any run crosses; the token never crosses the network, and confidentiality stays the network's. |
 | Render nodes find their coordinator by mDNS (ADR 0024, revised by [0037](adr/0037-render-nodes-are-reached-over-one-tcp-connection.md) and [0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)) | The coordinator announces its cluster as a DNS-SD service, after probing that the name is free; a render node browses for it. umbra speaks mDNS itself, with no daemon. |
@@ -233,7 +234,7 @@ breaks any of these rules, and on a cycle.
 | `apps/penumbra` | penumbra, umbra's render farm manager ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)): a Python project beside `apps/umbra`, released and versioned with umbra, which builds none of its C++ and is not configured by CMake. Its package, `penumbra`, is the `penumbra` command, whose commands are subcommands parsed by `penumbra/cli.py`; its dependencies are pinned by hash in `requirements.txt`, and its tests are its own (`apps/penumbra/tests/`). `penumbra engine` (`penumbra/engine/`) is the daemon that holds the queue, the hosts and the history of every invocation ([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)): its state is in an SQL database through SQLAlchemy Core (`schema.py`), SQLite by default or any database SQLAlchemy reaches by URL, its schema migrated by Alembic at start-up (`database.py`, `migrations/`); `farm.py` holds what it does with that state, with no HTTP: the queue, first in, first out by job then by frame, one task per host, what each exit status does to a task, losses, quarantine, stops and retention; `output.py` keeps each invocation's output in a file of its own, never in the database; `api.py` serves the farm as JSON over HTTP with FastAPI, every call needing the farm token (`penumbra/token.py`), in a public part for the command line and any client and an agents' part internal to a release, whose Pydantic models (`penumbra/models.py`) are the contract between them. Its configuration is a TOML file (`penumbra/config.py`), which refuses a loss L not longer than the fencing F, a heartbeat period H and the grace period together. The public part of the API is the engine's interface to its clients ([0054](adr/0054-penumbra-is-umbras-render-farm-manager.md)): the farm's image and mounts, jobs submitted resolved and never checked again, their tasks, invocations and output, streamed as it comes, stops, and hosts, each refusal one JSON shape with a message a person can read; the OpenAPI description it serves (`/openapi.json`, and its page `/docs`) lists those calls and leaves out the agents'. `penumbra/client.py` is a client of that part alone, the one the command line uses, so that a pipeline's scripts can do through the API whatever the command line does. `penumbra agent` (`penumbra/agent/`) runs on every host: `agent.py` steps through what it does every heartbeat period, introducing the host, reporting each exited invocation's container and adopting a running one, beating with the invocation's new output, fencing itself after F without the engine, and taking a task when the host runs none and lacks no mount; `podman.py` runs each invocation as a container of umbra's release image through podman's command line, and `engine.py` makes the agents' calls of the engine's API. The user commands, `render`, `status`, `log`, `stop` and `host` (`penumbra/commands/`), are clients of the public API through `penumbra/client.py`; what only the command line does is check a job before it submits it: `render` refuses a scene or root outside the farm's mounts, resolves the job's image to its digest with the submitting machine's podman, runs `umbra render --dry-run` in it, splits its time codes into tasks named as umbra names their run directories, and reads each run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md), `run_directory.py`), queuing the tasks that did not complete. `penumbra completion bash` prints the commands' bash completion, written from the parser. | `apps/penumbra/penumbra/` |
 | `movie` | The encoding of one product's frames into an HDR10 AV1 movie: the checks of a sequence and its rate, the conversion of each frame through OpenColorIO's ACES 2.0 HDR view into PQ, then 10-bit Y′CbCr 4:2:0, the MaxCLL and MaxFALL of a first pass, and the second pass through `ext::ffmpeg`. | [src/movie/README.md](../src/movie/README.md) |
 | `resume` | What decides whether a run starts, resumes or is refused ([0039](adr/0039-a-run-directorys-contents-decide-what-a-run-does.md)): the run directory, `<root>/<scene>/<settings>/<frames>/`, its frames' name (`1-24`, `1-24x2`) and that name read back, its classification before anything slow, as missing or empty, holding a checkpoint, or holding other files, refused with the one wording that says to remove it, and the check that the run directories of frames whose frames `umbra encode` joins have completed; it deletes nothing a user must decide to lose; and the checkpoint file, one multipart OpenEXR of the frame in progress with the run's identity in every header, written beside the last and renamed over it, read back, and compared with the run's now, refusing a resume whose run changed by naming what changed. What a checkpoint holds is `render`'s; `resume` owns the file, and depends on no render delegate, so that the coordinator, which links no Hydra, writes and reads it too. | [src/resume/README.md](../src/resume/README.md) |
-| `discovery` | How a coordinator and its render nodes find each other by mDNS: the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
+| `discovery` | How a coordinator and its render nodes find each other by mDNS: umbra's DNS-SD service type, `_umbra._tcp.local.`, which it hands `ext::mdns`; the coordinator's probe, announcement, answers and goodbye, and the render node's queries, the coordinator it keeps, the backoff of its tries and the coordinator it ignores once refused at the handshake, each a state machine with no network or clock of its own, run over the sockets of `ext::mdns` by a driver. | [src/discovery/README.md](../src/discovery/README.md) |
 | `delegate` | umbra's Hydra render delegate, a render node's renderer: its prims sync the stage into host copies, one frame ahead of the devices, it commits them to every device once the render node commits the frame, and renders each product through a render pass, its passes fed by the coordinator's blocks and its devices' films taken as partial films; it merges, denoises and writes nothing. It knows nothing of `remote`: `apps/umbra` makes its session the render node's stage. No OpenUSD type leaves it. | [src/delegate/README.md](../src/delegate/README.md) |
 | `coordinator` | A distributed render's coordinator, which holds no scene, builds no render index and creates no device ([0035](adr/0035-only-the-render-node-renders.md)): it opens the stage through `ext::usd` only to read the RenderSettings prim through UsdRender, converts its products through the render module's function the render delegate shares, accepts the render nodes that connect at any time, sends each the run and accepts it only when the identity of the stage it opened, its layers' digests and its color configuration's (`render::StageIdentity`), is the coordinator's, refusing it otherwise, then frame by frame announces the frame, to each render node as it joins too, answers each render node's block request from the ledger of the oldest product with passes to hand out, passes returned by a render node lost or gone first, a block of the passes the render node renders in its T at the rate measured from its partial films (with no rate, one pass per device that fit the frame), carrying that T, reserves two films per product at the start for its largest frame, lets each render node's film of a product frame go one at a time (`kFilmReady`, `kFilmSend`), folds it chunk by chunk into the product's films, double-buffered, and denoises and writes each frame's products once every pass is folded, while the next frame renders. It writes the run's checkpoint through `resume` from its own films, every 15 minutes of its clock and as it suspends or loses its last render node without a cluster, asking no render node for a copy; a suspend asks every render node to stop and waits for their films, a cancel, which a second SIGINT within 5 s of its clock confirms, the first showing a countdown (`cancel_confirmation.h`), ends the run and deletes the checkpoint, and a resumed run starts each product frame from the checkpoint's film and passes. It sends each render node a heartbeat every second, and survives losing one, silent, stalled or closed, or one leaving: the passes it held and sent in no folded film are handed out again. Each product's file records its camera's view as the first render node to commit the frame gave it. It chooses each render node's T from what its films cost it, from their grant to their fold, the shortest that keeps every render node's films within 10% of its time, from 1 s to 60 s (`film_interval.h`), and reports each render node's mean T and film cost per frame, with the `film-interval` hint when 60 s held the films over that budget. `umbra render` runs every render through it, with the render node of its fork and those of its cluster. | [src/coordinator/README.md](../src/coordinator/README.md) |
 | `render` | What a render product and its render vars are, and what a render does with a frame once its sample passes are rendered, and what it measures of it, with no OpenUSD and no Hydra, so that the render delegate and a coordinator that holds no scene can share it: the render vars table and how a RenderVar prim's source, channels and channel type are read, the one conversion of a described RenderSettings prim into render products, its defaults and checks, the render buffers a product renders into, the writing of a product's OpenEXR file, the denoise of a product's color through `ext::oidn` and the GPU it runs on, the names of the products' files and the check that they can be written, the frame statistics and their JSON in the report, the summary lines of a frame and of a render, the hints, and the identity of a stage, a digest of each of its layers and of the OpenColorIO config through `ext::ocio`, which a checkpoint records and a coordinator compares with each render node's; and a run's stop requests and what its checkpoint holds. | [src/render/README.md](../src/render/README.md) |
@@ -242,7 +243,7 @@ breaks any of these rules, and on a cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
-| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra or another protocol version, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
+| `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP, or in memory with no network. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and progress on stderr, whose line drawn in place a transient suffix may end, and the number formats they show, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the bell a thread waits past, and the safety macros. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
@@ -309,10 +310,15 @@ breaks any of these rules, and on a cycle.
                           memory)       level)                   ▼
  pass counter ─► render a batch of passes ─► after the last batch (or a
                  into the film's running       batch after a partial film
-                 means (camera rays,           is due): hand the film and
-                 sampler, trace, integrator)   its count of passes over to
-                                               the host, and restart it
+                 means and each pixel's        is due): hand the film, its
+                 count (camera rays,           counts and its ranges of
+                 sampler, trace, integrator)   passes over to the host, and
+                                               restart it
 ```
+
+A film's first plane is its count plane, each pixel's samples, and its
+vars' planes follow, each with its var's fold kind
+([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
 
 Both devices follow the same shape. The CPU device builds Embree BVHs and
 renders a few passes per batch over every pixel on its arena's threads; the
@@ -390,8 +396,8 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   render node, and closes its connection, and the render node warns of
   the reason once. One that cannot open the stage, or read a layer, leaves
   (`kLeave`) instead of joining, saying why, and the coordinator warns as
-  of a refusal; one of another build or protocol version is refused before,
-  by the greetings. An accepted render node is announced the current frame
+  of a refusal; one of another build is refused before, by the
+  greetings. An accepted render node is announced the current frame
   (`kFrame`), which it syncs straight from its load, commits and asks
   passes of. The coordinator's thread goes round the connections in turn,
   a message of each at a time, so that no render node waits behind
@@ -405,8 +411,9 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   and zero (`include/umbra/device/host_film.h`): when a partial film is
   due, each device hands its film over after the batch it renders and
   restarts it at zero passes, and `device::PartialFilms` merges the
-  hand-overs, weighted by their passes, into the partial film the render
-  node sends.
+  hand-overs, each pixel weighted by its counts, into the partial film the
+  render node sends: the render buffers of its vars, and a count plane of
+  its own.
 - **The block size.** A block holds the passes a render node renders in
   T at its rate on the product: at least one, at most those left. The
   coordinator measures the rate per render node and product, in passes
@@ -516,15 +523,21 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   a product is in flight, so no film waits whole in memory on either side,
   and a slow link stretches the interval between films by itself. The
   render node sends the film from its merged planes where they lie, header
-  then chunks of at most 256 KiB, through its outbox (`src/remote/outbox.h`),
-  which sends the block requests and heartbeats posted meanwhile between two
-  chunks, so that none waits behind a whole film.
+  then its count plane and its vars' planes in chunks of at most 256 KiB,
+  each ending on a pixel of the plane it ends in, through its outbox
+  (`src/remote/outbox.h`), which sends the block requests and heartbeats
+  posted meanwhile between two chunks, so that none waits behind a whole
+  film.
 - **The fold, double-buffered.** Each chunk folds from the product's
-  current film into its second film, float by float, as a batch of the
-  film's passes taken into the mean of those folded
-  (`device::UpdateMean`): the result is the mean of the films weighted by
-  their passes, in any order, and no buffer holds a whole film as it
-  arrives. Once the film's last chunk has folded, the two films swap and
+  current film into its second film, pixel by pixel, as its plane's fold
+  kind says (`device::FoldPixels`): a count is the sum of both films',
+  and a mean takes the film's m samples of the pixel into the n folded
+  (`device::UpdateMean`), the pixel's m being the second film's count less
+  the current's. The result is the mean of the films weighted by their
+  counts of each pixel, in any order, and no buffer holds a whole film as
+  it arrives; a chunk that ends within a pixel is refused
+  ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)).
+  Once the film's last chunk has folded, the two films swap and
   the next film waiting is let go. Films fold in arrival order, one product
   at a time on the coordinator's thread. A film whose connection drops
   halfway is discarded with the second film: the current one is intact,
@@ -695,9 +708,11 @@ codes as the coordinator does, without payloads, checks the frames' file
 names, and names the run directory without classifying it, which is the
 business of whatever runs the render, such as penumbra
 ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)). It prints
-what it resolved, the scene, the settings, the settings' directory and the
-time codes, as one line of JSON on stdout, serialized by `ext::json`, and
-creates nothing.
+the version of its fields (`schema`), then what it resolved, the scene,
+the settings, the settings' directory and the time codes, as one line of
+JSON on stdout, serialized by `ext::json`, and creates nothing. penumbra
+refuses a line of a `schema` it does not read
+([Formats that outlive a build](#formats-that-outlive-a-build)).
 
 `--devices=none` forks no render node: the coordinator then renders with
 the render nodes that join its cluster alone, so without `--cluster` it is
@@ -843,7 +858,8 @@ they hold, each device finishing the batch it renders, and leave once
 their films have gone (`kStop`, then `kLeave`).
 
 A checkpoint is each product's current film (`FilmFold`, the passes folded
-into it with their ranges), copied between two folds on the coordinator's
+into it with their ranges), its count plane a part of its own beside its
+vars' (`umbra:samples`), copied between two folds on the coordinator's
 thread, which alone folds; the render nodes hear nothing of it. Every film
 carries the ranges of passes its means average (`PassRanges`,
 `include/umbra/device/pass_ranges.h`), so a checkpoint knows exactly which
@@ -889,8 +905,8 @@ how many passes of each of that frame's products the checkpoint holds.
    ─► refusal: kFailedPrecondition, "the checkpoint cannot be resumed: ..."
  each product frame of the checkpoint's frame:
    check its file, samples, data window and vars ─► PassLedger(spp, held)
-   its films start ─► FilmFold::Resume: the checkpoint's means and ranges
-   are the current film ─► the render nodes' films fold into it
+   its films start ─► FilmFold::Resume: the checkpoint's counts, means
+   and ranges are the current film ─► the render nodes' films fold into it
 ```
 
 `resume` (`include/umbra/resume/resume.h`) reads the checkpoint back
@@ -997,10 +1013,10 @@ pixel's sequence, so a pass computes the same on any device and on any
 render node ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)).
 Each device takes batches of passes from its product's counter, fed by the
 blocks the coordinator hands its render node, so a faster device simply
-takes more. Each film holds the running mean of its device's samples; the
-merge into a partial film, and the coordinator's fold of the partial
-films, weigh each by its count of passes, which makes the mean of every
-sample.
+takes more. Each film holds the running mean of its device's samples and
+each pixel's count of them; the merge into a partial film, and the
+coordinator's fold of the partial films, weigh each pixel by its counts,
+which makes the mean of every sample of it.
 
 The products of a frame overlap on the devices:
 
@@ -1053,7 +1069,7 @@ destroyed once it is finished (`src/delegate/frames_in_progress.h`).
  listen on every address, or --interface's    search for the coordinator of studio by mDNS
    and the loopback; announce studio          (see Finding the coordinator); one at an
                                                 address of its own: connect to 127.0.0.1
- accept: welcome, number 1, 2, ...  ◄──────── hello: protocol version, build
+ accept: welcome, number 1, 2, ...  ◄──────── hello: build
  challenge: has a token, nonce Nc   ────────► answer: has a token, nonce Nr,
  check the proof in constant time   ◄────────   HMAC(token, Nc ‖ Nr ‖ hello)
  verdict: accepted, HMAC(token,     ────────► check the coordinator's proof
@@ -1167,10 +1183,9 @@ fixed constant quality. The two bracketed steps are phases of the progress,
    and on the loopback
  probe for studio._umbra._tcp.local ×3, 250 ms   query _umbra._tcp.local after
    an answer: fatal, naming its machine            20-120 ms, then 1, 2, 4 s ... 1 h
- announce ×2, 1 s apart (SRV port, A, TXT) ────► found: SRV host and port, TXT proto,
+ announce ×2, 1 s apart (SRV port, A, TXT) ────► found: SRV host and port,
  answer queries from a thread of its own           the source address to connect to,
  while the frames render                           127.0.0.1 when it is its own
-                                                 another proto: warn once, ignore
                                                  refresh at 80-95% of the SRV's TTL
  the run ends: goodbye, TTL 0 ─────────────────► withdrawn; search for the next
 ```
@@ -1188,14 +1203,16 @@ two coordinators that probe at once break the tie by comparing their
 records, and the loser, probing again, draws the winner's answer.
 
 The render node's search, the finder, runs on its main thread until
-SIGINT or SIGTERM. It hands back a coordinator once one of its protocol is
-known and its wait has passed: after a failed try it waits 1 s, then 2 s,
+SIGINT or SIGTERM. It hands back a coordinator once one is known and its
+wait has passed: after a failed try it waits 1 s, then 2 s,
 4 s and so on up to 30 s, while it listens on, and a new coordinator is
 tried at once. A coordinator it joined is not offered again until it
 leaves it or the coordinator withdraws or expires. The records do not say
-which build of umbra a coordinator is; the handshake does, and a
+which build of umbra a coordinator is, and the render node tries every
+coordinator of its cluster; the handshake tells builds apart, and a
 coordinator of another build refuses the render node there, each end
-naming both builds ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md));
+naming both builds ([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md),
+[0057](adr/0057-the-protocol-has-no-version-of-its-own.md));
 so does a coordinator whose stage the render node's is not, after it has
 opened it. The render node warns once and does not offer that coordinator
 again until it withdraws or expires or another takes its place.
@@ -1659,6 +1676,29 @@ fuzzed by ClusterFuzzLite. The rules
 are in [CONTRIBUTING.md](../CONTRIBUTING.md#safety-rules); the security
 requirements they serve, the threat model and the assurance case are in
 [docs/security.md](security.md).
+
+### Formats that outlive a build
+
+A cluster runs one build, and the handshake refuses a peer of another
+([0031](adr/0031-a-cluster-runs-one-build-of-umbra.md)), so the protocol
+between a coordinator and its render nodes has no version: any change to
+its messages takes nothing but a new build ([0057](adr/0057-the-protocol-has-no-version-of-its-own.md)). A few
+formats are read by another build, or by another program, than the one
+that wrote them; they stay still from one build to the next, and a change
+to one is a decision of its own:
+
+| Format | Read by | Where | A change |
+| --- | --- | --- | --- |
+| The greeting's layout: the frame's header, the numbers of `kHello` and `kWelcome`, and the greeting's magic, role, session and build | Every build, to refuse another naming both | `include/umbra/cluster/frame.h`, `include/umbra/cluster/message.h` | One-way: builds on either side of it no longer refuse each other clearly |
+| The mDNS service type, `_umbra._tcp`, and its TXT key, `umbra` | Every build that browses the link | `include/umbra/discovery/cluster.h` | One-way: a render node no longer finds a coordinator of an earlier build |
+| The run directory's file names: `checkpoint`, `stats.<frame>.json`, and the directory's own, `<a>-<b>` or `<a>-<b>x<step>` | penumbra, which reads a task's run directory ([0056](adr/0056-a-tasks-run-directory-decides-its-state.md)) | `src/resume/`, `apps/umbra/stats_report.cc`, `apps/penumbra/penumbra/commands/run_directory.py` | Two-way: penumbra is released with umbra |
+| The stats file's schema, its `schema` field | Scripts, run after run | `apps/umbra/stats_report.cc`, [apps/umbra/README.md](../apps/umbra/README.md) | Two-way: `schema` is bumped |
+| The dry-run line, `umbra render --dry-run`'s JSON, its `schema` field | penumbra, from whichever release a job's image holds | `apps/umbra/commands/render.cc`, `apps/penumbra/penumbra/commands/render.py` | Two-way: `schema` is bumped, and penumbra refuses one it does not read |
+
+A checkpoint is not among them: a resume demands the build that wrote it
+([0026](adr/0026-a-run-is-suspended-to-a-checkpoint.md)), and penumbra pins
+each job's image by digest so that its resumes run that build
+([0055](adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md)).
 
 ### Builds and CI
 

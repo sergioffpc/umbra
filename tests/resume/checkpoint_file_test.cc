@@ -97,8 +97,11 @@ render::CheckpointFrame AFrame() {
       .data_size = {4, 2},
       .samples_per_pixel = 16,
       .ranges = {{.first = 0, .end = 4}, {.first = 8, .end = 12}},
+      .samples = std::vector<float>(8, 8.0F),
       .vars = {},
   };
+  // A pixel that took fewer samples than the others keeps its own count.
+  beauty.samples.at(5) = 3.0F;
   beauty.vars.push_back(VarOf("color", 4, PixelsOf(beauty.data_size), 0.5F));
   beauty.vars.push_back(VarOf("albedo", 3, PixelsOf(beauty.data_size), 7.0F));
   render::CheckpointProduct depth{
@@ -108,12 +111,14 @@ render::CheckpointFrame AFrame() {
       .data_size = {1, 2},
       .samples_per_pixel = 8,
       .ranges = {{.first = 0, .end = 8}},
+      .samples = std::vector<float>(2, 8.0F),
       .vars = {},
   };
   depth.vars.push_back(VarOf("depth", 1, PixelsOf(depth.data_size), 3.0F));
   render::CheckpointProduct waiting = beauty;
   waiting.file.clear();
   waiting.ranges = {};
+  std::ranges::fill(waiting.samples, 0.0F);
   for (render::CheckpointVar& var : waiting.vars) {
     std::ranges::fill(var.means, 0.0F);
   }
@@ -145,6 +150,7 @@ void ExpectSameFrame(const render::CheckpointFrame& read,
     EXPECT_EQ(got.data_size, want.data_size) << index;
     EXPECT_EQ(got.samples_per_pixel, want.samples_per_pixel) << index;
     EXPECT_EQ(got.ranges, want.ranges) << index;
+    EXPECT_EQ(got.samples, want.samples) << index;
     ASSERT_EQ(got.vars.size(), want.vars.size()) << index;
     for (std::size_t var = 0; var < got.vars.size(); ++var) {
       EXPECT_EQ(got.vars.at(var).name, want.vars.at(var).name);

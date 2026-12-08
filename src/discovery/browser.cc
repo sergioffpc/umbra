@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The render node's search for its coordinator, as a state machine; querying,
-// the coordinator's records, the version and the backoff are explained in
+// the coordinator's records, the build and the backoff are explained in
 // include/umbra/discovery/browser.h.
 //
 // How a response is taken in:
@@ -10,14 +10,13 @@
 //      TTL of 0, ends there: it forgets the coordinator known when it is
 //      that coordinator's, by its SRV record's host and port or, without
 //      one, by its source.
-//   2. Otherwise the instance's SRV and TXT records are picked out. An SRV
-//      record that names another coordinator than the one known, by host or
-//      port, replaces what is known; then the SRV and the TXT record update
-//      it, the address staying the first one heard.
-//   3. A coordinator whose SRV and TXT records are both known, and that
-//      has not been reported with that protocol, is reported: found, which
-//      makes it ready at once with the wait back at 1 s, or, once per
-//      coordinator, of another protocol.
+//   2. Otherwise the instance's SRV record is picked out; its TXT record
+//      says nothing the render node reads. An SRV record that names another
+//      coordinator than the one known, by host or port, replaces what is
+//      known; one of the coordinator known refreshes it, the address
+//      staying the first one heard.
+//   3. A coordinator not known until then is reported found, which makes
+//      it ready at once with the wait back at 1 s.
 
 #include "umbra/discovery/browser.h"
 
@@ -26,7 +25,6 @@
 #include <cstdint>
 #include <optional>
 #include <random>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -47,7 +45,6 @@ using ::umbra::discovery::internal::FirstLabel;
 using ::umbra::ext::mdns::Message;
 using ::umbra::ext::mdns::PtrData;
 using ::umbra::ext::mdns::SrvData;
-using ::umbra::ext::mdns::TxtData;
 
 // The random delay before the first query (RFC 6762, section 5.2).
 constexpr milliseconds kMinFirstQuery{20};
@@ -81,24 +78,12 @@ bool IsGoodbye(const Message& message, std::string_view instance) {
   });
 }
 
-// The value of `key` among `txt`'s strings, keys compared without regard to
-// case (RFC 6763, section 6.4); empty when it has none.
-std::string TxtValue(const TxtData& txt, std::string_view key) {
-  const auto entry =
-      std::ranges::find_if(txt.entries, [&](const auto& candidate) {
-        return EqualsIgnoringCase(candidate.key, key);
-      });
-  return entry == txt.entries.end() ? std::string() : entry->value;
-}
-
-// The SRV and TXT records of an instance in one message, the last of each.
+// The SRV record of an instance in one message, the last of them.
 struct InstanceRecords {
   // Its SRV record's data, if the message has one.
   std::optional<SrvData> srv;
   // That record's TTL, in seconds.
   std::uint32_t srv_ttl = 0;
-  // Its TXT record's data, if the message has one.
-  std::optional<TxtData> txt;
 };
 
 // The records of `instance` in `message`.
@@ -111,8 +96,6 @@ InstanceRecords RecordsOf(const Message& message, std::string_view instance) {
     if (const auto* srv = std::get_if<SrvData>(&record.data)) {
       found.srv = *srv;
       found.srv_ttl = record.ttl;
-    } else if (const auto* txt = std::get_if<TxtData>(&record.data)) {
-      found.txt = *txt;
     }
   }
   return found;
@@ -120,10 +103,9 @@ InstanceRecords RecordsOf(const Message& message, std::string_view instance) {
 
 }  // namespace
 
-Browser::Browser(std::string_view cluster, std::uint32_t protocol,
-                 std::uint64_t seed, Clock::time_point now)
+Browser::Browser(std::string_view cluster, std::uint64_t seed,
+                 Clock::time_point now)
     : instance_name_(internal::InstanceName(cluster)),
-      protocol_(std::to_string(protocol)),
       random_(seed),
       query_interval_(kFirstQueryInterval),
       next_try_(now),
@@ -136,7 +118,7 @@ Browser::Browser(std::string_view cluster, std::uint32_t protocol,
 
 Clock::time_point Browser::Deadline() const {
   Clock::time_point deadline = std::min(next_query_, RefreshDue());
-  if (known_.has_value() && known_->coordinator.has_value()) {
+  if (known_.has_value()) {
     deadline = std::min(deadline, known_->heard + known_->ttl);
   }
   if (const auto usable = UsableCoordinator();
@@ -165,13 +147,11 @@ void Browser::Queried(Clock::time_point now) {
 
 std::vector<BrowseEvent> Browser::Poll(Clock::time_point now) {
   std::vector<BrowseEvent> events;
-  if (known_.has_value() && known_->coordinator.has_value() &&
-      now >= known_->heard + known_->ttl) {
+  if (known_.has_value() && now >= known_->heard + known_->ttl) {
     if (auto forgotten = Forget()) {
       events.push_back({
           .kind = BrowseEventKind::kExpired,
           .coordinator = std::move(*forgotten),
-          .protocol = {},
       });
     }
   }
@@ -194,55 +174,61 @@ std::vector<BrowseEvent> Browser::Receive(const Message& message,
       events.push_back({
           .kind = BrowseEventKind::kWithdrawn,
           .coordinator = std::move(*forgotten),
-          .protocol = {},
       });
     }
     return events;
   }
-  Fold(message, source, now);
-  if (auto event = Complete(now)) {
+  if (auto event = Fold(message, source, now)) {
     events.push_back(std::move(*event));
   }
   return events;
 }
 
-void Browser::Fold(const Message& message, ext::mdns::Ipv4Address source,
-                   Clock::time_point now) {
+std::optional<BrowseEvent> Browser::Fold(const Message& message,
+                                         ext::mdns::Ipv4Address source,
+                                         Clock::time_point now) {
   const InstanceRecords records = RecordsOf(message, instance_name_);
-  if (records.srv.has_value()) {
-    Coordinator coordinator{
-        .host = FirstLabel(records.srv->target),
-        .address = source,
-        .port = records.srv->port,
-    };
-    // Another coordinator replaces what was known of the old one; the
-    // first SRV record heard completes what a TXT record began.
-    if (!known_.has_value() || (known_->coordinator.has_value() &&
-                                known_->coordinator != coordinator)) {
-      Forget();
-      known_.emplace();
-    }
-    if (!known_->coordinator.has_value()) {
-      known_->coordinator = std::move(coordinator);
-    }
+  if (!records.srv.has_value()) {
+    return std::nullopt;
+  }
+  Coordinator coordinator{
+      .host = FirstLabel(records.srv->target),
+      .address = source,
+      .port = records.srv->port,
+  };
+  // Another coordinator replaces what was known of the old one.
+  if (known_.has_value() && known_->coordinator != coordinator) {
+    Forget();
+  }
+  // A record of the coordinator known refreshes it, keeping the address it
+  // was first heard from.
+  if (known_.has_value()) {
     known_->heard = now;
     known_->ttl = seconds(records.srv_ttl);
     known_->refreshes = 0;
+    return std::nullopt;
   }
-  if (records.txt.has_value()) {
-    if (!known_.has_value()) {
-      known_.emplace();
-    }
-    known_->protocol = TxtValue(*records.txt, kProtocolKey);
-  }
+  known_.emplace(Known{
+      .coordinator = std::move(coordinator),
+      .heard = now,
+      .ttl = seconds(records.srv_ttl),
+      .refreshes = 0,
+  });
+  // A new coordinator is tried at once.
+  next_try_ = now;
+  backoff_ = kFirstBackoff;
+  return BrowseEvent{
+      .kind = BrowseEventKind::kFound,
+      .coordinator = known_->coordinator,
+  };
 }
 
 bool Browser::IsFromKnown(const Message& message,
                           ext::mdns::Ipv4Address source) const {
-  if (!known_.has_value() || !known_->coordinator.has_value()) {
+  if (!known_.has_value()) {
     return false;
   }
-  const Coordinator& known = *known_->coordinator;
+  const Coordinator& known = known_->coordinator;
   const InstanceRecords records = RecordsOf(message, instance_name_);
   if (!records.srv.has_value()) {
     return source == known.address;
@@ -251,42 +237,11 @@ bool Browser::IsFromKnown(const Message& message,
          records.srv->port == known.port;
 }
 
-std::optional<BrowseEvent> Browser::Complete(Clock::time_point now) {
-  if (!known_.has_value() || !known_->coordinator.has_value() ||
-      !known_->protocol.has_value() || known_->reported == known_->protocol) {
-    return std::nullopt;
-  }
-  known_->reported = known_->protocol;
-  const Coordinator& coordinator = *known_->coordinator;
-  if (*known_->protocol == protocol_) {
-    // A new coordinator is tried at once.
-    next_try_ = now;
-    backoff_ = kFirstBackoff;
-    return BrowseEvent{
-        .kind = BrowseEventKind::kFound,
-        .coordinator = coordinator,
-        .protocol = {},
-    };
-  }
-  if (std::ranges::contains(mismatched_, coordinator)) {
-    return std::nullopt;
-  }
-  mismatched_.push_back(coordinator);
-  return BrowseEvent{
-      .kind = BrowseEventKind::kMismatch,
-      .coordinator = coordinator,
-      .protocol = *known_->protocol,
-  };
-}
-
 std::optional<Coordinator> Browser::Forget() {
   if (!known_.has_value()) {
     return std::nullopt;
   }
-  std::optional<Coordinator> forgotten;
-  if (known_->reported.has_value()) {
-    forgotten = known_->coordinator;
-  }
+  std::optional<Coordinator> forgotten = known_->coordinator;
   if (joined_.has_value() && joined_ == known_->coordinator) {
     joined_.reset();
   }
@@ -296,8 +251,7 @@ std::optional<Coordinator> Browser::Forget() {
 }
 
 Clock::time_point Browser::RefreshDue() const {
-  if (!known_.has_value() || !known_->coordinator.has_value() ||
-      known_->refreshes >= kRefreshes) {
+  if (!known_.has_value() || known_->refreshes >= kRefreshes) {
     return Clock::time_point::max();
   }
   const int percent =
@@ -306,7 +260,7 @@ Clock::time_point Browser::RefreshDue() const {
 }
 
 std::optional<Coordinator> Browser::UsableCoordinator() const {
-  if (!known_.has_value() || known_->protocol != protocol_ ||
+  if (!known_.has_value() ||
       (refused_.has_value() && refused_ == known_->coordinator)) {
     return std::nullopt;
   }

@@ -9,8 +9,8 @@
 // On any message, Decode gives the message or fails with kInvalidArgument;
 // a message it gives is at least a header, its kind is the header's QR bit,
 // every TXT key it gives is printable US-ASCII without `=`, and every name
-// that InstanceLabel takes for an instance of kServiceType is one label, a
-// dot and the service type. A message that holds the SRV record of an
+// that InstanceLabel takes for an instance of umbra's service type is one
+// label, a dot and the service type. A message that holds the SRV record of an
 // instance makes a round trip: the instance it describes, its TXT strings
 // and its host's addresses, announced with the encoder and decoded again,
 // gives back the same port, host, strings and addresses.
@@ -49,6 +49,9 @@ using ext::mdns::SrvData;
 using ext::mdns::TxtData;
 using ext::mdns::TxtEntry;
 
+// umbra's service type, which discovery owns, written out: the target
+// links only the bridge.
+constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 // The suffix of a host name of the link, after its label.
 constexpr std::string_view kLocalSuffix = ".local.";
 // The bit of the header's third byte that marks a response.
@@ -56,12 +59,13 @@ constexpr std::uint8_t kResponseBit = 0x80;
 
 // Checks the instance label InstanceLabel takes from `name`, if any.
 void CheckInstanceName(std::string_view name) {
-  const std::optional<std::string> label = ext::mdns::InstanceLabel(name);
+  const std::optional<std::string> label =
+      ext::mdns::InstanceLabel(name, kServiceType);
   if (!label.has_value()) {
     return;
   }
   Require(!label->empty() && !label->contains('.') &&
-              name.size() == label->size() + 1 + ext::mdns::kServiceType.size(),
+              name.size() == label->size() + 1 + kServiceType.size(),
           "an instance name is one label, a dot and the service type");
 }
 
@@ -139,13 +143,15 @@ std::optional<Instance> FirstInstance(const Message& message) {
     if (srv == nullptr) {
       continue;
     }
-    std::optional<std::string> name = ext::mdns::InstanceLabel(record.name);
+    std::optional<std::string> name =
+        ext::mdns::InstanceLabel(record.name, kServiceType);
     std::optional<std::string> host = HostLabel(srv->target);
     if (!name.has_value() || !host.has_value()) {
       continue;
     }
     const auto* txt = FirstOf<TxtData>(message, record.name);
     return Instance{
+        .service_type = std::string(kServiceType),
         .name = *std::move(name),
         .host = *std::move(host),
         .port = srv->port,
@@ -178,8 +184,7 @@ void RoundTrip(const Instance& instance) {
   }
   const auto decoded = ext::mdns::Decode(*encoded);
   Require(decoded.has_value(), "an announcement decodes");
-  const std::string name =
-      instance.name + "." + std::string(ext::mdns::kServiceType);
+  const std::string name = instance.name + "." + std::string(kServiceType);
   const std::string host = instance.host + std::string(kLocalSuffix);
   const auto* srv = FirstOf<SrvData>(*decoded, name);
   Require(srv != nullptr && srv->port == instance.port && srv->target == host,

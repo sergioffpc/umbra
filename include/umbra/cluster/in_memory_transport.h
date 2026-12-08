@@ -65,13 +65,10 @@ struct ConnectionPair {
 // methods may be called from any thread.
 class InMemoryNetwork final : public Listener, public Dialer {
  public:
-  // A network whose coordinator speaks protocol `coordinator_version` and
-  // is of `coordinator_build`: kProtocolVersion and ThisBuild but in a test
-  // of the refusal of another.
-  explicit InMemoryNetwork(std::uint32_t coordinator_version = kProtocolVersion,
-                           Build coordinator_build = ThisBuild())
-      : coordinator_version_(coordinator_version),
-        coordinator_build_(std::move(coordinator_build)) {}
+  // A network whose coordinator is of `coordinator_build`: ThisBuild but in
+  // a test of the refusal of another.
+  explicit InMemoryNetwork(Build coordinator_build = ThisBuild())
+      : coordinator_build_(std::move(coordinator_build)) {}
 
   // A network whose coordinator holds `coordinator_token`
   // (include/umbra/cluster/token.h), and whose render nodes, connecting
@@ -79,27 +76,26 @@ class InMemoryNetwork final : public Listener, public Dialer {
   explicit InMemoryNetwork(ClusterToken coordinator_token)
       : coordinator_token_(std::move(coordinator_token)) {}
 
-  // A render node of kProtocolVersion and of this build connects, holding
-  // the coordinator's token, if any; see ConnectSpeaking.
+  // A render node of this build connects, holding the coordinator's token,
+  // if any; see ConnectAs.
   [[nodiscard]] std::expected<Link, core::Error> Connect(
       const Endpoint& coordinator) override;
 
-  // A render node of kProtocolVersion and of this build connects, holding
-  // `token`, or none, whatever the coordinator's; see ConnectSpeaking.
+  // A render node of this build connects, holding `token`, or none,
+  // whatever the coordinator's; see ConnectAs.
   [[nodiscard]] std::expected<Link, core::Error> ConnectHolding(
       const Endpoint& coordinator, const std::optional<ClusterToken>& token);
-  // A render node of protocol `version` and of `build` connects to the
+  // A render node of `build` connects to the
   // network's coordinator, whatever `coordinator` says, which becomes its
   // Link's peer: its one connection opens, and the coordinator's end of its
   // Link waits for Accept. The coordinator's end has
   // the peer 127.0.0.1, or the address SetPeerAddress set, with the count of
   // render nodes that tried to connect, this one included, as the port. It
-  // holds `token`, or none. Fails as Dialer::Connect, when the versions or
-  // the builds differ, naming both, or the cluster tokens do not prove each
-  // other, saying why, and the coordinator warns as Listener::Accept does.
-  [[nodiscard]] std::expected<Link, core::Error> ConnectSpeaking(
-      const Endpoint& coordinator, std::uint32_t version,
-      const Build& build = ThisBuild(),
+  // holds `token`, or none. Fails as Dialer::Connect, when the builds
+  // differ, naming both, or the cluster tokens do not prove each other,
+  // saying why, and the coordinator warns as Listener::Accept does.
+  [[nodiscard]] std::expected<Link, core::Error> ConnectAs(
+      const Endpoint& coordinator, const Build& build,
       const std::optional<ClusterToken>& token = std::nullopt);
 
   // Has the render nodes that connect from now on seem to the coordinator to
@@ -115,8 +111,6 @@ class InMemoryNetwork final : public Listener, public Dialer {
  private:
   // Guards the session ids and the Links waiting for Accept.
   std::mutex mutex_;
-  // See the constructor.
-  std::uint32_t coordinator_version_ = kProtocolVersion;
   // See the constructor.
   Build coordinator_build_ = ThisBuild();
   // The cluster token the coordinator holds, if any.

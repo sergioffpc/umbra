@@ -136,6 +136,10 @@ struct RenderVarTraits {
   std::uint32_t channels = 0;
   // Whether the denoise of a denoised var reads it.
   DenoiseRole denoise = DenoiseRole::kNone;
+  // How its plane of a film folds with another film's: every source's
+  // vars are running means; Cryptomatte's and a deep pixel's will be
+  // ranked entries (see FoldKind in include/umbra/device/image.h).
+  device::FoldKind fold = device::FoldKind::kMean;
 };
 
 // Every source's traits, in the order of RenderVarSource, so that

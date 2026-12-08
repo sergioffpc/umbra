@@ -55,16 +55,13 @@ using ::umbra::ext::mdns::Socket;
 // address: each socket gives its own.
 Instance InstanceOf(const Service& service, std::string_view host) {
   return {
+      .service_type = std::string(kServiceType),
       .name = std::string(service.cluster),
       .host = std::string(host),
       .port = service.port,
       .addresses = {},
       .txt =
           {
-              {
-                  .key = std::string(kProtocolKey),
-                  .value = std::to_string(service.protocol),
-              },
               {
                   .key = std::string(kVersionKey),
                   .value = std::string(core::Version()),

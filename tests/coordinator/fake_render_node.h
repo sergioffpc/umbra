@@ -111,8 +111,9 @@ def Scope "Render"
 }
 )";
 
-// The floats of a film of the stage's product.
-inline constexpr std::size_t kFloats = 2 * 2 * 4;
+// The pixels of the stage's product, and the floats of its color's plane.
+inline constexpr std::size_t kPixels = 2 * 2;
+inline constexpr std::size_t kFloats = kPixels * 4;
 
 // The stage with `samples` samples per pixel, of `products` products,
 // 1 or 2: the second, "second.exr", sees what the first sees.
@@ -327,14 +328,16 @@ class FakeRenderNode {
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    EXPECT_TRUE(
-        remote::SendFilm(*control(), product, ranges, planes).has_value());
+    EXPECT_TRUE(remote::SendFilm(*control(), product, ranges,
+                                 {.counts = counts, .vars = planes})
+                    .has_value());
   }
 
   // Says a partial film of frame `frame` holding passes [first, end) is
@@ -346,6 +349,7 @@ class FakeRenderNode {
                        std::uint32_t end, ManualClock& clock,
                        std::chrono::milliseconds cost) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
+    const device::PassRanges ranges{{.first = first, .end = end}};
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
@@ -355,15 +359,15 @@ class FakeRenderNode {
       clock.Advance(std::min(left, kBeat));
       Beat(frame);
     }
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    EXPECT_TRUE(remote::SendFilm(
-                    *control(), product,
-                    device::PassRanges{{.first = first, .end = end}}, planes)
+    EXPECT_TRUE(remote::SendFilm(*control(), product, ranges,
+                                 {.counts = counts, .vars = planes})
                     .has_value());
   }
 
@@ -373,17 +377,18 @@ class FakeRenderNode {
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
+    const device::PassRanges ranges{{.first = first, .end = end}};
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    remote::FilmSender film(
-        product, device::PassRanges{{.first = first, .end = end}}, planes);
+    remote::FilmSender film(product, ranges, counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 

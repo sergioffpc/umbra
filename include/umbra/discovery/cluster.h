@@ -10,13 +10,16 @@
 //
 // A cluster is one coordinator and the render nodes that render for it, named
 // by a string both take with `--cluster` (ADR 0024). The coordinator owns the
-// DNS-SD instance
+// DNS-SD instance of umbra's service type, kServiceType,
 // `<cluster>._umbra._tcp.local.`: its SRV record gives the port of its
 // control connections and the host that serves them, and its TXT record
-// holds `proto=<version>`, the version of the protocol of
-// docs/adr/0022-remote-devices-are-reached-over-tcp.md, and
-// `umbra=<version>`, umbra's own, for people to read. A render node looks for
-// the instance whose label is its cluster's.
+// holds `umbra=<version>`, umbra's version, for people to read. A render
+// node looks for the instance whose label is its cluster's, and tries
+// every coordinator it finds: one of another build refuses it at the
+// handshake (include/umbra/cluster/transport.h), which is where a cluster
+// tells builds apart. The service type and the TXT key are formats that
+// outlive a build, read by every build that browses the link
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 //
 // Discovery has two halves, each a state machine that takes the time and
 // the messages it hears as arguments and says what to send and when, with
@@ -63,9 +66,9 @@ namespace umbra::discovery {
 // a change of the wall clock neither fires nor delays a probe or a query.
 using Clock = std::chrono::steady_clock;
 
-// The TXT key of the protocol version of ADR 0022, which a render node compares
-// with its own: a decimal number.
-inline constexpr std::string_view kProtocolKey = "proto";
+// The DNS-SD service type of umbra, as a name, whose instances are the
+// coordinators of clusters.
+inline constexpr std::string_view kServiceType = "_umbra._tcp.local.";
 
 // The TXT key of umbra's version, "0.1.0", for people who browse the
 // network; no program reads it.
