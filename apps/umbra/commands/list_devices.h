@@ -7,8 +7,7 @@
 // commands' are: a commands/devices.h would hide apps/umbra/devices.h from
 // the files beside it that include that.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_LIST_DEVICES_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_LIST_DEVICES_H_
+#pragma once
 
 #include "command_line.h"
 #include "commands/command.h"
@@ -33,5 +32,3 @@ int ListDevices();
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_LIST_DEVICES_H_

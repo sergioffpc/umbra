@@ -9,8 +9,7 @@
 // It is test support: the tests of remote and coordinator link it as the
 // library umbra_remote_test_support (tests/remote/CMakeLists.txt).
 
-#ifndef UMBRA_TESTS_REMOTE_SEND_FILM_H_
-#define UMBRA_TESTS_REMOTE_SEND_FILM_H_
+#pragma once
 
 #include <expected>
 
@@ -34,5 +33,3 @@ namespace umbra::remote {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_REMOTE_SEND_FILM_H_

@@ -20,8 +20,7 @@
 // include/umbra/device/render_data.h); the scale is carried to the devices,
 // which do not apply it: the integrator is a placeholder.
 
-#ifndef UMBRA_DELEGATE_CAMERA_PRIM_H_
-#define UMBRA_DELEGATE_CAMERA_PRIM_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/camera.h>
@@ -114,5 +113,3 @@ class CameraPrim final : public pxr::HdCamera {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_CAMERA_PRIM_H_

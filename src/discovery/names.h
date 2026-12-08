@@ -6,8 +6,7 @@
 // first label names the machine. Names are written as the bridge decodes
 // them, with a dot after each label (include/umbra/ext/mdns/records.h).
 
-#ifndef UMBRA_DISCOVERY_NAMES_H_
-#define UMBRA_DISCOVERY_NAMES_H_
+#pragma once
 
 #include <cstddef>
 #include <string>
@@ -39,5 +38,3 @@ inline constexpr std::size_t kMaxLabel = 63;
 }  // namespace umbra::discovery::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_NAMES_H_

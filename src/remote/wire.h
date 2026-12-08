@@ -34,8 +34,7 @@
 // that a connection sends one after another without copying them together
 // (include/umbra/cluster/connection.h, SendParts).
 
-#ifndef UMBRA_REMOTE_WIRE_H_
-#define UMBRA_REMOTE_WIRE_H_
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -244,5 +243,3 @@ class WireReader {
 }  // namespace umbra::remote::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_WIRE_H_

@@ -8,8 +8,7 @@
 // were given; it is made only when the debug log is on, since it walks
 // every prim added.
 
-#ifndef UMBRA_DELEGATE_COMMIT_DESCRIPTION_H_
-#define UMBRA_DELEGATE_COMMIT_DESCRIPTION_H_
+#pragma once
 
 #include <optional>
 #include <string>
@@ -54,5 +53,3 @@ struct Description {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_DESCRIPTION_H_

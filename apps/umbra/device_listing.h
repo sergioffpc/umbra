@@ -10,8 +10,7 @@
 // depend on: a CPU device renders from the memory of its own node. See
 // include/umbra/device/device.h and include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_APPS_UMBRA_DEVICE_LISTING_H_
-#define UMBRA_APPS_UMBRA_DEVICE_LISTING_H_
+#pragma once
 
 #include <span>
 #include <string>
@@ -39,5 +38,3 @@ namespace umbra::devices {
 }  // namespace umbra::devices
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_DEVICE_LISTING_H_

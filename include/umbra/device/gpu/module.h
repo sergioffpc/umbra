@@ -13,8 +13,7 @@
 // OptiX. Each GPU is attached to a NUMA node, which the loader reads from
 // sysfs; see include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_DEVICE_GPU_MODULE_H_
-#define UMBRA_DEVICE_GPU_MODULE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -128,5 +127,3 @@ class UMBRA_OWNER Module {
 }  // namespace umbra::device::gpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_MODULE_H_

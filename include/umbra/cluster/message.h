@@ -24,8 +24,7 @@
 // one enumerator here and one row in MaxPayload and MessageKindName; the
 // compiler rejects a switch that misses it.
 
-#ifndef UMBRA_CLUSTER_MESSAGE_H_
-#define UMBRA_CLUSTER_MESSAGE_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -174,5 +173,3 @@ enum class MessageKind : std::uint32_t {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_MESSAGE_H_

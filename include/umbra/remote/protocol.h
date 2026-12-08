@@ -69,8 +69,7 @@
 // coordinator and a render node may be of different architectures. A
 // payload that does not read as its kind's fails with kInvalidArgument.
 
-#ifndef UMBRA_REMOTE_PROTOCOL_H_
-#define UMBRA_REMOTE_PROTOCOL_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -402,5 +401,3 @@ class FilmSender {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_PROTOCOL_H_

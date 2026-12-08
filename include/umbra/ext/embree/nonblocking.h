@@ -10,8 +10,7 @@
 // Include it after Embree's headers, in every file whose hot path calls
 // them. See src/device/cpu/trace.h for how a ray is traced.
 
-#ifndef UMBRA_EXT_EMBREE_NONBLOCKING_H_
-#define UMBRA_EXT_EMBREE_NONBLOCKING_H_
+#pragma once
 
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_ray.h>
@@ -37,5 +36,3 @@ extern "C" void rtcGetGeometryTransformFromScene(RTCScene, unsigned int, float,
 // NOLINTEND(readability-redundant-declaration)
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_NONBLOCKING_H_

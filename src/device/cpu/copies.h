@@ -14,8 +14,7 @@
 // an update of its points copies only its points. See
 // include/umbra/device/change_set.h for the change flags.
 
-#ifndef UMBRA_DEVICE_CPU_COPIES_H_
-#define UMBRA_DEVICE_CPU_COPIES_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -146,5 +145,3 @@ std::uint64_t UpdatePrototype(const device::UpdatedPrototype& updated,
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_COPIES_H_

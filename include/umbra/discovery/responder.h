@@ -56,8 +56,7 @@
 //   (section 8.1), the tie-break of simultaneous probes (section 8.2),
 //   announcing (section 8.3), conflicts after announcing (section 9).
 
-#ifndef UMBRA_DISCOVERY_RESPONDER_H_
-#define UMBRA_DISCOVERY_RESPONDER_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -201,5 +200,3 @@ class Responder {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_RESPONDER_H_

@@ -53,8 +53,7 @@
 // The aperture's offset is not conformed: it shifts the conformed
 // aperture's center as it shifted the original's.
 
-#ifndef UMBRA_DEVICE_IMAGE_H_
-#define UMBRA_DEVICE_IMAGE_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -211,5 +210,3 @@ struct ConformedAperture {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_IMAGE_H_

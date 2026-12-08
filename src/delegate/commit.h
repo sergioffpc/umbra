@@ -18,8 +18,7 @@
 // src/delegate/frame_render.h); once every device has, the
 // host copies may be freed, and the next frame synced.
 
-#ifndef UMBRA_DELEGATE_COMMIT_H_
-#define UMBRA_DELEGATE_COMMIT_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -101,5 +100,3 @@ struct CommitInputs {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_H_

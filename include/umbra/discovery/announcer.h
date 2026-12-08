@@ -19,8 +19,7 @@
 //   https://www.rfc-editor.org/rfc/rfc6762; the addresses of a machine on
 //   several links (section 15).
 
-#ifndef UMBRA_DISCOVERY_ANNOUNCER_H_
-#define UMBRA_DISCOVERY_ANNOUNCER_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -141,5 +140,3 @@ class Announcer {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_ANNOUNCER_H_

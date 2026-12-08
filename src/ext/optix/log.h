@@ -5,8 +5,7 @@
 // to the OptiX bridge, for what it cannot return: a context's messages and
 // what the compiler writes.
 
-#ifndef UMBRA_EXT_OPTIX_LOG_H_
-#define UMBRA_EXT_OPTIX_LOG_H_
+#pragma once
 
 #include "umbra/core/log_hook.h"
 #include "umbra/core/safety.h"
@@ -22,5 +21,3 @@ namespace umbra::ext::optix {
 }  // namespace umbra::ext::optix
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPTIX_LOG_H_

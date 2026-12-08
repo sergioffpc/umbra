@@ -5,8 +5,7 @@
 // diagnostics into umbra's log as the usd component, and opens stages for
 // the render delegate (stage.h).
 
-#ifndef UMBRA_EXT_USD_USD_H_
-#define UMBRA_EXT_USD_USD_H_
+#pragma once
 
 #include <expected>
 
@@ -28,5 +27,3 @@ namespace umbra::ext::usd {
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_USD_H_

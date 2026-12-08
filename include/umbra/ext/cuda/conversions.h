@@ -6,8 +6,7 @@
 // driver's CUdeviceptr, an integer, and hands the runtime pointers. Part of
 // the CUDA bridge (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
-#ifndef UMBRA_EXT_CUDA_CONVERSIONS_H_
-#define UMBRA_EXT_CUDA_CONVERSIONS_H_
+#pragma once
 
 #include <cuda.h>
 
@@ -24,5 +23,3 @@ namespace umbra::ext::cuda {
 }  // namespace umbra::ext::cuda
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_CUDA_CONVERSIONS_H_

@@ -24,8 +24,7 @@
 // left to the render delegate, which evaluates the cameras; where a
 // product's file is written, to the coordinator, which writes it.
 
-#ifndef UMBRA_RENDER_SETTINGS_PRODUCTS_H_
-#define UMBRA_RENDER_SETTINGS_PRODUCTS_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -193,5 +192,3 @@ struct SettingsProducts {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_SETTINGS_PRODUCTS_H_

@@ -21,8 +21,7 @@
 // keeps its linear part and scales only its translation by k; scaling the
 // whole matrix would scale an object twice.
 
-#ifndef UMBRA_DELEGATE_METERS_H_
-#define UMBRA_DELEGATE_METERS_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -56,5 +55,3 @@ namespace umbra::delegate::internal {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_METERS_H_

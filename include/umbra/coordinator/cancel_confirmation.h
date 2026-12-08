@@ -45,8 +45,7 @@
 // no longer pending. Elsewhere, in a log or a pipe, or with -q, one line
 // says the same once.
 
-#ifndef UMBRA_COORDINATOR_CANCEL_CONFIRMATION_H_
-#define UMBRA_COORDINATOR_CANCEL_CONFIRMATION_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -119,5 +118,3 @@ class CancelConfirmation {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_CANCEL_CONFIRMATION_H_

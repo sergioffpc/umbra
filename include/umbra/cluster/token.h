@@ -63,8 +63,7 @@
 //   Message Authentication", RFC 2104, IETF, 1997,
 //   https://www.rfc-editor.org/rfc/rfc2104; the tag each end computes.
 
-#ifndef UMBRA_CLUSTER_TOKEN_H_
-#define UMBRA_CLUSTER_TOKEN_H_
+#pragma once
 
 #include <cstddef>
 #include <expected>
@@ -125,5 +124,3 @@ class ClusterToken {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_TOKEN_H_

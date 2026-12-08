@@ -15,8 +15,7 @@
 // every umbra thread is (include/umbra/core/thread_setup.h): the floating
 // point modes every thread of the render shares, and its crash stack.
 
-#ifndef UMBRA_DEVICE_DEVICE_THREADS_H_
-#define UMBRA_DEVICE_DEVICE_THREADS_H_
+#pragma once
 
 #include <expected>
 #include <functional>
@@ -45,5 +44,3 @@ using DeviceWork = std::function<std::expected<void, core::Error>(Device&)>;
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_DEVICE_THREADS_H_

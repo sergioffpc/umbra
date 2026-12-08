@@ -12,8 +12,7 @@
 // devices only the members its change flags name, so that a device refits
 // or rebuilds only what changed (include/umbra/device/accel_update.h).
 
-#ifndef UMBRA_DELEGATE_COMMIT_GEOMETRY_H_
-#define UMBRA_DELEGATE_COMMIT_GEOMETRY_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/pxr.h>
@@ -104,5 +103,3 @@ class Geometry {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_GEOMETRY_H_

@@ -39,8 +39,7 @@
 // src/device/gpu/backend/held.h) are not written over the lists: each does
 // work of its own per member, which no visitor shares.
 
-#ifndef UMBRA_DEVICE_MEMBERS_H_
-#define UMBRA_DEVICE_MEMBERS_H_
+#pragma once
 
 #include <cstddef>
 #include <tuple>
@@ -114,5 +113,3 @@ void ForEachMember(const T& value, const Visit& visit) {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_MEMBERS_H_

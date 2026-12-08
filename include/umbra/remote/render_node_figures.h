@@ -31,8 +31,7 @@
 // has passes too few or too slow to come, which the cluster map shows
 // (include/umbra/coordinator/frame_report.h).
 
-#ifndef UMBRA_REMOTE_RENDER_NODE_FIGURES_H_
-#define UMBRA_REMOTE_RENDER_NODE_FIGURES_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -113,5 +112,3 @@ struct RenderNodeFigures {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_RENDER_NODE_FIGURES_H_

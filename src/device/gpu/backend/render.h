@@ -13,8 +13,7 @@
 // include/umbra/device/pass_counter.h for sample passes, and pipeline.h for the
 // launch.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_RENDER_H_
-#define UMBRA_DEVICE_GPU_BACKEND_RENDER_H_
+#pragma once
 
 #include <driver_types.h>
 #include <optix_types.h>
@@ -105,5 +104,3 @@ class Renderer {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_RENDER_H_

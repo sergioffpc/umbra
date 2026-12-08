@@ -12,8 +12,7 @@
 // include/umbra/device/pass_counter.h for sample passes and the batches
 // devices take them in.
 
-#ifndef UMBRA_DEVICE_BATCH_LOG_H_
-#define UMBRA_DEVICE_BATCH_LOG_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -126,5 +125,3 @@ class BatchLog {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_BATCH_LOG_H_

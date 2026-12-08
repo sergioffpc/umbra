@@ -10,8 +10,7 @@
 // nothing on it did. The camera model the devices build from it is in
 // include/umbra/device/camera_rays.h.
 
-#ifndef UMBRA_DELEGATE_COMMIT_CAMERAS_H_
-#define UMBRA_DELEGATE_COMMIT_CAMERAS_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -92,5 +91,3 @@ class Cameras {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_CAMERAS_H_

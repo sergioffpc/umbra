@@ -13,8 +13,7 @@
 // with, so a record must stay where it is while its BVH lives: the id
 // tables keep each value at one address until its id is removed.
 
-#ifndef UMBRA_DEVICE_CPU_HELD_H_
-#define UMBRA_DEVICE_CPU_HELD_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -96,5 +95,3 @@ struct Held {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_HELD_H_

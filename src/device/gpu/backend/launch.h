@@ -9,8 +9,7 @@
 // passes; OptiX copies it into the programs' constant memory. See
 // pipeline.h for how a launch runs the programs.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
-#define UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
+#pragma once
 
 #include <optix_types.h>
 
@@ -88,5 +87,3 @@ struct LaunchParams {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_

@@ -47,8 +47,7 @@
 // The report uses only calls that are safe in a signal handler, but those
 // the crash report makes too (stack_trace.h); thread_stacks.cc says how.
 
-#ifndef UMBRA_APPS_UMBRA_THREAD_STACKS_H_
-#define UMBRA_APPS_UMBRA_THREAD_STACKS_H_
+#pragma once
 
 #include <expected>
 
@@ -67,5 +66,3 @@ std::expected<void, core::Error> InstallThreadStacks();
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_THREAD_STACKS_H_

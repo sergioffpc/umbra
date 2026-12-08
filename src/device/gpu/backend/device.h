@@ -11,8 +11,7 @@
 // include/umbra/device/pass_counter.h for sample passes, and pipeline.h for
 // how a GPU traces a ray.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
-#define UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -188,5 +187,3 @@ class ModuleDevice {
 }  // namespace umbra::device::gpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_DEVICE_H_

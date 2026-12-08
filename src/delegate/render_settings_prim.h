@@ -19,8 +19,7 @@
 // src/delegate/dicing.h; the samples per pixel, as the N of a pixel's
 // Monte Carlo estimate, in include/umbra/device/sampler.h.
 
-#ifndef UMBRA_DELEGATE_RENDER_SETTINGS_PRIM_H_
-#define UMBRA_DELEGATE_RENDER_SETTINGS_PRIM_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -149,5 +148,3 @@ class RenderSettingsPrim final : public pxr::HdRenderSettings {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_RENDER_SETTINGS_PRIM_H_

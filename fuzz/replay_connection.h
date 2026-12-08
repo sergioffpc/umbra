@@ -12,8 +12,7 @@
 // in size, from 1 to 16 bytes, cycling, so that the header of a frame
 // arrives in several pieces as well as in one.
 
-#ifndef UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_
-#define UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_
+#pragma once
 
 #include <algorithm>
 #include <chrono>
@@ -120,5 +119,3 @@ class ReplayConnection final : public cluster::Connection {
 }  // namespace umbra::fuzz
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_

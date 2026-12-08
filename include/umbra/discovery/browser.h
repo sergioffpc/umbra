@@ -57,8 +57,7 @@
 //   2013, https://www.rfc-editor.org/rfc/rfc6763; browsing for the
 //   instances of a service type (section 4).
 
-#ifndef UMBRA_DISCOVERY_BROWSER_H_
-#define UMBRA_DISCOVERY_BROWSER_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -211,5 +210,3 @@ class Browser {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_BROWSER_H_

@@ -35,8 +35,7 @@
 // its commit with; the CPU and GPU devices word it alike
 // (include/umbra/device/held_prims.h).
 
-#ifndef UMBRA_DEVICE_ID_TABLE_H_
-#define UMBRA_DEVICE_ID_TABLE_H_
+#pragma once
 
 #include <algorithm>
 #include <concepts>
@@ -344,5 +343,3 @@ template <typename T, typename ViewOf>
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_ID_TABLE_H_

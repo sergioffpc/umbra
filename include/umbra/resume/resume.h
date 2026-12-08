@@ -29,8 +29,7 @@
 // in progress is the coordinator's
 // (include/umbra/coordinator/coordinator.h, RunCheckpoints).
 
-#ifndef UMBRA_RESUME_RESUME_H_
-#define UMBRA_RESUME_RESUME_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -82,5 +81,3 @@ using FrameAt = std::function<std::optional<double>(std::uint64_t)>;
 }  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RESUME_RESUME_H_

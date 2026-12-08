@@ -8,8 +8,7 @@
 // can see, those that hold between structures, and end the process when
 // one breaks (docs/adr/0059-invariants-no-type-expresses-are-asserted.md).
 
-#ifndef UMBRA_CORE_SAFETY_H_
-#define UMBRA_CORE_SAFETY_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -227,5 +226,3 @@ UMBRA_ASSUME_NONNULL_END
                                         std::source_location::current())
 
 // NOLINTEND(cppcoreguidelines-macro-usage)
-
-#endif  // UMBRA_CORE_SAFETY_H_

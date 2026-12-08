@@ -38,8 +38,7 @@
 // device handed over and empties it (TakeFilms): every pass reaches
 // exactly one partial film, whole, and nothing is ever subtracted.
 
-#ifndef UMBRA_DEVICE_HOST_FILM_H_
-#define UMBRA_DEVICE_HOST_FILM_H_
+#pragma once
 
 #include <atomic>
 #include <cstddef>
@@ -430,5 +429,3 @@ std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_HOST_FILM_H_

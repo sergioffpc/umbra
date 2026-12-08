@@ -40,8 +40,7 @@
 //   ... the frame ...
 //   const core::SystemFigures figures = system.Read();
 
-#ifndef UMBRA_CORE_SYSTEM_FIGURES_H_
-#define UMBRA_CORE_SYSTEM_FIGURES_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -117,5 +116,3 @@ class SystemMeter {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_SYSTEM_FIGURES_H_

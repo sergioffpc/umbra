@@ -64,8 +64,7 @@
 // commands it suggests: most need root, and change the machine for every
 // other process on it.
 
-#ifndef UMBRA_RENDER_HINTS_H_
-#define UMBRA_RENDER_HINTS_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -221,5 +220,3 @@ struct FilmBudget {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_HINTS_H_

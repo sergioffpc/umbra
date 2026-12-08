@@ -12,8 +12,7 @@
 // without the options that would make them GPL or unredistributable, so
 // that a user may replace them with a build of their own.
 
-#ifndef UMBRA_EXT_FFMPEG_FFMPEG_H_
-#define UMBRA_EXT_FFMPEG_FFMPEG_H_
+#pragma once
 
 #include <expected>
 
@@ -34,5 +33,3 @@ namespace umbra::ext::ffmpeg {
 }  // namespace umbra::ext::ffmpeg
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_FFMPEG_FFMPEG_H_

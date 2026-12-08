@@ -7,8 +7,7 @@
 // all with one write, so that neither interleaves with the other. A suffix
 // may end the progress line, whichever phase draws it.
 
-#ifndef UMBRA_CORE_STDERR_OUTPUT_H_
-#define UMBRA_CORE_STDERR_OUTPUT_H_
+#pragma once
 
 #include <string_view>
 
@@ -43,5 +42,3 @@ void SetProgressSuffix(std::string_view suffix);
 }  // namespace umbra::core::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_STDERR_OUTPUT_H_

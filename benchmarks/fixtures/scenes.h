@@ -26,8 +26,7 @@
 // same scene on every machine and build, so that two runs time the same
 // work.
 
-#ifndef UMBRA_BENCHMARKS_FIXTURES_SCENES_H_
-#define UMBRA_BENCHMARKS_FIXTURES_SCENES_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -141,5 +140,3 @@ class Scene {
 }  // namespace umbra::fixtures
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_FIXTURES_SCENES_H_

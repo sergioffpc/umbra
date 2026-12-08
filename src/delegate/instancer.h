@@ -44,8 +44,7 @@
 // name, the innermost instancer's winning. Prototypes and instances in
 // umbra's domain: see GLOSSARY.md.
 
-#ifndef UMBRA_DELEGATE_INSTANCER_H_
-#define UMBRA_DELEGATE_INSTANCER_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/changeTracker.h>
@@ -187,5 +186,3 @@ enum class KeepPrimvars : std::uint8_t { kNo, kYes };
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_INSTANCER_H_

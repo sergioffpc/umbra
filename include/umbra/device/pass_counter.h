@@ -35,8 +35,7 @@
 // and counts it into the product's progress. Traced or not, the log counts
 // the passes, and the time a feed kept the device waiting.
 
-#ifndef UMBRA_DEVICE_PASS_COUNTER_H_
-#define UMBRA_DEVICE_PASS_COUNTER_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -414,5 +413,3 @@ class PassCounter {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PASS_COUNTER_H_

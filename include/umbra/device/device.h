@@ -39,8 +39,7 @@
 // partial films it sends its coordinator
 // (include/umbra/device/product_passes.h).
 
-#ifndef UMBRA_DEVICE_DEVICE_H_
-#define UMBRA_DEVICE_DEVICE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -141,5 +140,3 @@ class Device {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_DEVICE_H_

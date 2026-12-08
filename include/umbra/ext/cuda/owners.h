@@ -11,8 +11,7 @@
 // holds and those it uploaded (see include/umbra/device/commit_figures.h)
 // without walking what it holds.
 
-#ifndef UMBRA_EXT_CUDA_OWNERS_H_
-#define UMBRA_EXT_CUDA_OWNERS_H_
+#pragma once
 
 #include <cuda.h>
 #include <driver_types.h>
@@ -170,5 +169,3 @@ class UMBRA_OWNER Stream {
 }  // namespace umbra::ext::cuda
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_CUDA_OWNERS_H_

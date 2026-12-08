@@ -13,8 +13,7 @@
 // (include/umbra/device/host_film.h), and PartialFilms merges what they
 // handed over into the partial film.
 
-#ifndef UMBRA_DEVICE_PRODUCT_PASSES_H_
-#define UMBRA_DEVICE_PRODUCT_PASSES_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -122,5 +121,3 @@ class ProductPasses {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PRODUCT_PASSES_H_

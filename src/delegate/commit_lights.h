@@ -7,8 +7,7 @@
 // src/delegate/light.h); the commit adds nothing to its physics, only its
 // id, its portals' ids and the textures it reads.
 
-#ifndef UMBRA_DELEGATE_COMMIT_LIGHTS_H_
-#define UMBRA_DELEGATE_COMMIT_LIGHTS_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -116,5 +115,3 @@ void ReportLightLinking(const SyncedPrims& prims, Warnings& warnings);
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_LIGHTS_H_

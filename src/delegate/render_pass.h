@@ -23,8 +23,7 @@
 // buffers of the denoise's inputs the product has no var of are there for
 // it.
 
-#ifndef UMBRA_DELEGATE_RENDER_PASS_H_
-#define UMBRA_DELEGATE_RENDER_PASS_H_
+#pragma once
 
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/tf/token.h>
@@ -250,5 +249,3 @@ class RenderPass final : public pxr::HdRenderPass {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_RENDER_PASS_H_

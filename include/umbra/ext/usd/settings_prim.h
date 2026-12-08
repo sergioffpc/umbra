@@ -7,8 +7,7 @@
 // include OpenUSD's headers, reads them through
 // include/umbra/ext/usd/scene.h. What they mean is render_settings.h's.
 
-#ifndef UMBRA_EXT_USD_SETTINGS_PRIM_H_
-#define UMBRA_EXT_USD_SETTINGS_PRIM_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -139,5 +138,3 @@ struct SettingsPrim {
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_SETTINGS_PRIM_H_

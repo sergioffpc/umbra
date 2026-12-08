@@ -100,8 +100,7 @@
 //   edition, 2019, https://www.bipm.org/en/publications/si-brochure;
 //   section 2.2, the value of K_m and the constants of Planck's law.
 
-#ifndef UMBRA_DELEGATE_LIGHT_H_
-#define UMBRA_DELEGATE_LIGHT_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/changeTracker.h>
@@ -352,5 +351,3 @@ class LightPrim final : public pxr::HdLight {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_LIGHT_H_

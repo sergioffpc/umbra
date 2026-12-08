@@ -33,8 +33,7 @@
 // with the ranges of its passes: a product rendered holds all its passes, a
 // product rendering those rendered so far, and a product not started none.
 
-#ifndef UMBRA_RENDER_CHECKPOINT_H_
-#define UMBRA_RENDER_CHECKPOINT_H_
+#pragma once
 
 #include <array>
 #include <atomic>
@@ -197,5 +196,3 @@ struct CheckpointFrame {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_CHECKPOINT_H_

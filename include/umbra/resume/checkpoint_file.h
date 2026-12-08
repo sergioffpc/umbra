@@ -49,8 +49,7 @@
 // leaves the previous checkpoint whole. A resumed run reads it back
 // (include/umbra/resume/resume.h).
 
-#ifndef UMBRA_RESUME_CHECKPOINT_FILE_H_
-#define UMBRA_RESUME_CHECKPOINT_FILE_H_
+#pragma once
 
 #include <expected>
 #include <string>
@@ -111,5 +110,3 @@ inline constexpr std::string_view kSamplesVar = "umbra:samples";
 }  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RESUME_CHECKPOINT_FILE_H_

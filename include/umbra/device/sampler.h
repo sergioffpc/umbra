@@ -103,8 +103,7 @@
 //   https://github.com/AcademySoftwareFoundation/openqmc; the library,
 //   whose README gives the two references above.
 
-#ifndef UMBRA_DEVICE_SAMPLER_H_
-#define UMBRA_DEVICE_SAMPLER_H_
+#pragma once
 
 #include <oqmc/pmjbn.h>
 
@@ -178,5 +177,3 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraSamples DrawCameraSamples(
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_SAMPLER_H_

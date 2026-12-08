@@ -14,8 +14,7 @@
 // levels, and include/umbra/device/commit_figures.h for what a commit
 // counts.
 
-#ifndef UMBRA_DEVICE_CPU_COMMIT_H_
-#define UMBRA_DEVICE_CPU_COMMIT_H_
+#pragma once
 
 #include <embree4/rtcore_device.h>
 
@@ -51,5 +50,3 @@ namespace umbra::device::cpu::internal {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_COMMIT_H_

@@ -80,8 +80,7 @@
 //   umbra is built with; the SBT's record index, motion transforms, motion
 //   GASes and stack sizes.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_PIPELINE_H_
-#define UMBRA_DEVICE_GPU_BACKEND_PIPELINE_H_
+#pragma once
 
 #include <driver_types.h>
 #include <optix_types.h>
@@ -147,5 +146,3 @@ class Pipeline {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_PIPELINE_H_

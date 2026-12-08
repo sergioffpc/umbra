@@ -6,8 +6,7 @@
 // ModuleStatus. The module links no umbra library, so it logs through the
 // function the loader hands it (include/umbra/device/gpu/module_abi.h).
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_SUPPORT_H_
-#define UMBRA_DEVICE_GPU_BACKEND_SUPPORT_H_
+#pragma once
 
 #include <concepts>
 #include <expected>
@@ -82,5 +81,3 @@ using Result = std::expected<T, std::string>;
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_SUPPORT_H_

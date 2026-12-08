@@ -5,8 +5,7 @@
 // run directories and checkpoints: created empty under GoogleTest's
 // temporary directory, and removed, with all it holds, when the test ends.
 
-#ifndef UMBRA_TESTS_RESUME_SCRATCH_DIRECTORY_H_
-#define UMBRA_TESTS_RESUME_SCRATCH_DIRECTORY_H_
+#pragma once
 
 #include <gtest/gtest.h>
 #include <unistd.h>
@@ -57,5 +56,3 @@ class ScratchDirectory {
 }  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_RESUME_SCRATCH_DIRECTORY_H_

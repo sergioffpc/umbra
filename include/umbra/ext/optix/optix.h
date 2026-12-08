@@ -7,8 +7,7 @@
 // OptiX bridge
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
-#ifndef UMBRA_EXT_OPTIX_OPTIX_H_
-#define UMBRA_EXT_OPTIX_OPTIX_H_
+#pragma once
 
 #include "umbra/core/safety.h"
 #include "umbra/ext/optix/errors.h"
@@ -25,5 +24,3 @@ namespace umbra::ext::optix {
 }  // namespace umbra::ext::optix
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPTIX_OPTIX_H_

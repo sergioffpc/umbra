@@ -55,8 +55,7 @@
 //   Floating-Point Arithmetic", ACM Computing Surveys 23(1), 1991,
 //   doi:10.1145/103162.103163; gradual underflow.
 
-#ifndef UMBRA_CORE_FLOATING_POINT_H_
-#define UMBRA_CORE_FLOATING_POINT_H_
+#pragma once
 
 #include "umbra/core/safety.h"
 
@@ -78,5 +77,3 @@ void ConfigureThreadFloatingPoint();
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_FLOATING_POINT_H_

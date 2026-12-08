@@ -70,8 +70,7 @@
 //   Graphics Interface, 1992; interpolating the polar decomposition's
 //   stretch and rotation apart.
 
-#ifndef UMBRA_DELEGATE_MOTION_H_
-#define UMBRA_DELEGATE_MOTION_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -202,5 +201,3 @@ struct SampledTransform {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_MOTION_H_

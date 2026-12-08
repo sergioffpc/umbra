@@ -13,8 +13,7 @@
 // include/umbra/device/pass_counter.h. The CPU topology behind the cpu
 // devices is described in include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_APPS_UMBRA_DEVICES_H_
-#define UMBRA_APPS_UMBRA_DEVICES_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -118,5 +117,3 @@ struct CreatedDevices {
 }  // namespace umbra::devices
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_DEVICES_H_

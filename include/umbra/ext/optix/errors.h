@@ -7,8 +7,7 @@
 // the function the module hands it
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
-#ifndef UMBRA_EXT_OPTIX_ERRORS_H_
-#define UMBRA_EXT_OPTIX_ERRORS_H_
+#pragma once
 
 #include <optix_types.h>
 
@@ -61,5 +60,3 @@ void SetLog(core::LogFunction UMBRA_NULLABLE log, core::LogLevel threshold);
 }  // namespace umbra::ext::optix
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPTIX_ERRORS_H_

@@ -48,8 +48,7 @@
 // - CTA-861.3-A, "HDR Static Metadata Extensions", Consumer Technology
 //   Association, 2016; the computation of MaxCLL and MaxFALL (annex P).
 
-#ifndef UMBRA_MOVIE_HDR10_H_
-#define UMBRA_MOVIE_HDR10_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -118,5 +117,3 @@ class LightLevels {
 }  // namespace umbra::movie
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_MOVIE_HDR10_H_

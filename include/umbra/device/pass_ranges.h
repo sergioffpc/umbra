@@ -9,8 +9,7 @@
 // devices take them in, and include/umbra/device/host_film.h for the films
 // that carry them.
 
-#ifndef UMBRA_DEVICE_PASS_RANGES_H_
-#define UMBRA_DEVICE_PASS_RANGES_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -75,5 +74,3 @@ class PassRanges {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PASS_RANGES_H_

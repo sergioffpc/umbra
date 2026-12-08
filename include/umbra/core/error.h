@@ -5,8 +5,7 @@
 // std::expected<T, Error>: a code a caller can act on and a message a person
 // can read.
 
-#ifndef UMBRA_CORE_ERROR_H_
-#define UMBRA_CORE_ERROR_H_
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -64,5 +63,3 @@ class [[nodiscard]] Error {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_ERROR_H_

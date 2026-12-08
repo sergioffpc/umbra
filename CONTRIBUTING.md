@@ -679,7 +679,8 @@ C++ follows the
 and Python follows the
 [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
 Where this document is stricter (C++23, the safety rules above, the extra
-clang-tidy families and the function limits below), this document wins.
+clang-tidy families and the function limits below) or different
+(`#pragma once` below), this document wins.
 
 - Formatting is clang-format with Google style; pointers bind to the type
   (`int* p`), as in Google style.
@@ -696,6 +697,15 @@ clang-tidy families and the function limits below), this document wins.
   the cache lives, and CI keeps it between runs.
 - Google naming: `CamelCase` types and functions, `lower_case` variables,
   trailing underscore for class members, `kConstants`, `UMBRA_` macros.
+- Every header, device code's `.cuh` included, is included once by
+  `#pragma once`, its first directive, right after the SPDX header and the
+  description block; never by an include guard. This departs from Google
+  style: a guard's name is one more thing to invent, keep unique and rename
+  when the file moves, and umbra builds with clang only (nvcc's host
+  compiler too), whose `#pragma once` is safe in a tree that never reaches
+  a header by two paths. `checks/pragma_once.py`, among the shared
+  validators, fails a header without it or with a guard, and clang-tidy's
+  `portability-avoid-pragma-once` is off.
 - Functions are limited to 40 lines, 30 statements, 8 branches, nesting depth
   3, 5 parameters, 12 variables and cognitive complexity 15.
 - Every `NOLINT` names the check and gives a reason, for example
@@ -971,7 +981,10 @@ double focus_distance = 0.0;
   `build/penumbra/site-packages`, and CI's `penumbra` job runs on every
   pull request that changes it.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
-  no tests; it is validated by use.
+  no tests; it is validated by use. The exception is a validator of
+  `checks/` whose rule a test pins down: its unittest module sits beside
+  it, `checks/<validator>_test.py`, and `python3 -m forge lint` runs every
+  such module.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...

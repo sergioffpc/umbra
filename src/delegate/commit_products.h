@@ -14,8 +14,7 @@
 // include/umbra/device/camera_rays.h. What each render var holds is in
 // include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
-#define UMBRA_DELEGATE_COMMIT_PRODUCTS_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/pxr.h>
@@ -96,5 +95,3 @@ class ProductConverter {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_PRODUCTS_H_

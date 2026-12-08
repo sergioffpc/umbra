@@ -172,8 +172,7 @@
 //      ├──cancel──► kEnd, close ─► checkpoint deleted
 //      └──last render node lost, no cluster──► checkpoint ─► error
 
-#ifndef UMBRA_COORDINATOR_COORDINATOR_H_
-#define UMBRA_COORDINATOR_COORDINATOR_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -417,5 +416,3 @@ struct RunFigures {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_COORDINATOR_H_

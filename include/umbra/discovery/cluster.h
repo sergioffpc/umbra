@@ -45,8 +45,7 @@
 //   IETF, 1987, https://www.rfc-editor.org/rfc/rfc1034; names compare
 //   without regard to case (section 3.1).
 
-#ifndef UMBRA_DISCOVERY_CLUSTER_H_
-#define UMBRA_DISCOVERY_CLUSTER_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -113,5 +112,3 @@ struct Coordinator {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_CLUSTER_H_

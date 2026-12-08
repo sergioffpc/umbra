@@ -35,8 +35,7 @@
 // - libsodium's documentation, https://doc.libsodium.org/, sections
 //   "HMAC-SHA-2", "Helpers" (sodium_memcmp) and "Generating random data".
 
-#ifndef UMBRA_EXT_SODIUM_SODIUM_H_
-#define UMBRA_EXT_SODIUM_SODIUM_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -86,5 +85,3 @@ void Wipe(std::span<std::byte> bytes);
 }  // namespace umbra::ext::sodium
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_SODIUM_SODIUM_H_

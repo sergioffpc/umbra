@@ -15,8 +15,7 @@
 // NUMA node so that its threads read only memory attached to their node;
 // see include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
-#define UMBRA_DEVICE_CPU_CPU_DEVICE_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -175,5 +174,3 @@ class CpuDevice final : public device::Device {
 }  // namespace umbra::device::cpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_CPU_DEVICE_H_

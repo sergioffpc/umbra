@@ -12,8 +12,7 @@
 // Commands and options are declared in tables, from which the help text and
 // the shell completion (bash_completion.h) are generated too.
 
-#ifndef UMBRA_APPS_UMBRA_COMMAND_LINE_H_
-#define UMBRA_APPS_UMBRA_COMMAND_LINE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -179,5 +178,3 @@ struct ParsedCommandLine {
 }  // namespace umbra::cli
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMAND_LINE_H_

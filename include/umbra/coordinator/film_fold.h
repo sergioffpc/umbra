@@ -48,8 +48,7 @@
 // checkpoint's film: it is the current film, holding its passes, and the
 // films of the passes it lacks fold into it as into any other.
 
-#ifndef UMBRA_COORDINATOR_FILM_FOLD_H_
-#define UMBRA_COORDINATOR_FILM_FOLD_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -203,5 +202,3 @@ class FilmFold {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_FILM_FOLD_H_

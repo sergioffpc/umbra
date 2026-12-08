@@ -31,8 +31,7 @@
 // A value whose resampled samples are all equal does not move: it keeps
 // one, so that devices treat it as still and build no motion for it.
 
-#ifndef UMBRA_DELEGATE_MOTION_SAMPLES_H_
-#define UMBRA_DELEGATE_MOTION_SAMPLES_H_
+#pragma once
 
 #include <algorithm>
 #include <cstddef>
@@ -211,5 +210,3 @@ Motion<T> MotionOf(const TimedSamples<T>& samples, const host::Shutter& shutter,
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_MOTION_SAMPLES_H_

@@ -7,8 +7,7 @@
 // scene give alike, unlike the free memory of the machine
 // (docs/adr/0023-phases-are-timed-and-reported.md).
 
-#ifndef UMBRA_RENDER_PEAK_RSS_H_
-#define UMBRA_RENDER_PEAK_RSS_H_
+#pragma once
 
 #include <cstdint>
 
@@ -25,5 +24,3 @@ namespace umbra::render {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_PEAK_RSS_H_

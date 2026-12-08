@@ -8,8 +8,7 @@
 // reference only. See src/device/cpu/trace.h for the scenes the CPU device
 // builds.
 
-#ifndef UMBRA_EXT_EMBREE_OWNERS_H_
-#define UMBRA_EXT_EMBREE_OWNERS_H_
+#pragma once
 
 #include <embree4/rtcore_device.h>
 #include <embree4/rtcore_geometry.h>
@@ -37,5 +36,3 @@ using Geometry = core::HandleOwner<RTCGeometry, rtcReleaseGeometry>;
 }  // namespace umbra::ext::embree
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_OWNERS_H_

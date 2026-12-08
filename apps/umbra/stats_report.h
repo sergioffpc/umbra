@@ -33,8 +33,7 @@
 // alone. The render farm tasks that share a root never share a file, since
 // each writes in a run directory of its own.
 
-#ifndef UMBRA_APPS_UMBRA_STATS_REPORT_H_
-#define UMBRA_APPS_UMBRA_STATS_REPORT_H_
+#pragma once
 
 #include <expected>
 #include <filesystem>
@@ -90,5 +89,3 @@ class StatsReport {
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_STATS_REPORT_H_
