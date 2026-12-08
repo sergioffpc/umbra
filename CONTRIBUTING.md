@@ -918,10 +918,11 @@ double focus_distance = 0.0;
 - **No code in `src/`, `include/` or `apps/` exists only to support the
   tests.** A test double, a fixture or a helper the tests share lives under
   `tests/`; a function or type that no production code calls is either
-  called by production code, or deleted with its tests. A test checks what
-  production calls, never a twin of it written for the test: when
-  production computes something another way, the test checks that way, and
-  production never changes its behaviour only to give a function a caller.
+  called by production code, or deleted with its tests. When production
+  computes something another way than such a function, production calls
+  the function if it duplicates it, and otherwise the tests check the way
+  production computes it; production never changes its behaviour only to
+  give a function a caller.
   Test support that the tests of several modules or the benchmarks share is
   a static library of `tests/<module>/`, `umbra_<module>_test_support`
   (`umbra_add_test_support` in `cmake/UmbraModules.cmake`), linked by the
@@ -1007,7 +1008,7 @@ slower number never does.
 - A case times a public seam, as a test does, and leaves the hot path as it
   is (docs/adr/0003-no-allocations-on-the-hot-path.md): it allocates and
   commits before its timed loop, and times around `Commit`, `Render` or
-  `MergeFilms`. Its file opens with a description that says what it
+  `TakeFilms`. Its file opens with a description that says what it
   measures and why that stands for a real render.
 - `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds seeded
   synthetic scenes, each a change set with a camera: a plane, a cloud of

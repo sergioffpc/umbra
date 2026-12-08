@@ -329,9 +329,14 @@ struct Merged {
   std::uint64_t passes = 0;
 };
 
-// Merges `product`'s films as the render pass does.
-Merged Merge(const Product& product) {
+// Takes `product`'s films as the render pass does.
+Merged Merge(Product& product) {
   Merged merged;
+  for (const device::HostFilm& film : product.films) {
+    film.Read([&merged](const device::FilmView& view) {
+      merged.passes += view.passes;
+    });
+  }
   float count = 0.0F;
   const std::array<device::FilmVar, 1> vars{
       device::FilmVar{
@@ -340,19 +345,15 @@ Merged Merge(const Product& product) {
           .channels = 1,
       },
   };
-  device::MergeFilms(product.films, OnePixel(),
-                     {.counts = std::span(&count, 1), .vars = vars},
-                     &merged.ranges);
-  for (const device::HostFilm& film : product.films) {
-    film.Read([&merged](const device::FilmView& view) {
-      merged.passes += view.passes;
-    });
-  }
+  device::TakeFilms(product.films, OnePixel(),
+                    {.counts = std::span(&count, 1), .vars = vars},
+                    &merged.ranges);
   return merged;
 }
 
-// Expects that `product`, of `passes` passes, merged each of them once.
-void ExpectEveryPassOnce(const Product& product, std::uint32_t passes) {
+// Expects that `product`, of `passes` passes, merged each of them once;
+// takes its films.
+void ExpectEveryPassOnce(Product& product, std::uint32_t passes) {
   const Merged merged = Merge(product);
   EXPECT_EQ(merged.ranges, (device::PassRanges{{.first = 0, .end = passes}}));
   EXPECT_EQ(merged.passes, passes);

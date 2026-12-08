@@ -13,14 +13,13 @@
 // 2. FoldFilm folds every var plane first, then sums the counts: the
 //    planes read the counts the two films held before the fold, so they
 //    must not change before the last plane has folded.
-// 3. MergeFilms folds the films into the render buffers one after another,
+// 3. TakeFilms folds the films into the render buffers one after another,
 //    in the devices' order, as FoldFilm does: the first film is copied as
 //    it is, counts included, so the result is the count-weighted mean of
 //    the films, pixel by pixel.
 // 4. The passes of each film taken in are read with its means, under its
-//    lock, so the ranges merged are exactly the passes the merged means
-//    average. TakeFilms is MergeFilms that empties each film under the
-//    same lock.
+//    lock, and the film is emptied under the same lock, so the ranges
+//    merged are exactly the passes the merged means average.
 
 #include "umbra/device/host_film.h"
 
@@ -131,23 +130,6 @@ std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
     AddCounts(into.counts.first(pixels), counts, into.counts.first(pixels));
   }
   return film.passes;
-}
-
-std::uint64_t MergeFilms(std::span<const HostFilm> films,
-                         const FilmLayout& layout, const FilmBuffers& into,
-                         PassRanges* UMBRA_NULLABLE ranges) {
-  std::uint64_t merged = 0;
-  const auto merge = [&](const FilmView& view) {
-    const std::uint64_t taken = MergeFilm(view, merged, layout, into);
-    merged += taken;
-    if (ranges != nullptr && taken > 0 && view.ranges != nullptr) {
-      ranges->Add(*view.ranges);
-    }
-  };
-  for (const HostFilm& film : films) {
-    film.Read(merge);
-  }
-  return merged;
 }
 
 std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,

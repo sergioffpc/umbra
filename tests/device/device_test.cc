@@ -16,9 +16,9 @@
 // by their counts of its pixel, which is the mean of every sample of the
 // pixel, and each count the sum of theirs, when a device that
 // rendered nothing is left out, and when the films are taken in a fixed
-// order, so the same counts give the same bits. A checkpoint merges copies
-// of the films taken while the devices render: the ranges of passes it
-// records are right when they are exactly the passes its means average.
+// order, so the same counts give the same bits. Taken while the devices
+// render, from the copies of their films, the ranges of passes a take
+// gives are right when they are exactly the passes its means average.
 // A product a resumed run takes up from its checkpoint
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) is right when every
 // pass reaches the merge exactly once, those its checkpoint's film holds
@@ -325,13 +325,13 @@ void WriteFilm(HostFilm& film, const std::vector<float>& means,
 // A film of 1 pass whose values are 4 and one of 3 passes whose values are
 // 0 hold 4 samples whose mean is 1: the merge weighs each film by its
 // passes.
-TEST(MergeFilmsTest, WeighsEachFilmByItsPasses) {
+TEST(TakeFilmsTest, WeighsEachFilmByItsPasses) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
   WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), buffers.View()), 4U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 4U);
 
   EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
@@ -340,13 +340,13 @@ TEST(MergeFilmsTest, WeighsEachFilmByItsPasses) {
 // Films whose pixels hold different counts merge each pixel weighted by its
 // own: the first pixel 1 sample of 4 and 3 of 0, a mean of 1; the second 3
 // samples of 4 and 1 of 0, a mean of 3. Every pixel's count is the sum.
-TEST(MergeFilmsTest, WeighsEachPixelByItsCount) {
+TEST(TakeFilmsTest, WeighsEachPixelByItsCount) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {1.0F, 3.0F}, {4.0F, 8.0F, 4.0F, 8.0F}, 3);
   WriteFilm(films.at(1), {3.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, 3);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), buffers.View()), 6U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 6U);
 
   EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 2.0F, 3.0F, 6.0F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
@@ -354,32 +354,47 @@ TEST(MergeFilmsTest, WeighsEachPixelByItsCount) {
 
 // A device that took no pass holds nothing worth merging, whatever its film
 // holds: the merge is the other film, bit for bit.
-TEST(MergeFilmsTest, LeavesOutAFilmOfNoPass) {
+TEST(TakeFilmsTest, LeavesOutAFilmOfNoPass) {
   std::array<HostFilm, 3> films;
   WriteFilm(films.at(0), {9.0F, 9.0F, 9.0F, 9.0F}, 0);
   WriteFilm(films.at(1), {0.1F, 0.2F, 0.3F, 0.4F}, 5);
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), buffers.View()), 5U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 5U);
 
   EXPECT_EQ(buffers.color, (std::vector<float>{0.1F, 0.2F, 0.3F, 0.4F}));
   EXPECT_EQ(buffers.counts, (std::vector<float>{5.0F, 5.0F}));
 }
 
 // No pass at all leaves the render buffers as they were.
-TEST(MergeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
+TEST(TakeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
   std::array<HostFilm, 2> films;
   Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), buffers.View()), 0U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 0U);
 
   EXPECT_EQ(buffers.color, std::vector<float>(kMeans, -1.0F));
   EXPECT_EQ(buffers.counts, std::vector<float>(kPixels, -1.0F));
 }
 
+// A take empties the films: a second take finds no pass, and leaves the
+// render buffers as the first left them.
+TEST(TakeFilmsTest, TakesEachFilmOnce) {
+  std::array<HostFilm, 2> films;
+  WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
+  WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
+  Buffers buffers(-1.0F);
+  ASSERT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 4U);
+
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 0U);
+
+  EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
+  EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
+}
+
 // The films are merged in their order: the same films in the same order
 // give the same bits, the first film's values the running mean's start.
-TEST(MergeFilmsTest, MergesTheFilmsInTheirOrder) {
+TEST(TakeFilmsTest, MergesTheFilmsInTheirOrder) {
   const std::vector<float> first = {0.1F, 0.7F, 1.3F, 2.9F};
   const std::vector<float> second = {0.3F, 0.11F, 5.0F, 0.01F};
   const std::vector<float> third = {7.0F, 0.33F, 0.2F, 1.7F};
@@ -390,7 +405,7 @@ TEST(MergeFilmsTest, MergesTheFilmsInTheirOrder) {
         WriteFilm(films.at(1), *order.at(1), 5);
         WriteFilm(films.at(2), *order.at(2), 7);
         Buffers buffers(0.0F);
-        static_cast<void>(MergeFilms(films, TwoPixels(), buffers.View()));
+        static_cast<void>(TakeFilms(films, TwoPixels(), buffers.View()));
         return buffers.color;
       };
 
@@ -522,12 +537,12 @@ void RenderBatch(std::vector<float>& film, std::uint64_t held,
                     static_cast<float>(held + batch.size()));
 }
 
-// A checkpoint taken while two devices render: the host raises copy
-// requests as the devices take batches, and merges whatever copies their
-// films hold. The ranges the merge gives are exactly the passes its means
-// average, every copy of every film: as many passes, and the mean of
-// SampleOf over them.
-TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
+// Films taken while two devices render: the host raises copy requests as
+// the devices take batches, and takes whatever copies their films hold.
+// The ranges each take gives are exactly the passes its means average,
+// every copy of every film: as many passes, and the mean of SampleOf over
+// them; and the takes together hold every pass.
+TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   constexpr std::uint32_t kPasses = 4096;
   PassCounter passes(kPasses);
   CopyRequest copies;
@@ -552,14 +567,17 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
     EXPECT_TRUE(rendered.has_value());
     EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
-  // Checks the merge of what the films hold now.
+  // Every pass a take gave.
+  PassRanges all;
+  // Checks the take of what the films hold now.
   const auto check = [&] {
     Buffers buffers(0.0F);
     const std::vector<float>& buffer = buffers.color;
     PassRanges ranges;
     const std::uint64_t merged =
-        MergeFilms(films, layout, buffers.View(), &ranges);
+        TakeFilms(films, layout, buffers.View(), &ranges);
     ASSERT_EQ(ranges.passes(), merged);
+    all.Add(ranges);
     if (merged == 0) {
       return;
     }
@@ -587,9 +605,6 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   }
 
   check();
-  PassRanges all;
-  Buffers ignored(0.0F);
-  static_cast<void>(MergeFilms(films, layout, ignored.View(), &all));
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
 }
 
@@ -906,7 +921,7 @@ std::vector<float> Resume(const std::vector<float>& means,
         [&] { RenderResumed(passes, films.at(1), tally, 5, never); });
   }
   Buffers buffers(0.0F);
-  static_cast<void>(MergeFilms(films, TwoPixels(), buffers.View(), &merged));
+  static_cast<void>(TakeFilms(films, TwoPixels(), buffers.View(), &merged));
   return buffers.color;
 }
 
@@ -949,7 +964,7 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
   Buffers checkpoint(0.0F);
   PassRanges held;
   static_cast<void>(
-      MergeFilms(suspended, TwoPixels(), checkpoint.View(), &held));
+      TakeFilms(suspended, TwoPixels(), checkpoint.View(), &held));
   ASSERT_GT(held.passes(), 0U);
   ASSERT_LT(held.passes(), kResumedPasses);
 

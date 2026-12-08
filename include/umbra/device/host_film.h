@@ -415,26 +415,20 @@ class FilmHandOff {
 std::uint64_t MergeFilm(const FilmView& film, std::uint64_t merged,
                         const FilmLayout& layout, const FilmBuffers& into);
 
-// Merges `films`, the devices' films of a product laid out as `layout`, in
+// Takes `films`, the devices' films of a product laid out as `layout`, in
 // their order, into the render buffers `into`, the vars' in the order of
 // the layout's planes: each pixel's value the mean of the films' means of
 // it weighted by their counts of it, which is the mean of every sample they
-// hold of it, and its count the sum of theirs. A film of no pass is left
-// out, and the first film taken in is copied as it is, so one device gives
-// its own film bit for bit. Returns the passes merged; when none, the
-// render buffers are left as they were. When `ranges` is not null, the
-// passes of every film taken in are added to it, each read under the
-// film's lock with its means, so they are exactly the passes merged. Host
-// code, outside the hot path.
-std::uint64_t MergeFilms(std::span<const HostFilm> films,
-                         const FilmLayout& layout, const FilmBuffers& into,
-                         PassRanges* UMBRA_NULLABLE ranges = nullptr);
-
-// As MergeFilms, but takes each film as it merges it (HostFilm::Take): the
-// films the devices handed over since the last take, swap and zero, each
-// taken into the merge once. It is what makes a render node's partial
-// film. When none holds a pass, it returns 0 and the render buffers are
-// left as they were. Host code, outside the hot path.
+// hold of it, and its count the sum of theirs. Each film is taken as it is
+// merged (HostFilm::Take): the films the devices handed over since the last
+// take, swap and zero, each taken into the merge once. It is what makes a
+// render node's partial film. A film of no pass is left out, and the first
+// film taken in is copied as it is, so one device gives its own film bit
+// for bit. Returns the passes merged; when none, the render buffers are
+// left as they were. When `ranges` is not null, the passes of every film
+// taken in are added to it, each read under the film's lock with its
+// means, so they are exactly the passes merged. Host code, outside the hot
+// path.
 std::uint64_t TakeFilms(std::span<HostFilm> films, const FilmLayout& layout,
                         const FilmBuffers& into,
                         PassRanges* UMBRA_NULLABLE ranges = nullptr);
