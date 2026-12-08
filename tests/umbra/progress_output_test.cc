@@ -222,7 +222,10 @@ TEST_F(ProgressOutputTest, AnUnfinishedPhaseEndsFailed) {
     ProgressPhase phase("Loading stage", "layers", 4);
     phase.Add(1);
   }
-  EXPECT_EQ(Capture().Text(), "Loading stage:  25% (1/4 layers), failed.\n");
+  // Its timer thread may have written the line of its second tenth first.
+  const std::regex lines(R"(^(Loading stage:  25% \(1/4 layers\)\n)?)"
+                         R"(Loading stage:  25% \(1/4 layers\), failed\.\n$)");
+  EXPECT_TRUE(std::regex_match(Capture().Text(), lines)) << Capture().Text();
 }
 
 // With progress hidden, as with -q, a phase writes nothing and is still
