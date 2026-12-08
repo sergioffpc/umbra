@@ -116,8 +116,6 @@ class FrameInProgress final : public ProductEvents {
   // Frees the host copies if it has not: no device holds the frame by then.
   ~FrameInProgress() override;
 
-  // See time_.
-  [[nodiscard]] std::optional<double> time() const { return time_; }
   // See statistics_.
   [[nodiscard]] render::FrameStatistics& statistics() { return statistics_; }
   [[nodiscard]] const render::FrameStatistics& statistics() const {
@@ -206,8 +204,6 @@ class FrameInProgress final : public ProductEvents {
 
   // What made it, which outlives it.
   FramesInProgress* owner_;
-  // Its time code; none for the default time.
-  std::optional<double> time_;
   // Its figures, which its phases fill as each ends; see
   // Session::statistics.
   render::FrameStatistics statistics_;

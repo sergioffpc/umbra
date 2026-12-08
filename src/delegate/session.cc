@@ -133,19 +133,6 @@ namespace umbra::delegate {
 
 namespace pxr = PXR_NS;
 
-namespace {
-
-// What the session keeps of the frame finished last, once the frame in
-// progress is destroyed: what the render node reports of it.
-struct EndedFrame {
-  // See Session::settings.
-  RenderSettings settings;
-  // See Session::statistics.
-  render::FrameStatistics statistics;
-};
-
-}  // namespace
-
 struct Session::State {
   // The state of a session rendering on `rendering_on`, which outlive it,
   // with its stage not open yet.
@@ -192,8 +179,10 @@ struct Session::State {
   // them, and before the render index and the delegate, whose render passes
   // and host copies they hold.
   internal::FramesInProgress in_progress;
-  // What the session keeps of the frame finished last.
-  EndedFrame ended_frame;
+  // The figures of the frame finished last, which the session keeps once
+  // the frame in progress is destroyed: what the render node reports of
+  // it; see Session::statistics.
+  render::FrameStatistics ended_statistics;
   // The settings synced() gives with no frame in progress: empty.
   RenderSettings no_settings;
   // What runs a frame's sync, commit and tasks.
@@ -207,10 +196,6 @@ struct Session::State {
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Session::~Session() = default;
-
-const RenderSettings& Session::settings() const {
-  return state_->ended_frame.settings;
-}
 
 namespace {
 
@@ -634,7 +619,7 @@ std::vector<PlannedProduct> PlannedProducts(
 }  // namespace
 
 const render::FrameStatistics& Session::statistics() const {
-  return state_->ended_frame.statistics;
+  return state_->ended_statistics;
 }
 
 const render::LoadStatistics& Session::load_statistics() const {
@@ -706,10 +691,7 @@ std::expected<void, Error> FinishFrameOf(Session::State& state) {
   auto ended = state.task->Finish(*finished);
   render::FrameStatistics& statistics = finished->statistics();
   statistics.commit = finished->TakeCommitStatistics();
-  state.ended_frame = {
-      .settings = finished->settings(),
-      .statistics = statistics,
-  };
+  state.ended_statistics = statistics;
   state.in_progress.End();
   return ended;
 }

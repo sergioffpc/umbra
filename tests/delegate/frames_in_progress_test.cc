@@ -80,7 +80,7 @@ TEST(FramesInProgressTest, AThirdFrameWaitsUntilTheOldestHasEnded) {
   // Finished, frame 1 is still in progress until it has ended.
   FrameInProgress* const oldest = frames.FinishNext();
   ASSERT_NE(oldest, nullptr);
-  EXPECT_EQ(oldest->time(), 1.0);
+  EXPECT_EQ(oldest->statistics().frame, 1.0);
   EXPECT_FALSE(frames.Begin(3.0).has_value());
   frames.End();
   EXPECT_TRUE(frames.Begin(3.0).has_value());

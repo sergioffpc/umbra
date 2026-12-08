@@ -274,11 +274,6 @@ struct Message {
 [[nodiscard]] std::expected<Message, core::Error> Decode(
     std::span<const std::byte> bytes);
 
-// The instance label of `name` when it is an instance of `service_type`,
-// `<label>.<service_type>` in any case; nullopt otherwise.
-[[nodiscard]] std::optional<std::string> InstanceLabel(
-    std::string_view name, std::string_view service_type);
-
 }  // namespace umbra::ext::mdns
 
 UMBRA_ASSUME_NONNULL_END

@@ -713,31 +713,6 @@ std::expected<Message, Error> Decode(std::span<const std::byte> bytes) {
   return message;
 }
 
-std::optional<std::string> InstanceLabel(std::string_view name,
-                                         std::string_view service_type) {
-  // One label, a dot, then the service type, compared without regard to
-  // case as DNS compares names.
-  if (name.size() < service_type.size() + 2) {
-    return std::nullopt;
-  }
-  const auto lower = [](char character) {
-    return character >= 'A' && character <= 'Z'
-               ? static_cast<char>(character - 'A' + 'a')
-               : character;
-  };
-  const std::string_view suffix =
-      name.substr(name.size() - service_type.size());
-  if (!std::ranges::equal(suffix, service_type, {}, lower, lower)) {
-    return std::nullopt;
-  }
-  const std::string_view label =
-      name.substr(0, name.size() - service_type.size() - 1);
-  if (name.at(label.size()) != '.' || label.empty() || label.contains('.')) {
-    return std::nullopt;
-  }
-  return std::string(label);
-}
-
 }  // namespace umbra::ext::mdns
 
 UMBRA_ASSUME_NONNULL_END

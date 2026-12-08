@@ -113,10 +113,6 @@ class Session {
   // destructor can report an error (src/delegate/edge.h).
   ~Session();
 
-  // The render settings of the frame finished last, once one is; empty
-  // before.
-  [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
-
   // The figures of the frame finished last: its sync, its commit and each
   // product's render; empty before.
   [[nodiscard]] const render::FrameStatistics& statistics() const
@@ -247,7 +243,7 @@ class Session {
   // Finishes the oldest frame started, on the calling thread, while the
   // host may sync the next one: returns once every device has returned
   // from each of its products, their last partial films taken by the
-  // passes, and ends it, which then gives settings() and statistics().
+  // passes, and ends it, which then gives statistics().
   // Fails as StartFrame says, and with kInternal when no frame is left to
   // finish or it was never committed.
   [[nodiscard]] std::expected<void, core::Error> FinishFrame();

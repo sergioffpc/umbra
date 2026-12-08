@@ -118,9 +118,9 @@ class BlockFeed final : public device::PassFeed {
   void Stop() UMBRA_EXCLUDES(mutex_);
 
   // Ends the feed for a render node that leaves: every Take, those waiting
-  // included, gives nothing more, but keeps the blocks it holds, for Held
-  // to return. A block that arrives after is dropped: the coordinator
-  // returns it itself.
+  // included, gives nothing more, but, unlike Stop, it keeps the blocks it
+  // holds. A block that arrives after is dropped: the coordinator returns
+  // its passes itself, as it does those of the blocks held.
   void Leave() UMBRA_EXCLUDES(mutex_);
 
   // Has a Take that waits look again: another feed of its board may have
@@ -133,12 +133,6 @@ class BlockFeed final : public device::PassFeed {
 
   // See device::PassFeed: whether it holds passes it hands out.
   [[nodiscard]] bool HasAtHand() const override UMBRA_EXCLUDES(mutex_);
-
-  // The passes it holds and has not handed out, as ranges in the order
-  // their blocks arrived: once it has left, and its devices are done, what
-  // the render node returns.
-  [[nodiscard]] std::vector<device::PassBatch> Held() const
-      UMBRA_EXCLUDES(mutex_);
 
   // See device::PassFeed: from the first block it holds; when it holds
   // none, waits for one, or for the feed to end, or gives none while

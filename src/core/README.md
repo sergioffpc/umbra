@@ -55,8 +55,7 @@ Public headers (`include/umbra/core/`):
   back, and the node a page lies on, through the kernel's system calls. A
   CPU device binds the threads of its arena to its node (see
   `docs/adr/0013-devices-render-from-their-own-memory.md`).
-- `wrapping.h`: wrapping add, sub, mul and shl, the only intentional
-  overflow.
+- `wrapping.h`: wrapping multiply, the only intentional overflow.
 - `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
 - `signal_stack.h`: each thread's alternate signal stack, on which the
   crash report of `apps/umbra` runs, so that a stack overflow is reported.

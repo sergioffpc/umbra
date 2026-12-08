@@ -33,12 +33,13 @@ Public headers (`include/umbra/cluster/`):
   segments sent and sent again, the round trip, and how far this machine
   lets a connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting
-  carries, a render node's `Link` of one connection, and the interfaces of each
-  end: the coordinator's `Listener`, the render node's `Dialer`.
+  carries, a render node's `Link` of one connection, and the interface of
+  the coordinator's end, `Listener`.
 - `token.h`: the cluster token, how its text is checked and its bytes
   wiped, and the challenge-response with which both ends prove they hold
   it.
-- `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY`, and
+- `tcp_transport.h`: the transport over TCP on IPv4, with the render
+  node's end, `TcpDialer`: `TCP_NODELAY`, and
   socket buffers sized for the bandwidth times the round trip, for the
   films.
 

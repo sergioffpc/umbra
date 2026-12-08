@@ -79,10 +79,8 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   return batches;
 }
 
-// A log of room for 2 batches handed 3 keeps the first 2, and its time is
-// that of all 3: a log smaller than the product's passes still times the
-// whole render.
-TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
+// A log of room for 2 batches handed 3 keeps the first 2.
+TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   BatchLog log(2);
   log.Allocate();
   for (std::uint32_t first = 0; first < 3; ++first) {
@@ -90,7 +88,6 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
   }
   ASSERT_EQ(log.records().size(), 2U);
   EXPECT_EQ(log.records()[1].first, 1U);
-  EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
 // A feed that hands out `passes` passes one batch at a time, and before
@@ -438,12 +435,13 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   EXPECT_EQ(passes, 0U);
 }
 
-// Every request numbers the films that answer it, from 1.
+// Every request is numbered, from 1.
 TEST(CopyRequestTest, NumbersEveryRequest) {
   CopyRequest copies;
   EXPECT_EQ(copies.generation(), 0U);
-  EXPECT_EQ(copies.Raise(), 1U);
-  EXPECT_EQ(copies.Raise(), 2U);
+  copies.Raise();
+  EXPECT_EQ(copies.generation(), 1U);
+  copies.Raise();
   EXPECT_EQ(copies.generation(), 2U);
 }
 
@@ -468,7 +466,9 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
 // A product may ask for any samples per pixel the protocol carries, far
 // more than a machine could hold a range for each: the hand-off's memory
 // follows the ranges its film gains, batch after batch, not the passes
-// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md): one that made
+// room for every pass asked for would run out of memory here, and the
+// host's film gets the ranges the device rendered.
 TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   FrameParameters frame;
   frame.samples_per_pixel = 0xFFFFFFFFU;
@@ -487,11 +487,17 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
     ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
   }
 
-  EXPECT_EQ(hand_off.ranges(), (PassRanges{{.first = 0, .end = 4},
-                                           {.first = 12, .end = 16},
-                                           {.first = 24, .end = 28}}));
-  // Room for a few ranges, whatever the samples per pixel.
-  EXPECT_LE(hand_off.ranges().capacity(), 64U);
+  ASSERT_TRUE(hand_off.AtTheEnd(copy).has_value());
+
+  PassRanges ranges;
+  host.Read([&](const FilmView& view) {
+    if (view.ranges != nullptr) {
+      ranges = *view.ranges;
+    }
+  });
+  EXPECT_EQ(ranges, (PassRanges{{.first = 0, .end = 4},
+                                {.first = 12, .end = 16},
+                                {.first = 24, .end = 28}}));
 }
 
 // A stopped counter hands out no more passes: a device's loop ends after
@@ -764,8 +770,7 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
 }
 
 // A device copies its film after the batch that follows a request, once
-// per request, stamped with the request it answers: a batch with no new
-// request copies nothing.
+// per request: a batch with no new request copies nothing.
 TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   CopyRequest copies;
   FrameParameters frame;
@@ -782,7 +787,7 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
 
   ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, copy).has_value());
   const int unasked = copied;
-  const std::uint64_t request = copies.Raise();
+  copies.Raise();
   ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, copy).has_value());
   const int answered = copied;
   ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, copy).has_value());
@@ -790,7 +795,6 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   EXPECT_EQ(unasked, 0);
   EXPECT_EQ(answered, 1);
   EXPECT_EQ(copied, 1);
-  EXPECT_EQ(host.request(), request);
 }
 
 // A product of 10 passes whose checkpoint holds the first 6 takes the 4

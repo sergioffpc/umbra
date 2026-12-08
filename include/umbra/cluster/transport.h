@@ -44,10 +44,11 @@
 // node's answer and the coordinator's verdict
 // (include/umbra/cluster/token.h). Only then is the Link given.
 //
-// A Listener is the coordinator's side, a Dialer the render node's. The logic
-// of a cluster runs over either transport alike: over TCP between machines,
-// and, in the tests, in memory, in one process and deterministic, with no
-// network.
+// A Listener is the coordinator's side, which the logic of a cluster runs
+// over whatever the transport: over TCP between machines, and, in the tests,
+// in memory, in one process and deterministic, with no network. The render
+// node's side opens its connection over TCP
+// (include/umbra/cluster/tcp_transport.h).
 
 #ifndef UMBRA_CLUSTER_TRANSPORT_H_
 #define UMBRA_CLUSTER_TRANSPORT_H_
@@ -161,31 +162,6 @@ class Listener {
 
  protected:
   Listener() = default;
-};
-
-// The render node's side of a transport: it opens the connection to a
-// coordinator.
-class Dialer {
- public:
-  Dialer(const Dialer&) = delete;
-  Dialer& operator=(const Dialer&) = delete;
-  Dialer(Dialer&&) = delete;
-  Dialer& operator=(Dialer&&) = delete;
-  virtual ~Dialer() = default;
-
-  // Opens the connection to the coordinator at `coordinator`, with its
-  // greetings, and gives the Link. Fails
-  // with kFailedPrecondition when the coordinator is of another build,
-  // which the error names, both its and this umbra's, or
-  // when the two ends' cluster tokens do not prove each other, saying why:
-  // the render node would be refused on every try. Fails with kUnavailable when
-  // the coordinator cannot be reached, does not answer within
-  // kHandshakeTimeout, or refuses the render node otherwise.
-  [[nodiscard]] virtual std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator) = 0;
-
- protected:
-  Dialer() = default;
 };
 
 }  // namespace umbra::cluster

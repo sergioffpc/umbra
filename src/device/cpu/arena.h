@@ -98,10 +98,6 @@ class Arena {
     arena_.execute(work);
   }
 
-  // The threads it runs work on at once: the cores of its node, or of the
-  // machine; fixed once it is made, and cheap.
-  [[nodiscard]] int concurrency() const;
-
  private:
   // Bound to the node when oneTBB knows of it, automatic otherwise.
   tbb::task_arena::constraints constraints_;

@@ -49,7 +49,6 @@
 #include "umbra/device/device.h"
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
-#include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
@@ -618,22 +617,6 @@ std::expected<void, Error> FilmSender::SendChunk(
 void FilmSender::SkipSent() {
   while (next_ < rest_.size() && rest_.at(next_).rest.empty()) {
     ++next_;
-  }
-}
-
-std::expected<void, Error> SendFilm(cluster::Connection& connection,
-                                    ProductFrame product,
-                                    const device::PassRanges& ranges,
-                                    const device::FilmBuffers& film) {
-  FilmSender sender(product, ranges, film.counts, film.vars);
-  while (true) {
-    const auto sent = sender.SendNext(connection);
-    if (!sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
-    if (*sent) {
-      return {};
-    }
   }
 }
 

@@ -114,11 +114,6 @@ class FilmFold {
   // film is arriving waits too.
   [[nodiscard]] Answer Ready(std::uint32_t sender);
 
-  // The render node that may send its film now, if any.
-  [[nodiscard]] std::optional<std::uint32_t> Granted() const {
-    return granted_;
-  }
-
   // Once no film is granted, grants the render node that has waited
   // longest, if any, and gives it; none while a film is granted.
   [[nodiscard]] std::optional<std::uint32_t> GrantNext();
@@ -197,7 +192,7 @@ class FilmFold {
   // See folded() and films().
   device::PassRanges folded_;
   std::uint64_t films_ = 0;
-  // See Granted().
+  // The render node that may send its film now, if any.
   std::optional<std::uint32_t> granted_;
   // The render nodes waiting to send, in the order they asked.
   std::deque<std::uint32_t> waiting_;

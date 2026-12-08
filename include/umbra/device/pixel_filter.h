@@ -130,25 +130,10 @@ UMBRA_HOST_DEVICE inline float Cumulative(float across) UMBRA_NONBLOCKING {
 
 }  // namespace pixel_filter_internal
 
-// The density p(x) of the filter's distribution along one axis, per pixel,
-// at x = `offset` pixels from the center: w(x/W + 1/2) / (a₀ W), which
-// integrates to 1 over the filter's width, and is 0 beyond it. The
-// two-dimensional density is the product of the two axes'.
-UMBRA_HOST_DEVICE [[nodiscard]] inline float PixelFilterDensity(float offset)
-    UMBRA_NONBLOCKING {
-  using pixel_filter_internal::kA0;
-  using pixel_filter_internal::Window;
-  if (std::fabs(offset) > 0.5F * kPixelFilterWidth) {
-    return 0.0F;
-  }
-  return Window((offset / kPixelFilterWidth) + 0.5F) /
-         (kA0 * kPixelFilterWidth);
-}
-
 // The offset along one axis, in pixels, within the filter's width, at which
 // a fraction `uniform`, from 0 to 1, of the distribution lies below: the
 // inverse of its cumulative distribution, x = W (C⁻¹(u) − 1/2). An offset
-// so drawn is distributed with PixelFilterDensity.
+// so drawn is distributed with the density p(x) above.
 //
 // C(s) = u is solved by Newton's method kept within a bracket: from
 // s₀ = u, each step s ← s − (C(s) − u) / C'(s), with C'(s) = w(s) / a₀,
