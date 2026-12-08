@@ -4,8 +4,8 @@
 
 A header's first preprocessor directive, after its SPDX header and
 description block, is ``#pragma once``, and the header has no include guard:
-no ``#ifndef NAME`` whose next directive is a bare ``#define NAME``
-(CONTRIBUTING.md, Style and lint).
+no ``#ifndef NAME`` or ``#if !defined(NAME)`` whose next directive is a
+bare ``#define NAME`` (CONTRIBUTING.md, Style and lint).
 
 Usage: python3 -m checks.pragma_once [--staged] [PATH...]
 """
@@ -17,16 +17,17 @@ import sys
 from checks import sources
 
 PRAGMA_ONCE = "#pragma once"
-# A header of CUDA device code, included only by .cu files.
-DEVICE_HEADER_SUFFIX = ".cuh"
 DIRECTIVE = re.compile(r"^\s*#")
-IFNDEF = re.compile(r"^\s*#\s*ifndef\s+(\w+)\s*$")
+# The opening of a guard: #ifndef NAME, or #if !defined(NAME).
+IFNDEF = re.compile(
+    r"^\s*#\s*(?:ifndef\s+(\w+)|if\s+!\s*defined\s*\(\s*(\w+)\s*\))\s*$"
+)
 DEFINE = re.compile(r"^\s*#\s*define\s+(\w+)\s*$")
 
 
 def applies_to(path: str) -> bool:
     """Returns whether the file is a header, of host or device code."""
-    return sources.is_header(path) or path.endswith(DEVICE_HEADER_SUFFIX)
+    return sources.is_header(path)
 
 
 def directives(text: str) -> list[tuple[int, str]]:
@@ -58,8 +59,9 @@ def guards(text: str) -> list[tuple[int, str]]:
     lines = directives(text)
     for (number, line), (_, following) in zip(lines, lines[1:]):
         ifndef, define = IFNDEF.match(line), DEFINE.match(following)
-        if ifndef and define and ifndef.group(1) == define.group(1):
-            found.append((number, ifndef.group(1)))
+        name = ifndef and (ifndef.group(1) or ifndef.group(2))
+        if name and define and name == define.group(1):
+            found.append((number, name))
     return found
 
 
@@ -77,11 +79,11 @@ def validate(path: str, text: str) -> list[str]:
         f"{path}:{number}: include guard {name}; '{PRAGMA_ONCE}' replaces it"
         for number, name in guards(text)
     ]
-    first = next(iter(directives(text)), (1, ""))
-    if first[1] != PRAGMA_ONCE:
+    number, first = next(iter(directives(text)), (1, ""))
+    if first != PRAGMA_ONCE:
         errors.insert(
             0,
-            f"{path}:{first[0]}: the first directive of a header is "
+            f"{path}:{number}: the first directive of a header is "
             f"'{PRAGMA_ONCE}', after the SPDX header and description block",
         )
     return errors
@@ -98,7 +100,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         The process exit status: 0 when every header is valid, 1 otherwise.
     """
     return sources.validator_main(
-        "header without #pragma once", applies_to, validate, argv
+        "header not included once by #pragma once", applies_to, validate, argv
     )
 
 

@@ -12,6 +12,12 @@ PREAMBLE = """\
 //
 // A header.
 """
+# The error of a header whose first directive, on line 6, is not
+# #pragma once.
+FIRST = (
+    "src/a.h:6: the first directive of a header is '#pragma once', after "
+    "the SPDX header and description block"
+)
 
 
 class AppliesToTest(unittest.TestCase):
@@ -37,11 +43,35 @@ class ValidateTest(unittest.TestCase):
 
     def test_header_without_pragma_once_fails(self):
         text = PREAMBLE + "\n#include <cstdint>\n"
-        self.assertNotEqual(pragma_once.validate("src/a.h", text), [])
+        self.assertEqual(pragma_once.validate("src/a.h", text), [FIRST])
+
+    def test_header_without_directives_fails_on_its_first_line(self):
+        self.assertEqual(
+            pragma_once.validate("src/a.h", PREAMBLE),
+            [FIRST.replace(":6:", ":1:")],
+        )
 
     def test_include_guard_instead_of_pragma_once_fails(self):
         text = PREAMBLE + "\n#ifndef UMBRA_A_H_\n#define UMBRA_A_H_\n\n#endif\n"
-        self.assertNotEqual(pragma_once.validate("src/a.h", text), [])
+        self.assertEqual(
+            pragma_once.validate("src/a.h", text),
+            [
+                FIRST,
+                "src/a.h:6: include guard UMBRA_A_H_; "
+                "'#pragma once' replaces it",
+            ],
+        )
+
+    def test_if_not_defined_guard_fails(self):
+        text = (
+            PREAMBLE
+            + "\n#pragma once\n\n#if !defined(UMBRA_A_H_)\n"
+            + "#define UMBRA_A_H_\n#endif\n"
+        )
+        self.assertEqual(
+            pragma_once.validate("src/a.h", text),
+            ["src/a.h:8: include guard UMBRA_A_H_; '#pragma once' replaces it"],
+        )
 
     def test_include_guard_beside_pragma_once_fails(self):
         text = (

@@ -545,9 +545,8 @@ def lint(options: Options) -> list[Step]:
     develop), the validators' own tests (the unittest modules
     ``checks/*_test.py``), the formatting, then clang-tidy, the clang-query
     rules, pylint, actionlint and the Python embedded in the workflows: over
-    every file, or
-    with --since over the files changed since that commit and what they
-    affect (see checks/lint.py). With --only, its one check instead.
+    every file, or with --since over the files changed since that commit and
+    what they affect (see checks/lint.py). With --only, its one check instead.
     """
     if options.only == "descriptions":
         return descriptions(options)
@@ -1533,8 +1532,8 @@ LINT = Command(
                 "The validators are the file validators on every tracked file,"
                 " the current branch name and the commit messages since"
                 " develop, and their own tests (checks/*_test.py); the static"
-                " analysis is clang-tidy, the clang-query"
-                " rules, pylint, actionlint and the embedded Python checks."
+                " analysis is clang-tidy, the clang-query rules, pylint,"
+                " actionlint and the embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"

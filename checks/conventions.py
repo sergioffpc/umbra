@@ -4,9 +4,9 @@
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
 assume-nonnull headers, #pragma once in headers and namespaces matching
-their directory. This module
-validates the given files, all tracked files when none is given, or with
---staged the staged content of the staged files (the pre-commit hook).
+their directory. This module validates the given files, all tracked files
+when none is given, or with --staged the staged content of the staged files
+(the pre-commit hook).
 
 Usage: python3 -m checks.conventions [--staged] [PATH...]
 """
@@ -29,7 +29,7 @@ VALIDATORS = (
     ("invalid NOLINT", nolint),
     ("unjustified unsafe region", safety_comment),
     ("header without assume-nonnull", assume_nonnull),
-    ("header without #pragma once", pragma_once),
+    ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
 )
 
