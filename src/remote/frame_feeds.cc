@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a render node's feeds ask for passes and send their partial films.
+// What they are is in src/remote/frame_feeds.h; the steps they take, within
+// the render node's run, are steps 4 to 6, and the film wait of step 8, of
+// src/remote/render_node.cc.
+//
+// 1. Every state the feeds keep is under their one lock, which a device's
+//    take holds only to read and update it: a request for passes or a
+//    kFilmReady is posted to the Outbox once the lock is released, and the
+//    films' thread sends a film with the lock released, so that a device
+//    waits on no send.
+// 2. A product frame's partial films stay its own until its last film is
+//    out: Finished waits for the film in flight, if any, and the frame
+//    begins only once every product of the one before has finished.
+
+#include "frame_feeds.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+#include "outbox.h"
+#include "umbra/cluster/connection.h"
+#include "umbra/core/log.h"
+#include "umbra/core/safety.h"
+#include "umbra/core/thread_setup.h"
+#include "umbra/device/host_film.h"
+#include "umbra/device/pass_counter.h"
+#include "umbra/device/pass_ranges.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/remote/blocks.h"
+#include "umbra/remote/protocol.h"
+
+UMBRA_ASSUME_NONNULL_BEGIN
+
+namespace umbra::remote {
+
+void FrameFeeds::Prepare(std::uint32_t frame) {
+  const std::scoped_lock lock(mutex_);
+  next_frame_ = frame;
+  next_.clear();
+  next_films_.clear();
+  next_board_ = std::make_shared<FeedBoard>();
+}
+
+void FrameFeeds::Begin(std::uint32_t frame, std::size_t products) {
+  const std::scoped_lock lock(mutex_);
+  UMBRA_ASSERT(std::ranges::none_of(films_,
+                                    [](const ProductFilms& films) {
+                                      return films.due == Due::kSending;
+                                    }),
+               "a frame begins once every product of the frame before has "
+               "Finished, which waits for its film sending: the films' "
+               "thread would read freed partial films");
+  frame_ = frame;
+  feeds_.clear();
+  films_.clear();
+  board_ = std::make_shared<FeedBoard>();
+  if (frame == next_frame_) {
+    feeds_ = std::move(next_);
+    films_ = std::move(next_films_);
+    board_ = std::exchange(next_board_, std::make_shared<FeedBoard>());
+  }
+  next_.clear();
+  next_films_.clear();
+  while (feeds_.size() < products) {
+    feeds_.push_back(NewFeed(feeds_.size(), board_));
+  }
+  films_.resize(feeds_.size());
+  given_.assign(feeds_.size(), 0);
+  asking_ = Asking::kNo;
+  commit_ = Commit::kPending;
+  fit_ = 0;
+  film_wait_ = {};
+}
+
+void FrameFeeds::Committed(std::uint32_t fit) {
+  {
+    const std::scoped_lock lock(mutex_);
+    commit_ = Commit::kDone;
+    fit_ = fit;
+    // The devices render the frame from now: T runs from here.
+    const auto now = Now();
+    for (ProductFilms& films : films_) {
+      films.last = now;
+    }
+  }
+  AskIfDue();
+}
+
+void FrameFeeds::Give(const PassBlock& block) {
+  {
+    const std::scoped_lock lock(mutex_);
+    film_interval_ = block.film_interval;
+    if (block.product.frame != frame_ ||
+        block.product.product >= feeds_.size()) {
+      UMBRA_LOG_DEBUG(kCluster, "a block of frame {}, product {} dropped",
+                      block.product.frame, block.product.product);
+      return;
+    }
+    if (block.passes.IsEmpty()) {
+      feeds_.at(block.product.product)->blocks().Give(block.passes);
+      return;
+    }
+    given_.at(block.product.product) += block.passes.size();
+    asking_ = Asking::kNo;
+    feeds_.at(block.product.product)->blocks().Give(block.passes);
+    NudgeBesides(block.product.product);
+  }
+  AskIfDue();
+}
+
+FrameFeeds::Mark FrameFeeds::SendMark() const {
+  const std::scoped_lock lock(mutex_);
+  return MarkAt(std::chrono::steady_clock::now());
+}
+
+void FrameFeeds::WaitedSince(const Mark& start) {
+  const std::scoped_lock lock(mutex_);
+  const Mark now = MarkAt(std::chrono::steady_clock::now());
+  film_wait_ += now.sending - start.sending;
+}
+
+std::chrono::steady_clock::duration FrameFeeds::film_wait() const {
+  const std::scoped_lock lock(mutex_);
+  return film_wait_;
+}
+
+NodeHeartbeat FrameFeeds::Heartbeat() const {
+  const std::scoped_lock lock(mutex_);
+  NodeHeartbeat heartbeat{.frame = frame_, .finished = {}};
+  for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+    heartbeat.finished.push_back(feed->finished());
+  }
+  return heartbeat;
+}
+
+void FrameFeeds::Announced(std::uint32_t frame) {
+  const std::scoped_lock lock(mutex_);
+  if (frame <= frame_) {
+    return;
+  }
+  for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+    feed->blocks().Give({.first = 0, .end = 0});
+  }
+}
+
+void FrameFeeds::Leave() {
+  const std::scoped_lock lock(mutex_);
+  for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+    feed->blocks().Leave();
+  }
+  for (const std::unique_ptr<NodeFeed>& feed : next_) {
+    feed->blocks().Leave();
+  }
+  leaving_ = Leaving::kYes;
+}
+
+void FrameFeeds::Waiting(std::size_t index) {
+  const std::scoped_lock lock(mutex_);
+  if (index < films_.size()) {
+    films_.at(index).urgent = Urgent::kYes;
+  }
+}
+
+void FrameFeeds::HandedOverWaiting(std::size_t index) {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (index >= films_.size()) {
+      return;
+    }
+    ProductFilms& films = films_.at(index);
+    films.urgent = Urgent::kYes;
+    if (films.films == nullptr || films.due != Due::kNo ||
+        films.films->HandedOver() == 0) {
+      return;
+    }
+    films.due = Due::kAsked;
+  }
+  PostReady(index);
+}
+
+void FrameFeeds::Stop() {
+  {
+    const std::scoped_lock lock(mutex_);
+    for (const std::unique_ptr<NodeFeed>& feed : feeds_) {
+      feed->blocks().Stop();
+    }
+    for (const std::unique_ptr<NodeFeed>& feed : next_) {
+      feed->blocks().Stop();
+    }
+    stopped_ = Stopped::kYes;
+  }
+  films_changed_.notify_all();
+}
+
+void FrameFeeds::Grant(ProductFrame product) {
+  {
+    const std::scoped_lock lock(mutex_);
+    if (product.frame != frame_ || product.product >= films_.size() ||
+        films_.at(product.product).due != Due::kAsked) {
+      UMBRA_LOG_DEBUG(kCluster, "a grant of frame {}, product {} dropped",
+                      product.frame, product.product);
+      return;
+    }
+    films_.at(product.product).due = Due::kGranted;
+  }
+  films_changed_.notify_all();
+}
+
+void FrameFeeds::AfterBatch(std::size_t index) {
+  const std::scoped_lock lock(mutex_);
+  ProductFilms& films = films_.at(index);
+  if (films.films == nullptr || films.handing == Handing::kAsked ||
+      Now() - films.last < film_interval_) {
+    return;
+  }
+  films.handing = Handing::kAsked;
+  films.films->Ask();
+}
+
+void FrameFeeds::ReadyIfHandedOver(std::size_t index) {
+  {
+    const std::scoped_lock lock(mutex_);
+    ProductFilms& films = films_.at(index);
+    if (films.films == nullptr || !films.IsWanted() || films.due != Due::kNo ||
+        films.films->HandedOver() == 0) {
+      return;
+    }
+    films.due = Due::kAsked;
+  }
+  PostReady(index);
+}
+
+void FrameFeeds::AskIfDue() {
+  std::uint32_t frame = 0;
+  {
+    const std::scoped_lock lock(mutex_);
+    if (commit_ == Commit::kPending || asking_ == Asking::kWaiting ||
+        AtHand() >= fit_) {
+      return;
+    }
+    asking_ = Asking::kWaiting;
+    frame = frame_;
+  }
+  // Often on a device's thread, between two batches: the outbox's
+  // thread sends it, so that the device waits on no send.
+  outbox_->Post([frame](cluster::Connection& connection) {
+    return Send(connection, PassRequest{.frame = frame});
+  });
+}
+
+device::PassFeed* UMBRA_NULLABLE FrameFeeds::FeedOf(std::size_t index) {
+  const std::scoped_lock lock(mutex_);
+  GrowNext(index);
+  return next_.at(index).get();
+}
+
+device::FilmSchedule& FrameFeeds::Rendering(std::size_t index,
+                                            device::PartialFilms& films) {
+  // Called as the frame syncing prepares the product: its schedule is the
+  // next frame's until Begin.
+  const std::scoped_lock lock(mutex_);
+  GrowNext(index);
+  next_films_.at(index) = {
+      .films = &films,
+      .last = Now(),
+      .handing = Handing::kNo,
+      .due = Due::kNo,
+  };
+  return *next_.at(index);
+}
+
+void FrameFeeds::Finished(std::size_t index) {
+  // The film in flight, if any, then the last, of what was handed over
+  // since, if anything.
+  while (IsLastFilmDue(index)) {
+    PostReady(index);
+  }
+}
+
+bool FrameFeeds::IsLastFilmDue(std::size_t index) {
+  const std::scoped_lock lock(mutex_);
+  if (index >= films_.size() || films_.at(index).films == nullptr) {
+    return false;
+  }
+  while ((stopped_ == Stopped::kNo && films_.at(index).due != Due::kNo) ||
+         films_.at(index).due == Due::kSending) {
+    films_changed_.wait(mutex_);
+  }
+  ProductFilms& films = films_.at(index);
+  if (stopped_ == Stopped::kYes || films.films->HandedOver() == 0) {
+    films.films = nullptr;
+    return false;
+  }
+  films.due = Due::kAsked;
+  return true;
+}
+
+void FrameFeeds::NudgeBesides(std::size_t index) {
+  for (std::size_t other = 0; other < feeds_.size(); ++other) {
+    if (other != index) {
+      feeds_.at(other)->blocks().Nudge();
+    }
+  }
+}
+
+void FrameFeeds::GrowNext(std::size_t index) {
+  while (next_.size() <= index) {
+    next_.push_back(NewFeed(next_.size(), next_board_));
+  }
+  if (next_films_.size() <= index) {
+    next_films_.resize(index + 1);
+  }
+}
+
+std::unique_ptr<NodeFeed> FrameFeeds::NewFeed(
+    std::size_t index, const std::shared_ptr<FeedBoard>& board) {
+  auto feed = std::make_unique<NodeFeed>(*this, index, board);
+  if (stopped_ == Stopped::kYes) {
+    feed->blocks().Stop();
+  } else if (leaving_ == Leaving::kYes) {
+    feed->blocks().Leave();
+  }
+  return feed;
+}
+
+void FrameFeeds::PostReady(std::size_t index) {
+  ProductFrame product{.frame = 0, .product = 0};
+  {
+    const std::scoped_lock lock(mutex_);
+    product = {.frame = frame_, .product = static_cast<std::uint32_t>(index)};
+  }
+  outbox_->Post([product](cluster::Connection& connection) {
+    return Send(connection, FilmReady{.product = product});
+  });
+}
+
+void FrameFeeds::SendFilms() {
+  core::ConfigureThread("films");
+  while (const std::optional<Granted> granted = AwaitGranted()) {
+    SendTaken(*granted->films, granted->product);
+    const std::size_t index = granted->product.product;
+    bool next_due = false;
+    {
+      const std::scoped_lock lock(mutex_);
+      ProductFilms& sent = films_.at(index);
+      UMBRA_ASSERT(sent.due == Due::kSending && sent.films == granted->films,
+                   "while a film is sending, Finished waits for it and no "
+                   "frame begins, so its product still reads the partial "
+                   "films it was taken from");
+      next_due = sent.IsWanted() && granted->films->HandedOver() > 0;
+      sent.due = next_due ? Due::kAsked : Due::kNo;
+    }
+    films_changed_.notify_all();
+    if (next_due) {
+      PostReady(index);
+    }
+  }
+}
+
+std::optional<FrameFeeds::Granted> FrameFeeds::AwaitGranted() {
+  const std::scoped_lock lock(mutex_);
+  while (stopped_ == Stopped::kNo && !FirstGranted().has_value()) {
+    films_changed_.wait(mutex_);
+  }
+  const std::optional<std::size_t> index = FirstGranted();
+  if (stopped_ == Stopped::kYes || !index.has_value()) {
+    return std::nullopt;
+  }
+  ProductFilms& films = films_.at(*index);
+  device::PartialFilms* const UMBRA_NULLABLE partial = films.films;
+  UMBRA_ASSERT(partial != nullptr,
+               "a film is granted only while due, and Finished lets its "
+               "partial films go while one is due only once the feeds "
+               "stop, after which none is taken");
+  films.due = Due::kSending;
+  films.last = Now();
+  films.handing = Handing::kNo;
+  films.urgent = Urgent::kNo;
+  return Granted{
+      .product =
+          {
+              .frame = frame_,
+              .product = static_cast<std::uint32_t>(*index),
+          },
+      .films = &*partial,
+  };
+}
+
+std::optional<std::size_t> FrameFeeds::FirstGranted() const {
+  const auto found = std::ranges::find_if(
+      films_, [](const auto& films) { return films.due == Due::kGranted; });
+  return found == films_.end()
+             ? std::nullopt
+             : std::optional(static_cast<std::size_t>(found - films_.begin()));
+}
+
+FrameFeeds::Mark FrameFeeds::MarkAt(
+    std::chrono::steady_clock::time_point when) const {
+  return {
+      .when = when,
+      .sending = sent_time_ + (sending_since_.has_value()
+                                   ? when - *sending_since_
+                                   : std::chrono::steady_clock::duration{}),
+  };
+}
+
+void FrameFeeds::StartSending() {
+  const std::scoped_lock lock(mutex_);
+  sending_since_ = std::chrono::steady_clock::now();
+}
+
+void FrameFeeds::EndSending() {
+  const std::scoped_lock lock(mutex_);
+  if (sending_since_.has_value()) {
+    sent_time_ += std::chrono::steady_clock::now() - *sending_since_;
+    sending_since_.reset();
+  }
+}
+
+void FrameFeeds::SendTaken(device::PartialFilms& partial,
+                           ProductFrame product) {
+  StartSending();
+  SendMerged(partial, product);
+  EndSending();
+}
+
+void FrameFeeds::SendMerged(device::PartialFilms& partial,
+                            ProductFrame product) {
+  const auto send = [&](const device::FilmBuffers& film,
+                        const device::PassRanges& ranges) {
+    UMBRA_LOG_DEBUG(kCluster, "film: frame {}, product {}, {} passes",
+                    product.frame, product.product, ranges.passes());
+    if (auto sent = outbox_->SendFilm(
+            FilmSender(product, ranges, film.counts, film.vars));
+        !sent.has_value()) {
+      UMBRA_LOG_DEBUG(kCluster, "the film of frame {}, product {} not sent: {}",
+                      product.frame, product.product, sent.error().message());
+    }
+  };
+  static_cast<void>(partial.Take(send));
+}
+
+std::uint64_t FrameFeeds::AtHand() const {
+  std::uint64_t at_hand = 0;
+  for (std::size_t index = 0; index < feeds_.size(); ++index) {
+    const std::uint64_t taken = feeds_.at(index)->blocks().taken();
+    const std::uint64_t given = given_.at(index);
+    at_hand += given > taken ? given - taken : 0;
+  }
+  return at_hand;
+}
+
+device::PassBatch NodeFeed::Take(std::uint32_t size) {
+  owner_->AskIfDue();
+  const device::PassBatch batch = blocks_.Take(size);
+  owner_->AskIfDue();
+  return batch;
+}
+
+device::PassBatch NodeFeed::TakeOrIdle(std::uint32_t size,
+                                       device::FeedIdle& idle) {
+  // Says the film due before the device hands it over, so that the hand-over
+  // finds it wanted, and again once it has: see HandedOverWaiting.
+  // It also marks where the wait began, once the film is handed over, on
+  // the clock of the films' sends, so that the part of the wait a film of
+  // the render node's spent going out counts as a wait for it.
+  class Waiting final : public device::FeedIdle {
+   public:
+    Waiting(FrameFeeds& owner, std::size_t index, device::FeedIdle& idle)
+        : owner_(&owner), index_(index), idle_(&idle) {}
+    void BeforeWait() override {
+      owner_->Waiting(index_);
+      idle_->BeforeWait();
+      owner_->HandedOverWaiting(index_);
+      if (!start_.has_value()) {
+        start_ = owner_->SendMark();
+      }
+    }
+
+    // Where the wait began, if it did.
+    [[nodiscard]] const std::optional<FrameFeeds::Mark>& start() const
+        UMBRA_LIFETIMEBOUND {
+      return start_;
+    }
+
+   private:
+    FrameFeeds* owner_;
+    std::size_t index_;
+    device::FeedIdle* idle_;
+    std::optional<FrameFeeds::Mark> start_;
+  };
+  owner_->AskIfDue();
+  Waiting waiting(*owner_, index_, idle);
+  const device::PassBatch batch = blocks_.TakeOrIdle(size, waiting);
+  if (waiting.start().has_value()) {
+    owner_->WaitedSince(*waiting.start());
+  }
+  owner_->AskIfDue();
+  return batch;
+}
+
+void NodeFeed::AfterBatch() { owner_->AfterBatch(index_); }
+
+void NodeFeed::AfterHandOver() { owner_->ReadyIfHandedOver(index_); }
+
+}  // namespace umbra::remote
+
+UMBRA_ASSUME_NONNULL_END

@@ -31,7 +31,7 @@
 // include/umbra/coordinator/film_interval.h). The render node asks for
 // the next block while its devices still hold passes, once the passes at
 // hand fall below its devices that fit the frame, one request at a time
-// (src/remote/render_node.cc), so that its devices rarely wait for the
+// (src/remote/frame_feeds.h), so that its devices rarely wait for the
 // round trip; a render node that renders faster asks more often, so the
 // load balances itself as the counter does. The feed only holds the
 // blocks and hands out their passes: it sizes and asks for nothing.
