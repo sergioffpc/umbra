@@ -16,8 +16,11 @@ umbra_add_module(
   film_fold.cc
   film_interval.cc
   frame_report.cc
+  frame_run.cc
+  frame_write.cc
   members.cc
   pass_ledger.cc
+  product_film.cc
   product_progress.cc
   products.cc
   DEPENDS

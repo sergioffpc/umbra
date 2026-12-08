@@ -883,7 +883,7 @@ product is in its file, so no periodic checkpoint of the next frame
 replaces the last, the coordinator finds the failure at its next round,
 reports no such frame, and ends the run with the write's error, having
 written the checkpoint of the frame that failed (`FrameWrite::CheckpointOfFailed`,
-`src/coordinator/coordinator.cc`). In it the products written before the
+`src/coordinator/frame_write.h`). In it the products written before the
 failure hold no pass, their films the next frame's by then, and are
 rendered again; the product that failed and those after it hold their
 films, folded whole, and are only written. What the next frame had
