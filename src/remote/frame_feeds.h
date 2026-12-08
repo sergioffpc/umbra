@@ -18,8 +18,7 @@
 // device waits on a send. When they ask, and when a film goes, steps 4 to
 // 6 of src/remote/render_node.cc say.
 
-#ifndef UMBRA_REMOTE_FRAME_FEEDS_H_
-#define UMBRA_REMOTE_FRAME_FEEDS_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -409,5 +408,3 @@ class FrameFeeds final : public device::ProductPasses {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_FRAME_FEEDS_H_

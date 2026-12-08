@@ -18,8 +18,7 @@
 // and folds chunk by chunk as it arrives. A render node lost, or that
 // leaves, returns the passes it held. How the frame ends is FrameEnd's.
 
-#ifndef UMBRA_COORDINATOR_FRAME_RUN_H_
-#define UMBRA_COORDINATOR_FRAME_RUN_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -584,5 +583,3 @@ class FrameRun {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_FRAME_RUN_H_
