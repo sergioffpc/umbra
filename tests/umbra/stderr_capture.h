@@ -6,8 +6,7 @@
 // writes there can be read back. The file is no terminal, so umbra writes
 // as it does in a log or a pipe.
 
-#ifndef UMBRA_TESTS_UMBRA_STDERR_CAPTURE_H_
-#define UMBRA_TESTS_UMBRA_STDERR_CAPTURE_H_
+#pragma once
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -91,5 +90,3 @@ class StderrCapture {
 }  // namespace umbra::umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_UMBRA_STDERR_CAPTURE_H_

@@ -24,8 +24,7 @@
 // progress hidden, it is one info line of the cluster's, once per notice
 // set.
 
-#ifndef UMBRA_APPS_UMBRA_PROGRESS_OUTPUT_H_
-#define UMBRA_APPS_UMBRA_PROGRESS_OUTPUT_H_
+#pragma once
 
 #include <cstdint>
 
@@ -54,5 +53,3 @@ void ConfigureProgress(ProgressDisplay display);
 }  // namespace umbra::diagnostics
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_PROGRESS_OUTPUT_H_

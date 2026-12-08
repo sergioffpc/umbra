@@ -19,8 +19,7 @@
 // the writer they share (stderr_output.h). Results go to stdout and are not
 // diagnostics.
 
-#ifndef UMBRA_APPS_UMBRA_LOG_OUTPUT_H_
-#define UMBRA_APPS_UMBRA_LOG_OUTPUT_H_
+#pragma once
 
 #include <array>
 #include <expected>
@@ -96,5 +95,3 @@ void InstallLogging();
 }  // namespace umbra::diagnostics
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_LOG_OUTPUT_H_

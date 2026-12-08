@@ -8,8 +8,7 @@
 // checks what a library said installs one of these for its duration, in
 // place of reading stderr.
 
-#ifndef UMBRA_TESTS_CORE_DIAGNOSTICS_CAPTURE_H_
-#define UMBRA_TESTS_CORE_DIAGNOSTICS_CAPTURE_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -174,5 +173,3 @@ class ProgressCapture final : public ProgressSink {
 }  // namespace umbra::core::testing
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_CORE_DIAGNOSTICS_CAPTURE_H_
