@@ -9,7 +9,8 @@
 // (include/umbra/coordinator/coordinator.h).
 //
 // A stage is composed from its layers, the root file and every file it
-// brings in, each read from the machine's own file system. Two processes
+// brings in, its value clips' layers and manifests among them, each read
+// from the machine's own file system. Two processes
 // that open one path may read different files, as when a render node's
 // copy of a texture's layer is a day older, and then render different
 // scenes: a film of passes from both is an image of neither. So each
@@ -86,8 +87,8 @@ struct ColorConfig {
 
 // The identity of a stage, as above.
 struct StageIdentity {
-  // A digest of each layer the stage used, in the order the stage gives
-  // them.
+  // A digest of each layer the stage used or names through value clips, in
+  // the order ext::usd::UsedLayersOf gives them.
   std::vector<LayerDigest> layers;
   // The configuration its colors convert through.
   ColorConfig color_config;

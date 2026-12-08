@@ -386,8 +386,10 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   has read the settings and the stage's identity. The render node
   opens the stage itself, which may take minutes while the others render
   on, and joins (`kJoin`) with the identity of the stage it opened
-  (`include/umbra/render/stage_identity.h`): each layer it used, by its
-  identifier and the SHA-1 of its contents, as a checkpoint records them,
+  (`include/umbra/render/stage_identity.h`): each layer it used, and each
+  layer and manifest its value clips name, opened or not
+  (`ext::usd::UsedLayersOf`), by its identifier and the SHA-1 of its
+  contents, as a checkpoint records them,
   and the SHA-1 of its OpenColorIO config's text, named by `$OCIO`. The
   coordinator computed its own as it opened the stage, and accepts the
   render node (`kAccepted`) only when the two are the same, the order of

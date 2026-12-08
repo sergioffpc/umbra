@@ -13,6 +13,14 @@
 // prim by prim; a render needs all of them. A session layer is an empty,
 // in-memory layer over the root for edits an application does not save; a
 // render makes none.
+//
+// Value clips are layers too, named by a prim's clip sets (its `clips`
+// metadata) rather than composed: each clip holds time samples of the prim
+// for a span of time, and the clip set's manifest says which attributes the
+// clips sample. OpenUSD opens a clip's layer only when a clipped value is
+// first resolved, so the layers it reports as used depend on what was read
+// before; the layers of a stage's identity cannot, so UsedLayersOf lists
+// the clips each clip set names, opened or not.
 
 #pragma once
 
@@ -51,10 +59,13 @@ enum class Payloads : std::uint8_t {
 [[nodiscard]] std::expected<PXR_NS::UsdStageRefPtr, core::Error> OpenStage(
     const std::string& path, Payloads payloads = Payloads::kLoaded);
 
-// The layers `stage` used, as a digest reads them: each one's file, or its
-// text when no regular file holds it, so that the same stage, opened by a
-// render node's delegate or by its coordinator, gives both the same
-// identity (include/umbra/render/stage_identity.h).
+// Every layer `stage` uses or names through value clips, as a digest reads
+// them: each one's file, or its text when no regular file holds it, so that
+// the same stage, opened by a render node's delegate or by its coordinator,
+// gives both the same identity (include/umbra/render/stage_identity.h). The
+// clip layers and manifests of every clip set are listed whether or not a
+// clipped value was resolved yet, each once; a stage without clips lists
+// the layers OpenUSD reports as used.
 [[nodiscard]] std::vector<UsedLayer> UsedLayersOf(
     const PXR_NS::UsdStage& stage);
 
