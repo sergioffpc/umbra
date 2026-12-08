@@ -14,8 +14,7 @@
 // kernel reports, so that it can be checked on the features of any CPU;
 // cpu_check.cc says how the check runs.
 
-#ifndef UMBRA_APPS_UMBRA_CPU_CHECK_H_
-#define UMBRA_APPS_UMBRA_CPU_CHECK_H_
+#pragma once
 
 #ifdef __aarch64__
 #include <cstddef>
@@ -53,5 +52,3 @@ std::string_view CpuCheckMessage(
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_CPU_CHECK_H_
