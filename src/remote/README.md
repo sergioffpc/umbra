@@ -67,7 +67,12 @@ Public headers (`include/umbra/remote/`):
   and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
 
-Private headers (`src/remote/`): `outbox.h`, what a render node sends on
+Private headers (`src/remote/`): `frame_feeds.h`, the feeds of the frames
+a render node renders, one per product frame, which ask for passes and
+send the partial films; `frame_service.h`, the service of a run's frames
+once the render node has joined, which receives the coordinator's
+messages and goes through the frames on a thread of its own, and the
+heartbeat; `outbox.h`, what a render node sends on
 its one connection, a film at a time, the small messages posted meanwhile
 (block requests, heartbeats) sent between two of its chunks, all of them on
 the outbox's own thread, so that no device waits on a send; `wire.h`, the
