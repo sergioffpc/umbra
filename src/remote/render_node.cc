@@ -115,7 +115,7 @@
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
-#include "umbra/render/frame_summary.h"
+#include "umbra/render/peak_rss.h"
 #include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN

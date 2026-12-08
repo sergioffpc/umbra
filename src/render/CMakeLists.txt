@@ -15,9 +15,9 @@ umbra_add_module(
   denoiser.cc
   display.cc
   frame_rate.cc
-  frame_summary.cc
   hints.cc
   outputs.cc
+  peak_rss.cc
   product_file.cc
   render_vars.cc
   report_json.cc

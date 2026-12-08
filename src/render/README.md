@@ -53,8 +53,7 @@ Public headers (`include/umbra/render/`):
 - `display.h`: `Display`, what shows the products while they render, one
   at a time, which tev implements: fed from the render buffers on a local
   render, and from the coordinator's folded film on a distributed one.
-- `frame_summary.h`: the info lines that sum up a frame and a render of
-  several frames, and the host's peak RSS.
+- `peak_rss.h`: the host's peak RSS, which each frame's figures keep.
 - `stage_identity.h`: what makes two processes render the same scene: a
   digest of each layer of the stage and of the color configuration, which
   a checkpoint records and a coordinator compares with each render node's

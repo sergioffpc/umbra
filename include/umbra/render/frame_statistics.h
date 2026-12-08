@@ -11,17 +11,19 @@
 // timed once, by the core::ProgressPhase that writes its line
 // (include/umbra/core/progress.h), and its time and sizes are kept here as
 // the phase ends: the render delegate's session keeps the load, the sync and
-// the commit, its render pass each product's render and denoise, and
+// the commit, its render pass each product's render, and
 // the caller that writes the products their write. No device touches anything
 // here: a device's figures of a product are read once its render of the product
-// has returned, while it may render the next. The
-// frame's summary line, the render's, and any report all read these
-// figures, so they cannot disagree.
+// has returned, while it may render the next. The coordinator, which
+// denoises and writes the products of a distributed render and its
+// checkpoints, keeps their figures in its own report of the frame
+// (include/umbra/coordinator/frame_report.h), with these structs; the
+// summary line, the report and the hints all read these figures, so they
+// cannot disagree.
 //
 //   LoadStatistics       layers, prims, layer bytes,  once per render
 //                        IO
-//   FrameStatistics      the frame's total and end,   once per frame
-//                        peak RSS
+//   FrameStatistics      the frame's total, peak RSS  once per frame
 //     SyncStatistics     prims, triangles, host-copy bytes
 //       PrimSyncStatistics   syncs, work              per PrimType
 //       DicingStatistics     meshes, work, wall and CPU time, triangles
@@ -32,14 +34,12 @@
 //     ProductStatistics                               once per product
 //       RenderStatistics   samples per pixel, pixels
 //         DeviceRenderStatistics  passes              once per device
-//       DenoiseStatistics  pixels, device             if it denoises
 //       WriteStatistics    files, bytes, vars, channels, compression, IO
-//     CheckpointStatistics  written, bytes            while it rendered
 //
-// The checkpoints of a run (include/umbra/render/checkpoint.h) are written
-// by a thread of their own while the frame renders, so the caller that
-// writes the products keeps theirs in the frame's statistics too, as it
-// ends the frame.
+//   DenoiseStatistics    pixels, device               the coordinator's, per
+//                                                     product it denoises
+//   CheckpointStatistics written, bytes               the coordinator's, per
+//                                                     frame
 //
 // The load and the writes read and write files, so they also keep their IO:
 // the time they spent blocked on it, and the IO umbra caused meanwhile
@@ -384,8 +384,6 @@ struct ProductStatistics {
   std::string file;
   // Its sample passes on every device.
   RenderStatistics render;
-  // None for a product with no denoised var, which is not denoised.
-  std::optional<DenoiseStatistics> denoise;
   // Its file, written by the caller of the session once the frame has
   // rendered.
   WriteStatistics write;
@@ -399,18 +397,12 @@ struct FrameStatistics {
   // The frame's whole time, from the start of its sync to the end of its
   // last write: its phases and what runs between them.
   PhaseTime time{};
-  // When it ended, the end of its last write, from the start of loading the
-  // stage: two frames' ends give the wall time between them, which their
-  // times add up to only when no two frames overlap.
-  PhaseTime end{};
   // The prims that changed, into host copies.
   SyncStatistics sync;
   // The host copies, into every device's memory.
   CommitStatistics commit;
   // One per render product, in the render settings' order.
   std::vector<ProductStatistics> products;
-  // The checkpoints written while it rendered.
-  CheckpointStatistics checkpoints;
   // The host's peak resident set size since umbra started, read once as
   // the frame ends, so never below an earlier frame's.
   std::uint64_t peak_rss_bytes = 0;
