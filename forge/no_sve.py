@@ -7,7 +7,7 @@ SVE, SVE2 or SME instruction outside a function that is selected only at run
 time, after the CPU is found to have the extension. The arm64 image targets
 Armv8.2-A without SVE, which the Apple M1 and the Neoverse N1 lack and
 GitHub's arm64 runners have
-(docs/adr/0059-linux-arm64-is-built-for-armv8-2-a.md): code that uses SVE
+(docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md): code that uses SVE
 unconditionally runs in CI and dies with SIGILL on the M1 or the N1. Files
 of other machines are skipped. Also fails when there is no ELF file at all (a
 wrong path). Needs llvm-objdump, which is told to decode SVE, SVE2, SVE2.1,

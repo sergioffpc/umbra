@@ -3,7 +3,7 @@
 //
 // The check that the CPU runs UMBRA_ARCH, the baseline every build of its
 // target is compiled for (docs/adr/0029-linux-arm64-is-a-native-target.md,
-// docs/adr/0059-linux-arm64-is-built-for-armv8-2-a.md): x86-64-v3 on amd64,
+// docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md): x86-64-v3 on amd64,
 // Armv8.2-A with FP16, DotProd and RCPC on arm64. On a CPU without them,
 // the first instruction past the CPU's features would kill umbra with an
 // illegal instruction, before main and before any message. The check runs

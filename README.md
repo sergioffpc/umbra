@@ -54,11 +54,12 @@ machine's architecture:
 | Platform | CPUs | Devices |
 | --- | --- | --- |
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
-| `linux/arm64` | Apple M1 and later, AWS Graviton4: built with `-mcpu=apple-m1` | CPUs only |
+| `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs only |
 
-The arm64 image needs every feature of the Apple M1's cores: AWS Graviton2
-and Graviton3 and Ampere Altra lack some, and umbra stops on them
-with a fatal error that names what is missing. It has no GPU module: CUDA is
+The arm64 image needs Armv8.2-A with FP16, DotProd and RCPC, which the
+Neoverse N1 has: an older arm64 CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4,
+lacks some, and umbra stops on it with a fatal error that names what is
+missing. It has no GPU module: CUDA is
 not built for arm64, so `umbra devices` lists CPU devices only. Both images
 run natively, never under emulation. The entrypoint is `umbra`, which runs as
 user and group 65532 in `/work`, the directory to mount scenes and outputs

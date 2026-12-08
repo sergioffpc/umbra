@@ -57,7 +57,7 @@ endif()
 #          the half-precision arithmetic, dot products and release-consistent
 #          loads of the Neoverse N1, scheduled for no core in particular, as
 #          -mtune=generic would
-#          (docs/adr/0059-linux-arm64-is-built-for-armv8-2-a.md).
+#          (docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md).
 #
 # UMBRA_ARCH, given to -march, may be set to another target.
 # UMBRA_ARCH_BASELINE is the -march that every CPU of the target runs, the
@@ -75,8 +75,9 @@ else()
 endif()
 set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
     "Target architecture (-march) of every build type")
-# A build tree configured before ADR 0059 cached the arm64 default of then,
+# A build tree configured before ADR 0060 cached the arm64 default of then,
 # apple-m1, a CPU for -mcpu that -march does not take: it takes the default.
+# Delete this once no build tree from before 0.3.0 is left.
 if(UMBRA_ARCH STREQUAL "apple-m1")
   set_property(CACHE UMBRA_ARCH PROPERTY VALUE "${umbra_default_arch}")
 endif()

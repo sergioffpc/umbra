@@ -36,15 +36,16 @@ else()
 endif()
 
 # ISPC tunes the kernels for the CPU it runs on unless --cpu names one, and
-# the layer's -mcpu does not reach it (layers/deps.cmake). On arm64 that CPU
+# the layer's -march does not reach it (layers/deps.cmake). On arm64 that CPU
 # is the build runner's, a Neoverse with SVE, and LLVM puts SVE in the
 # kernels' prologues: a CPU without it, the Apple M1 or a Neoverse N1, dies
 # with SIGILL as denoising starts. ISPC knows no Neoverse and no -march; the
 # Cortex-A78 has the features of umbra's arm64 baseline, Armv8.2-A with FP16,
-# DotProd and RCPC (docs/adr/0059-linux-arm64-is-built-for-armv8-2-a.md),
-# and adds only AES and SHA2, which the kernels do not use. OIDN's ISPC helper extends ISPC_ADDITIONAL_ARGS, so this reaches
-# every kernel. On amd64, OIDN's targets name the ISA of each kernel it
-# dispatches at run time.
+# DotProd and RCPC (docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md),
+# and adds only AES and SHA2, which the kernels do not use. OIDN's ISPC
+# helper extends ISPC_ADDITIONAL_ARGS, so this reaches every kernel. On
+# amd64, OIDN's targets name the ISA of each kernel it dispatches at run
+# time.
 if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
   set(ISPC_ADDITIONAL_ARGS --cpu=cortex-a78 CACHE STRING "")
 endif()

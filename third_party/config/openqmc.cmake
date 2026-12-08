@@ -17,8 +17,8 @@ set(OPENQMC_ENABLE_BINARY OFF CACHE BOOL "")
 
 # The SIMD path follows the compiler's flags: arch.h picks the AVX2 code under
 # the umbra targets' -march=x86-64-v3 on amd64, and the NEON code under their
-# -march=armv8.2-a+fp16+dotprod+rcpc on arm64. Scalar and GPU would instead add OQMC_FORCE_SCALAR
-# to the target's interface, for every consumer.
+# -march=armv8.2-a+fp16+dotprod+rcpc on arm64. Scalar and GPU would instead
+# add OQMC_FORCE_SCALAR to the target's interface, for every consumer.
 if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
   set(OPENQMC_ARCH_TYPE ARM CACHE STRING "")
 else()

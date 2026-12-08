@@ -143,14 +143,16 @@ not supported, and issues that cannot be reproduced inside it are closed.
 Linux on x86-64 and on arm64 are targeted, each built natively, never
 cross-compiled or emulated
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): the build
-machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` (`-march`) on x86-64
-and `apple-m1` (`-mcpu`) on arm64, for umbra and every dependency layer.
-ISPC, which compiles Open Image Denoise's CPU kernels, does not see that
-flag and gets its own CPU on arm64, `--cpu=apple-a14`, the M1's cores
-(`third_party/config/oidn.cmake`). The M1 has no SVE while GitHub's arm64
-runners do, so CI fails when a library of the arm64 deps image uses SVE
-outside the functions it selects at run time after detecting it
-(`python3 -m forge audit --no-sve`).
+machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` on x86-64 and
+`armv8.2-a+fp16+dotprod+rcpc` on arm64, both given to `-march`, for umbra
+and every dependency layer
+([ADR 0060](docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). ISPC,
+which compiles Open Image Denoise's CPU kernels, does not see that flag and
+gets its own CPU on arm64, `--cpu=cortex-a78`, the core with the baseline's
+features (`third_party/config/oidn.cmake`). Neither the baseline nor the
+Apple M1 has SVE while GitHub's arm64 runners do, so CI fails when a
+library of the arm64 deps image uses SVE outside the functions it selects
+at run time after detecting it (`python3 -m forge audit --no-sve`).
 An NVIDIA GPU is optional, on x86-64 only; see [GPU hosts](#gpu-hosts).
 
 [Your first contribution](#your-first-contribution) walks through setting
@@ -282,8 +284,9 @@ the host is set up:
 On a Mac with Apple M1 or later, the devcontainer runs the `linux/arm64`
 image natively, in the Linux virtual machine of Podman, without Rosetta or
 emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md),
-[ADR 0057](docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md)). The devices are CPUs only: Podman's virtual machine has
-no NVIDIA GPU, and Metal does not reach a Linux container.
+[ADR 0060](docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). The
+devices are CPUs only: Podman's virtual machine has no NVIDIA GPU, and
+Metal does not reach a Linux container.
 
 1. Install Podman, and create and start its machine. It runs the containers,
    so give it most of the Mac's cores and memory:
@@ -964,14 +967,17 @@ double focus_distance = 0.0;
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
   mostly glues what they offer together, so it has no benchmarks of its own
-  parts, and unit tests only of the one part it owns beyond the glue: how
-  it presents the diagnostics the libraries report through `core`
+  parts, and unit tests only of the parts it owns beyond the glue: how it
+  presents the diagnostics the libraries report through `core`
   (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), its
   log and progress outputs on stderr, built as the library
   `umbra_app_diagnostics` and tested in `tests/umbra/`
-  (`umbra_app_tests`). A library's test that checks what it logs or
-  reports installs the sinks of `tests/core/diagnostics_capture.h`, since
-  `core` writes nothing without a sink.
+  (`umbra_app_tests`), and its CPU check, which `tests/cpu_check/`
+  (`umbra_cpu_check_tests`) checks on the features of CPUs other than the
+  host's, which no run of the executable can reach. A library's test that
+  checks what it logs or reports installs the sinks of
+  `tests/core/diagnostics_capture.h`, since `core` writes nothing without a
+  sink.
   What only the glue does, the fork of
   `umbra render`'s render node, the signals, the command line and a
   cluster's processes finding each other, is tested end to end, against

@@ -23,7 +23,7 @@
 #   cmake --build <build> --target layer-deps
 
 # The target CPU of every dependency, umbra's own (cmake/UmbraCompiler.cmake,
-# docs/adr/0059-linux-arm64-is-built-for-armv8-2-a.md), by the processor
+# docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md), by the processor
 # the layer is built on: -march=x86-64-v3 on amd64,
 # -march=armv8.2-a+fp16+dotprod+rcpc on arm64.
 # The flag reaches the C, C++ and CUDA host compilers only: ISPC, which
