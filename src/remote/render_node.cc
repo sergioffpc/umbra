@@ -30,7 +30,9 @@
 // 4. Each feed is a BlockFeed, which asks for nothing itself: FrameFeeds
 //    decides, before and after each batch a device takes, whether the
 //    passes at hand, received and not yet taken, have fallen below the
-//    devices that fit the frame, and asks then, one request at a time. The
+//    devices that fit the frame, and asks then, one request at a time: a
+//    device's thread decides under the feeds' lock and posts the request,
+//    which the Outbox's thread sends, so that no device waits on a send. The
 //    feeds of the frame synced ahead, and its partial films' schedules, are
 //    made as its products ask for them while it syncs, and replace the
 //    frame's as it begins; T runs from its commit.
@@ -479,13 +481,11 @@ class FrameFeeds final : public device::ProductPasses {
       asking_ = Asking::kWaiting;
       frame = frame_;
     }
-    if (auto sent = outbox_->Post([frame](cluster::Connection& connection) {
-          return Send(connection, PassRequest{.frame = frame});
-        });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "a block request not sent: {}",
-                      sent.error().message());
-    }
+    // Often on a device's thread, between two batches: the outbox's
+    // thread sends it, so that the device waits on no send.
+    outbox_->Post([frame](cluster::Connection& connection) {
+      return Send(connection, PassRequest{.frame = frame});
+    });
   }
 
   [[nodiscard]] device::PassFeed* UMBRA_NULLABLE
@@ -633,13 +633,9 @@ class FrameFeeds final : public device::ProductPasses {
       const std::scoped_lock lock(mutex_);
       product = {.frame = frame_, .product = static_cast<std::uint32_t>(index)};
     }
-    if (auto sent = outbox_->Post([product](cluster::Connection& connection) {
-          return Send(connection, FilmReady{.product = product});
-        });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "a film not said due: {}",
-                      sent.error().message());
-    }
+    outbox_->Post([product](cluster::Connection& connection) {
+      return Send(connection, FilmReady{.product = product});
+    });
   }
 
   // A film the coordinator let go: its product frame, and what its
@@ -929,7 +925,7 @@ std::string ListOf(std::span<const std::string> paths) {
 // run, having sent its films, cleanly or failing.
 enum class FrameState : std::uint8_t { kRendering, kLeft, kFailed };
 // Posts a heartbeat of `feeds` through `outbox` every kHeartbeatInterval
-// of `clock`, until `stop` is requested; a heartbeat not sent is logged at
+// of `clock`, until `stop` is requested; the outbox logs one not sent at
 // debug only, since the thread that receives finds the connection closed.
 void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
           const Clock& clock) {
@@ -945,14 +941,10 @@ void Beat(const std::stop_token& stop, Outbox& outbox, const FrameFeeds& feeds,
     if (clock() < next) {
       continue;
     }
-    if (auto sent = outbox.Post(
-            [heartbeat = feeds.Heartbeat()](cluster::Connection& connection) {
-              return Send(connection, heartbeat);
-            });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "a heartbeat not sent: {}",
-                      sent.error().message());
-    }
+    outbox.Post(
+        [heartbeat = feeds.Heartbeat()](cluster::Connection& connection) {
+          return Send(connection, heartbeat);
+        });
     next = clock() + kHeartbeatInterval;
   }
 }
@@ -1349,14 +1341,10 @@ class FrameService {
   // Sends `figures` through the outbox, after what it holds.
   void PostFigures(RenderNodeFigures figures) {
     UMBRA_LOG_DEBUG(kCluster, "figures: frame {} sent", figures.frame);
-    if (auto sent = outbox_->Post(
-            [figures = std::move(figures)](cluster::Connection& connection) {
-              return Send(connection, figures);
-            });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "the figures not sent: {}",
-                      sent.error().message());
-    }
+    outbox_->Post(
+        [figures = std::move(figures)](cluster::Connection& connection) {
+          return Send(connection, figures);
+        });
   }
 
   // Renders frame `number`, synced, of `products` products: commits it on
@@ -1380,20 +1368,15 @@ class FrameService {
         std::ranges::count(*committed, DeviceFit::kFits, &DeviceCommit::fit));
     // A commit that cannot be said is the connection's failure, which the
     // calling thread sees and ends the run for: the frame goes on until
-    // then. The message is the post's own: while a film goes, the outbox
-    // sends it later, from the films' thread, once this frame is gone.
-    if (auto sent = outbox_->Post([message =
-                                       CommittedFrame{
-                                           .frame = number,
-                                           .devices = *committed,
-                                           .views = std::move(views),
-                                       }](cluster::Connection& connection) {
-          return Send(connection, message);
-        });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "the commit of frame {} not sent: {}", number,
-                      sent.error().message());
-    }
+    // then. The message is the post's own: the outbox's thread sends it
+    // later, possibly once this frame is gone.
+    outbox_->Post([message = CommittedFrame{
+                       .frame = number,
+                       .devices = *committed,
+                       .views = std::move(views),
+                   }](cluster::Connection& connection) {
+      return Send(connection, message);
+    });
     feeds_->Committed(fit);
     next_ = std::unexpected(
         core::Error(core::ErrorCode::kInternal, "no frame synced ahead"));
@@ -1407,8 +1390,8 @@ class FrameService {
   // thread end it.
   void Leave(const std::string& reason) {
     UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}", reason);
-    PostLeave({.reason = reason, .message = {}, .figures = {}});
     SetState(FrameState::kFailed);
+    PostLeave({.reason = reason, .message = {}, .figures = {}});
   }
 
   // The render failed, for `reason`, as `message` says: the devices have
@@ -1426,8 +1409,8 @@ class FrameService {
       }
     }
     UMBRA_LOG_WARNING(kCluster, "Leaving the run: {}: {}", reason, message);
-    PostLeave({.reason = reason, .message = message, .figures = {}});
     SetState(FrameState::kFailed);
+    PostLeave({.reason = reason, .message = message, .figures = {}});
   }
 
   // Whether the render node leaves the run cleanly, which has not ended.
@@ -1450,24 +1433,23 @@ class FrameService {
       }
       reason = *leaving_;
     }
+    SetState(FrameState::kLeft);
     PostLeave({
         .reason = std::move(reason),
         .message = {},
         .figures = std::move(figures),
     });
-    SetState(FrameState::kLeft);
   }
 
-  // Sends `leave` through the outbox, after what it holds.
+  // Sends `leave` through the outbox, after what it holds. The state says
+  // the render node has left before the leave is posted: the coordinator
+  // closes the connection once it reads it, and the calling thread, which
+  // then finds it closed, must take that close for the end of a leave, not
+  // for a lost coordinator.
   void PostLeave(NodeLeave leave) {
-    if (auto sent = outbox_->Post(
-            [leave = std::move(leave)](cluster::Connection& connection) {
-              return Send(connection, leave);
-            });
-        !sent.has_value()) {
-      UMBRA_LOG_DEBUG(kCluster, "the leave not sent: {}",
-                      sent.error().message());
-    }
+    outbox_->Post([leave = std::move(leave)](cluster::Connection& connection) {
+      return Send(connection, leave);
+    });
   }
 
   // The frames failed, as `message` says: logs it and has the calling

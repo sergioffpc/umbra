@@ -69,7 +69,8 @@ Public headers (`include/umbra/remote/`):
 
 Private headers (`src/remote/`): `outbox.h`, what a render node sends on
 its one connection, a film at a time, the small messages posted meanwhile
-(block requests, heartbeats) sent between two of its chunks; `wire.h`, the
+(block requests, heartbeats) sent between two of its chunks, all of them on
+the outbox's own thread, so that no device waits on a send; `wire.h`, the
 little-endian writer and reader the payloads are built with, which views
 large arrays in place instead of copying them.
 
