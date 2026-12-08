@@ -316,8 +316,8 @@ class ClusterMapRunTest : public testing::Test {
 // split between its devices, of which it sent no figures.
 TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode lost(run.network(), 2, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode lost(run, 2, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -354,7 +354,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
 TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   testing::internal::CaptureStderr();
   CoordinatorRun run(2, 1);
-  FakeRenderNode node(run.network(), 1, 0, "render-01");
+  FakeRenderNode node(run, 1, 0, "render-01");
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
   std::uint32_t folded = 0;

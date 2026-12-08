@@ -330,7 +330,7 @@ struct Merged {
 };
 
 // Takes `product`'s films as the render pass does.
-Merged Merge(Product& product) {
+Merged Take(Product& product) {
   Merged merged;
   for (const device::HostFilm& film : product.films) {
     film.Read([&merged](const device::FilmView& view) {
@@ -354,7 +354,7 @@ Merged Merge(Product& product) {
 // Expects that `product`, of `passes` passes, merged each of them once;
 // takes its films.
 void ExpectEveryPassOnce(Product& product, std::uint32_t passes) {
-  const Merged merged = Merge(product);
+  const Merged merged = Take(product);
   EXPECT_EQ(merged.ranges, (device::PassRanges{{.first = 0, .end = passes}}));
   EXPECT_EQ(merged.passes, passes);
   // The mean of 0 to n − 1.

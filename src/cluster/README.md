@@ -14,8 +14,8 @@ runs over TCP between machines. The tests also run it in memory, in one
 process, with no network: the transport in memory is a test double that
 lives with them, `tests/cluster/in_memory_transport.h`, which the tests of
 `cluster`, `remote` and `coordinator` and the connection benchmark link as
-`umbra_cluster_test_support`. It depends on `core`, and on `ext::sodium` for the token's
-HMAC-SHA-256 and random nonces.
+`umbra_cluster_test_support`. It depends on `core`, and on `ext::sodium`
+for the token's HMAC-SHA-256 and random nonces.
 
 Public headers (`include/umbra/cluster/`):
 

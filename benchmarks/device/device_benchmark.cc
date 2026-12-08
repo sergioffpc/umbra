@@ -22,9 +22,10 @@
 // checkpoint; without, as it does for a display. The films are written and
 // the render buffers allocated and touched before the timed loop, so a
 // merge reads memory that is already mapped. A take empties each film it
-// merges, so each iteration first hands every film its passes back, which
-// copies no byte of it (HostFilm::Write with nothing to write), and the
-// merge then reads the same means again. It reports the time per
+// merges of its passes, leaving its means, so each iteration first hands
+// every film its passes back, untimed, which copies no byte of it
+// (HostFilm::Write with nothing to write), and the take then reads the
+// same means again. It reports the time per
 // merge, the bytes of films read per second, and that rate's share of a
 // memcpy over the same films into the same buffers: the roofline.
 //
@@ -135,24 +136,27 @@ void BM_TakeFilms(benchmark::State& state) {
       .vars = vars,
   };
 
-  const auto start = std::chrono::steady_clock::now();
   // Hands each film its passes back, its means as they are.
   const auto unchanged = [](std::span<float>) {
     return std::expected<void, core::Error>();
   };
+  // The time the takes took, without the hand-backs.
+  std::chrono::duration<double> loop{0.0};
   for (auto _ : state) {
+    state.PauseTiming();
     for (std::uint32_t index = 0; index < count; ++index) {
       benchmark::DoNotOptimize(
           films[index].Write(layout, held[index], unchanged).has_value());
     }
+    state.ResumeTiming();
+    const auto start = std::chrono::steady_clock::now();
     PassRanges ranges;
     std::uint64_t merged =
         TakeFilms(films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
+    loop += std::chrono::steady_clock::now() - start;
   }
-  const std::chrono::duration<double> loop =
-      std::chrono::steady_clock::now() - start;
 
   // The roofline: the same films copied into the same buffers. A film's
   // means are read under its lock, as the merge reads them.

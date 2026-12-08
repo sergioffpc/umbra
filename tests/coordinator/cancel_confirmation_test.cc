@@ -283,7 +283,7 @@ TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
   const StderrFile logged;
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      CheckpointedBy(control, directory));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -313,7 +313,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   const StderrFile logged;
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      CheckpointedBy(control, directory));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));

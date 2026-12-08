@@ -92,10 +92,10 @@ TEST_F(FilmIntervalTest, TheCostSumsTheSmoothedCostOfEachProduct) {
 // first film on.
 TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
   CoordinatorRun run(1000, 1);
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
-  FakeRenderNode second(run.network(), 1, 0, "render-02");
-  FakeRenderNode third(run.network(), 1, 0, "render-03");
-  FakeRenderNode fourth(run.network(), 1, 0, "render-04");
+  FakeRenderNode first(run, 1, 0, "render-01");
+  FakeRenderNode second(run, 1, 0, "render-02");
+  FakeRenderNode third(run, 1, 0, "render-03");
+  FakeRenderNode fourth(run, 1, 0, "render-04");
   for (FakeRenderNode* const node : {&first, &second, &third, &fourth}) {
     ASSERT_TRUE(node->Join().has_value());
     ASSERT_EQ(node->AwaitFrame(), 0U);
@@ -115,7 +115,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewTenthsAmongFourRenderNodesSettleAtTwelve) {
 // render node stays at the shortest, 1 s.
 TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
   CoordinatorRun run(1000, 1);
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
@@ -135,7 +135,7 @@ TEST_F(FilmIntervalTest, FilmsOfAFewMillisecondsStayAtOneSecond) {
 // of one frame, with fewer render nodes as its remedy.
 TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
   CoordinatorRun run(4, 1);
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
@@ -177,7 +177,7 @@ TEST_F(FilmIntervalTest, FilmsBeyondTheBudgetAreHeldAtSixtyWithAHint) {
 // frame's figures still say so, and the run ends with the hint.
 TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode node(run.network(), 2);
+  FakeRenderNode node(run, 2);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
@@ -206,7 +206,7 @@ TEST_F(FilmIntervalTest, ALastFilmBeyondTheBudgetStillEndsWithTheHint) {
 // N doubles, and so does its T; as that one leaves, its T is 3 s again.
 TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   CoordinatorRun run(1000, 1);
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  FakeRenderNode first(run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   remote::PassBlock block = first.AskProduct(0);
@@ -216,7 +216,7 @@ TEST_F(FilmIntervalTest, TIsChosenAgainAsRenderNodesJoinAndLeave) {
   EXPECT_NEAR(block.film_interval.count(), 3.0, kNear);
 
   // No film comes between: the join and the leave alone choose T again.
-  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  FakeRenderNode second(run, 1, 0, "render-02");
   ASSERT_TRUE(second.Join().has_value());
   ASSERT_EQ(second.AwaitFrame(), 0U);
   EXPECT_NEAR(first.AskProduct(0).film_interval.count(), 6.0, kNear);
