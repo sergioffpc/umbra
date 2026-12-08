@@ -53,9 +53,10 @@ endif()
 # runs on:
 #
 #   amd64  -march=x86-64-v3: the ISA level with AVX2, FMA and BMI2;
-#   arm64  -mcpu=apple-m2: the M2's ISA, Armv8.6-A with the extensions of its
-#          cores (FP16, DotProd, BF16, I8MM, SHA3 and AES among them), and
-#          its scheduling model, as -mtune would.
+#   arm64  -mcpu=apple-m1: the M1's ISA, Armv8.4-A with most of Armv8.5-A
+#          and the extensions of its cores (FP16, DotProd, FRINT, SHA3 and
+#          AES among them), and its scheduling model, as -mtune would
+#          (docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md).
 #
 # UMBRA_ARCH_FLAG is the flag that takes UMBRA_ARCH. UMBRA_ARCH_BASELINE is
 # the value of that flag that every CPU of the target runs, the one the CPU
@@ -67,7 +68,7 @@ if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
   set(UMBRA_ARCH_FLAG -mcpu)
   set(UMBRA_ARCH_BASELINE generic)
-  set(umbra_default_arch apple-m2)
+  set(umbra_default_arch apple-m1)
 else()
   message(FATAL_ERROR
           "umbra targets x86_64 and aarch64 only (found "

@@ -11,7 +11,7 @@
 # of a cluster to each other: HMAC-SHA-256, a comparison in constant time,
 # and random bytes from the operating system. It is built whole, as a shared
 # library only, like every library of the layer: a Release build for umbra's
-# target CPU, x86-64-v3 on amd64 and apple-m2 on arm64, which still picks
+# target CPU, x86-64-v3 on amd64 and apple-m1 on arm64, which still picks
 # its SIMD implementations at run time. Setting CFLAGS replaces the
 # optimization libsodium chooses when none are given, so they carry its
 # default, -O3. It depends on no other library, so it needs no RUNPATH.

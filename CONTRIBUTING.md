@@ -14,7 +14,7 @@ are written in English.
 
 ## Your first contribution
 
-These steps work on any Linux x86-64 host, and on a Mac with Apple M2 or
+These steps work on any Linux x86-64 host, and on a Mac with Apple M1 or
 later through Podman's Linux machine (see [Apple silicon](#apple-silicon));
 a GPU and a display are optional. Each step links to the reference section
 that explains it in full.
@@ -144,10 +144,10 @@ Linux on x86-64 and on arm64 are targeted, each built natively, never
 cross-compiled or emulated
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): the build
 machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` (`-march`) on x86-64
-and `apple-m2` (`-mcpu`) on arm64, for umbra and every dependency layer.
+and `apple-m1` (`-mcpu`) on arm64, for umbra and every dependency layer.
 ISPC, which compiles Open Image Denoise's CPU kernels, does not see that
-flag and gets its own CPU on arm64, `--cpu=apple-a15`, the M2's cores
-(`third_party/config/oidn.cmake`). The M2 has no SVE while GitHub's arm64
+flag and gets its own CPU on arm64, `--cpu=apple-a14`, the M1's cores
+(`third_party/config/oidn.cmake`). The M1 has no SVE while GitHub's arm64
 runners do, so CI fails when a library of the arm64 deps image uses SVE
 outside the functions it selects at run time after detecting it
 (`python3 -m forge audit --no-sve`).
@@ -279,11 +279,10 @@ the host is set up:
 
 ### Apple silicon
 
-On a Mac with Apple M2 or later, the devcontainer runs the `linux/arm64`
+On a Mac with Apple M1 or later, the devcontainer runs the `linux/arm64`
 image natively, in the Linux virtual machine of Podman, without Rosetta or
-emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)).
-Apple M1 lacks features of that baseline, and umbra stops on it with a fatal
-error that names them. The devices are CPUs only: Podman's virtual machine has
+emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md),
+[ADR 0057](docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md)). The devices are CPUs only: Podman's virtual machine has
 no NVIDIA GPU, and Metal does not reach a Linux container.
 
 1. Install Podman, and create and start its machine. It runs the containers,

@@ -8,7 +8,7 @@
 //
 //   kill -USR1 <pid>          # or pkill -USR1 -x umbra
 //
-//   umbra 0.1.0 (Release, apple-m2): stacks of 14 threads on SIGUSR1, ...
+//   umbra 0.1.0 (Release, apple-m1): stacks of 14 threads on SIGUSR1, ...
 //   thread 4242 (umbra):
 //     #0 0xffff8a1b2c3c (/usr/lib/libc.so.6+0x8c3c) __futex_wait+0x1c
 //     #1 0xaaaab1c2d3e3 (/opt/umbra/bin/umbra+0x1d3e3)

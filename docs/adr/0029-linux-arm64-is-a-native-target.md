@@ -1,5 +1,9 @@
 # linux/arm64 is a native target, tuned to the Apple M2
 
+This decision is revised by docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md,
+under which `linux/arm64` is built with `-mcpu=apple-m1` and the Apple M1 is
+supported.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md, under
 which the release image is `linux/amd64` only. umbra gains a second target,
 `linux/arm64`, built and tested natively beside `linux/amd64`. The use case
