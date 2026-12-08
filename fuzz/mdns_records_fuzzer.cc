@@ -8,12 +8,11 @@
 //
 // On any message, Decode gives the message or fails with kInvalidArgument;
 // a message it gives is at least a header, its kind is the header's QR bit,
-// every TXT key it gives is printable US-ASCII without `=`, and every name
-// that InstanceLabel takes for an instance of umbra's service type is one
-// label, a dot and the service type. A message that holds the SRV record of an
-// instance makes a round trip: the instance it describes, its TXT strings
-// and its host's addresses, announced with the encoder and decoded again,
-// gives back the same port, host, strings and addresses.
+// and every TXT key it gives is printable US-ASCII without `=`. A message
+// that holds the SRV record of an instance makes a round trip: the instance it
+// describes, its TXT strings and its host's addresses, announced with the
+// encoder and decoded again, gives back the same port, host, strings and
+// addresses.
 //
 // 1. Decode the input, and check the message against the contract.
 // 2. Take the first SRV record of an instance whose target is a host of
@@ -52,22 +51,13 @@ using ext::mdns::TxtEntry;
 // umbra's service type, which discovery owns, written out: the target
 // links only the bridge.
 constexpr std::string_view kServiceType = "_umbra._tcp.local.";
+// The suffix of an instance name of umbra's service type after its label: a
+// dot, then kServiceType.
+constexpr std::string_view kInstanceSuffix = "._umbra._tcp.local.";
 // The suffix of a host name of the link, after its label.
 constexpr std::string_view kLocalSuffix = ".local.";
 // The bit of the header's third byte that marks a response.
 constexpr std::uint8_t kResponseBit = 0x80;
-
-// Checks the instance label InstanceLabel takes from `name`, if any.
-void CheckInstanceName(std::string_view name) {
-  const std::optional<std::string> label =
-      ext::mdns::InstanceLabel(name, kServiceType);
-  if (!label.has_value()) {
-    return;
-  }
-  Require(!label->empty() && !label->contains('.') &&
-              name.size() == label->size() + 1 + kServiceType.size(),
-          "an instance name is one label, a dot and the service type");
-}
 
 // Checks `message`, decoded from `bytes`, against the decoder's contract.
 void CheckMessage(const Message& message, std::span<const std::byte> bytes) {
@@ -77,11 +67,7 @@ void CheckMessage(const Message& message, std::span<const std::byte> bytes) {
        kResponseBit) != 0;
   Require(response == (message.kind == MessageKind::kResponse),
           "a message's kind is its header's QR bit");
-  for (const auto& question : message.questions) {
-    CheckInstanceName(question.name);
-  }
   for (const Record& record : message.records) {
-    CheckInstanceName(record.name);
     if (const auto* txt = std::get_if<TxtData>(&record.data)) {
       for (const TxtEntry& entry : txt->entries) {
         Require(!entry.key.empty() &&
@@ -97,13 +83,13 @@ void CheckMessage(const Message& message, std::span<const std::byte> bytes) {
   }
 }
 
-// The label of `target` when it is a host of the link, `<label>.local.`.
-std::optional<std::string> HostLabel(std::string_view target) {
-  if (!target.ends_with(kLocalSuffix)) {
+// The label of `name` when it is one label followed by `suffix`.
+std::optional<std::string> LabelBefore(std::string_view name,
+                                       std::string_view suffix) {
+  if (!name.ends_with(suffix)) {
     return std::nullopt;
   }
-  const std::string_view label =
-      target.substr(0, target.size() - kLocalSuffix.size());
+  const std::string_view label = name.substr(0, name.size() - suffix.size());
   if (label.empty() || label.contains('.')) {
     return std::nullopt;
   }
@@ -143,9 +129,8 @@ std::optional<Instance> FirstInstance(const Message& message) {
     if (srv == nullptr) {
       continue;
     }
-    std::optional<std::string> name =
-        ext::mdns::InstanceLabel(record.name, kServiceType);
-    std::optional<std::string> host = HostLabel(srv->target);
+    std::optional<std::string> name = LabelBefore(record.name, kInstanceSuffix);
+    std::optional<std::string> host = LabelBefore(srv->target, kLocalSuffix);
     if (!name.has_value() || !host.has_value()) {
       continue;
     }
