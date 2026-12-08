@@ -39,7 +39,8 @@ umbra_add_test(
 # The render nodes the tests play run over cluster's transport in memory,
 # and send their films whole.
 target_link_libraries(umbra_coordinator_tests PRIVATE
-                      umbra_cluster_test_support umbra_remote_test_support)
+                      umbra_cluster_test_support umbra_core_test_support
+                      umbra_remote_test_support)
 # OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
 find_package(pxr CONFIG REQUIRED)
 target_link_libraries(umbra_coordinator_tests PRIVATE work)

@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 
+#include "diagnostics_capture.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
@@ -121,9 +122,8 @@ TEST(InMemoryTransportTest, GivesEachRenderNodeItsOwnSession) {
 // the refused one took none.
 TEST(InMemoryTransportTest, AcceptsARenderNodeAfterRefusingOne) {
   InMemoryNetwork network;
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto refused = network.ConnectAs(kCoordinator, OtherCommit());
-  testing::internal::GetCapturedStderr();
   ASSERT_FALSE(refused.has_value());
 
   const auto render_node = network.Connect(kCoordinator);
@@ -157,9 +157,9 @@ TEST(InMemoryTransportTest, PairsARenderNodeOfItsBuild) {
 // warns, naming both.
 TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
   InMemoryNetwork network;
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node = network.ConnectAs(kCoordinator, OtherCommit());
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
@@ -180,9 +180,9 @@ TEST(InMemoryTransportTest, RefusesARenderNodeOfAnotherBuild) {
 // build.
 TEST(InMemoryTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   InMemoryNetwork network(OtherVersion());
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node = network.Connect(kCoordinator);
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);

@@ -87,17 +87,13 @@ class NoPasses final : public device::ProductPasses,
   void AfterHandOver() override {}
 };
 
-// Configures the log to show warnings and errors only, and initializes
-// the libraries a session uses, as umbra does at startup; once per
-// process.
+// Sets the log's thresholds to warnings and errors, as umbra -q does, and
+// initializes the libraries a session uses, as umbra does at startup;
+// once per process. No log sink is installed, so nothing is written.
 std::expected<void, core::Error> Initialize() {
   static const std::expected<void, core::Error> initialized =
       []() -> std::expected<void, core::Error> {
-    if (auto configured =
-            core::ConfigureLogging(core::LogFilter(core::LogLevel::kWarning));
-        !configured.has_value()) {
-      return configured;
-    }
+    core::SetLogFilter(core::LogFilter(core::LogLevel::kWarning));
     return ext::ocio::Initialize()
         .and_then(ext::oiio::Initialize)
         .and_then(ext::oidn::Initialize)

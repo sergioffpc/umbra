@@ -19,7 +19,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::ext::oidn {
 
 // Initializes Open Image Denoise for the process: logs its version at debug.
-// Call it once at startup, after core::ConfigureLogging. It creates no
+// Call it once at startup, after core::SetLogSink. It creates no
 // device: the render delegate creates one only for a product that has a
 // denoised var. It cannot fail; the result keeps the bridges'
 // common signature.

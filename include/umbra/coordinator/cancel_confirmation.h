@@ -38,12 +38,13 @@
 // nothing is pending: a suspend is never turned into a cancel, and the
 // handler itself says that the run already stops.
 //
-// The prompt. On a terminal whose progress line is drawn in place, the
-// line ends with the countdown, "| Ctrl-C again within 3 s to cancel",
-// redrawn as the seconds pass (core::SetProgressSuffix), so that the log
-// lines written meanwhile cannot scroll it away; it goes when the cancel is
-// no longer pending. Elsewhere, in a log or a pipe, or with -q, one line
-// says the same once.
+// The prompt. While a cancel is pending, its countdown, "Ctrl-C again
+// within 3 s to cancel", is the progress notice (core::SetProgressNotice),
+// set again as the seconds pass and taken away when the cancel is no
+// longer pending, so that the app keeps it in view: on a terminal it ends
+// the progress line, where the log lines written meanwhile cannot scroll
+// it away; elsewhere, in a log or a pipe, one line says the same once
+// (apps/umbra/progress_output.h).
 
 #pragma once
 
@@ -88,7 +89,7 @@ class CancelConfirmation {
   CancelConfirmation& operator=(const CancelConfirmation&) = delete;
   CancelConfirmation(CancelConfirmation&&) = delete;
   CancelConfirmation& operator=(CancelConfirmation&&) = delete;
-  // Takes the countdown off the progress line, if it is there.
+  // Takes the prompt away, if one is shown.
   ~CancelConfirmation();
 
   // Takes the interrupts `control` counted since the last look, at `now`
@@ -100,11 +101,10 @@ class CancelConfirmation {
                    std::chrono::steady_clock::time_point now);
 
  private:
-  // Shows the prompt of a cancel pending with `left` to go: on the
-  // progress line, redrawn when its seconds change, or as one log line the
-  // first time.
+  // Shows the prompt of a cancel pending with `left` to go, as the progress
+  // notice, set again when its seconds change.
   void Prompt(std::chrono::steady_clock::duration left);
-  // Ends the pending cancel, and takes its countdown off the progress line.
+  // Ends the pending cancel, and takes its prompt away.
   void Withdraw();
 
   // The interrupts seen by the last look, as RunControl counts them.

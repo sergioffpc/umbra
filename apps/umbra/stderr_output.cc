@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The stderr writer the logger and the progress reporter share, which keeps
-// the progress line on the terminal's last line. Its contract: see
-// src/core/stderr_output.h.
+// The stderr writer the log and progress outputs share, which keeps the
+// progress line on the terminal's last line. Its contract: see
+// apps/umbra/stderr_output.h.
 //
 // 1. One mutex orders every write to stderr that the progress line may
 //    affect, and the line shown is kept under it.
@@ -44,7 +44,7 @@
 
 #include "umbra/core/safety.h"
 
-namespace umbra::core::internal {
+namespace umbra::diagnostics {
 namespace {
 
 // Moves the cursor to the start of the line.
@@ -225,4 +225,4 @@ void EndProgressLine(std::string_view line) { Shown().End(line); }
 
 void SetProgressSuffix(std::string_view suffix) { Shown().SetSuffix(suffix); }
 
-}  // namespace umbra::core::internal
+}  // namespace umbra::diagnostics

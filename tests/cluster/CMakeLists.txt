@@ -25,7 +25,8 @@ umbra_add_test(
   token_test.cc
   DEPENDS
   cluster)
-target_link_libraries(umbra_cluster_tests PRIVATE umbra_cluster_test_support)
+target_link_libraries(umbra_cluster_tests PRIVATE umbra_cluster_test_support
+                      umbra_core_test_support)
 # The steps of the token's exchange, src/cluster/authentication.h, which the
 # tests run by hand.
 target_include_directories(umbra_cluster_tests PRIVATE

@@ -83,8 +83,7 @@ endfunction()
 # The parts of core the parsers use: errors and the log.
 add_library(umbra_fuzz_core STATIC
   "${PROJECT_SOURCE_DIR}/src/core/error.cc"
-  "${PROJECT_SOURCE_DIR}/src/core/log.cc"
-  "${PROJECT_SOURCE_DIR}/src/core/stderr_output.cc")
+  "${PROJECT_SOURCE_DIR}/src/core/log.cc")
 umbra_apply_fuzz_settings(umbra_fuzz_core)
 
 # The sources of each parser.

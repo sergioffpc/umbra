@@ -33,6 +33,7 @@
 #include <string_view>
 #include <utility>
 
+#include "diagnostics_capture.h"
 #include "faulty_change_sets.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -942,30 +943,13 @@ TEST_F(LightCheckTest, FailsALightStillHeldPastItsCount) {
       "light 0: still held, and its id is not below their count, 0");
 }
 
-// Logs every component at trace while it lives, and at the default
-// thresholds again once destroyed, whatever the test did in between.
-class TraceLogging {
- public:
-  TraceLogging() {
-    EXPECT_TRUE(core::ConfigureLogging(core::LogFilter(core::LogLevel::kTrace))
-                    .has_value());
-  }
-  TraceLogging(const TraceLogging&) = delete;
-  TraceLogging& operator=(const TraceLogging&) = delete;
-  TraceLogging(TraceLogging&&) = delete;
-  TraceLogging& operator=(TraceLogging&&) = delete;
-  ~TraceLogging() {
-    EXPECT_TRUE(core::ConfigureLogging(core::LogFilter()).has_value());
-  }
-};
-
 // With the device's debug and trace messages on, a check of change sets
 // that add, update and remove prims of every kind passes as without them,
 // and logs each change set it checks, the prims it removes by the paths
 // it held, and that it found it consistent.
 TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
-  ::testing::internal::CaptureStderr();
-  std::optional<TraceLogging> logging(std::in_place);
+  std::optional<core::testing::LogCapture> logging(
+      std::in_place, core::LogFilter(core::LogLevel::kTrace));
   const auto quad = Add(QuadPrototype());
   const std::array<Texture, 1> textures = {
       Texture{.id = TextureId{0}, .file = "/a.exr", .color_space = "ACEScg"}};
@@ -1010,8 +994,8 @@ TEST_F(PrimCheckTest, LogsWhatItChecksAtTrace) {
   removal.cameras.removed = removed_cameras;
   removal.textures.removed = removed_textures;
   const auto removed = check_.Check(removal);
+  const std::string lines = logging->Text();
   logging.reset();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
   ExpectPassed(quad);
   ExpectPassed(checked);
   ExpectPassed(removed);

@@ -45,6 +45,7 @@
 #include "device_listing.h"
 #include "devices.h"
 #include "node_stage.h"
+#include "progress_output.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
@@ -52,7 +53,6 @@
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
-#include "umbra/core/progress.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
 #include "umbra/device/device.h"
@@ -453,7 +453,7 @@ int ServeForkedRenderNode(std::string_view devices,
   }
   // Its coordinator shows the run's progress, on the same terminal: the
   // render node's own lines would only repeat it.
-  core::ConfigureProgress(core::ProgressDisplay::kHidden);
+  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
   core::NameThreadPoolWorkers();
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());

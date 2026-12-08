@@ -42,6 +42,7 @@
 #include <thread>
 #include <utility>
 
+#include "diagnostics_capture.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/token.h"
@@ -388,10 +389,10 @@ TEST(TcpTransportTest, ListensOnTheLoopbackTooWhenGivenAnotherAddress) {
 TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
   const auto listener = OpenListener();
   ASSERT_NE(listener, nullptr);
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   auto render_node = Dial(listener->port(), OtherCommit());
   const bool has_accepted = HasAcceptedWhile(*listener, render_node);
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -410,10 +411,10 @@ TEST(TcpTransportTest, RefusesARenderNodeOfAnotherBuild) {
 TEST(TcpTransportTest, IsRefusedByACoordinatorOfAnotherBuild) {
   const auto listener = OpenListener(OtherCommit());
   ASSERT_NE(listener, nullptr);
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   auto render_node = Dial(listener->port());
   const bool has_accepted = HasAcceptedWhile(*listener, render_node);
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_TRUE(IsReadyInTime(render_node));
   const auto link = render_node.get();
@@ -447,9 +448,9 @@ TEST(TcpTransportTest, RefusesPeersThatCloseOrSendGarbage) {
   halfway.Close();
   ASSERT_TRUE(garbage.HasWritten(kGarbage));
 
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   ExpectAcceptsARenderNode(*listener);
-  const std::string warnings = testing::internal::GetCapturedStderr();
+  const std::string warnings = logged.Text();
   // One warning of a refused connection per peer.
   std::size_t refusals = 0;
   for (std::size_t at = warnings.find("refused"); at != std::string::npos;
@@ -504,11 +505,10 @@ TEST(TcpTransportTest, ProvesTheClusterToken) {
       TcpListener::Open({.address = kLoopback, .port = 0}, TokenOf(kToken));
   ASSERT_TRUE(listener.has_value()) << listener.error().message();
 
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   auto stranger = Dial((*listener)->port(), ThisBuild(),
                        TokenOf("d41d8cd98f00b204e9800998ecf8427e"));
   const bool has_accepted_stranger = HasAcceptedWhile(**listener, stranger);
-  testing::internal::GetCapturedStderr();
   ASSERT_TRUE(IsReadyInTime(stranger));
   const auto refused = stranger.get();
   ASSERT_FALSE(refused.has_value());

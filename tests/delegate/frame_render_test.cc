@@ -45,6 +45,7 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
@@ -799,6 +800,7 @@ TEST(FramePipelineDeathTest, AFrameAddedBeforeTheOneBeforeIsFinishedAborts) {
 
   EXPECT_DEATH(
       {
+        const core::testing::LogToStderr said;
         FramePipeline pipeline(devices);
         frames.Add(pipeline, 0);
         frames.Add(pipeline, 1);

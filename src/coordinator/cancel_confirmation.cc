@@ -10,8 +10,8 @@
 // 3. A pending cancel whose deadline has passed lapses first.
 // 4. Then a new interrupt confirms a pending cancel, or starts one; two at
 //    once confirm each other.
-// 5. A pending cancel shows its prompt, redrawn only when its text
-//    changes.
+// 5. A pending cancel sets its prompt as the progress notice, again only
+//    when its text changes.
 
 #include "umbra/coordinator/cancel_confirmation.h"
 
@@ -21,7 +21,6 @@
 #include <string>
 #include <utility>
 
-#include "umbra/core/log.h"
 #include "umbra/core/progress.h"
 #include "umbra/render/checkpoint.h"
 
@@ -69,18 +68,14 @@ void CancelConfirmation::Prompt(std::chrono::steady_clock::duration left) {
   if (prompt == shown_) {
     return;
   }
-  if (core::IsProgressLineDrawn()) {
-    core::SetProgressSuffix(prompt);
-  } else if (shown_.empty()) {
-    UMBRA_LOG_INFO(kCluster, "{}", prompt);
-  }
+  core::SetProgressNotice(prompt);
   shown_ = std::move(prompt);
 }
 
 void CancelConfirmation::Withdraw() {
   deadline_.reset();
-  if (!shown_.empty() && core::IsProgressLineDrawn()) {
-    core::SetProgressSuffix({});
+  if (!shown_.empty()) {
+    core::SetProgressNotice({});
   }
   shown_.clear();
 }

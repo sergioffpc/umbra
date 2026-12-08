@@ -23,7 +23,7 @@ namespace umbra::ext::opensubdiv {
 
 // Initializes OpenSubdiv for the process: routes its errors and warnings into
 // umbra's log and logs its version at debug. Call it once at startup, after
-// core::ConfigureLogging and before any mesh syncs, since the callbacks it
+// core::SetLogSink and before any mesh syncs, since the callbacks it
 // installs are global to OpenSubdiv. It cannot fail; the result
 // keeps the bridges' common signature.
 [[nodiscard]] std::expected<void, core::Error> Initialize();

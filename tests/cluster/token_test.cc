@@ -27,6 +27,7 @@
 #include <utility>
 
 #include "authentication.h"
+#include "diagnostics_capture.h"
 #include "handshake.h"
 #include "in_memory_transport.h"
 #include "umbra/cluster/message.h"
@@ -129,10 +130,10 @@ TEST(ClusterTokenTest, JoinsWithoutATokenOnEitherEnd) {
 // tokens differ, and the coordinator warns that the proof is wrong.
 TEST(ClusterTokenTest, RefusesAWrongToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node =
       network.ConnectHolding(kCoordinator, TokenOf(kOtherTokenText));
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
@@ -148,9 +149,9 @@ TEST(ClusterTokenTest, RefusesAWrongToken) {
 // the render node says how to set it.
 TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node = network.ConnectHolding(kCoordinator, std::nullopt);
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
@@ -169,10 +170,10 @@ TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
 // The coordinator refuses it too, and says why.
 TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
   InMemoryNetwork network;
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node =
       network.ConnectHolding(kCoordinator, TokenOf(kTokenText));
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);

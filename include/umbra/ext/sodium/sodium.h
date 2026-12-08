@@ -58,7 +58,7 @@ using HmacSha256Tag = std::array<std::byte, kHmacSha256Bytes>;
 // Initializes libsodium for the process: picks its fastest implementations
 // for this CPU and opens the system's random generator, then logs its
 // version at debug. Fails with kUnavailable when libsodium cannot start.
-// Call it once at startup, after core::ConfigureLogging, before any other
+// Call it once at startup, after core::SetLogSink, before any other
 // function here.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 

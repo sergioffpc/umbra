@@ -11,8 +11,13 @@ Public headers (`include/umbra/core/`):
   and compiler of the binary, generated on every build.
 - `error.h`: the `[[nodiscard]]` error type, returned as
   `std::expected<T, Error>`.
-- `log.h`: the diagnostics on stderr, filtered by level per component, and
-  the `UMBRA_LOG_*` macros (see `docs/adr/0002-cli-diagnostics-on-stderr.md`).
+- `log.h`: the messages the libraries log, at a level and from a
+  component, filtered by level per component, and the `UMBRA_LOG_*` macros,
+  which format a message only when its level is enabled; each enabled
+  message goes, unformatted, to the sink installed at run time, and
+  nowhere without one (see
+  `docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md`). How
+  the user sees them is `apps/umbra`'s.
 - `log_hook.h`: a log through a function handed over at run time, and the
   threshold it applies, header-only: the GPU module and the bridges linked
   into it, which link no umbra module, log through umbra's diagnostics with
@@ -22,12 +27,13 @@ Public headers (`include/umbra/core/`):
 - `lazy_format.h`: a format string and its arguments, formatted only when
   asked, header-only for the same bridges: they take the message of a
   call's error this way, so that a call that succeeds formats nothing.
-- `progress.h`: the progress of each phase of umbra's work on stderr, in
-  place on a terminal and at every 10% otherwise, counted from any thread
-  without allocating or locking, and the one measurement of each phase's
-  time, which its "done." line shows with the phase's sizes; and a
-  transient suffix that ends the line drawn in place, whichever phase
-  draws it, as a cancel's countdown.
+- `progress.h`: the progress of each phase of umbra's work, counted from
+  any thread without allocating or locking, and the one measurement of
+  each phase's time, reported with the phase's sizes when it finishes; the
+  phase reports its begin and end to the sink installed at run time, which
+  reads its counters meanwhile, and only times itself without one. A
+  notice that must stay in view, as a cancel's countdown, goes to the same
+  sink. How the user sees them is `apps/umbra`'s.
 - `io_wait.h`: the time a phase spent blocked on IO, from the pressure stall
   information of umbra's cgroup v2, and the major faults and bytes umbra
   read and wrote, from `getrusage`, each read as the phase starts and ends.

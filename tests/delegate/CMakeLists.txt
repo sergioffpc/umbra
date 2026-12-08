@@ -26,7 +26,8 @@ umbra_add_test(
 target_include_directories(umbra_delegate_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")
 umbra_see_headers(umbra_delegate_tests PRIVATE delegate)
-target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU)
+target_link_libraries(umbra_delegate_tests PRIVATE OpenSubdiv::osdCPU
+                      umbra_core_test_support)
 
 # The render end to end, through the public Session on a CPU device, the
 # products it commits against those the coordinator converts from what
@@ -56,6 +57,8 @@ target_link_libraries(umbra_delegate_session_tests PRIVATE work)
 # OpenUSD's Sdf and Usd, through which the tests edit a stage between frames,
 # and whose headers need RTTI: the tests are built as the delegate is.
 target_link_libraries(umbra_delegate_session_tests PRIVATE sdf usd)
+target_link_libraries(umbra_delegate_session_tests PRIVATE
+                      umbra_core_test_support)
 umbra_enable_exceptions(umbra_delegate_session_tests)
 target_include_directories(umbra_delegate_session_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/src/delegate")

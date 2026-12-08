@@ -45,7 +45,7 @@ namespace umbra::ext::oiio {
 
 // Initializes OpenImageIO for the process: parallel loops on oneTBB, no
 // OpenEXR thread pool, and its version logged at debug. Call it once at
-// startup, after core::ConfigureLogging. Fails with kUnavailable when
+// startup, after core::SetLogSink. Fails with kUnavailable when
 // OpenImageIO rejects a setting.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
