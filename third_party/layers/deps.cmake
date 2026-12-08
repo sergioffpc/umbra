@@ -35,14 +35,12 @@
 # UMBRA_DEPS_PROCESSOR, for the options that differ: an initial cache runs
 # before its project knows CMAKE_SYSTEM_PROCESSOR.
 #
-# arm64 has no GPU: the dependencies are built without CUDA there, and
-# umbra_deps_cuda is off.
+# The dependencies with CUDA code are built with it on both architectures:
+# the GPU module is (docs/adr/0062-gpu-devices-on-both-architectures.md).
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
   set(umbra_deps_arch_flag -march=x86-64-v3)
-  set(umbra_deps_cuda ON)
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
   set(umbra_deps_arch_flag -march=armv8.2-a+fp16+dotprod+rcpc)
-  set(umbra_deps_cuda OFF)
 else()
   message(FATAL_ERROR
           "the deps layer targets x86_64 and aarch64 only (found "
@@ -69,15 +67,13 @@ find_path(UMBRA_ZSTD_INCLUDE_DIR zstd.h REQUIRED)
 # nvcc, for the dependencies with CUDA code, as cmake/UmbraCuda.cmake sets it
 # up for the GPU module: clang and libc++ as the host compiler, which nvcc
 # does not support yet, and sm_120 SASS only.
-if(umbra_deps_cuda)
-  find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
-               REQUIRED)
-  set(umbra_deps_cuda_args
-    "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
-    "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
-    "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=${umbra_deps_arch_flag}"
-    -DCMAKE_CUDA_ARCHITECTURES=120-real)
-endif()
+find_program(UMBRA_NVCC nvcc HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin
+             REQUIRED)
+set(umbra_deps_cuda_args
+  "-DCMAKE_CUDA_COMPILER=${UMBRA_NVCC}"
+  "-DCMAKE_CUDA_HOST_COMPILER=${CMAKE_CXX_COMPILER}"
+  "-DCMAKE_CUDA_FLAGS=-allow-unsupported-compiler -Xcompiler=-stdlib=libc++ -Xcompiler=${umbra_deps_arch_flag}"
+  -DCMAKE_CUDA_ARCHITECTURES=120-real)
 
 # Settings shared by every dependency of the layer; config/<dependency>.cmake
 # adds the project's own options.
@@ -129,17 +125,15 @@ set(umbra_deps_args_oneTBB ${umbra_deps_hwloc_args})
 # Open Image Denoise's CPU device runs on oneTBB; its CUDA device is a build of
 # its own, to which patches/oidn hands the CUDA settings.
 set(umbra_deps_depends_oidn oneTBB)
-if(umbra_deps_cuda)
-  set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
-  set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
-  set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
-  # OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
-  # the toolkit's location.
-  cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
-  cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
-  set(umbra_deps_args_OpenShadingLanguage
-    "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
-endif()
+set(umbra_deps_args_OpenSubdiv ${umbra_deps_cuda_args})
+set(umbra_deps_args_openvdb ${umbra_deps_cuda_args})
+set(umbra_deps_args_oidn ${umbra_deps_cuda_args})
+# OSL compiles its CUDA with the toolchain's clang, not nvcc: it only needs
+# the toolkit's location.
+cmake_path(GET UMBRA_NVCC PARENT_PATH umbra_deps_cuda_bin)
+cmake_path(GET umbra_deps_cuda_bin PARENT_PATH umbra_deps_cuda_root)
+set(umbra_deps_args_OpenShadingLanguage
+  "-DCUDA_TOOLKIT_ROOT_DIR=${umbra_deps_cuda_root}")
 foreach(dependency IN LISTS umbra_deps)
   umbra_add_dependency(${dependency}
     DEPENDS ${umbra_deps_depends_${dependency}}

@@ -5,9 +5,10 @@ docs/adr/0013-devices-render-from-their-own-memory.md: each device keeps its
 own copy of the geometry, a CPU device on its node, and renders from its own
 memory only. How the work is split
 between devices is settled by
-docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md. On
-`linux/arm64` the devices are CPUs only
-(docs/adr/0029-linux-arm64-is-a-native-target.md).
+docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md. The
+devices are the same on `linux/amd64` and `linux/arm64`
+(docs/adr/0062-gpu-devices-on-both-architectures.md, which supersedes the
+CPU-only arm64 of docs/adr/0029-linux-arm64-is-a-native-target.md).
 
 umbra renders on devices. A CPU device is one NUMA node: its cores and the
 memory attached to them, named `cpu0`, `cpu1`, … by node. A GPU device is one

@@ -17,9 +17,9 @@
 # (docs/adr/0029-linux-arm64-is-a-native-target.md), never emulated: each
 # prebuilt download is the release archive of the target's architecture,
 # chosen by BuildKit's TARGETARCH (amd64 or arm64) and pinned by its own
-# SHA-256 (docs/adr/0018-prebuilt-tools-of-the-deps-image.md). The NVIDIA
-# development stack is amd64 only: arm64 has no GPU devices, and its image
-# has no /opt/cuda.
+# SHA-256 (docs/adr/0018-prebuilt-tools-of-the-deps-image.md). Both carry
+# the NVIDIA development stack under /opt/cuda
+# (docs/adr/0062-gpu-devices-on-both-architectures.md).
 #
 # Build from the repository root with the submodules checked out, on a host
 # of the target architecture:
@@ -225,30 +225,45 @@ RUN --mount=type=bind,source=docker/python-tools.txt,target=/tmp/python-tools.tx
 # the OptiX runtime come from the host. nvcc compiles device code only, with
 # clang as host compiler (see cmake/UmbraCuda.cmake).
 #
-# The archives are those of linux-x86_64. Only the amd64 image takes this
-# stage (toolchain-amd64 below), so BuildKit never builds it for arm64.
+# The archives are those of the target's architecture, as NVIDIA's redist
+# names them: linux-x86_64 on amd64, and linux-sbsa on arm64, the build for
+# Arm servers (Server Base System Architecture), which takes a PCIe GPU. A
+# component has one version on both, and an ARG <COMPONENT>_SHA256_<ARCH>
+# per architecture, as the tools above. The OptiX headers are the same on
+# both.
 FROM base AS nvidia
+ARG TARGETARCH
 ARG CUDA_VERSION=13.5.1
 ARG CUDA_NVCC_VERSION=13.5.79
-ARG CUDA_NVCC_SHA256=76d11137cd996c32fbc81e6100625767101d6134a7f0a8d53ed6cbe8cb92b98d
+ARG CUDA_NVCC_SHA256_AMD64=76d11137cd996c32fbc81e6100625767101d6134a7f0a8d53ed6cbe8cb92b98d
+ARG CUDA_NVCC_SHA256_ARM64=604d9e5eaaa0b6e299a7a34ea7ab12ef96a13d93ad0328c4c1c40d8457a04028
 ARG CUDA_CRT_VERSION=13.5.79
-ARG CUDA_CRT_SHA256=4112b29757a19e88b2a3e580575f067b16e2699d331b4323967ee1951bc7be5c
+ARG CUDA_CRT_SHA256_AMD64=4112b29757a19e88b2a3e580575f067b16e2699d331b4323967ee1951bc7be5c
+ARG CUDA_CRT_SHA256_ARM64=8fbdf0f620f8a899afb39f4b6f246f4c27e68cdf1c6658fade3e019fe29ffb82
 ARG LIBNVVM_VERSION=13.5.79
-ARG LIBNVVM_SHA256=00f710d7596767458b8fb40ed184d7649ec6861e88666cd96288b5daa46ec130
+ARG LIBNVVM_SHA256_AMD64=00f710d7596767458b8fb40ed184d7649ec6861e88666cd96288b5daa46ec130
+ARG LIBNVVM_SHA256_ARM64=57c0e48c681259a15d28dbb9c7693e5ffa119f3e19db1eb590f1a9c2e2bf0fac
 ARG CUDA_CUDART_VERSION=13.5.76
-ARG CUDA_CUDART_SHA256=f1d6e5fa74d91c7c18ebeeb13d0067530ad288b6b173b643167a97b8870a3826
+ARG CUDA_CUDART_SHA256_AMD64=f1d6e5fa74d91c7c18ebeeb13d0067530ad288b6b173b643167a97b8870a3826
+ARG CUDA_CUDART_SHA256_ARM64=42f1947f492108f78810b4e8c02cab1325724f5739218f2f5406f0a036992c88
 ARG CUDA_CUOBJDUMP_VERSION=13.5.76
-ARG CUDA_CUOBJDUMP_SHA256=f99aec216ff53cf22a0bee107dc990589274f5c315fd99e79ac8d72967bf0a7b
+ARG CUDA_CUOBJDUMP_SHA256_AMD64=f99aec216ff53cf22a0bee107dc990589274f5c315fd99e79ac8d72967bf0a7b
+ARG CUDA_CUOBJDUMP_SHA256_ARM64=c4434b280912e8a7e921acce67d2808e3afe37e5f641844c96fd1e9a90726ba2
 ARG CUDA_NVDISASM_VERSION=13.5.76
-ARG CUDA_NVDISASM_SHA256=109cec9ca8341cccfab4c02310bcc5dd715a7f397dd37ab8c90bbef01f01231b
+ARG CUDA_NVDISASM_SHA256_AMD64=109cec9ca8341cccfab4c02310bcc5dd715a7f397dd37ab8c90bbef01f01231b
+ARG CUDA_NVDISASM_SHA256_ARM64=6c080df93455076dce3394b80db27082519d7c53e8cd6c524795fb5dba83db7e
 ARG CUDA_SANITIZER_API_VERSION=13.5.76
-ARG CUDA_SANITIZER_API_SHA256=4309177d99a9a925e7b759a2f17b965e701c44c249f2a48b3bdebac416f143b1
+ARG CUDA_SANITIZER_API_SHA256_AMD64=4309177d99a9a925e7b759a2f17b965e701c44c249f2a48b3bdebac416f143b1
+ARG CUDA_SANITIZER_API_SHA256_ARM64=ec739f33663bad96bb8d5cdf2c2473b32ffb2ab314b7b440fcdc09d33f9609c8
 ARG CUDA_GDB_VERSION=13.5.76
-ARG CUDA_GDB_SHA256=e5b29fa43ae47ff5b13f23b8924fca450d5848257d778517e286e0c7ffb3bd21
+ARG CUDA_GDB_SHA256_AMD64=e5b29fa43ae47ff5b13f23b8924fca450d5848257d778517e286e0c7ffb3bd21
+ARG CUDA_GDB_SHA256_ARM64=3e71ff72e3fa9049201afd1d2e5a7ca8fda164bec521e85f7b219ac0f8f4ddc4
 ARG LIBCURAND_VERSION=10.4.5.76
-ARG LIBCURAND_SHA256=a0032471a9f3ea7b8c04b29c4666fb0e6c4139198334c5ba15943a86806d15cc
+ARG LIBCURAND_SHA256_AMD64=a0032471a9f3ea7b8c04b29c4666fb0e6c4139198334c5ba15943a86806d15cc
+ARG LIBCURAND_SHA256_ARM64=1a06c1aee1ea6421698917274337a2819eb61c567cf646088464891bea3e872b
 ARG CCCL_VERSION=13.3.5.0.6
-ARG CCCL_SHA256=5139f641e72df6b0c64ee9e68cabaeafa9a5e36a4b1f7d370a1dc0dac62dd72f
+ARG CCCL_SHA256_AMD64=5139f641e72df6b0c64ee9e68cabaeafa9a5e36a4b1f7d370a1dc0dac62dd72f
+ARG CCCL_SHA256_ARM64=c308969d8ad6de704c3f8be9ccf5ff2c9b40dd6e23b43b6e4057d255779d5ada
 ARG OPTIX_VERSION=9.1.0
 ARG OPTIX_SHA256=3a29b2254107fdfbb5e6bbad3ec154dd682149121f61e9c406607ac7b52a6ba6
 ARG DEBIAN_FRONTEND=noninteractive
@@ -257,29 +272,34 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
   && rm -rf /var/lib/apt/lists/*
 WORKDIR /tmp/nvidia
-# fetch COMPONENT VERSION SHA256 downloads the redist archive of a CUDA
-# component to COMPONENT.tar.xz and verifies it.
+# fetch COMPONENT VERSION ARG downloads the redist archive of a CUDA
+# component for the target to COMPONENT.tar.xz and verifies it against the
+# SHA-256 of ARG_SHA256_<ARCH>.
 RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
   readonly OPTIX=https://github.com/NVIDIA/optix-dev/archive/refs/tags; \
+  case "${TARGETARCH}" in \
+    amd64) readonly PLATFORM=linux-x86_64 ;; \
+    arm64) readonly PLATFORM=linux-sbsa ;; \
+    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+  esac; \
   fetch() { \
-    local component="$1" version="$2" sha256="$3"; \
-    local archive="${component}-linux-x86_64-${version}-archive.tar.xz"; \
+    local component="$1" version="$2" name="${3}_SHA256_${TARGETARCH^^}"; \
+    local archive="${component}-${PLATFORM}-${version}-archive.tar.xz"; \
     curl -fsSLo "${component}.tar.xz" \
-      "${REDIST}/${component}/linux-x86_64/${archive}"; \
-    echo "${sha256}  ${component}.tar.xz" | sha256sum -c -; \
+      "${REDIST}/${component}/${PLATFORM}/${archive}"; \
+    echo "${!name}  ${component}.tar.xz" | sha256sum -c -; \
   }; \
-  fetch cuda_nvcc "${CUDA_NVCC_VERSION}" "${CUDA_NVCC_SHA256}"; \
-  fetch cuda_crt "${CUDA_CRT_VERSION}" "${CUDA_CRT_SHA256}"; \
-  fetch libnvvm "${LIBNVVM_VERSION}" "${LIBNVVM_SHA256}"; \
-  fetch cuda_cudart "${CUDA_CUDART_VERSION}" "${CUDA_CUDART_SHA256}"; \
-  fetch cccl "${CCCL_VERSION}" "${CCCL_SHA256}"; \
-  fetch cuda_cuobjdump "${CUDA_CUOBJDUMP_VERSION}" \
-    "${CUDA_CUOBJDUMP_SHA256}"; \
-  fetch cuda_nvdisasm "${CUDA_NVDISASM_VERSION}" "${CUDA_NVDISASM_SHA256}"; \
+  fetch cuda_nvcc "${CUDA_NVCC_VERSION}" CUDA_NVCC; \
+  fetch cuda_crt "${CUDA_CRT_VERSION}" CUDA_CRT; \
+  fetch libnvvm "${LIBNVVM_VERSION}" LIBNVVM; \
+  fetch cuda_cudart "${CUDA_CUDART_VERSION}" CUDA_CUDART; \
+  fetch cccl "${CCCL_VERSION}" CCCL; \
+  fetch cuda_cuobjdump "${CUDA_CUOBJDUMP_VERSION}" CUDA_CUOBJDUMP; \
+  fetch cuda_nvdisasm "${CUDA_NVDISASM_VERSION}" CUDA_NVDISASM; \
   fetch cuda_sanitizer_api "${CUDA_SANITIZER_API_VERSION}" \
-    "${CUDA_SANITIZER_API_SHA256}"; \
-  fetch cuda_gdb "${CUDA_GDB_VERSION}" "${CUDA_GDB_SHA256}"; \
-  fetch libcurand "${LIBCURAND_VERSION}" "${LIBCURAND_SHA256}"; \
+    CUDA_SANITIZER_API; \
+  fetch cuda_gdb "${CUDA_GDB_VERSION}" CUDA_GDB; \
+  fetch libcurand "${LIBCURAND_VERSION}" LIBCURAND; \
   curl -fsSLo optix.tar.gz "${OPTIX}/v${OPTIX_VERSION}.tar.gz"; \
   echo "${OPTIX_SHA256}  optix.tar.gz" | sha256sum -c -; \
   install -d /opt/cuda/optix; \
@@ -297,8 +317,8 @@ RUN ln -s lib /opt/cuda/lib64 \
   && printf '%s\n' "CUDA ${CUDA_VERSION}, OptiX ${OPTIX_VERSION}" \
     >/opt/cuda/version.txt
 
-# The image of every architecture; toolchain-amd64 adds the NVIDIA stack.
-FROM base AS toolchain-common
+# The image of every architecture.
+FROM base AS toolchain
 ARG DEBIAN_FRONTEND=noninteractive
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 # Build tools and the C-ABI libraries the toolchain links (zlib, zstd, libedit,
@@ -344,9 +364,8 @@ ENV PATH=/opt/ispc/bin:${PATH}:/opt/python-tools/bin \
     CXX=clang++
 RUN ispc --version
 
-# amd64 adds the NVIDIA development stack, its tools on PATH, and the
-# variables through which CMake finds CUDA and OptiX.
-FROM toolchain-common AS toolchain-amd64
+# The NVIDIA development stack, its tools on PATH, and the variables through
+# which CMake finds CUDA and OptiX.
 COPY --from=nvidia /opt/cuda/ /opt/cuda/
 ENV PATH=/opt/cuda/bin:${PATH} \
     CUDAToolkit_ROOT=/opt/cuda \
@@ -355,11 +374,3 @@ RUN nvcc --version \
   && cuobjdump --version \
   && cuda-gdb --version \
   && compute-sanitizer --version
-
-# arm64 adds nothing: it has no GPU devices.
-FROM toolchain-common AS toolchain-arm64
-
-# The image of the target's architecture. A FROM may name a stage through a
-# build argument, and BuildKit builds only the stages the target reaches: the
-# nvidia stage for amd64 alone.
-FROM toolchain-${TARGETARCH} AS toolchain

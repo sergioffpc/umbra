@@ -153,7 +153,7 @@ features (`third_party/config/oidn.cmake`). Neither the baseline nor the
 Apple M1 has SVE while GitHub's arm64 runners do, so CI fails when a
 library of the arm64 deps image uses SVE outside the functions it selects
 at run time after detecting it (`python3 -m forge audit --no-sve`).
-An NVIDIA GPU is optional, on x86-64 only; see [GPU hosts](#gpu-hosts).
+An NVIDIA GPU is optional, on x86-64 and arm64; see [GPU hosts](#gpu-hosts).
 
 [Your first contribution](#your-first-contribution) walks through setting
 it up.
@@ -172,9 +172,11 @@ GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`). The prebuilt tools 
 the image, such as tev in `/opt/tev`, are outside that rule: umbra does not
 use them (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
-The amd64 image also carries the NVIDIA development stack under `/opt/cuda`:
-CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1 headers. The arm64 image has
-none, since arm64 has no GPU devices. nvcc compiles device code only, with
+The image also carries the NVIDIA development stack under `/opt/cuda`, on
+both architectures: CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1
+headers, from NVIDIA's `linux-x86_64` archives on amd64 and `linux-sbsa` on
+arm64 ([ADR 0062](docs/adr/0062-gpu-devices-on-both-architectures.md)).
+nvcc compiles device code only, with
 clang as its host compiler; the GPU backend is a module, `libumbra-gpu.so`,
 that umbra loads at run time.
 CI fails when any binary other than such a module needs the CUDA driver,
@@ -245,7 +247,8 @@ Find References reach into the dependencies' implementations.
 The GPU is optional: the same devcontainer configuration starts on a host
 without one, and umbra then reports no GPU executor. On a host with an NVIDIA
 GPU (RTX 5070 Ti class, `sm_120`, or newer), the devcontainer sees it once
-the host is set up:
+the host is set up, on x86-64 and on an arm64 server or workstation alike
+(such as an Ampere Altra or AmpereOne):
 
 1. Install the NVIDIA driver, R590 or newer; OptiX 9.1 needs it. (An R580
    driver loads CUDA but not OptiX 9.1.) The driver's OptiX compiles the
@@ -285,8 +288,9 @@ On a Mac with Apple M1 or later, the devcontainer runs the `linux/arm64`
 image natively, in the Linux virtual machine of Podman, without Rosetta or
 emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md),
 [ADR 0060](docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). The
-devices are CPUs only: Podman's virtual machine has no NVIDIA GPU, and
-Metal does not reach a Linux container.
+build compiles the GPU module as on any other machine, but the devices are
+CPUs only: Podman's virtual machine has no NVIDIA GPU, and Metal does not
+reach a Linux container.
 
 1. Install Podman, and create and start its machine. It runs the containers,
    so give it most of the Mac's cores and memory:
@@ -457,11 +461,11 @@ release build catches shows on `develop` and is fixed with a `bugfix/` pull
 request. The architecture-dependent code is written and tested once, so
 such failures grow rarer, and the pre-push hook builds and tests the debug
 preset on the developer's machine, which is arm64 for the maintainer.
-On arm64, `audit` checks no GPU module, which
-arm64 does not build. `lint` runs on both, on `develop`, so that the code only arm64
+`audit` checks the GPU module on both
+architectures. `lint` runs on both, on `develop`, so that the code only arm64
 compiles, such as its CPU check, is linted too; each architecture keeps its
-own clang-tidy cache, and only amd64 checks the target graph, of which
-arm64's is a part. `conventions` and the other jobs run on amd64 only.
+own clang-tidy cache, and only amd64 checks the target graph, which is
+the same on arm64. `conventions` and the other jobs run on amd64 only.
 
 Every job of the workflows sets `timeout-minutes`, its usual duration (a
 cold compiler cache included) with margin, so that a hang ends the job
@@ -1623,7 +1627,7 @@ To cut a release:
    `docker/umbra.Dockerfile`, natively, without publishing it, and
    `python3 -m forge release --image` checks that it runs as UID 65532, which
    owns `/work`, with no shell and no package manager, with the GPU module
-   on amd64 and without one on arm64, and runs
+   on both architectures, and runs
    `umbra version --build-options`, `umbra devices` and `umbra render` in
    it, without a GPU. Each job then writes what the GitHub Release can carry
    without publishing, its image's SBOM and the release notes, with

@@ -5,15 +5,13 @@
 //
 // 1. ReadHardware reads the CPU nodes from sysfs and asks the GPU module,
 //    from its default path, to describe the GPUs; a missing module or driver
-//    leaves the GPUs as the error, not a failure. An arm64 build asks
-//    nothing: it has no GPU devices
-//    (docs/adr/0029-linux-arm64-is-a-native-target.md).
+//    leaves the GPUs as the error, not a failure. amd64 and arm64 ask
+//    alike (docs/adr/0062-gpu-devices-on-both-architectures.md).
 // 2. RenderDevices names a device for every CPU node, then for every GPU
 //    the module calls usable, in CUDA ordinal order.
 // 3. ResolveDevices takes "none" for no device, or splits --devices at
 //    commas and looks each name up, keeping the order given and rejecting
-//    empty, unknown or repeated names; on arm64, a GPU's name is rejected
-//    as one of a device the build cannot have.
+//    empty, unknown or repeated names.
 // 4. CreateDevices makes a CPU device per chosen node and a GPU device per
 //    chosen GPU, loading the GPU module on the first GPU only.
 
@@ -56,24 +54,9 @@ Error DeviceError(std::string message) {
   return {ErrorCode::kInvalidArgument, std::move(message)};
 }
 
-// Whether the build can have GPU devices: CUDA is not built for arm64.
-#ifdef __aarch64__
-constexpr bool kBuildHasGpuDevices = false;
-#else
-constexpr bool kBuildHasGpuDevices = true;
-#endif
-
-// Why an arm64 build lists no GPU and refuses a GPU's name.
-constexpr std::string_view kNoGpuDevices =
-    "this build has no GPU devices on arm64";
-
 // The GPUs the GPU module describes, from its default path, or why there are
 // none.
 std::expected<device::gpu::GpuDevices, Error> ReadGpus() {
-  if (!kBuildHasGpuDevices) {
-    return std::unexpected(
-        Error(ErrorCode::kUnavailable, std::string(kNoGpuDevices)));
-  }
   return device::gpu::DefaultModulePath().and_then(device::gpu::DescribeGpus);
 }
 
@@ -186,11 +169,6 @@ std::expected<std::vector<RenderDevice>, Error> ResolveDevices(
           std::format("--devices={}: a device name is empty", spec)));
     }
     const auto found = std::ranges::find(devices, name, &RenderDevice::name);
-    if (found == devices.end() && !kBuildHasGpuDevices &&
-        name.starts_with("gpu")) {
-      return std::unexpected(
-          DeviceError(std::format("device '{}': {}", name, kNoGpuDevices)));
-    }
     if (found == devices.end()) {
       return std::unexpected(DeviceError(std::format(
           "unknown device '{}'; run umbra devices to list them", name)));

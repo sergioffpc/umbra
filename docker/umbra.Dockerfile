@@ -10,7 +10,7 @@
 # the two into one manifest list:
 #
 #   /opt/umbra/bin/umbra          the entrypoint
-#   /opt/umbra/lib/               the GPU module (amd64 only), the libraries
+#   /opt/umbra/lib/               the GPU module, the libraries
 #                                 umbra builds or takes from the toolchain,
 #                                 and usd/
 #   /opt/umbra/plugin/usd/        OpenUSD's other plugins
@@ -45,24 +45,19 @@ ARG DEPS_SHA256
 
 # umbra's release preset, installed into /out, the tree of /opt/umbra: the
 # binaries find their libraries through RUNPATH=$ORIGIN/../lib, so the tree
-# works from any prefix. Only umbra and, on amd64, the GPU module are built:
-# the install takes nothing else. arm64 has no GPU module: CUDA is not built
-# for it, so its image carries no CUDA runtime. The build tree lives in the
-# source mount and is discarded with it. The installed umbra then prints its
-# bash completion into /completions, since the image has no shell to run
-# it.
+# works from any prefix. Only umbra and the GPU module are built, on both
+# architectures (docs/adr/0062-gpu-devices-on-both-architectures.md): the
+# install takes nothing else. The GPU module links the CUDA runtime
+# statically; the driver and the OptiX runtime come from the host. The build
+# tree lives in the source mount and is discarded with it. The installed
+# umbra then prints its bash completion into /completions, since the image
+# has no shell to run it.
 FROM ${DEPS_IMAGE}@sha256:${DEPS_SHA256} AS build
-ARG TARGETARCH
 SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 WORKDIR /src
 RUN --mount=type=bind,target=/src,rw \
-  case "${TARGETARCH}" in \
-    amd64) targets=(umbra umbra_device_gpu_backend) ;; \
-    arm64) targets=(umbra) ;; \
-    *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-  esac; \
   cmake --preset release; \
-  cmake --build --preset release --target "${targets[@]}"; \
+  cmake --build --preset release --target umbra umbra_device_gpu_backend; \
   cmake --install build/release --prefix /out; \
   install -d /completions; \
   /out/bin/umbra completion bash >/completions/umbra

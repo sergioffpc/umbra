@@ -126,8 +126,7 @@ jobs:
 
       # The user, entrypoint, command and working directory of the contract,
       # a file system without a shell, a package manager or any program but
-      # umbra, the GPU module on amd64 and none on arm64, and umbra starting
-      # in it.
+      # umbra and the GPU module, and umbra starting in it.
       - name: Contract and start
         env:
           DIGEST: ${{ steps.push.outputs.digest }}

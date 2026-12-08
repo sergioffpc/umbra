@@ -150,8 +150,7 @@ choose (ADR 0045).
   enter only through Hydra
   ([ADR 0006](docs/adr/0006-scenes-enter-through-hydra.md),
   [ADR 0012](docs/adr/0012-umbra-is-a-hydra-renderer.md)).
-- Operating systems other than Linux, GPU vendors other than NVIDIA, or
-  GPU rendering on arm64, where CUDA and OptiX are not built
+- Operating systems other than Linux, or GPU vendors other than NVIDIA
   ([docs/architecture.md](docs/architecture.md#2-constraints)).
 - A BVH of its own: Embree and OptiX build theirs.
 - A time limit of its own: the scheduler that runs umbra on a farm limits

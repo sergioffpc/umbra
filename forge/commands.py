@@ -26,7 +26,6 @@ import enum
 import importlib
 import os
 import pathlib
-import platform
 import shlex
 import subprocess
 import sys
@@ -67,12 +66,9 @@ CHECK_PRESETS = (
     Preset.TSAN,
     Preset.RTSAN,
 )
-# The build trees that have the GPU module: the sanitizer presets leave it out.
+# The build trees that have the GPU module, on amd64 and arm64 alike: the
+# sanitizer presets leave it out.
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
-# The machines, as platform.machine() names them, whose builds have the GPU
-# module: CUDA is not built for arm64
-# (docs/adr/0029-linux-arm64-is-a-native-target.md).
-GPU_MACHINES = ("x86_64",)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
@@ -816,17 +812,14 @@ def clean_all(options: Options) -> list[Step]:
 def audit(options: Options) -> list[Step]:
     """Returns the steps that check the build tree of a preset.
 
-    The debug and release trees must have the GPU module, on the machines
-    that build it. No ELF file of the tree may need a GCC runtime, or the
-    CUDA driver unless it is a module loaded at run time.
+    The debug and release trees must have the GPU module. No ELF file of
+    the tree may need a GCC runtime, or the CUDA driver unless it is a
+    module loaded at run time.
     """
     tree = f"build/{options.preset}"
     gpu_module = [Call("forge.gpu_module", [tree])]
-    has_gpu_module = (
-        options.preset in GPU_PRESETS and platform.machine() in GPU_MACHINES
-    )
     return [
-        *(gpu_module if has_gpu_module else []),
+        *(gpu_module if options.preset in GPU_PRESETS else []),
         *(Call(module, [tree]) for module in ELF_CHECKS),
     ]
 
@@ -1691,8 +1684,8 @@ AUDIT = Command(
     "Check a build tree, or the ELF files under some paths.",
     (
         Flavor(
-            "Check a build tree: the GPU module (debug and release, on"
-            " amd64), no GCC runtime and no CUDA driver.",
+            "Check a build tree: the GPU module (debug and release), no GCC"
+            " runtime and no CUDA driver.",
             audit,
             "--preset asan",
             args=(
