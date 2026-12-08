@@ -103,4 +103,13 @@ the periodic one, written on a thread of its own while the coordinator
 answers its render nodes, and the one written at once as the run stops;
 `film_display.h`, `FilmDisplay`, a
 product frame on the display, from its folded film, copied into buffers of
-the display's own between two folds, since the films swap at every fold.
+the display's own between two folds, since the films swap at every fold;
+`product_film.h`, `ProductFilm`, a product frame on the coordinator, its
+ledger of passes and its films, the frame of the run's checkpoint taken
+from them and the resume of a product frame from one; `frame_run.h`,
+`FrameRun`, one frame of the run as the coordinator hands out its passes
+and folds its partial films, round by round; `frame_write.h`,
+`FrameWrite`, the denoise and write of a frame folded whole, on a thread
+of its own while the next frame renders. `coordinator.cc` holds the run
+itself, `Coordinate`, from the stage's opening to the run's end, frame
+after frame.
