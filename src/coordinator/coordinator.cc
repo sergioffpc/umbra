@@ -603,12 +603,16 @@ class FilmRelease {
         held_, [](Films films) { return films == Films::kFree; });
   }
 
-  // Frees the films of the `index`th product.
+  // Frees the films of the `index`th product, one of the frame's, held.
   void Free(std::size_t index) UMBRA_EXCLUDES(mutex_) {
     const std::scoped_lock lock(mutex_);
-    if (index < held_.size()) {
-      held_.at(index) = Films::kFree;
-    }
+    UMBRA_ASSERT(index < held_.size(),
+                 "a write frees the films of its own frame's products only");
+    UMBRA_ASSERT(held_.at(index) == Films::kHeld,
+                 "a write frees a product's films once, as its file is "
+                 "written: freed before, the next frame would fold into "
+                 "films not yet in their file");
+    held_.at(index) = Films::kFree;
   }
 
  private:

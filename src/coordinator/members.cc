@@ -32,6 +32,9 @@
 //    thread: every kWatch, it looks at how many bytes the connection has
 //    written (liveness.h's ProgressWatch), and closes it once they have not
 //    moved for kSilence.
+// 8. A render node goes from joining to accepted, in Join, and from
+//    accepted to gone, in Remove, never back: each move asserts the state
+//    it leaves, as Next asserts that Begin gave it the run.
 
 #include "members.h"
 
@@ -162,6 +165,9 @@ void Members::Accept(const std::stop_token& stop) {
 }
 
 std::expected<MemberEvent, core::Error> Members::Next() {
+  UMBRA_ASSERT(begun_ == Begun::kYes,
+               "the coordinator begins the run among its render nodes "
+               "before its first round, which sends them the run");
   std::deque<cluster::Link> connected;
   {
     const std::scoped_lock lock(mutex_);
@@ -289,6 +295,9 @@ MemberEvent Members::Joining(std::size_t index,
 
 MemberEvent Members::Join(std::size_t index, remote::NodeJoin join) {
   Member& member = *members_.at(index);
+  UMBRA_ASSERT(member.state == Member::State::kJoining,
+               "Received hands Joining only the messages of a render node "
+               "not accepted yet, and Look skips one gone");
   member.figures.host = std::move(join.host);
   member.figures.devices = std::move(join.devices);
   member.figures.load_time = join.load_time;
@@ -375,6 +384,9 @@ bool Members::HasJoining() {
 }
 
 void Members::Remove(Member& member) {
+  UMBRA_ASSERT(member.state == Member::State::kAccepted,
+               "only a render node in the run leaves it: Next gives events "
+               "of accepted render nodes alone, and looks at none gone");
   {
     const std::scoped_lock lock(in_run_mutex_);
     std::erase(in_run_, &member);

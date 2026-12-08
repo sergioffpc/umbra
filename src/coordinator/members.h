@@ -143,8 +143,11 @@ class Members {
   // and accepted when its stage's identity is `identity`. Call it once,
   // before the first Next.
   void Begin(remote::RunMessage run, render::StageIdentity identity) {
+    UMBRA_ASSERT(begun_ == Begun::kNo,
+                 "the coordinator knows its run once, as it starts it");
     run_ = std::move(run);
     identity_ = std::move(identity);
+    begun_ = Begun::kYes;
   }
 
   // Sends the run to each render node that has connected since, then looks
@@ -249,6 +252,11 @@ class Members {
   void Watch(const std::stop_token& stop);
 
   cluster::Listener* listener_;
+  // Whether Begin has been called.
+  enum class Begun : std::uint8_t { kNo, kYes };
+  // Whether Begin has given the run, which Next sends to each render node:
+  // without it, a render node would be sent an empty run.
+  Begun begun_ = Begun::kNo;
   remote::RunMessage run_;
   render::StageIdentity identity_;
   const remote::Clock* clock_;

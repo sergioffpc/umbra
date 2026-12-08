@@ -1668,7 +1668,14 @@ starts its own threads after the fork (see A render).
 The compiler and the analyzers enforce the code's safety guarantees:
 no unchecked buffer access outside regions justified by a `// SAFETY:`
 comment, lifetime and nullability annotations, Clang Thread Safety Analysis,
-explicit conversions, and sanitizers in CI. The parsers of bytes from the
+explicit conversions, and sanitizers in CI. What none of them sees, the
+invariants that hold between structures, such as the passes a ledger holds
+and the render nodes that hold them, or a film and the write or send that
+reads it, is asserted where it lives with `UMBRA_ASSERT`, on in every
+build: a broken one ends the process with its line and a crash report,
+rather than a frame corrupted silently or a run that hangs; the hot path
+uses `UMBRA_DEBUG_ASSERT`, compiled out of Release
+([0059](adr/0059-invariants-no-type-expresses-are-asserted.md)). The parsers of bytes from the
 network, the mDNS records decoder, the framing, handshake and cluster
 token's messages of a cluster's connections, and the decoders of the
 messages of a run that cross them (`include/umbra/remote/protocol.h`), are

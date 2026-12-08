@@ -24,7 +24,9 @@
 //    fold kind says (device::FoldPixels), with n from the current film and
 //    m the second's count less n, exact since counts are whole numbers of
 //    at most 2²⁴. The film's last float swaps the two films and adds its
-//    passes to those folded.
+//    passes to those folded, none of which it held already, as Begin
+//    checked: asserted, since a pass folded twice would weigh its samples
+//    twice.
 
 #include "umbra/coordinator/film_fold.h"
 
@@ -46,6 +48,7 @@
 #include <vector>
 
 #include "umbra/core/error.h"
+#include "umbra/core/safety.h"
 #include "umbra/device/film.h"
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_ranges.h"
@@ -65,6 +68,16 @@ std::uint64_t MachineMemoryBytes() {
     return std::numeric_limits<std::uint64_t>::max();
   }
   return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page);
+}
+
+// Adds the passes of `ranges`, a film folded whole, to `folded`, which
+// holds none of them.
+void AddFolded(const device::PassRanges& ranges, device::PassRanges& folded) {
+  const std::uint64_t before = folded.passes();
+  folded.Add(ranges);
+  UMBRA_ASSERT(folded.passes() == before + ranges.passes(),
+               "Begin refused a film holding a pass folded already, and "
+               "nothing else folds while it arrives, so its passes all add");
 }
 
 // A refusal of what a film of the product cannot be: kInvalidArgument.
@@ -214,7 +227,7 @@ std::expected<bool, Error> FilmFold::Fold(std::uint32_t sender,
     return false;
   }
   current_ = 1 - current_;
-  folded_.Add(arriving.ranges);
+  AddFolded(arriving.ranges, folded_);
   ++films_;
   arriving_.reset();
   granted_.reset();
