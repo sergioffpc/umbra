@@ -55,11 +55,6 @@ Public headers (`include/umbra/core/`):
   back, and the node a page lies on, through the kernel's system calls. A
   CPU device binds the threads of its arena to its node (see
   `docs/adr/0013-devices-render-from-their-own-memory.md`).
-- `bell.h`: a count that only grows, which threads ring as they change
-  what another waits for, and that thread waits past, header-only and
-  lock-free: a checkpoint waits on one for the devices' copies of their
-  films, and a device waiting for its next frame on one for the passes
-  the render nodes return.
 - `wrapping.h`: wrapping add, sub, mul and shl, the only intentional
   overflow.
 - `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
