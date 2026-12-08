@@ -3,10 +3,10 @@
 //
 // The signal of an HDR10 movie, computed from pictures in PQ-encoded
 // BT.2020 R′G′B′, the output of the movie's OpenColorIO view
-// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md): the PQ curve
-// itself, the 10-bit Y′CbCr 4:2:0 samples a picture is coded as, and the
-// content light levels measured over the movie. What PQ, Y′CbCr, 4:2:0,
-// the limited range, MaxCLL and MaxFALL are is explained in
+// (docs/adr/0028-movies-are-encoded-by-ffmpeg-with-libaom.md): the PQ
+// curve's decode, the 10-bit Y′CbCr 4:2:0 samples a picture is coded as, and
+// the content light levels measured over the movie. What PQ, Y′CbCr, 4:2:0, the
+// limited range, MaxCLL and MaxFALL are is explained in
 // include/umbra/ext/ffmpeg/movie.h; this file is how umbra computes them.
 //
 // A picture arrives already through PQ: OpenColorIO's view maps the scene's
@@ -43,7 +43,8 @@
 //   Cb and Cr (table 9).
 // - SMPTE ST 2084:2014, "High Dynamic Range Electro-Optical Transfer
 //   Function of Mastering Reference Displays",
-//   DOI 10.5594/SMPTE.ST2084.2014; the curve and its inverse (section 5).
+//   DOI 10.5594/SMPTE.ST2084.2014; the EOTF, which decodes a signal into
+//   luminance (section 5).
 // - CTA-861.3-A, "HDR Static Metadata Extensions", Consumer Technology
 //   Association, 2016; the computation of MaxCLL and MaxFALL (annex P).
 
@@ -63,10 +64,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::movie {
-
-// The PQ signal, in [0, 1], of `luminance`, in cd/m² from 0 to 10000;
-// luminances outside are clamped to that range.
-[[nodiscard]] float PqEncode(float luminance);
 
 // The luminance, in cd/m² from 0 to 10000, of the PQ signal `signal`, in
 // [0, 1]; signals outside are clamped to that range.
