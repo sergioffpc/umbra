@@ -13,8 +13,7 @@
 // that the frame is in its files or in the run's checkpoint, never lost
 // between them.
 
-#ifndef UMBRA_COORDINATOR_FRAME_WRITE_H_
-#define UMBRA_COORDINATOR_FRAME_WRITE_H_
+#pragma once
 
 #include <algorithm>
 #include <atomic>
@@ -200,5 +199,3 @@ class FrameWrite {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_FRAME_WRITE_H_
