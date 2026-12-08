@@ -15,11 +15,12 @@
 //    instance record; upload the lights' shapes by id, and what the
 //    closest-hit programs color a hit with: each light's color, each
 //    prototype's materials and each material's base color, by id; wait for
-//    the stream. Count its
-//    figures: the bytes held and uploaded, from the CUDA bridge's counts
-//    for the GPU before and after; the GASes built and refitted, which
-//    BuildAccel tallies; the IAS's instances and time; and the GASes kept,
-//    those held that were neither built nor refitted.
+//    the stream, even when a step failed, since the copies queued before it
+//    still read the change set's host memory. Count its figures: the bytes
+//    held and uploaded, from the CUDA bridge's counts for the GPU before and
+//    after; the GASes built and refitted, which BuildAccel tallies; the
+//    IAS's instances and time; and the GASes kept, those held that were
+//    neither built nor refitted.
 // 3. PrepareRender: make the product's camera model from the held camera,
 //    and have the renderer lay out the film and write the launch's
 //    parameters.
@@ -361,19 +362,32 @@ Result<void> ModuleDevice::Commit(const device::ChangeSet& changes) {
 }
 
 Result<void> ModuleDevice::UploadAndBuild(const device::ChangeSet& changes) {
-  return MakeCurrent()
-      .and_then([&] { return ApplyPrims(changes); })
-      .and_then([&] {
-        const auto start = std::chrono::steady_clock::now();
-        Result<void> built = BuildIas();
-        last_commit_.top_level_time = std::chrono::steady_clock::now() - start;
-        return built;
-      })
-      .and_then([&] { return UploadLightShapes(changes.ids.lights); })
-      .and_then([&] { return UploadColors(changes.ids); })
-      .and_then([&] {
-        return ext::cuda::Synchronize(stream_.get(), "the commit failed");
-      });
+  Result<void> applied =
+      MakeCurrent()
+          .and_then([&] { return ApplyPrims(changes); })
+          .and_then([&] {
+            const auto start = std::chrono::steady_clock::now();
+            Result<void> built = BuildIas();
+            last_commit_.top_level_time =
+                std::chrono::steady_clock::now() - start;
+            return built;
+          })
+          .and_then([&] { return UploadLightShapes(changes.ids.lights); })
+          .and_then([&] { return UploadColors(changes.ids); });
+  // A copy queued on the stream is asynchronous: the GPU reads its host
+  // memory, a view of the change set, whenever the stream reaches it. A
+  // step that fails leaves the copies queued before it in flight, so the
+  // wait comes on every path, an error's included, for the change set's
+  // views to end with the call (ADR 0013).
+  Result<void> waited =
+      ext::cuda::Synchronize(stream_.get(), "the commit failed");
+  if (!applied.has_value()) {
+    if (!waited.has_value()) {
+      Log(core::LogLevel::kWarning, "{}: {}", name_, waited.error());
+    }
+    return applied;
+  }
+  return waited;
 }
 
 Result<void> ModuleDevice::ApplyPrims(const device::ChangeSet& changes) {

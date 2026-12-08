@@ -69,10 +69,10 @@ class ModuleDevice {
   // Uploads prototypes, lights and cameras, builds or refits the GAS of each
   // prototype as its change flags ask, builds the GAS of each light with a
   // shape it uploads, rebuilds the IAS at every commit, and waits for all of
-  // it, so that `changes`, a view of the render delegate's host copies, may
-  // end when it returns. Of each material it holds the base color
-  // (include/umbra/device/base_color.h), and of each texture its id alone.
-  // Fails at the first id that does not apply, with the message a CPU
+  // it, failed or not, so that `changes`, a view of the render delegate's
+  // host copies, may end when it returns. Of each material it holds the base
+  // color (include/umbra/device/base_color.h), and of each texture its id
+  // alone. Fails at the first id that does not apply, with the message a CPU
   // device gives it (include/umbra/device/held_prims.h), or the first
   // upload or build that fails. Counts the commit's figures as it goes
   // (include/umbra/device/commit_figures.h): the bytes the CUDA memory it
@@ -126,7 +126,9 @@ class ModuleDevice {
   [[nodiscard]] backend::Result<void> BuildIas();
   // Uploads what `changes` gives into the GPU's memory and builds its
   // acceleration structures from it, timing the IAS's build: the work of
-  // Commit, which counts the rest of the figures around it.
+  // Commit, which counts the rest of the figures around it. Waits for the
+  // stream before it returns, whether or not it fails, so that no queued
+  // copy reads `changes` after it.
   [[nodiscard]] backend::Result<void> UploadAndBuild(
       const device::ChangeSet& changes);
   // Uploads the shape of each light, by light id, for `lights` ids, which
