@@ -2,8 +2,9 @@
 # Copyright The Umbra Authors
 #
 # GoogleTest tests, one directory per module, mirroring src/. The umbra
-# program of apps/umbra/ only glues the modules together and has no tests
-# of its own: end_to_end/ runs the executable as a user does.
+# program of apps/umbra/ mostly glues the modules together: end_to_end/ runs
+# the executable as a user does, and umbra/ tests the one part it owns
+# beyond the glue, how it presents the diagnostics core reports.
 
 add_subdirectory(cluster)
 add_subdirectory(coordinator)
@@ -17,3 +18,4 @@ add_subdirectory(movie)
 add_subdirectory(remote)
 add_subdirectory(render)
 add_subdirectory(resume)
+add_subdirectory(umbra)

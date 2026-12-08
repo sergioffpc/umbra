@@ -8,30 +8,28 @@
 //
 // The rule alone first: RunControl takes the signals as their handler
 // does, and CancelConfirmation looks at them at times the test steps by
-// hand. Off a terminal, as here, the prompt is one log line. Then the
+// hand, its prompt the progress notice a sink of the test's records. Then the
 // coordinator's own confirmation, against a render node the test plays by
 // hand over an InMemoryNetwork (tests/coordinator/fake_render_node.h): a
 // first interrupt leaves the render going, a second cancels it, and an
 // interrupt during a suspend leaves it a suspend, which says how to
-// resume. The coordinator logs to stderr, which those tests point at a file
-// in memory, so that they can wait for a line before they go on.
+// resume. Those tests record what the coordinator logs and notices, so
+// that they can wait for the prompt before they go on.
 
 #include "umbra/coordinator/cancel_confirmation.h"
 
 #include <gtest/gtest.h>
-#include <sys/mman.h>
-#include <unistd.h>
 
-#include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <thread>
+#include <string_view>
+#include <vector>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
@@ -57,14 +55,10 @@ using TimePoint = std::chrono::steady_clock::time_point;
 // The prompt of a cancel pending with 5 s to go, as off a terminal.
 constexpr std::string_view kPrompt = "Ctrl-C again within 5 s to cancel";
 
-// The times at which `text` occurs in `logged`.
-std::size_t Occurrences(const std::string& logged, std::string_view text) {
-  std::size_t count = 0;
-  for (std::size_t at = logged.find(text); at != std::string::npos;
-       at = logged.find(text, at + text.size())) {
-    ++count;
-  }
-  return count;
+// The times `notice` was set among `notices`.
+std::size_t Occurrences(const std::vector<std::string>& notices,
+                        std::string_view notice) {
+  return static_cast<std::size_t>(std::ranges::count(notices, notice));
 }
 
 // The prompt counts down the seconds left, rounded up, and never says 0.
@@ -78,12 +72,12 @@ TEST(CancelPromptTest, CountsTheSecondsLeftUp) {
 }
 
 // One interrupt cancels nothing: the cancel is pending for 5 s of the
-// clock, and the prompt is logged once, however often the coordinator
-// looks.
+// clock, and its prompt is the notice, set again only as its seconds
+// change, however often the coordinator looks, and taken away at the end.
 TEST(CancelConfirmationTest, AFirstInterruptOnlyAsks) {
   RunControl control;
   const TimePoint start;
-  testing::internal::CaptureStderr();
+  const core::testing::ProgressCapture shown;
   {
     CancelConfirmation confirmation;
     EXPECT_EQ(control.Signal(StopSignal::kInterrupt), SignalTaken::kCounted);
@@ -95,7 +89,10 @@ TEST(CancelConfirmationTest, AFirstInterruptOnlyAsks) {
               CancelState::kPending);
     EXPECT_EQ(control.requested(), RunStop::kNone);
   }
-  EXPECT_EQ(Occurrences(testing::internal::GetCapturedStderr(), kPrompt), 1U);
+  EXPECT_EQ(shown.Notices(),
+            (std::vector<std::string>{
+                std::string(kPrompt), "Ctrl-C again within 4 s to cancel",
+                "Ctrl-C again within 1 s to cancel", ""}));
 }
 
 // A second interrupt within 5 s of the first cancels the run.
@@ -122,11 +119,11 @@ TEST(CancelConfirmationTest, TwoInterruptsAtOnceCancel) {
 }
 
 // After 5 s with no second interrupt, the cancel lapses, and the next
-// interrupt asks again, for 5 s of its own; the prompt is logged again.
+// interrupt asks again, for 5 s of its own; the prompt is set again.
 TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
   RunControl control;
   const TimePoint start;
-  testing::internal::CaptureStderr();
+  const core::testing::ProgressCapture shown;
   {
     CancelConfirmation confirmation;
     control.Signal(StopSignal::kInterrupt);
@@ -142,7 +139,7 @@ TEST(CancelConfirmationTest, ASecondInterruptAfterFiveSecondsAsksAgain) {
     EXPECT_EQ(confirmation.Look(control, start + seconds(11)),
               CancelState::kNone);
   }
-  EXPECT_EQ(Occurrences(testing::internal::GetCapturedStderr(), kPrompt), 2U);
+  EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 2U);
 }
 
 // The deadline comes first: a second interrupt the coordinator sees only
@@ -189,65 +186,6 @@ TEST(CancelConfirmationTest, ACancelIsNeverSuspended) {
   EXPECT_EQ(control.requested(), RunStop::kCancel);
 }
 
-// Points stderr at a file in memory from its construction to its
-// destruction, so that what the coordinator logs can be read as it runs.
-class StderrFile {
- public:
-  StderrFile()
-      : file_(memfd_create("umbra_cancel_test", MFD_CLOEXEC)),
-        saved_(dup(STDERR_FILENO)) {
-    static_cast<void>(std::fflush(stderr));
-    if (file_ >= 0) {
-      dup2(file_, STDERR_FILENO);
-    }
-  }
-  StderrFile(const StderrFile&) = delete;
-  StderrFile& operator=(const StderrFile&) = delete;
-  StderrFile(StderrFile&&) = delete;
-  StderrFile& operator=(StderrFile&&) = delete;
-  // Points stderr back where it was, and frees the file.
-  ~StderrFile() {
-    static_cast<void>(std::fflush(stderr));
-    dup2(saved_, STDERR_FILENO);
-    close(saved_);
-    close(file_);
-  }
-
-  // Everything written to stderr since the construction.
-  [[nodiscard]] std::string Text() const {
-    std::string text;
-    std::array<char, 4096> chunk{};
-    std::int64_t offset = 0;
-    for (;;) {
-      const auto read = pread(file_, chunk.data(), chunk.size(), offset);
-      if (read <= 0) {
-        return text;
-      }
-      text.append(chunk.data(), static_cast<std::size_t>(read));
-      offset += read;
-    }
-  }
-
-  // Whether `text` is written within the test's patience, looking again
-  // every few milliseconds until it is.
-  [[nodiscard]] bool HasWritten(std::string_view text) const {
-    const auto end = std::chrono::steady_clock::now() + scripted::kPatience;
-    while (!Text().contains(text)) {
-      if (std::chrono::steady_clock::now() > end) {
-        return false;
-      }
-      std::this_thread::sleep_for(milliseconds(5));
-    }
-    return true;
-  }
-
- private:
-  // The file stderr points at; negative if it could not be made.
-  int file_;
-  // A copy of the descriptor stderr pointed at before, to point it back.
-  int saved_;
-};
-
 class CancelConfirmationRunTest : public testing::Test {
  protected:
   static void SetUpTestSuite() {
@@ -272,7 +210,7 @@ scripted::Configure CheckpointedBy(RunControl& control,
   };
 }
 
-// A first interrupt leaves the render going, its prompt logged; a second
+// A first interrupt leaves the render going, its prompt noticed; a second
 // cancels it: the render node is told the run ended, and the checkpoint
 // is deleted.
 TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
@@ -280,7 +218,7 @@ TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   RunControl control;
-  const StderrFile logged;
+  const core::testing::ProgressCapture shown;
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      CheckpointedBy(control, directory));
   FakeRenderNode node(run, 1);
@@ -289,7 +227,7 @@ TEST_F(CancelConfirmationRunTest, TheCoordinatorCancelsOnTheSecondInterrupt) {
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
 
   control.Signal(StopSignal::kInterrupt);
-  ASSERT_TRUE(logged.HasWritten(kPrompt)) << logged.Text();
+  ASSERT_TRUE(shown.HasNoticedWithin(kPrompt, scripted::kPatience));
   node.SendFilm(0, 0, 1);
   const Passes after = node.Ask(0);
   EXPECT_LT(after.first, after.second);
@@ -310,7 +248,8 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   ASSERT_TRUE(stage.has_value());
   const std::filesystem::path directory = (*stage)->directory();
   RunControl control;
-  const StderrFile logged;
+  const core::testing::LogCapture logged;
+  const core::testing::ProgressCapture shown;
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      CheckpointedBy(control, directory));
   FakeRenderNode node(run, 1);
@@ -333,7 +272,7 @@ TEST_F(CancelConfirmationRunTest, AnInterruptDuringASuspendLeavesASuspend) {
   EXPECT_TRUE(logged.Text().contains(
       "; running the same command again resumes the run"))
       << logged.Text();
-  EXPECT_FALSE(logged.Text().contains(kPrompt)) << logged.Text();
+  EXPECT_EQ(Occurrences(shown.Notices(), kPrompt), 0U);
 }
 
 }  // namespace

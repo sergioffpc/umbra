@@ -28,7 +28,7 @@ namespace umbra::ext::openvdb {
 
 // Initializes OpenVDB for the process: registers its grid types and logs its
 // version at debug. Fails with kUnavailable when OpenVDB throws. Call it once
-// at startup, after core::ConfigureLogging.
+// at startup, after core::SetLogSink.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 }  // namespace umbra::ext::openvdb

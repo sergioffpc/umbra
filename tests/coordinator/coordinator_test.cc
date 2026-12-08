@@ -56,6 +56,7 @@
 #include <variant>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "in_memory_transport.h"
 #include "stage_render.h"
@@ -1433,7 +1434,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                        clock.AsClock(), {}, "render-01", &meeting);
   TestRenderNode second(network, (*local)->directory() / "second",
                         clock.AsClock(), {}, "render-02", &meeting);
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture capture;
   const auto figures =
       Coordinate(network,
                  {
@@ -1448,7 +1449,7 @@ TEST_F(CoordinatorTest, ASuspendedRunResumedByOtherRenderNodesRendersTheSame) {
                      .control = nullptr,
                  },
                  StillClock());
-  const std::string logged = testing::internal::GetCapturedStderr();
+  const std::string logged = capture.Text();
   EXPECT_TRUE(logged.contains(resuming)) << resuming << "\n" << logged;
   EXPECT_EQ(first.Join(), remote::RunEnd::kRunEnded);
   EXPECT_EQ(second.Join(), remote::RunEnd::kRunEnded);
@@ -1872,9 +1873,9 @@ TEST_F(CoordinatorTest, RefusesARenderNodeOfAnotherBuild) {
   CoordinatorThread coordinating(network, **local, out);
 
   const cluster::Build build{.version = "0.0.1", .commit = "0123456789abcdef"};
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture capture;
   const auto older = network.ConnectAs(cluster::Endpoint{}, build);
-  const std::string build_warning = testing::internal::GetCapturedStderr();
+  const std::string build_warning = capture.Text();
   ASSERT_FALSE(older.has_value());
   EXPECT_NE(older.error().message().find("0123456789abcdef"),
             std::string_view::npos)

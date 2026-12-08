@@ -83,6 +83,7 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "stage_render.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
@@ -996,11 +997,12 @@ TEST(SessionTest, MeshesOfABrokenTopologyAreLeftOut) {
                             (1000, 1000, -250)]
     })"));
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  EXPECT_TRUE(lines.contains("warning: 3 meshes are invalid, dropped"))
+  EXPECT_TRUE(logged.TextAt(core::LogLevel::kWarning)
+                  .contains("3 meshes are invalid, dropped"))
       << lines;
   for (const float value : PixelsOf(**render, "depth")) {
     EXPECT_EQ(value, std::numeric_limits<float>::infinity());
@@ -1225,11 +1227,11 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   }
   core::LogFilter filter;
   filter.SetThreshold(core::LogComponent::kUsd, core::LogLevel::kDebug);
-  ASSERT_TRUE(core::ConfigureLogging(filter).has_value());
-  ::testing::internal::CaptureStderr();
+  std::optional<core::testing::LogCapture> logged(std::in_place, filter);
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
-  ASSERT_TRUE(core::ConfigureLogging(core::LogFilter()).has_value());
+  const std::string lines = logged->Text();
+  const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
+  logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   for (const std::string_view expected :
        {"sync: ", "meshes", "materials", "lights",
@@ -1237,7 +1239,7 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
         "MaterialX", "1 mesh on displayColor"}) {
     EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
   }
-  EXPECT_FALSE(lines.contains("warning: ")) << lines;
+  EXPECT_EQ(warnings, 0U) << lines;
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
   EXPECT_NEAR(albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels)), kAlbedo,
@@ -1318,12 +1320,12 @@ TEST(SessionTest, ALightOfABrokenIesProfileWarnsAndRenders) {
     std::ofstream ies((*render)->directory() / "broken.ies");
     ies << "not a photometric file\n";
   }
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  EXPECT_TRUE(lines.contains("warning: ")) << lines;
-  EXPECT_TRUE(lines.contains("broken.ies")) << lines;
+  EXPECT_TRUE(logged.TextAt(core::LogLevel::kWarning).contains("broken.ies"))
+      << lines;
 }
 
 // A point instancer whose copy moves across the middle column during the
@@ -1388,9 +1390,9 @@ TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
     })");
   auto render = StageRender::Open(stage);
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   EXPECT_TRUE(lines.contains("1 render var not supported")) << lines;
   EXPECT_TRUE(lines.contains("motionVector")) << lines;
@@ -1408,9 +1410,9 @@ TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
         token inputs:texture:format = "latlong"
     })"));
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   EXPECT_TRUE(lines.contains("missing.exr does not resolve")) << lines;
 }

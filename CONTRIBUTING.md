@@ -963,8 +963,15 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
-  only glues what they offer together, so it has no unit tests, and no
-  benchmarks of its own parts.
+  mostly glues what they offer together, so it has no benchmarks of its own
+  parts, and unit tests only of the one part it owns beyond the glue: how
+  it presents the diagnostics the libraries report through `core`
+  (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), its
+  log and progress outputs on stderr, built as the library
+  `umbra_app_diagnostics` and tested in `tests/umbra/`
+  (`umbra_app_tests`). A library's test that checks what it logs or
+  reports installs the sinks of `tests/core/diagnostics_capture.h`, since
+  `core` writes nothing without a sink.
   What only the glue does, the fork of
   `umbra render`'s render node, the signals, the command line and a
   cluster's processes finding each other, is tested end to end, against

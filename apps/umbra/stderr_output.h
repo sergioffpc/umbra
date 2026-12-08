@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The writer the logger and the progress reporter share on stderr. On a
-// terminal, the progress line of the current phase stays on the last line:
-// a diagnostic clears it, is written, and the line is drawn again below it,
-// all with one write, so that neither interleaves with the other. A suffix
-// may end the progress line, whichever phase draws it.
+// The writer umbra's log and progress outputs (log_output.h,
+// progress_output.h) share on stderr. On a terminal, the progress line of
+// the current phase stays on the last line: a diagnostic clears it, is
+// written, and the line is drawn again below it, all with one write, so
+// that neither interleaves with the other. A suffix may end the progress
+// line, whichever phase draws it.
 
 #pragma once
 
@@ -15,7 +16,7 @@
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
-namespace umbra::core::internal {
+namespace umbra::diagnostics {
 
 // Writes all of `text` to `output`. Text that cannot be written is dropped:
 // there is nowhere left to report it.
@@ -39,6 +40,6 @@ void EndProgressLine(std::string_view line);
 // when it is empty, and draws the line shown again with it.
 void SetProgressSuffix(std::string_view suffix);
 
-}  // namespace umbra::core::internal
+}  // namespace umbra::diagnostics
 
 UMBRA_ASSUME_NONNULL_END

@@ -8,6 +8,17 @@
 # thread stacks (stack_trace.h); umbra links nothing else of Abseil.
 find_package(absl CONFIG REQUIRED)
 
+# How umbra presents the diagnostics core reports: the log's lines, the
+# progress lines and the stderr writer they share
+# (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md). A
+# library of its own, so that tests/umbra/ checks the presentation.
+add_library(umbra_app_diagnostics STATIC log_output.cc progress_output.cc
+                                         stderr_output.cc)
+target_include_directories(umbra_app_diagnostics PUBLIC
+                           "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(umbra_app_diagnostics PUBLIC umbra::core)
+umbra_apply_settings(umbra_app_diagnostics)
+
 umbra_add_executable(umbra
                      SOURCES main.cc bash_completion.cc
                              command_line.cc
@@ -34,7 +45,7 @@ set_source_files_properties(cpu_check.cc PROPERTIES
                               "${UMBRA_ARCH_FLAG}=${UMBRA_ARCH_BASELINE}"
                             COMPILE_DEFINITIONS "UMBRA_ARCH=\"${UMBRA_ARCH}\"")
 target_include_directories(umbra PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(umbra PRIVATE absl::symbolize)
+target_link_libraries(umbra PRIVATE absl::symbolize umbra_app_diagnostics)
 set_target_properties(umbra PROPERTIES
                       RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 if(UMBRA_GPU_ENABLED)

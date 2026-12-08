@@ -25,7 +25,7 @@ namespace umbra::ext::osl {
 
 // Initializes OSL for the process: creates the error handler that routes the
 // messages of its shading systems into umbra's log, and logs its version at
-// debug. Call it once at startup, after core::ConfigureLogging.
+// debug. Call it once at startup, after core::SetLogSink.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The widest batch OSL can shade on this CPU: 16 (AVX-512) or 8 (AVX2) lanes,

@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "stage_render.h"
 #include "umbra/cluster/message.h"
@@ -352,7 +353,7 @@ TEST_F(ClusterMapRunTest, ARenderNodeLostMidFrameKeepsThePassesOfItsFilms) {
 
 // The coordinator logs the map once, at info, after the frame's summary.
 TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture capture;
   CoordinatorRun run(2, 1);
   FakeRenderNode node(run, 1, 0, "render-01");
   ASSERT_TRUE(node.Join().has_value());
@@ -367,7 +368,7 @@ TEST_F(ClusterMapRunTest, TheMapIsLoggedOnceAfterTheSummary) {
   EXPECT_TRUE(node.NextBlock().IsEmpty());
   EXPECT_EQ(node.Next().kind, MessageKind::kEnd);
   const auto figures = run.Result();
-  const std::string logged = testing::internal::GetCapturedStderr();
+  const std::string logged = capture.Text();
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
   const std::size_t map =

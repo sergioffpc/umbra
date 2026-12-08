@@ -26,7 +26,7 @@ namespace umbra::ext::ffmpeg {
 // Initializes FFmpeg for the process: its messages, and libaom's that it
 // relays, go to umbra's log as the ffmpeg component, and its version, its
 // license and the options it was configured with are logged at debug. Call
-// it once at startup, after core::ConfigureLogging. It cannot fail; it
+// it once at startup, after core::SetLogSink. It cannot fail; it
 // returns std::expected as the other bridges' Initialize do.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 

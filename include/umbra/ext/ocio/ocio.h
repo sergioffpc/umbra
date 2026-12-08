@@ -107,7 +107,7 @@ namespace umbra::ext::ocio {
 // Initializes OpenColorIO for the process: routes its messages into umbra's
 // log at the ocio component's threshold, loads and validates the config, and
 // logs the versions at debug. Call it once at startup, after
-// core::ConfigureLogging. Fails with kUnavailable when the config cannot be
+// core::SetLogSink. Fails with kUnavailable when the config cannot be
 // loaded or is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
