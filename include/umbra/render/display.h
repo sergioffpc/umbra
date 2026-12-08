@@ -10,8 +10,7 @@
 // (include/umbra/coordinator/coordinator.h). Either way the display shows
 // the whole data window, its noise clearing as the sample passes go.
 
-#ifndef UMBRA_RENDER_DISPLAY_H_
-#define UMBRA_RENDER_DISPLAY_H_
+#pragma once
 
 #include <span>
 
@@ -53,5 +52,3 @@ class Display {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_DISPLAY_H_

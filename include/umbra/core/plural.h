@@ -5,8 +5,7 @@
 // its debug description and the hints say "1 mesh" and "3 meshes", never
 // "3 mesh(es)".
 
-#ifndef UMBRA_CORE_PLURAL_H_
-#define UMBRA_CORE_PLURAL_H_
+#pragma once
 
 #include <cstddef>
 #include <string_view>
@@ -28,5 +27,3 @@ namespace umbra::core {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_PLURAL_H_

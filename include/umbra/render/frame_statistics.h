@@ -45,8 +45,7 @@
 // the time they spent blocked on it, and the IO umbra caused meanwhile
 // (include/umbra/core/io_wait.h).
 
-#ifndef UMBRA_RENDER_FRAME_STATISTICS_H_
-#define UMBRA_RENDER_FRAME_STATISTICS_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -411,5 +410,3 @@ struct FrameStatistics {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_FRAME_STATISTICS_H_

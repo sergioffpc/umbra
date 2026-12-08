@@ -8,8 +8,7 @@
 // apps/umbra/main.cc gathers. It touches neither the hardware nor the
 // libraries.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_HELP_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_HELP_H_
+#pragma once
 
 #include <span>
 #include <string>
@@ -46,5 +45,3 @@ int Help(const cli::ParsedCommand& help, const cli::CommandSpec& program,
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_HELP_H_

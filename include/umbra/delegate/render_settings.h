@@ -7,8 +7,7 @@
 // They stay on the host, where the render buffers are created and the render
 // products written (docs/adr/0013-devices-render-from-their-own-memory.md).
 
-#ifndef UMBRA_DELEGATE_RENDER_SETTINGS_H_
-#define UMBRA_DELEGATE_RENDER_SETTINGS_H_
+#pragma once
 
 #include <string>
 #include <vector>
@@ -45,5 +44,3 @@ struct RenderSettings {
 }  // namespace umbra::delegate
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_RENDER_SETTINGS_H_

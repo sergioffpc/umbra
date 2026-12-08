@@ -8,8 +8,7 @@
 // include/umbra/ext/ocio/ocio.h); two readers of the same file in the same
 // color space share one texture.
 
-#ifndef UMBRA_DELEGATE_COMMIT_TEXTURES_H_
-#define UMBRA_DELEGATE_COMMIT_TEXTURES_H_
+#pragma once
 
 #include <vector>
 
@@ -53,5 +52,3 @@ class Textures {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_TEXTURES_H_

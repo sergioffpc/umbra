@@ -50,8 +50,7 @@
 // node's side opens its connection over TCP
 // (include/umbra/cluster/tcp_transport.h).
 
-#ifndef UMBRA_CLUSTER_TRANSPORT_H_
-#define UMBRA_CLUSTER_TRANSPORT_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -167,5 +166,3 @@ class Listener {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_TRANSPORT_H_

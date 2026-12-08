@@ -7,8 +7,7 @@
 // (include/umbra/core/build_info.h). It touches neither the hardware nor
 // the libraries.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_VERSION_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_VERSION_H_
+#pragma once
 
 #include <array>
 
@@ -42,5 +41,3 @@ void PrintVersion(const cli::ParsedCommand& version);
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_VERSION_H_

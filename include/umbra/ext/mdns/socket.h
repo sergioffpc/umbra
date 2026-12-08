@@ -29,8 +29,7 @@
 //   https://www.rfc-editor.org/rfc/rfc6762; the group and the port
 //   (section 3), the IP TTL of 255 (section 11).
 
-#ifndef UMBRA_EXT_MDNS_SOCKET_H_
-#define UMBRA_EXT_MDNS_SOCKET_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -142,5 +141,3 @@ class UMBRA_OWNER Socket {
 }  // namespace umbra::ext::mdns
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_MDNS_SOCKET_H_

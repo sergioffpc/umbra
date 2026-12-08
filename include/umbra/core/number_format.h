@@ -16,8 +16,7 @@
 // an image, the prims of a stage). They always use a decimal point and a
 // comma between thousands, whatever the locale.
 
-#ifndef UMBRA_CORE_NUMBER_FORMAT_H_
-#define UMBRA_CORE_NUMBER_FORMAT_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -52,5 +51,3 @@ namespace umbra::core {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_NUMBER_FORMAT_H_

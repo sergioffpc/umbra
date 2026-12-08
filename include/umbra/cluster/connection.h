@@ -22,8 +22,7 @@
 // a run's hints read once per phase
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
-#ifndef UMBRA_CLUSTER_CONNECTION_H_
-#define UMBRA_CLUSTER_CONNECTION_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -242,5 +241,3 @@ class Connection {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_CONNECTION_H_

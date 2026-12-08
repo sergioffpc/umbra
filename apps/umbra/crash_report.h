@@ -35,8 +35,7 @@
 // but those that stack_trace.h lists, whose wait is bounded; how, and why,
 // is in crash_report.cc.
 
-#ifndef UMBRA_APPS_UMBRA_CRASH_REPORT_H_
-#define UMBRA_APPS_UMBRA_CRASH_REPORT_H_
+#pragma once
 
 #include <expected>
 
@@ -61,5 +60,3 @@ std::expected<void, core::Error> InstallCrashReport();
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_CRASH_REPORT_H_

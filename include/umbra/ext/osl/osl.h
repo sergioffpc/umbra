@@ -12,8 +12,7 @@
 // the CPU's SIMD registers. Nothing in umbra compiles or runs a shader; the
 // bridge measures the batch width the CPU allows.
 
-#ifndef UMBRA_EXT_OSL_OSL_H_
-#define UMBRA_EXT_OSL_OSL_H_
+#pragma once
 
 #include <expected>
 
@@ -38,5 +37,3 @@ namespace umbra::ext::osl {
 }  // namespace umbra::ext::osl
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OSL_OSL_H_

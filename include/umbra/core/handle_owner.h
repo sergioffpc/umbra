@@ -5,8 +5,7 @@
 // function. Header-only: the bridges linked into the GPU module, which links
 // no umbra module, own their handles with it too.
 
-#ifndef UMBRA_CORE_HANDLE_OWNER_H_
-#define UMBRA_CORE_HANDLE_OWNER_H_
+#pragma once
 
 #include <utility>
 
@@ -64,5 +63,3 @@ class UMBRA_OWNER HandleOwner {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_HANDLE_OWNER_H_

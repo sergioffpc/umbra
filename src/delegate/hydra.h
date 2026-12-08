@@ -71,8 +71,7 @@
 // copies once every device has committed keeps them in host memory only for
 // that hand-off.
 
-#ifndef UMBRA_DELEGATE_HYDRA_H_
-#define UMBRA_DELEGATE_HYDRA_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/bprim.h>
@@ -356,5 +355,3 @@ class RenderDelegate final : public pxr::HdRenderDelegate {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_HYDRA_H_

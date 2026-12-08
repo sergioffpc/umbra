@@ -110,8 +110,7 @@
 // - ITU-T H.273, "Coding-independent code points for video signal type
 //   identification", 2021; the codes of the color description.
 
-#ifndef UMBRA_EXT_FFMPEG_MOVIE_H_
-#define UMBRA_EXT_FFMPEG_MOVIE_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -313,5 +312,3 @@ class UMBRA_OWNER Movie {
 }  // namespace umbra::ext::ffmpeg
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_FFMPEG_MOVIE_H_

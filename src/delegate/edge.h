@@ -24,8 +24,7 @@
 // functions, which run the render index and its task, and "OpenUSD" for
 // those that only read the stage.
 
-#ifndef UMBRA_DELEGATE_EDGE_H_
-#define UMBRA_DELEGATE_EDGE_H_
+#pragma once
 
 #include <exception>
 #include <expected>
@@ -64,5 +63,3 @@ std::invoke_result_t<Body> AtEdge(std::string_view library, Body&& body) {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_EDGE_H_

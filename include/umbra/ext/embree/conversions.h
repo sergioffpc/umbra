@@ -11,8 +11,7 @@
 // src/device/cpu/trace.h for how a ray is traced. Every function here is a
 // conversion of layout; none computes.
 
-#ifndef UMBRA_EXT_EMBREE_CONVERSIONS_H_
-#define UMBRA_EXT_EMBREE_CONVERSIONS_H_
+#pragma once
 
 #include <Imath/ImathBox.h>
 #include <Imath/ImathMatrix.h>
@@ -66,5 +65,3 @@ namespace umbra::ext::embree {
 }  // namespace umbra::ext::embree
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_CONVERSIONS_H_

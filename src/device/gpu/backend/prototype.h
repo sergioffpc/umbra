@@ -9,8 +9,7 @@
 // a refit loosens them. See src/delegate/mesh.h for triangles and primvars,
 // and pipeline.h for how rays meet the GAS.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_PROTOTYPE_H_
-#define UMBRA_DEVICE_GPU_BACKEND_PROTOTYPE_H_
+#pragma once
 
 #include <driver_types.h>
 #include <optix_types.h>
@@ -110,5 +109,3 @@ struct GpuPrototype {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_PROTOTYPE_H_

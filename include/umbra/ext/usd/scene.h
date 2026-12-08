@@ -9,8 +9,7 @@
 // (include/umbra/ext/usd/settings_prim.h). The stage itself is
 // include/umbra/ext/usd/stage.h's.
 
-#ifndef UMBRA_EXT_USD_SCENE_H_
-#define UMBRA_EXT_USD_SCENE_H_
+#pragma once
 
 #include <expected>
 #include <memory>
@@ -80,5 +79,3 @@ class Scene {
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_SCENE_H_

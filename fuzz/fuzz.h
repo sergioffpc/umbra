@@ -25,8 +25,7 @@
 // Sources: The LLVM Project, "libFuzzer – a library for coverage-guided fuzz
 // testing", https://llvm.org/docs/LibFuzzer.html.
 
-#ifndef UMBRA_TESTS_FUZZ_FUZZ_H_
-#define UMBRA_TESTS_FUZZ_FUZZ_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -69,5 +68,3 @@ inline void Require(bool holds, std::string_view broken) {
 }  // namespace umbra::fuzz
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_FUZZ_FUZZ_H_

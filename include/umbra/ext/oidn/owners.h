@@ -15,8 +15,7 @@
 // and run when it is executed. What those images and parameters mean for a
 // render is in include/umbra/render/denoiser.h.
 
-#ifndef UMBRA_EXT_OIDN_OWNERS_H_
-#define UMBRA_EXT_OIDN_OWNERS_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -199,5 +198,3 @@ class UMBRA_OWNER Filter {
 }  // namespace umbra::ext::oidn
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OIDN_OWNERS_H_

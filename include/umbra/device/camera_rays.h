@@ -106,8 +106,7 @@
 //   doi:10.1145/964965.808590; the depth-of-field and motion-blur
 //   sections: sampling the lens and the shutter with each ray.
 
-#ifndef UMBRA_DEVICE_CAMERA_RAYS_H_
-#define UMBRA_DEVICE_CAMERA_RAYS_H_
+#pragma once
 
 #include <Imath/ImathFun.h>
 #include <Imath/ImathMatrix.h>
@@ -369,5 +368,3 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CAMERA_RAYS_H_

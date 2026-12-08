@@ -28,8 +28,7 @@
 // their way to the peer. Nor does a Send ever wait for room: a peer that
 // stops reading stalls a TCP sender, and nothing in memory.
 
-#ifndef UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_
-#define UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -134,5 +133,3 @@ class InMemoryNetwork final : public Listener {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_

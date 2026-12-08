@@ -24,8 +24,7 @@
 // from them until the render node commits it, once its coordinator
 // announces it (docs/adr/0036-frames-render-one-after-another.md).
 
-#ifndef UMBRA_DELEGATE_SESSION_H_
-#define UMBRA_DELEGATE_SESSION_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -299,5 +298,3 @@ class Session {
 }  // namespace umbra::delegate
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SESSION_H_

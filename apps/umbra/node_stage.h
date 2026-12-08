@@ -17,8 +17,7 @@
 // coordinator's tests drive too, holds no Hydra, and the render delegate
 // knows nothing of the network.
 
-#ifndef UMBRA_APPS_UMBRA_NODE_STAGE_H_
-#define UMBRA_APPS_UMBRA_NODE_STAGE_H_
+#pragma once
 
 #include <expected>
 #include <memory>
@@ -49,5 +48,3 @@ OpenNodeStage(std::string_view scene, std::string_view settings,
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_NODE_STAGE_H_

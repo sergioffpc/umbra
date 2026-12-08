@@ -21,8 +21,7 @@
 // still alive: a gone device's is never written, though a pool thread of its
 // arena allocates through Embree later, in another arena or none.
 
-#ifndef UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_
-#define UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_
+#pragma once
 
 #include <embree4/rtcore_device.h>
 
@@ -80,5 +79,3 @@ void MonitorEmbreeMemory(RTCDevice UMBRA_NULLABLE device);
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_EMBREE_MEMORY_H_

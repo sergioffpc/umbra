@@ -70,8 +70,7 @@
 // takes that base color as the albedo, the distance to the first hit and the
 // hit's geometric normal.
 
-#ifndef UMBRA_DEVICE_FILM_H_
-#define UMBRA_DEVICE_FILM_H_
+#pragma once
 
 #include <Imath/ImathFun.h>
 #include <Imath/ImathVec.h>
@@ -380,5 +379,3 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline PixelValue PlaceholderPixel(
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_FILM_H_

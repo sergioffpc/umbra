@@ -30,8 +30,7 @@
 // include/umbra/ext/usd/settings_prim.h's, which a module built without
 // OpenUSD's headers reads through include/umbra/ext/usd/scene.h.
 
-#ifndef UMBRA_EXT_USD_RENDER_SETTINGS_H_
-#define UMBRA_EXT_USD_RENDER_SETTINGS_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/usd/common.h>
@@ -77,5 +76,3 @@ SettingsPathOf(const PXR_NS::UsdStage& stage, std::string_view given);
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_RENDER_SETTINGS_H_

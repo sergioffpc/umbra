@@ -38,8 +38,7 @@
 // widest vector ISA the cores run, tell how fast a node will render, which
 // is why they are read and shown with the device.
 
-#ifndef UMBRA_CORE_CPU_TOPOLOGY_H_
-#define UMBRA_CORE_CPU_TOPOLOGY_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -147,5 +146,3 @@ struct CpuNode {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_CPU_TOPOLOGY_H_

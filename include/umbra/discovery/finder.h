@@ -15,8 +15,7 @@
 // coordinator of its cluster
 // (ADR 0024).
 
-#ifndef UMBRA_DISCOVERY_FINDER_H_
-#define UMBRA_DISCOVERY_FINDER_H_
+#pragma once
 
 #include <cstddef>
 #include <expected>
@@ -102,5 +101,3 @@ class Finder {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_FINDER_H_

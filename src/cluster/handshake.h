@@ -14,8 +14,7 @@
 // in turn, in one thread, and a TCP transport runs each end's on its own
 // machine.
 
-#ifndef UMBRA_CLUSTER_HANDSHAKE_H_
-#define UMBRA_CLUSTER_HANDSHAKE_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -189,5 +188,3 @@ void WarnRefused(const Endpoint& peer, const core::Error& reason);
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_HANDSHAKE_H_

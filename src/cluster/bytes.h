@@ -5,8 +5,7 @@
 // (include/umbra/cluster/frame.h), the byte order of every host umbra
 // builds for, so each is copied as it lies in memory, with no swap.
 
-#ifndef UMBRA_CLUSTER_BYTES_H_
-#define UMBRA_CLUSTER_BYTES_H_
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -42,5 +41,3 @@ template <typename T>
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_BYTES_H_

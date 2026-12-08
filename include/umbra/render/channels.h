@@ -10,8 +10,7 @@
 // a layer of the product's file named after the var: "color.R", "color.G".
 // See include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_RENDER_CHANNELS_H_
-#define UMBRA_RENDER_CHANNELS_H_
+#pragma once
 
 #include <cstdint>
 #include <span>
@@ -37,5 +36,3 @@ namespace umbra::render {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_CHANNELS_H_

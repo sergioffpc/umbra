@@ -11,8 +11,7 @@
 // include/umbra/device/accel_update.h decides, and how many instances the
 // top level holds; see src/device/cpu/trace.h for the two levels.
 
-#ifndef UMBRA_DEVICE_CPU_COMMIT_LOG_H_
-#define UMBRA_DEVICE_CPU_COMMIT_LOG_H_
+#pragma once
 
 #include <span>
 #include <string_view>
@@ -41,5 +40,3 @@ void LogCommit(std::string_view name, const Held& held,
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_COMMIT_LOG_H_

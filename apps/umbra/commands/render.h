@@ -119,8 +119,7 @@
 //    node of the fork reaped, as the render returns, whether it succeeded
 //    or not.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_RENDER_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_RENDER_H_
+#pragma once
 
 #include <array>
 
@@ -197,5 +196,3 @@ int Render(const cli::ParsedCommand& global, const cli::ParsedCommand& render);
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_RENDER_H_

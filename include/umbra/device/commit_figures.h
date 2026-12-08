@@ -25,8 +25,7 @@
 // They are plain data, so they cross the GPU module's boundary as they are (see
 // include/umbra/device/gpu/module_abi.h).
 
-#ifndef UMBRA_DEVICE_COMMIT_FIGURES_H_
-#define UMBRA_DEVICE_COMMIT_FIGURES_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -89,5 +88,3 @@ struct CommitFigures {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_COMMIT_FIGURES_H_

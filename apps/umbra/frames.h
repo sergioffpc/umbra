@@ -10,8 +10,7 @@
 // The stage's timeCodesPerSecond maps time codes to seconds; its rate, as a
 // file stores it, is an exact fraction of frames over seconds.
 
-#ifndef UMBRA_APPS_UMBRA_FRAMES_H_
-#define UMBRA_APPS_UMBRA_FRAMES_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -98,5 +97,3 @@ class Frames {
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_FRAMES_H_

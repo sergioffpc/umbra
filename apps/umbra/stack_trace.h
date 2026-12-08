@@ -55,8 +55,7 @@
 // first lookup, the unwinder's first walk) is done beforehand, by
 // PrepareStackTraces.
 
-#ifndef UMBRA_APPS_UMBRA_STACK_TRACE_H_
-#define UMBRA_APPS_UMBRA_STACK_TRACE_H_
+#pragma once
 
 // dl_find_object is glibc's, ucontext_t POSIX's.
 #include <dlfcn.h>
@@ -218,5 +217,3 @@ void RaiseDefault(int signal);
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_STACK_TRACE_H_

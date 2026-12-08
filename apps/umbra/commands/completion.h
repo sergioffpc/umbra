@@ -8,8 +8,7 @@
 // commands' tables (apps/umbra/bash_completion.h). It touches neither the
 // hardware nor the libraries.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_COMPLETION_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_COMPLETION_H_
+#pragma once
 
 #include <array>
 #include <span>
@@ -47,5 +46,3 @@ int Completion(const cli::ParsedCommand& completion,
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_COMPLETION_H_

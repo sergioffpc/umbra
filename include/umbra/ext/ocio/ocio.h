@@ -88,8 +88,7 @@
 //   international programme exchange", Recommendation BT.709; the Rec.709
 //   primaries.
 
-#ifndef UMBRA_EXT_OCIO_OCIO_H_
-#define UMBRA_EXT_OCIO_OCIO_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -155,5 +154,3 @@ struct ConfigText {
 }  // namespace umbra::ext::ocio
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OCIO_OCIO_H_

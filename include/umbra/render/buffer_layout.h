@@ -14,8 +14,7 @@
 // them, but the denoise reads them. The layout says which buffers that
 // makes, with their channels and size.
 
-#ifndef UMBRA_RENDER_BUFFER_LAYOUT_H_
-#define UMBRA_RENDER_BUFFER_LAYOUT_H_
+#pragma once
 
 #include <cstdint>
 #include <vector>
@@ -65,5 +64,3 @@ struct BufferLayout {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_BUFFER_LAYOUT_H_

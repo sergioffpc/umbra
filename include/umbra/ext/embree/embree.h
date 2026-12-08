@@ -12,8 +12,7 @@
 // CPU and traces rays through them with SIMD instructions; the CPU device
 // traces two levels of them. See src/device/cpu/trace.h.
 
-#ifndef UMBRA_EXT_EMBREE_EMBREE_H_
-#define UMBRA_EXT_EMBREE_EMBREE_H_
+#pragma once
 
 #include <expected>
 #include <string_view>
@@ -43,5 +42,3 @@ namespace umbra::ext::embree {
 }  // namespace umbra::ext::embree
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_EMBREE_H_

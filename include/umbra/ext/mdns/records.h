@@ -69,8 +69,7 @@
 //   RFC 1035, IETF, 1987, https://www.rfc-editor.org/rfc/rfc1035; the
 //   format of a message (section 4) and of names (section 3.1).
 
-#ifndef UMBRA_EXT_MDNS_RECORDS_H_
-#define UMBRA_EXT_MDNS_RECORDS_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -277,5 +276,3 @@ struct Message {
 }  // namespace umbra::ext::mdns
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_MDNS_RECORDS_H_

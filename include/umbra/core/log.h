@@ -15,8 +15,7 @@
 // go to stdout and are not diagnostics. The UMBRA_LOG_* macros format their
 // message only when its level is enabled for its component.
 
-#ifndef UMBRA_CORE_LOG_H_
-#define UMBRA_CORE_LOG_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -222,5 +221,3 @@ inline void Log(
 // NOLINTEND(cppcoreguidelines-macro-usage)
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_LOG_H_

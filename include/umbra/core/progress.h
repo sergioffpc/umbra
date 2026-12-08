@@ -28,8 +28,7 @@
 //   tbb::parallel_for(..., [&](...) { ...; phase.Add(1); });
 //   const auto time = phase.Finish({{.value = meshes, .noun = "meshes"}});
 
-#ifndef UMBRA_CORE_PROGRESS_H_
-#define UMBRA_CORE_PROGRESS_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -265,5 +264,3 @@ class ProgressPhase {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_PROGRESS_H_

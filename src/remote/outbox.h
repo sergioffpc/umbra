@@ -22,8 +22,7 @@
 // takes to accept the message, and a stalled connection would stall the
 // device. A post only queues the message, so a device waits on no send.
 
-#ifndef UMBRA_SRC_REMOTE_OUTBOX_H_
-#define UMBRA_SRC_REMOTE_OUTBOX_H_
+#pragma once
 
 #include <condition_variable>
 #include <cstdint>
@@ -127,5 +126,3 @@ class Outbox {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_SRC_REMOTE_OUTBOX_H_

@@ -16,8 +16,7 @@
 // (include/umbra/device/gpu/module_abi.h); this header holds them apart from
 // the Device interface so that the module's ABI includes them alone.
 
-#ifndef UMBRA_DEVICE_FRAME_PARAMETERS_H_
-#define UMBRA_DEVICE_FRAME_PARAMETERS_H_
+#pragma once
 
 #include <cstdint>
 #include <span>
@@ -112,5 +111,3 @@ struct FrameParameters {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_FRAME_PARAMETERS_H_

@@ -18,8 +18,7 @@
 // edits the layer of scene(): OpenUSD's layer registry gives it the layer
 // the session's stage holds.
 
-#ifndef UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
-#define UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
+#pragma once
 
 #include <cstddef>
 #include <expected>
@@ -135,5 +134,3 @@ class StageRender {
 }  // namespace umbra::delegate
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_

@@ -6,8 +6,7 @@
 // timeCodesPerSecond as a double, and OpenEXR's framesPerSecond is a
 // rational, frames over seconds.
 
-#ifndef UMBRA_RENDER_FRAME_RATE_H_
-#define UMBRA_RENDER_FRAME_RATE_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -45,5 +44,3 @@ struct FrameRate {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_FRAME_RATE_H_

@@ -48,8 +48,7 @@
 // each, that brings the eye closest to the instance's bounds: no instance
 // then shows a segment longer than r at any time within the shutter.
 
-#ifndef UMBRA_DELEGATE_DICING_H_
-#define UMBRA_DELEGATE_DICING_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -162,5 +161,3 @@ struct DicingView {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_DICING_H_

@@ -42,8 +42,7 @@
 // finished is stopped, each device finishes the batch it renders, and no
 // device commits a frame or starts a product it has not.
 
-#ifndef UMBRA_DELEGATE_FRAME_RENDER_H_
-#define UMBRA_DELEGATE_FRAME_RENDER_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -201,5 +200,3 @@ class FramePipeline {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_FRAME_RENDER_H_

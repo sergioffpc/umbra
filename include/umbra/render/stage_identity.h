@@ -25,8 +25,7 @@
 // digested by the SHA-1 of its text as OpenColorIO writes it, and named by
 // where it was read from, for people.
 
-#ifndef UMBRA_RENDER_STAGE_IDENTITY_H_
-#define UMBRA_RENDER_STAGE_IDENTITY_H_
+#pragma once
 
 #include <expected>
 #include <optional>
@@ -114,5 +113,3 @@ struct StageIdentity {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_STAGE_IDENTITY_H_

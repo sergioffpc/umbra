@@ -43,8 +43,7 @@
 // (include/umbra/render/frame_statistics.h), counted by AddBytes as the
 // commit starts.
 
-#ifndef UMBRA_DELEGATE_HOST_COPY_H_
-#define UMBRA_DELEGATE_HOST_COPY_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -426,5 +425,3 @@ void AddBytes(const MaterialNetwork& network,
 }  // namespace umbra::delegate::internal::host
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_HOST_COPY_H_

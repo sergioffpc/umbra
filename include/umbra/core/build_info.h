@@ -6,8 +6,7 @@
 // quotes. The values are written into src/core/build_info.cc.in on every
 // build.
 
-#ifndef UMBRA_CORE_BUILD_INFO_H_
-#define UMBRA_CORE_BUILD_INFO_H_
+#pragma once
 
 #include <string_view>
 
@@ -38,5 +37,3 @@ BuildInfo GetBuildInfo();
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_BUILD_INFO_H_

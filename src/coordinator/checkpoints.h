@@ -21,8 +21,7 @@
 // with no line for a periodic one, which is warned about when it takes
 // more than 5% of the interval.
 
-#ifndef UMBRA_SRC_COORDINATOR_CHECKPOINTS_H_
-#define UMBRA_SRC_COORDINATOR_CHECKPOINTS_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -121,5 +120,3 @@ class Checkpoints {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_SRC_COORDINATOR_CHECKPOINTS_H_

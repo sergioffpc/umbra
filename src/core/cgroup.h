@@ -22,8 +22,7 @@
 // (docs/adr/0003-no-allocations-on-the-hot-path.md). Linux documents every
 // file in Documentation/admin-guide/cgroup-v2.rst.
 
-#ifndef UMBRA_CORE_CGROUP_H_
-#define UMBRA_CORE_CGROUP_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -63,5 +62,3 @@ namespace umbra::core::internal {
 }  // namespace umbra::core::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_CGROUP_H_

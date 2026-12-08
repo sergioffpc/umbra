@@ -41,8 +41,7 @@
 // The frames are finished in the order they began, each ending as it is
 // finished.
 
-#ifndef UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
-#define UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
+#pragma once
 
 #include <pxr/imaging/hd/renderPassState.h>
 
@@ -334,5 +333,3 @@ class FramesInProgress {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_

@@ -7,8 +7,7 @@
 // layout OptiX takes. Transforms cross from umbra's row-vector convention
 // (include/umbra/device/render_data.h) to OptiX's column vectors here.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_HELD_H_
-#define UMBRA_DEVICE_GPU_BACKEND_HELD_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <driver_types.h>
@@ -87,5 +86,3 @@ struct KeyRange {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_HELD_H_

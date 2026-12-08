@@ -22,8 +22,7 @@
 // include/umbra/device/pass_counter.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
-#ifndef UMBRA_DEVICE_GPU_MODULE_ABI_H_
-#define UMBRA_DEVICE_GPU_MODULE_ABI_H_
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -243,5 +242,3 @@ using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 }  // namespace umbra::device::gpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_MODULE_ABI_H_

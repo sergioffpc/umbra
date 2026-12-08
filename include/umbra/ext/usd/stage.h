@@ -14,8 +14,7 @@
 // in-memory layer over the root for edits an application does not save; a
 // render makes none.
 
-#ifndef UMBRA_EXT_USD_STAGE_H_
-#define UMBRA_EXT_USD_STAGE_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/usd/common.h>
@@ -62,5 +61,3 @@ enum class Payloads : std::uint8_t {
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_STAGE_H_

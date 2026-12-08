@@ -13,8 +13,7 @@
 // "fatal:" and exits with 1. A render also exits with 75 when suspended
 // and 130 when cancelled.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_COMMAND_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_COMMAND_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -133,5 +132,3 @@ void WarnOpenCluster(const ClusterOptions& options, ClusterEnd end);
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_COMMAND_H_

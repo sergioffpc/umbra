@@ -21,8 +21,7 @@
 // the multiply is needed so far: an add, a subtract or a shift that wraps
 // gets a helper of its own here when code first needs one.
 
-#ifndef UMBRA_CORE_WRAPPING_H_
-#define UMBRA_CORE_WRAPPING_H_
+#pragma once
 
 #include <concepts>
 #include <type_traits>
@@ -65,5 +64,3 @@ UMBRA_INTERNAL_NO_SANITIZE_WRAPPING constexpr T WrappingMul(T lhs, T rhs) {
 #undef UMBRA_INTERNAL_NO_SANITIZE_WRAPPING
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_WRAPPING_H_

@@ -14,8 +14,7 @@
 // own namespaced attributes included. A prim reads what the API
 // does not give from there.
 
-#ifndef UMBRA_DELEGATE_SCENE_INDEX_H_
-#define UMBRA_DELEGATE_SCENE_INDEX_H_
+#pragma once
 
 #include <pxr/imaging/hd/dataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -40,5 +39,3 @@ namespace pxr = PXR_NS;
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SCENE_INDEX_H_

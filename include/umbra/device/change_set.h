@@ -34,8 +34,7 @@
 // Each struct of the change set lists its members beside its definition, as
 // those of the prims do (see include/umbra/device/members.h).
 
-#ifndef UMBRA_DEVICE_CHANGE_SET_H_
-#define UMBRA_DEVICE_CHANGE_SET_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -253,5 +252,3 @@ struct ChangeSet {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CHANGE_SET_H_

@@ -50,8 +50,7 @@
 // project, tcp(7), https://man7.org/linux/man-pages/man7/tcp.7.html, on
 // tcp_rmem, tcp_wmem and SO_RCVBUF.
 
-#ifndef UMBRA_CLUSTER_TCP_TRANSPORT_H_
-#define UMBRA_CLUSTER_TCP_TRANSPORT_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -196,5 +195,3 @@ class TcpDialer final {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_TCP_TRANSPORT_H_

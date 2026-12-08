@@ -15,8 +15,7 @@
 // null when the PSI of umbra's cgroup could not be read
 // (include/umbra/core/io_wait.h).
 
-#ifndef UMBRA_RENDER_REPORT_JSON_H_
-#define UMBRA_RENDER_REPORT_JSON_H_
+#pragma once
 
 #include <optional>
 #include <string>
@@ -84,5 +83,3 @@ template <typename Item, typename ValueOf>
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_REPORT_JSON_H_

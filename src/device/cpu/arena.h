@@ -15,8 +15,7 @@
 // the device counts the bytes Embree holds for it (see
 // src/device/cpu/embree_memory.h).
 
-#ifndef UMBRA_DEVICE_CPU_ARENA_H_
-#define UMBRA_DEVICE_CPU_ARENA_H_
+#pragma once
 
 #include <oneapi/tbb/task_arena.h>
 #include <oneapi/tbb/task_scheduler_observer.h>
@@ -111,5 +110,3 @@ class Arena {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_ARENA_H_

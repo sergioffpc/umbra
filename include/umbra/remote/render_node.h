@@ -124,8 +124,7 @@
 // delegate's, behind NodeStage, so that this module holds no Hydra; the
 // caller opens it, through OpenSession with the feeds this service gives.
 
-#ifndef UMBRA_REMOTE_RENDER_NODE_H_
-#define UMBRA_REMOTE_RENDER_NODE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -264,5 +263,3 @@ enum class RunEnd : std::uint8_t {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_RENDER_NODE_H_

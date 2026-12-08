@@ -30,8 +30,7 @@
 // the base color of the fallback material, 18% gray, as a material that
 // does not translate does.
 
-#ifndef UMBRA_DEVICE_BASE_COLOR_H_
-#define UMBRA_DEVICE_BASE_COLOR_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -54,5 +53,3 @@ inline constexpr float kFallbackBaseColor = 0.18F;
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_BASE_COLOR_H_

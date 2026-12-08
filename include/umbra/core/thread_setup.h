@@ -15,8 +15,7 @@
 // thread keeps the program's name, which is also the process's, the one
 // `pkill -x umbra` matches.
 
-#ifndef UMBRA_CORE_THREAD_SETUP_H_
-#define UMBRA_CORE_THREAD_SETUP_H_
+#pragma once
 
 #include <string_view>
 
@@ -61,5 +60,3 @@ void NameThreadPoolWorkers();
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_THREAD_SETUP_H_

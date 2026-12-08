@@ -14,8 +14,7 @@
 // through a camera, whose image plane its resolution, pixel aspect ratio,
 // conform policy and data window describe; see include/umbra/device/image.h.
 
-#ifndef UMBRA_RENDER_RENDER_PRODUCT_H_
-#define UMBRA_RENDER_RENDER_PRODUCT_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -193,5 +192,3 @@ struct PlannedProduct {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_RENDER_PRODUCT_H_

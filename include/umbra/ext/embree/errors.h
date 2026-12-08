@@ -11,8 +11,7 @@
 // (new scene, geometries, commit), checked once at its end. See
 // src/device/cpu/trace.h for what the CPU device builds.
 
-#ifndef UMBRA_EXT_EMBREE_ERRORS_H_
-#define UMBRA_EXT_EMBREE_ERRORS_H_
+#pragma once
 
 #include <embree4/rtcore_device.h>
 
@@ -44,5 +43,3 @@ namespace umbra::ext::embree {
 }  // namespace umbra::ext::embree
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_ERRORS_H_

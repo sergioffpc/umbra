@@ -15,8 +15,7 @@
 // window in include/umbra/device/image.h, render vars in
 // include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_APPS_UMBRA_TEV_H_
-#define UMBRA_APPS_UMBRA_TEV_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -174,5 +173,3 @@ class TevDisplay final : public render::Display {
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_TEV_H_

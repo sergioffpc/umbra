@@ -7,8 +7,7 @@
 // time on an image it cannot save. A render product is one image file
 // holding render vars; see include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_RENDER_OUTPUTS_H_
-#define UMBRA_RENDER_OUTPUTS_H_
+#pragma once
 
 #include <expected>
 #include <optional>
@@ -56,5 +55,3 @@ namespace umbra::render {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_OUTPUTS_H_

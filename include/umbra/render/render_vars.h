@@ -84,8 +84,7 @@
 // the `name` of its row in kRenderVars, which is also the sourceName of
 // its raw var.
 
-#ifndef UMBRA_RENDER_RENDER_VARS_H_
-#define UMBRA_RENDER_RENDER_VARS_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -282,5 +281,3 @@ inline constexpr std::uint32_t kMaxChannels = 4;
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_RENDER_VARS_H_

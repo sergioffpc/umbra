@@ -31,8 +31,7 @@
 // the films only (include/umbra/coordinator/coordinator.h): a heartbeat
 // says a pass is finished, not that it reached the coordinator.
 
-#ifndef UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_
-#define UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_
+#pragma once
 
 #include <cstdint>
 #include <map>
@@ -97,5 +96,3 @@ class ProductProgress {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_

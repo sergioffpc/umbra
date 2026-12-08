@@ -28,8 +28,7 @@
 // which ends the send, and loses the render node, so that a render node
 // that stopped reading holds up no other.
 
-#ifndef UMBRA_COORDINATOR_MEMBERS_H_
-#define UMBRA_COORDINATOR_MEMBERS_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -306,5 +305,3 @@ class Members {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_MEMBERS_H_

@@ -47,8 +47,7 @@
 // walks every member of a prim, the wire and the change set check's digest
 // among them (see include/umbra/device/members.h).
 
-#ifndef UMBRA_DEVICE_RENDER_DATA_H_
-#define UMBRA_DEVICE_RENDER_DATA_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -712,5 +711,3 @@ struct Camera {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_RENDER_DATA_H_

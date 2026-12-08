@@ -34,8 +34,7 @@
 //    connect, create the devices, serve the run, and destroy them, which
 //    frees the run's render data and the stage.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_
+#pragma once
 
 #include <array>
 #include <optional>
@@ -91,5 +90,3 @@ int ServeForkedRenderNode(std::string_view devices,
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_JOIN_H_

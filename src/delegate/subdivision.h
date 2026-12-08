@@ -81,8 +81,7 @@
 //   doi:10.1145/280814.280826; semi-sharp creases.
 // OpenSubdiv implements all three; umbra calls its Far and Bfr layers.
 
-#ifndef UMBRA_DELEGATE_SUBDIVISION_H_
-#define UMBRA_DELEGATE_SUBDIVISION_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -349,5 +348,3 @@ struct Refinement {
 }  // namespace umbra::delegate::internal::subdivision
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SUBDIVISION_H_

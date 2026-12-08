@@ -33,8 +33,7 @@
 // Sources: W. Eddy (ed.), "Transmission Control Protocol (TCP)", RFC 9293,
 // IETF, 2022, https://www.rfc-editor.org/rfc/rfc9293, section 2.2.
 
-#ifndef UMBRA_CLUSTER_FRAME_H_
-#define UMBRA_CLUSTER_FRAME_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -112,5 +111,3 @@ class FrameReader {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_FRAME_H_

@@ -13,8 +13,7 @@
 // src/delegate/motion.h. Its instances are placements of it as a
 // prototype: see src/delegate/instancer.h.
 
-#ifndef UMBRA_DELEGATE_MESH_PRIM_H_
-#define UMBRA_DELEGATE_MESH_PRIM_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/changeTracker.h>
@@ -299,5 +298,3 @@ class MeshPrim final : public pxr::HdMesh {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_MESH_PRIM_H_

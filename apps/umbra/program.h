@@ -7,8 +7,7 @@
 // command or an option added to them is parsed, shown and completed
 // alike.
 
-#ifndef UMBRA_APPS_UMBRA_PROGRAM_H_
-#define UMBRA_APPS_UMBRA_PROGRAM_H_
+#pragma once
 
 #include <array>
 
@@ -53,5 +52,3 @@ inline constexpr std::array<cli::CommandSpec, 7> kCommands = {
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_PROGRAM_H_

@@ -73,8 +73,7 @@
 //   doi:10.1109/RT.2006.280210; drawing samples from the filter, each of
 //   weight 1, rather than weighting them.
 
-#ifndef UMBRA_DEVICE_PIXEL_FILTER_H_
-#define UMBRA_DEVICE_PIXEL_FILTER_H_
+#pragma once
 
 #include <Imath/ImathFun.h>
 #include <Imath/ImathVec.h>
@@ -191,5 +190,3 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline Imath::V2f SamplePixelFilter(
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PIXEL_FILTER_H_

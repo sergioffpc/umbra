@@ -72,8 +72,7 @@
 // - Intel, "Embree API Reference", https://www.embree.org/api.html;
 //   instances, time steps and user geometries.
 
-#ifndef UMBRA_DEVICE_CPU_TRACE_H_
-#define UMBRA_DEVICE_CPU_TRACE_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
@@ -113,5 +112,3 @@ namespace umbra::device::cpu::internal {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_TRACE_H_

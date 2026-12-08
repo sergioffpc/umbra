@@ -18,8 +18,7 @@
 // prims with the same values exactly when their digests are equal (up to
 // the collisions of a 64-bit hash).
 
-#ifndef UMBRA_DEVICE_CHANGE_SET_CHECK_H_
-#define UMBRA_DEVICE_CHANGE_SET_CHECK_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -85,5 +84,3 @@ class ChangeSetCheck final {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CHANGE_SET_CHECK_H_

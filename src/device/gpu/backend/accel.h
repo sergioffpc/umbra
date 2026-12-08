@@ -9,8 +9,7 @@
 // refitted or rebuilt, and pipeline.h for the traversable graph a ray walks
 // and how motion keys are interpolated.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_ACCEL_H_
-#define UMBRA_DEVICE_GPU_BACKEND_ACCEL_H_
+#pragma once
 
 #include <driver_types.h>
 #include <optix_types.h>
@@ -113,5 +112,3 @@ struct AccelStructure {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_ACCEL_H_

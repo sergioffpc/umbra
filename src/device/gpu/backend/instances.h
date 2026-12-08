@@ -9,8 +9,7 @@
 // to a motion transform, which holds its keys and points to the GAS. See
 // pipeline.h for the traversable graph these records make.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_INSTANCES_H_
-#define UMBRA_DEVICE_GPU_BACKEND_INSTANCES_H_
+#pragma once
 
 #include <driver_types.h>
 #include <optix_types.h>
@@ -106,5 +105,3 @@ struct OrderedInstances {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_INSTANCES_H_

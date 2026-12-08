@@ -8,8 +8,7 @@
 // not edit that output. include/umbra/device/gpu/module_abi.h includes it,
 // and says what the version guards against.
 
-#ifndef UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_
-#define UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_
+#pragma once
 
 #include "umbra/core/safety.h"
 
@@ -23,5 +22,3 @@ UMBRA_ASSUME_NONNULL_BEGIN
 // clang-format on
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_MODULE_ABI_VERSION_H_

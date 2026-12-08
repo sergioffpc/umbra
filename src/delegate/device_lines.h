@@ -17,8 +17,7 @@
 // of its build. include/umbra/device/commit_figures.h says what each
 // figure counts.
 
-#ifndef UMBRA_DELEGATE_DEVICE_LINES_H_
-#define UMBRA_DELEGATE_DEVICE_LINES_H_
+#pragma once
 
 #include <string>
 
@@ -36,5 +35,3 @@ namespace umbra::delegate::internal {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_DEVICE_LINES_H_

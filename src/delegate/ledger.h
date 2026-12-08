@@ -31,8 +31,7 @@
 // a record of what the devices hold made from the change sets alone, which
 // each change set built against the ledger must agree with.
 
-#ifndef UMBRA_DELEGATE_LEDGER_H_
-#define UMBRA_DELEGATE_LEDGER_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -292,5 +291,3 @@ struct Ledger {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_LEDGER_H_

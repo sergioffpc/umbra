@@ -28,8 +28,7 @@
 // vars is 1.46 GB, and a case that merges dozens of them does not fit every
 // machine: Affordable tells a case whether its buffers do.
 
-#ifndef UMBRA_BENCHMARKS_FIXTURES_FILMS_H_
-#define UMBRA_BENCHMARKS_FIXTURES_FILMS_H_
+#pragma once
 
 #include <benchmark/benchmark.h>
 
@@ -87,5 +86,3 @@ void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
 }  // namespace umbra::fixtures
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_FIXTURES_FILMS_H_

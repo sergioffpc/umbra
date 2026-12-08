@@ -49,8 +49,7 @@
 // same t in the world, provided the direction is not renormalized in
 // between (see include/umbra/device/light_shapes.h).
 
-#ifndef UMBRA_DEVICE_TRANSFORMS_H_
-#define UMBRA_DEVICE_TRANSFORMS_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -123,5 +122,3 @@ template <typename T, typename S>
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_TRANSFORMS_H_

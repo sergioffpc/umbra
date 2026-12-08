@@ -20,8 +20,7 @@
 // sampler's cache and a copy of what the product and the batch give it
 // (docs/adr/0013-devices-render-from-their-own-memory.md).
 
-#ifndef UMBRA_DEVICE_CPU_RENDER_H_
-#define UMBRA_DEVICE_CPU_RENDER_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -130,5 +129,3 @@ struct BatchSource {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_RENDER_H_

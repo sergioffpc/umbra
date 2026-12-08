@@ -8,8 +8,7 @@
 // harness of the tests of how a coordinator hands out passes and survives
 // its render nodes.
 
-#ifndef UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
-#define UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -613,5 +612,3 @@ inline FakeRenderNode::FakeRenderNode(CoordinatorRun& run,
 }  // namespace umbra::coordinator::scripted
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_

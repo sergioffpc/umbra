@@ -17,8 +17,7 @@
 // include/umbra/remote/protocol.h); until then they are the identity and
 // the product's own.
 
-#ifndef UMBRA_COORDINATOR_PRODUCTS_H_
-#define UMBRA_COORDINATOR_PRODUCTS_H_
+#pragma once
 
 #include <expected>
 #include <optional>
@@ -57,5 +56,3 @@ ProductsOf(const ext::usd::SettingsPrim& settings, const ProductPlace& place);
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_PRODUCTS_H_

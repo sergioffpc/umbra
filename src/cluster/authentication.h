@@ -16,8 +16,7 @@
 // A refusal fails with kFailedPrecondition, naming why: the render node or
 // the coordinator would be refused on every try, as one of another build.
 
-#ifndef UMBRA_CLUSTER_AUTHENTICATION_H_
-#define UMBRA_CLUSTER_AUTHENTICATION_H_
+#pragma once
 
 #include <chrono>
 #include <expected>
@@ -82,5 +81,3 @@ struct TokenExchange {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_AUTHENTICATION_H_

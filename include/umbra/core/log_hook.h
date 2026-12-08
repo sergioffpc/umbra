@@ -5,8 +5,7 @@
 // the GPU module, which links no umbra module, and the bridges linked into
 // it log through umbra's diagnostics this way.
 
-#ifndef UMBRA_CORE_LOG_HOOK_H_
-#define UMBRA_CORE_LOG_HOOK_H_
+#pragma once
 
 #include <atomic>
 #include <source_location>
@@ -65,5 +64,3 @@ class LogHook {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_LOG_HOOK_H_

@@ -72,8 +72,7 @@
 //   (SIGGRAPH), 2017, doi:10.1145/3072959.3073601; the first hit's
 //   auxiliary features (albedo, normal) as a learned denoiser's input.
 
-#ifndef UMBRA_RENDER_DENOISER_H_
-#define UMBRA_RENDER_DENOISER_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -177,5 +176,3 @@ class Denoiser {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_DENOISER_H_

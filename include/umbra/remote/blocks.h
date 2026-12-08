@@ -56,8 +56,7 @@
 // block, sent once every pass of the product is folded, ends a feed for
 // good (IsOver).
 
-#ifndef UMBRA_REMOTE_BLOCKS_H_
-#define UMBRA_REMOTE_BLOCKS_H_
+#pragma once
 
 #include <condition_variable>
 #include <cstddef>
@@ -215,5 +214,3 @@ class BlockFeed final : public device::PassFeed {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_BLOCKS_H_
