@@ -2806,19 +2806,6 @@ class Run {
   CancelConfirmation confirmation_;
 };
 
-}  // namespace
-
-std::expected<render::StageIdentity, Error> StageIdentityOf(
-    const std::string& scene) {
-  const auto stage = ext::usd::Scene::Open(scene);
-  if (!stage.has_value()) {
-    return std::unexpected(stage.error());
-  }
-  return IdentityOfStage(*stage);
-}
-
-namespace {
-
 // Where the run of `request`, whose checkpoints are `checkpoints`, and
 // which `identity` is, starts: at its first frame, or, when it resumes, at
 // its checkpoint's frame, taking up the checkpoint's frame in progress.

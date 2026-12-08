@@ -2,14 +2,15 @@
 // Copyright The Umbra Authors
 //
 // Tests of the signal of an HDR10 movie, include/umbra/movie/hdr10.h. The PQ
-// curve is right when it gives the signals SMPTE ST 2084's curve gives 0,
-// 100, 1000 and 10000 cd/m², and when decoding undoes encoding across the
-// range. The Y′CbCr conversion is right when white, black and the BT.2020
-// primaries land on the codes of BT.2100's limited range, worked out by hand
-// from K_R and K_B, when out-of-range signals are clamped, and when a 2 × 2
-// block shares the mean of its color differences. The light levels are right
-// when MaxCLL is the brightest component of any pixel and MaxFALL the
-// brightest picture's mean, over pictures whose light is known.
+// curve's decode is right when it gives the luminances SMPTE ST 2084's
+// curve gives the signals of 0, 100, 1000 and 10000 cd/m²; umbra never
+// encodes PQ itself, which OpenColorIO's view does. The Y′CbCr conversion is
+// right when white, black and the BT.2020 primaries land on the codes of
+// BT.2100's limited range, worked out by hand from K_R and K_B, when
+// out-of-range signals are clamped, and when a 2 × 2 block shares the mean of
+// its color differences. The light levels are right when MaxCLL is the
+// brightest component of any pixel and MaxFALL the brightest picture's mean,
+// over pictures whose light is known.
 
 #include "umbra/movie/hdr10.h"
 
@@ -31,24 +32,11 @@ namespace {
 constexpr float kPq100 = 0.508078F;
 constexpr float kPq1000 = 0.751827F;
 
-TEST(PqTest, EncodesKnownLuminances) {
-  EXPECT_NEAR(PqEncode(0.0F), 0.0F, 1e-6F);
-  EXPECT_NEAR(PqEncode(100.0F), kPq100, 1e-5F);
-  EXPECT_NEAR(PqEncode(1000.0F), kPq1000, 1e-5F);
-  EXPECT_NEAR(PqEncode(10000.0F), 1.0F, 1e-6F);
-}
-
 TEST(PqTest, DecodesKnownSignals) {
   EXPECT_NEAR(PqDecode(kPq100), 100.0F, 0.01F);
   EXPECT_NEAR(PqDecode(kPq1000), 1000.0F, 0.1F);
   EXPECT_NEAR(PqDecode(1.0F), 10000.0F, 0.5F);
   EXPECT_NEAR(PqDecode(0.0F), 0.0F, 1e-6F);
-}
-
-TEST(PqTest, DecodingUndoesEncoding) {
-  for (const float nits : {0.01F, 0.5F, 48.0F, 203.0F, 600.0F, 4000.0F}) {
-    EXPECT_NEAR(PqDecode(PqEncode(nits)), nits, nits * 1e-4F) << nits;
-  }
 }
 
 // The codes of a 2 × 2 picture of one color.

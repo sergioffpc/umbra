@@ -179,14 +179,6 @@ struct Image {
       AspectRatioConformPolicy::kExpandAperture;
 };
 
-// The NDC (UsdRender's: y up from the bottom) of the center of the pixel at
-// `column` and `row` of an image of `resolution` pixels, width then height:
-// ((i + 1/2) / R_w, 1 − (j + 1/2) / R_h). Any column and row, overscan
-// included.
-[[nodiscard]] std::array<double, 2> PixelCenterNdc(
-    const std::array<std::int32_t, 2>& resolution, std::int32_t column,
-    std::int32_t row);
-
 // The pixels of an image of `resolution` whose centers lie in
 // `data_window_ndc` (xmin, ymin, xmax, ymax, in NDC), its edges included:
 // beyond the image where the window overscans it. Empty when no center lies

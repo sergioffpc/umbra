@@ -3,7 +3,7 @@
 //
 // Tests of the cluster token (include/umbra/cluster/token.h): how its text
 // is checked, and its challenge-response over the transport in memory
-// (include/umbra/cluster/in_memory_transport.h). A cluster with a token
+// (tests/cluster/in_memory_transport.h). A cluster with a token
 // must let in exactly the machines that hold it: the right token joins;
 // a wrong one, a token on one end alone, and an answer replayed from an
 // earlier connection are refused, each end naming why, so that a person
@@ -28,7 +28,7 @@
 
 #include "authentication.h"
 #include "handshake.h"
-#include "umbra/cluster/in_memory_transport.h"
+#include "in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"

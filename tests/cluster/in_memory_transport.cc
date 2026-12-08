@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // How the transport in memory moves bytes and opens a render node's Link; what
-// it is for is in include/umbra/cluster/in_memory_transport.h.
+// it is for is in tests/cluster/in_memory_transport.h.
 //
 // A connection is two pipes, one each way, each a queue of bytes under a
 // lock, shared by the two ends. An end writes to one pipe and reads from
@@ -18,7 +18,7 @@
 // each step finding what the one before it sent, the cluster token's
 // challenge, answer and verdict after the greetings.
 
-#include "umbra/cluster/in_memory_transport.h"
+#include "in_memory_transport.h"
 
 #include <algorithm>
 #include <array>

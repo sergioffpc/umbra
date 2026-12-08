@@ -89,8 +89,8 @@ void ExpectFoldedOnce(const RunFigures& figures, std::uint32_t samples) {
 // which waits for it, every pass being handed out.
 TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode lost(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode lost(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -117,8 +117,8 @@ TEST_F(LossesTest, ARenderNodeLostMidFilmReturnsTheFilmsPasses) {
 // second's next request, which completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode malformed(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode malformed(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(malformed.Join().has_value());
   ASSERT_EQ(malformed.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -148,8 +148,8 @@ TEST_F(LossesTest, ARenderNodeThatSendsAMalformedMessageIsLost) {
 // completes the run.
 TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode beyond(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode beyond(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(beyond.Join().has_value());
   ASSERT_EQ(beyond.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -177,8 +177,8 @@ TEST_F(LossesTest, ARenderNodeThatSendsAChunkBeyondItsFilmIsLost) {
 // its block of 2, then is lost: only the second pass returns.
 TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode lost(run.network(), 2, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode lost(run, 2, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -204,8 +204,8 @@ TEST_F(LossesTest, ARenderNodeLostMidBlockReturnsThePassesItSentNoFilmOf) {
 // render node's carries the figures it sent as the run ended.
 TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorsMeasuresOnly) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode lost(run.network(), 2, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode lost(run, 2, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -259,8 +259,8 @@ TEST_F(LossesTest, ALostRenderNodesEntryHoldsTheCoordinatorsMeasuresOnly) {
 // held nothing, so nothing returns, and the second renders the rest.
 TEST_F(LossesTest, ARenderNodeLostBetweenFilmsReturnsNothing) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode lost(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode lost(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -281,8 +281,8 @@ TEST_F(LossesTest, ARenderNodeLostBetweenFilmsReturnsNothing) {
 // a render node lost returns.
 TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode lost(run.network(), 2, 0, "render-01");
-  FakeRenderNode other(run.network(), 2, 0, "render-02");
+  FakeRenderNode lost(run, 2, 0, "render-01");
+  FakeRenderNode other(run, 2, 0, "render-02");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -308,8 +308,8 @@ TEST_F(LossesTest, PassesReturnedAnswerARequestThatWaits) {
 // render node renders it.
 TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode leaving(run.network(), 2, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode leaving(run, 2, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(leaving.Join().has_value());
   ASSERT_EQ(leaving.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -335,8 +335,8 @@ TEST_F(LossesTest, ALeaveReturnsOnlyWhatNoFilmHolds) {
 // survives.
 TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode failing(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode failing(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(failing.Join().has_value());
   ASSERT_EQ(failing.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -361,8 +361,8 @@ TEST_F(LossesTest, ARenderNodeLeavingForAFailedDeviceIsNoFailure) {
 // devices fail, or it is silent, for it to be lost.
 TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode slow(run.network(), 1, 0, "render-01");
-  FakeRenderNode other(run.network(), 1, 0, "render-02");
+  FakeRenderNode slow(run, 1, 0, "render-01");
+  FakeRenderNode other(run, 1, 0, "render-02");
   ASSERT_TRUE(slow.Join().has_value());
   ASSERT_EQ(slow.AwaitFrame(), 0U);
   ASSERT_TRUE(other.Join().has_value());
@@ -394,7 +394,7 @@ TEST_F(LossesTest, ARenderNodeHeardIsWaitedForHoweverLongItsFirstPass) {
 // it: here, silent for 5 s while it holds a pass.
 TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode silent(run.network(), 1, 0, "render-01");
+  FakeRenderNode silent(run, 1, 0, "render-01");
   ASSERT_TRUE(silent.Join().has_value());
   ASSERT_EQ(silent.AwaitFrame(), 0U);
   EXPECT_EQ(silent.Ask(0), (Passes{0, 1}));
@@ -414,13 +414,13 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithoutAClusterFailsTheRun) {
 // last, and the next to join renders what was returned.
 TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
   CoordinatorRun run(2, 1, Cluster::kYes);
-  FakeRenderNode lost(run.network(), 2, 0, "render-01");
+  FakeRenderNode lost(run, 2, 0, "render-01");
   ASSERT_TRUE(lost.Join().has_value());
   ASSERT_EQ(lost.AwaitFrame(), 0U);
   EXPECT_EQ(lost.Ask(0), (Passes{0, 2}));
   lost.Vanish();
 
-  FakeRenderNode next(run.network(), 1, 0, "render-02");
+  FakeRenderNode next(run, 1, 0, "render-02");
   ASSERT_TRUE(next.Join().has_value());
   ASSERT_EQ(next.AwaitFrame(), 0U);
   EXPECT_EQ(next.Ask(0), (Passes{0, 1}));
@@ -435,7 +435,7 @@ TEST_F(LossesTest, TheLastRenderNodeLostWithAClusterTheRunWaitsForAnother) {
 // The coordinator sends each render node a heartbeat every second.
 TEST_F(LossesTest, TheCoordinatorSendsAHeartbeatEverySecond) {
   CoordinatorRun run(2, 1);
-  FakeRenderNode node(run.network(), 1, 0, "render-01");
+  FakeRenderNode node(run, 1, 0, "render-01");
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
   run.clock().Advance(std::chrono::milliseconds(1000));

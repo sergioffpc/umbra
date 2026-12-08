@@ -31,9 +31,9 @@
 #include <utility>
 #include <vector>
 
+#include "in_memory_transport.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
@@ -47,6 +47,7 @@
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -168,19 +169,19 @@ struct Message {
   std::vector<std::byte> payload;
 };
 
+class CoordinatorRun;
+
 // The render node the test plays, of host `host` and `devices` devices,
 // the last `sitting_out` of which every frame does not fit, which joins the
-// coordinator of `network` and renders nothing: it sends the films the
-// test tells it to, and, as the run ends, its figures of the last frame,
-// as a render node does.
+// coordinator of `run` and renders nothing: it sends the films the test
+// tells it to, and, as the run ends, its figures of the last frame, as a
+// render node does. It joins with the identity of the run's stage as a
+// render node computes it (StageRender::Identity).
 class FakeRenderNode {
  public:
-  FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
-                 std::uint32_t sitting_out = 0, std::string host = "render-01")
-      : network_(&network),
-        devices_(devices),
-        sitting_out_(sitting_out),
-        host_(std::move(host)) {}
+  // Defined after CoordinatorRun, whose network and identity it takes.
+  FakeRenderNode(CoordinatorRun& run, std::uint32_t devices,
+                 std::uint32_t sitting_out = 0, std::string host = "render-01");
 
   // Connects, reads the run, joins and is accepted; gives the run, none
   // when one of these fails.
@@ -198,15 +199,12 @@ class FakeRenderNode {
       ADD_FAILURE() << "no run";
       return std::nullopt;
     }
-    auto identity = StageIdentityOf(read->scene);
-    if (!identity.has_value()) {
-      ADD_FAILURE() << identity.error().message();
+    if (!identity_.has_value()) {
+      ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    remote::NodeJoin join{.host = host_,
-                          .devices = {},
-                          .identity = *std::move(identity),
-                          .load_time = {}};
+    remote::NodeJoin join{
+        .host = host_, .devices = {}, .identity = *identity_, .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back(
           {.name = device::DeviceName(device::DeviceKind::kCpu,
@@ -505,6 +503,8 @@ class FakeRenderNode {
   [[nodiscard]] cluster::Connection* control() { return link_.control.get(); }
 
   cluster::InMemoryNetwork* network_;
+  // The identity it joins with.
+  std::expected<render::StageIdentity, core::Error> identity_;
   std::uint32_t devices_;
   std::uint32_t sitting_out_;
   std::string host_;
@@ -545,6 +545,12 @@ class CoordinatorRun {
 
   // The network its render nodes join through, and its clock.
   [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
+  // The identity of its stage as a render node computes it, which the
+  // render nodes the test plays join with.
+  [[nodiscard]] const std::expected<render::StageIdentity, core::Error>&
+  identity() const {
+    return identity_;
+  }
   [[nodiscard]] ManualClock& clock() { return clock_; }
   // The stage, and the directory its products are written in.
   [[nodiscard]] const std::shared_ptr<StageRender>& stage() const {
@@ -559,6 +565,7 @@ class CoordinatorRun {
   void Start(std::shared_ptr<StageRender> stage, std::size_t frames,
              Cluster cluster, const Configure& configure) {
     stage_ = std::move(stage);
+    identity_ = stage_->Identity();
     const std::filesystem::path out = stage_->directory() / "cluster";
     std::filesystem::create_directories(out);
     request_ = {
@@ -583,11 +590,24 @@ class CoordinatorRun {
   }
 
   std::shared_ptr<StageRender> stage_;
+  // See identity(); none until the run starts.
+  std::expected<render::StageIdentity, core::Error> identity_ =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "no run"));
   cluster::InMemoryNetwork network_;
   ManualClock clock_;
   RunRequest request_;
   std::future<std::expected<RunFigures, core::Error>> figures_;
 };
+
+inline FakeRenderNode::FakeRenderNode(CoordinatorRun& run,
+                                      std::uint32_t devices,
+                                      std::uint32_t sitting_out,
+                                      std::string host)
+    : network_(&run.network()),
+      identity_(run.identity()),
+      devices_(devices),
+      sitting_out_(sitting_out),
+      host_(std::move(host)) {}
 
 }  // namespace umbra::coordinator::scripted
 

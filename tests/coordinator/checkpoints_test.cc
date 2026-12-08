@@ -103,7 +103,7 @@ TEST_F(CheckpointsTest,
   const std::filesystem::path checkpoint = directory / "checkpoint";
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::seconds(2)));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -156,7 +156,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
                        };
                        request.control = &control;
                      });
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -194,7 +194,7 @@ TEST_F(CheckpointsTest,
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -227,7 +227,7 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -249,7 +249,7 @@ TEST_F(CheckpointsTest,
   {
     CoordinatorRun run(stage, 1, Cluster::kNo,
                        WithCheckpoints(directory, std::chrono::hours(1)));
-    FakeRenderNode node(run.network(), 1);
+    FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
     EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -270,8 +270,8 @@ TEST_F(CheckpointsTest,
   CoordinatorRun resumed(
       stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
-  FakeRenderNode first(resumed.network(), 1, 0, "render-01");
-  FakeRenderNode second(resumed.network(), 1, 0, "render-02");
+  FakeRenderNode first(resumed, 1, 0, "render-01");
+  FakeRenderNode second(resumed, 1, 0, "render-02");
   ASSERT_TRUE(first.Join().has_value());
   EXPECT_EQ(first.AwaitFrame(), 0U);
   ASSERT_TRUE(second.Join().has_value());

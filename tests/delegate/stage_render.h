@@ -36,6 +36,7 @@
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -92,6 +93,13 @@ class StageRender {
 
   // The .usda file that holds the stage's root layer.
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;
+
+  // The identity of the session's stage, as a render node computes it to
+  // join a coordinator's run: the session's layers digested by
+  // render::IdentityOf (include/umbra/render/stage_identity.h). Fails as
+  // Session::Layers and render::IdentityOf do.
+  [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
+      const;
 
   // The directory the products' relative files resolve against, which
   // holds scene() too.

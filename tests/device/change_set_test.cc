@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of how an update in part applies to a whole prototype (see
-// include/umbra/device/change_set.h): Updated takes the members the
-// update's flags name from the update, and keeps every other member of the
-// prototype held. A member taken that no flag names would replace what a
-// device holds with the update's empty value, and a member a flag names but
-// not taken would leave a device rendering the old geometry; either way the
-// device would render another stage than the render delegate holds.
+// Tests of kPrototypeMemberChanges (include/umbra/device/change_set.h),
+// the flags that give each member of an updated prototype, which the change
+// set check reads to apply an update in part: applied by it, an update
+// gives the members its flags name, and the prototype held keeps every
+// other member. A member taken that no flag names
+// would replace what a device holds with the update's empty value, and a member
+// a flag names but not taken would leave a device rendering the old geometry;
+// either way the device would render another stage than the render delegate
+// holds.
 //
 // Each test updates a prototype whose every member is told apart from the
 // update's (arrays by where their elements lie, the rest by value) with one
@@ -19,12 +21,16 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <set>
 #include <span>
 #include <string_view>
+#include <tuple>
+#include <utility>
 
+#include "umbra/device/members.h"
 #include "umbra/device/render_data.h"
 
 namespace umbra::device {
@@ -95,6 +101,19 @@ std::set<std::string_view> FromUpdate(const Prototype& updated,
   take(updated.instances.data() == given.instances.data(), "instances");
   take(updated.emission.has_value() == given.emission.has_value(), "emission");
   return taken;
+}
+
+// `held`, a whole prototype, with the members `update` gives in place of
+// its own: those whose entry of kPrototypeMemberChanges its flags hold, as
+// whoever keeps a whole copy applies an update in part.
+Prototype Updated(const Prototype& held, const UpdatedPrototype& update) {
+  const auto kept = Members(held);
+  const auto given = Members(update.prototype);
+  return [&]<std::size_t... kIndex>(std::index_sequence<kIndex...>) {
+    return Prototype{(HasAny(update.changes, kPrototypeMemberChanges.at(kIndex))
+                          ? std::get<kIndex>(given)
+                          : std::get<kIndex>(kept))...};
+  }(std::make_index_sequence<kMemberCount<Prototype>>());
 }
 
 // The members Updated takes from an update of `flags` of a prototype held.

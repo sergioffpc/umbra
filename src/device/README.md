@@ -29,7 +29,7 @@ Public headers (`include/umbra/device/`):
 - `change_set.h`: the change set of a commit, the prims added, updated and
   removed by id, with the change flags of an updated prototype, and
   `kPrototypeMemberChanges`, the flags that give each member of a
-  prototype, which `Updated` applies an update in part by.
+  prototype, by which the change set check applies an update in part.
 - `members.h`: member lists, how each struct of `render_data.h` and
   `change_set.h` names its members once, as `Members`, for the walks that
   visit every member: the wire's encoder and decoder, and the change set
@@ -77,19 +77,18 @@ Public headers (`include/umbra/device/`):
 - `host_film.h`: a device hands its film and the ranges of passes it
   holds to a `HostFilm` through a `FilmHandOff`, after its last batch and
   after a batch when a render node's partial film raises a `CopyRequest`,
-  and `MergeFilms` merges the devices' films into the render buffers and
+  and `TakeFilms` merges the devices' films into the render buffers and
   a count plane, each pixel the mean of their means weighted by their
   counts of it, each plane as its fold kind says (`FoldPixels`), in the
   devices' order, with the ranges of the passes merged
   (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
   docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
   `MergeFilm` merges one film into render buffers already holding a merge
-  of others, the step `MergeFilms` repeats, and which the coordinator folds
-  the render nodes' partial films with. On a render node, a
+  of others, the step `TakeFilms` repeats. On a render node, a
   `FilmSchedule` in the frame parameters makes the hand-off swap and zero:
   the device hands its film over when a partial film is due and restarts
-  it at zero passes, `HostFilm::Add` adds each hand-over to what the host
-  holds, and `TakeFilms` merges and empties them.
+  it at zero passes, and `HostFilm::Add` adds each hand-over to what the
+  host holds, which `TakeFilms` empties as it merges it.
 - `device_threads.h`: `OnEachDevice`, how every device commits and
   renders at the same time, each on a host thread of its own, with the
   first failure in the devices' order reported after every device has

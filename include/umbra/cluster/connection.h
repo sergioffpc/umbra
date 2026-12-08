@@ -4,9 +4,9 @@
 // One connection between a coordinator and a render node: messages in both
 // directions, each framed by its length and its kind
 // (include/umbra/cluster/frame.h), over a stream of bytes that a subclass
-// moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or memory
-// (include/umbra/cluster/in_memory_transport.h). The framing, the locks and
-// the figures are written once, here, so every transport frames alike.
+// moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or, in the
+// tests, memory (tests/cluster/in_memory_transport.h). The framing, the locks
+// and the figures are written once, here, so every transport frames alike.
 //
 // Each connection counts what crosses it, so that a slow link shows: the
 // messages and bytes sent and received, the time Send spent writing them,

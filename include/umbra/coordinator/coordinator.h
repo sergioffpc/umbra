@@ -373,12 +373,6 @@ struct RunFigures {
   render::CheckpointStatistics checkpoints;
 };
 
-// The identity of the stage of the file `scene`, opened as Coordinate opens
-// it, which a render node's must match to take part in its run. Fails as
-// opening the stage does, and when a layer cannot be read.
-[[nodiscard]] std::expected<render::StageIdentity, core::Error> StageIdentityOf(
-    const std::string& scene);
-
 // Runs `request`'s render with the render nodes that connect to `listener`:
 // opens the stage as a render node does and computes its identity, reads
 // the settings at every frame and reserves the products' films, logging the

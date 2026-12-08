@@ -6,6 +6,10 @@
 // the same frames as TCP's (include/umbra/cluster/frame.h) and open with the
 // same handshake (include/umbra/cluster/transport.h), through queues of bytes.
 //
+// It is a test double, which umbra itself never runs over: the tests of
+// cluster, coordinator and remote, and the connection benchmark, link it as
+// the library umbra_cluster_test_support (tests/cluster/CMakeLists.txt).
+//
 // It is deterministic. Nothing in it waits or reads a clock: a Receive
 // takes what the peer has sent, or times out at once, whatever its timeout,
 // so a test that steps both ends from one thread, against a clock of its
@@ -24,8 +28,8 @@
 // their way to the peer. Nor does a Send ever wait for room: a peer that
 // stops reading stalls a TCP sender, and nothing in memory.
 
-#ifndef UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
-#define UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
+#ifndef UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_
+#define UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_
 
 #include <array>
 #include <chrono>
@@ -131,4 +135,4 @@ class InMemoryNetwork final : public Listener, public Dialer {
 
 UMBRA_ASSUME_NONNULL_END
 
-#endif  // UMBRA_CLUSTER_IN_MEMORY_TRANSPORT_H_
+#endif  // UMBRA_TESTS_CLUSTER_IN_MEMORY_TRANSPORT_H_

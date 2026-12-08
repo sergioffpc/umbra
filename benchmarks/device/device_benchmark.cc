@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // Benchmarks of two things every device of a render shares: the merge of
-// their films (MergeFilms, include/umbra/device/host_film.h), and the
+// their films (TakeFilms, include/umbra/device/host_film.h), and the
 // counter they take their passes from (PassCounter,
 // include/umbra/device/pass_counter.h).
 //
@@ -14,14 +14,18 @@
 // the window, the vars and the devices, never with the scene: on a large
 // film it is the part of a frame that more devices make longer.
 //
-// BM_MergeFilms merges K films of a window of 1080p, 4K or 8K holding 1 or
+// BM_TakeFilms merges K films of a window of 1080p, 4K or 8K holding 1 or
 // 4 vars (benchmarks/fixtures/films.h), each film the mean of 16 passes
 // taken in 4 batches between the other devices' batches, as a device's
 // film of a product shared by K devices holds. With ranges it also
 // gathers the passes the merged films hold, as the render pass does for a
 // checkpoint; without, as it does for a display. The films are written and
 // the render buffers allocated and touched before the timed loop, so a
-// merge reads memory that is already mapped. It reports the time per
+// merge reads memory that is already mapped. A take empties each film it
+// merges of its passes, leaving its means, so each iteration first hands
+// every film its passes back, untimed, which copies no byte of it
+// (HostFilm::Write with nothing to write), and the take then reads the
+// same means again. It reports the time per
 // merge, the bytes of films read per second, and that rate's share of a
 // memcpy over the same films into the same buffers: the roofline.
 //
@@ -96,7 +100,7 @@ PassRanges PassesOf(std::uint32_t device, std::uint32_t devices) {
 
 // Arguments: films, window height, vars, and whether the ranges are
 // gathered (1) or not (0).
-void BM_MergeFilms(benchmark::State& state) {
+void BM_TakeFilms(benchmark::State& state) {
   const auto count = static_cast<std::uint32_t>(state.range(0));
   const FilmLayout layout =
       fixtures::FilmLayoutOf(static_cast<std::uint32_t>(state.range(1)),
@@ -108,9 +112,11 @@ void BM_MergeFilms(benchmark::State& state) {
     return;
   }
   std::vector<HostFilm> films(count);
+  std::vector<PassRanges> held(count);
   for (std::uint32_t index = 0; index < count; ++index) {
     const float value = 0.25F * static_cast<float>(index + 1);
     const PassRanges passes = PassesOf(index, count);
+    held[index] = passes;
     const auto samples = static_cast<float>(passes.passes());
     const std::expected<void, core::Error> written =
         films[index].Write(layout, passes, [&](std::span<float> into) {
@@ -130,16 +136,27 @@ void BM_MergeFilms(benchmark::State& state) {
       .vars = vars,
   };
 
-  const auto start = std::chrono::steady_clock::now();
+  // Hands each film its passes back, its means as they are.
+  const auto unchanged = [](std::span<float>) {
+    return std::expected<void, core::Error>();
+  };
+  // The time the takes took, without the hand-backs.
+  std::chrono::duration<double> loop{0.0};
   for (auto _ : state) {
+    state.PauseTiming();
+    for (std::uint32_t index = 0; index < count; ++index) {
+      benchmark::DoNotOptimize(
+          films[index].Write(layout, held[index], unchanged).has_value());
+    }
+    state.ResumeTiming();
+    const auto start = std::chrono::steady_clock::now();
     PassRanges ranges;
     std::uint64_t merged =
-        MergeFilms(films, layout, into, with_ranges ? &ranges : nullptr);
+        TakeFilms(films, layout, into, with_ranges ? &ranges : nullptr);
     benchmark::DoNotOptimize(merged);
     benchmark::ClobberMemory();
+    loop += std::chrono::steady_clock::now() - start;
   }
-  const std::chrono::duration<double> loop =
-      std::chrono::steady_clock::now() - start;
 
   // The roofline: the same films copied into the same buffers. A film's
   // means are read under its lock, as the merge reads them.
@@ -163,7 +180,7 @@ void Cases(benchmark::Benchmark* benchmark) {
   benchmark->Unit(benchmark::kMillisecond)->UseRealTime()->Apply(bench::Micro);
 }
 
-BENCHMARK(BM_MergeFilms)->Apply(Cases);
+BENCHMARK(BM_TakeFilms)->Apply(Cases);
 
 // BM_PassTail's batches: a CPU device's passes per batch.
 constexpr std::uint32_t kTailBatchSize = 4;

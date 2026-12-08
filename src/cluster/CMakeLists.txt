@@ -9,7 +9,6 @@ umbra_add_module(
   connection.cc
   frame.cc
   handshake.cc
-  in_memory_transport.cc
   message.cc
   tcp_connection.cc
   tcp_transport.cc

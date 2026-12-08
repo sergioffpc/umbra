@@ -4,7 +4,7 @@
 // How a coordinator and a render node connect: the one connection a render
 // node opens to its coordinator, how it opens, and the interfaces of the
 // transports that open it, over TCP (include/umbra/cluster/tcp_transport.h)
-// or in memory (include/umbra/cluster/in_memory_transport.h)
+// or, in the tests, in memory (tests/cluster/in_memory_transport.h)
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, ADR
 // 0024).
 //
@@ -45,8 +45,9 @@
 // (include/umbra/cluster/token.h). Only then is the Link given.
 //
 // A Listener is the coordinator's side, a Dialer the render node's. The logic
-// of a cluster runs over either transport alike: over TCP between machines, and
-// in memory, in one process and deterministic, with no network.
+// of a cluster runs over either transport alike: over TCP between machines,
+// and, in the tests, in memory, in one process and deterministic, with no
+// network.
 
 #ifndef UMBRA_CLUSTER_TRANSPORT_H_
 #define UMBRA_CLUSTER_TRANSPORT_H_

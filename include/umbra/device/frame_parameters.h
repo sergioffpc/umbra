@@ -56,7 +56,7 @@ struct Shutter {
 
 // A render var a device renders, and the render buffer it fills. The
 // render buffer is host memory the render pass owns, which no device
-// writes: the render pass merges the devices' films into it (MergeFilms).
+// writes: the render pass merges the devices' films into it (TakeFilms).
 struct FilmVar {
   // The quantity the var holds (see include/umbra/device/image.h).
   VarSource source = VarSource::kColor;

@@ -62,7 +62,7 @@ class BlocksTest : public testing::Test {
 // rate as it was.
 TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
   CoordinatorRun run(20, 1);
-  FakeRenderNode node(run.network(), 2);
+  FakeRenderNode node(run, 2);
   ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
 
@@ -90,7 +90,7 @@ TEST_F(BlocksTest, SizesABlockToRenderInTAtTheMeasuredRate) {
 // 2 passes.
 TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
   CoordinatorRun run(4, 1);
-  FakeRenderNode node(run.network(), 3, 1);
+  FakeRenderNode node(run, 3, 1);
   ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
 
@@ -108,7 +108,7 @@ TEST_F(BlocksTest, AFirstBlockIsOnePassPerDeviceThatFitTheFrame) {
 // that took 2.5 s over its first pass, with T = 1 s, gets blocks of 1.
 TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   const std::uint32_t frame = node.AwaitFrame();
 
@@ -130,7 +130,7 @@ TEST_F(BlocksTest, HandsOutOnePassAtLeast) {
 // product at the frame before, not 1 for its device.
 TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
   CoordinatorRun run(4, 2);
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
 
   const std::uint32_t first = node.AwaitFrame();
@@ -163,8 +163,8 @@ TEST_F(BlocksTest, StartsAProductFrameFromTheRateOfTheFrameBefore) {
 // have folded, both are told the product has no pass left.
 TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
   CoordinatorRun run(3, 1);
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
-  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  FakeRenderNode first(run, 1, 0, "render-01");
+  FakeRenderNode second(run, 1, 0, "render-02");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   ASSERT_TRUE(second.Join().has_value());
@@ -196,7 +196,7 @@ TEST_F(BlocksTest, AnyRenderNodeThatAsksGetsABlockWhileTheFrameHasPasses) {
 // and the next frame is announced, whose passes it then gets.
 TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
   CoordinatorRun run(2, 2);
-  FakeRenderNode node(run.network(), 2);
+  FakeRenderNode node(run, 2);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 2}));
@@ -219,7 +219,7 @@ TEST_F(BlocksTest, ARequestAtTheFramesEndWaitsForTheNextFrame) {
 // of it beside the render node that rendered the first.
 TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
   CoordinatorRun run(4, 2);
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  FakeRenderNode first(run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
@@ -233,7 +233,7 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
 
   // The first render node holds every pass of frame 1 but has sent none:
   // the second joins mid-frame, and its request waits.
-  FakeRenderNode second(run.network(), 1, 0, "render-02");
+  FakeRenderNode second(run, 1, 0, "render-02");
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
   EXPECT_EQ(joined->current_frame, 1U);
@@ -257,12 +257,12 @@ TEST_F(BlocksTest, ARenderNodeJoiningMidRunTakesPartFromTheCurrentFrame) {
 // of the frame in progress at its first request.
 TEST_F(BlocksTest, ARenderNodeJoiningMidFrameTakesItsPassesLeft) {
   CoordinatorRun run(4, 1);
-  FakeRenderNode first(run.network(), 1, 0, "render-01");
+  FakeRenderNode first(run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(first.Ask(0), (Passes{0, 1}));
 
-  FakeRenderNode second(run.network(), 2, 0, "render-02");
+  FakeRenderNode second(run, 2, 0, "render-02");
   const auto joined = second.Join();
   ASSERT_TRUE(joined.has_value());
   EXPECT_EQ(joined->current_frame, 0U);
@@ -306,7 +306,7 @@ std::pair<std::uint32_t, Passes> Of(const remote::PassBlock& block) {
 TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
   const auto run = TwoProductRun(2);
   ASSERT_NE(run, nullptr);
-  FakeRenderNode node(run->network(), 2);
+  FakeRenderNode node(*run, 2);
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
 
@@ -326,8 +326,8 @@ TEST_F(BlocksTest, AProductWithNoPassLeftToHandOutHoldsUpNoRequest) {
 TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
   const auto run = TwoProductRun(2);
   ASSERT_NE(run, nullptr);
-  FakeRenderNode node(run->network(), 1, 0, "render-01");
-  FakeRenderNode lost(run->network(), 1, 0, "render-02");
+  FakeRenderNode node(*run, 1, 0, "render-01");
+  FakeRenderNode lost(*run, 1, 0, "render-02");
   ASSERT_TRUE(node.Join().has_value());
   ASSERT_EQ(node.AwaitFrame(), 0U);
   ASSERT_TRUE(lost.Join().has_value());
@@ -353,14 +353,14 @@ TEST_F(BlocksTest, PassesReturnedOfAProductLeftAreHandedOutFirst) {
 TEST_F(BlocksTest, ARenderNodeJoiningAfterAProductEndedIsToldOfIt) {
   const auto run = TwoProductRun(1);
   ASSERT_NE(run, nullptr);
-  FakeRenderNode first(run->network(), 1, 0, "render-01");
+  FakeRenderNode first(*run, 1, 0, "render-01");
   ASSERT_TRUE(first.Join().has_value());
   ASSERT_EQ(first.AwaitFrame(), 0U);
   EXPECT_EQ(Of(first.AskProduct(0)), (std::pair{0U, Passes{0, 1}}));
   first.SendProductFilm(0, 0, 0, 1);
   EXPECT_EQ(Of(first.NextProductBlock()), (std::pair{0U, Passes{0, 0}}));
 
-  FakeRenderNode late(run->network(), 1, 0, "render-02");
+  FakeRenderNode late(*run, 1, 0, "render-02");
   ASSERT_TRUE(late.Join().has_value());
   ASSERT_EQ(late.AwaitFrame(), 0U);
   EXPECT_EQ(Of(late.AskProduct(0)), (std::pair{0U, Passes{0, 0}}));

@@ -10,9 +10,12 @@ protocol has no version of its own,
 `docs/adr/0057-the-protocol-has-no-version-of-its-own.md`), then has each end
 prove it holds the cluster token
 (`docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`). It
-runs over TCP between machines, or in memory, in one process, with no
-network. It depends on `core`, and on `ext::sodium` for the token's
-HMAC-SHA-256 and random nonces.
+runs over TCP between machines. The tests also run it in memory, in one
+process, with no network: the transport in memory is a test double that
+lives with them, `tests/cluster/in_memory_transport.h`, which the tests of
+`cluster`, `remote` and `coordinator` and the connection benchmark link as
+`umbra_cluster_test_support`. It depends on `core`, and on `ext::sodium`
+for the token's HMAC-SHA-256 and random nonces.
 
 Public headers (`include/umbra/cluster/`):
 
@@ -38,12 +41,6 @@ Public headers (`include/umbra/cluster/`):
 - `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY`, and
   socket buffers sized for the bandwidth times the round trip, for the
   films.
-- `in_memory_transport.h`: the transport in memory, deterministic, which
-  never waits; a test closes a connection, or sends nothing, to make a
-  network fail. No production code includes it: it is public because the
-  tests of other modules, `remote`'s and `coordinator`'s, and the
-  connection benchmark run their coordinators and render nodes over it,
-  and a test reaches a module through its public headers only.
 
 Private headers (`src/cluster/`): `handshake.h`, the greetings and the
 token's challenge, answer and verdict both transports exchange, read and

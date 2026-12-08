@@ -21,7 +21,7 @@ Public headers (`include/umbra/movie/`):
   display `Rec.2100-PQ - Display` and view
   `ACES 2.0 - HDR 1000 nits (P3 D65)`: first to measure MaxCLL and MaxFALL,
   then to encode it, with libaom's fixed cq-level and cpu-used.
-- `hdr10.h`: the signal of the movie: the PQ curve and its inverse, the
+- `hdr10.h`: the signal of the movie: the PQ curve's decode, the
   conversion of a picture's PQ-encoded BT.2020 R′G′B′ into 10-bit Y′CbCr
   4:2:0 in limited range, and the measurement of MaxCLL and MaxFALL. Its
   tests are in `tests/movie/`.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The PQ curve, the Y′CbCr 4:2:0 conversion and the light levels of
+// The PQ decode, the Y′CbCr 4:2:0 conversion and the light levels of
 // include/umbra/movie/hdr10.h, which explains them.
 //
 // How a picture becomes Y′CbCr 4:2:0:
@@ -84,14 +84,6 @@ Imath::V2f CodePixel(std::span<const Imath::V3f> signal, std::size_t index,
 }
 
 }  // namespace
-
-float PqEncode(float luminance) {
-  const double normalized =
-      Imath::clamp(static_cast<double>(luminance), 0.0, kPqPeak) / kPqPeak;
-  const double power = std::pow(normalized, kM1);
-  return static_cast<float>(
-      std::pow((kC1 + (kC2 * power)) / (1.0 + (kC3 * power)), kM2));
-}
 
 float PqDecode(float signal) {
   const double power =
