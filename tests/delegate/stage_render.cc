@@ -57,6 +57,7 @@
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/usd/usd.h"
 #include "umbra/render/render_vars.h"
+#include "umbra/render/stage_identity.h"
 
 // Defined when ThreadSanitizer instruments the build, under which OpenUSD's
 // work runs on one thread (see InitializeLibraries).
@@ -332,6 +333,15 @@ Session& StageRender::session() {
 }
 
 const std::filesystem::path& StageRender::scene() const { return scene_; }
+
+std::expected<render::StageIdentity, core::Error> StageRender::Identity()
+    const {
+  // Open sets it before handing the render out.
+  return session_->Layers().and_then(
+      [](const std::vector<render::LayerSource>& layers) {
+        return render::IdentityOf(layers);
+      });
+}
 
 const std::filesystem::path& StageRender::directory() const {
   return directory_;

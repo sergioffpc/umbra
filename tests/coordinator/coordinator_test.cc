@@ -1066,17 +1066,16 @@ TEST_F(CoordinatorTest, LetsASecondFilmOfAProductFrameGoOnlyOnceTheFirstFolds) {
   // beauty, six, a block of one at a time; the aux's wait for the beauty's
   // to fold.
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(
-      remote::Send(connection,
-                   remote::NodeJoin{
-                       .host = "scripted",
-                       .devices = {{.name = "cpu0",
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 0}},
-                       .identity = *StageIdentityOf((*local)->scene().string()),
-                       .load_time = {},
-                   })
-          .has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "scripted",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .identity = *(*local)->Identity(),
+                               .load_time = {},
+                           })
+                  .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
   ASSERT_TRUE(remote::Send(connection,
@@ -1179,17 +1178,16 @@ TEST_F(CoordinatorTest, LetsNoFilmOfAProductGoWhileTheFrameBeforeIsWritten) {
   cluster::Connection& connection = *link->control;
 
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(
-      remote::Send(connection,
-                   remote::NodeJoin{
-                       .host = "scripted",
-                       .devices = {{.name = "cpu0",
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 0}},
-                       .identity = *StageIdentityOf((*local)->scene().string()),
-                       .load_time = {},
-                   })
-          .has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "scripted",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .identity = *(*local)->Identity(),
+                               .load_time = {},
+                           })
+                  .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   // A film of 24 × 16 pixels: their counts, then 4 channels of each.
   constexpr std::uint64_t kFloats = 24 * 16 * (1 + 4);
@@ -1794,7 +1792,7 @@ void ExpectRefused(
   ASSERT_TRUE(link.has_value()) << link.error().message();
   cluster::Connection& connection = *link->control;
   Expect(connection, cluster::MessageKind::kRun);
-  auto identity = StageIdentityOf((*local)->scene().string());
+  auto identity = (*local)->Identity();
   ASSERT_TRUE(identity.has_value()) << identity.error().message();
   const std::string refused_for = reason(*identity);
   change(*identity);

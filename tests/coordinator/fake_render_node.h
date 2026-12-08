@@ -43,10 +43,12 @@
 #include "umbra/device/film.h"
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/pass_ranges.h"
+#include "umbra/ext/usd/scene.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -139,6 +141,28 @@ inline std::string StageOf(std::uint32_t samples, std::uint32_t products = 1) {
   return usda;
 }
 
+// The identity of the stage of the file `scene`, as the coordinator computes
+// it for its run: the layers ext::usd::Scene reads, digested by
+// render::IdentityOf (include/umbra/render/stage_identity.h). A render node
+// the test plays opens no session, so it joins with this one. Fails as
+// opening the stage does, and when a layer cannot be read.
+inline std::expected<render::StageIdentity, core::Error> IdentityOfScene(
+    const std::string& scene) {
+  auto stage = ext::usd::Scene::Open(scene);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
+  }
+  std::vector<render::LayerSource> sources;
+  for (ext::usd::UsedLayer& layer : stage->UsedLayers()) {
+    sources.push_back({
+        .identifier = std::move(layer.identifier),
+        .file = std::move(layer.file),
+        .text = std::move(layer.text),
+    });
+  }
+  return render::IdentityOf(sources);
+}
+
 // A clock that moves only when the test moves it.
 class ManualClock {
  public:
@@ -198,7 +222,7 @@ class FakeRenderNode {
       ADD_FAILURE() << "no run";
       return std::nullopt;
     }
-    auto identity = StageIdentityOf(read->scene);
+    auto identity = IdentityOfScene(read->scene);
     if (!identity.has_value()) {
       ADD_FAILURE() << identity.error().message();
       return std::nullopt;

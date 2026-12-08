@@ -204,17 +204,16 @@ TEST_F(CoordinatorDisplayTest, ShowsEachProductFramesFilmAsItsFilmsFold) {
   ASSERT_TRUE(link.has_value()) << link.error().message();
   cluster::Connection& connection = *link->control;
   Expect(connection, cluster::MessageKind::kRun);
-  ASSERT_TRUE(
-      remote::Send(connection,
-                   remote::NodeJoin{
-                       .host = "scripted",
-                       .devices = {{.name = "cpu0",
-                                    .kind = device::DeviceKind::kCpu,
-                                    .memory_bytes = 0}},
-                       .identity = *StageIdentityOf((*local)->scene().string()),
-                       .load_time = {},
-                   })
-          .has_value());
+  ASSERT_TRUE(remote::Send(connection,
+                           remote::NodeJoin{
+                               .host = "scripted",
+                               .devices = {{.name = "cpu0",
+                                            .kind = device::DeviceKind::kCpu,
+                                            .memory_bytes = 0}},
+                               .identity = *(*local)->Identity(),
+                               .load_time = {},
+                           })
+                  .has_value());
   Expect(connection, cluster::MessageKind::kAccepted);
   Expect(connection, cluster::MessageKind::kFrame);
   ASSERT_TRUE(remote::Send(connection,

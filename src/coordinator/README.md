@@ -28,7 +28,7 @@ a run through `Coordinate` could not reach its edges:
 - `coordinator.h`: `Coordinate`, the run of a distributed render with the
   render nodes that connect to it at any time, each accepted only when the
   identity of the stage it opened is the coordinator's
-  (`StageIdentityOf`), refused otherwise, naming what differs: the run,
+  (`render::StageIdentity`), refused otherwise, naming what differs: the run,
   the frames one after another,
   the blocks of passes from each product frame's counter, sized by the
   render node's rate measured from its partial films and its T, the films let
