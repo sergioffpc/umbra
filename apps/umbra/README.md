@@ -675,8 +675,8 @@ Each render node's row gives its passes and their percentage of the
 render's, its rate, in passes per second of the time it took part in the
 render, its mean sync and commit per frame, its peak memory and the most
 memory one of its devices held, its devices' time waiting for work, the
-frames in which one of its devices sat out, its render data too large for
-it, and whether it was lost. A frame that every device of every render node
+frames in which one of its devices sat out, out of memory at a commit,
+after which it sits out every frame, and whether it was lost. A frame that every device of every render node
 sits out fails the render, naming the frame, since none of them would
 render it. Under it, each device's row gives its passes,
 their percentage of the render's and of its render node's, its rate, and

@@ -5,7 +5,9 @@
 //
 // 1. Check formats a message only when the runtime failed, from `what`,
 //    the runtime's description of the error and its name.
-// 2. The log hook is a function-local static, set by SetLog.
+// 2. IsOutOfMemory looks in a message for the name Check gives
+//    cudaErrorMemoryAllocation.
+// 3. The log hook is a function-local static, set by SetLog.
 
 #include "umbra/ext/cuda/errors.h"
 
@@ -14,6 +16,7 @@
 
 #include <expected>
 #include <format>
+#include <string_view>
 
 #include "log.h"
 #include "umbra/core/lazy_format.h"
@@ -30,6 +33,11 @@ Result<void> Check(cudaError_t error, const core::LazyFormat& what) {
   return std::unexpected(std::format("CUDA: {}: {} ({})", what.Format(),
                                      cudaGetErrorString(error),
                                      cudaGetErrorName(error)));
+}
+
+bool IsOutOfMemory(std::string_view message) {
+  return message.contains(
+      std::format("({})", cudaGetErrorName(cudaErrorMemoryAllocation)));
 }
 
 core::LogHook& Logging() {

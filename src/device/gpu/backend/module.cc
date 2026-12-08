@@ -5,7 +5,9 @@
 // include/umbra/device/gpu/module_abi.h) over the CUDA runtime and OptiX,
 // through their bridges. It describes the GPUs and which of them are usable,
 // and turns each call of the module's table into a call of a ModuleDevice
-// (device.h), its errors into a ModuleStatus.
+// (device.h), its errors into a ModuleStatus: kOutOfMemory for a commit's
+// messages in which the CUDA or OptiX bridge says it ran out of memory,
+// kFailed for the others.
 //
 // 1. set_log hands the log function to the module and to both bridges.
 // 2. describe_devices reads each GPU's properties from the CUDA runtime,
@@ -200,10 +202,20 @@ void DestroyDevice(ModuleDevice* destroyed) {
   const std::unique_ptr<ModuleDevice> owned(destroyed);
 }
 
-// Commits `changes` to `gpu`; see ModuleDevice::Commit.
+// A failed status of `message`: kOutOfMemory when CUDA or OptiX ran out of
+// memory, as their bridges word it, kFailed otherwise.
+ModuleStatus FailedStatusOf(std::string_view message) {
+  return FailedStatus(message, ext::cuda::IsOutOfMemory(message) ||
+                                       ext::optix::IsOutOfMemory(message)
+                                   ? ModuleOutcome::kOutOfMemory
+                                   : ModuleOutcome::kFailed);
+}
+
+// Commits `changes` to `gpu`; see ModuleDevice::Commit. Only a commit tells
+// out of memory apart: the device then sits out the rest of the run.
 ModuleStatus Commit(ModuleDevice* gpu, const device::ChangeSet* changes) {
   if (auto committed = gpu->Commit(*changes); !committed.has_value()) {
-    return FailedStatus(committed.error());
+    return FailedStatusOf(committed.error());
   }
   return {};
 }

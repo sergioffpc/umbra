@@ -741,25 +741,25 @@ TEST_F(CoordinatorTest, TheFiguresOfAFrameCarryItsSyncCommitAndRender) {
   EXPECT_GT(synced.at(1), 0U);
 }
 
-// A CPU device whose memory the render data of its `sits_out`th commit,
-// counted from 0, does not fit: it commits it all the same, so that it
-// holds what the next frame's change set changes, but sits the frame out.
-// It counts the products it renders in each frame.
+// A CPU device whose memory the render data of its `runs_out`th commit,
+// counted from 0, does not fit: that commit fails with kResourceExhausted,
+// as a device that runs out of memory halfway through. It counts the
+// products it renders after each commit it is given.
 class TightDevice final : public device::Device {
  public:
-  explicit TightDevice(std::uint32_t sits_out) : sits_out_(sits_out) {}
+  explicit TightDevice(std::uint32_t runs_out) : runs_out_(runs_out) {}
 
   [[nodiscard]] std::string_view name() const override { return "cpu1"; }
 
   std::expected<void, core::Error> Commit(
       const device::ChangeSet& changes) override {
-    auto committed = inner_.Commit(changes);
-    if (committed.has_value() && renders_.size() == sits_out_) {
-      committed = std::unexpected(core::Error(
-          core::ErrorCode::kResourceExhausted, "the frame does not fit"));
-    }
+    const bool runs_out = renders_.size() == runs_out_;
     renders_.push_back(0);
-    return committed;
+    if (runs_out) {
+      return std::unexpected(core::Error(core::ErrorCode::kResourceExhausted,
+                                         "the frame does not fit"));
+    }
+    return inner_.Commit(changes);
   }
 
   [[nodiscard]] device::CommitFigures last_commit() const override {
@@ -774,17 +774,23 @@ class TightDevice final : public device::Device {
     return inner_.Render(frame, passes, film, batches);
   }
 
-  // The products it rendered in each frame it committed, in their order.
+  // The products it rendered after each commit it was given, in their
+  // order: as many as the change sets it was given.
   [[nodiscard]] const std::vector<int>& renders() const { return renders_; }
 
  private:
   device::cpu::CpuDevice inner_{0};
-  std::uint32_t sits_out_;
+  std::uint32_t runs_out_;
   // See renders().
   std::vector<int> renders_;
 };
 
-TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
+// A device that runs out of memory while it commits a frame holds a part
+// of that frame's render data at most, and the delegate keeps no host copy
+// to give it the rest: it sits out the rest of the run, given no change set
+// and no pass again, while the render node's other device renders every
+// frame.
+TEST_F(CoordinatorTest, ADeviceThatRunsOutOfMemorySitsOutTheRestOfTheRun) {
   auto local = StageRender::Open(MovingStage());
   ASSERT_TRUE(local.has_value()) << local.error().message();
   const std::filesystem::path out = (*local)->directory() / "cluster";
@@ -810,7 +816,9 @@ TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
   EXPECT_EQ(node.Join(), remote::RunEnd::kRunEnded);
   ASSERT_TRUE(figures.has_value()) << figures.error().message();
 
-  // The second frame sat out on cpu1, which rendered none of it.
+  // cpu1 ran out of memory at the second frame, and sat out it and the
+  // third: it was given no third change set, and rendered no pass of
+  // either.
   const std::vector<remote::CommittedFrame>& commits =
       figures->render_nodes.front().commits;
   ASSERT_EQ(commits.size(), 3U);
@@ -819,9 +827,9 @@ TEST_F(CoordinatorTest, ADeviceAFrameDoesNotFitSitsItOutAndTheOthersRenderIt) {
     EXPECT_EQ(commits.at(frame).devices.at(0).fit, remote::DeviceFit::kFits);
     EXPECT_EQ(
         commits.at(frame).devices.at(1).fit,
-        frame == 1 ? remote::DeviceFit::kSatOut : remote::DeviceFit::kFits);
+        frame == 0 ? remote::DeviceFit::kFits : remote::DeviceFit::kSatOut);
   }
-  ASSERT_EQ(tight.renders().size(), 3U);
+  ASSERT_EQ(tight.renders().size(), 2U);
   EXPECT_EQ(tight.renders().at(1), 0);
   for (const ProductFrameFigures& product : figures->products) {
     const std::uint32_t samples = product.product == 0 ? 6 : 3;
@@ -870,8 +878,12 @@ TEST_F(CoordinatorTest, AFrameThatFitsNoDeviceOfAnyRenderNodeFailsTheRun) {
   EXPECT_EQ(figures.error().code(), core::ErrorCode::kResourceExhausted);
   EXPECT_TRUE(figures.error().message().contains("frame 2 fits no device"))
       << figures.error().message();
-  EXPECT_EQ(first.renders().at(1), 0);
-  EXPECT_EQ(second.renders().at(1), 0);
+  // Each device ran out of memory at frame 2 and was given no change set
+  // after it.
+  for (const TightDevice* device : {&first, &second}) {
+    ASSERT_EQ(device->renders().size(), 2U);
+    EXPECT_EQ(device->renders().at(1), 0);
+  }
   EXPECT_TRUE(std::filesystem::exists(out / "beauty.0001.exr"));
   EXPECT_FALSE(std::filesystem::exists(out / "beauty.0003.exr"));
 }

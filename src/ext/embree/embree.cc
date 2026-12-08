@@ -12,7 +12,8 @@
 // 2. Every error Embree raises on it goes to umbra's log as the embree
 //    component, besides staying on the device for CheckBuild to read.
 // 3. BuildError and CheckBuild read the device's error on the calling
-//    thread, which reading clears, and turn it into kUnavailable.
+//    thread, which reading clears, and turn it into kResourceExhausted
+//    when Embree ran out of memory, kUnavailable otherwise.
 // 4. NativeIsa asks the device whether it handles 16-ray packets natively,
 //    which only its AVX-512 kernels do; on arm64 it is always 2xNEON.
 
@@ -83,8 +84,12 @@ std::expected<void, Error> Initialize() {
 RTCDevice UMBRA_NULLABLE ProcessDevice() { return OwnedDevice().get(); }
 
 Error BuildError(RTCError code, std::string_view what) {
-  return {ErrorCode::kUnavailable, std::format("Embree cannot build {}: {}",
-                                               what, rtcGetErrorString(code))};
+  // Embree catches what it throws, std::bad_alloc included, and records
+  // it as RTC_ERROR_OUT_OF_MEMORY.
+  return {
+      code == RTC_ERROR_OUT_OF_MEMORY ? ErrorCode::kResourceExhausted
+                                      : ErrorCode::kUnavailable,
+      std::format("Embree cannot build {}: {}", what, rtcGetErrorString(code))};
 }
 
 Error BuildError(RTCDevice device, std::string_view what) {

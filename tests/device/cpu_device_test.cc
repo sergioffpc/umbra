@@ -12,6 +12,7 @@
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
+#include <embree4/rtcore_device.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -20,10 +21,12 @@
 #include <optional>
 #include <span>
 
+#include "umbra/core/error.h"
 #include "umbra/device/base_color.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 #include "umbra/ext/embree/embree.h"
+#include "umbra/ext/embree/errors.h"
 
 namespace umbra::device::cpu {
 namespace {
@@ -147,6 +150,17 @@ TEST_F(CpuDeviceTest, GivesAPrototypeWithoutMaterialTheFallbacksGray) {
   EXPECT_FALSE(hit.value_or(Hit{}).material.has_value());
   EXPECT_EQ(device_.BaseColorOf(hit.value_or(Hit{})),
             Imath::V3f(kFallbackBaseColor));
+}
+
+// Embree out of memory is kResourceExhausted, which has the device sit out
+// the rest of the run; any other failure of a build is kUnavailable, which
+// stops the render.
+TEST(EmbreeBuildErrorTest, OutOfMemoryIsResourceExhausted) {
+  EXPECT_EQ(ext::embree::BuildError(RTC_ERROR_OUT_OF_MEMORY, "a light").code(),
+            core::ErrorCode::kResourceExhausted);
+  EXPECT_EQ(
+      ext::embree::BuildError(RTC_ERROR_INVALID_OPERATION, "a light").code(),
+      core::ErrorCode::kUnavailable);
 }
 
 }  // namespace

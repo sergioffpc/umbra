@@ -34,7 +34,10 @@ Public headers (`include/umbra/device/gpu/`):
   back the figures of a device's last commit: the change set crosses as the
   view of plain data that `umbra/device/change_set.h` describes, read only
   during the call, and the figures as the plain `CommitFigures` of
-  `umbra/device/commit_figures.h`, into the loader's memory. `DescribeGpus` adds what the loader reads
+  `umbra/device/commit_figures.h`, into the loader's memory. A call's
+  status is a message, and an outcome that tells out of memory
+  (`kOutOfMemory`, as the CUDA and OptiX bridges word it) from other
+  failures, which the loader turns into `kResourceExhausted`. `DescribeGpus` adds what the loader reads
   from sysfs: each GPU's NUMA node and the kernel driver's version.
 
 `backend/` is the module itself, built with `UMBRA_GPU` (see

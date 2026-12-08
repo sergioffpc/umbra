@@ -15,6 +15,10 @@
 //    The device that ends it then frees the host copies, under the frame's
 //    lock of them, so that Begin's frees, on the calling thread, never
 //    overlap it.
+// 2a. A device whose commit fails with kResourceExhausted ran out of
+//    memory: the frames retire it, under a lock of their own, and every
+//    later frame counts it as sitting out without calling its Commit, so
+//    that it is given no change set, and no pass, for the rest of the run.
 // 3. The frame pipeline tells the frame as each product starts, becomes the
 //    oldest and is finished; the frame tells the product's render pass,
 //    and keeps how the product ended.
@@ -120,6 +124,20 @@ class CommitTally {
 
 namespace {
 
+// The position of `device` among `devices`; their count when it is not
+// one of them.
+std::size_t IndexOf(std::span<device::Device* const> devices,
+                    const device::Device& device) {
+  return static_cast<std::size_t>(std::ranges::distance(
+      devices.begin(), std::ranges::find(devices, &device)));
+}
+
+// Whether `committed` failed as the device ran out of memory.
+bool IsOutOfMemory(const std::expected<void, core::Error>& committed) {
+  return !committed.has_value() &&
+         committed.error().code() == core::ErrorCode::kResourceExhausted;
+}
+
 // Ends the commit's `phase`, as its work ended at `end`, with the bytes the
 // devices hold after it; gives its time.
 std::chrono::duration<double> FinishCommit(
@@ -142,8 +160,7 @@ std::chrono::duration<double> FinishCommit(
 CommitTally::Count CommitTally::Add(const device::Device& device,
                                     std::chrono::steady_clock::duration time,
                                     render::CommitFit fit) {
-  const auto index = static_cast<std::size_t>(std::ranges::distance(
-      devices_.begin(), std::ranges::find(devices_, &device)));
+  const std::size_t index = IndexOf(devices_, device);
   const std::scoped_lock lock(mutex_);
   if (index >= by_device_.size() || left_ == 0) {
     return Count::kOthersLeft;
@@ -248,13 +265,27 @@ std::expected<void, core::Error> FrameInProgress::Commit(
     return std::unexpected(
         core::Error(core::ErrorCode::kInternal, "the frame has no change set"));
   }
-  const auto start = std::chrono::steady_clock::now();
-  auto committed = device.Commit(*changes_);
-  const auto time = std::chrono::steady_clock::now() - start;
-  // A device the frame does not fit sits it out: it counts as committed.
-  const bool sits_out =
-      !committed.has_value() &&
-      committed.error().code() == core::ErrorCode::kResourceExhausted;
+  std::expected<void, core::Error> committed;
+  std::chrono::steady_clock::duration time{};
+  if (owner_->IsRetired(device)) {
+    committed = std::unexpected(
+        core::Error(core::ErrorCode::kResourceExhausted,
+                    "it ran out of memory at an earlier frame"));
+  } else {
+    const auto start = std::chrono::steady_clock::now();
+    committed = device.Commit(*changes_);
+    time = std::chrono::steady_clock::now() - start;
+    if (IsOutOfMemory(committed)) {
+      owner_->Retire(device);
+      UMBRA_LOG_WARNING(kDevice,
+                        "{} ran out of memory: {}; it sits out the rest of "
+                        "the run",
+                        device.name(), committed.error().message());
+    }
+  }
+  // A device that ran out of memory sits the frame out: it counts as
+  // committed.
+  const bool sits_out = IsOutOfMemory(committed);
   // The last device to commit frees the host copies: nothing reads them
   // from then on.
   if ((committed.has_value() || sits_out) && commit_ != nullptr &&
@@ -313,7 +344,24 @@ void FrameInProgress::FreeHostCopies() {
 
 FramesInProgress::FramesInProgress(std::span<device::Device* const> devices,
                                    std::function<void()> free_host_copies)
-    : devices_(devices), free_host_copies_(std::move(free_host_copies)) {}
+    : devices_(devices),
+      free_host_copies_(std::move(free_host_copies)),
+      standings_(devices.size(), Standing::kInRun) {}
+
+void FramesInProgress::Retire(const device::Device& device) {
+  const std::size_t index = IndexOf(devices_, device);
+  const std::scoped_lock lock(standings_mutex_);
+  if (index < standings_.size()) {
+    standings_.at(index) = Standing::kRetired;
+  }
+}
+
+bool FramesInProgress::IsRetired(const device::Device& device) const {
+  const std::size_t index = IndexOf(devices_, device);
+  const std::scoped_lock lock(standings_mutex_);
+  return index < standings_.size() &&
+         standings_.at(index) == Standing::kRetired;
+}
 
 FramesInProgress::~FramesInProgress() = default;
 

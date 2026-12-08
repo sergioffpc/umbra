@@ -269,7 +269,9 @@ struct SyncStatistics {
 enum class CommitFit : std::uint8_t {
   // It fit: the device renders the frame.
   kFits,
-  // It did not: the device sits the frame out, rendering none of it.
+  // It did not, at this frame's commit or an earlier one: the device sits
+  // the frame out, rendering none of it, as it does every frame after it
+  // ran out of memory.
   kSatOut,
 };
 

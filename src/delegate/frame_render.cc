@@ -10,8 +10,9 @@
 //    the next frame added. Unless the render is halted, it commits the
 //    frame (ProductEvents::Commit), then counts itself committed, with what
 //    it does in the frame: render its products, leave them unstarted, once
-//    halted, its commit failed or the frame does not fit it
-//    (kResourceExhausted: it sits the frame out, halting nothing), or
+//    halted, its commit failed or the device ran out of memory, at this
+//    commit or an earlier one (kResourceExhausted: it sits the frame out,
+//    halting nothing), or
 //    nothing, for a frame with none. It then enters the frame, taking what
 //    it does there, and does it, so that no wait for its commit lasts.
 // 2. In a frame, before a product, a device looks whether the frame is
@@ -631,10 +632,11 @@ void FramePipeline::Schedule::CommitTo(FrameSchedule& frame, std::size_t index,
     return;
   }
   if (auto committed = frame.events().Commit(device); !committed.has_value()) {
-    // A device the frame does not fit sits it out, which is no failure.
+    // A device that ran out of memory sits the frame out, which is no
+    // failure; the frames in progress warned once as it ran out.
     if (committed.error().code() == ErrorCode::kResourceExhausted) {
-      UMBRA_LOG_INFO(kDevice, "{} sits the frame out: {}", device.name(),
-                     committed.error().message());
+      UMBRA_LOG_DEBUG(kDevice, "{} sits the frame out: {}", device.name(),
+                      committed.error().message());
     } else {
       Fail(index, std::move(committed.error()));
     }

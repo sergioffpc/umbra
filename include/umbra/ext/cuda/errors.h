@@ -15,6 +15,7 @@
 #include <expected>
 #include <format>
 #include <string>
+#include <string_view>
 
 #include "umbra/core/lazy_format.h"
 #include "umbra/core/log_hook.h"
@@ -44,6 +45,11 @@ template <typename... Args>
   return Check(error,
                core::LazyFormat(what.get(), std::make_format_args(args...)));
 }
+
+// Whether `message` holds a message of Check that says the runtime ran out
+// of the GPU's memory (cudaErrorMemoryAllocation): the bridge's errors are
+// messages, so it tells by its own wording, which names the error.
+[[nodiscard]] bool IsOutOfMemory(std::string_view message);
 
 // Where the bridge logs what it cannot return, such as a release that fails
 // in a destructor: a function of the code it is linked into. Logs

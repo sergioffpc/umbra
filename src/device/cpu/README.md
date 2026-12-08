@@ -19,7 +19,8 @@ Public headers (`include/umbra/device/cpu/`):
 Sources (`src/device/cpu/`):
 
 - `cpu_device.cc`: the device, which runs its commit and its renders on
-  its arena.
+  its arena, and drops all it holds when its commit runs out of memory
+  (Embree's `RTC_ERROR_OUT_OF_MEMORY`, `kResourceExhausted`).
 - `arena.h`: its oneTBB arena, bound to the node, whose threads bind their
   memory to the node.
 - `embree_memory.h`: the bytes Embree holds for it, charged by Embree's

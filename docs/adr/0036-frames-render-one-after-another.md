@@ -6,8 +6,7 @@ own T, which the coordinator chooses, from 1 s to 60 s.
 
 This decision revises docs/adr/0013-devices-render-from-their-own-memory.md,
 under which a commit that fails on any device stops the render: a device
-the frame does not fit sits it out instead, which no device reports yet
-(#657). The hold it names
+the frame does not fit sits it out instead. The hold it names
 `delegate::FrameCommit::kWhenAsked` is `delegate::Session::StartFrame`,
 which holds the frame it syncs from the devices until
 `delegate::Session::CommitFrame` hands it to them
@@ -60,9 +59,16 @@ A device whose memory the frame's render data does not fit says so at its
 commit (`kResourceExhausted`) and sits the frame out: it renders none of the
 frame's passes, which the other devices render, and it is no error.
 `kCommitted` reports, per device, whether the frame fit and the memory it
-holds, and a render node asks for passes only for the devices that fit. The
-device still takes the next frame's change set, which changes what this
-frame's gave, so it keeps the record of the frame if not its render data.
+holds, and a render node asks for passes only for the devices that fit.
+
+Revised by #657: the device sits out the rest of the run, not the frame
+alone, and is given no change set again. Its commit stopped halfway, so it
+holds a part of the frame at most, and the next change set gives only what
+changed since; to render again it would need every prim whole, which the
+host no longer holds (docs/adr/0013-devices-render-from-their-own-memory.md
+frees the host copies once every device has committed). A device that ran
+out of memory may drop what it holds then. When no device of any render
+node fits a frame, the coordinator fails the run, naming the frame.
 
 ## The write overlaps the next frame
 
