@@ -502,8 +502,8 @@ ccache per preset and architecture, the size of one build
   (`refs/pull/<n>/merge`), since only that pull request restores them.
 
 `develop` then holds eleven ccaches, five presets on two architectures and
-the coverage job's on amd64, about 1 GB in all, and a pull request five,
-about half that, beside clang-tidy's.
+the coverage job's on amd64, about 1 GB in all, and a pull request four
+(debug, asan, tsan and rtsan on amd64), about a third of that, beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
 changes (`forge/changes.py`):
@@ -513,13 +513,14 @@ changes (`forge/changes.py`):
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
 | penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
 
 `build-release`, and every job on arm64, run on every push to `develop` and
 on dispatched runs, not on pull requests.
-`sanitize-realtime`, the RTSan build, is not a required check: it runs on
-every push to `develop`, not on pull requests. Nor is `coverage`, which runs
-on every push to `develop` and on dispatched runs, never on pull requests,
+`sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
+needs it: a C++ change may make a nonblocking function block at run time,
+which only this build sees. `coverage` is not a required check: it runs on
+every push to `develop` and on dispatched runs, never on pull requests,
 and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
 `coverage-report` artifact of the run. Nor is `bench`, which runs on the
