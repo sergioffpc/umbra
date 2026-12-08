@@ -604,24 +604,21 @@ jobs:
         run: python3 -m forge audit --preset tsan
 
   # RTSan: the functions declared [[clang::nonblocking]], and what they call
-  # in third-party libraries, neither allocate, lock nor block. Not a
-  # required check: it runs on pushes to develop only, not on pull requests.
+  # in third-party libraries, neither allocate, lock nor block. Any C++ change
+  # may break that, through a callee whose effects clang infers or a library,
+  # so it runs on every pull request that changes C++, as the other
+  # sanitizers do.
   sanitize-realtime:
     name: sanitize-realtime (${{ matrix.arch }})
     needs: [changes, image]
-    if: >-
-      needs.changes.outputs.cpp == 'true'
-      && github.event_name == 'push'
-      && github.ref == 'refs/heads/develop'
+    if: needs.changes.outputs.cpp == 'true'
+    # amd64 only on a pull request; both architectures on a push or a
+    # dispatched run.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-26.04
-          - arch: arm64
-            runner: ubuntu-26.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
     timeout-minutes: 90
     permissions:
       contents: read
@@ -795,6 +792,7 @@ jobs:
       - build-release
       - sanitize-address
       - sanitize-thread
+      - sanitize-realtime
       - lint
       - penumbra
     if: always()
