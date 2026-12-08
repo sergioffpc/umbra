@@ -16,9 +16,7 @@
 // one at a time per product (include/umbra/coordinator/film_fold.h), once
 // the frame before's write has freed the product's films (frame_write.h),
 // and folds chunk by chunk as it arrives. A render node lost, or that
-// leaves, returns the passes it held. The frame ends once every product
-// holds every pass, as the run is asked to stop, or once it has no render
-// node left without a cluster.
+// leaves, returns the passes it held. How the frame ends is FrameEnd's.
 
 #ifndef UMBRA_COORDINATOR_FRAME_RUN_H_
 #define UMBRA_COORDINATOR_FRAME_RUN_H_

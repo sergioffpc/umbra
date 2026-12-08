@@ -61,23 +61,21 @@
 // 5. Once every product of the frame holds every pass, wait for the frame
 //    before's write to end, then write this frame on a thread of its own
 //    (FrameWrite, frame_write.h) while the next frame is announced and
-//    renders: denoise each product with a denoised var on the host, from
-//    the color, albedo and normal planes of its film, write its file from
-//    its film's planes where they lie, and free its films. The write's thread
-//    is the only user of the denoiser, one write at a time. A product that
-//    cannot be written ends the write there, its films and those of the
-//    products after it still held: the loop finds it at its next round, reports
-//    no such frame, writes the checkpoint of that frame (product_film.h) and
-//    fails the run.
+//    renders: denoise each product that asks for it, write its file, and
+//    free its films. A product that cannot be written ends the write there,
+//    its films and those of the products after it still held: the loop
+//    finds it at its next round, reports no such frame, writes the
+//    checkpoint of that frame (FrameWrite::CheckpointOfFailed) and fails
+//    the run.
 // 6. Keep the figures each render node sends of each frame (kFigures, or
 //    with a clean kLeave; FrameBook), and what the coordinator measured of
 //    each over the frame (FrameRun, frame_run.h): the passes and films
 //    folded, the bytes received, the rate, the passes returned, and whether
-//    it was lost or left. Once a frame's
-//    write has ended and every render node of it still in the run has sent
-//    its figures, which the loop looks at each round, or at the latest once
-//    the next frame has rendered, report the frame (FrameReport): its
-//    summary line, its hints, and the request's frame_ended.
+//    it was lost or left. Once a frame's write has ended and every render
+//    node of it still in the run has sent its figures, which the loop looks
+//    at each round, or at the latest once the next frame has rendered,
+//    report the frame (FrameReport): its summary line, its hints, and the
+//    request's frame_ended.
 // 7. Once the last write has ended, end the run (kEnd) for every render
 //    node accepted, wait for their figures of the last frame, at most
 //    kSilence of the clock, report it, log the cluster map
