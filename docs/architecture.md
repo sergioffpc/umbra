@@ -527,7 +527,9 @@ film, compiled by clang for the CPU and by nvcc for the GPU.
   each ending on a pixel of the plane it ends in, through its outbox
   (`src/remote/outbox.h`), which sends the block requests and heartbeats
   posted meanwhile between two chunks, so that none waits behind a whole
-  film.
+  film. Every small message goes out on the outbox's own thread, never on
+  the thread that posts it: a device that asks for passes between two
+  batches only queues the request, so no device waits on a send.
 - **The fold, double-buffered.** Each chunk folds from the product's
   current film into its second film, pixel by pixel, as its plane's fold
   kind says (`device::FoldPixels`): a count is the sum of both films',
@@ -1643,9 +1645,11 @@ within it. On a render node, every device commits and renders from a host
 thread of its own, which lives for the whole render (`frames` runs them);
 the render node reads its connection on the thread that serves the run,
 syncs and commits each frame from a second (`frame`), sends its partial
-films from a third (`films`) and its heartbeats from a fourth
-(`heartbeat`). The coordinator answers its render nodes from the thread
-that runs the render, accepts them on a thread of its own (`accept`),
+films from a third (`films`), posts its heartbeats from a fourth
+(`heartbeat`), and sends every small message posted, its devices' block
+requests and film requests included, from a fifth (`outbox`), so that no
+device waits on a send. The coordinator answers its render nodes from the
+thread that runs the render, accepts them on a thread of its own (`accept`),
 sends its heartbeats from another (`heartbeat`), taking turns with that
 thread to send, one whole message at a time, watches its sends from
 another (`send watch`), writes each frame from
