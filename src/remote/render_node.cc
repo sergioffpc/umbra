@@ -1445,7 +1445,9 @@ class FrameService {
   // the render node has left before the leave is posted: the coordinator
   // closes the connection once it reads it, and the calling thread, which
   // then finds it closed, must take that close for the end of a leave, not
-  // for a lost coordinator.
+  // for a lost coordinator. The calling thread's kSilence wait for that
+  // close thus starts as the leave is posted, not sent: an outbox that
+  // takes longer than that to send it is stalled already.
   void PostLeave(NodeLeave leave) {
     outbox_->Post([leave = std::move(leave)](cluster::Connection& connection) {
       return Send(connection, leave);

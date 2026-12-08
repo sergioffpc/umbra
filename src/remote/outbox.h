@@ -61,6 +61,8 @@ class Outbox {
   Outbox& operator=(Outbox&&) = delete;
   // Sends what is still posted, then stops its thread: a message posted
   // goes out, unless the connection fails, which then fails it at once.
+  // A send stalled on a connection nobody closes stalls it too, so the
+  // connection is closed, or its peer reads, before it goes.
   ~Outbox() UMBRA_EXCLUDES(mutex_);
 
   // A message to send: it sends it on the connection it is given, and fails

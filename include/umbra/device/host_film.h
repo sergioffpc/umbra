@@ -78,9 +78,14 @@ namespace umbra::device {
 // render node, the render node's lock over its feeds, which the device takes
 // before and after each batch to decide whether to ask for passes or a
 // partial film, and which the render node's other threads (the frames',
-// the one that receives, the films', the heartbeat's) take too, each
-// briefly (include/umbra/remote/render_node.h). A device never waits on a
-// send: what it asks for is queued, and another thread sends it.
+// the one that receives, the films', the heartbeat's) take too
+// (include/umbra/remote/render_node.h). Whoever holds that lock to decide
+// whether a film is due counts the passes every device has handed over,
+// under each HostFilm's lock in turn, so it may itself wait while the host
+// takes one of those films into a merge, and the devices behind it on the
+// lock wait as long. A device never waits on a send: what it asks for is
+// queued, and another thread sends it, and a partial film is sent only once
+// its merge has let go of the HostFilms.
 class CopyRequest {
  public:
   // Asks every device for its film, and gives the request's number, which

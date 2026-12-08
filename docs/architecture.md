@@ -1642,8 +1642,8 @@ syncs and commits each frame from a second (`frame`), sends its partial
 films from a third (`films`), posts its heartbeats from a fourth
 (`heartbeat`), and sends every small message posted, its devices' block
 requests and film requests included, from a fifth (`outbox`), so that no
-device waits on a send. The coordinator answers its render nodes from the thread
-that runs the render, accepts them on a thread of its own (`accept`),
+device waits on a send. The coordinator answers its render nodes from the
+thread that runs the render, accepts them on a thread of its own (`accept`),
 sends its heartbeats from another (`heartbeat`), taking turns with that
 thread to send, one whole message at a time, watches its sends from
 another (`send watch`), writes each frame from
