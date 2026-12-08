@@ -61,8 +61,6 @@ class PassRanges {
   }
   // The passes it holds, the sum of its ranges' sizes.
   [[nodiscard]] std::uint64_t passes() const { return passes_; }
-  // The ranges it has room for before adding a batch allocates.
-  [[nodiscard]] std::size_t capacity() const { return ranges_.capacity(); }
 
   // Whether both hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);

@@ -87,6 +87,18 @@ void ExpectFault(const IdStatus& status, IdFault fault, std::uint32_t key) {
   EXPECT_EQ(status.error().id, key);
 }
 
+// Expects `table` to have room for the ids below `count` and for no other,
+// as adding to a copy of it finds: the last id below `count` is no fault of
+// range, and `count` is.
+void ExpectRoomFor(Table table, std::uint32_t count) {
+  if (count > 0) {
+    const IdStatus last = table.Add(LightId{count - 1}, "last");
+    EXPECT_TRUE(last.has_value() || last.error().fault != IdFault::kOutOfRange)
+        << "no room for id " << (count - 1);
+  }
+  ExpectFault(table.Add(LightId{count}, "beyond"), IdFault::kOutOfRange, count);
+}
+
 TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
   Table table = TableOf(3, {{1, "one"}});
 
@@ -94,7 +106,7 @@ TEST(IdTableTest, HoldsWhatIsAddedUnderItsId) {
   EXPECT_FALSE(table.Contains(LightId{0}));
   EXPECT_EQ(HeldAt(table, LightId{1}), "one");
   EXPECT_EQ(table.Find(LightId{2}), nullptr);
-  EXPECT_EQ(table.size(), 3U);
+  ExpectRoomFor(table, 3);
 }
 
 TEST(IdTableTest, FindsNothingOutOfRange) {
@@ -134,7 +146,7 @@ TEST(IdTableTest, KeepsAValueWhereItIsWhenItGrows) {
   table.Reserve(1000);
 
   EXPECT_EQ(table.Find(LightId{0}), before);
-  EXPECT_EQ(table.size(), 1000U);
+  ExpectRoomFor(table, 1000);
 }
 
 TEST(IdTableTest, NeverShrinksWhenItReserves) {
@@ -142,7 +154,7 @@ TEST(IdTableTest, NeverShrinksWhenItReserves) {
 
   table.Reserve(2);
 
-  EXPECT_EQ(table.size(), 4U);
+  ExpectRoomFor(table, 4);
   EXPECT_TRUE(table.Contains(LightId{3}));
 }
 
@@ -170,7 +182,7 @@ TEST(IdTableTest, ShrinksToAnIdCountAboveWhatItHolds) {
   Table table = TableOf(4, {{1, "one"}});
 
   EXPECT_TRUE(table.Shrink(2).has_value());
-  EXPECT_EQ(table.size(), 2U);
+  ExpectRoomFor(table, 2);
   EXPECT_TRUE(table.Contains(LightId{1}));
 }
 
@@ -178,7 +190,7 @@ TEST(IdTableTest, RefusesToShrinkBelowAnIdHeld) {
   Table table = TableOf(4, {{3, "three"}});
 
   ExpectFault(table.Shrink(2), IdFault::kHeldOutOfRange, 3);
-  EXPECT_EQ(table.size(), 4U);
+  ExpectRoomFor(table, 4);
 }
 
 TEST(IdTableTest, DropsEverythingWhenCleared) {
@@ -187,7 +199,7 @@ TEST(IdTableTest, DropsEverythingWhenCleared) {
   table.Clear();
 
   EXPECT_FALSE(table.Contains(LightId{0}));
-  EXPECT_EQ(table.size(), 0U);
+  ExpectRoomFor(table, 0);
 }
 
 // Id 0 is removed and added back in one change set, which only the
@@ -210,7 +222,7 @@ TEST(ApplyIdsTest, GrowsTheTableToTheIdCount) {
 
   EXPECT_TRUE(ApplyIds(LightChanges(added, {}, {}), 5, table).has_value());
 
-  EXPECT_EQ(table.size(), 5U);
+  ExpectRoomFor(table, 5);
   EXPECT_TRUE(table.Contains(LightId{4}));
 }
 

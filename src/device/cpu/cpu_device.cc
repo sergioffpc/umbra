@@ -24,11 +24,9 @@
 //    window into its render state, renders the batches of passes it takes,
 //    each over every pixel, and hands its film to the host
 //    (src/device/cpu/render.h).
-// 3. Intersect traces one ray through the top level of the last commit.
 
 #include "umbra/device/cpu/cpu_device.h"
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <cstdint>
@@ -48,7 +46,6 @@
 #include "embree_memory.h"
 #include "held.h"
 #include "render.h"
-#include "trace.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
@@ -184,16 +181,6 @@ std::expected<void, Error> CpuDevice::Render(
         render, frame, {.counter = &passes, .log = &batches}, film);
   });
   return status;
-}
-
-std::optional<Hit> CpuDevice::Intersect(const Ray& ray) const
-    [[clang::nonblocking]] {
-  const internal::Held& held = state_->render->held;
-  return internal::Intersect(held.top.get(), held.placements, ray);
-}
-
-Imath::V3f CpuDevice::BaseColorOf(const Hit& hit) const [[clang::nonblocking]] {
-  return internal::BaseColorOf(state_->render->held, hit);
 }
 
 }  // namespace umbra::device::cpu

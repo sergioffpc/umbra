@@ -187,10 +187,6 @@ class PassCounter {
   // The number of passes: the product's samples per pixel.
   [[nodiscard]] std::uint32_t count() const { return count_; }
 
-  // Whether its devices take their batches from a feed rather than from
-  // its own count: on a render node.
-  [[nodiscard]] bool IsFed() const { return feed_ != nullptr; }
-
   // The passes taken: at most count(). It may grow while it is read, as
   // other threads take passes.
   [[nodiscard]] std::uint32_t taken() const;

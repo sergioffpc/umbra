@@ -111,6 +111,4 @@ Arena::Arena(int node, std::string_view name, EmbreeMemory& embree)
                       : std::format("on NUMA node {}", constraints_.numa_id));
 }
 
-int Arena::concurrency() const { return arena_.max_concurrency(); }
-
 }  // namespace umbra::device::cpu::internal

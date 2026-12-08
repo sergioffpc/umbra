@@ -23,7 +23,7 @@ namespace umbra::device {
 
 // Calls every single-source entry point once per thread: a camera ray from
 // the sampler's samples, its intersection with a light's shape, the pixel
-// filter's density and sampling, and a placeholder pixel of one pass taken
+// filter's sampling, and a placeholder pixel of one pass taken
 // into a film of 32 × 1 pixels at `out`, whose running means it then
 // updates.
 __global__ void CallSingleSource(const CameraModel* model, const void* cache,
@@ -40,8 +40,7 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
       .t_max = ray.t_max,
   };
   const ShapeHit hit = Intersect(*shape, local);
-  out[threadIdx.x] = hit.distance + PixelFilterDensity(ray.time) +
-                     SamplePixelFilter(ray.time, ray.time).x;
+  out[threadIdx.x] = hit.distance + SamplePixelFilter(ray.time, ray.time).x;
   const PixelSampling sampling{
       .camera = model,
       .sampler_cache = cache,

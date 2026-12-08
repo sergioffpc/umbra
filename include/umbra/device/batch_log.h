@@ -78,9 +78,8 @@ class BatchLog {
   }
 
   // Keeps `record` after those already kept; drops it once full, or before
-  // Allocate. Its time counts into time() either way.
+  // Allocate.
   void Record(const BatchRecord& record) [[clang::nonblocking]] {
-    time_ += record.time;
     if (count_ < records_.size()) {
       std::span(records_).subspan(count_, 1).front() = record;
       ++count_;
@@ -91,11 +90,6 @@ class BatchLog {
   [[nodiscard]] std::span<const BatchRecord> records() const
       UMBRA_LIFETIMEBOUND {
     return std::span(records_).first(count_);
-  }
-
-  // The time of every batch recorded, those dropped once full included.
-  [[nodiscard]] std::chrono::steady_clock::duration time() const {
-    return time_;
   }
 
   // Counts `passes` more rendered, whether it records or not: an add, no
@@ -123,8 +117,6 @@ class BatchLog {
   std::vector<BatchRecord> records_;
   // How many of `records_` are kept.
   std::size_t count_ = 0;
-  // See time().
-  std::chrono::steady_clock::duration time_{};
   // See passes().
   std::uint64_t passes_ = 0;
   // See waited().

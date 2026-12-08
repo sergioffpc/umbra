@@ -61,7 +61,7 @@ class PartialFilms {
       : films_(films), layout_(&layout), vars_(vars), requests_(&requests) {}
 
   // Asks every device to hand its film over after the batch it renders.
-  void Ask() { static_cast<void>(requests_->Raise()); }
+  void Ask() { requests_->Raise(); }
 
   // Merges the films handed over since the last take into the vars'
   // buffers and the counts, empties them, and has `send` send the partial
