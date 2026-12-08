@@ -66,10 +66,21 @@ namespace umbra::device {
 // the batch it is rendering (FilmHandOff), stamping the hand-over with the
 // request it answers; a device without a FilmSchedule copies its film
 // instead, keeping its passes. A film answers every request raised before
-// it. The devices never wait for the host, and the host never stops them: a
-// request costs each device one hand-over of its film, between two batches,
-// and a device that nothing asks hands its film over only before it waits
-// for passes and after its last batch.
+// it. The host never stops the devices: a request costs each device one
+// hand-over of its film, between two batches, and a device that nothing asks
+// hands its film over only before it waits for passes and after its last
+// batch.
+//
+// What a device waits for, always between two batches, off the hot path
+// (docs/adr/0003-no-allocations-on-the-hot-path.md): its HostFilm's lock as
+// it hands over or copies its film, which the host holds while it reads or
+// takes that film into a merge; its feed, when no pass is at hand; and, on a
+// render node, the render node's lock over its feeds, which the device takes
+// before and after each batch to decide whether to ask for passes or a
+// partial film, and which the render node's other threads (the frames',
+// the one that receives, the films', the heartbeat's) take too, each
+// briefly (include/umbra/remote/render_node.h). A device never waits on a
+// send: what it asks for is queued, and another thread sends it.
 class CopyRequest {
  public:
   // Asks every device for its film, and gives the request's number, which
