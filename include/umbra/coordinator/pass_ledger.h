@@ -72,14 +72,8 @@ class PassLedger {
   // handed out again first. Gives them.
   [[nodiscard]] device::PassRanges Return(std::uint32_t render_node);
 
-  // The passes `render_node` holds.
-  [[nodiscard]] device::PassRanges Held(std::uint32_t render_node) const;
-
   // The passes left to hand out: returned, or never handed out.
   [[nodiscard]] std::uint64_t PassesLeft() const;
-
-  // Whether any render node holds a pass, which may still come back.
-  [[nodiscard]] bool IsHeld() const;
 
  private:
   // The passes never handed out.

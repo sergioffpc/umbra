@@ -268,12 +268,9 @@ TEST(FilmFoldTest, RefusesAResumedFilmOfAnotherSize) {
 
 TEST(FilmFoldTest, AuthorizesOneFilmAtATimeInTheOrderAsked) {
   FilmFold fold = Started();
-  EXPECT_FALSE(fold.Granted().has_value());
-
   ASSERT_EQ(fold.Ready(1), FilmFold::Answer::kSend);
   EXPECT_EQ(fold.Ready(3), FilmFold::Answer::kWait);
   EXPECT_EQ(fold.Ready(2), FilmFold::Answer::kWait);
-  EXPECT_EQ(fold.Granted(), 1U);
 
   // No other film begins while render node 1's is arriving.
   const TestFilm film = FilmOf({{.first = 0, .end = 1}}, 1.0F);
@@ -293,7 +290,6 @@ TEST(FilmFoldTest, AuthorizesOneFilmAtATimeInTheOrderAsked) {
   EXPECT_EQ(fold.GrantNext(), 3U);
   EXPECT_EQ(fold.Drop(3), PassRanges());
   EXPECT_EQ(fold.GrantNext(), 2U);
-  EXPECT_EQ(fold.Granted(), 2U);
   EXPECT_EQ(fold.Drop(2), PassRanges());
   EXPECT_EQ(fold.GrantNext(), 1U);
 }

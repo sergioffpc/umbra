@@ -119,16 +119,9 @@ device::PassRanges PassLedger::Return(std::uint32_t render_node) {
   return returned;
 }
 
-device::PassRanges PassLedger::Held(std::uint32_t render_node) const {
-  const auto found = held_.find(render_node);
-  return found == held_.end() ? device::PassRanges() : found->second;
-}
-
 std::uint64_t PassLedger::PassesLeft() const {
   return returned_.passes() + (counter_.count() - counter_.taken());
 }
-
-bool PassLedger::IsHeld() const { return !held_.empty(); }
 
 }  // namespace umbra::coordinator
 
