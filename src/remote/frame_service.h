@@ -46,7 +46,8 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::remote {
 
-// How long a Receive waits before the service looks at its frame again.
+// How long a Receive waits before the render node, joining or serving
+// its frames, looks at its run again.
 inline constexpr std::chrono::milliseconds kPoll{250};
 
 // How the frames have gone so far: rendering; or the render node left the
@@ -233,8 +234,11 @@ class FrameService {
   // coordinator has closed the connection, the last figures read.
   RunEnd End(RunEnd how);
 
+  // How the frames have gone so far, as the frame's thread last said;
+  // the calling thread reads it after each receive.
   [[nodiscard]] FrameState State() const UMBRA_EXCLUDES(mutex_);
 
+  // Says, on the frame's thread, how the frames have gone.
   void SetState(FrameState state) UMBRA_EXCLUDES(mutex_);
 
   // The span of a frame on the render node, from the start of its sync:

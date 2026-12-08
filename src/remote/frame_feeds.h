@@ -9,19 +9,14 @@
 // coordinator is in include/umbra/remote/render_node.h.
 //
 // A product frame's feed holds its blocks in a BlockFeed
-// (include/umbra/remote/blocks.h), which asks for nothing itself: the
-// feeds watch its devices' takes, and ask for passes once those at hand,
-// received and not yet taken, fall below the devices that fit the frame,
-// one request at a time, so that the devices rarely wait for the round
-// trip. The feed is also the product frame's FilmSchedule
-// (include/umbra/device/host_film.h): every T, the film interval of the
-// last block received
-// (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md), the
-// devices hand their films over, by swap and zero, and the merged film goes
-// once the coordinator lets it (kFilmReady, then kFilmSend), at once when a
-// device waits for passes. The requests and the films go through the
-// render node's Outbox (src/remote/outbox.h), so that no device waits on a
-// send.
+// (include/umbra/remote/blocks.h), which asks for nothing itself, and is
+// the product frame's FilmSchedule (include/umbra/device/host_film.h): the
+// feeds ask for passes as the devices take them, and have a partial film
+// made and sent every T, the film interval of the last block received
+// (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md), both
+// through the render node's Outbox (src/remote/outbox.h), so that no
+// device waits on a send. When they ask, and when a film goes, steps 4 to
+// 6 of src/remote/render_node.cc say.
 
 #ifndef UMBRA_REMOTE_FRAME_FEEDS_H_
 #define UMBRA_REMOTE_FRAME_FEEDS_H_
@@ -35,6 +30,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "outbox.h"
