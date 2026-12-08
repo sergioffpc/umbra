@@ -613,7 +613,8 @@ clang-query, the hooks and CI.
   conversions are errors: write an explicit `static_cast`.
 - Test builds abort on signed and unsigned overflow, implicit conversion,
   shift, divide-by-zero and float-cast overflow. Intentional overflow (RNG,
-  hashing) uses the wrapping arithmetic helpers (add, sub, mul, shl) only.
+  hashing) uses the wrapping arithmetic helpers of
+  `include/umbra/core/wrapping.h` only.
 - `bool` parameters and `bool` members are forbidden (including
   `std::optional<bool>`, `std::vector<bool>` and `std::bitset` used as flags).
   Use an `enum class` with an explicit underlying type.
