@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How the change set check records each prim it holds, and digests what it
+// holds: see src/device/check_state.h.
+
+#include "check_state.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <ranges>
+#include <span>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "check_digest.h"
+#include "umbra/device/change_set.h"
+#include "umbra/device/id_table.h"
+#include "umbra/device/render_data.h"
+
+namespace umbra::device::internal {
+namespace {
+
+// The portals of a light's shape: a dome's.
+std::vector<LightId> PortalsOf(const Light::Shape& shape) {
+  const auto* dome = std::get_if<Light::Dome>(&shape);
+  return dome == nullptr
+             ? std::vector<LightId>()
+             : std::vector<LightId>(dome->portals.begin(), dome->portals.end());
+}
+
+// The key of a texture's record, which names it whatever its id: its file
+// and color space, joined by a newline.
+std::string KeyOf(const TextureRecord& record) {
+  return record.file + '\n' + record.color_space;
+}
+
+// The key of the record of any other prim, which names it whatever its id:
+// its path.
+template <typename Record>
+std::string KeyOf(const Record& record) {
+  return record.path;
+}
+
+// The key of the prim `prim` names in `state`, as KeyOf gives it; empty
+// when it is not held.
+template <PrimId Id>
+std::string KeyOf(const State& state, Id prim) {
+  const auto find = [prim](const auto& table) -> std::string {
+    const auto* record = table.Find(prim);
+    return record == nullptr ? std::string() : KeyOf(*record);
+  };
+  if constexpr (std::is_same_v<Id, PrototypeId>) {
+    return find(state.prototypes);
+  } else if constexpr (std::is_same_v<Id, LightId>) {
+    return find(state.lights);
+  } else if constexpr (std::is_same_v<Id, MaterialId>) {
+    return find(state.materials);
+  } else if constexpr (std::is_same_v<Id, CameraId>) {
+    return find(state.cameras);
+  } else {
+    return find(state.textures);
+  }
+}
+
+// `digested`, its ids resolved by `state` to the keys of the prims they
+// name: its digest with those keys hashed in, in the order it met them.
+Digest Resolved(const Digested& digested, const State& state) {
+  Hasher resolved;
+  resolved.Value(digested.digest);
+  for (const Reference& reference : digested.references) {
+    resolved.Text(std::visit([&state](auto prim) { return KeyOf(state, prim); },
+                             reference));
+  }
+  return resolved.digest();
+}
+
+// The resolved digest of a prototype's record: those of its members, in
+// order.
+Digest Resolved(const PrototypeRecord& record, const State& state) {
+  Hasher resolved;
+  for (const Digested& member : record.members) {
+    resolved.Value(Resolved(member, state));
+  }
+  return resolved.digest();
+}
+
+// The resolved digest of the record of any other prim.
+template <typename Record>
+Digest Resolved(const Record& record, const State& state) {
+  return Resolved(record.digest, state);
+}
+
+// Each prim of `table`, by its key, with its resolved digest, sorted by
+// key. Sorting by key, a path or a texture's file, puts the prims in an
+// order no id affects.
+template <typename Record, typename Id>
+std::vector<std::pair<std::string, Digest>> Entries(
+    const IdTable<Record, Id>& table, const State& state) {
+  std::vector<std::pair<std::string, Digest>> entries;
+  table.ForEach([&](Id /*id*/, const Record& record) {
+    entries.emplace_back(KeyOf(record), Resolved(record, state));
+  });
+  std::ranges::sort(entries);
+  return entries;
+}
+
+// Hashes `entries`, their count first.
+void HashEntries(std::span<const std::pair<std::string, Digest>> entries,
+                 Hasher& hasher) {
+  hasher.Value(entries.size());
+  for (const auto& [key, digest] : entries) {
+    hasher.Text(key);
+    hasher.Value(digest);
+  }
+}
+
+}  // namespace
+
+void Record(const Prototype& prototype, ChangeFlags changes,
+            PrototypeRecord& record) {
+  record.path = prototype.path;
+  if (HasAny(changes, ChangeFlags::kPoints | ChangeFlags::kTopology)) {
+    record.points = prototype.points.front().size();
+  }
+  if (HasAny(changes, ChangeFlags::kTopology)) {
+    record.faces = prototype.face_vertex_counts.size();
+    record.triangles = prototype.triangles.size();
+  }
+  if (HasAny(changes, ChangeFlags::kMaterials)) {
+    record.materials.assign(prototype.materials.begin(),
+                            prototype.materials.end());
+  }
+  auto digests = std::apply(
+      [](const auto&... members) { return std::array{DigestOf(members)...}; },
+      Members(prototype));
+  for (auto&& [held, given, flags] :
+       std::views::zip(record.members, digests, kPrototypeMemberChanges)) {
+    if (HasAny(changes, flags)) {
+      held = std::move(given);
+    }
+  }
+}
+
+LightRecord RecordOf(const Light& light) {
+  return {
+      .path = std::string(light.path),
+      .shape = light.shape.index(),
+      .portals = PortalsOf(light.shape),
+      .digest = DigestOf(light),
+  };
+}
+
+MaterialRecord RecordOf(const MaterialNetwork& material) {
+  return {.path = std::string(material.path), .digest = DigestOf(material)};
+}
+
+CameraRecord RecordOf(const Camera& camera) {
+  return {.path = std::string(camera.path), .digest = DigestOf(camera)};
+}
+
+TextureRecord RecordOf(const Texture& texture) {
+  return {
+      .file = std::string(texture.file),
+      .color_space = std::string(texture.color_space),
+      .digest = DigestOf(texture),
+  };
+}
+
+Digest StateDigest(const State& state) {
+  Hasher hasher;
+  HashEntries(Entries(state.textures, state), hasher);
+  HashEntries(Entries(state.cameras, state), hasher);
+  HashEntries(Entries(state.materials, state), hasher);
+  HashEntries(Entries(state.lights, state), hasher);
+  HashEntries(Entries(state.prototypes, state), hasher);
+  return hasher.digest();
+}
+
+}  // namespace umbra::device::internal
