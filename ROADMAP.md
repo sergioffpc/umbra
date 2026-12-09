@@ -22,12 +22,21 @@ as a container of umbra's release image (see the README's *penumbra*).
 
 ## Releases
 
-0.2.0 settled the command line, and 0.3.0 gave umbra a render farm
-manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
+0.1.0 laid umbra's foundations, 0.2.0 settled the command line, and 0.3.0
+gave umbra a render farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
 whose stage kernels are written once and compiled for the CPU and for CUDA.
 Its tasks open the three releases after them; each later release builds on
 what the one before it renders. Within a release, the order below is the
 order of the work.
+
+### 0.1.0: the foundations
+
+Released on 2026-11-25: the `umbra` executable, which lists the render
+devices, renders on them, and prints its version and help, logging its
+diagnostics to stderr and stopping with a fatal error on a CPU below its
+baseline; the toolchain and pinned dependencies, the devcontainer, the git
+hooks and CI that check every commit, the signed release image, and the
+Developer Certificate of Origin.
 
 ### [0.2.0: the command line settles](https://github.com/sergioffpc/umbra/milestone/8)
 
