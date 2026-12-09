@@ -6,8 +6,8 @@
 # clangd index of those sources. Everything lives under /opt/umbra:
 #
 #   include/, lib/, lib/cmake/  the libraries; CMAKE_PREFIX_PATH points here
-#   tsan/                       oneTBB instrumented with ThreadSanitizer, for
-#                               the tsan preset
+#   tsan/                       oneTBB and Embree instrumented with
+#                               ThreadSanitizer, for the tsan preset
 #   src/                        the dependency build and, in src/<dependency>/,
 #                               the (patched) sources, kept for navigation and
 #                               for the license texts umbra's install ships,

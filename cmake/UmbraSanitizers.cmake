@@ -37,11 +37,12 @@
 # The settings apply through umbra_apply_sanitizers(<target>), called by the
 # helpers in UmbraModules.cmake.
 #
-# The tsan preset finds oneTBB in <prefix>/tsan before <prefix>, for every
-# prefix of CMAKE_PREFIX_PATH (the variable, then the environment): there the
-# dependency build installs a libtbb instrumented with ThreadSanitizer, whose
-# synchronization TSan can see. Include this module before UmbraModules.cmake,
-# which finds oneTBB.
+# The tsan preset finds oneTBB and Embree in <prefix>/tsan before <prefix>,
+# for every prefix of CMAKE_PREFIX_PATH (the variable, then the environment):
+# there the dependency build installs a libtbb and a libembree4 instrumented
+# with ThreadSanitizer, so that TSan sees oneTBB's synchronization, in libtbb
+# and inlined into Embree's builds alike. Include this module before
+# UmbraModules.cmake, which finds oneTBB.
 
 include_guard(GLOBAL)
 
@@ -69,8 +70,8 @@ elseif(UMBRA_SANITIZER STREQUAL "thread")
   endforeach()
   if(NOT umbra_tsan_prefixes)
     message(FATAL_ERROR
-            "UMBRA_SANITIZER=thread needs the ThreadSanitizer oneTBB in "
-            "<prefix>/tsan for a prefix of CMAKE_PREFIX_PATH")
+            "UMBRA_SANITIZER=thread needs the ThreadSanitizer oneTBB and "
+            "Embree in <prefix>/tsan for a prefix of CMAKE_PREFIX_PATH")
   endif()
   list(PREPEND CMAKE_PREFIX_PATH ${umbra_tsan_prefixes})
 elseif(UMBRA_SANITIZER STREQUAL "realtime")
