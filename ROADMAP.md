@@ -22,22 +22,37 @@ as a container of umbra's release image (see the README's *penumbra*).
 
 ## Releases
 
-The first two releases settle the command line and give umbra a render
-farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
+0.1.0 laid umbra's foundations, 0.2.0 settled the command line, and 0.3.0
+gave umbra a render farm manager. The integrator is mapped in [#100](https://github.com/sergioffpc/umbra/issues/100): a wavefront path tracer
 whose stage kernels are written once and compiled for the CPU and for CUDA.
 Its tasks open the three releases after them; each later release builds on
 what the one before it renders. Within a release, the order below is the
 order of the work.
 
+### [0.1.0: the foundations](https://github.com/sergioffpc/umbra/milestone/10)
+
+**Released on 2026-11-25.**
+
+The `umbra` executable, which lists the render devices, renders on them,
+and prints its version and help, logging its diagnostics to stderr and
+stopping with a fatal error on a CPU below its baseline; the toolchain and
+pinned dependencies, the devcontainer, the git hooks and CI that check
+every commit, the signed release image, and the Developer Certificate of
+Origin.
+
 ### [0.2.0: the command line settles](https://github.com/sergioffpc/umbra/milestone/8)
 
-Done, to be released: the run directory decides what a run does
+**Released on 2026-12-06; 0.2.1 on 2026-12-07.**
+
+The run directory decides what a run does
 ([#563](https://github.com/sergioffpc/umbra/issues/563)), the coordinator chooses the film interval
 ([#565](https://github.com/sergioffpc/umbra/issues/565)), `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)), a movie is never
 overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)), tev is named as a URL ([#562](https://github.com/sergioffpc/umbra/issues/562)), and Ctrl-C is
 confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issues/568)).
 
 ### [0.3.0: penumbra, umbra's render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
+
+**Released on 2026-12-09.**
 
 Jobs split into chunks of frames, queued first in, first out, and run as
 containers of umbra's release image by an agent on each host
