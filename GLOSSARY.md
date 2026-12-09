@@ -151,7 +151,9 @@ the same build, and a run is resumed by the build that suspended it
 **Coordinator**:
 What orchestrates a render, `umbra render`: it reads the render settings,
 hands out blocks of sample passes, folds the films, denoises and writes. It
-has no devices, runs no sync and holds no scene; with `--cluster` it
+has no devices and runs no sync; it opens the stage only to read the render
+settings of every frame and digest its layers, and closes it before the run
+begins, so it holds no scene while the run renders; with `--cluster` it
 announces its cluster by mDNS
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).

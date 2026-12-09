@@ -7,25 +7,28 @@
 //
 // 0. Start accepting render nodes (Members, members.h) before anything
 //    slow: each that connects is greeted at once, and waits for its run,
-//    so that none gives up on a welcome while the stage opens.
+//    so that none gives up on a welcome while the stage opens and is read.
 // 1. Open the stage, with every payload loaded as a render node loads it,
-//    find the RenderSettings prim the render uses, and compute the stage's
-//    identity: the digests of the layers it used and its value clips
-//    name, read as the render delegate reads a render node's
-//    (ext::usd::UsedLayersOf), and of the color configuration.
-// 2. Read the settings at every frame's time code, and reserve each
-//    product's two films (FilmFold) for its largest frame: the floats of
-//    the planes of the vars a device renders, as the render delegate lays
-//    them out (render::LayoutOf, device::PlanFilm; ProductFilm,
-//    product_film.h).
+//    and read all the run needs of it (StageRead): the RenderSettings prim
+//    the render uses, the products of the settings at every frame's time
+//    code, its timeCodesPerSecond, and its identity, the digests of the
+//    layers it used and its value clips name, read as the render delegate
+//    reads a render node's (ext::usd::UsedLayersOf), and of the color
+//    configuration. Then close it: the coordinator holds no composed scene
+//    while its render nodes, the one on its own machine among them, hold
+//    theirs.
+// 2. Reserve each product's two films (FilmFold) for its largest frame,
+//    from the products read: the floats of the planes of the vars a device
+//    renders, as the render delegate lays them out (render::LayoutOf,
+//    device::PlanFilm; ProductFilm, product_film.h).
 // 3. Begin the run among the render nodes: each that connected, or
 //    connects, is sent the run, with the frame in progress, and its join is
 //    accepted when its identity is the coordinator's, refused otherwise.
 //    Without a cluster, a run with no render node in it or joining fails
 //    once the one it counts on has ended (RunRequest::awaited).
-// 4. For each frame (FrameRun, frame_run.h, which owns 4 to 4c): read the
-//    settings at its time code and convert their products; give each a
-//    ledger of passes and a progress line. Announce the frame with its
+// 4. For each frame (FrameRun, frame_run.h, which owns 4 to 4c): take the
+//    products read of it in 1, and give each a film, a ledger of passes and
+//    a progress line. Announce the frame with its
 //    products' paths to every render node, and to each as it is accepted,
 //    then answer each block request, whichever render node's, from the oldest
 //    product with passes to hand out, returned passes first, a block sized by
@@ -165,10 +168,10 @@ std::expected<std::string, Error> RunSettingsPath(const ext::usd::Scene& stage,
       });
 }
 
-// The films of the products of the frame at `time_code`, frame `frame` of
-// `request`, whose RenderSettings prim on `stage` is at `settings`; fails
-// as reading the settings, ProductsOf or FilmsOf does.
-std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
+// The products of the frame at `time_code`, frame `frame` of `request`,
+// whose RenderSettings prim on `stage` is at `settings`; fails as reading
+// the settings or ProductsOf does.
+std::expected<std::vector<render::RenderProduct>, Error> FrameProductsOf(
     const ext::usd::Scene& stage, const std::string& settings,
     const RunRequest& request, std::uint32_t frame) {
   const std::optional<double> time_code = request.frames.at(frame);
@@ -179,25 +182,20 @@ std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error> FrameFilmsOf(
                                     .directory = request.directory,
                                     .frame = time_code,
                                 });
-      })
-      .and_then([&](std::vector<render::RenderProduct> made) {
-        return FilmsOf(std::move(made), frame);
       });
 }
 
-// Reserves the two films of each product of `request`, for its largest
-// frame over every frame of the run: the products are those of the
-// RenderSettings prim at `settings` on `stage`, by their index, a product
-// that some frames lack included. Logs the memory reserved at info. Fails
-// as FrameFilmsOf does, and with kOutOfRange when the memory cannot be
-// had.
+// Reserves the two films of each product of the run, for its largest
+// frame over every frame of the run: `products` are those of each frame,
+// as StageRead holds them, by their index, a product that some frames lack
+// included. Logs the memory reserved at info. Fails as FilmsOf does, and
+// with kOutOfRange when the memory cannot be had.
 std::expected<std::vector<FilmFold>, Error> ReserveFilms(
-    const ext::usd::Scene& stage, const std::string& settings,
-    const RunRequest& request) {
+    const std::vector<std::vector<render::RenderProduct>>& products) {
   std::vector<std::uint64_t> largest;
-  for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
-    const auto films = FrameFilmsOf(stage, settings, request,
-                                    static_cast<std::uint32_t>(frame));
+  for (std::size_t frame = 0; frame < products.size(); ++frame) {
+    const auto films =
+        FilmsOf(products.at(frame), static_cast<std::uint32_t>(frame));
     if (!films.has_value()) {
       return std::unexpected(films.error());
     }
@@ -242,6 +240,53 @@ std::expected<render::StageIdentity, Error> IdentityOfStage(
   return render::IdentityOf(sources);
 }
 
+// What the run reads of its stage, all of it before the run begins: the
+// coordinator opens the stage only for this, and closes it before any
+// render node is sent the run, so that its composed scene never sits in
+// memory beside a render node's.
+struct StageRead {
+  // The path of the RenderSettings prim the run renders with.
+  std::string settings;
+  // The products of each frame of the request, by the frame's index.
+  std::vector<std::vector<render::RenderProduct>> products;
+  // The stage's timeCodesPerSecond, which each frame's files record.
+  double time_codes_per_second = 0.0;
+  // The stage's identity, which a render node's must match.
+  render::StageIdentity identity;
+};
+
+// Opens the stage of `request`, every payload loaded as a render node loads
+// it, so that its identity digests the layers a render node's does, reads
+// what the run needs of it, and closes it. Fails as opening the stage,
+// RunSettingsPath, FrameProductsOf and IdentityOfStage do.
+std::expected<StageRead, Error> ReadStage(const RunRequest& request) {
+  const auto stage = ext::usd::Scene::Open(request.scene);
+  if (!stage.has_value()) {
+    return std::unexpected(stage.error());
+  }
+  StageRead read;
+  auto settings = RunSettingsPath(*stage, request.settings);
+  if (!settings.has_value()) {
+    return std::unexpected(settings.error());
+  }
+  read.settings = *std::move(settings);
+  for (std::size_t frame = 0; frame < request.frames.size(); ++frame) {
+    auto products = FrameProductsOf(*stage, read.settings, request,
+                                    static_cast<std::uint32_t>(frame));
+    if (!products.has_value()) {
+      return std::unexpected(products.error());
+    }
+    read.products.push_back(*std::move(products));
+  }
+  read.time_codes_per_second = stage->time_codes_per_second();
+  auto identity = IdentityOfStage(*stage);
+  if (!identity.has_value()) {
+    return std::unexpected(identity.error());
+  }
+  read.identity = *std::move(identity);
+  return read;
+}
+
 // Where a run starts: the index of its first frame to render, and the
 // frame in progress of the checkpoint it resumes from, that frame's; none
 // for a new run.
@@ -267,22 +312,20 @@ enum class Force : std::uint8_t { kNo, kYes };
 // and its figures are in; and its checkpoints.
 class Run {
  public:
-  // The run of `request`, on `stage`, with the RenderSettings prim at
-  // `settings`, rendered by the render nodes of `members`, its films' rates
+  // The run of `request`, of what `read` holds of its stage, rendered by
+  // the render nodes of `members`, its films' rates
   // timed by `clock`; all outlive it. The films of the products are
   // `folds`, reserved for the run. It starts at `from`, and writes its
   // checkpoints with `checkpoints`, if any.
   // NOLINTNEXTLINE(readability-function-size): the run's inputs, each its own.
   Run(const RunRequest& request UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      const ext::usd::Scene& stage UMBRA_LIFETIME_CAPTURE_BY_THIS,
-      const std::string& settings UMBRA_LIFETIME_CAPTURE_BY_THIS,
+      const StageRead& read UMBRA_LIFETIME_CAPTURE_BY_THIS,
       Members& members UMBRA_LIFETIME_CAPTURE_BY_THIS,
       std::vector<FilmFold> folds,
       const remote::Clock& clock UMBRA_LIFETIME_CAPTURE_BY_THIS,
       RunStartAt from, std::unique_ptr<Checkpoints> checkpoints)
       : request_(&request),
-        stage_(&stage),
-        settings_(&settings),
+        read_(&read),
         members_(&members),
         folds_(std::move(folds)),
         pace_{
@@ -386,10 +429,10 @@ class Run {
 
   // The films of the products of frame `frame`, resumed from the
   // checkpoint's when the frame is its frame in progress; fails as
-  // FrameFilmsOf and ResumeFrame do.
+  // FilmsOf and ResumeFrame do.
   [[nodiscard]] std::expected<std::vector<std::unique_ptr<ProductFilm>>, Error>
   FilmsOfFrame(std::uint32_t frame) {
-    auto films = FrameFilmsOf(*stage_, *settings_, *request_, frame);
+    auto films = FilmsOf(read_->products.at(frame), frame);
     if (!films.has_value()) {
       return films;
     }
@@ -739,7 +782,7 @@ class Run {
         WrittenFrame{
             .frame = frame,
             .time_code = request_->frames.at(frame),
-            .time_codes_per_second = stage_->time_codes_per_second(),
+            .time_codes_per_second = read_->time_codes_per_second,
         },
         std::move(films), denoiser_, request_->writing);
   }
@@ -806,8 +849,8 @@ class Run {
   }
 
   const RunRequest* request_;
-  const ext::usd::Scene* stage_;
-  const std::string* settings_;
+  // What the run read of its stage, which is closed.
+  const StageRead* read_;
   Members* members_;
   // The two films of each product, by its index, reserved for the run.
   std::vector<FilmFold> folds_;
@@ -915,23 +958,16 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   // take longer than a render node waits for its welcome: each then waits
   // for its run.
   Members members(listener, clock);
-  const auto stage = ext::usd::Scene::Open(request.scene);
-  if (!stage.has_value()) {
-    return std::unexpected(stage.error());
+  // The stage is closed once read, before the run begins.
+  auto read = ReadStage(request);
+  if (!read.has_value()) {
+    return std::unexpected(read.error());
   }
-  const auto settings = RunSettingsPath(*stage, request.settings);
-  if (!settings.has_value()) {
-    return std::unexpected(settings.error());
-  }
-  auto folds = ReserveFilms(*stage, *settings, request);
+  auto folds = ReserveFilms(read->products);
   if (!folds.has_value()) {
     return std::unexpected(folds.error());
   }
-  auto identity = IdentityOfStage(*stage);
-  if (!identity.has_value()) {
-    return std::unexpected(identity.error());
-  }
-  auto started = CheckpointsOf(request, *settings, *identity, clock);
+  auto started = CheckpointsOf(request, read->settings, read->identity, clock);
   if (!started.has_value()) {
     return std::unexpected(started.error());
   }
@@ -939,12 +975,12 @@ std::expected<RunFigures, Error> Coordinate(cluster::Listener& listener,
   members.Begin(
       {
           .scene = request.scene,
-          .settings = *settings,
+          .settings = read->settings,
           .time_codes = request.frames,
           .current_frame = start.frame,
       },
-      *std::move(identity));
-  return Run(request, *stage, *settings, members, *std::move(folds), clock,
+      read->identity);
+  return Run(request, *read, members, *std::move(folds), clock,
              std::move(start), std::move(checkpoints))
       .Render();
 }
