@@ -44,7 +44,7 @@ inline constexpr std::uint32_t kNoTexture = ~std::uint32_t{0};
 
 // A light's parameters, in a GPU's memory: device::Light without its
 // variant and spans, in plain fields a program can read. See device::Light
-// (include/umbra/device/render_data.h) for each field's meaning and units.
+// (include/umbra/device/light.h) for each field's meaning and units.
 struct LightRecord {
   // The index of its shape in device::Light::Shape.
   std::uint32_t shape = 0;
@@ -120,7 +120,7 @@ struct GpuLight {
                                          cudaStream_t stream);
 
 // A camera's parameters, in a GPU's memory, in float, every length in
-// meters. See device::Camera (include/umbra/device/render_data.h) for each,
+// meters. See device::Camera (include/umbra/device/camera.h) for each,
 // and include/umbra/device/camera_rays.h for the camera model they make.
 struct CameraRecord {
   // Perspective or orthographic.

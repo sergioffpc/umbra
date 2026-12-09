@@ -27,7 +27,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::device::gpu::backend {
 
 // A primvar in a GPU's memory: its values and, per corner, their indices.
-// See device::Primvar (include/umbra/device/render_data.h) for what each
+// See device::Primvar (include/umbra/device/primvar.h) for what each
 // rate means; this is its copy, owned by the GPU.
 struct HeldPrimvar {
   // Its name, owned, since the change set's views end with the commit.

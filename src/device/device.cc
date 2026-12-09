@@ -2,7 +2,7 @@
 // Copyright The Umbra Authors
 //
 // The out-of-line members of include/umbra/device/device.h and
-// include/umbra/device/render_data.h: the defaults of a Device's optional
+// include/umbra/device/primvar.h: the defaults of a Device's optional
 // members, and the count of a primvar's values.
 
 #include "umbra/device/device.h"

@@ -25,7 +25,24 @@ Public headers (`include/umbra/device/`):
   points are `Float3`, an Imath `V3f` padded to a 16-byte stride, one array
   per motion sample, transforms are Imath's `M44d`, for row vectors, and
   every numeric array is aligned to 16 bytes. Each struct lists its
-  members beside its definition.
+  members beside its definition. It owns the units and conventions of
+  render data, and includes the views of each kind from a header of its
+  own:
+  - `prim_id.h`: the dense id of each kind of prim, and `PrimId`, any of
+    them.
+  - `color.h`: a color in ACEScg, with or without an alpha.
+  - `primvar.h`: a primvar, values per point, per face, per corner or for
+    the whole mesh, and the rates they map at.
+  - `instance.h`: an instance, a placement of a prototype or of a light.
+  - `emission.h`: the light a mesh's surface emits, and whether an emission
+    is normalized by its light's size.
+  - `prototype.h`: a prototype, a triangle mesh with its instances, its
+    `Float3` points and its triangles.
+  - `texture.h`: a texture, a file with the color space of its texels.
+  - `material_network.h`: a material network, its nodes, parameters and
+    connections.
+  - `light.h`: a light, its six shapes and the portal, and its IES profile.
+  - `camera.h`: a camera and its projection.
 - `change_set.h`: the change set of a commit, the prims added, updated and
   removed by id, with the change flags of an updated prototype, and
   `kPrototypeMemberChanges`, the flags that give each member of a

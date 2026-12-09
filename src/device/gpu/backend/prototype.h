@@ -42,7 +42,7 @@ enum class Deformation : std::uint8_t {
 };
 
 // A prototype in a GPU's memory. See device::Prototype
-// (include/umbra/device/render_data.h) for what each array means.
+// (include/umbra/device/prototype.h) for what each array means.
 struct GpuPrototype {
   // Its id among the prototypes: its instance id in the IAS.
   device::PrototypeId id{};
