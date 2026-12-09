@@ -29,7 +29,7 @@ Its tasks open the three releases after them; each later release builds on
 what the one before it renders. Within a release, the order below is the
 order of the work.
 
-### 0.1.0: the foundations
+### [0.1.0: the foundations](https://github.com/sergioffpc/umbra/milestone/10)
 
 **Released on 2026-11-25.**
 
