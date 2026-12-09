@@ -10,8 +10,7 @@
 // that a device that words a fault otherwise, or applies no ids of a kind,
 // fails both.
 
-#ifndef UMBRA_TESTS_DEVICE_FAULTY_CHANGE_SETS_H_
-#define UMBRA_TESTS_DEVICE_FAULTY_CHANGE_SETS_H_
+#pragma once
 
 #include <array>
 #include <string_view>
@@ -82,5 +81,3 @@ inline const std::array<FaultyChangeSet, 4> kFaultyChangeSets = [] {
 }  // namespace umbra::device::testing
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_DEVICE_FAULTY_CHANGE_SETS_H_

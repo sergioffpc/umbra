@@ -31,8 +31,7 @@
 // the films only (include/umbra/coordinator/coordinator.h): a heartbeat
 // says a pass is finished, not that it reached the coordinator.
 
-#ifndef UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_
-#define UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_
+#pragma once
 
 #include <cstdint>
 #include <map>
@@ -66,9 +65,6 @@ class ProductProgress {
   // no more, and neither do its later heartbeats.
   void Lost(std::uint32_t render_node);
 
-  // The passes rendered, as above.
-  [[nodiscard]] std::uint64_t passes() const { return passes_; }
-
  private:
   // What one render node finished and had folded.
   struct Sender {
@@ -85,8 +81,8 @@ class ProductProgress {
     }
   };
 
-  // Applies `change` to the sender of `render_node`, and moves passes(), and
-  // the phase, by what that changed.
+  // Applies `change` to the sender of `render_node`, and moves the phase by
+  // what that changed.
   template <typename Change>
   void Update(std::uint32_t render_node, const Change& change);
 
@@ -95,12 +91,8 @@ class ProductProgress {
   std::map<std::uint32_t, Sender> senders_;
   // The passes of every film folded.
   std::uint64_t folded_ = 0;
-  // See passes().
-  std::uint64_t passes_ = 0;
 };
 
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_PRODUCT_PROGRESS_H_

@@ -28,8 +28,7 @@
 // of the checkpoint's film folded, and its counter hands out only the
 // others.
 
-#ifndef UMBRA_COORDINATOR_PASS_LEDGER_H_
-#define UMBRA_COORDINATOR_PASS_LEDGER_H_
+#pragma once
 
 #include <cstdint>
 #include <map>
@@ -72,17 +71,8 @@ class PassLedger {
   // handed out again first. Gives them.
   [[nodiscard]] device::PassRanges Return(std::uint32_t render_node);
 
-  // The passes `render_node` holds.
-  [[nodiscard]] device::PassRanges Held(std::uint32_t render_node) const;
-
-  // Whether a pass is left to hand out: returned, or never handed out.
-  [[nodiscard]] bool HasPassesLeft() const;
-
   // The passes left to hand out: returned, or never handed out.
   [[nodiscard]] std::uint64_t PassesLeft() const;
-
-  // Whether any render node holds a pass, which may still come back.
-  [[nodiscard]] bool IsHeld() const;
 
  private:
   // The passes never handed out.
@@ -101,5 +91,3 @@ class PassLedger {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_PASS_LEDGER_H_

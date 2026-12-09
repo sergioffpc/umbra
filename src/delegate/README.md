@@ -23,11 +23,6 @@ Public headers (`include/umbra/delegate/`):
   into a `Session`, which syncs it frame by frame on the host, one frame
   ahead of the devices, and renders each frame on them once committed.
   `ReadRenderPlan` reads what a render writes before anything slow.
-- `node_stage.h`: a render node's stage, the remote module's `NodeStage`
-  (`include/umbra/remote/render_node.h`) over a `Session` that takes its
-  passes from the coordinator and writes nothing, which `umbra join`
-  opens. It lives here, so that the render node's service in `remote`
-  holds no Hydra.
 - `render_settings.h`: the render settings the render uses, as the delegate
   reads them from the stage, whose render products and render vars are the
   render module's types (`include/umbra/render/render_product.h`).
@@ -36,6 +31,8 @@ Sources (`src/delegate/`):
 
 - `session.cc`: the session: the stage, the scene indices from it to the
   render index, and the render index on the delegate.
+- `edge.h`: the delegate's edge, where every public function that reaches
+  OpenUSD turns what it throws into an error.
 - `device_lines.h`: the debug lines that break a phase down by device: each
   device's commit.
 - `hydra.h`: the render delegate, which creates the prims, chooses the
@@ -49,7 +46,9 @@ Sources (`src/delegate/`):
   its sync to its finish: its change set and the host copies it views,
   which it frees once every device has committed it, its render settings,
   its render passes and render buffers, and its statistics. The session
-  and the render task reach a frame only through it.
+  and the render task reach a frame only through it. It retires a device
+  whose commit runs out of memory (`kResourceExhausted`): the device sits
+  out every later frame, given no change set and no pass.
 - `render_settings_prim.h`, `camera_prim.h`, `mesh_prim.h`,
   `unsupported_prim.h`: the RenderSettings, Camera and Mesh prims, and the
   rprims of the types umbra does not take, which are only counted.
@@ -73,7 +72,9 @@ Sources (`src/delegate/`):
   `commit_geometry.h`, `commit_lights.h`: what a commit gives the devices
   of each kind, from the synced prims and the ledger.
 - `commit_products.h`: the render products the render settings commit, as
-  the coordinator writes them.
+  the coordinator writes them: the settings prim described to the render
+  module, which converts it (`include/umbra/render/settings_products.h`),
+  and each product's camera indexed and placed at the frame.
 - `commit_warnings.h`: the warnings of the commits, each logged once.
 - `commit_description.h`: the debug description of a commit.
 - `render_pass.h`: the render pass and the render buffers; it prepares a

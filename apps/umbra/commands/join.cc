@@ -44,7 +44,8 @@
 #include "commands/command.h"
 #include "device_listing.h"
 #include "devices.h"
-#include "umbra/cluster/message.h"
+#include "node_stage.h"
+#include "progress_output.h"
 #include "umbra/cluster/tcp_transport.h"
 #include "umbra/cluster/token.h"
 #include "umbra/cluster/transport.h"
@@ -52,10 +53,8 @@
 #include "umbra/core/cpu_topology.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
-#include "umbra/core/progress.h"
 #include "umbra/core/thread_setup.h"
 #include "umbra/core/version.h"
-#include "umbra/delegate/node_stage.h"
 #include "umbra/device/device.h"
 #include "umbra/device/gpu/module.h"
 #include "umbra/device/product_passes.h"
@@ -228,7 +227,7 @@ std::expected<remote::RunEnd, Error> ServeOneRun(cluster::Link& link,
       link, RenderNodeOf(node, host),
       [devices](std::string_view scene, std::string_view settings,
                 device::ProductPasses& passes) {
-        return delegate::OpenNodeStage(scene, settings, passes, devices);
+        return OpenNodeStage(scene, settings, passes, devices);
       },
       remote::SteadyClock(), std::move(leave));
 }
@@ -281,7 +280,7 @@ cluster::Endpoint EndpointOf(const discovery::Coordinator& coordinator) {
 std::optional<cluster::Link> ConnectToCoordinator(
     const discovery::Coordinator& coordinator, discovery::Finder& finder,
     const std::optional<cluster::ClusterToken>& token) {
-  cluster::TcpDialer dialer(cluster::kProtocolVersion, token);
+  cluster::TcpDialer dialer(token);
   auto link = dialer.Connect(EndpointOf(coordinator));
   if (!link.has_value()) {
     // A coordinator of another build, or of another cluster token, refuses
@@ -376,8 +375,7 @@ std::expected<discovery::Finder, Error> OpenFinder(
   if (!sockets.has_value()) {
     return std::unexpected(sockets.error());
   }
-  auto finder = discovery::Finder::Create(std::move(*sockets), cluster,
-                                          umbra::cluster::kProtocolVersion);
+  auto finder = discovery::Finder::Create(std::move(*sockets), cluster);
   if (!finder.has_value()) {
     return std::unexpected(finder.error());
   }
@@ -455,7 +453,7 @@ int ServeForkedRenderNode(std::string_view devices,
   }
   // Its coordinator shows the run's progress, on the same terminal: the
   // render node's own lines would only repeat it.
-  core::ConfigureProgress(core::ProgressDisplay::kHidden);
+  diagnostics::ConfigureProgress(diagnostics::ProgressDisplay::kHidden);
   core::NameThreadPoolWorkers();
   if (auto initialized = InitializeLibraries(); !initialized.has_value()) {
     return Failure(initialized.error());
@@ -471,8 +469,7 @@ int ServeForkedRenderNode(std::string_view devices,
   // Its parent greets it once it starts accepting, which it may do only
   // after opening the stage: the welcome is waited for as long as the
   // parent lives, which a reset connection says.
-  cluster::TcpDialer dialer(cluster::kProtocolVersion, token,
-                            kForkedWelcomeWait);
+  cluster::TcpDialer dialer(token, kForkedWelcomeWait);
   auto link = dialer.Connect(coordinator);
   if (!link.has_value()) {
     // Its coordinator stopped before its run started, which it says

@@ -5,7 +5,8 @@
 // greetings: each end's proof, computed and checked
 // (include/umbra/cluster/token.h). As the greetings' steps
 // (src/cluster/handshake.h), each is a function of its own, so that a
-// transport in memory runs both ends' in turn, in one thread:
+// tests' transport in memory (tests/cluster/in_memory_transport.h) runs
+// both ends' in turn, in one thread:
 //
 //   coordinator: SendTokenChallenge          after its welcome
 //   render node: AnswerTokenChallenge        after the welcome
@@ -15,8 +16,7 @@
 // A refusal fails with kFailedPrecondition, naming why: the render node or
 // the coordinator would be refused on every try, as one of another build.
 
-#ifndef UMBRA_CLUSTER_AUTHENTICATION_H_
-#define UMBRA_CLUSTER_AUTHENTICATION_H_
+#pragma once
 
 #include <chrono>
 #include <expected>
@@ -81,5 +81,3 @@ struct TokenExchange {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_AUTHENTICATION_H_

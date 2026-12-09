@@ -1,5 +1,8 @@
 # Workers find their coordinator by mDNS and come and go
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md:
+the TXT record holds no `proto`, and a render node tries every coordinator
+of its cluster, one of another build refusing it at the handshake.
 Revised by
 docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md:
 discovery stays open, but joining does not; a render node and a coordinator

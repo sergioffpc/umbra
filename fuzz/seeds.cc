@@ -15,13 +15,19 @@
 //    (fuzz/replay_connection.h): each end's greetings, the render node's
 //    followed by its answer to the token's challenge and the coordinator's
 //    by its challenge and its verdict, accepted or refused, a refusal of
-//    another protocol version and one of another build, and a control
+//    another build, and a control
 //    connection's hello and answer followed by the first messages of a
 //    run.
+// 3. remote_protocol_fuzzer: each message of a run, as protocol.h encodes
+//    it, behind its kind's number: the run, a join, a refusal, a frame, a
+//    commit with a product's view, a request, a block, a film's readiness
+//    and grant, its header and a chunk, a heartbeat, the figures of a
+//    frame, and a leave with them and one without.
 //
 // Usage: umbra_fuzz_seeds DIR
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -31,6 +37,7 @@
 #include <print>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fuzz.h"
@@ -38,13 +45,19 @@
 #include "replay_connection.h"
 #include "umbra/cluster/message.h"
 #include "umbra/core/error.h"
+#include "umbra/device/device.h"
+#include "umbra/device/frame_parameters.h"
+#include "umbra/device/pass_ranges.h"
 #include "umbra/ext/mdns/records.h"
+#include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node_figures.h"
+#include "umbra/render/frame_statistics.h"
 
 namespace umbra::fuzz {
 namespace {
 
-using cluster::ConnectionRole;
 using cluster::Greeting;
+using cluster::kControlRole;
 using cluster::MessageKind;
 
 // Writes `bytes` to the file `name` of `dir`, which exists.
@@ -71,7 +84,11 @@ const T& Encoded(const std::expected<T, core::Error>& encoded) {
 // Writes the mDNS messages into `dir`.
 void WriteMdnsSeeds(const std::filesystem::path& dir) {
   using ext::mdns::Instance;
+  // umbra's service type, which discovery owns, written out: the seeds link
+  // only the bridge.
+  constexpr std::string_view kServiceType = "_umbra._tcp.local.";
   const Instance full{
+      .service_type = std::string(kServiceType),
       .name = "render-01",
       .host = "render-01",
       .port = 7300,
@@ -79,13 +96,14 @@ void WriteMdnsSeeds(const std::filesystem::path& dir) {
       .txt = {{.key = "version", .value = "2"}, {.key = "gpu", .value = ""}},
   };
   const Instance bare{
+      .service_type = std::string(kServiceType),
       .name = "worker",
       .host = "node",
       .port = 1,
       .addresses = {},
       .txt = {},
   };
-  WriteSeed(dir, "query", Encoded(ext::mdns::EncodeQuery()));
+  WriteSeed(dir, "query", Encoded(ext::mdns::EncodeQuery(kServiceType)));
   WriteSeed(dir, "probe", Encoded(ext::mdns::EncodeProbe(full)));
   WriteSeed(dir, "announcement", Encoded(ext::mdns::EncodeAnnouncement(full)));
   WriteSeed(dir, "goodbye", Encoded(ext::mdns::EncodeGoodbye(full)));
@@ -116,7 +134,6 @@ void WriteStream(const std::filesystem::path& dir, std::string_view name,
 
 // Writes the streams of a connection into `dir`.
 void WriteClusterSeeds(const std::filesystem::path& dir) {
-  constexpr std::uint32_t kVersion = cluster::kProtocolVersion;
   const cluster::Build build = RecordedBuild();
   const std::array<std::byte, 8> small{};
   struct Stream {
@@ -140,26 +157,13 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   for (const Stream& stream : {
            Stream{"hello-control",
                   MessageKind::kHello,
-                  {.version = kVersion,
-                   .role = ConnectionRole::kControl,
-                   .session = 0,
-                   .build = build}},
+                  {.role = kControlRole, .session = 0, .build = build}},
            Stream{"welcome-control",
                   MessageKind::kWelcome,
-                  {.version = kVersion,
-                   .role = ConnectionRole::kControl,
-                   .session = 1,
-                   .build = build}},
-           Stream{"refusal",
-                  MessageKind::kWelcome,
-                  {.version = kVersion + 1,
-                   .role = ConnectionRole::kControl,
-                   .session = 0,
-                   .build = build}},
+                  {.role = kControlRole, .session = 1, .build = build}},
            Stream{"refusal-build",
                   MessageKind::kWelcome,
-                  {.version = kVersion,
-                   .role = ConnectionRole::kControl,
+                  {.role = kControlRole,
                    .session = 0,
                    .build = {.version = build.version, .commit = "another"}}},
        }) {
@@ -177,10 +181,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   }
   ReplayConnection refused;
   Greet(refused, MessageKind::kWelcome,
-        {.version = kVersion,
-         .role = ConnectionRole::kControl,
-         .session = 1,
-         .build = build});
+        {.role = kControlRole, .session = 1, .build = build});
   sent(cluster::SendChallenge(
       refused, {.token = cluster::TokenHeld::kNo, .nonce = nonce}));
   sent(cluster::SendVerdict(refused,
@@ -188,10 +189,7 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   WriteStream(dir, "refusal-token", refused);
   ReplayConnection run;
   Greet(run, MessageKind::kHello,
-        {.version = kVersion,
-         .role = ConnectionRole::kControl,
-         .session = 0,
-         .build = build});
+        {.role = kControlRole, .session = 0, .build = build});
   sent(cluster::SendAnswer(run, answer));
   Send(run, MessageKind::kJoin, small);
   Send(run, MessageKind::kHeartbeat);
@@ -201,6 +199,112 @@ void WriteClusterSeeds(const std::filesystem::path& dir) {
   Send(run, MessageKind::kLeave, small);
   Send(run, MessageKind::kEnd);
   WriteStream(dir, "control-run", run);
+}
+
+// Writes into `dir`, as `name`, a seed of remote_protocol_fuzzer: the
+// number of `kind`, then `payload`.
+void WriteMessageSeed(const std::filesystem::path& dir, std::string_view name,
+                      MessageKind kind, std::span<const std::byte> payload) {
+  std::vector<std::byte> seed{std::byte{static_cast<std::uint8_t>(kind)}};
+  seed.insert(seed.end(), payload.begin(), payload.end());
+  WriteSeed(dir, name, seed);
+}
+
+// Writes into `dir`, as `name`, the seed of `message`, of `kind`, as
+// remote::Send encodes it.
+template <typename T>
+void WriteRemoteSeed(const std::filesystem::path& dir, std::string_view name,
+                     MessageKind kind, const T& message) {
+  ReplayConnection connection;
+  Require(remote::Send(connection, message).has_value(), "a message is sent");
+  WriteMessageSeed(dir, name, kind, connection.SentPayload());
+}
+
+// The figures of a frame of a render node of one device.
+remote::RenderNodeFigures FiguresOfAFrame() {
+  remote::RenderNodeFigures figures;
+  figures.frame = 2;
+  figures.devices.push_back({
+      .name = "cpu0",
+      .fit = render::CommitFit::kFits,
+      .commit = {},
+      .products = {{.passes = 4, .time = {}, .waiting = {}}},
+      .waiting = {},
+  });
+  figures.scene_file_system = "ext4";
+  return figures;
+}
+
+// Writes the messages of a run into `dir`.
+void WriteRemoteSeeds(const std::filesystem::path& dir) {
+  const remote::ProductFrame product{.frame = 2, .product = 1};
+  WriteRemoteSeed(dir, "run", MessageKind::kRun,
+                  remote::RunMessage{.scene = "/scenes/shot.usda",
+                                     .settings = "",
+                                     .time_codes = {1.0, std::nullopt},
+                                     .current_frame = 1});
+  WriteRemoteSeed(
+      dir, "join", MessageKind::kJoin,
+      remote::NodeJoin{
+          .host = "render-01",
+          .devices = {{.name = "cpu0",
+                       .kind = device::DeviceKind::kCpu,
+                       .memory_bytes = 1024}},
+          .identity = {.layers = {{.identifier = "shot.usda", .sha1 = "ab"}},
+                       .color_config = {.source = "builtin", .sha1 = "cd"}},
+          .load_time = std::chrono::nanoseconds(5)});
+  WriteRemoteSeed(dir, "refusal", MessageKind::kRefused,
+                  remote::Refusal{.reason = "another stage"});
+  WriteRemoteSeed(
+      dir, "frame", MessageKind::kFrame,
+      remote::FrameAnnouncement{
+          .frame = 2, .time_code = 24.0, .products = {"beauty.exr"}});
+  WriteRemoteSeed(
+      dir, "committed", MessageKind::kCommitted,
+      remote::CommittedFrame{
+          .frame = 2,
+          .devices = {{.fit = remote::DeviceFit::kFits, .held_bytes = 64},
+                      {.fit = remote::DeviceFit::kSatOut, .held_bytes = 0}},
+          .views = {{}}});
+  WriteRemoteSeed(dir, "request", MessageKind::kBlockRequest,
+                  remote::PassRequest{.frame = 2});
+  WriteRemoteSeed(
+      dir, "block", MessageKind::kBlock,
+      remote::PassBlock{.product = product,
+                        .passes = {.first = 4, .end = 8},
+                        .film_interval = remote::kFirstFilmInterval});
+  WriteRemoteSeed(dir, "film-ready", MessageKind::kFilmReady,
+                  remote::FilmReady{.product = product});
+  WriteRemoteSeed(dir, "film-grant", MessageKind::kFilmSend,
+                  remote::FilmGrant{.product = product});
+  WriteRemoteSeed(dir, "heartbeat", MessageKind::kHeartbeat,
+                  remote::NodeHeartbeat{.frame = 2, .finished = {4, 0}});
+  WriteRemoteSeed(dir, "figures", MessageKind::kFigures, FiguresOfAFrame());
+  WriteRemoteSeed(
+      dir, "leave", MessageKind::kLeave,
+      remote::NodeLeave{
+          .reason = "suspended", .message = "", .figures = FiguresOfAFrame()});
+  WriteRemoteSeed(dir, "leave-failed", MessageKind::kLeave,
+                  remote::NodeLeave{.reason = "a device failed",
+                                    .message = "out of memory",
+                                    .figures = std::nullopt});
+  std::vector<float> means(8, 0.5F);
+  const std::array planes = {device::FilmVar{
+      .source = device::VarSource::kColor,
+      .pixels = means,
+      .channels = 4,
+  }};
+  remote::FilmSender film(
+      product,
+      device::PassRanges{{.first = 0, .end = 2}, {.first = 4, .end = 6}},
+      planes);
+  for (const auto& [name, kind] :
+       {std::pair{"film-header", MessageKind::kFilmHeader},
+        std::pair{"film-chunk", MessageKind::kFilmChunk}}) {
+    ReplayConnection connection;
+    Require(film.SendNext(connection).has_value(), "a film's message is sent");
+    WriteMessageSeed(dir, name, kind, connection.SentPayload());
+  }
 }
 
 // Writes the corpus of `target` into `root`/`target` with `write`.
@@ -229,5 +333,7 @@ int main(int argc, char** argv) {
                            umbra::fuzz::WriteMdnsSeeds);
   umbra::fuzz::WriteCorpus(root, "cluster_connection_fuzzer",
                            umbra::fuzz::WriteClusterSeeds);
+  umbra::fuzz::WriteCorpus(root, "remote_protocol_fuzzer",
+                           umbra::fuzz::WriteRemoteSeeds);
   return 0;
 }

@@ -12,8 +12,7 @@
 // the CPU's SIMD registers. Nothing in umbra compiles or runs a shader; the
 // bridge measures the batch width the CPU allows.
 
-#ifndef UMBRA_EXT_OSL_OSL_H_
-#define UMBRA_EXT_OSL_OSL_H_
+#pragma once
 
 #include <expected>
 
@@ -26,7 +25,7 @@ namespace umbra::ext::osl {
 
 // Initializes OSL for the process: creates the error handler that routes the
 // messages of its shading systems into umbra's log, and logs its version at
-// debug. Call it once at startup, after core::ConfigureLogging.
+// debug. Call it once at startup, after core::SetLogSink.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 // The widest batch OSL can shade on this CPU: 16 (AVX-512) or 8 (AVX2) lanes,
@@ -38,5 +37,3 @@ namespace umbra::ext::osl {
 }  // namespace umbra::ext::osl
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OSL_OSL_H_

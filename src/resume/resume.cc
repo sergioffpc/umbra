@@ -5,13 +5,14 @@
 // include/umbra/resume/resume.h for why, and
 // include/umbra/resume/checkpoint_file.h for the file.
 //
-// 1. Read every part of the file. Each part is one var of one product: the
-//    product's index, file, resolution, samples per pixel and ranges of
-//    passes, the var's name, and its channels' means over the product's
-//    data window, which the part's pixels hold in the order the checkpoint
-//    keeps them, every channel of a pixel together. Group the vars by frame
-//    in progress, then by product, in the order of their parts; each part
-//    gives its frame's time code.
+// 1. Read every part of the file. Each part is one var of one product, or
+//    its counts: the product's index, file, resolution, samples per pixel
+//    and ranges of passes, the var's name, kSamplesVar for the counts, and
+//    its channels' means, or each pixel's count, over the product's data
+//    window, which the part's pixels hold in the order the checkpoint
+//    keeps them, every channel of a pixel together. Group the vars by
+//    product, in the order of their parts. Every part gives the frame's
+//    time code, the first's: a part of another frame refuses the file.
 // 2. Read the run's identity and the textures from the first part's header,
 //    which every part shares: the version, commit, scene and settings as
 //    they are, the layers one per line, "<sha1>  <identifier>", and the
@@ -22,9 +23,8 @@
 //    again from the disk. Both scenes are canonical paths
 //    (CanonicalScenePath), so that any path to the same file matches; a
 //    checkpoint written before they were holds the path as it was typed.
-// 4. Find the oldest frame in progress among the frames to render, one
-//    index after the other, then check that the frame after it is the
-//    second frame in progress, when there is one.
+// 4. Find the frame in progress among the frames to render, one index
+//    after the other.
 
 #include "umbra/resume/resume.h"
 
@@ -203,7 +203,8 @@ render::CheckpointProduct& ProductAt(render::CheckpointFrame& frame,
   return frame.products.at(index);
 }
 
-// Adds `part`, one var of one product, to `frame`, the product's figures
+// Adds `part`, one var of one product or its counts, to `frame`, the
+// product's figures
 // with it. Gives why it cannot, when the part lacks one of them.
 std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
                                          render::CheckpointFrame& frame) {
@@ -229,6 +230,14 @@ std::expected<void, std::string> AddPart(ext::oiio::ExrReadPart part,
   product.data_size = part.data_size;
   product.samples_per_pixel = static_cast<std::uint32_t>(*samples);
   product.ranges = *ranges;
+  if (*var == kSamplesVar) {
+    if (part.channels.size() != 1) {
+      return std::unexpected(std::format(
+          "its part '{}' holds counts of more than one channel", part.name));
+    }
+    product.samples = std::move(part.pixels);
+    return {};
+  }
   product.vars.push_back({
       .name = *std::move(var),
       .channels = static_cast<std::uint32_t>(part.channels.size()),
@@ -260,8 +269,7 @@ std::expected<StoredCheckpoint, std::string> RunOf(
       .settings = *std::move(settings),
       .layers = *std::move(layers),
   };
-  stored.frames.resize(1);
-  stored.frames.front().files = *std::move(files);
+  stored.frame.files = *std::move(files);
   return stored;
 }
 
@@ -355,24 +363,15 @@ std::expected<StoredCheckpoint, Error> ReadCheckpoint(std::string_view path) {
   if (!stored.has_value()) {
     return std::unexpected(NotACheckpoint(path, stored.error()));
   }
+  stored->frame.frame = AttributeOf<double>(parts->front(), "umbra:frame");
   for (ext::oiio::ExrReadPart& part : *parts) {
-    // The frame in progress the part belongs to: the oldest, 0, unless it
-    // says.
-    const auto position =
-        AttributeOf<std::int32_t>(part, "umbra:frameInProgress").value_or(0);
-    if (position < 0 || position >= kMostFramesInProgress) {
+    if (AttributeOf<double>(part, "umbra:frame") != stored->frame.frame) {
       return std::unexpected(NotACheckpoint(
-          path,
-          std::format("its part '{}' is of no frame in progress", part.name)));
+          path, std::format("its part '{}' is of another frame than its first",
+                            part.name)));
     }
-    const auto index = static_cast<std::size_t>(position);
-    if (stored->frames.size() <= index) {
-      stored->frames.resize(index + 1);
-      stored->frames.at(index).files = stored->frames.front().files;
-    }
-    render::CheckpointFrame& frame = stored->frames.at(index);
-    frame.frame = AttributeOf<double>(part, "umbra:frame");
-    if (auto added = AddPart(std::move(part), frame); !added.has_value()) {
+    if (auto added = AddPart(std::move(part), stored->frame);
+        !added.has_value()) {
       return std::unexpected(NotACheckpoint(path, added.error()));
     }
   }
@@ -397,30 +396,21 @@ std::expected<void, Error> CheckSameRun(const StoredCheckpoint& stored,
         Changed("the render settings", run.settings, now.settings));
   }
   return CheckLayers(run, now).and_then(
-      [&stored] { return CheckFiles(stored.frames.front().files); });
+      [&stored] { return CheckFiles(stored.frame.files); });
 }
 
 std::expected<std::uint64_t, Error> FirstFrameToRender(
     const StoredCheckpoint& stored, std::uint64_t count,
     const FrameAt& frame_at) {
-  const std::optional<double> oldest = stored.frames.front().frame;
-  std::optional<std::uint64_t> first;
-  for (std::uint64_t index = 0; index < count && !first.has_value(); ++index) {
-    if (frame_at(index) == oldest) {
-      first = index;
+  for (std::uint64_t index = 0; index < count; ++index) {
+    if (frame_at(index) == stored.frame.frame) {
+      return index;
     }
   }
-  // A second frame in progress is the next frame to render.
-  const bool follows = stored.frames.size() < 2 ||
-                       (first.has_value() && *first + 1 < count &&
-                        frame_at(*first + 1) == stored.frames.at(1).frame);
-  if (!first.has_value() || !follows) {
-    return std::unexpected(
-        Error(ErrorCode::kInvalidArgument,
-              "the frames of its checkpoint are not among the frames to "
-              "render: --frames or --step changed"));
-  }
-  return *first;
+  return std::unexpected(
+      Error(ErrorCode::kInvalidArgument,
+            "the frame of its checkpoint is not among the frames to "
+            "render: --frames or --step changed"));
 }
 
 }  // namespace umbra::resume

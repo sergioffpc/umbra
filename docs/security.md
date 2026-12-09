@@ -168,7 +168,7 @@ sanitizers or the fuzzers, and CI fails on any finding:
 | Use after free (CWE-416) | Lifetime annotations and clang's lifetime analysis as errors; ASan. |
 | Integer overflow and wraparound (CWE-190) | Implicit conversions are errors; test builds abort on signed and unsigned overflow under UBSan; intentional wrapping uses named helpers. |
 | NULL pointer dereference (CWE-476) | Every pointer is non-null unless marked; nullability warnings are errors; the nullability sanitizer runs in test builds. |
-| Race conditions (CWE-362) | Clang Thread Safety Analysis as errors; TSan runs the tests; RTSan checks the hot path on every push to `develop`. |
+| Race conditions (CWE-362) | Clang Thread Safety Analysis as errors; TSan runs the tests; RTSan checks the hot path on every pull request that changes C++ and every push to `develop`. |
 | Use of uninitialized memory (CWE-457, CWE-908) | Uninitialized-variable warnings are errors; ASan and UBSan. |
 | Uncontrolled resource consumption (CWE-400) | A size limit per message kind and per greeting; timeouts and heartbeats on every connection. |
 | Improper input validation (CWE-20) | Inputs are checked at the boundaries above; errors are values (`std::expected`), so a failure cannot be ignored silently. |

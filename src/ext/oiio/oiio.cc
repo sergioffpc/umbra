@@ -17,7 +17,9 @@
 //      pixel after pixel, and write it as floats, which OpenImageIO stores
 //      in each channel's format, into the file's name with .tmp appended.
 //   5. Rename it over the file, so the file is never left half written; on
-//      any failure, remove the temporary file.
+//      any failure, remove the temporary file. One function,
+//      WriteThenRename, does steps 2 and 5 for every kind of file, and
+//      names the temporary file of step 4.
 //
 // A multipart file is written the same way, one spec per part, all float,
 // each named and carrying its attributes; the temporary file is opened with
@@ -97,6 +99,50 @@ std::expected<void, Error> SetAttribute(std::string_view name, int value) {
 Error CannotWrite(std::string_view file, std::string_view reason) {
   return {ErrorCode::kUnavailable,
           std::format("cannot write '{}': {}", file, reason)};
+}
+
+// Writes the file `file` whole or not at all, and gives its size: creates
+// its missing parent directories, has `write` write it into `<file>.tmp`,
+// given as a path, then renames that over `file`. On any failure, the
+// temporary file is removed and `file` is left as it was; what `write`
+// throws is caught. Fails with kUnavailable and the reason, `write`'s or
+// the system's.
+template <typename Write>
+  requires std::is_invocable_r_v<std::expected<void, Error>, const Write&,
+                                 const std::filesystem::path&>
+std::expected<std::uintmax_t, Error> WriteThenRename(std::string_view file,
+                                                     const Write& write) {
+  const std::filesystem::path target(file);
+  const std::filesystem::path temporary(std::string(file) + ".tmp");
+  std::error_code error;
+  if (target.has_parent_path()) {
+    std::filesystem::create_directories(target.parent_path(), error);
+    if (error) {
+      return std::unexpected(CannotWrite(file, error.message()));
+    }
+  }
+  std::expected<void, Error> written;
+  try {
+    written = write(temporary);
+  } catch (const std::exception& exception) {
+    written = std::unexpected(CannotWrite(file, exception.what()));
+  }
+  auto bytes = written.and_then([&] -> std::expected<std::uintmax_t, Error> {
+    // Its size read before the rename, while no other process can have
+    // replaced it: the bytes the rename puts in place.
+    const std::uintmax_t size = std::filesystem::file_size(temporary, error);
+    if (!error) {
+      std::filesystem::rename(temporary, target, error);
+    }
+    if (error) {
+      return std::unexpected(CannotWrite(file, error.message()));
+    }
+    return size;
+  });
+  if (!bytes.has_value()) {
+    std::filesystem::remove(temporary, error);
+  }
+  return bytes;
 }
 
 // The channels of an image: their names, the format of the spec and, when
@@ -191,7 +237,7 @@ std::vector<float> Interleaved(const ExrImage& image, std::size_t channels) {
   return interleaved;
 }
 
-// Writes `image` to `path`: a temporary file that WriteExr renames. Fails
+// Writes `image` to `path`, the temporary file WriteThenRename gives. Fails
 // with kUnavailable and OpenImageIO's reason.
 std::expected<void, Error> WriteTo(const ExrImage& image,
                                    const std::filesystem::path& path) {
@@ -218,24 +264,6 @@ std::uint64_t ChannelCountOf(const ExrImage& image) {
     channels += layer.channels.size();
   }
   return channels;
-}
-
-// Replaces `file` with `temporary`, where `image` is written, and gives
-// what it wrote. Fails with kUnavailable and the system's reason.
-std::expected<ExrWritten, Error> Replace(const ExrImage& image,
-                                         const std::filesystem::path& temporary,
-                                         const std::filesystem::path& file) {
-  std::error_code error;
-  // Its size read before the rename, while no other process can have
-  // replaced it: the bytes the rename puts in place.
-  const std::uintmax_t bytes = std::filesystem::file_size(temporary, error);
-  if (!error) {
-    std::filesystem::rename(temporary, file, error);
-  }
-  if (error) {
-    return std::unexpected(CannotWrite(image.file, error.message()));
-  }
-  return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(image)};
 }
 
 // "cannot read '<file>': <reason>".
@@ -609,22 +637,6 @@ std::expected<void, Error> CheckParts(std::string_view file,
   return {};
 }
 
-// Renames `temporary`, written whole, over `target`, the file `file`, and
-// gives its size.
-std::expected<std::uintmax_t, Error> RenameOver(
-    std::string_view file, const std::filesystem::path& temporary,
-    const std::filesystem::path& target) {
-  std::error_code error;
-  const std::uintmax_t bytes = std::filesystem::file_size(temporary, error);
-  if (!error) {
-    std::filesystem::rename(temporary, target, error);
-  }
-  if (error) {
-    return std::unexpected(CannotWrite(file, error.message()));
-  }
-  return bytes;
-}
-
 // Reads every part of `input`, the multipart file `file`, in its order.
 std::expected<std::vector<ExrReadPart>, Error> ReadParts(
     OIIO::ImageInput& input, std::string_view file) {
@@ -686,28 +698,13 @@ std::expected<ExrWritten, Error> WriteMultipartExr(
   if (auto checked = CheckParts(file, parts); !checked.has_value()) {
     return std::unexpected(checked.error());
   }
-  const std::filesystem::path target(file);
-  const std::filesystem::path temporary(std::string(file) + ".tmp");
-  std::error_code error;
-  if (target.has_parent_path()) {
-    std::filesystem::create_directories(target.parent_path(), error);
-    if (error) {
-      return std::unexpected(CannotWrite(file, error.message()));
-    }
-  }
-  std::expected<void, Error> written;
-  try {
-    written = WritePartsTo(file, parts, temporary);
-  } catch (const std::exception& exception) {
-    written = std::unexpected(CannotWrite(file, exception.what()));
-  }
-  auto bytes =
-      written.and_then([&] { return RenameOver(file, temporary, target); });
-  if (!bytes.has_value()) {
-    std::filesystem::remove(temporary, error);
-    return std::unexpected(bytes.error());
-  }
-  return ExrWritten{.bytes = *bytes, .channels = ChannelCountOf(parts)};
+  return WriteThenRename(file,
+                         [&](const std::filesystem::path& temporary) {
+                           return WritePartsTo(file, parts, temporary);
+                         })
+      .transform([&](std::uintmax_t bytes) {
+        return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(parts)};
+      });
 }
 
 std::string Sha1(std::span<const std::byte> bytes) {
@@ -760,27 +757,13 @@ std::expected<ExrWritten, Error> WriteExr(const ExrImage& image) {
                             layer.name, layer.pixels.size(), expected)));
     }
   }
-  const std::filesystem::path file(image.file);
-  const std::filesystem::path temporary(std::string(image.file) + ".tmp");
-  std::error_code error;
-  if (file.has_parent_path()) {
-    std::filesystem::create_directories(file.parent_path(), error);
-    if (error) {
-      return std::unexpected(CannotWrite(image.file, error.message()));
-    }
-  }
-  std::expected<void, Error> written;
-  try {
-    written = WriteTo(image, temporary);
-  } catch (const std::exception& exception) {
-    written = std::unexpected(CannotWrite(image.file, exception.what()));
-  }
-  std::expected<ExrWritten, Error> replaced =
-      written.and_then([&] { return Replace(image, temporary, file); });
-  if (!replaced.has_value()) {
-    std::filesystem::remove(temporary, error);
-  }
-  return replaced;
+  return WriteThenRename(image.file,
+                         [&](const std::filesystem::path& temporary) {
+                           return WriteTo(image, temporary);
+                         })
+      .transform([&](std::uintmax_t bytes) {
+        return ExrWritten{.bytes = bytes, .channels = ChannelCountOf(image)};
+      });
 }
 
 std::expected<void, Error> Initialize() {

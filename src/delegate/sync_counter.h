@@ -30,8 +30,7 @@
 // time. The process's other work in that span, the syncs of other prims,
 // counts in it too.
 
-#ifndef UMBRA_DELEGATE_SYNC_COUNTER_H_
-#define UMBRA_DELEGATE_SYNC_COUNTER_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -215,5 +214,3 @@ inline void CountSync(SyncCounter* UMBRA_NULLABLE counter,
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SYNC_COUNTER_H_

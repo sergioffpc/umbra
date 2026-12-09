@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The image plane's arithmetic, on the host: pixel centers in NDC, the
-// pixels a data window covers, and the aperture conformed to the image.
+// The image plane's arithmetic, on the host: the pixels a data window
+// covers, and the aperture conformed to the image.
 //
 // Pixel coordinates, UsdRender's NDC, the data window and the conform
 // policies are explained in include/umbra/device/image.h.
 //
-// 1. A pixel center's NDC is its continuous coordinates over the
-//    resolution, with v flipped to count up from the bottom.
-// 2. A data window's pixels: its NDC edges are scaled to continuous pixel
+// 1. A data window's pixels: its NDC edges are scaled to continuous pixel
 //    coordinates, v flipped (its top edge, ymax, becomes the smaller row
 //    coordinate), and on each axis the pixels whose centers i + 1/2 lie
 //    between the two edges, included, form a half-open range.
-// 3. The conform computes the image's aspect ratio α_i = R_w · r / R_h,
+// 2. The conform computes the image's aspect ratio α_i = R_w · r / R_h,
 //    the two candidate apertures, one with its width and one with its
 //    height adjusted to α_i, and returns the one the policy picks, or the
 //    aperture kept with the pixel aspect ratio that fits it.
@@ -40,17 +38,6 @@ std::array<std::int32_t, 2> PixelRange(double low, double high) {
 }
 
 }  // namespace
-
-std::array<double, 2> PixelCenterNdc(
-    const std::array<std::int32_t, 2>& resolution, std::int32_t column,
-    std::int32_t row) {
-  const double width = resolution.at(0);
-  const double height = resolution.at(1);
-  return {
-      (static_cast<double>(column) + 0.5) / width,
-      1.0 - ((static_cast<double>(row) + 0.5) / height),
-  };
-}
 
 PixelWindow PixelWindowOf(const std::array<std::int32_t, 2>& resolution,
                           const std::array<float, 4>& data_window_ndc) {

@@ -34,7 +34,10 @@ Public headers (`include/umbra/device/gpu/`):
   back the figures of a device's last commit: the change set crosses as the
   view of plain data that `umbra/device/change_set.h` describes, read only
   during the call, and the figures as the plain `CommitFigures` of
-  `umbra/device/commit_figures.h`, into the loader's memory. `DescribeGpus` adds what the loader reads
+  `umbra/device/commit_figures.h`, into the loader's memory. A call's
+  status is a message, and an outcome that tells out of memory
+  (`kOutOfMemory`, as the CUDA and OptiX bridges word it) from other
+  failures, which the loader turns into `kResourceExhausted`. `DescribeGpus` adds what the loader reads
   from sysfs: each GPU's NUMA node and the kernel driver's version.
 
 `backend/` is the module itself, built with `UMBRA_GPU` (see
@@ -57,9 +60,11 @@ intrinsic headers call builtins that nvcc's front end does not know, so
 every CUDA source predefines their include guards, `__X86INTRIN_H` and
 `__IMMINTRIN_H`, and is compiled with `-mno-f16c`, so that `half.h` takes
 its conversions without intrinsics (`cmake/UmbraCuda.cmake`). The C++
-targets keep their intrinsics. The workaround can go once nvcc's front end
-reads the intrinsic headers of the clang it is given, or Imath stops
-including them outside the device pass.
+targets keep their intrinsics. On arm64, where the module is built as on
+amd64 (`docs/adr/0062-gpu-devices-on-both-architectures.md`), `half.h`
+includes no intrinsic header, and the workaround is not applied. The
+workaround can go once nvcc's front end reads the intrinsic headers of the
+clang it is given, or Imath stops including them outside the device pass.
 
 Each device the module creates has its own stream and OptiX context, and
 holds in the GPU's memory, by id, in the id tables of

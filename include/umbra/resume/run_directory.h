@@ -46,8 +46,7 @@
 // include/umbra/render/outputs.h. A run of several frames needs one in every
 // product's name, or each frame would write over the last.
 
-#ifndef UMBRA_RESUME_RUN_DIRECTORY_H_
-#define UMBRA_RESUME_RUN_DIRECTORY_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -189,5 +188,3 @@ CompletedRuns(const std::filesystem::path& settings, std::string_view root);
 }  // namespace umbra::resume
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RESUME_RUN_DIRECTORY_H_

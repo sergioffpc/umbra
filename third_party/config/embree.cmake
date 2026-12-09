@@ -20,7 +20,7 @@ set(EMBREE_INSTALL_DEPENDENCIES OFF CACHE BOOL "")
 # On amd64, Embree adds its own ISA flags after them: those of the lowest ISA
 # (AVX2) to every file, and -march=skx to the AVX-512 kernels, which
 # overrides -march. On arm64 it adds only the defines of the x86 ISA its
-# kernels emulate, and the layer's -mcpu applies.
+# kernels emulate, and the layer's -march applies.
 set(EMBREE_IGNORE_CMAKE_CXX_FLAGS OFF CACHE BOOL "")
 
 # The standard Linux install layout: lib/libembree4.so.<version>,

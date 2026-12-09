@@ -15,8 +15,7 @@
 // NUMA node so that its threads read only memory attached to their node;
 // see include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_DEVICE_CPU_CPU_DEVICE_H_
-#define UMBRA_DEVICE_CPU_CPU_DEVICE_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -109,10 +108,10 @@ struct Hit {
 // arena, each sample of a pixel a primary ray, cast against its BVHs, and
 // its pixels the running mean of their samples, as the single-source
 // placeholder pixel and film of umbra/device/film.h give them:
-// the base color of what the ray meets first (BaseColorOf), black where it
-// meets nothing, with an alpha of 1, and the same base color as the albedo;
-// the depth of the first hit, in meters, +∞ where there is none; and its
-// geometric normal in world space, facing the ray, 0 where there is none.
+// the base color of what the ray meets first (src/device/cpu/trace.h), black
+// where it meets nothing, with an alpha of 1, and the same base color as the
+// albedo; the depth of the first hit, in meters, +∞ where there is none; and
+// its geometric normal in world space, facing the ray, 0 where there is none.
 // At each commit it resolves the base color of every material network it
 // holds (include/umbra/device/base_color.h), so a render looks it up by id. Its
 // film, in its node's memory, holds at most kMaxFilmPlanes vars and grows to
@@ -163,20 +162,6 @@ class CpuDevice final : public device::Device {
       const device::FrameParameters& frame, device::PassCounter& passes,
       device::HostFilm& film, device::BatchLog& batches) override;
 
-  // What `ray` meets first, at its time, among the prototypes and the
-  // shaped lights committed; none when it meets nothing, or after a commit
-  // failed. Threads may call it at once, but not while a commit runs.
-  [[nodiscard]] std::optional<Hit> Intersect(const Ray& ray) const
-      [[clang::nonblocking]];
-
-  // The base color of what `hit`, which Intersect found since the last
-  // commit, met, linear RGB in ACEScg: its material's, resolved at the
-  // commit; the fallback material's, 18% gray, for a prototype with no
-  // material; and a light's own color. Threads may call it at once, but not
-  // while a commit runs.
-  [[nodiscard]] Imath::V3f BaseColorOf(const Hit& hit) const
-      [[clang::nonblocking]];
-
   // Its arena, its copies of the prims and its BVHs, defined in its source
   // so that this header names no Embree or oneTBB type.
   struct State;
@@ -189,5 +174,3 @@ class CpuDevice final : public device::Device {
 }  // namespace umbra::device::cpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_CPU_DEVICE_H_

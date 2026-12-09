@@ -43,8 +43,10 @@
 //    is in progress commits with no running line, only its "done." line,
 //    since the other frame's products show theirs.
 // 4. The task's result, which carries the commit's, decides the start:
-//    failing fails it. Every exception from OpenUSD is caught here and
-//    becomes an error, as no exception leaves the render delegate.
+//    failing fails it. An exception from OpenUSD during the sync is caught
+//    here and becomes an error, and every public function catches at its
+//    edge what else throws (src/delegate/edge.h), so that no exception
+//    leaves the render delegate.
 // 5. FinishFrame finishes the oldest frame started, as the devices return
 //    from its products, then ends it, which destroys it; the session keeps
 //    its render settings and statistics, as those of the frame finished
@@ -84,7 +86,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -102,6 +103,7 @@
 
 #include "commit.h"
 #include "commit_products.h"
+#include "edge.h"
 #include "frames_in_progress.h"
 #include "host_copy.h"
 #include "hydra.h"
@@ -125,23 +127,11 @@
 #include "umbra/ext/usd/settings_prim.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra::delegate {
 
 namespace pxr = PXR_NS;
-
-namespace {
-
-// What the session keeps of the frame finished last, once the frame in
-// progress is destroyed: what the render node reports of it.
-struct EndedFrame {
-  // See Session::settings.
-  RenderSettings settings;
-  // See Session::statistics.
-  render::FrameStatistics statistics;
-};
-
-}  // namespace
 
 struct Session::State {
   // The state of a session rendering on `rendering_on`, which outlive it,
@@ -189,8 +179,10 @@ struct Session::State {
   // them, and before the render index and the delegate, whose render passes
   // and host copies they hold.
   internal::FramesInProgress in_progress;
-  // What the session keeps of the frame finished last.
-  EndedFrame ended_frame;
+  // The figures of the frame finished last, which the session keeps once
+  // the frame in progress is destroyed: what the render node reports of
+  // it; see Session::statistics.
+  render::FrameStatistics ended_statistics;
   // The settings synced() gives with no frame in progress: empty.
   RenderSettings no_settings;
   // What runs a frame's sync, commit and tasks.
@@ -204,10 +196,6 @@ struct Session::State {
 Session::Session(std::unique_ptr<State> state) : state_(std::move(state)) {}
 
 Session::~Session() = default;
-
-const RenderSettings& Session::settings() const {
-  return state_->ended_frame.settings;
-}
 
 namespace {
 
@@ -290,10 +278,20 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
 }
 
 // The RenderSettings prim the render uses: see ext::usd::SettingsPathOf.
+// Fails with kInvalidArgument and render::kNoSettingsMessage when neither
+// `given` nor the stage names one.
 std::expected<pxr::SdfPath, Error> SettingsPath(const pxr::UsdStage& stage,
                                                 std::string_view given) {
   return ext::usd::SettingsPathOf(stage, given)
-      .transform([](const std::string& path) { return pxr::SdfPath(path); });
+      .and_then([](const std::optional<std::string>& path)
+                    -> std::expected<pxr::SdfPath, Error> {
+        if (!path.has_value()) {
+          return std::unexpected(
+              Error(ErrorCode::kInvalidArgument,
+                    std::string(render::kNoSettingsMessage)));
+        }
+        return pxr::SdfPath(*path);
+      });
 }
 
 // The implicit surfaces (capsules, cones, cubes, cylinders, planes and
@@ -621,11 +619,17 @@ std::vector<PlannedProduct> PlannedProducts(
 }  // namespace
 
 const render::FrameStatistics& Session::statistics() const {
-  return state_->ended_frame.statistics;
+  return state_->ended_statistics;
 }
 
 const render::LoadStatistics& Session::load_statistics() const {
   return state_->load;
+}
+
+const RenderSettings& Session::synced() const {
+  const internal::FrameInProgress* const UMBRA_NULLABLE newest =
+      state_->in_progress.Newest();
+  return newest != nullptr ? newest->settings() : state_->no_settings;
 }
 
 namespace {
@@ -651,23 +655,18 @@ std::expected<std::string, Error> SyncPhase(Session::State& state,
       EndSync(state, newest->statistics().sync, prims, phase);
     }
   };
-  try {
-    committed = Sync(state, frame, phase);
-  } catch (const std::exception& error) {
-    committed = std::unexpected(
-        Error(ErrorCode::kInternal, std::format("Hydra: {}", error.what())));
-  } catch (...) {
-    committed = std::unexpected(
-        Error(ErrorCode::kInternal, "Hydra: an unknown exception"));
-  }
+  // Caught here, and not only at StartFrame's edge, so that end_sync, which
+  // refers to this phase, is forgotten before the phase is destroyed,
+  // whether the sync threw or not.
+  committed =
+      internal::AtEdge("Hydra", [&] { return Sync(state, frame, phase); });
   state.end_sync = {};
   return committed;
 }
 
-}  // namespace
-
-std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
-  State& state = *state_;
+// See Session::StartFrame.
+std::expected<void, Error> StartFrameOf(Session::State& state,
+                                        std::optional<double> frame) {
   if (const auto begun = state.in_progress.Begin(frame); !begun.has_value()) {
     return std::unexpected(begun.error());
   }
@@ -681,8 +680,8 @@ std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
   return {};
 }
 
-std::expected<void, Error> Session::FinishFrame() {
-  State& state = *state_;
+// See Session::FinishFrame.
+std::expected<void, Error> FinishFrameOf(Session::State& state) {
   internal::FrameInProgress* const UMBRA_NULLABLE finished =
       state.in_progress.FinishNext();
   if (finished == nullptr) {
@@ -692,35 +691,29 @@ std::expected<void, Error> Session::FinishFrame() {
   auto ended = state.task->Finish(*finished);
   render::FrameStatistics& statistics = finished->statistics();
   statistics.commit = finished->TakeCommitStatistics();
-  state.ended_frame = {
-      .settings = finished->settings(),
-      .statistics = statistics,
-  };
+  state.ended_statistics = statistics;
   state.in_progress.End();
   return ended;
 }
 
-std::expected<render::CommitStatistics, Error> Session::CommitFrame() {
+// See Session::CommitFrame.
+std::expected<render::CommitStatistics, Error> CommitFrameOf(
+    Session::State& state) {
   internal::FrameInProgress* const UMBRA_NULLABLE newest =
-      state_->in_progress.Newest();
+      state.in_progress.Newest();
   if (newest == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kInternal, "no frame was started to commit"));
   }
   newest->Hand();
-  state_->in_progress.AwaitNewestCommitted();
+  state.in_progress.AwaitNewestCommitted();
   return newest->ReadCommitStatistics();
 }
 
-const RenderSettings& Session::synced() const {
-  const internal::FrameInProgress* const UMBRA_NULLABLE newest =
-      state_->in_progress.Newest();
-  return newest != nullptr ? newest->settings() : state_->no_settings;
-}
-
-std::vector<LayerSource> Session::Layers() const {
+// See Session::Layers.
+std::vector<LayerSource> LayersOf(const pxr::UsdStage& stage) {
   std::vector<LayerSource> sources;
-  for (ext::usd::UsedLayer& layer : ext::usd::UsedLayersOf(*state_->stage)) {
+  for (ext::usd::UsedLayer& layer : ext::usd::UsedLayersOf(stage)) {
     sources.push_back({
         .identifier = std::move(layer.identifier),
         .file = std::move(layer.file),
@@ -730,8 +723,9 @@ std::vector<LayerSource> Session::Layers() const {
   return sources;
 }
 
-std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
-                                                std::string_view settings) {
+// See delegate::ReadRenderPlan.
+std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
+                                                  std::string_view settings) {
   const auto stage =
       ext::usd::OpenStage(std::string(path), ext::usd::Payloads::kUnloaded);
   if (!stage.has_value()) {
@@ -758,7 +752,8 @@ std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
   };
 }
 
-std::expected<std::unique_ptr<Session>, Error> OpenSession(
+// See delegate::OpenSession.
+std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
     std::string_view path, const LoadOptions& options,
     std::span<device::Device* const> devices) {
   render::LoadStatistics load;
@@ -780,6 +775,44 @@ std::expected<std::unique_ptr<Session>, Error> OpenSession(
       .frame = std::nullopt,
   };
   return std::make_unique<Session>(std::move(state));
+}
+
+}  // namespace
+
+// Each public function below runs its body at the delegate's edge, which
+// turns an exception into an error (src/delegate/edge.h).
+
+std::expected<void, Error> Session::StartFrame(std::optional<double> frame) {
+  return internal::AtEdge("Hydra",
+                          [&] { return StartFrameOf(*state_, frame); });
+}
+
+std::expected<void, Error> Session::FinishFrame() {
+  return internal::AtEdge("Hydra", [&] { return FinishFrameOf(*state_); });
+}
+
+std::expected<render::CommitStatistics, Error> Session::CommitFrame() {
+  return internal::AtEdge("Hydra", [&] { return CommitFrameOf(*state_); });
+}
+
+std::expected<std::vector<LayerSource>, Error> Session::Layers() const {
+  return internal::AtEdge(
+      "OpenUSD", [&] -> std::expected<std::vector<LayerSource>, Error> {
+        return LayersOf(*state_->stage);
+      });
+}
+
+std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
+                                                std::string_view settings) {
+  return internal::AtEdge("OpenUSD",
+                          [&] { return ReadRenderPlanOf(path, settings); });
+}
+
+std::expected<std::unique_ptr<Session>, Error> OpenSession(
+    std::string_view path, const LoadOptions& options,
+    std::span<device::Device* const> devices) {
+  return internal::AtEdge(
+      "OpenUSD", [&] { return OpenSessionOf(path, options, devices); });
 }
 
 }  // namespace umbra::delegate

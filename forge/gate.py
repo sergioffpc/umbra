@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright The Umbra Authors
-"""Whether the build, sanitizer and lint jobs a pull request needs passed.
+"""Whether the build, sanitizer, lint and penumbra jobs a pull request needs
+passed.
 
 The rulesets of develop and main require one check, ``gate``, in place of
 each architecture's build and sanitizer job. A matrix job that its ``if``
 skips is reported under its unexpanded name, such as ``build-debug (${{
 matrix.arch }})``, never as ``build-debug (amd64)``, so a ruleset that named
 the architectures' jobs would wait forever on a pull request that changes no
-C++. The gate job needs those jobs, and lint's on both architectures, and
+C++. The gate job needs those jobs, lint's on both architectures, and
+penumbra's, and
 runs whatever they did: it passes when each passed or was skipped, and fails
 when one failed or was cancelled.
 

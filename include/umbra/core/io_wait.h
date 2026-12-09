@@ -40,8 +40,7 @@
 //   ... the phase ...
 //   const core::IoFigures figures = io.Read();
 
-#ifndef UMBRA_CORE_IO_WAIT_H_
-#define UMBRA_CORE_IO_WAIT_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -113,5 +112,3 @@ class IoMeter {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_IO_WAIT_H_

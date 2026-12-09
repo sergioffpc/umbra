@@ -13,8 +13,7 @@
 // it shows nothing on the coordinator's display, whose product frame has
 // left it by the time the frame is denoised.
 
-#ifndef UMBRA_SRC_COORDINATOR_FILM_DISPLAY_H_
-#define UMBRA_SRC_COORDINATOR_FILM_DISPLAY_H_
+#pragma once
 
 #include <cstddef>
 #include <optional>
@@ -68,5 +67,3 @@ class FilmDisplay {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_SRC_COORDINATOR_FILM_DISPLAY_H_

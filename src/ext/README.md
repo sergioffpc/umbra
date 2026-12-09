@@ -29,7 +29,8 @@ render delegate, `umbra::delegate` (`src/delegate/`), with OpenUSD's
 errors and exceptions as `std::expected` (`stage.h`). It reads a stage's
 render settings through the UsdRender schema, without Hydra, into umbra's
 plain types: the RenderSettings prim a render uses, its products with the
-framing they inherit, their vars, and the stage's time codes
+framing they inherit, their vars, their samples per pixel from the
+attribute its caller names, and the stage's time codes
 (`render_settings.h`, its values in `settings_prim.h`), and the layers a
 stage used, as its identity's digest reads them (`stage.h`), for a render
 node and a coordinator alike. The coordinator, built without exceptions and
@@ -44,7 +45,10 @@ OpenSubdiv's own API.
 
 The OpenVDB bridge, `umbra::ext::openvdb`, initializes OpenVDB: it
 registers its grid types and logs its version, and turns what OpenVDB
-throws into a `core::Error` (`openvdb.h`).
+throws into a `core::Error` (`openvdb.h`). Nothing in umbra reads a
+volume yet: the bridge stays, and the release image carries OpenVDB,
+ahead of the volumes it will read, so that the library is built, linked
+and initialized by every release meanwhile.
 
 ## Devices
 
@@ -82,6 +86,9 @@ the messages of OSL's shading systems into the log, logs OSL's version,
 and measures the widest batch of shading points OSL can shade on the CPU:
 16 or 8 lanes, or 0 where it shades one point at a time, as on arm64
 (`osl.h`). `apps/umbra` lists that width with the CPU's devices.
+Nothing in umbra compiles or runs a shader yet: the bridge stays, and the
+release image carries OSL, ahead of the materials it will shade, so that
+the library is built, linked and initialized by every release meanwhile.
 
 ## Images and color
 
@@ -134,9 +141,11 @@ compiled into umbra and links no library. `apps/umbra` writes the stats
 report with it.
 
 The mjansson/mdns bridge, `umbra::ext::mdns`, speaks multicast DNS and
-DNS-SD for one service instance of `_umbra._tcp.local.`. It encodes the
-query, the probe, the announcement and the goodbye of an instance, given as
-an instance name, a host, a port, IPv4 addresses and TXT key/value pairs,
+DNS-SD for one service instance of a service type its caller names
+(`umbra::discovery` names umbra's). It encodes the query, the
+probe, the announcement and the goodbye of an instance, given as a service
+type, an instance name, a host, a port, IPv4 addresses and TXT key/value
+pairs,
 and decodes any mDNS message into questions and PTR, SRV, A and TXT
 records, on bytes (`records.h`). It opens one socket per interface with
 multicast, or on one interface named, on port 5353 shared with

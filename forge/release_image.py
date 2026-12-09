@@ -2,17 +2,17 @@
 # Copyright The Umbra Authors
 """The contract of the release image, and that umbra starts in it.
 
-The release image (docker/release.Dockerfile) runs umbra as user and group
+The release image (docker/umbra.Dockerfile) runs umbra as user and group
 65532, from /work, with ``--help`` as its default command. Its file system
 holds umbra's tree under /opt/umbra, its bash completion and the Ubuntu
 libraries it needs, with no shell, no package manager and no other program.
-The amd64 image carries the GPU module; the arm64 image has none, since CUDA
-is not built for arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md).
+The image of each architecture carries the GPU module
+(docs/adr/0062-gpu-devices-on-both-architectures.md).
 
 The contract is read from the image configuration and from the file system of
 a container created from it. umbra then runs with no network: with no
-argument, ``version --build-options``, ``devices`` (where, on amd64, the GPU
-module must load, though without a GPU it finds no device) and ``render`` of
+argument, ``version --build-options``, ``devices`` (where the GPU module must
+load, though without a GPU it finds no device) and ``render`` of
 the repository's Cornell box, mounted read-only, into /work.
 The image is one platform image, which runs on a machine of its
 architecture. It needs docker, and pulls the image when docker does not have
@@ -54,8 +54,6 @@ REQUIRED = (
     "etc/group",
 )
 GPU_MODULE = "opt/umbra/lib/libumbra-gpu.so"
-# The architectures, as docker names them, whose image has the GPU module.
-GPU_ARCHES = ("amd64",)
 PROGRAM = re.compile(r"^(usr/)?s?bin/.")
 # A shell or package manager program, matched on files only: base-files
 # ships /etc/dpkg/origins, the vendor of the release, which is no program.
@@ -180,10 +178,8 @@ def file_system_errors(
         arch: The architecture of the image, as docker names it.
     """
     errors = []
-    if arch in GPU_ARCHES and GPU_MODULE not in entries:
+    if GPU_MODULE not in entries:
         errors.append(f"the {arch} image has no /{GPU_MODULE}")
-    if arch not in GPU_ARCHES and GPU_MODULE in entries:
-        errors.append(f"the {arch} image has a GPU module, /{GPU_MODULE}")
     programs = sorted(path for path in entries if PROGRAM.match(path))
     if programs:
         errors.append("the image has programs: " + " ".join(programs))
@@ -260,13 +256,11 @@ def umbra(image: str, *args: str, mounts: Sequence[str] = ()) -> str | None:
     return result.stdout
 
 
-def starts(image: str, arch: str) -> bool:
-    """Returns whether umbra starts in the image.
+def starts(image: str) -> bool:
+    """Returns whether umbra starts in the image and loads its GPU module.
 
     Args:
         image: The image, in docker.
-        arch: Its architecture: where it has the GPU module, umbra must load
-            it.
     """
     for args in ((), ("version", "--build-options")):
         if umbra(image, *args) is None:
@@ -274,7 +268,7 @@ def starts(image: str, arch: str) -> bool:
     devices = umbra(image, "devices")
     if devices is None:
         return False
-    if arch in GPU_ARCHES and GPU_MODULE_ERROR.search(devices):
+    if GPU_MODULE_ERROR.search(devices):
         github.error("the GPU module does not load in the image")
         return False
     scene = f"{SCENES}/cornell_box.usda"
@@ -305,4 +299,4 @@ def main(argv: Sequence[str] | None = None) -> int:
         github.error(message)
     if errors:
         return 1
-    return 0 if starts(image, arch) else 1
+    return 0 if starts(image) else 1

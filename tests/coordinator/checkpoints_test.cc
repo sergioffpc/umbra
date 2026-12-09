@@ -84,16 +84,15 @@ bool AwaitFile(const std::filesystem::path& path) {
   return false;
 }
 
-// The passes of the product of the one frame of the checkpoint at `path`.
+// The passes of the one product of the checkpoint at `path`.
 PassRanges PassesIn(const std::filesystem::path& path) {
   const auto stored = resume::ReadCheckpoint(path.string());
   EXPECT_TRUE(stored.has_value()) << stored.error().message();
-  if (!stored.has_value() || stored->frames.size() != 1 ||
-      stored->frames.front().products.size() != 1) {
-    ADD_FAILURE() << "not one frame of one product";
+  if (!stored.has_value() || stored->frame.products.size() != 1) {
+    ADD_FAILURE() << "not one product";
     return {};
   }
-  return stored->frames.front().products.front().ranges;
+  return stored->frame.products.front().ranges;
 }
 
 TEST_F(CheckpointsTest,
@@ -104,7 +103,7 @@ TEST_F(CheckpointsTest,
   const std::filesystem::path checkpoint = directory / "checkpoint";
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::seconds(2)));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -157,7 +156,7 @@ TEST_F(CheckpointsTest, ARunCheckpointsEveryFifteenMinutesByDefault) {
                        };
                        request.control = &control;
                      });
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -195,7 +194,7 @@ TEST_F(CheckpointsTest,
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -228,7 +227,7 @@ TEST_F(CheckpointsTest, ACancelEndsTheRunAndDeletesTheCheckpoint) {
   CoordinatorRun run(*std::move(stage), 1, Cluster::kNo,
                      WithCheckpoints(directory, std::chrono::hours(1),
                                      RunStart::kNew, &control));
-  FakeRenderNode node(run.network(), 1);
+  FakeRenderNode node(run, 1);
   ASSERT_TRUE(node.Join().has_value());
   EXPECT_EQ(node.AwaitFrame(), 0U);
   EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -250,7 +249,7 @@ TEST_F(CheckpointsTest,
   {
     CoordinatorRun run(stage, 1, Cluster::kNo,
                        WithCheckpoints(directory, std::chrono::hours(1)));
-    FakeRenderNode node(run.network(), 1);
+    FakeRenderNode node(run, 1);
     ASSERT_TRUE(node.Join().has_value());
     EXPECT_EQ(node.AwaitFrame(), 0U);
     EXPECT_EQ(node.Ask(0), (Passes{0, 1}));
@@ -271,8 +270,8 @@ TEST_F(CheckpointsTest,
   CoordinatorRun resumed(
       stage, 1, Cluster::kNo,
       WithCheckpoints(directory, std::chrono::hours(1), RunStart::kResume));
-  FakeRenderNode first(resumed.network(), 1, 0, "render-01");
-  FakeRenderNode second(resumed.network(), 1, 0, "render-02");
+  FakeRenderNode first(resumed, 1, 0, "render-01");
+  FakeRenderNode second(resumed, 1, 0, "render-02");
   ASSERT_TRUE(first.Join().has_value());
   EXPECT_EQ(first.AwaitFrame(), 0U);
   ASSERT_TRUE(second.Join().has_value());
@@ -313,7 +312,7 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
            .scene = "shot.usda",
            .settings = "/Render/final",
            .layers = {{.identifier = "shot.usda", .sha1 = "0"}}},
-          std::vector<render::CheckpointFrame>{{
+          render::CheckpointFrame{
               .frame = 1.0,
               .products = {{.file = "beauty.exr",
                             .resolution = {2, 2},
@@ -321,11 +320,12 @@ TEST_F(CheckpointsTest, RefusesToResumeFromTheCheckpointOfAnotherRun) {
                             .data_size = {2, 2},
                             .samples_per_pixel = 8,
                             .ranges = PassRanges({{.first = 0, .end = 1}}),
+                            .samples = std::vector<float>(4, 1.0F),
                             .vars = {{.name = "color",
                                       .channels = 4,
                                       .means = std::vector<float>(16, 0.5F)}}}},
               .files = {},
-          }})
+          })
           .has_value());
   CoordinatorRun run(
       *std::move(opened), 1, Cluster::kNo,

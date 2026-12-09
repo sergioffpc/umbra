@@ -35,8 +35,7 @@
 // (include/umbra/coordinator/film_interval.h); and once for the frame:
 // too-few-passes.
 
-#ifndef UMBRA_COORDINATOR_FRAME_REPORT_H_
-#define UMBRA_COORDINATOR_FRAME_REPORT_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -182,5 +181,3 @@ struct FrameReport {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_FRAME_REPORT_H_

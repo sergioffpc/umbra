@@ -12,8 +12,7 @@
 // include/umbra/device/accel_update.h for BVHs and when one is built,
 // refitted or rebuilt.
 
-#ifndef UMBRA_DEVICE_CPU_BVH_H_
-#define UMBRA_DEVICE_CPU_BVH_H_
+#pragma once
 
 #include <embree4/rtcore_device.h>
 #include <embree4/rtcore_scene.h>
@@ -126,5 +125,3 @@ class TopLevel {
 }  // namespace umbra::device::cpu::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_CPU_BVH_H_

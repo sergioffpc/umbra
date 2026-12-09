@@ -14,7 +14,7 @@ are written in English.
 
 ## Your first contribution
 
-These steps work on any Linux x86-64 host, and on a Mac with Apple M2 or
+These steps work on any Linux x86-64 host, and on a Mac with Apple M1 or
 later through Podman's Linux machine (see [Apple silicon](#apple-silicon));
 a GPU and a display are optional. Each step links to the reference section
 that explains it in full.
@@ -118,8 +118,9 @@ of the repository:
 
 | Path | Contents |
 | --- | --- |
-| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`. Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
+| `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
+| `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
@@ -142,15 +143,17 @@ not supported, and issues that cannot be reproduced inside it are closed.
 Linux on x86-64 and on arm64 are targeted, each built natively, never
 cross-compiled or emulated
 ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)): the build
-machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` (`-march`) on x86-64
-and `apple-m2` (`-mcpu`) on arm64, for umbra and every dependency layer.
-ISPC, which compiles Open Image Denoise's CPU kernels, does not see that
-flag and gets its own CPU on arm64, `--cpu=apple-a15`, the M2's cores
-(`third_party/config/oidn.cmake`). The M2 has no SVE while GitHub's arm64
-runners do, so CI fails when a library of the arm64 deps image uses SVE
-outside the functions it selects at run time after detecting it
-(`python3 -m forge audit --no-sve`).
-An NVIDIA GPU is optional, on x86-64 only; see [GPU hosts](#gpu-hosts).
+machine's processor chooses `UMBRA_ARCH`, `x86-64-v3` on x86-64 and
+`armv8.2-a+fp16+dotprod+rcpc` on arm64, both given to `-march`, for umbra
+and every dependency layer
+([ADR 0060](docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). ISPC,
+which compiles Open Image Denoise's CPU kernels, does not see that flag and
+gets its own CPU on arm64, `--cpu=cortex-a78`, the core with the baseline's
+features (`third_party/config/oidn.cmake`). Neither the baseline nor the
+Apple M1 has SVE while GitHub's arm64 runners do, so CI fails when a
+library of the arm64 deps image uses SVE outside the functions it selects
+at run time after detecting it (`python3 -m forge audit --no-sve`).
+An NVIDIA GPU is optional, on x86-64 and arm64; see [GPU hosts](#gpu-hosts).
 
 [Your first contribution](#your-first-contribution) walks through setting
 it up.
@@ -169,9 +172,11 @@ GCC's libatomic (`python3 -m forge audit --no-gcc-runtime`). The prebuilt tools 
 the image, such as tev in `/opt/tev`, are outside that rule: umbra does not
 use them (docs/adr/0018-prebuilt-tools-of-the-deps-image.md).
 
-The amd64 image also carries the NVIDIA development stack under `/opt/cuda`:
-CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1 headers. The arm64 image has
-none, since arm64 has no GPU devices. nvcc compiles device code only, with
+The image also carries the NVIDIA development stack under `/opt/cuda`, on
+both architectures: CUDA 13.5 (nvcc, cudart, CCCL) and the OptiX 9.1
+headers, from NVIDIA's `linux-x86_64` archives on amd64 and `linux-sbsa` on
+arm64 ([ADR 0062](docs/adr/0062-gpu-devices-on-both-architectures.md)).
+nvcc compiles device code only, with
 clang as its host compiler; the GPU backend is a module, `libumbra-gpu.so`,
 that umbra loads at run time.
 CI fails when any binary other than such a module needs the CUDA driver,
@@ -242,7 +247,8 @@ Find References reach into the dependencies' implementations.
 The GPU is optional: the same devcontainer configuration starts on a host
 without one, and umbra then reports no GPU executor. On a host with an NVIDIA
 GPU (RTX 5070 Ti class, `sm_120`, or newer), the devcontainer sees it once
-the host is set up:
+the host is set up, on x86-64 and on an arm64 server or workstation alike
+(such as an Ampere Altra or AmpereOne):
 
 1. Install the NVIDIA driver, R590 or newer; OptiX 9.1 needs it. (An R580
    driver loads CUDA but not OptiX 9.1.) The driver's OptiX compiles the
@@ -278,12 +284,13 @@ the host is set up:
 
 ### Apple silicon
 
-On a Mac with Apple M2 or later, the devcontainer runs the `linux/arm64`
+On a Mac with Apple M1 or later, the devcontainer runs the `linux/arm64`
 image natively, in the Linux virtual machine of Podman, without Rosetta or
-emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md)).
-Apple M1 lacks features of that baseline, and umbra stops on it with a fatal
-error that names them. The devices are CPUs only: Podman's virtual machine has
-no NVIDIA GPU, and Metal does not reach a Linux container.
+emulation ([ADR 0029](docs/adr/0029-linux-arm64-is-a-native-target.md),
+[ADR 0060](docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). The
+build compiles the GPU module as on any other machine, but the devices are
+CPUs only: Podman's virtual machine has no NVIDIA GPU, and Metal does not
+reach a Linux container.
 
 1. Install Podman, and create and start its machine. It runs the containers,
    so give it most of the Mac's cores and memory:
@@ -381,6 +388,7 @@ python3 -m forge fuzz                 # fuzz the network parsers, 60 s each
 python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
+python3 -m forge check --penumbra     # penumbra's tests
 python3 -m forge check --all          # everything to run before a pull request
 ```
 
@@ -432,7 +440,8 @@ command inside it, with `docker run` on a read-only mount of the checkout and
 `audit` on their build tree; `coverage` runs `coverage`, then
 `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
-`lint`, which checks the formatting too, and `lint --only modules`; the
+`lint`, which checks the formatting too, and `lint --only modules`;
+`penumbra` runs `check --penumbra`; the
 other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
 `lint --only descriptions`, `ci --gate` and `release --image`; the
@@ -452,11 +461,11 @@ release build catches shows on `develop` and is fixed with a `bugfix/` pull
 request. The architecture-dependent code is written and tested once, so
 such failures grow rarer, and the pre-push hook builds and tests the debug
 preset on the developer's machine, which is arm64 for the maintainer.
-On arm64, `audit` checks no GPU module, which
-arm64 does not build. `lint` runs on both, on `develop`, so that the code only arm64
+`audit` checks the GPU module on both
+architectures. `lint` runs on both, on `develop`, so that the code only arm64
 compiles, such as its CPU check, is linted too; each architecture keeps its
-own clang-tidy cache, and only amd64 checks the target graph, of which
-arm64's is a part. `conventions` and the other jobs run on amd64 only.
+own clang-tidy cache, and only amd64 checks the target graph, which is
+the same on arm64. `conventions` and the other jobs run on amd64 only.
 
 Every job of the workflows sets `timeout-minutes`, its usual duration (a
 cold compiler cache included) with margin, so that a hang ends the job
@@ -471,7 +480,7 @@ under its unexpanded name, such as `build-debug (${{ matrix.arch }})` or
 documentation, so a ruleset that named `build-debug (amd64)` or
 `lint (amd64)` would wait on it forever. `gate` runs on
 every pull request, after `changes`, `image`, the build and sanitizer
-jobs and `lint`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
+jobs, `lint` and `penumbra`, whatever they did, and `python3 -m forge ci --gate` passes when each passed
 or was skipped and fails when one failed or was cancelled.
 
 Each build job keeps its preset's ccache between runs, with
@@ -500,8 +509,8 @@ ccache per preset and architecture, the size of one build
   (`refs/pull/<n>/merge`), since only that pull request restores them.
 
 `develop` then holds eleven ccaches, five presets on two architectures and
-the coverage job's on amd64, about 1 GB in all, and a pull request five,
-about half that, beside clang-tidy's.
+the coverage job's on amd64, about 1 GB in all, and a pull request four
+(debug, asan, tsan and rtsan on amd64), about a third of that, beside clang-tidy's.
 
 A pull request runs only the jobs its changes need, by the kinds of files it
 changes (`forge/changes.py`):
@@ -510,13 +519,15 @@ changes (`forge/changes.py`):
 | --- | --- |
 | Documentation only: Markdown files and `docs/` | none |
 | Python of `forge/`, `checks/` and `.githooks/`, the clang-query rules, workflows other than `ci.yml` | `lint` |
-| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread` and `lint`, on amd64 |
+| penumbra: `apps/penumbra/` and `forge/penumbra.py` | `lint` and `penumbra` |
+| Anything else: the C++ code and what builds it, `ci.yml`, and the Python the build jobs run (forge's command line, the audits, the module check and the compiler caches' upkeep, with every module they import) | `build-debug`, `sanitize-address`, `sanitize-thread`, `sanitize-realtime` and `lint`, on amd64 |
 
 `build-release`, and every job on arm64, run on every push to `develop` and
 on dispatched runs, not on pull requests.
-`sanitize-realtime`, the RTSan build, is not a required check: it runs on
-every push to `develop`, not on pull requests. Nor is `coverage`, which runs
-on every push to `develop` and on dispatched runs, never on pull requests,
+`sanitize-realtime`, the RTSan build, runs on pull requests too, and `gate`
+needs it: a C++ change may make a nonblocking function block at run time,
+which only this build sees. `coverage` is not a required check: it runs on
+every push to `develop` and on dispatched runs, never on pull requests,
 and fails only when the build or a test does: it writes the coverage per
 module to the job's summary and keeps the HTML report as the
 `coverage-report` artifact of the run. Nor is `bench`, which runs on the
@@ -610,7 +621,8 @@ clang-query, the hooks and CI.
   conversions are errors: write an explicit `static_cast`.
 - Test builds abort on signed and unsigned overflow, implicit conversion,
   shift, divide-by-zero and float-cast overflow. Intentional overflow (RNG,
-  hashing) uses the wrapping arithmetic helpers (add, sub, mul, shl) only.
+  hashing) uses the wrapping arithmetic helpers of
+  `include/umbra/core/wrapping.h` only.
 - `bool` parameters and `bool` members are forbidden (including
   `std::optional<bool>`, `std::vector<bool>` and `std::bitset` used as flags).
   Use an `enum class` with an explicit underlying type.
@@ -638,6 +650,35 @@ clang-query, the hooks and CI.
   time, so a signal may lengthen it
   ([0033](docs/adr/0033-diagnostic-signals-are-handled-in-process.md)).
 
+#### Invariants
+
+Review checks these rules; no tool does
+([0059](docs/adr/0059-invariants-no-type-expresses-are-asserted.md)).
+
+- An invariant that no type expresses, and whose violation would corrupt
+  state silently, gets an `UMBRA_ASSERT(condition, "why it always holds")`
+  from the safety header, where it lives: the sentence says why the
+  condition holds, not what it is. A broken one writes its line on stderr
+  and aborts, in every build, so that the crash report shows it.
+- In practice that means:
+  1. invariants between structures: the passes a ledger holds and the
+     render nodes that hold them, a film and the write or send that reads
+     it;
+  2. the transitions of a state machine, such as `Member::State`,
+     `FrameFeeds`' `Due` and `FilmRelease`;
+  3. what a caller owes a module that the compiler cannot see, such as
+     `Members::Begin` before the first `Next`;
+  4. the arithmetic of passes and films: ranges sorted and disjoint, a
+     chunk within its film, counts that add up.
+- Not for input or failures of the system (bytes from the network, files,
+  OpenUSD), which stay `std::expected`, and not on every function, where
+  an assertion would restate the signature.
+- The hot path uses `UMBRA_DEBUG_ASSERT`, compiled out of Release builds
+  ([0003](docs/adr/0003-no-allocations-on-the-hot-path.md)); it may stand
+  in a nonblocking function.
+- An exhaustive `switch` ends with `UMBRA_UNREACHABLE("why")` rather than
+  a return no value reaches.
+
 #### Style and lint
 
 C++ follows the
@@ -645,7 +686,8 @@ C++ follows the
 and Python follows the
 [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).
 Where this document is stricter (C++23, the safety rules above, the extra
-clang-tidy families and the function limits below), this document wins.
+clang-tidy families and the function limits below) or different
+(`#pragma once` below), this document wins.
 
 - Formatting is clang-format with Google style; pointers bind to the type
   (`int* p`), as in Google style.
@@ -662,6 +704,15 @@ clang-tidy families and the function limits below), this document wins.
   the cache lives, and CI keeps it between runs.
 - Google naming: `CamelCase` types and functions, `lower_case` variables,
   trailing underscore for class members, `kConstants`, `UMBRA_` macros.
+- Every header, device code's `.cuh` included, is included once by
+  `#pragma once`, its first directive, right after the SPDX header and the
+  description block; never by an include guard. This departs from Google
+  style: a guard's name is one more thing to invent, keep unique and rename
+  when the file moves, and umbra builds with clang only (nvcc's host
+  compiler too), whose `#pragma once` is safe in a tree that never reaches
+  a header by two paths. `checks/pragma_once.py`, among the shared
+  validators, fails a header without it or with a guard, and clang-tidy's
+  `portability-avoid-pragma-once` is off.
 - Functions are limited to 40 lines, 30 statements, 8 branches, nesting depth
   3, 5 parameters, 12 variables and cognitive complexity 15.
 - Every `NOLINT` names the check and gives a reason, for example
@@ -673,8 +724,8 @@ clang-tidy families and the function limits below), this document wins.
 - The namespace matches the directory: `umbra::<module>` in
   `include/umbra/<module>/`, `src/<module>/` and `tests/<module>/`
   (`umbra::ext::<dep>` for bridges), or a namespace nested in it.
-- Python (`checks/`, `forge/` and the extensionless scripts in
-  `.githooks/`) is enforced like C++: [Pyink](https://github.com/google/pyink)
+- Python (`checks/`, `forge/`, `apps/penumbra/` and the extensionless
+  scripts in `.githooks/`) is enforced like C++: [Pyink](https://github.com/google/pyink)
   formats it (80 columns, 4-space indent, configured in `pyproject.toml`),
   isort orders the imports (`profile = "google"`), and pylint lints it with
   Google's unmodified `pylintrc` (`.pylintrc`). The versions are pinned in
@@ -706,9 +757,18 @@ clang-tidy families and the function limits below), this document wins.
 
 #### Modules
 
-- Each module is an isolated static CMake library that sees only the headers
-  of the modules it explicitly depends on. The module graph must be acyclic;
-  CI checks it.
+- Each module is a static CMake library that sees its own headers and those
+  of the modules it depends on. It links them publicly, so it also sees,
+  through them, the headers of their dependencies; include only the headers
+  of the modules it names in `DEPENDS`, which review checks.
+- The module graph must be acyclic, and no module may reach a target the
+  rules of `docs/architecture.md` (*Level 1*) keep it apart from: no
+  OpenUSD below the render delegate, no bridge under `device`, no Hydra in
+  the coordinator, `remote` or `resume`, and no edge between `delegate` and
+  `remote`. `python3 -m forge lint --only modules` checks both, and
+  CI runs it; its table of rules is `APART` in `forge/modules.py`. It also
+  fails when a target other than a test or a benchmark reaches a
+  test-support library (see [Testing policy](#testing-policy)).
 - Each module has a short README stating its single responsibility.
 
 #### Licensing
@@ -874,6 +934,22 @@ double focus_distance = 0.0;
 
 - Tests use GoogleTest through CTest and exercise the **public interface** of
   a module only, never generated headers or internal plumbing.
+- **No code in `src/`, `include/` or `apps/` exists only to support the
+  tests.** A test double, a fixture or a helper the tests share lives under
+  `tests/`; a function or type that no production code calls is either
+  called by production code, or deleted with its tests. When production
+  computes something another way than such a function, production calls
+  the function if it duplicates it, and otherwise the tests check the way
+  production computes it; production never changes its behaviour only to
+  give a function a caller.
+  Test support that the tests of several modules or the benchmarks share is
+  a static library of `tests/<module>/`, `umbra_<module>_test_support`
+  (`umbra_add_test_support` in `cmake/UmbraModules.cmake`), linked by the
+  test and benchmark targets that need it, such as cluster's transport in
+  memory (`tests/cluster/in_memory_transport.h`); support that one test
+  executable compiles in, such as `tests/delegate/stage_render.h`, stays
+  beside its tests. `python3 -m forge lint --only modules` fails when any
+  other target reaches a test-support library.
 - A pull request that adds major new functionality adds tests of it to the
   automated suite, in the same pull request, whatever the module: rendering,
   the network, the command line or files. A smaller change adds tests when
@@ -894,8 +970,19 @@ double focus_distance = 0.0;
 - Test bodies follow the same lint rules, except the function-size limit and
   cognitive complexity.
 - Tests cover the libraries of `src/`. The umbra program of `apps/umbra/`
-  only glues what they offer together, so it has no unit tests, and no
-  benchmarks of its own parts. What only the glue does, the fork of
+  mostly glues what they offer together, so it has no benchmarks of its own
+  parts, and unit tests only of the parts it owns beyond the glue: how it
+  presents the diagnostics the libraries report through `core`
+  (docs/adr/0061-core-reports-diagnostics-the-app-presents-them.md), its
+  log and progress outputs on stderr, built as the library
+  `umbra_app_diagnostics` and tested in `tests/umbra/`
+  (`umbra_app_tests`), and its CPU check, which `tests/cpu_check/`
+  (`umbra_cpu_check_tests`) checks on the features of CPUs other than the
+  host's, which no run of the executable can reach. A library's test that
+  checks what it logs or reports installs the sinks of
+  `tests/core/diagnostics_capture.h`, since `core` writes nothing without a
+  sink.
+  What only the glue does, the fork of
   `umbra render`'s render node, the signals, the command line and a
   cluster's processes finding each other, is tested end to end, against
   the built executable, by `tests/end_to_end/` (`umbra_end_to_end_tests`):
@@ -904,8 +991,17 @@ double focus_distance = 0.0;
   (`USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`), and reads back the files it
   wrote. A test that needs mDNS takes the first interface with IPv4
   multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one.
+- penumbra (`apps/penumbra/`) is an application of its own, in Python, and
+  has tests of its own: unittest modules `*_test.py` in
+  `apps/penumbra/tests/`, which `python3 -m forge check --penumbra` runs
+  against its pinned dependencies, installed in
+  `build/penumbra/site-packages`, and CI's `penumbra` job runs on every
+  pull request that changes it.
 - Infrastructure (hooks, checks, forge, workflows, CMake, Dockerfiles) has
-  no tests; it is validated by use.
+  no tests; it is validated by use. The exception is a validator of
+  `checks/` whose rule a test pins down: its unittest module sits beside
+  it, `checks/<validator>_test.py`, and `python3 -m forge lint` runs every
+  such module.
 - Tests run in the debug, release, asan, tsan and rtsan presets, both
   locally and in CI, but for the labelled ones below.
 - Tests that need a GPU carry the CTest label `gpu` (`umbra_add_test(...
@@ -944,7 +1040,7 @@ slower number never does.
 - A case times a public seam, as a test does, and leaves the hot path as it
   is (docs/adr/0003-no-allocations-on-the-hot-path.md): it allocates and
   commits before its timed loop, and times around `Commit`, `Render` or
-  `MergeFilms`. Its file opens with a description that says what it
+  `TakeFilms`. Its file opens with a description that says what it
   measures and why that stands for a real render.
 - `benchmarks/fixtures/scenes.h` (`umbra::fixtures`) builds seeded
   synthetic scenes, each a change set with a camera: a plane, a cloud of
@@ -1036,7 +1132,7 @@ they add no timer.
   deleted after it.
 - A scene's cases are `macro/<scene>/<cpu|gpu>/<phase>`
   (`macro/external/<scene>/...` for a production scene): `load`, `sync`,
-  `commit`, `render`, `merge`, `denoise` (when a product denoises),
+  `commit`, `render`, `denoise` (when a product denoises),
   `write` and `frame`, each phase's seconds summed over the frames of a
   run. Their counters are the millions of triangles a second of the sync
   and the commit, the bytes the devices hold after the last commit, the
@@ -1093,15 +1189,9 @@ machine, so they time the kernel's TCP path, not a network. To measure a
 real link, render on two machines with umbra itself:
 
 1. On the coordinator, `umbra render scene.usda --cluster=bench
-<<<<<<< ours
-   --devices=none --stats`, so that every pass is the render node's and
-   every byte crosses the link.
-2. On the render node, `umbra join --cluster=bench`, on the same
-=======
    --devices=none`, so that every pass is the render node's and every byte
    crosses the link.
 2. On the render node, `umbra join --cluster=bench`, on the same
->>>>>>> theirs
    network.
 3. Read the `stats.<frame>.json` files in the run directory:
    `render_nodes[]` gives the
@@ -1112,13 +1202,16 @@ real link, render on two machines with umbra itself:
 
 #### Fuzz targets
 
-The two parsers of bytes from the network, which any machine on the link
+The three parsers of bytes from the network, which any machine on the link
 can reach, have libFuzzer targets in `fuzz/`: the mDNS records
-decoder (`mdns_records_fuzzer`) and the framing and handshake of a cluster
-connection (`cluster_connection_fuzzer`). They are the one exception to the
-rules above, granted for these parsers only: they are added unrequested, and
-they call each parser through its decoding entry point even where that is a
-private header of its module (`src/cluster/handshake.h`). No other fuzz
+decoder (`mdns_records_fuzzer`), the framing and handshake of a cluster
+connection (`cluster_connection_fuzzer`), and the decoders of the messages
+of a run that cross that connection, the `Read*` functions of
+`include/umbra/remote/protocol.h` (`remote_protocol_fuzzer`). They are the
+one exception to the rules above, granted for these parsers only: they are
+added unrequested, and they call each parser through its decoding entry
+point even where that is a private header of its module
+(`src/cluster/handshake.h`). No other fuzz
 target is added, and no other parser gets unit tests. `fuzz/fuzz.h` explains
 what a target checks.
 
@@ -1143,8 +1236,10 @@ what a target checks.
   OSS-Fuzz's runner image, whose C library is older than the toolchain
   image's. A crash fails the job; its input is an artifact of the run.
 - ClusterFuzzLite's build runs `.clusterfuzzlite/build.sh`, which runs
-  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath and
-  mdns from their submodules' sources, then the targets with the compiler,
+  `python3 -m forge fuzz --oss-fuzz` in that image: it builds Imath, mdns
+  and the header-only OpenQMC, which the run's messages reach through the
+  films' sampler, from their submodules' sources, then the targets with the
+  compiler,
   flags and fuzzing engine that ClusterFuzzLite sets, and puts each target
   in `OUT` with its seed corpus, zipped as `<target>_seed_corpus.zip`. It
   needs the variables ClusterFuzzLite sets (`CXX`, `CXXFLAGS`,
@@ -1333,7 +1428,8 @@ request.
   `style`, `chore`, `revert`.
 - **Scope** is optional. When present it must be the name of an existing
   module (a directory directly under `src/`) or one of `deps`, `ci`,
-  `devcontainer`, `lint`.
+  `devcontainer`, `lint`, `penumbra` (`apps/penumbra/`) and `release` (the
+  release's images and assets).
 - **Description**: English (ASCII only), imperative mood, starting in
   lowercase, no trailing period.
 - **Header** at most 72 characters, followed by a blank line when there is a
@@ -1448,7 +1544,10 @@ A pull request keeps the documents in step with the code it changes:
   [docs/architecture.md](docs/architecture.md) in the same pull request. So
   does a pull request that adds an ADR changing the solution strategy.
 - When it changes what a user sees (a command, an option, a message, what
-  umbra renders), it updates the [README](README.md).
+  umbra renders), it updates the [README](README.md), or the README of
+  the command it changes: [apps/umbra/README.md](apps/umbra/README.md)
+  for how umbra is used, and
+  [apps/penumbra/README.md](apps/penumbra/README.md) for penumbra.
 - When it changes how umbra is developed (a forge command, a hook, a CI
   job, a rule), it updates this document.
 - A module's README follows its module.
@@ -1471,12 +1570,21 @@ changes bump the minor version until then; see
 The protocol between a coordinator and its render nodes is internal to a build
 of umbra: every machine of a cluster runs the same build, since two builds
 may compute a sample pass differently
-([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). A change to
-its frames, messages or payloads is therefore not a breaking change, before
-1.0.0 or after. Its version (`kProtocolVersion` in
-`include/umbra/cluster/message.h`), 2 since render nodes open the stage
-themselves ([ADR 0037](docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md)),
-changes only when no message of a run crosses unchanged.
+([ADR 0031](docs/adr/0031-a-cluster-runs-one-build-of-umbra.md)). It has
+no version of its own: the handshake compares the two ends' builds alone
+([ADR 0057](docs/adr/0057-the-protocol-has-no-version-of-its-own.md)). A
+change to its messages or payloads is therefore not a breaking change,
+before 1.0.0 or after, and takes nothing but a new build.
+
+A few formats outlive a build, read by another build or by another
+program; they are listed in
+[docs/architecture.md](docs/architecture.md#formats-that-outlive-a-build).
+The greeting's layout and the mDNS service type and TXT key do not
+change without an ADR of their own. The stats file and the line of
+`umbra render --dry-run` carry a `schema` field: adding a field keeps it;
+renaming or removing one, or changing what it holds, bumps it, and the
+change is breaking. The run directory's file names change only with
+penumbra, which reads them, in the same pull request.
 
 ### Versioning and releases
 
@@ -1504,7 +1612,8 @@ To cut a release:
    The first release is 0.1.0.
 2. Create `release/X.Y.Z` from `develop`.
 3. Set the CMake project version to `X.Y.Z`
-   (`project(umbra VERSION X.Y.Z ...)`).
+   (`project(umbra VERSION X.Y.Z ...)`), and penumbra's, which is umbra's
+   (`__version__` in `apps/penumbra/penumbra/__init__.py`).
 4. Run `git cliff --bump --unreleased --strip all` and paste the dated
    `## [X.Y.Z] - YYYY-MM-DD` section it drafts into
    [CHANGELOG.md](CHANGELOG.md), right below `## [Unreleased]`, in
@@ -1515,15 +1624,21 @@ To cut a release:
    version, that `vX.Y.Z` is not tagged yet, that the changelog has a dated
    section for it, and that every existing release tag is signed. The CI
    `release-image` jobs, one per architecture, each build the release image,
-   `docker/release.Dockerfile`, natively, without publishing it, and
+   `docker/umbra.Dockerfile`, natively, without publishing it, and
    `python3 -m forge release --image` checks that it runs as UID 65532, which
    owns `/work`, with no shell and no package manager, with the GPU module
-   on amd64 and without one on arm64, and runs
+   on both architectures, and runs
    `umbra version --build-options`, `umbra devices` and `umbra render` in
    it, without a GPU. Each job then writes what the GitHub Release can carry
    without publishing, its image's SBOM and the release notes, with
    `python3 -m forge release --assets`, and keeps them as the run's
-   `release-assets-<arch>` artifact.
+   `release-assets-<arch>` artifact. Each job also builds penumbra's wheel
+   (`python3 -m forge release --wheel`) and, from it, the penumbra image,
+   `docker/penumbra.Dockerfile`; `python3 -m forge release --penumbra-image`
+   checks that it runs as UID 65532 from `/var/lib/penumbra`, that penumbra
+   is of the CMake project version, and that the engine, the agent and
+   podman start in it, and `python3 -m forge release --penumbra-sbom`
+   writes its SBOM, kept with the wheel among the assets.
 6. Once CI passes, merge the pull request with **Create a merge commit**.
    Then create the signed annotated tag `vX.Y.Z` on that merge commit of
    `main` (`git tag -s`) and push the tag.
@@ -1552,12 +1667,17 @@ job joins the two platform images, by the digests their build provenances
 attest, into a manifest list (`python3 -m forge release --index`), pushes it
 by digest, signs it and attests its build provenance, and only then tags it
 `X.Y.Z`, `X.Y`, `X` and `latest`, and verifies the signature of each tag
-and of each platform image. Last, `python3 -m forge release --github`, in the
+and of each platform image. Beside them, the `penumbra` job builds
+penumbra's wheel and, from it, the penumbra image for both architectures in
+one build (the arm64 one under QEMU, since it compiles nothing), pushes its
+index to `ghcr.io/<owner>/penumbra` by digest, checks it, writes its SBOM,
+signs and attests it, and tags it as umbra's. Last, `python3 -m forge release --github`, in the
 only job that may write the repository's contents, creates the GitHub
 Release of the tag: its notes are the version's section of the changelog,
 and its assets the Sigstore bundles of the build provenance and of the
 signature of the manifest list and of each platform image, and the SBOM of
-each platform image, gathered by `python3 -m forge release --assets`. The
+each platform image, then the penumbra image's and penumbra's wheel,
+gathered by `python3 -m forge release --assets`. The
 README's
 [Verify the image](README.md#verify-the-image) section shows how to verify
 them.
@@ -1566,9 +1686,11 @@ Hotfixes follow the same steps from `main` with `hotfix/X.Y.Z`.
 
 ### Symbolizing a crash report or the thread stacks
 
-A crash report (see [When umbra crashes](README.md#when-umbra-crashes)), and
-the thread stacks of SIGUSR1 and Ctrl+\ (see [Where umbra is
-working](README.md#where-umbra-is-working)), give each frame as
+A crash report (see
+[When umbra crashes](apps/umbra/README.md#when-umbra-crashes)), and the
+thread stacks of SIGUSR1 and Ctrl+\ (see
+[Where umbra is working](apps/umbra/README.md#where-umbra-is-working)),
+give each frame as
 `(<object>+<offset>)`, the offset in the object's own addresses, followed by
 the function, which umbra reads from the object's symbol table as it writes
 the report (`docs/adr/0034-stack-reports-name-their-functions.md`), without

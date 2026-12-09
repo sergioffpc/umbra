@@ -21,6 +21,7 @@ umbra_add_test(
   losses_test.cc
   pass_ledger_test.cc
   product_progress_test.cc
+  layer_registry.cc
   "${PROJECT_SOURCE_DIR}/tests/delegate/stage_render.cc"
   DEPENDS
   cluster
@@ -36,8 +37,18 @@ umbra_add_test(
   remote
   render
   resume)
-# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer.
+# The render nodes the tests play run over cluster's transport in memory,
+# and send their films whole.
+target_link_libraries(umbra_coordinator_tests PRIVATE
+                      umbra_cluster_test_support umbra_core_test_support
+                      umbra_remote_test_support)
+# OpenUSD's Work, whose concurrency the harness limits under ThreadSanitizer,
+# and Sdf, whose layer registry shows the coordinator closed its stage: the
+# one source that reads it includes OpenUSD's headers, and so is built as
+# the bridge is, with exceptions and RTTI.
 find_package(pxr CONFIG REQUIRED)
-target_link_libraries(umbra_coordinator_tests PRIVATE work)
+target_link_libraries(umbra_coordinator_tests PRIVATE sdf work)
+set_source_files_properties(layer_registry.cc PROPERTIES COMPILE_OPTIONS
+                                                         "-fexceptions;-frtti")
 target_include_directories(umbra_coordinator_tests PRIVATE
                            "${PROJECT_SOURCE_DIR}/tests/delegate")

@@ -7,8 +7,7 @@
 // off. What denoising is, and why umbra's runs as it does, is in
 // include/umbra/render/denoiser.h.
 
-#ifndef UMBRA_EXT_OIDN_OIDN_H_
-#define UMBRA_EXT_OIDN_OIDN_H_
+#pragma once
 
 #include <expected>
 
@@ -20,7 +19,7 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::ext::oidn {
 
 // Initializes Open Image Denoise for the process: logs its version at debug.
-// Call it once at startup, after core::ConfigureLogging. It creates no
+// Call it once at startup, after core::SetLogSink. It creates no
 // device: the render delegate creates one only for a product that has a
 // denoised var. It cannot fail; the result keeps the bridges'
 // common signature.
@@ -29,5 +28,3 @@ namespace umbra::ext::oidn {
 }  // namespace umbra::ext::oidn
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OIDN_OIDN_H_

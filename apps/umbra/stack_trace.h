@@ -55,8 +55,7 @@
 // first lookup, the unwinder's first walk) is done beforehand, by
 // PrepareStackTraces.
 
-#ifndef UMBRA_APPS_UMBRA_STACK_TRACE_H_
-#define UMBRA_APPS_UMBRA_STACK_TRACE_H_
+#pragma once
 
 // dl_find_object is glibc's, ucontext_t POSIX's.
 #include <dlfcn.h>
@@ -190,7 +189,7 @@ class ObjectList {
 // Called by each report's installer; calling it again is harmless.
 void PrepareStackTraces();
 
-// The version, build type and CPU, "0.1.0 (Debug, apple-m2)", as the
+// The version, build type and CPU, "0.1.0 (Debug, x86-64-v3)", as the
 // start block of a render shows them; empty until PrepareStackTraces.
 std::string_view VersionText();
 
@@ -218,5 +217,3 @@ void RaiseDefault(int signal);
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_STACK_TRACE_H_

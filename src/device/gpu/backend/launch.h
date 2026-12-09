@@ -9,8 +9,7 @@
 // passes; OptiX copies it into the programs' constant memory. See
 // pipeline.h for how a launch runs the programs.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
-#define UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_
+#pragma once
 
 #include <optix_types.h>
 
@@ -79,12 +78,12 @@ struct LaunchParams {
   device::PixelWindow window;
   // The passes of the batch: each pixel draws one sample per pass.
   device::PassBatch passes{};
-  // The passes the film holds before the batch: n of its running means.
+  // The passes the film holds before the batch: 0 when it holds none, and
+  // its pixels' counts are then 0 whatever the count plane holds (see
+  // AccumulatePixel in include/umbra/device/film.h).
   std::uint64_t rendered = 0;
 };
 
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_LAUNCH_H_

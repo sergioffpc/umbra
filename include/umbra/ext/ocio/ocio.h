@@ -88,8 +88,7 @@
 //   international programme exchange", Recommendation BT.709; the Rec.709
 //   primaries.
 
-#ifndef UMBRA_EXT_OCIO_OCIO_H_
-#define UMBRA_EXT_OCIO_OCIO_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 
@@ -108,7 +107,7 @@ namespace umbra::ext::ocio {
 // Initializes OpenColorIO for the process: routes its messages into umbra's
 // log at the ocio component's threshold, loads and validates the config, and
 // logs the versions at debug. Call it once at startup, after
-// core::ConfigureLogging. Fails with kUnavailable when the config cannot be
+// core::SetLogSink. Fails with kUnavailable when the config cannot be
 // loaded or is invalid.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
@@ -155,5 +154,3 @@ struct ConfigText {
 }  // namespace umbra::ext::ocio
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OCIO_OCIO_H_

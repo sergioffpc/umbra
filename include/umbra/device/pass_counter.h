@@ -35,8 +35,7 @@
 // and counts it into the product's progress. Traced or not, the log counts
 // the passes, and the time a feed kept the device waiting.
 
-#ifndef UMBRA_DEVICE_PASS_COUNTER_H_
-#define UMBRA_DEVICE_PASS_COUNTER_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -145,6 +144,16 @@ class PassFeed {
 // take their batches from the blocks the coordinator hands out
 // (include/umbra/coordinator/pass_ledger.h).
 //
+// In a distributed render, its two halves serve two users: the
+// coordinator's ledger takes blocks from its count (Take) and never runs
+// ForEachBatch, while a render node's devices run ForEachBatch over a feed
+// and never touch the count. They stay one type because the devices' tests
+// and benchmarks render a product with no render node and no coordinator,
+// each device taking its batches from the count through the same
+// ForEachBatch a render node's devices run, so that what they check and
+// measure is the loop of a real render; split in two, each of them would
+// need a feed standing in for the count.
+//
 // A product a resumed run takes up from its checkpoint
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) holds some of its
 // passes already, in the checkpoint's film, and its counter hands out only
@@ -176,10 +185,6 @@ class PassCounter {
 
   // The number of passes: the product's samples per pixel.
   [[nodiscard]] std::uint32_t count() const { return count_; }
-
-  // Whether its devices take their batches from a feed rather than from
-  // its own count: on a render node.
-  [[nodiscard]] bool IsFed() const { return feed_ != nullptr; }
 
   // The passes taken: at most count(). It may grow while it is read, as
   // other threads take passes.
@@ -408,5 +413,3 @@ class PassCounter {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PASS_COUNTER_H_

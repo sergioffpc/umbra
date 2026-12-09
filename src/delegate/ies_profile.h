@@ -53,8 +53,7 @@
 //   (third_party/OpenUSD/pxr/imaging/plugin/hdEmbree/pxrIES/ies.cpp); the
 //   power is pxrIES's pxr_extra_process (pxrIES.cpp).
 
-#ifndef UMBRA_DELEGATE_IES_PROFILE_H_
-#define UMBRA_DELEGATE_IES_PROFILE_H_
+#pragma once
 
 #include <expected>
 #include <string>
@@ -87,5 +86,3 @@ struct ReadProfile {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_IES_PROFILE_H_

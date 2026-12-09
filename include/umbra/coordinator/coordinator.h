@@ -3,9 +3,12 @@
 //
 // The coordinator of a distributed render: what orchestrates it, with no
 // devices, no sync and no scene of its own. It reads the render settings
-// without Hydra, hands out the sample passes of each product frame to the
-// render nodes that ask, folds the partial films they send back into one
-// film per product frame, denoises and writes the products. The render
+// without Hydra, of every frame at the start, with the stage's identity,
+// and then closes the stage, before any render node is sent the run, so
+// that its composed scene never sits in memory beside a render node's. It
+// hands out the sample passes of each product frame to the render nodes
+// that ask, folds the partial films they send back into one film per
+// product frame, denoises and writes the products. The render
 // nodes open the stage themselves and render on their devices
 // (include/umbra/remote/render_node.h); the messages between them are in
 // include/umbra/remote/protocol.h.
@@ -17,14 +20,14 @@
 // on. It then joins (kJoin) with the identity of the stage it opened: the
 // digest of each layer it used, and of its color configuration
 // (include/umbra/render/stage_identity.h). The coordinator computed its own
-// as it opened the stage, and accepts the render node (kAccepted) only when
-// the two are the same; otherwise the render node would render another
-// scene, and a film of its passes folded with the others' would be an
-// image of neither. So it refuses it (kRefused), saying what differs, warns
-// naming the render node and the difference, and closes its connection. A
-// render node that cannot open the stage leaves (kLeave), saying why,
-// which the coordinator warns of as of a refusal. One of another build or
-// protocol version is refused before, by the greetings
+// as it read the stage, payloads loaded, before closing it, and accepts the
+// render node (kAccepted) only when the two are the same; otherwise the render
+// node would render another scene, and a film of its passes folded with the
+// others' would be an image of neither. So it refuses it (kRefused), saying
+// what differs, warns naming the render node and the difference, and closes its
+// connection. A render node that cannot open the stage leaves (kLeave), saying
+// why, which the coordinator warns of as of a refusal. One of another build is
+// refused before, by the greetings
 // (include/umbra/cluster/transport.h). An accepted render node is
 // announced the current frame (kFrame), which it syncs straight from the
 // load, commits, and asks for passes of, as every other render node does.
@@ -74,10 +77,11 @@
 // first block of one pass per device that fit the frame, as its kCommitted
 // says, which every such device starts on at once.
 //
-// Folding films. A partial film holds, per var, the running mean of the
-// passes of its ranges, and a pass computes the same on any device, so
-// folding the films into the product frame's film as they arrive, each
-// weighted by its passes, gives the mean of every pass rendered, the image
+// Folding films. A partial film holds, per pixel, its count of samples and,
+// per var, the running mean of the passes of its ranges, and a pass
+// computes the same on any device, so folding the films into the product
+// frame's film as they arrive, each pixel weighted by its counts, gives
+// the mean of every pass rendered, the image
 // one render node rendering every pass gives, up to the rounding of the
 // merge, in any order. Each
 // product holds two films for the run, reserved at its start for the
@@ -127,8 +131,11 @@
 //
 // Losses and leaving. A render node is lost when its connection closes or
 // fails, when it is silent for kSilence (include/umbra/remote/liveness.h),
-// the coordinator sending each a heartbeat every second, when a send to it
-// makes no progress for kSilence. Its films are not watched: a render node
+// the coordinator sending each a heartbeat every second from a thread of
+// its own, whatever the rest of it is doing, when a send to it makes no
+// progress for kSilence, and when a message of it does not decode or a film
+// of it does not fit its product, of which it warns: a malformed message
+// costs its sender, not the run. Its films are not watched: a render node
 // heard is alive, a device that fails makes it leave, and one slow to
 // render, a first pass longer than any bound included, is waited for. Its
 // connection is closed, and every
@@ -168,8 +175,7 @@
 //      ├──cancel──► kEnd, close ─► checkpoint deleted
 //      └──last render node lost, no cluster──► checkpoint ─► error
 
-#ifndef UMBRA_COORDINATOR_COORDINATOR_H_
-#define UMBRA_COORDINATOR_COORDINATOR_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -369,12 +375,6 @@ struct RunFigures {
   render::CheckpointStatistics checkpoints;
 };
 
-// The identity of the stage of the file `scene`, opened as Coordinate opens
-// it, which a render node's must match to take part in its run. Fails as
-// opening the stage does, and when a layer cannot be read.
-[[nodiscard]] std::expected<render::StageIdentity, core::Error> StageIdentityOf(
-    const std::string& scene);
-
 // Runs `request`'s render with the render nodes that connect to `listener`:
 // opens the stage as a render node does and computes its identity, reads
 // the settings at every frame and reserves the products' films, logging the
@@ -391,7 +391,12 @@ struct RunFigures {
 // fails, as Checkpoints, suspend, cancel and resume above says. A run
 // whose frame cannot be denoised or written fails with that error as soon
 // as the write fails, the frame after it given up, and writes the
-// checkpoint of the frame that failed first, so that it resumes there.
+// checkpoint of the frame that failed first, so that it resumes there. A
+// frame whose render data fits no device of any render node in the run,
+// every one of which committed it and sat it out, fails the run with
+// kResourceExhausted naming the frame, rather than wait for passes no
+// render node asks for; a render node still joining puts the failure off,
+// since it may fit the frame.
 // `clock` times the films' rates and costs, the render nodes' liveness and
 // the checkpoints' interval. Logs at debug each render node's T as it
 // changes, and at
@@ -401,9 +406,8 @@ struct RunFigures {
 // settings, as ProductsOf (include/umbra/coordinator/products.h) fails,
 // with kOutOfRange when the films cannot be reserved, with kUnavailable
 // when the listener fails, the last render node is lost or leaves without
-// a cluster, the render node awaited without one is gone before it joined
-// (RunRequest::awaited), or an accepted render node sends a malformed message
-// or a film that does not fit its product, with kFailedPrecondition, and
+// a cluster, or the render node awaited without one is gone before it
+// joined (RunRequest::awaited), with kFailedPrecondition, and
 // that alone, when the checkpoint to resume from cannot be resumed ("the
 // checkpoint cannot be resumed: <why>"): it cannot be read, is not of this
 // run, or its products are not the scene's; and with the denoise's, a
@@ -415,5 +419,3 @@ struct RunFigures {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_COORDINATOR_H_

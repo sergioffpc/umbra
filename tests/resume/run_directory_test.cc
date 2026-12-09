@@ -189,11 +189,11 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .data_size = {1, 1},
       .samples_per_pixel = 4,
       .ranges = {{.first = 0, .end = 2}},
+      .samples = {2.0F},
       .vars = {{.name = "color", .channels = 1, .means = {0.5F}}},
   };
-  const std::array<render::CheckpointFrame, 1> frames = {{
-      {.frame = 1001.0, .products = {product}, .files = {}},
-  }};
+  const render::CheckpointFrame frame{
+      .frame = 1001.0, .products = {product}, .files = {}};
   const CheckpointIdentity identity{
       .umbra = "1.4.0",
       .commit = "8bf805a",
@@ -202,7 +202,7 @@ TEST(RunDirectoryTest, ADirectoryWithACheckpointResumes) {
       .layers = {},
   };
   ASSERT_TRUE(
-      WriteCheckpoint(checkpoint.string(), identity, frames).has_value());
+      WriteCheckpoint(checkpoint.string(), identity, frame).has_value());
   // The frames written before the checkpoint stay beside it.
   WriteFile(scratch.path() / "beauty.1000.exr");
 

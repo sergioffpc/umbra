@@ -6,11 +6,14 @@
 // The film, its planes and how pixels accumulate are explained in
 // include/umbra/device/film.h.
 //
-// 1. Refuse a product with more vars than a FilmLayout holds planes.
-// 2. Count the data window's pixels, w·h, 0 for an empty window.
-// 3. Lay the planes out in the order of the vars, each starting where the
-//    one before ends and taking w·h·c floats; their total is the film's
-//    size.
+// 1. Refuse a product with more vars than a FilmLayout holds planes, with a
+//    var of ranked entries, which no fold takes yet, or with more samples
+//    per pixel than a count holds.
+// 2. Count the data window's pixels, w·h, 0 for an empty window: the count
+//    plane's floats, which start the film.
+// 3. Lay the vars' planes out after it, in the order of the vars, each
+//    starting where the one before ends and taking w·h·c floats; their
+//    total is the film's size.
 
 #include "umbra/device/film.h"
 
@@ -24,7 +27,10 @@
 namespace umbra::device {
 
 std::optional<FilmLayout> PlanFilm(const FrameParameters& frame) {
-  if (frame.vars.size() > kMaxFilmPlanes) {
+  if (frame.vars.size() > kMaxFilmPlanes ||
+      frame.samples_per_pixel > kMostSamplesCounted ||
+      std::ranges::contains(frame.vars, FoldKind::kRankedEntries,
+                            &FilmVar::fold)) {
     return std::nullopt;
   }
   const PixelWindow& window = frame.image.window;
@@ -32,11 +38,14 @@ std::optional<FilmLayout> PlanFilm(const FrameParameters& frame) {
       static_cast<std::uint64_t>(std::max(window.width(), 0)) *
       static_cast<std::uint64_t>(std::max(window.height(), 0));
   FilmLayout layout;
+  layout.pixels = pixels;
+  layout.floats = pixels;
   for (const FilmVar& var : frame.vars) {
     layout.storage.at(layout.count) = {
         .offset = layout.floats,
         .channels = var.channels,
         .source = var.source,
+        .fold = var.fold,
     };
     ++layout.count;
     layout.floats += pixels * var.channels;

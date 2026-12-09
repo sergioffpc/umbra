@@ -9,18 +9,23 @@
 //
 // Checks ReadCpuNodes on a sysfs and procfs tree of the test's own: the
 // model comes from the model name line, or on arm64 from the implementer and
-// part numbers, and a cache whose size sysfs omits has size 0, unknown.
+// part numbers, and a cache whose size sysfs omits has size 0, unknown;
+// and a node directory that cannot be read fails the read, rather than
+// ending in an exception or a machine of fewer nodes than it has.
 
 #include "umbra/core/cpu_topology.h"
 
 #include <gtest/gtest.h>
 
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "umbra/core/error.h"
 
 namespace umbra::core {
 namespace {
@@ -79,7 +84,11 @@ class FakeMachine {
     return nodes.value_or(std::vector<CpuNode>{CpuNode{}}).front();
   }
 
- private:
+  // Its nodes, as ReadCpuNodes reads them, or its error.
+  [[nodiscard]] std::expected<std::vector<CpuNode>, Error> Nodes() const {
+    return ReadCpuNodes(root_);
+  }
+
   // Writes `text` to the file `path` under the root, making its directories.
   void Write(const std::string& path, std::string_view text) const {
     const std::filesystem::path file = root_ / path;
@@ -87,6 +96,7 @@ class FakeMachine {
     std::ofstream(file) << text;
   }
 
+ private:
   // The directory standing for "/".
   std::filesystem::path root_;
 };
@@ -145,6 +155,19 @@ TEST(ReadCpuNodesTest, CacheSizeIsUnknownWhenSysfsOmitsIt) {
   ASSERT_EQ(node.core_groups.front().caches.size(), 1U);
   EXPECT_EQ(node.core_groups.front().caches.front().level, 1);
   EXPECT_EQ(node.core_groups.front().caches.front().size_bytes, 0U);
+}
+
+// sysfs's node directory is there but is not a directory, so it cannot be
+// listed: the read fails, naming it, instead of taking the machine for
+// one without NUMA.
+TEST(ReadCpuNodesTest, ANodeDirectoryThatCannotBeReadFailsTheRead) {
+  const FakeMachine machine("unreadable_nodes", "processor\t: 0\n", "32K");
+  machine.Write("sys/devices/system/node", "");
+  const auto nodes = machine.Nodes();
+  ASSERT_FALSE(nodes.has_value());
+  EXPECT_EQ(nodes.error().code(), ErrorCode::kUnavailable);
+  EXPECT_TRUE(nodes.error().message().contains("sys/devices/system/node"))
+      << nodes.error().message();
 }
 
 }  // namespace

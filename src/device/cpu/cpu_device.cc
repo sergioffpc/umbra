@@ -13,18 +13,20 @@
 //    ids, copies, BVHs and the top level, and counts its figures, then adds
 //    to them the bytes it holds: its copies, its film and what Embree holds
 //    for it. On failure it drops the top level, on the arena too, whose
-//    instances may point to BVHs or copies the failed commit replaced.
+//    instances may point to BVHs or copies the failed commit replaced; out
+//    of memory (kResourceExhausted, from Embree), it drops all it holds,
+//    since it is given nothing more in the run. Out of memory outside
+//    Embree, in its own copies, is no error it can return: it is built
+//    without exceptions, so a failed allocation ends the process.
 // 2. Render makes the product's camera model from the camera it holds, plans
 //    the film's layout, then, on the arena, readies the film and the
 //    sampler's cache, copies the camera model, the layout and the data
 //    window into its render state, renders the batches of passes it takes,
 //    each over every pixel, and hands its film to the host
 //    (src/device/cpu/render.h).
-// 3. Intersect traces one ray through the top level of the last commit.
 
 #include "umbra/device/cpu/cpu_device.h"
 
-#include <Imath/ImathVec.h>
 #include <embree4/rtcore_device.h>
 
 #include <cstdint>
@@ -44,7 +46,6 @@
 #include "embree_memory.h"
 #include "held.h"
 #include "render.h"
-#include "trace.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/batch_log.h"
@@ -124,12 +125,19 @@ std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
   state.arena.Execute([&state, &render, &changes, device, &status] {
     status = internal::Commit(render.held, changes, device, state.name,
                               state.last_commit);
-    if (!status.has_value()) {
-      // The BVHs may point to copies the failed commit replaced: nothing
-      // traces them until a commit succeeds. Released on the arena, so
-      // that Embree's account counts the free.
-      render.held.top = ext::embree::Scene();
-      render.held.placements.clear();
+    if (status.has_value()) {
+      return;
+    }
+    // The BVHs may point to copies the failed commit replaced: nothing
+    // traces them until a commit succeeds. Released on the arena, so that
+    // Embree's account counts the free.
+    render.held.top = ext::embree::Scene();
+    render.held.placements.clear();
+    if (status.error().code() == ErrorCode::kResourceExhausted) {
+      // Out of memory: the device sits out the rest of the run, given
+      // nothing more (include/umbra/device/device.h), so it drops the
+      // rest of what it holds too, the top level gone first.
+      render.held = internal::Held();
     }
   });
   state.last_commit.held_bytes = internal::HeldBytes(render.held) +
@@ -173,16 +181,6 @@ std::expected<void, Error> CpuDevice::Render(
         render, frame, {.counter = &passes, .log = &batches}, film);
   });
   return status;
-}
-
-std::optional<Hit> CpuDevice::Intersect(const Ray& ray) const
-    [[clang::nonblocking]] {
-  const internal::Held& held = state_->render->held;
-  return internal::Intersect(held.top.get(), held.placements, ray);
-}
-
-Imath::V3f CpuDevice::BaseColorOf(const Hit& hit) const [[clang::nonblocking]] {
-  return internal::BaseColorOf(state_->render->held, hit);
 }
 
 }  // namespace umbra::device::cpu

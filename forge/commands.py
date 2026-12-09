@@ -26,7 +26,6 @@ import enum
 import importlib
 import os
 import pathlib
-import platform
 import shlex
 import subprocess
 import sys
@@ -67,12 +66,9 @@ CHECK_PRESETS = (
     Preset.TSAN,
     Preset.RTSAN,
 )
-# The build trees that have the GPU module: the sanitizer presets leave it out.
+# The build trees that have the GPU module, on amd64 and arm64 alike: the
+# sanitizer presets leave it out.
 GPU_PRESETS = (Preset.DEBUG, Preset.RELEASE)
-# The machines, as platform.machine() names them, whose builds have the GPU
-# module: CUDA is not built for arm64
-# (docs/adr/0029-linux-arm64-is-a-native-target.md).
-GPU_MACHINES = ("x86_64",)
 # The checks of the ELF files of a build tree, shared with the deps workflow.
 ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 
@@ -81,6 +77,7 @@ ELF_CHECKS = ("forge.no_gcc_runtime", "forge.no_libcuda")
 FUZZ_TARGETS = (
     "mdns_records_fuzzer",
     "cluster_connection_fuzzer",
+    "remote_protocol_fuzzer",
 )
 # How long fuzz runs each target by default, in seconds.
 FUZZ_SECONDS = 60
@@ -99,7 +96,8 @@ OSS_FUZZ_VARIABLES = (
 # The dependencies of the fuzz targets that fuzz --oss-fuzz builds, each
 # from SRC/deps/<name>, where .clusterfuzzlite/Dockerfile copies its
 # submodule, with the options of its configure. mdns asks for a CMake older
-# than 3.5, whose compatibility CMake 4 dropped.
+# than 3.5, whose compatibility CMake 4 dropped. OpenQMC installs its headers
+# only, with its scalar code: the fuzz build sets no -march.
 OSS_FUZZ_DEPENDENCIES = {
     "Imath": (
         "-DBUILD_SHARED_LIBS=OFF",
@@ -107,6 +105,12 @@ OSS_FUZZ_DEPENDENCIES = {
         "-DIMATH_INSTALL_PKG_CONFIG=OFF",
     ),
     "mdns": ("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DMDNS_BUILD_EXAMPLE=OFF"),
+    "openqmc": (
+        "-DOPENQMC_BUILD_TOOLS=OFF",
+        "-DOPENQMC_BUILD_TESTING=OFF",
+        "-DOPENQMC_ENABLE_BINARY=OFF",
+        "-DOPENQMC_ARCH_TYPE=Scalar",
+    ),
 }
 
 # The CTest labels of the tests that the test presets leave out: those that
@@ -214,6 +218,14 @@ class Options:
             assets, for release --index.
         github: The directory of the assets and notes that release --github
             publishes.
+        penumbra_assets: Whether release --assets writes those of the
+            penumbra image.
+        wheel: The directory that release --wheel writes penumbra's wheel
+            into.
+        penumbra_image: The penumbra image, in docker or in its registry,
+            whose contract release --penumbra-image checks.
+        penumbra_sbom: The penumbra image and the file of its SBOM, for
+            release --penumbra-sbom.
         shell: The shell whose completion script completion prints.
     """
 
@@ -271,6 +283,10 @@ class Options:
     assets_sbom: str | None = None
     index: tuple[str, ...] = ()
     github: str = ""
+    penumbra_assets: bool = False
+    wheel: str = ""
+    penumbra_image: str = ""
+    penumbra_sbom: tuple[str, ...] = ()
     shell: str = ""
 
     def with_preset(self, preset: Preset) -> "Options":
@@ -497,9 +513,14 @@ def check(options: Options = Options()) -> list[Step]:
     ]
 
 
+def check_penumbra(options: Options) -> list[Step]:
+    """Returns the step that runs penumbra's tests (forge.penumbra)."""
+    return [Call("forge.penumbra", ["--verbose"] if options.verbose else [])]
+
+
 def check_all(options: Options) -> list[Step]:
-    """Returns the steps of lint, the description check and check with each
-    preset of CHECK_PRESETS."""
+    """Returns the steps of lint, the description check, check with each
+    preset of CHECK_PRESETS, and penumbra's tests."""
     return [
         *lint(Options(verbose=options.verbose)),
         *descriptions(options),
@@ -508,6 +529,7 @@ def check_all(options: Options) -> list[Step]:
             for preset in CHECK_PRESETS
             for step in check(Options(preset=preset, verbose=options.verbose))
         ),
+        *check_penumbra(options),
     ]
 
 
@@ -516,10 +538,11 @@ def lint(options: Options) -> list[Step]:
 
     The validators shared with the git hooks (the file validators on every
     tracked file, the current branch name, the commit messages since
-    develop), the formatting, then clang-tidy, the clang-query rules, pylint,
-    actionlint and the Python embedded in the workflows: over every file, or
-    with --since over the files changed since that commit and what they
-    affect (see checks/lint.py). With --only, its one check instead.
+    develop), the validators' own tests (the unittest modules
+    ``checks/*_test.py``), the formatting, then clang-tidy, the clang-query
+    rules, pylint, actionlint and the Python embedded in the workflows: over
+    every file, or with --since over the files changed since that commit and
+    what they affect (see checks/lint.py). With --only, its one check instead.
     """
     if options.only == "descriptions":
         return descriptions(options)
@@ -528,6 +551,20 @@ def lint(options: Options) -> list[Step]:
     since = [] if options.since is None else ["--since", options.since]
     return [
         Call("checks.conventions"),
+        Program(
+            [
+                sys.executable,
+                "-m",
+                "unittest",
+                "discover",
+                "--start-directory",
+                "checks",
+                "--top-level-directory",
+                ".",
+                "--pattern",
+                "*_test.py",
+            ]
+        ),
         Call("checks.branch_name", ["--current"]),
         Call("checks.commit_message", ["--since", "develop"]),
         Call("checks.formatting", ["--check"]),
@@ -775,17 +812,14 @@ def clean_all(options: Options) -> list[Step]:
 def audit(options: Options) -> list[Step]:
     """Returns the steps that check the build tree of a preset.
 
-    The debug and release trees must have the GPU module, on the machines
-    that build it. No ELF file of the tree may need a GCC runtime, or the
-    CUDA driver unless it is a module loaded at run time.
+    The debug and release trees must have the GPU module. No ELF file of
+    the tree may need a GCC runtime, or the CUDA driver unless it is a
+    module loaded at run time.
     """
     tree = f"build/{options.preset}"
     gpu_module = [Call("forge.gpu_module", [tree])]
-    has_gpu_module = (
-        options.preset in GPU_PRESETS and platform.machine() in GPU_MACHINES
-    )
     return [
-        *(gpu_module if has_gpu_module else []),
+        *(gpu_module if options.preset in GPU_PRESETS else []),
         *(Call(module, [tree]) for module in ELF_CHECKS),
     ]
 
@@ -1056,11 +1090,28 @@ def release_image(options: Options) -> list[Step]:
 def release_assets(options: Options) -> list[Step]:
     """Returns the step that writes the GitHub Release's assets and notes."""
     files = ["--arch", options.arch] if options.arch else []
+    if options.penumbra_assets:
+        files.append("--penumbra")
     for asset in release_assets_module.ASSETS:
         source = getattr(options, ASSET_FIELDS[asset.option])
         if source:
             files += [f"--{asset.option}", source]
     return [Call("forge.release_assets", [options.assets, *files])]
+
+
+def release_wheel(options: Options) -> list[Step]:
+    """Returns the step that builds penumbra's wheel."""
+    return [Call("forge.penumbra", ["--wheel", options.wheel])]
+
+
+def release_penumbra(options: Options) -> list[Step]:
+    """Returns the step that checks the penumbra image."""
+    return [Call("forge.release_penumbra", [options.penumbra_image])]
+
+
+def release_penumbra_sbom(options: Options) -> list[Step]:
+    """Returns the step that writes the penumbra image's SBOM."""
+    return [Call("forge.penumbra_sbom", list(options.penumbra_sbom))]
 
 
 def release_index(options: Options) -> list[Step]:
@@ -1311,10 +1362,24 @@ CHECK = Command(
             ),
         ),
         Flavor(
+            "Run penumbra's tests (apps/penumbra), against its pinned"
+            " dependencies.",
+            check_penumbra,
+            "--penumbra",
+            flag=switch("--penumbra", "", "run penumbra's tests"),
+            args=(VERBOSE,),
+            details=(
+                "Installs apps/penumbra/requirements.txt, by hash, into"
+                " build/penumbra/site-packages when it changed since the last"
+                " install, then runs the unittest modules *_test.py of"
+                " apps/penumbra/tests."
+            ),
+        ),
+        Flavor(
             "Run everything before a pull request: lint, the description"
-            " check, and check with each preset: "
+            " check, check with each preset: "
             + ", ".join(CHECK_PRESETS)
-            + ".",
+            + ", and penumbra's tests.",
             check_all,
             "--all",
             flag=switch("--all", "", "run lint, descriptions and every preset"),
@@ -1459,8 +1524,9 @@ LINT = Command(
             details=(
                 "The validators are the file validators on every tracked file,"
                 " the current branch name and the commit messages since"
-                " develop; the static analysis is clang-tidy, the clang-query"
-                " rules, pylint, actionlint and the embedded Python checks."
+                " develop, and their own tests (checks/*_test.py); the static"
+                " analysis is clang-tidy, the clang-query rules, pylint,"
+                " actionlint and the embedded Python checks."
                 " With --since BASE, the static analysis covers only the files"
                 " changed since BASE and the translation units they affect, or"
                 " every file when the change reaches them all (the build"
@@ -1481,10 +1547,10 @@ LINT = Command(
             ),
             details=(
                 "The description block continues the SPDX header's comment"
-                " after a bare '//' line, in src/, include/, apps/, tests/ and"
-                " benchmarks/; only its presence is checked, review judges"
-                " what it says. The target graph is the one CMake writes,"
-                " modules, executables and tests: CMake accepts cycles"
+                " after a bare '//' line, in src/, include/, apps/umbra/,"
+                " tests/ and benchmarks/; only its presence is checked, review"
+                " judges what it says. The target graph is the one CMake"
+                " writes, modules, executables and tests: CMake accepts cycles"
                 " between static libraries."
             ),
         ),
@@ -1618,8 +1684,8 @@ AUDIT = Command(
     "Check a build tree, or the ELF files under some paths.",
     (
         Flavor(
-            "Check a build tree: the GPU module (debug and release, on"
-            " amd64), no GCC runtime and no CUDA driver.",
+            "Check a build tree: the GPU module (debug and release), no GCC"
+            " runtime and no CUDA driver.",
             audit,
             "--preset asan",
             args=(
@@ -1677,7 +1743,7 @@ AUDIT = Command(
                 nargs="+",
             ),
             details=(
-                "The arm64 image runs on the Apple M2, which has no SVE. A"
+                "The arm64 image targets Armv8.2-A, without SVE. A"
                 " function named *_sve or *_sve2 may use it: libaom selects"
                 " those only after detecting SVE."
             ),
@@ -2230,6 +2296,11 @@ RELEASE = Command(
                     " describe; none for the image index",
                     choices=ARCH_CHOICES,
                 ),
+                switch(
+                    "--penumbra",
+                    "penumbra_assets",
+                    "the assets describe the penumbra image",
+                ),
                 *(
                     value(
                         f"--{asset.option}",
@@ -2246,8 +2317,9 @@ RELEASE = Command(
                 " (*-ARCH.sigstore.json) and its SBOM (*-ARCH.spdx.json), or"
                 " only the SBOM without --provenance and --signature, as in"
                 " the dry run of a release pull request. Without --arch, the"
-                " image index's build provenance and signature bundle. Each is"
-                " checked to be of its kind."
+                " image index's build provenance and signature bundle. With"
+                " --penumbra, the penumbra image's three (penumbra-X.Y.Z.*)."
+                " Each is checked to be of its kind."
             ),
         ),
         Flavor(
@@ -2270,6 +2342,48 @@ RELEASE = Command(
                 " step outputs digest and platforms."
             ),
             ci=True,
+        ),
+        Flavor(
+            "Build penumbra's command line as a wheel, of the CMake project"
+            " version, for the release's assets and the penumbra image.",
+            release_wheel,
+            "--wheel release-assets",
+            flag=value("--wheel", "wheel", "write it into DIR", "DIR"),
+            details=(
+                "penumbra-X.Y.Z-py3-none-any.whl, installable with pipx;"
+                " built from a copy of apps/penumbra."
+            ),
+        ),
+        Flavor(
+            "Check the contract of the penumbra image and start penumbra in"
+            " it.",
+            release_penumbra,
+            "--penumbra-image penumbra:test",
+            flag=value(
+                "--penumbra-image",
+                "penumbra_image",
+                "check IMAGE, in docker or in its registry",
+                "IMAGE",
+            ),
+            details=(
+                "The contract: user and group 65532, its entrypoint, command"
+                " and working directory /var/lib/penumbra. With no network,"
+                " penumbra prints the CMake project version and the engine's"
+                " and agent's help, and podman starts."
+            ),
+        ),
+        Flavor(
+            "Write the SPDX SBOM of the penumbra image: penumbra, its pinned"
+            " Python packages and the Ubuntu packages of its base.",
+            release_penumbra_sbom,
+            "--penumbra-sbom penumbra:test sbom.spdx.json",
+            flag=Arg(
+                ("--penumbra-sbom",),
+                "penumbra_sbom",
+                "describe IMAGE in FILE",
+                metavar=("IMAGE", "FILE"),
+                nargs=2,
+            ),
         ),
         Flavor(
             "Create the GitHub Release of the run's release tag from the"

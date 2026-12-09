@@ -23,8 +23,7 @@
 //   the Ideal of One Man, One Vote", Yale University Press, 1982;
 //   Hamilton's method.
 
-#ifndef UMBRA_CORE_APPORTION_H_
-#define UMBRA_CORE_APPORTION_H_
+#pragma once
 
 #include <cstdint>
 #include <span>
@@ -48,5 +47,3 @@ namespace umbra::core {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_APPORTION_H_

@@ -5,8 +5,7 @@
 // std::expected<T, Error>: a code a caller can act on and a message a person
 // can read.
 
-#ifndef UMBRA_CORE_ERROR_H_
-#define UMBRA_CORE_ERROR_H_
+#pragma once
 
 #include <cstdint>
 #include <string>
@@ -29,8 +28,7 @@ enum class ErrorCode : std::uint8_t {
   // The operating system or a library failed to perform an operation.
   kUnavailable,
   // The operation was refused for what it was asked of, and asking again
-  // unchanged is refused again: a peer of another build of umbra or of
-  // another protocol version.
+  // unchanged is refused again: a peer of another build of umbra.
   kFailedPrecondition,
   // An invariant of umbra itself was broken.
   kInternal,
@@ -65,5 +63,3 @@ class [[nodiscard]] Error {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_ERROR_H_

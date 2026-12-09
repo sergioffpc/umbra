@@ -9,12 +9,12 @@
 // checks the greetings; the token's proofs are computed and checked in
 // src/cluster/authentication.h, so that the fuzz target of these parsers
 // (fuzz/cluster_connection_fuzzer.cc) needs no cryptography. Each step is a
-// function of its own, so that a transport in memory runs both ends' steps
+// function of its own, so that the tests' transport in memory
+// (tests/cluster/in_memory_transport.h) runs both ends' steps
 // in turn, in one thread, and a TCP transport runs each end's on its own
 // machine.
 
-#ifndef UMBRA_CLUSTER_HANDSHAKE_H_
-#define UMBRA_CLUSTER_HANDSHAKE_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -34,14 +34,23 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
+// The role a greeting gives its connection: the render node's one
+// connection, small messages and films in chunks. A render node has had
+// one connection to its coordinator since
+// docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, so
+// this is the one role there is; the greetings still carry it, since their
+// layout must stay the same in every build for two builds to refuse each
+// other (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
+inline constexpr std::uint32_t kControlRole = 1;
+
 // A hello or a welcome: its fields after the magic, each fixed field a
 // little-endian 32-bit number on the wire, each string of the build a
 // little-endian 32-bit length and its bytes (kMaxGreetingBytes at most).
+// Its layout is the same in every build (include/umbra/cluster/message.h).
 struct Greeting {
-  // The protocol version of the end that sends it.
-  std::uint32_t version = kProtocolVersion;
-  // The connection it opens.
-  ConnectionRole role = ConnectionRole::kControl;
+  // The role of the connection it opens: kControlRole, unless the peer is
+  // not umbra.
+  std::uint32_t role = kControlRole;
   // The render node's session id: 0 in a hello, which asks for one, and in
   // a welcome that refuses; the id the welcome gives otherwise.
   std::uint32_t session = 0;
@@ -122,21 +131,20 @@ struct TokenVerdict {
 
 // The render node's second step, after it sent `hello`: waits at most `timeout`
 // for the coordinator's welcome and checks it, giving the session id. Fails
-// with kFailedPrecondition when its version or its build is not hello's,
-// naming both; with kUnavailable when none comes, when it is not a
-// welcome, or when its role or session do not answer hello.
+// with kFailedPrecondition when its build is not hello's, naming both; with
+// kUnavailable when none comes, when it is not a welcome, or when its role
+// or session do not answer hello.
 [[nodiscard]] std::expected<std::uint32_t, core::Error> AwaitWelcome(
     Connection& connection, const Greeting& hello,
     std::chrono::milliseconds timeout);
 
 // The coordinator's step: waits at most `timeout` for a render node's hello and
-// checks it against `version` and `build`, the coordinator's own, giving
-// it. When either differs, it sends a welcome of its own version and build
-// and of session 0, closes the connection and fails with
-// kFailedPrecondition, naming both; it fails with kUnavailable when no
-// hello comes or it is not one.
+// checks it against `build`, the coordinator's own, giving it. When the
+// builds differ, it sends a welcome of its own build and of session 0,
+// closes the connection and fails with kFailedPrecondition, naming both; it
+// fails with kUnavailable when no hello comes or it is not one.
 [[nodiscard]] std::expected<Greeting, core::Error> AwaitHello(
-    Connection& connection, std::uint32_t version, const Build& build,
+    Connection& connection, const Build& build,
     std::chrono::milliseconds timeout);
 
 // Sends `challenge` as kChallenge.
@@ -180,5 +188,3 @@ void WarnRefused(const Endpoint& peer, const core::Error& reason);
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_HANDSHAKE_H_

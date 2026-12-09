@@ -121,8 +121,7 @@ OpenGreeted(const Endpoint& coordinator, const Greeting& hello,
 }  // namespace
 
 std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
-    const Endpoint& where, std::uint32_t version,
-    std::optional<ClusterToken> token) {
+    const Endpoint& where, std::optional<ClusterToken> token, Build build) {
   // Each socket opened so far, closed when one fails.
   std::vector<int> sockets;
   const auto fail = [&sockets](Error error) {
@@ -155,15 +154,15 @@ std::expected<std::unique_ptr<TcpListener>, Error> TcpListener::Open(
   UMBRA_LOG_DEBUG(kCluster, "listening for render nodes on {}",
                   FormatEndpoint({.address = where.address, .port = *port}));
   return std::make_unique<TcpListener>(Key(), std::move(sockets), *port,
-                                       version, std::move(token));
+                                       std::move(token), std::move(build));
 }
 
 TcpListener::TcpListener(Key /*key*/, std::vector<int> sockets,
-                         std::uint16_t port, std::uint32_t version,
-                         std::optional<ClusterToken> token)
+                         std::uint16_t port, std::optional<ClusterToken> token,
+                         Build build)
     : sockets_(std::move(sockets)),
       port_(port),
-      version_(version),
+      build_(std::move(build)),
       token_(std::move(token)) {}
 
 TcpListener::~TcpListener() { std::ranges::for_each(sockets_, close); }
@@ -221,8 +220,7 @@ std::expected<std::optional<Link>, Error> TcpListener::AcceptOne(
 
 std::expected<std::optional<Link>, Error> TcpListener::Admit(
     std::unique_ptr<Connection> connection, int socket, const Endpoint& peer) {
-  const auto hello =
-      AwaitHello(*connection, version_, build_, kHandshakeTimeout);
+  const auto hello = AwaitHello(*connection, build_, kHandshakeTimeout);
   if (!hello.has_value()) {
     return std::unexpected(hello.error());
   }
@@ -231,8 +229,7 @@ std::expected<std::optional<Link>, Error> TcpListener::Admit(
   }
   const std::uint32_t session = next_session_;
   const Greeting welcome{
-      .version = version_,
-      .role = ConnectionRole::kControl,
+      .role = kControlRole,
       .session = session,
       .build = build_,
   };
@@ -269,8 +266,7 @@ std::expected<Link, Error> TcpDialer::Connect(const Endpoint& coordinator) {
   };
   auto control = OpenGreeted(coordinator,
                              {
-                                 .version = version_,
-                                 .role = ConnectionRole::kControl,
+                                 .role = kControlRole,
                                  .session = 0,
                                  .build = build_,
                              },

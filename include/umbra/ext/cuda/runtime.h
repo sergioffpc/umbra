@@ -7,8 +7,7 @@
 // succeeds formats no message. Part of the CUDA bridge
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
-#ifndef UMBRA_EXT_CUDA_RUNTIME_H_
-#define UMBRA_EXT_CUDA_RUNTIME_H_
+#pragma once
 
 #include <driver_types.h>
 
@@ -144,5 +143,3 @@ template <typename... Args>
 }  // namespace umbra::ext::cuda
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_CUDA_RUNTIME_H_

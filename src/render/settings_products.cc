@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a described RenderSettings prim is converted into render products.
+//
+// 1. Each product's vars are sorted first, so that those left out are
+//    listed even when a later check fails it: a var's quantity comes from
+//    render_vars.h's table, by its sourceType and its sourceName, or its
+//    name when it has none.
+// 2. A product's checks run in the order a user fixes them: what it lacks
+//    (orderedVars, a camera, a var umbra renders), then its values (its
+//    samples per pixel, its own checked before the settings'), then its
+//    data window, found in pixels from its dataWindowNDC.
+// 3. The implicit product takes the settings' framing and samples, and one
+//    color var of half channels, the precision a displayed color needs.
+
+#include "umbra/render/settings_products.h"
+
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/error.h"
+#include "umbra/device/image.h"
+#include "umbra/render/outputs.h"
+#include "umbra/render/render_product.h"
+#include "umbra/render/render_vars.h"
+
+namespace umbra::render {
+namespace {
+
+using ::umbra::core::Error;
+using ::umbra::core::ErrorCode;
+
+// The samples per pixel `authored` on the prim at `path`: none when it
+// authors none. Fails with kInvalidArgument when it is not an int above 0.
+std::expected<std::optional<std::uint32_t>, Error> Authored(
+    const AuthoredSamples& authored, std::string_view path) {
+  if (authored.authored == SamplesAuthored::kNo) {
+    return std::nullopt;
+  }
+  if (authored.authored == SamplesAuthored::kOtherType || authored.value <= 0) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format("{}: umbra:samplesPerPixel must be an int above 0", path)));
+  }
+  return static_cast<std::uint32_t>(authored.value);
+}
+
+// umbra:samplesPerPixel: that `product` authors, on the prim at
+// `product_path`, else that `settings` author, on the prim at
+// `settings_path`, else its default.
+std::expected<std::uint32_t, Error> SamplesPerPixel(
+    const AuthoredSamples& product, std::string_view product_path,
+    const AuthoredSamples& settings, std::string_view settings_path) {
+  const auto own = Authored(product, product_path);
+  if (!own.has_value()) {
+    return std::unexpected(own.error());
+  }
+  if (own->has_value()) {
+    return **own;
+  }
+  return Authored(settings, settings_path)
+      .transform([](std::optional<std::uint32_t> value) {
+        return value.value_or(kDefaultSamplesPerPixel);
+      });
+}
+
+// A product of `framing`, with no vars, for `file`, its window found; fails
+// with kInvalidArgument, naming `owner`, when that window holds no pixel.
+std::expected<RenderProduct, Error> Framed(std::string file,
+                                           const SettingsFraming& framing,
+                                           std::string_view owner) {
+  RenderProduct product;
+  product.file = std::move(file);
+  product.resolution = framing.resolution;
+  product.pixel_aspect_ratio = framing.pixel_aspect_ratio;
+  product.aspect_ratio_conform_policy =
+      ConformPolicyOf(framing.aspect_ratio_conform_policy);
+  product.data_window_ndc = framing.data_window_ndc;
+  product.window =
+      device::PixelWindowOf(product.resolution, product.data_window_ndc);
+  product.motion_blur = framing.motion_blur;
+  product.depth_of_field = framing.depth_of_field;
+  // The camera model may squeeze the pixels; until the render delegate
+  // evaluates it, the file's ratio is the authored one.
+  product.file_pixel_aspect_ratio = framing.pixel_aspect_ratio;
+  if (product.window.IsEmpty()) {
+    return std::unexpected(Error(
+        ErrorCode::kInvalidArgument,
+        std::format(
+            "{}: its dataWindowNDC ({}, {}, {}, {}) holds no pixel "
+            "of its {}x{} resolution",
+            owner, product.data_window_ndc.at(0), product.data_window_ndc.at(1),
+            product.data_window_ndc.at(2), product.data_window_ndc.at(3),
+            product.resolution.at(0), product.resolution.at(1))));
+  }
+  return product;
+}
+
+// The vars a product orders, those umbra renders and those it leaves out.
+struct ProductVars {
+  // In the product's order.
+  std::vector<RenderVar> rendered;
+  // In the product's order.
+  std::vector<LeftOutVar> left_out;
+};
+
+// The vars of `product`, sorted into those umbra renders and those it does
+// not.
+ProductVars VarsOf(const ProductDescription& product) {
+  ProductVars vars;
+  for (const VarDescription& var : product.vars) {
+    // A var without a sourceName is the quantity it is named after.
+    const std::string source_name =
+        var.source_name.empty() ? var.name : var.source_name;
+    const auto source = SourceOf(var.source_type, source_name);
+    if (!source.has_value()) {
+      vars.left_out.push_back({.product = product.path, .what = source_name});
+      continue;
+    }
+    const auto channels = VarChannels(*source, var.data_type);
+    if (!channels.has_value()) {
+      vars.left_out.push_back({
+          .product = product.path,
+          .what = std::format("{} as {}", source_name, var.data_type),
+      });
+      continue;
+    }
+    const bool named = RenderVarOf(*source).kind == RenderVarKind::kNamed;
+    vars.rendered.push_back({
+        .name = var.name,
+        .source = *source,
+        .source_name = named ? source_name : std::string(),
+        .type =
+            ChannelTypeOf(var.data_type_authored == DataTypeAuthored::kYes
+                              ? std::optional<std::string_view>(var.data_type)
+                              : std::nullopt),
+        .channels = *channels,
+    });
+  }
+  return vars;
+}
+
+// The product `product` of `settings` at the frame `naming` gives, of the
+// vars of it umbra renders, `vars`.
+std::expected<RenderProduct, Error> Convert(const ProductDescription& product,
+                                            std::vector<RenderVar> vars,
+                                            const SettingsDescription& settings,
+                                            const ProductNaming& naming) {
+  const std::string owner = std::format("render product {}", product.path);
+  if (product.vars.empty()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 std::format("{} has no orderedVars", owner)));
+  }
+  if (product.camera.empty()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 std::format("{} has no camera", owner)));
+  }
+  if (vars.empty()) {
+    return std::unexpected(
+        Error(ErrorCode::kInvalidArgument,
+              std::format("{} has no var umbra renders", owner)));
+  }
+  const auto samples =
+      SamplesPerPixel(product.samples_per_pixel, product.path,
+                      settings.samples_per_pixel, settings.path);
+  if (!samples.has_value()) {
+    return std::unexpected(samples.error());
+  }
+  auto framed =
+      Framed(ExpandFrame(product.name, naming.frame), product.framing, owner);
+  if (!framed.has_value()) {
+    return std::unexpected(framed.error());
+  }
+  framed->path = product.path;
+  framed->samples_per_pixel = *samples;
+  framed->vars = std::move(vars);
+  return framed;
+}
+
+// The implicit product of `settings`, which name no products, at the frame
+// `naming` gives.
+std::expected<RenderProduct, Error> Implicit(
+    const SettingsDescription& settings, const ProductNaming& naming) {
+  const std::string owner = std::format("render settings {}", settings.path);
+  if (settings.camera.empty()) {
+    return std::unexpected(Error(ErrorCode::kInvalidArgument,
+                                 std::format("{} have no camera", owner)));
+  }
+  const auto samples =
+      SamplesPerPixel({}, {}, settings.samples_per_pixel, settings.path);
+  if (!samples.has_value()) {
+    return std::unexpected(samples.error());
+  }
+  auto framed = Framed(ImplicitProductFile(naming.scene, naming.frame),
+                       settings.framing, owner);
+  if (!framed.has_value()) {
+    return std::unexpected(framed.error());
+  }
+  framed->path = settings.path;
+  framed->samples_per_pixel = *samples;
+  framed->vars.push_back({
+      .name = "color",
+      .source = RenderVarSource::kColor,
+      .source_name = {},
+      .type = ChannelType::kHalf,
+      .channels = RenderVarOf(RenderVarSource::kColor).channels,
+  });
+  return framed;
+}
+
+}  // namespace
+
+device::AspectRatioConformPolicy ConformPolicyOf(std::string_view token) {
+  using enum device::AspectRatioConformPolicy;
+  if (token == "cropAperture") {
+    return kCropAperture;
+  }
+  if (token == "adjustApertureWidth") {
+    return kAdjustApertureWidth;
+  }
+  if (token == "adjustApertureHeight") {
+    return kAdjustApertureHeight;
+  }
+  if (token == "adjustPixelAspectRatio") {
+    return kAdjustPixelAspectRatio;
+  }
+  return kExpandAperture;
+}
+
+std::expected<SettingsProducts, Error> ProductsOf(
+    const SettingsDescription& settings, const ProductNaming& naming) {
+  SettingsProducts converted;
+  if (settings.products.empty()) {
+    auto implicit = Implicit(settings, naming);
+    if (!implicit.has_value()) {
+      return std::unexpected(implicit.error());
+    }
+    converted.products.push_back(std::move(*implicit));
+    return converted;
+  }
+  for (const ProductDescription& product : settings.products) {
+    ProductVars vars = VarsOf(product);
+    converted.left_out.insert(converted.left_out.end(),
+                              std::make_move_iterator(vars.left_out.begin()),
+                              std::make_move_iterator(vars.left_out.end()));
+    auto one = Convert(product, std::move(vars.rendered), settings, naming);
+    if (!one.has_value()) {
+      return std::unexpected(one.error());
+    }
+    converted.products.push_back(std::move(*one));
+  }
+  return converted;
+}
+
+}  // namespace umbra::render

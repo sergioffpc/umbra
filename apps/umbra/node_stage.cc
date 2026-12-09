@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a render node's stage maps the service's calls onto its session. See
+// node_stage.h.
+//
+// 1. SyncFrame starts the frame in the session, which syncs it on the host
+//    and holds it from the devices, and gives its products' prim paths.
+// 2. Views gives each product's camera transforms and file pixel aspect
+//    ratio, as the sync's commit of the products found them.
+// 3. CommitFrame hands the frame to the devices and gives each one's fit
+//    and memory held; FinishFrame waits for its products and ends it, and
+//    FrameFigures gives the figures the session kept of it.
+//
+// None of them, nor OpenNodeStage, catches exceptions of its own: each
+// reaches OpenUSD only through the session's public functions, which catch
+// at the delegate's edge (src/delegate/edge.h), and adds only copies of
+// what they give.
+
+#include "node_stage.h"
+
+#include <expected>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "umbra/core/error.h"
+#include "umbra/delegate/session.h"
+#include "umbra/device/device.h"
+#include "umbra/device/product_passes.h"
+#include "umbra/remote/protocol.h"
+#include "umbra/remote/render_node.h"
+#include "umbra/render/frame_statistics.h"
+#include "umbra/render/render_product.h"
+#include "umbra/render/stage_identity.h"
+
+namespace umbra {
+namespace {
+
+// The stage a render node opened, over its session.
+class SessionStage final : public remote::NodeStage {
+ public:
+  // Takes `session`, opened with the service's passes.
+  explicit SessionStage(std::unique_ptr<delegate::Session> session)
+      : session_(std::move(session)) {}
+
+  [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
+      const override {
+    return session_->Layers().and_then(
+        [](const std::vector<render::LayerSource>& layers) {
+          return render::IdentityOf(layers);
+        });
+  }
+
+  std::expected<std::vector<std::string>, core::Error> SyncFrame(
+      std::optional<double> time_code) override {
+    if (auto started = session_->StartFrame(time_code); !started) {
+      return std::unexpected(started.error());
+    }
+    std::vector<std::string> paths;
+    for (const render::RenderProduct& product : session_->synced().products) {
+      paths.push_back(product.path);
+    }
+    return paths;
+  }
+
+  [[nodiscard]] std::vector<remote::ProductView> Views() const override {
+    std::vector<remote::ProductView> views;
+    for (const render::RenderProduct& product : session_->synced().products) {
+      views.push_back({
+          .world_to_camera = product.world_to_camera,
+          .world_to_ndc = product.world_to_ndc,
+          .file_pixel_aspect_ratio = product.file_pixel_aspect_ratio,
+      });
+    }
+    return views;
+  }
+
+  std::expected<std::vector<remote::DeviceCommit>, core::Error> CommitFrame()
+      override {
+    const auto committed = session_->CommitFrame();
+    if (!committed.has_value()) {
+      return std::unexpected(committed.error());
+    }
+    std::vector<remote::DeviceCommit> devices;
+    for (const render::DeviceCommitStatistics& device : committed->by_device) {
+      devices.push_back({
+          .fit = device.fit == render::CommitFit::kFits
+                     ? remote::DeviceFit::kFits
+                     : remote::DeviceFit::kSatOut,
+          .held_bytes = device.figures.held_bytes,
+      });
+    }
+    return devices;
+  }
+
+  std::expected<void, core::Error> FinishFrame() override {
+    return session_->FinishFrame();
+  }
+
+  [[nodiscard]] render::FrameStatistics FrameFigures() const override {
+    return session_->statistics();
+  }
+
+  [[nodiscard]] render::LoadStatistics LoadFigures() const override {
+    return session_->load_statistics();
+  }
+
+ private:
+  // Never null.
+  std::unique_ptr<delegate::Session> session_;
+};
+
+}  // namespace
+
+std::expected<std::unique_ptr<remote::NodeStage>, core::Error> OpenNodeStage(
+    std::string_view scene, std::string_view settings,
+    device::ProductPasses& passes, std::span<device::Device* const> devices) {
+  auto session = delegate::OpenSession(
+      scene, {.settings = std::string(settings), .passes = &passes}, devices);
+  if (!session.has_value()) {
+    return std::unexpected(session.error());
+  }
+  return std::make_unique<SessionStage>(std::move(*session));
+}
+
+}  // namespace umbra

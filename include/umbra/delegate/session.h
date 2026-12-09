@@ -6,7 +6,9 @@
 // through umbra's render delegate, as a Hydra renderer
 // (docs/adr/0012-umbra-is-a-hydra-renderer.md,
 // docs/adr/0035-only-the-render-node-renders.md). Its diagnostics go to
-// umbra's log as the usd component, and no OpenUSD type leaves it.
+// umbra's log as the usd component, and no OpenUSD type leaves it, nor any
+// exception: what OpenUSD throws fails a function with kInternal
+// (src/delegate/edge.h).
 //
 // Each frame runs in two steps: Hydra syncs the stage's prims into host
 // copies, and the delegate commits them to every device, which renders from
@@ -22,8 +24,7 @@
 // from them until the render node commits it, once its coordinator
 // announces it (docs/adr/0036-frames-render-one-after-another.md).
 
-#ifndef UMBRA_DELEGATE_SESSION_H_
-#define UMBRA_DELEGATE_SESSION_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -107,11 +108,9 @@ class Session {
   Session& operator=(const Session&) = delete;
   Session(Session&&) = delete;
   Session& operator=(Session&&) = delete;
+  // Closes the stage and destroys its render index; catches nothing, as no
+  // destructor can report an error (src/delegate/edge.h).
   ~Session();
-
-  // The render settings of the frame finished last, once one is; empty
-  // before.
-  [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
 
   // The figures of the frame finished last: its sync, its commit and each
   // product's render; empty before.
@@ -243,7 +242,7 @@ class Session {
   // Finishes the oldest frame started, on the calling thread, while the
   // host may sync the next one: returns once every device has returned
   // from each of its products, their last partial films taken by the
-  // passes, and ends it, which then gives settings() and statistics().
+  // passes, and ends it, which then gives statistics().
   // Fails as StartFrame says, and with kInternal when no frame is left to
   // finish or it was never committed.
   [[nodiscard]] std::expected<void, core::Error> FinishFrame();
@@ -253,8 +252,9 @@ class Session {
   [[nodiscard]] const RenderSettings& synced() const UMBRA_LIFETIMEBOUND;
 
   // The layers of the stage, as the identity of a render node's stage
-  // digests them.
-  [[nodiscard]] std::vector<LayerSource> Layers() const;
+  // digests them. Fails with kInternal when OpenUSD throws reading one.
+  [[nodiscard]] std::expected<std::vector<LayerSource>, core::Error> Layers()
+      const;
 
   // Its state, with OpenUSD's types: the delegate's own, defined in
   // src/delegate/session.cc so that no OpenUSD type reaches this header.
@@ -298,5 +298,3 @@ class Session {
 }  // namespace umbra::delegate
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SESSION_H_

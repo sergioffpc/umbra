@@ -53,28 +53,34 @@ endif()
 # runs on:
 #
 #   amd64  -march=x86-64-v3: the ISA level with AVX2, FMA and BMI2;
-#   arm64  -mcpu=apple-m2: the M2's ISA, Armv8.6-A with the extensions of its
-#          cores (FP16, DotProd, BF16, I8MM, SHA3 and AES among them), and
-#          its scheduling model, as -mtune would.
+#   arm64  -march=armv8.2-a+fp16+dotprod+rcpc: Armv8.2-A, with LSE, and
+#          the half-precision arithmetic, dot products and release-consistent
+#          loads of the Neoverse N1, scheduled for no core in particular, as
+#          -mtune=generic would
+#          (docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md).
 #
-# UMBRA_ARCH_FLAG is the flag that takes UMBRA_ARCH. UMBRA_ARCH_BASELINE is
-# the value of that flag that every CPU of the target runs, the one the CPU
-# check is compiled for (apps/umbra/cpu_check.cc).
+# UMBRA_ARCH, given to -march, may be set to another target.
+# UMBRA_ARCH_BASELINE is the -march that every CPU of the target runs, the
+# one the CPU check is compiled for (apps/umbra/cpu_check.cc).
 if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
-  set(UMBRA_ARCH_FLAG -march)
   set(UMBRA_ARCH_BASELINE x86-64)
   set(umbra_default_arch x86-64-v3)
 elseif(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
-  set(UMBRA_ARCH_FLAG -mcpu)
-  set(UMBRA_ARCH_BASELINE generic)
-  set(umbra_default_arch apple-m2)
+  set(UMBRA_ARCH_BASELINE armv8-a)
+  set(umbra_default_arch armv8.2-a+fp16+dotprod+rcpc)
 else()
   message(FATAL_ERROR
           "umbra targets x86_64 and aarch64 only (found "
           "${CMAKE_SYSTEM_PROCESSOR})")
 endif()
 set(UMBRA_ARCH "${umbra_default_arch}" CACHE STRING
-    "Target architecture (${UMBRA_ARCH_FLAG}) of every build type")
+    "Target architecture (-march) of every build type")
+# A build tree configured before ADR 0060 cached the arm64 default of then,
+# apple-m1, a CPU for -mcpu that -march does not take: it takes the default.
+# Delete this once no build tree from before 0.3.0 is left.
+if(UMBRA_ARCH STREQUAL "apple-m1")
+  set_property(CACHE UMBRA_ARCH PROPERTY VALUE "${umbra_default_arch}")
+endif()
 option(UMBRA_TIME_TRACE "Write a -ftime-trace file per translation unit" OFF)
 
 # ccache hashes the compiler's flags but not the files they name, and the
@@ -118,7 +124,7 @@ function(umbra_apply_compiler_settings target)
     -stdlib=libc++
     -fno-exceptions
     -fno-rtti
-    ${UMBRA_ARCH_FLAG}=${UMBRA_ARCH}
+    -march=${UMBRA_ARCH}
     -fno-math-errno
     -ffp-contract=on
     -fno-trapping-math

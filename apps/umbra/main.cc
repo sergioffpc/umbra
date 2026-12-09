@@ -24,12 +24,16 @@
 // errors, warnings and info are shown, -q shows errors only, and the
 // UMBRA_LOG variable shows debug and trace messages, on stderr or in a file.
 // The progress of each phase of a render goes there too, and -q hides it.
+// The libraries report them through core; umbra presents them
+// (log_output.h, progress_output.h).
 // umbra exits with 0 on success, 1 on failure and 2 on a usage error; a
 // render also with 75 when suspended and 130 when cancelled.
 //
 // 1. Configure the main thread as every umbra thread is: its
 //    floating-point state (subnormals flushed to zero) and its crash stack
-//    (include/umbra/core/thread_setup.h), before it computes.
+//    (include/umbra/core/thread_setup.h), before it computes; and show the
+//    log at its default settings, so that an error of the command line is
+//    shown.
 // 2. Parse the command line against the global options and the commands'
 //    tables (program.h); a malformed one is a usage error.
 // 3. Configure diagnostics and progress from -q and UMBRA_LOG, so that
@@ -71,11 +75,12 @@
 #include "commands/render.h"
 #include "commands/version.h"
 #include "crash_report.h"
+#include "log_output.h"
 #include "program.h"
+#include "progress_output.h"
 #include "thread_stacks.h"
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
-#include "umbra/core/progress.h"
 #include "umbra/core/safety.h"
 #include "umbra/core/thread_setup.h"
 
@@ -87,8 +92,8 @@ using ::umbra::commands::kCommands;
 using ::umbra::commands::kProgram;
 using ::umbra::core::Error;
 using ::umbra::core::ErrorCode;
-using ::umbra::core::LogFilter;
 using ::umbra::core::LogLevel;
+using ::umbra::diagnostics::LogSettings;
 
 // The value of an environment variable, or empty when it is unset.
 std::string_view Environment(const char* name) {
@@ -97,20 +102,20 @@ std::string_view Environment(const char* name) {
   return value == nullptr ? std::string_view() : std::string_view(value);
 }
 
-// The filter of -q and UMBRA_LOG: info and warnings, unless -q hides them,
-// and the debug and trace messages UMBRA_LOG enables.
-std::expected<LogFilter, Error> LoggingFilter(const ParsedCommand& global) {
-  const LogFilter base(global.Count("quiet") > 0 ? LogLevel::kError
-                                                 : LogLevel::kInfo);
-  return umbra::core::ParseLogFilter(Environment("UMBRA_LOG"), base);
+// The settings of -q and UMBRA_LOG: info and warnings, unless -q hides
+// them, and the debug and trace messages UMBRA_LOG enables.
+std::expected<LogSettings, Error> LoggingSettings(const ParsedCommand& global) {
+  const LogSettings base(global.Count("quiet") > 0 ? LogLevel::kError
+                                                   : LogLevel::kInfo);
+  return umbra::diagnostics::ParseLogSettings(Environment("UMBRA_LOG"), base);
 }
 
-// Whether `filter` asks for trace messages from any component.
-bool HasTraceThreshold(const LogFilter& filter) {
+// Whether `settings` ask for trace messages from any component.
+bool HasTraceThreshold(const LogSettings& settings) {
   for (std::size_t index = 0; index < umbra::core::kLogComponentCount;
        ++index) {
-    if (filter.threshold(static_cast<umbra::core::LogComponent>(index)) ==
-        LogLevel::kTrace) {
+    if (settings.filter().threshold(static_cast<umbra::core::LogComponent>(
+            index)) == LogLevel::kTrace) {
       return true;
     }
   }
@@ -119,18 +124,18 @@ bool HasTraceThreshold(const LogFilter& filter) {
 
 // Configures diagnostics and progress from the global options.
 std::expected<void, Error> ConfigureLogging(const ParsedCommand& global) {
-  const auto filter = LoggingFilter(global);
-  if (!filter.has_value()) {
-    return std::unexpected(filter.error());
+  const auto settings = LoggingSettings(global);
+  if (!settings.has_value()) {
+    return std::unexpected(settings.error());
   }
-  if (auto configured = umbra::core::ConfigureLogging(*filter);
+  if (auto configured = umbra::diagnostics::ConfigureLogging(*settings);
       !configured.has_value()) {
     return configured;
   }
-  umbra::core::ConfigureProgress(global.Count("quiet") > 0
-                                     ? umbra::core::ProgressDisplay::kHidden
-                                     : umbra::core::ProgressDisplay::kShown);
-  if (HasTraceThreshold(*filter) && !umbra::core::IsTraceCompiled()) {
+  umbra::diagnostics::ConfigureProgress(
+      global.Count("quiet") > 0 ? umbra::diagnostics::ProgressDisplay::kHidden
+                                : umbra::diagnostics::ProgressDisplay::kShown);
+  if (HasTraceThreshold(*settings) && !umbra::core::IsTraceCompiled()) {
     UMBRA_LOG_WARNING(kCore,
                       "trace messages exist in debug builds only; this is a "
                       "release build");
@@ -227,6 +232,9 @@ int main(int argc, char** argv) {
   // The main thread's floating point and crash stack, before it computes
   // anything.
   umbra::core::ConfigureThread();
+  // The log at its default settings, so that an error of the command line
+  // shows.
+  umbra::diagnostics::InstallLogging();
 
   // SAFETY: the C runtime passes argc arguments in argv.
   UMBRA_UNSAFE_BUFFER_BEGIN

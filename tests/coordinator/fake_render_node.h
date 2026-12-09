@@ -8,8 +8,7 @@
 // harness of the tests of how a coordinator hands out passes and survives
 // its render nodes.
 
-#ifndef UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
-#define UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_
+#pragma once
 
 #include <gtest/gtest.h>
 
@@ -25,14 +24,16 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "in_memory_transport.h"
+#include "send_film.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/coordinator/coordinator.h"
@@ -46,6 +47,7 @@
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node_figures.h"
 #include "umbra/render/frame_statistics.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -110,8 +112,9 @@ def Scope "Render"
 }
 )";
 
-// The floats of a film of the stage's product.
-inline constexpr std::size_t kFloats = 2 * 2 * 4;
+// The pixels of the stage's product, and the floats of its color's plane.
+inline constexpr std::size_t kPixels = 2 * 2;
+inline constexpr std::size_t kFloats = kPixels * 4;
 
 // The stage with `samples` samples per pixel, of `products` products,
 // 1 or 2: the second, "second.exr", sees what the first sees.
@@ -166,19 +169,19 @@ struct Message {
   std::vector<std::byte> payload;
 };
 
+class CoordinatorRun;
+
 // The render node the test plays, of host `host` and `devices` devices,
 // the last `sitting_out` of which every frame does not fit, which joins the
-// coordinator of `network` and renders nothing: it sends the films the
-// test tells it to, and, as the run ends, its figures of the last frame,
-// as a render node does.
+// coordinator of `run` and renders nothing: it sends the films the test
+// tells it to, and, as the run ends, its figures of the last frame, as a
+// render node does. It joins with the identity of the run's stage as a
+// render node computes it (StageRender::Identity).
 class FakeRenderNode {
  public:
-  FakeRenderNode(cluster::InMemoryNetwork& network, std::uint32_t devices,
-                 std::uint32_t sitting_out = 0, std::string host = "render-01")
-      : network_(&network),
-        devices_(devices),
-        sitting_out_(sitting_out),
-        host_(std::move(host)) {}
+  // Defined after CoordinatorRun, whose network and identity it takes.
+  FakeRenderNode(CoordinatorRun& run, std::uint32_t devices,
+                 std::uint32_t sitting_out = 0, std::string host = "render-01");
 
   // Connects, reads the run, joins and is accepted; gives the run, none
   // when one of these fails.
@@ -196,15 +199,12 @@ class FakeRenderNode {
       ADD_FAILURE() << "no run";
       return std::nullopt;
     }
-    auto identity = StageIdentityOf(read->scene);
-    if (!identity.has_value()) {
-      ADD_FAILURE() << identity.error().message();
+    if (!identity_.has_value()) {
+      ADD_FAILURE() << identity_.error().message();
       return std::nullopt;
     }
-    remote::NodeJoin join{.host = host_,
-                          .devices = {},
-                          .identity = *std::move(identity),
-                          .load_time = {}};
+    remote::NodeJoin join{
+        .host = host_, .devices = {}, .identity = *identity_, .load_time = {}};
     for (std::uint32_t index = 0; index < devices_; ++index) {
       join.devices.push_back(
           {.name = device::DeviceName(device::DeviceKind::kCpu,
@@ -326,14 +326,16 @@ class FakeRenderNode {
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    EXPECT_TRUE(
-        remote::SendFilm(*control(), product, ranges, planes).has_value());
+    EXPECT_TRUE(remote::SendFilm(*control(), product, ranges,
+                                 {.counts = counts, .vars = planes})
+                    .has_value());
   }
 
   // Says a partial film of frame `frame` holding passes [first, end) is
@@ -345,6 +347,7 @@ class FakeRenderNode {
                        std::uint32_t end, ManualClock& clock,
                        std::chrono::milliseconds cost) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
+    const device::PassRanges ranges{{.first = first, .end = end}};
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
@@ -354,15 +357,15 @@ class FakeRenderNode {
       clock.Advance(std::min(left, kBeat));
       Beat(frame);
     }
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    EXPECT_TRUE(remote::SendFilm(
-                    *control(), product,
-                    device::PassRanges{{.first = first, .end = end}}, planes)
+    EXPECT_TRUE(remote::SendFilm(*control(), product, ranges,
+                                 {.counts = counts, .vars = planes})
                     .has_value());
   }
 
@@ -372,17 +375,18 @@ class FakeRenderNode {
   void SendFilmHead(std::uint32_t frame, std::uint32_t first,
                     std::uint32_t end) {
     const remote::ProductFrame product{.frame = frame, .product = 0};
+    const device::PassRanges ranges{{.first = first, .end = end}};
     EXPECT_TRUE(remote::Send(*control(), remote::FilmReady{.product = product})
                     .has_value());
     EXPECT_EQ(Next().kind, MessageKind::kFilmSend);
+    std::vector<float> counts(kPixels, static_cast<float>(ranges.passes()));
     std::vector<float> means(kFloats, 0.5F);
     const std::array planes = {device::FilmVar{
         .source = device::VarSource::kColor,
         .pixels = means,
         .channels = 4,
     }};
-    remote::FilmSender film(
-        product, device::PassRanges{{.first = first, .end = end}}, planes);
+    remote::FilmSender film(product, ranges, counts, planes);
     EXPECT_TRUE(film.SendNext(*control()).has_value());
   }
 
@@ -403,6 +407,30 @@ class FakeRenderNode {
 
   // Closes its connection, as a render node that vanishes does.
   void Vanish() { control()->Close(); }
+
+  // Sends a message of `kind` whose payload is `payload`, as it is: one
+  // that does not decode, when it is not what the kind lays out.
+  void SendRaw(MessageKind kind, std::span<const std::byte> payload) {
+    EXPECT_TRUE(control()->Send(kind, payload).has_value());
+  }
+
+  // Sends a chunk of a film of the first product of frame `frame` that
+  // holds `floats` floats: one beyond its film when the film it follows
+  // has fewer left. FilmSender never sends more than its film holds, so the
+  // chunk is laid out here, as src/remote/protocol.cc lays it out: the
+  // product frame's two numbers, then the floats' bytes.
+  void SendChunk(std::uint32_t frame, std::size_t floats) {
+    const remote::ProductFrame product{.frame = frame, .product = 0};
+    std::vector<std::byte> payload;
+    const auto put = [&payload](std::span<const std::byte> bytes) {
+      payload.insert(payload.end(), bytes.begin(), bytes.end());
+    };
+    put(std::as_bytes(std::span(&product.frame, 1)));
+    put(std::as_bytes(std::span(&product.product, 1)));
+    const std::vector<float> means(floats, 0.5F);
+    put(std::as_bytes(std::span(means)));
+    SendRaw(MessageKind::kFilmChunk, payload);
+  }
 
   // Sends its figures of frame `frame`: its devices, by name, none of
   // which rendered a pass, as far as the figures go; gives whether they
@@ -475,6 +503,8 @@ class FakeRenderNode {
   [[nodiscard]] cluster::Connection* control() { return link_.control.get(); }
 
   cluster::InMemoryNetwork* network_;
+  // The identity it joins with.
+  std::expected<render::StageIdentity, core::Error> identity_;
   std::uint32_t devices_;
   std::uint32_t sitting_out_;
   std::string host_;
@@ -515,6 +545,12 @@ class CoordinatorRun {
 
   // The network its render nodes join through, and its clock.
   [[nodiscard]] cluster::InMemoryNetwork& network() { return network_; }
+  // The identity of its stage as a render node computes it, which the
+  // render nodes the test plays join with.
+  [[nodiscard]] const std::expected<render::StageIdentity, core::Error>&
+  identity() const {
+    return identity_;
+  }
   [[nodiscard]] ManualClock& clock() { return clock_; }
   // The stage, and the directory its products are written in.
   [[nodiscard]] const std::shared_ptr<StageRender>& stage() const {
@@ -529,6 +565,7 @@ class CoordinatorRun {
   void Start(std::shared_ptr<StageRender> stage, std::size_t frames,
              Cluster cluster, const Configure& configure) {
     stage_ = std::move(stage);
+    identity_ = stage_->Identity();
     const std::filesystem::path out = stage_->directory() / "cluster";
     std::filesystem::create_directories(out);
     request_ = {
@@ -553,14 +590,25 @@ class CoordinatorRun {
   }
 
   std::shared_ptr<StageRender> stage_;
+  // See identity(); none until the run starts.
+  std::expected<render::StageIdentity, core::Error> identity_ =
+      std::unexpected(core::Error(core::ErrorCode::kInternal, "no run"));
   cluster::InMemoryNetwork network_;
   ManualClock clock_;
   RunRequest request_;
   std::future<std::expected<RunFigures, core::Error>> figures_;
 };
 
+inline FakeRenderNode::FakeRenderNode(CoordinatorRun& run,
+                                      std::uint32_t devices,
+                                      std::uint32_t sitting_out,
+                                      std::string host)
+    : network_(&run.network()),
+      identity_(run.identity()),
+      devices_(devices),
+      sitting_out_(sitting_out),
+      host_(std::move(host)) {}
+
 }  // namespace umbra::coordinator::scripted
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_COORDINATOR_FAKE_RENDER_NODE_H_

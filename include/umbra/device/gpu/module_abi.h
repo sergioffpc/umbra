@@ -22,8 +22,7 @@
 // include/umbra/device/pass_counter.h for sample passes and
 // src/device/gpu/backend/pipeline.h for how it traces rays with OptiX.
 
-#ifndef UMBRA_DEVICE_GPU_MODULE_ABI_H_
-#define UMBRA_DEVICE_GPU_MODULE_ABI_H_
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -60,6 +59,12 @@ enum class ModuleOutcome : std::uint8_t {
   kOk,
   // It did not; ModuleStatus::message says why.
   kFailed,
+  // It did not, as the GPU, or the host for OptiX, ran out of memory;
+  // ModuleStatus::message says where. Only commit gives it. The loader turns it
+  // into
+  // kResourceExhausted, which has a commit's device sit out the rest of the
+  // run (include/umbra/device/device.h).
+  kOutOfMemory,
 };
 
 // The outcome of a module call and, when it failed, its error message
@@ -73,9 +78,10 @@ struct ModuleStatus {
 };
 
 // A failed status with `message`, truncated to fit: at most 255 characters,
-// the last byte left for the NUL.
-inline ModuleStatus FailedStatus(std::string_view message) {
-  ModuleStatus status{.outcome = ModuleOutcome::kFailed};
+// the last byte left for the NUL, and `outcome`, one of the failures.
+inline ModuleStatus FailedStatus(
+    std::string_view message, ModuleOutcome outcome = ModuleOutcome::kFailed) {
+  ModuleStatus status{.outcome = outcome};
   std::ranges::copy(message.substr(0, status.message.size() - 1),
                     status.message.begin());
   return status;
@@ -236,5 +242,3 @@ using ModuleEntryPoint = const ModuleApi* UMBRA_NULLABLE (*)();
 }  // namespace umbra::device::gpu
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_MODULE_ABI_H_

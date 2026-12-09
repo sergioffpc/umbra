@@ -71,8 +71,7 @@
 //   MaterialX.Specification.md; nodedefs and node graphs, with the
 //   physically based nodes in MaterialX.PBRSpec.md.
 
-#ifndef UMBRA_DELEGATE_MATERIAL_H_
-#define UMBRA_DELEGATE_MATERIAL_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/material.h>
@@ -253,5 +252,3 @@ void ConvertDisplayColor(pxr::HdSceneDelegate& delegate,
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_MATERIAL_H_

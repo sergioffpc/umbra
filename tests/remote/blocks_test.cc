@@ -6,8 +6,8 @@
 // samples per pixel only if every pass of the product's counter goes to
 // exactly one device of one machine: the coordinator's devices take
 // batches straight from the counter, while each render node's devices take
-// theirs from the blocks its feed asks the coordinator for, cut from the
-// same counter.
+// theirs from the blocks it asks the coordinator for, cut from the same
+// counter, which its feed holds.
 
 #include "umbra/remote/blocks.h"
 
@@ -18,7 +18,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <mutex>
 #include <span>
 #include <thread>
 #include <utility>
@@ -52,33 +51,26 @@ std::vector<std::uint32_t> PassesOf(std::span<const PassBatch> batches) {
   return passes;
 }
 
-// A render node, without the network: its feed's requests go straight to the
-// coordinator's counter, whose block goes straight back to the feed.
-//
-// The blocks answer the requests in the order the counter cut them, as
-// they would over the render node's one connection to the coordinator.
-// The requests come from the devices' threads, and a feed holding nothing
-// while its request awaits its block asks once more (see
-// include/umbra/remote/blocks.h): two requests may be out at once. Once the
-// counter runs out, the second one's answer is empty, which ends the feed,
-// and a block that arrives after it is dropped; so were the answers given
-// in another order than the cuts, the first one's passes would be cut from
-// the counter and never handed out.
+// The size of the blocks the coordinator hands out; neither 1 nor a
+// multiple of the batch size.
+constexpr std::uint32_t kBlockSize = 7;
+
+// A render node, without the network: as its devices run out of passes at
+// hand, it asks the coordinator's counter for a block, which goes straight
+// back to its feed, one request at a time, as over its one connection to
+// the coordinator. Once the counter runs out, the block is empty, which
+// ends the feed.
 class RenderNode {
  public:
-  // A render node of the coordinator whose counter is `passes`.
+  // A render node of the coordinator whose counter is `passes`, which
+  // outlives it.
   explicit RenderNode(device::PassCounter& passes)
-      : feed_(kDevicesPerMachine,
-              [this, &passes](std::uint32_t wanted, std::uint64_t /*taken*/) {
-                const std::scoped_lock connection(connection_);
-                feed_.Give(passes.Take(std::max(wanted, 1U)));
-              }),
-        passes_(kSamplesPerPixel, feed_) {}
+      : coordinator_(&passes), passes_(kSamplesPerPixel, feed_) {}
 
   // Has its devices take every batch they can, each on a thread of its
-  // own, recording them in `batches`, one vector per device.
+  // own, recording them in `batches`, one vector per device, while it asks
+  // for blocks on the calling thread.
   void Render(std::span<std::vector<PassBatch>> batches) {
-    feed_.Start();
     std::vector<std::jthread> devices;
     for (std::vector<PassBatch>& taken : batches) {
       devices.emplace_back([this, &taken] {
@@ -92,12 +84,20 @@ class RenderNode {
         EXPECT_TRUE(rendered.has_value());
       });
     }
+    for (bool more = true; more;) {
+      if (feed_.HasAtHand()) {
+        std::this_thread::yield();
+        continue;
+      }
+      const PassBatch block = coordinator_->Take(kBlockSize);
+      feed_.Give(block);
+      more = !block.IsEmpty();
+    }
   }
 
  private:
-  // Held from a block's cut to its giving, so that each request is
-  // answered whole before the next: the order of the connection.
-  std::mutex connection_;
+  // The coordinator's counter, which the blocks are cut from.
+  device::PassCounter* coordinator_;
   // Feeds the devices from the coordinator's blocks.
   BlockFeed feed_;
   // The counter the devices take their batches from, fed by feed_.
@@ -152,10 +152,9 @@ Range RangeOf(PassBatch batch) { return {batch.first, batch.end}; }
 // given a block again, which it takes then. Only an empty block ends a
 // feed for good.
 TEST(BlockFeedTest, ADeviceLeavesAnEmptyFeedForAnotherAndComesBack) {
-  const BlockRequester none = [](std::uint32_t, std::uint64_t) {};
   FeedBoard board;
-  BlockFeed first(1, none, &board, 0);
-  BlockFeed second(1, none, &board, 1);
+  BlockFeed first(&board, 0);
+  BlockFeed second(&board, 1);
   first.Give({.first = 0, .end = 1});
   EXPECT_EQ(RangeOf(first.Take(4)), (Range{0, 1}));
   EXPECT_FALSE(first.HasAtHand());

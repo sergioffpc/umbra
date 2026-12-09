@@ -97,8 +97,7 @@
 //   Graphics 26(1), 2007, doi:10.1145/1189762.1206075; refitting a BVH to
 //   deforming geometry, and the loss of quality that calls for a rebuild.
 
-#ifndef UMBRA_DEVICE_ACCEL_UPDATE_H_
-#define UMBRA_DEVICE_ACCEL_UPDATE_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -190,5 +189,3 @@ enum class AccelUpdate : std::uint8_t {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_ACCEL_UPDATE_H_

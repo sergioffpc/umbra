@@ -37,7 +37,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <string_view>
 
 #include "umbra/cluster/frame.h"
 #include "umbra/cluster/message.h"
@@ -105,10 +104,6 @@ Received Without(ReceiveStatus status) {
 }
 
 }  // namespace
-
-std::string_view ConnectionRoleName(ConnectionRole role) {
-  return role == ConnectionRole::kControl ? "control" : "unknown";
-}
 
 std::expected<void, Error> Connection::Send(
     MessageKind kind, std::span<const std::byte> payload) {

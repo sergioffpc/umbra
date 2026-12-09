@@ -19,14 +19,22 @@
 //    poll(2) over TCP and on a shared condition in memory. At kIdle, the
 //    rest costs a render node's request at most a millisecond, against the
 //    T its block lasts, and an idle coordinator a wake a millisecond.
-// 5. Before the round, a heartbeat goes to each render node in the run once
-//    kHeartbeatInterval of the clock has passed since the last; in the
-//    round, a render node in the run whose connection has nothing waiting,
-//    and that was last heard from over kSilence ago, is lost.
-// 6. Every message to a render node goes through Sent, which marks the
-//    send under way for the watchdog's thread: every kWatch, it looks at
-//    how many bytes the connection has written (liveness.h's
-//    ProgressWatch), and closes it once they have not moved for kSilence.
+// 5. In the round, a render node in the run whose connection has nothing
+//    waiting, and that was last heard from over kSilence ago, is lost.
+// 6. The heartbeat's thread reads the clock every kBeatPoll, and once
+//    kHeartbeatInterval of it has passed since the last heartbeat, sends
+//    one to each render node in the run: those accepted, kept apart in
+//    in_run_ under a lock of their own, so that it never reads the round's
+//    state, which is the coordinator's thread's alone.
+// 7. Every message to a render node goes through Sent, on whichever
+//    thread: it holds wire_mutex_ for the whole send, so that the two
+//    threads take turns, and marks the send under way for the watchdog's
+//    thread: every kWatch, it looks at how many bytes the connection has
+//    written (liveness.h's ProgressWatch), and closes it once they have not
+//    moved for kSilence.
+// 8. A render node goes from joining to accepted, in Join, and from
+//    accepted to gone, in Remove, never back: each move asserts the state
+//    it leaves, as Next asserts that Begin gave it the run.
 
 #include "members.h"
 
@@ -78,6 +86,22 @@ constexpr std::chrono::milliseconds kAcceptPause{5};
 constexpr std::chrono::milliseconds kIdle{1};
 // How often the watchdog looks at the send under way.
 constexpr std::chrono::milliseconds kWatch{100};
+// How often the heartbeat's thread reads the clock, a test's own included,
+// to see whether a heartbeat is due: a heartbeat goes out at most this late.
+constexpr std::chrono::milliseconds kBeatPoll{100};
+
+// Sleeps for `duration`, or less once `stop` is requested, as a thread of
+// Members does between two looks; gives whether to look again: false
+// once stopped.
+bool ShouldLookAgain(const std::stop_token& stop,
+                     std::chrono::milliseconds duration) {
+  std::mutex sleeping;
+  std::condition_variable_any wake;
+  std::unique_lock asleep(sleeping);
+  static_cast<void>(
+      wake.wait_for(asleep, stop, duration, [] { return false; }));
+  return !stop.stop_requested();
+}
 
 // `member`, which has joined, as the debug line of its join names it: its
 // name, address and devices.
@@ -98,11 +122,17 @@ std::string Member::Name() const {
 Members::Members(cluster::Listener& listener, const remote::Clock& clock)
     : listener_(&listener),
       clock_(&clock),
-      beat_(clock() + remote::kHeartbeatInterval),
       accepting_([this](const std::stop_token& stop) { Accept(stop); }),
-      watching_([this](const std::stop_token& stop) { Watch(stop); }) {}
+      watching_([this](const std::stop_token& stop) { Watch(stop); }),
+      beating_([this](const std::stop_token& stop) { Beat(stop); }) {}
 
 Members::~Members() {
+  // The heartbeat first, while the watchdog still ends a send of its that
+  // makes no progress.
+  beating_.request_stop();
+  if (beating_.joinable()) {
+    beating_.join();
+  }
   watching_.request_stop();
   if (watching_.joinable()) {
     watching_.join();
@@ -135,6 +165,9 @@ void Members::Accept(const std::stop_token& stop) {
 }
 
 std::expected<MemberEvent, core::Error> Members::Next() {
+  UMBRA_ASSERT(begun_ == Begun::kYes,
+               "the coordinator begins the run among its render nodes "
+               "before its first round, which sends them the run");
   std::deque<cluster::Link> connected;
   {
     const std::scoped_lock lock(mutex_);
@@ -146,7 +179,6 @@ std::expected<MemberEvent, core::Error> Members::Next() {
   for (cluster::Link& link : connected) {
     Admit(std::move(link));
   }
-  Beat();
   for (std::size_t tried = 0; tried < members_.size(); ++tried) {
     const std::size_t index = (next_ + tried) % members_.size();
     if (auto event = Look(index)) {
@@ -190,6 +222,7 @@ std::optional<MemberEvent> Members::Look(std::size_t index) {
 MemberEvent Members::Lost(std::size_t index) {
   Member& member = *members_.at(index);
   if (member.state == Member::State::kAccepted) {
+    const std::scoped_lock lock(member.closed_mutex);
     return {
         .kind = MemberEvent::Kind::kLost,
         .member = &member,
@@ -262,6 +295,9 @@ MemberEvent Members::Joining(std::size_t index,
 
 MemberEvent Members::Join(std::size_t index, remote::NodeJoin join) {
   Member& member = *members_.at(index);
+  UMBRA_ASSERT(member.state == Member::State::kJoining,
+               "Received hands Joining only the messages of a render node "
+               "not accepted yet, and Look skips one gone");
   member.figures.host = std::move(join.host);
   member.figures.devices = std::move(join.devices);
   member.figures.load_time = join.load_time;
@@ -284,6 +320,10 @@ MemberEvent Members::Join(std::size_t index, remote::NodeJoin join) {
   member.state = Member::State::kAccepted;
   member.heard = (*clock_)();
   accepted_.push_back(&member);
+  {
+    const std::scoped_lock lock(in_run_mutex_);
+    in_run_.push_back(&member);
+  }
   return {
       .kind = MemberEvent::Kind::kJoined,
       .member = &member,
@@ -344,20 +384,33 @@ bool Members::HasJoining() {
 }
 
 void Members::Remove(Member& member) {
+  UMBRA_ASSERT(member.state == Member::State::kAccepted,
+               "only a render node in the run leaves it: Next gives events "
+               "of accepted render nodes alone, and looks at none gone");
+  {
+    const std::scoped_lock lock(in_run_mutex_);
+    std::erase(in_run_, &member);
+  }
   member.state = Member::State::kGone;
   member.link.control->Close();
 }
 
-void Members::Beat() {
-  const auto now = (*clock_)();
-  if (now < beat_) {
-    return;
-  }
-  beat_ = now + remote::kHeartbeatInterval;
-  for (Member* const member : accepted_) {
-    if (member->IsLive()) {
+void Members::Beat(const std::stop_token& stop) {
+  core::ConfigureThread("heartbeat");
+  auto next = (*clock_)() + remote::kHeartbeatInterval;
+  while (ShouldLookAgain(stop, kBeatPoll)) {
+    if ((*clock_)() < next) {
+      continue;
+    }
+    std::vector<Member*> in_run;
+    {
+      const std::scoped_lock lock(in_run_mutex_);
+      in_run = in_run_;
+    }
+    for (Member* const member : in_run) {
       SendEmpty(*member, MessageKind::kHeartbeat);
     }
+    next = (*clock_)() + remote::kHeartbeatInterval;
   }
 }
 
@@ -372,6 +425,7 @@ void Members::Sent(
     const std::function<std::expected<void, core::Error>(cluster::Connection&)>&
         send) {
   cluster::Connection& connection = *member.link.control;
+  const std::scoped_lock turn(wire_mutex_);
   {
     const std::scoped_lock lock(send_mutex_);
     sending_ = &connection;
@@ -390,6 +444,7 @@ void Members::Sent(
   }
   UMBRA_LOG_DEBUG(kCluster, "a message to {} not sent: {}", member.Name(),
                   sent.error().message());
+  const std::scoped_lock lock(member.closed_mutex);
   if (member.closed.empty()) {
     member.closed =
         stalled == Stalled::kYes
@@ -404,11 +459,7 @@ void Members::Watch(const std::stop_token& stop) {
   core::ConfigureThread("send watch");
   remote::ProgressWatch progress(*clock_);
   std::uint64_t watched = 0;
-  std::mutex sleeping;
-  std::condition_variable_any wake;
-  std::unique_lock asleep(sleeping);
-  while (!wake.wait_for(asleep, stop, kWatch, [] { return false; }) &&
-         !stop.stop_requested()) {
+  while (ShouldLookAgain(stop, kWatch)) {
     const std::scoped_lock lock(send_mutex_);
     if (sending_ == nullptr) {
       progress.Look(remote::Backlog::kEmpty, 0);
@@ -436,6 +487,10 @@ void Members::End() {
 }
 
 void Members::Close() {
+  {
+    const std::scoped_lock lock(in_run_mutex_);
+    in_run_.clear();
+  }
   for (const std::unique_ptr<Member>& member : members_) {
     member->link.control->Close();
   }

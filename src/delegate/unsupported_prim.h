@@ -10,8 +10,7 @@
 // and reported in one warning. Hydra's rprims and its sync are explained in
 // src/delegate/hydra.h.
 
-#ifndef UMBRA_DELEGATE_UNSUPPORTED_PRIM_H_
-#define UMBRA_DELEGATE_UNSUPPORTED_PRIM_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/rprim.h>
@@ -83,5 +82,3 @@ class UnsupportedPrim final : public pxr::HdRprim {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_UNSUPPORTED_PRIM_H_

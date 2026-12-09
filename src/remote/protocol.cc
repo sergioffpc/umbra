@@ -7,9 +7,11 @@
 // 1. A string is its length, 64 bits, then its bytes; a list is its count,
 //    64 bits, then its items; an optional time code is a byte, 1 when it
 //    holds one, then the double, or 0 alone.
-// 2. A partial film's planes go out as views of the merged film, cut into
-//    chunks at kFilmChunkBytes, a chunk crossing from one plane into the
-//    next: the receiver sees one stream of floats, as the film lays it out.
+// 2. A partial film's planes, its count plane first, go out as views of the
+//    merged film, cut into chunks of at most kFilmChunkBytes, each ending
+//    on a pixel of the plane it ends in, a chunk crossing from one plane
+//    into the next: the receiver sees one stream of floats, as the film
+//    lays it out.
 //    FilmSender sends one message per call, so that its caller may send
 //    others between two chunks.
 // 3. A reader fails the whole message as soon as one field does not read,
@@ -546,10 +548,15 @@ std::expected<void, Error> Send(cluster::Connection& connection,
 }
 
 FilmSender::FilmSender(ProductFrame product, device::PassRanges ranges,
-                       std::span<const device::FilmVar> planes)
+                       std::span<const float> counts,
+                       std::span<const device::FilmVar> vars)
     : product_(product), ranges_(std::move(ranges)) {
-  for (const device::FilmVar& plane : planes) {
-    rest_.push_back(std::as_bytes(std::span<const float>(plane.pixels)));
+  rest_.push_back({.rest = std::as_bytes(counts), .pixel = sizeof(float)});
+  for (const device::FilmVar& plane : vars) {
+    rest_.push_back({
+        .rest = std::as_bytes(std::span<const float>(plane.pixels)),
+        .pixel = std::max<std::size_t>(plane.channels, 1) * sizeof(float),
+    });
   }
   SkipSent();
 }
@@ -565,8 +572,8 @@ std::expected<bool, Error> FilmSender::SendNext(
 std::expected<void, Error> FilmSender::SendHeader(
     cluster::Connection& connection) const {
   std::uint64_t bytes = 0;
-  for (const std::span<const std::byte>& plane : rest_) {
-    bytes += plane.size();
+  for (const PlaneBytes& plane : rest_) {
+    bytes += plane.rest.size();
   }
   WireWriter head;
   PutProduct(head, product_);
@@ -582,41 +589,34 @@ std::expected<void, Error> FilmSender::SendHeader(
 std::expected<void, Error> FilmSender::SendChunk(
     cluster::Connection& connection) {
   // A chunk's views may span the end of one plane and the start of the
-  // next.
+  // next, but end on a pixel: each takes the whole pixels of its plane that
+  // the room left holds, and the chunk ends once the next pixel does not
+  // fit. A pixel larger than a whole chunk goes alone, so that each chunk
+  // carries at least one.
   WireWriter chunk;
   PutProduct(chunk, product_);
   std::uint64_t room = kFilmChunkBytes;
-  while (room > 0 && next_ < rest_.size()) {
-    std::span<const std::byte>& bytes = rest_.at(next_);
-    const auto taken =
-        static_cast<std::size_t>(std::min<std::uint64_t>(room, bytes.size()));
-    chunk.PutBytes(bytes.first(taken));
-    bytes = bytes.subspan(taken);
-    room -= taken;
+  std::uint64_t put = 0;
+  while (next_ < rest_.size()) {
+    PlaneBytes& plane = rest_.at(next_);
+    const std::uint64_t whole = (room / plane.pixel) * plane.pixel;
+    if (whole == 0 && put > 0) {
+      break;
+    }
+    const auto taken = static_cast<std::size_t>(std::min<std::uint64_t>(
+        std::max<std::uint64_t>(whole, plane.pixel), plane.rest.size()));
+    chunk.PutBytes(plane.rest.first(taken));
+    plane.rest = plane.rest.subspan(taken);
+    put += taken;
+    room -= std::min<std::uint64_t>(room, taken);
     SkipSent();
   }
   return SendWritten(connection, MessageKind::kFilmChunk, chunk);
 }
 
 void FilmSender::SkipSent() {
-  while (next_ < rest_.size() && rest_.at(next_).empty()) {
+  while (next_ < rest_.size() && rest_.at(next_).rest.empty()) {
     ++next_;
-  }
-}
-
-std::expected<void, Error> SendFilm(cluster::Connection& connection,
-                                    ProductFrame product,
-                                    const device::PassRanges& ranges,
-                                    std::span<const device::FilmVar> planes) {
-  FilmSender film(product, ranges, planes);
-  while (true) {
-    const auto sent = film.SendNext(connection);
-    if (!sent.has_value()) {
-      return std::unexpected(sent.error());
-    }
-    if (*sent) {
-      return {};
-    }
   }
 }
 

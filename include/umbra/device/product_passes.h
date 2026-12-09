@@ -13,14 +13,14 @@
 // (include/umbra/device/host_film.h), and PartialFilms merges what they
 // handed over into the partial film.
 
-#ifndef UMBRA_DEVICE_PRODUCT_PASSES_H_
-#define UMBRA_DEVICE_PRODUCT_PASSES_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <span>
+#include <vector>
 
 #include "umbra/core/safety.h"
 #include "umbra/device/film.h"
@@ -33,25 +33,26 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device {
 
-// What sends a partial film: given the planes of its film in its layout's
-// order, which hold the mean of the passes of its ranges, both valid
-// during the call only.
-using FilmSink = std::function<void(std::span<const FilmVar> planes,
-                                    const PassRanges& ranges)>;
+// What sends a partial film: given its buffers, each pixel's count and the
+// planes of its vars in its layout's order, which hold the mean of the
+// passes of its ranges, both valid during the call only.
+using FilmSink =
+    std::function<void(const FilmBuffers& film, const PassRanges& ranges)>;
 
 // The films a render node's devices hand over for one render product, one
 // HostFilm per device, and the partial films made of them: Ask has every
 // device hand its film over after the batch it renders, and Take merges
-// what they handed over since the last Take, each film weighted by its
-// passes, into the render buffers of the product's vars, and empties the
-// films, so that each pass reaches one partial film only. Thread-safe:
-// takes are serialized, and a device hands over while a take merges.
+// what they handed over since the last Take, each pixel weighted by its
+// counts, into the render buffers of the product's vars and a count plane
+// of its own, and empties the films, so that each pass reaches one partial
+// film only. Thread-safe: takes are serialized, and a device hands over
+// while a take merges.
 class PartialFilms {
  public:
   // The partial films of the devices' `films`, laid out as `layout`, merged
   // into the buffers of `vars`, in the layout's order, the hand-overs asked
   // for through `requests`, which the devices' frame parameters answer;
-  // all outlive it.
+  // all outlive it. The layout is read only from the first take on.
   PartialFilms(std::span<HostFilm> films UMBRA_LIFETIME_CAPTURE_BY_THIS,
                const FilmLayout& layout UMBRA_LIFETIME_CAPTURE_BY_THIS,
                std::span<const FilmVar> vars UMBRA_LIFETIME_CAPTURE_BY_THIS,
@@ -59,12 +60,13 @@ class PartialFilms {
       : films_(films), layout_(&layout), vars_(vars), requests_(&requests) {}
 
   // Asks every device to hand its film over after the batch it renders.
-  void Ask() { static_cast<void>(requests_->Raise()); }
+  void Ask() { requests_->Raise(); }
 
   // Merges the films handed over since the last take into the vars'
-  // buffers, empties them, and has `send` send the partial film when it
-  // holds a pass, before the next take may write the buffers. Gives the
-  // passes it holds: 0 when no device has handed a pass over since.
+  // buffers and the counts, empties them, and has `send` send the partial
+  // film when it holds a pass, before the next take may write the buffers.
+  // Gives the passes it holds: 0 when no device has handed a pass over
+  // since. The first take allocates the counts, off the hot path.
   std::uint64_t Take(const FilmSink& send) UMBRA_EXCLUDES(mutex_);
 
   // The passes the devices have handed over since the last take: what the
@@ -78,6 +80,9 @@ class PartialFilms {
   CopyRequest* requests_;
   // Held while a take merges and sends.
   std::mutex mutex_;
+  // The partial film's count plane: one float per pixel of the layout,
+  // which no render buffer holds.
+  std::vector<float> counts_ UMBRA_GUARDED_BY(mutex_);
 };
 
 // The passes of the products of the frame a render starts, and their films,
@@ -116,5 +121,3 @@ class ProductPasses {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PRODUCT_PASSES_H_

@@ -38,8 +38,7 @@
 // widest vector ISA the cores run, tell how fast a node will render, which
 // is why they are read and shown with the device.
 
-#ifndef UMBRA_CORE_CPU_TOPOLOGY_H_
-#define UMBRA_CORE_CPU_TOPOLOGY_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -123,7 +122,8 @@ struct CpuNode {
 // The machine's NUMA nodes with CPUs, in node order, read from the sysfs and
 // procfs under `root` ("/" on a running system; a test passes a directory
 // tree of its own). A machine without NUMA in sysfs is one node, 0. Fails
-// with kUnavailable when no CPU is described.
+// with kUnavailable when no CPU is described, or when sysfs's node
+// directory is there but cannot be read.
 [[nodiscard]] std::expected<std::vector<CpuNode>, Error> ReadCpuNodes(
     const std::filesystem::path& root = "/");
 
@@ -146,5 +146,3 @@ struct CpuNode {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_CPU_TOPOLOGY_H_

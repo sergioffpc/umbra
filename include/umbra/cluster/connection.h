@@ -4,9 +4,9 @@
 // One connection between a coordinator and a render node: messages in both
 // directions, each framed by its length and its kind
 // (include/umbra/cluster/frame.h), over a stream of bytes that a subclass
-// moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or memory
-// (include/umbra/cluster/in_memory_transport.h). The framing, the locks and
-// the figures are written once, here, so every transport frames alike.
+// moves, a TCP socket (include/umbra/cluster/tcp_transport.h) or, in the
+// tests, memory (tests/cluster/in_memory_transport.h). The framing, the locks
+// and the figures are written once, here, so every transport frames alike.
 //
 // Each connection counts what crosses it, so that a slow link shows: the
 // messages and bytes sent and received, the time Send spent writing them,
@@ -22,8 +22,7 @@
 // a run's hints read once per phase
 // (docs/adr/0025-a-run-ends-with-measured-hints.md).
 
-#ifndef UMBRA_CLUSTER_CONNECTION_H_
-#define UMBRA_CLUSTER_CONNECTION_H_
+#pragma once
 
 #include <atomic>
 #include <chrono>
@@ -33,7 +32,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <string_view>
 
 #include "umbra/cluster/frame.h"
 #include "umbra/cluster/message.h"
@@ -43,27 +41,6 @@
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
-
-// What a connection is for. A render node has one connection to its
-// coordinator
-// (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md), so
-// there is one role left; the greetings still carry it, since their layout
-// must stay the same in every build for two builds to refuse each other
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md). Its value crosses
-// the network in the hello, as a little-endian 32-bit number, the width of
-// the enum.
-//
-// NOLINTNEXTLINE(performance-enum-size): its width is the field's on the wire.
-enum class ConnectionRole : std::uint32_t {
-  // The render node's one connection: small messages and films in chunks;
-  // over TCP, it sends each message as soon as it is written, and its socket
-  // buffers are sized for the bandwidth of the link times its round trip.
-  kControl = 1,
-};
-
-// The name of `role` for diagnostics ("control"); the view is of a string
-// literal.
-[[nodiscard]] std::string_view ConnectionRoleName(ConnectionRole role);
 
 // What a Receive found.
 enum class ReceiveStatus : std::uint8_t {
@@ -264,5 +241,3 @@ class Connection {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_CONNECTION_H_

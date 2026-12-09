@@ -157,23 +157,6 @@ Value DeviceCommitOf(const DeviceCommitStatistics& device) {
   };
 }
 
-Value DeviceRenderOf(const DeviceRenderStatistics& device) {
-  return Object{
-      {.name = "name", .value = device.name},
-      {.name = "passes", .value = device.passes},
-      {.name = "seconds", .value = SecondsOf(device.time)},
-      {.name = "waiting_seconds", .value = SecondsOf(device.waiting)},
-  };
-}
-
-Value MergeOf(const MergeStatistics& merge) {
-  return Object{
-      {.name = "seconds", .value = SecondsOf(merge.time)},
-      {.name = "films", .value = merge.films},
-      {.name = "bytes", .value = merge.bytes},
-  };
-}
-
 Value DenoiseOf(const DenoiseStatistics& denoise) {
   return Object{
       {.name = "seconds", .value = SecondsOf(denoise.time)},
@@ -192,14 +175,6 @@ Value WriteOf(const WriteStatistics& write) {
       {.name = "major_faults", .value = write.io.major_faults},
       {.name = "read_bytes", .value = write.io.read_bytes},
       {.name = "written_bytes", .value = write.io.written_bytes},
-  };
-}
-
-Value CheckpointsOf(const CheckpointStatistics& checkpoints) {
-  return Object{
-      {.name = "seconds", .value = SecondsOf(checkpoints.time)},
-      {.name = "written", .value = checkpoints.written},
-      {.name = "bytes", .value = checkpoints.bytes},
   };
 }
 

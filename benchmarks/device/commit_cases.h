@@ -53,8 +53,7 @@
 // in every suite; the full ones, clouds of 1 M and 10 M triangles and 256
 // instances of 100 k, only in the full suite (bench::FullSuite).
 
-#ifndef UMBRA_BENCHMARKS_DEVICE_COMMIT_CASES_H_
-#define UMBRA_BENCHMARKS_DEVICE_COMMIT_CASES_H_
+#pragma once
 
 #include <expected>
 #include <functional>
@@ -83,5 +82,3 @@ bool RegisterCommitCases(std::string_view prefix, const DeviceMaker& make);
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_DEVICE_COMMIT_CASES_H_

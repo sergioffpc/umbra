@@ -5,8 +5,7 @@
 // node's connection: keepalive, TCP_NODELAY and its buffers, which
 // include/umbra/cluster/tcp_transport.h explains.
 
-#ifndef UMBRA_CLUSTER_TCP_CONNECTION_H_
-#define UMBRA_CLUSTER_TCP_CONNECTION_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -106,5 +105,3 @@ class TcpConnection final : public Connection {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_TCP_CONNECTION_H_

@@ -15,8 +15,7 @@
 // null when the PSI of umbra's cgroup could not be read
 // (include/umbra/core/io_wait.h).
 
-#ifndef UMBRA_RENDER_REPORT_JSON_H_
-#define UMBRA_RENDER_REPORT_JSON_H_
+#pragma once
 
 #include <optional>
 #include <string>
@@ -70,25 +69,12 @@ template <typename Item, typename ValueOf>
 [[nodiscard]] ext::json::Value DeviceCommitOf(
     const DeviceCommitStatistics& device);
 
-// One device's part of a product's render: its name, its passes, its time
-// rendering and, of that, its time waiting for passes.
-[[nodiscard]] ext::json::Value DeviceRenderOf(
-    const DeviceRenderStatistics& device);
-
-// A product's merge of its films: its time, the films merged and the bytes
-// they hold.
-[[nodiscard]] ext::json::Value MergeOf(const MergeStatistics& merge);
-
 // A product's denoise: its time and where it ran.
 [[nodiscard]] ext::json::Value DenoiseOf(const DenoiseStatistics& denoise);
 
 // A product's write: its time, the file's bytes on disk, its vars and
 // channels, how its pixels are compressed, and its IO.
 [[nodiscard]] ext::json::Value WriteOf(const WriteStatistics& write);
-
-// The checkpoints written while the frame rendered.
-[[nodiscard]] ext::json::Value CheckpointsOf(
-    const CheckpointStatistics& checkpoints);
 
 // A hint the frame fired: its rule, the render node it is about when it is
 // about one, the figures it read, its finding and its remedy.
@@ -97,5 +83,3 @@ template <typename Item, typename ValueOf>
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_REPORT_JSON_H_

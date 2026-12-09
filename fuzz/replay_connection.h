@@ -12,8 +12,7 @@
 // in size, from 1 to 16 bytes, cycling, so that the header of a frame
 // arrives in several pieces as well as in one.
 
-#ifndef UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_
-#define UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_
+#pragma once
 
 #include <algorithm>
 #include <chrono>
@@ -22,7 +21,9 @@
 #include <span>
 #include <vector>
 
+#include "fuzz.h"
 #include "umbra/cluster/connection.h"
+#include "umbra/cluster/frame.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
@@ -60,6 +61,13 @@ class ReplayConnection final : public cluster::Connection {
   // Every byte sent so far, frames' headers included.
   [[nodiscard]] std::span<const std::byte> sent() const UMBRA_LIFETIMEBOUND {
     return sent_;
+  }
+  // The payload of the only message sent so far: what follows its frame's
+  // header.
+  [[nodiscard]] std::span<const std::byte> SentPayload() const
+      UMBRA_LIFETIMEBOUND {
+    Require(sent_.size() >= cluster::kFrameHeaderBytes, "a message is framed");
+    return std::span(sent_).subspan(cluster::kFrameHeaderBytes);
   }
 
  private:
@@ -111,5 +119,3 @@ class ReplayConnection final : public cluster::Connection {
 }  // namespace umbra::fuzz
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_FUZZ_REPLAY_CONNECTION_H_

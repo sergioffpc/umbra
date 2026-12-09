@@ -14,7 +14,6 @@ umbra_add_module(core
     number_format.cc
     progress.cc
     signal_stack.cc
-    stderr_output.cc
     system_figures.cc
     thread_setup.cc
     version.cc)

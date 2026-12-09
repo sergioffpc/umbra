@@ -4,11 +4,12 @@ A distributed render's render node
 (`docs/adr/0035-only-the-render-node-renders.md`,
 `docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): its
 service of the coordinator of `include/umbra/coordinator/`, and the
-protocol between them. It runs over the connections of `cluster`, and
+protocol between them. It runs over a render node's one connection of
+`cluster`, and
 depends on `core`, `cluster`, `device`, and `render`, whose stage identity
 a render node joins with. It holds no Hydra: the stage it renders is the
 `NodeStage` its caller opens with the render delegate
-(`include/umbra/delegate/node_stage.h`).
+(`apps/umbra/node_stage.h`), and neither module depends on the other.
 
 Public headers (`include/umbra/remote/`):
 
@@ -16,10 +17,10 @@ Public headers (`include/umbra/remote/`):
   holds the other failed, the clock that times them, `SilenceWatch`, and
   `ProgressWatch`, which times a send that makes no progress.
 - `blocks.h`: the blocks of passes, which the coordinator cuts from the
-  product's counter, and `BlockFeed`, how a render node hands their passes to
-  its devices and asks for the next block, sized for about half a second
-  of work, before they run out, and how it stops handing them out when the
-  render node leaves.
+  product's counter, each sized to the render node's T
+  (`docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md`), and
+  `BlockFeed`, how a render node hands their passes to its devices, and how
+  it stops handing them out when the render node leaves.
 - `render_node.h`: `ServeRun`, the render node's service of the coordinator
   of `include/umbra/coordinator/` (`docs/adr/0035-only-the-render-node-renders.md`):
   given the run, it opens the
@@ -66,9 +67,15 @@ Public headers (`include/umbra/remote/`):
   and the partial films, header then chunks of their planes, which `FilmSender`
   sends a message at a time.
 
-Private headers (`src/remote/`): `outbox.h`, what a render node sends on
+Private headers (`src/remote/`): `frame_feeds.h`, the feeds of the frames
+a render node renders, one per product frame, which ask for passes and
+send the partial films; `frame_service.h`, the service of a run's frames
+once the render node has joined, which receives the coordinator's
+messages and goes through the frames on a thread of its own, and the
+heartbeat; `outbox.h`, what a render node sends on
 its one connection, a film at a time, the small messages posted meanwhile
-(block requests, heartbeats) sent between two of its chunks; `wire.h`, the
+(block requests, heartbeats) sent between two of its chunks, all of them on
+the outbox's own thread, so that no device waits on a send; `wire.h`, the
 little-endian writer and reader the payloads are built with, which views
 large arrays in place instead of copying them.
 

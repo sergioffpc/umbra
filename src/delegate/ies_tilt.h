@@ -39,8 +39,7 @@
 //   Format for the Electronic Transfer of Photometric Data and Related
 //   Information", ANSI/IES LM-63-19, 2019; the TILT line and its data.
 
-#ifndef UMBRA_DELEGATE_IES_TILT_H_
-#define UMBRA_DELEGATE_IES_TILT_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 
@@ -122,5 +121,3 @@ enum class UpAxis : std::uint8_t { kY, kZ };
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_IES_TILT_H_

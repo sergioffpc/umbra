@@ -72,8 +72,7 @@
 //   (SIGGRAPH), 2017, doi:10.1145/3072959.3073601; the first hit's
 //   auxiliary features (albedo, normal) as a learned denoiser's input.
 
-#ifndef UMBRA_RENDER_DENOISER_H_
-#define UMBRA_RENDER_DENOISER_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -81,7 +80,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 
 #include "umbra/core/error.h"
 #include "umbra/core/progress.h"
@@ -162,10 +160,6 @@ class Denoiser {
   [[nodiscard]] std::expected<void, core::Error> Denoise(
       const DenoiseImages& images, core::ProgressPhase& progress);
 
-  // Where it denoises: umbra's name of its GPU ("gpu0"), or "cpu" when it
-  // runs on every core of the host.
-  [[nodiscard]] std::string_view device() const UMBRA_LIFETIMEBOUND;
-
   // Its state: the OIDN device, filters and buffers, defined in
   // denoiser.cc so that no OIDN type reaches this header.
   struct State;
@@ -182,5 +176,3 @@ class Denoiser {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_DENOISER_H_

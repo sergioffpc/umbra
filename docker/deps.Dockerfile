@@ -16,14 +16,15 @@
 #                               under /opt/umbra/src (for an External index)
 #
 # The dependencies with GPU backends build against the NVIDIA development
-# stack the toolchain image carries under /opt/cuda on amd64, and Open Image
-# Denoise's CPU device with its ISPC. Like the toolchain image, this image is
-# a private package.
+# stack the toolchain image carries under /opt/cuda, and Open Image Denoise's
+# CPU device with its ISPC. Like the toolchain image, this image is a private
+# package.
 #
 # Like the toolchain image, it is built natively for linux/amd64 and for
 # linux/arm64 (docs/adr/0029-linux-arm64-is-a-native-target.md): the
-# dependency build compiles every layer for the processor it runs on, and
-# leaves out the GPU backends on arm64 (third_party/layers/deps.cmake).
+# dependency build compiles every layer for the processor it runs on, with
+# the same GPU backends on both
+# (docs/adr/0062-gpu-devices-on-both-architectures.md).
 #
 # The image also carries tev, the HDR image viewer, in /opt/tev, on PATH: a
 # tool umbra does not use, taken prebuilt from its release for the target's

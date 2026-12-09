@@ -8,7 +8,7 @@
 //
 //   kill -USR1 <pid>          # or pkill -USR1 -x umbra
 //
-//   umbra 0.1.0 (Release, apple-m2): stacks of 14 threads on SIGUSR1, ...
+//   umbra 0.1.0 (Release, armv8.2-a+fp16+dotprod+rcpc): stacks of 14 ...
 //   thread 4242 (umbra):
 //     #0 0xffff8a1b2c3c (/usr/lib/libc.so.6+0x8c3c) __futex_wait+0x1c
 //     #1 0xaaaab1c2d3e3 (/opt/umbra/bin/umbra+0x1d3e3)
@@ -47,8 +47,7 @@
 // The report uses only calls that are safe in a signal handler, but those
 // the crash report makes too (stack_trace.h); thread_stacks.cc says how.
 
-#ifndef UMBRA_APPS_UMBRA_THREAD_STACKS_H_
-#define UMBRA_APPS_UMBRA_THREAD_STACKS_H_
+#pragma once
 
 #include <expected>
 
@@ -67,5 +66,3 @@ std::expected<void, core::Error> InstallThreadStacks();
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_THREAD_STACKS_H_

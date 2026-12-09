@@ -8,6 +8,39 @@ Before 1.0.0, breaking changes bump the minor version.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-09
+
+### ⚠ Breaking Changes
+
+- Move the decisions that are umbra's out of three bridges (#678)
+
+### Added
+
+- **render:** Check a render without rendering it, with --dry-run
+- **penumbra:** The engine, which holds the queue and the hosts
+- **penumbra:** Publish the engine's HTTP API for scripts and tools
+- **penumbra:** The agent, which runs each task in a container
+- **penumbra:** The command line, render, status, log, stop and host
+- Run the arm64 image on the Apple M1 (#686)
+- **core:** Assert the invariants no type expresses (#682)
+- Build linux/arm64 for Armv8.2-A with FP16, DotProd and RCPC (#707)
+- **coordinator:** Close the stage before the run begins (#713)
+- Build the GPU module on arm64 as on amd64 (#709)
+
+### Fixed
+
+- **ci:** Keep quotes out of forge's f-string replacement fields
+- **delegate:** Catch exceptions at every public function of the delegate (#671)
+- **coordinator:** Lose a render node whose message is malformed (#674)
+- **coordinator:** Beat from a thread of its own (#675)
+- **coordinator:** Fail a frame that fits no device of any render node (#676)
+- **device:** Wait for the GPU's stream when a commit fails (#691)
+- **delegate:** Retire a device that runs out of memory for the run (#684)
+- **remote:** Send what a render node posts on the outbox's own thread (#699)
+- **core:** Say the broken invariant under RTSan, not RTSan's report (#704)
+- Include the headers of the split files once by #pragma once (#708)
+- **ext:** List value-clip layers in the stage's identity (#712)
+
 ## [0.2.1] - 2026-12-07
 
 ### Fixed

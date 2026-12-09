@@ -32,8 +32,7 @@
 //   ill-formed UTF-8.
 // - "JSON Lines", https://jsonlines.org/; one JSON text per line.
 
-#ifndef UMBRA_EXT_JSON_JSON_H_
-#define UMBRA_EXT_JSON_JSON_H_
+#pragma once
 
 #include <concepts>
 #include <cstddef>
@@ -155,5 +154,3 @@ inline Value::Value(Object members) : data_(std::move(members)) {}
 }  // namespace umbra::ext::json
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_JSON_JSON_H_

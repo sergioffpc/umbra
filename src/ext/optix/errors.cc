@@ -5,7 +5,9 @@
 //
 // 1. Check formats a message only when OptiX failed, from `what`, OptiX's
 //    description of the result and its name.
-// 2. The log hook is a function-local static, set by SetLog.
+// 2. IsOutOfMemory looks in a message for the name Check gives
+//    OPTIX_ERROR_HOST_OUT_OF_MEMORY, its enumerator.
+// 3. The log hook is a function-local static, set by SetLog.
 
 #include "umbra/ext/optix/errors.h"
 
@@ -15,6 +17,7 @@
 
 #include <expected>
 #include <format>
+#include <string_view>
 
 #include "log.h"
 #include "umbra/core/lazy_format.h"
@@ -31,6 +34,12 @@ Result<void> Check(OptixResult result, const core::LazyFormat& what) {
   return std::unexpected(std::format("OptiX: {}: {} ({})", what.Format(),
                                      optixGetErrorString(result),
                                      optixGetErrorName(result)));
+}
+
+bool IsOutOfMemory(std::string_view message) {
+  // optixGetErrorName gives an error's enumerator; it is not called here,
+  // since it goes through OptiX's function table, null until OptiX loads.
+  return message.contains("(OPTIX_ERROR_HOST_OUT_OF_MEMORY)");
 }
 
 core::LogHook& Logging() {

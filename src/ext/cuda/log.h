@@ -5,8 +5,7 @@
 // to the CUDA bridge, for what it cannot return, such as a release that
 // fails in a destructor.
 
-#ifndef UMBRA_EXT_CUDA_LOG_H_
-#define UMBRA_EXT_CUDA_LOG_H_
+#pragma once
 
 #include "umbra/core/log_hook.h"
 #include "umbra/core/safety.h"
@@ -22,5 +21,3 @@ namespace umbra::ext::cuda {
 }  // namespace umbra::ext::cuda
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_CUDA_LOG_H_

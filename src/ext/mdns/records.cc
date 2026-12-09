@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// The mjansson/mdns bridge on bytes: umbra's instance encoded into mDNS
+// The mjansson/mdns bridge on bytes: a service instance encoded into mDNS
 // messages with the library's name and record writers, and messages decoded
 // with its name and record parsers. The messages and their records are
 // explained in include/umbra/ext/mdns/records.h.
@@ -108,7 +108,7 @@ enum class Lifetime : std::uint8_t {
 // The names of an instance's records, as the library writes them: text,
 // with a dot after each label.
 struct Names {
-  // `<name>._umbra._tcp.local.`, the name of its SRV and TXT records.
+  // `<name>.<service type>`, the name of its SRV and TXT records.
   std::string instance;
   // `<host>.local.`, the name of its A records and the target of its SRV.
   std::string host;
@@ -131,6 +131,26 @@ std::expected<void, Error> CheckLabel(std::string_view label,
   if (label.contains('.')) {
     return std::unexpected(
         Invalid(std::format("mdns: the {} '{}' holds a dot", what, label)));
+  }
+  return {};
+}
+
+// Fails unless `name` is a name the library can write: labels of 1 to 63
+// bytes, each followed by a dot. `what` names it in the message.
+std::expected<void, Error> CheckName(std::string_view name,
+                                     std::string_view what) {
+  if (!name.ends_with('.')) {
+    return std::unexpected(Invalid(
+        std::format("mdns: the {} '{}' does not end with a dot", what, name)));
+  }
+  for (std::string_view rest = name; !rest.empty();) {
+    const std::size_t dot = rest.find('.');
+    if (!CheckLabel(rest.substr(0, dot), what).has_value()) {
+      return std::unexpected(
+          Invalid(std::format("mdns: the {} '{}' has a label not 1 to {} bytes",
+                              what, name, kMaxLabel)));
+    }
+    rest.remove_prefix(dot + 1);
   }
   return {};
 }
@@ -162,6 +182,10 @@ std::expected<void, Error> CheckTxt(std::span<const TxtEntry> txt) {
 
 // The names of `instance`, once its labels and TXT strings are checked.
 std::expected<Names, Error> NamesOf(const Instance& instance) {
+  if (auto checked = CheckName(instance.service_type, "service type");
+      !checked) {
+    return std::unexpected(std::move(checked).error());
+  }
   if (auto checked = CheckLabel(instance.name, "instance name"); !checked) {
     return std::unexpected(std::move(checked).error());
   }
@@ -172,7 +196,7 @@ std::expected<Names, Error> NamesOf(const Instance& instance) {
     return std::unexpected(std::move(checked).error());
   }
   return Names{
-      .instance = std::format("{}.{}", instance.name, kServiceType),
+      .instance = std::format("{}.{}", instance.name, instance.service_type),
       .host = std::format("{}.local.", instance.host),
   };
 }
@@ -328,11 +352,12 @@ void Writer::EmptyTxt(std::string_view name, std::uint16_t rclass,
   position_ = At(data + 1);
 }
 
-// The PTR record of kServiceType that points at `names.instance`, which is
-// shared: never with the cache-flush bit.
-mdns_record_t PtrRecord(const Names& names, std::uint32_t ttl) {
+// The PTR record of `service_type` that points at `names.instance`, which
+// is shared: never with the cache-flush bit.
+mdns_record_t PtrRecord(std::string_view service_type, const Names& names,
+                        std::uint32_t ttl) {
   return {
-      .name = StringOf(kServiceType),
+      .name = StringOf(service_type),
       .type = MDNS_RECORDTYPE_PTR,
       .data = {.ptr = {.name = StringOf(names.instance)}},
       .rclass = kClassIn,
@@ -401,7 +426,7 @@ std::expected<std::vector<std::byte>, Error> EncodeResponse(
   Writer writer;
   // PTR, SRV, TXT and one A per address, all answers.
   writer.Header(kResponseFlags, 0, CountOf(3 + addresses), 0);
-  writer.Record(PtrRecord(*names, other_ttl));
+  writer.Record(PtrRecord(instance.service_type, *names, other_ttl));
   writer.Record(SrvRecord(*names, instance.port, unique, host_ttl));
   writer.Txt(names->instance, instance.txt, unique, other_ttl);
   for (const Ipv4Address address :
@@ -623,10 +648,14 @@ std::string ToString(Ipv4Address address) {
   return std::format("{}.{}.{}.{}", first, second, third, fourth);
 }
 
-std::expected<std::vector<std::byte>, Error> EncodeQuery() {
+std::expected<std::vector<std::byte>, Error> EncodeQuery(
+    std::string_view service_type) {
+  if (auto checked = CheckName(service_type, "service type"); !checked) {
+    return std::unexpected(std::move(checked).error());
+  }
   Writer writer;
   writer.Header(0, 1, 0, 0);
-  writer.Question(kServiceType, MDNS_RECORDTYPE_PTR);
+  writer.Question(service_type, MDNS_RECORDTYPE_PTR);
   return std::move(writer).Finish();
 }
 
@@ -682,30 +711,6 @@ std::expected<Message, Error> Decode(std::span<const std::byte> bytes) {
     }
   }
   return message;
-}
-
-std::optional<std::string> InstanceLabel(std::string_view name) {
-  // One label, a dot, then the service type, compared without regard to
-  // case as DNS compares names.
-  if (name.size() < kServiceType.size() + 2) {
-    return std::nullopt;
-  }
-  const auto lower = [](char character) {
-    return character >= 'A' && character <= 'Z'
-               ? static_cast<char>(character - 'A' + 'a')
-               : character;
-  };
-  const std::string_view suffix =
-      name.substr(name.size() - kServiceType.size());
-  if (!std::ranges::equal(suffix, kServiceType, {}, lower)) {
-    return std::nullopt;
-  }
-  const std::string_view label =
-      name.substr(0, name.size() - kServiceType.size() - 1);
-  if (name.at(label.size()) != '.' || label.empty() || label.contains('.')) {
-    return std::nullopt;
-  }
-  return std::string(label);
 }
 
 }  // namespace umbra::ext::mdns

@@ -35,8 +35,7 @@
 // - libsodium's documentation, https://doc.libsodium.org/, sections
 //   "HMAC-SHA-2", "Helpers" (sodium_memcmp) and "Generating random data".
 
-#ifndef UMBRA_EXT_SODIUM_SODIUM_H_
-#define UMBRA_EXT_SODIUM_SODIUM_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -59,7 +58,7 @@ using HmacSha256Tag = std::array<std::byte, kHmacSha256Bytes>;
 // Initializes libsodium for the process: picks its fastest implementations
 // for this CPU and opens the system's random generator, then logs its
 // version at debug. Fails with kUnavailable when libsodium cannot start.
-// Call it once at startup, after core::ConfigureLogging, before any other
+// Call it once at startup, after core::SetLogSink, before any other
 // function here.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
@@ -86,5 +85,3 @@ void Wipe(std::span<std::byte> bytes);
 }  // namespace umbra::ext::sodium
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_SODIUM_SODIUM_H_

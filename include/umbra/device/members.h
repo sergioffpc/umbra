@@ -16,9 +16,8 @@
 //   Members(const T& value)  the members of `value`, as a std::tuple of
 //                            references to them, in declaration order.
 //
-// A walk applies itself to each element of that tuple, and a reader builds
-// a T from values of the tuple's types, in order. So every walk visits the
-// same members, and a walk names no member itself: a member added to a
+// A walk applies itself to each element of that tuple. So every walk visits
+// the same members, and a walk names no member itself: a member added to a
 // struct reaches every walk through its list.
 //
 // The list cannot forget a member, which two checks see to as umbra
@@ -40,8 +39,7 @@
 // src/device/gpu/backend/held.h) are not written over the lists: each does
 // work of its own per member, which no visitor shares.
 
-#ifndef UMBRA_DEVICE_MEMBERS_H_
-#define UMBRA_DEVICE_MEMBERS_H_
+#pragma once
 
 #include <cstddef>
 #include <tuple>
@@ -112,21 +110,6 @@ void ForEachMember(const T& value, const Visit& visit) {
              Members(value));
 }
 
-// The T whose member at each index I of its list is `make` called with
-// std::integral_constant<std::size_t, I>. `make` is called in the order of
-// the list, as a reader that takes the members from a stream in that order
-// needs: the elements of a braced initializer are evaluated in order.
-template <HasMembers T, typename Make>
-[[nodiscard]] T FromMembers(const Make& make) {
-  static_assert(ListsEveryMember<T>,
-                "the member list of T leaves a member out");
-  return [&make]<std::size_t... kIndex>(std::index_sequence<kIndex...>) {
-    return T{make(std::integral_constant<std::size_t, kIndex>())...};
-  }(std::make_index_sequence<kMemberCount<T>>());
-}
-
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_MEMBERS_H_

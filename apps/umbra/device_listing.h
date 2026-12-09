@@ -10,8 +10,7 @@
 // depend on: a CPU device renders from the memory of its own node. See
 // include/umbra/device/device.h and include/umbra/core/cpu_topology.h.
 
-#ifndef UMBRA_APPS_UMBRA_DEVICE_LISTING_H_
-#define UMBRA_APPS_UMBRA_DEVICE_LISTING_H_
+#pragma once
 
 #include <span>
 #include <string>
@@ -36,14 +35,6 @@ namespace umbra::devices {
 [[nodiscard]] std::string FormatRenderDevices(
     const Hardware& hardware, std::span<const RenderDevice> chosen);
 
-// The hardware behind `device`: its CPU node's model ("AMD Ryzen
-// Threadripper PRO 3975WX") or its GPU's name ("NVIDIA GeForce RTX 5070
-// Ti"); empty when `hardware` does not hold it.
-[[nodiscard]] std::string DeviceModel(const Hardware& hardware,
-                                      const RenderDevice& device);
-
 }  // namespace umbra::devices
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_DEVICE_LISTING_H_

@@ -16,15 +16,14 @@
 // sample passes in blocks, which feed the counter the devices take them
 // from, and the devices render them into their films as running means; a
 // partial film merges the films the devices handed over, each pixel the
-// mean of the devices' means weighted by their passes, into the render
+// mean of the devices' means weighted by their counts of it, into the render
 // buffers, from which it goes to the coordinator (see
 // include/umbra/device/product_passes.h and include/umbra/device/film.h).
 // The coordinator folds the partial films, denoises and writes them; the
 // buffers of the denoise's inputs the product has no var of are there for
 // it.
 
-#ifndef UMBRA_DELEGATE_RENDER_PASS_H_
-#define UMBRA_DELEGATE_RENDER_PASS_H_
+#pragma once
 
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/tf/token.h>
@@ -189,11 +188,6 @@ class RenderPass final : public pxr::HdRenderPass {
       render::ProductStatistics& statistics UMBRA_LIFETIME_CAPTURE_BY_THIS,
       ProductSource source);
 
-  // The devices it renders on.
-  [[nodiscard]] std::span<device::Device* const> devices() const {
-    return devices_;
-  }
-
   // The render of the product the last Execute prepared, for the
   // FramePipeline; null when none is prepared: before Execute, when it
   // failed, as TakeResult then says, and once the product is finished. It
@@ -255,5 +249,3 @@ class RenderPass final : public pxr::HdRenderPass {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_RENDER_PASS_H_

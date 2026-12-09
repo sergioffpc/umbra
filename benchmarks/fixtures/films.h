@@ -28,8 +28,7 @@
 // vars is 1.46 GB, and a case that merges dozens of them does not fit every
 // machine: Affordable tells a case whether its buffers do.
 
-#ifndef UMBRA_BENCHMARKS_FIXTURES_FILMS_H_
-#define UMBRA_BENCHMARKS_FIXTURES_FILMS_H_
+#pragma once
 
 #include <benchmark/benchmark.h>
 
@@ -57,8 +56,9 @@ inline constexpr std::uint32_t k8K = 4320;
 [[nodiscard]] device::FilmLayout FilmLayoutOf(std::uint32_t height,
                                               std::uint32_t vars);
 
-// The render buffers over `buffer`, one var per plane of `layout`, each the
-// plane's floats: what the render pass hands MergeFilms. `buffer` holds
+// The render buffers of the vars over `buffer`, one var per plane of
+// `layout`, each the plane's floats: with the count plane, the first of
+// `buffer`, what the render pass hands TakeFilms. `buffer` holds
 // layout.floats floats.
 [[nodiscard]] std::vector<device::FilmVar> FilmVarsOver(
     const device::FilmLayout& layout,
@@ -86,5 +86,3 @@ void ReportMergeRates(benchmark::State& state, std::uint64_t bytes,
 }  // namespace umbra::fixtures
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_FIXTURES_FILMS_H_

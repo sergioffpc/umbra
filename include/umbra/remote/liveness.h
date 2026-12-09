@@ -49,8 +49,7 @@
 // "Transmission Control Protocol (TCP)", RFC 9293, IETF, 2022,
 // https://www.rfc-editor.org/rfc/rfc9293, section 3.8.3.
 
-#ifndef UMBRA_REMOTE_LIVENESS_H_
-#define UMBRA_REMOTE_LIVENESS_H_
+#pragma once
 
 #include <chrono>
 #include <cstdint>
@@ -149,5 +148,3 @@ class ProgressWatch {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_LIVENESS_H_

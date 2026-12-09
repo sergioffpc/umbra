@@ -44,8 +44,7 @@
 // its announcement to its last film folded. A render node's row sums its
 // devices' waits, and their times.
 
-#ifndef UMBRA_COORDINATOR_CLUSTER_MAP_H_
-#define UMBRA_COORDINATOR_CLUSTER_MAP_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -149,5 +148,3 @@ struct ClusterMap {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_CLUSTER_MAP_H_

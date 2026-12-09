@@ -47,7 +47,8 @@ def platforms_of(ref: str) -> set[str]:
         if "platform" in entry
     )
     return {
-        f"{platform["os"]}/{platform["architecture"]}" for platform in platforms
+        "/".join((platform["os"], platform["architecture"]))
+        for platform in platforms
     }
 
 
@@ -79,7 +80,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     platforms = platforms_of(ref)
     missing = [platform for platform in wanted if platform not in platforms]
     if missing:
-        github.error(f"{ref} has no image for {", ".join(missing)}")
+        github.error(f"{ref} has no image for " + ", ".join(missing))
         return 1
-    print(f"{ref}: {", ".join(wanted)}")
+    print(f"{ref}: " + ", ".join(wanted))
     return 0

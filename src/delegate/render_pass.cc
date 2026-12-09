@@ -197,9 +197,20 @@ std::vector<DeviceRun> RunsOf(std::size_t devices, std::uint32_t passes) {
   return runs;
 }
 
+// How the plane of a var whose devices render `source` folds, as
+// kRenderVars gives it.
+device::FoldKind FoldOf(device::VarSource source) {
+  for (const render::RenderVarTraits& var : render::kRenderVars) {
+    if (var.rendered == source) {
+      return var.fold;
+    }
+  }
+  return device::FoldKind::kMean;
+}
+
 // The vars a product's devices render among `bindings`, each with its
-// buffer's pixels: those of its vars and of its denoise's inputs that a
-// device renders.
+// buffer's pixels and its fold kind: those of its vars and of its
+// denoise's inputs that a device renders.
 std::vector<device::FilmVar> RenderedVarsOf(
     const pxr::HdRenderPassAovBindingVector& bindings) {
   std::vector<device::FilmVar> rendered;
@@ -214,6 +225,7 @@ std::vector<device::FilmVar> RenderedVarsOf(
           .source = *source,
           .pixels = buffer->pixels(),
           .channels = buffer->channels(),
+          .fold = FoldOf(*source),
       });
     }
   }

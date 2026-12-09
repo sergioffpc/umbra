@@ -2,20 +2,24 @@
 
 The transport between a coordinator and its render nodes
 (`docs/adr/0022-remote-devices-are-reached-over-tcp.md`, ADR 0024,
-`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the two
-connections a render node opens to its coordinator, the framing of every message
-on them, and the handshake that opens them and refuses a peer of another
-build of umbra or another protocol version
-(`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`), then has each end
+`docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md`): the one
+connection a render node opens to its coordinator, the framing of every message
+on it, and the handshake that opens it and refuses a peer of another
+build of umbra (`docs/adr/0031-a-cluster-runs-one-build-of-umbra.md`; the
+protocol has no version of its own,
+`docs/adr/0057-the-protocol-has-no-version-of-its-own.md`), then has each end
 prove it holds the cluster token
 (`docs/adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md`). It
-runs over TCP between machines, or in memory, in one process, with no
-network. It depends on `core`, and on `ext::sodium` for the token's
-HMAC-SHA-256 and random nonces.
+runs over TCP between machines. The tests also run it in memory, in one
+process, with no network: the transport in memory is a test double that
+lives with them, `tests/cluster/in_memory_transport.h`, which the tests of
+`cluster`, `remote` and `coordinator` and the connection benchmark link as
+`umbra_cluster_test_support`. It depends on `core`, and on `ext::sodium`
+for the token's HMAC-SHA-256 and random nonces.
 
 Public headers (`include/umbra/cluster/`):
 
-- `message.h`: the protocol version, the kinds of message and the largest
+- `message.h`: the kinds of message and the largest
   payload of each, checked before a payload is read; the largest greeting
   and the longest string of its build; the sizes of the token's nonces,
   proofs and messages.
@@ -29,17 +33,15 @@ Public headers (`include/umbra/cluster/`):
   segments sent and sent again, the round trip, and how far this machine
   lets a connection's buffers grow.
 - `transport.h`: the handshake, the `Build` of umbra each greeting
-  carries, a render node's `Link` of one connection, and the interfaces of each
-  end: the coordinator's `Listener`, the render node's `Dialer`.
+  carries, a render node's `Link` of one connection, and the interface of
+  the coordinator's end, `Listener`.
 - `token.h`: the cluster token, how its text is checked and its bytes
   wiped, and the challenge-response with which both ends prove they hold
   it.
-- `tcp_transport.h`: the transport over TCP on IPv4: `TCP_NODELAY`, and
+- `tcp_transport.h`: the transport over TCP on IPv4, with the render
+  node's end, `TcpDialer`: `TCP_NODELAY`, and
   socket buffers sized for the bandwidth times the round trip, for the
   films.
-- `in_memory_transport.h`: the transport in memory, deterministic, which
-  never waits; a test closes a connection, or sends nothing, to make a
-  network fail.
 
 Private headers (`src/cluster/`): `handshake.h`, the greetings and the
 token's challenge, answer and verdict both transports exchange, read and

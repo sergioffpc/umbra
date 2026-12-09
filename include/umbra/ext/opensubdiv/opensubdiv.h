@@ -10,8 +10,7 @@
 // process-wide diagnostics to umbra's log
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md).
 
-#ifndef UMBRA_EXT_OPENSUBDIV_OPENSUBDIV_H_
-#define UMBRA_EXT_OPENSUBDIV_OPENSUBDIV_H_
+#pragma once
 
 #include <expected>
 
@@ -24,7 +23,7 @@ namespace umbra::ext::opensubdiv {
 
 // Initializes OpenSubdiv for the process: routes its errors and warnings into
 // umbra's log and logs its version at debug. Call it once at startup, after
-// core::ConfigureLogging and before any mesh syncs, since the callbacks it
+// core::SetLogSink and before any mesh syncs, since the callbacks it
 // installs are global to OpenSubdiv. It cannot fail; the result
 // keeps the bridges' common signature.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
@@ -32,5 +31,3 @@ namespace umbra::ext::opensubdiv {
 }  // namespace umbra::ext::opensubdiv
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPENSUBDIV_OPENSUBDIV_H_

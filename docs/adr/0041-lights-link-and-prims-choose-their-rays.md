@@ -2,6 +2,9 @@
 
 This decision supersedes docs/adr/0009-lights-light-everything.md.
 
+It is decided and not built: umbra still ignores both collections, with a
+warning, as ADR 0009 did, and every ray sees every prim.
+
 ADR 0009 had every light illuminate every instance and every instance cast
 shadows from every light, and ignored, with a warning, the two collections
 of `UsdLuxLightAPI` that say otherwise: `lightLink`, the prims a light
@@ -38,7 +41,7 @@ stay physical.
 
 ## Consequences
 
-- The Scene holds, per instance, what linking and visibility need: the
+- The render data holds, per instance, what linking and visibility need: the
   light categories that `hdsi`'s light linking scene index already gives
   each collection other than the default, and a visibility mask per ray
   type. A light holds the categories it illuminates and shadows.

@@ -185,6 +185,11 @@ Result<void> Renderer::CopyFilm(std::span<float> film,
         std::format("cannot copy a film of {} floats into {}",
                     launch_.layout.floats, film.size()));
   }
+  if (auto copied =
+          CopyPlane(device::FilmLayout::CountPlane(), launch_, film, stream);
+      !copied.has_value()) {
+    return copied;
+  }
   for (const device::FilmPlane& plane : launch_.layout.Planes()) {
     if (auto copied = CopyPlane(plane, launch_, film, stream);
         !copied.has_value()) {

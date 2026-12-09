@@ -18,8 +18,7 @@
 // edits the layer of scene(): OpenUSD's layer registry gives it the layer
 // the session's stage holds.
 
-#ifndef UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
-#define UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_
+#pragma once
 
 #include <cstddef>
 #include <expected>
@@ -32,10 +31,12 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
+#include "umbra/delegate/render_settings.h"
 #include "umbra/delegate/session.h"
 #include "umbra/device/cpu/cpu_device.h"
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
+#include "umbra/render/stage_identity.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -87,11 +88,22 @@ class StageRender {
   [[nodiscard]] std::span<const float> Pixels(
       std::string_view var, std::size_t product = 0) const UMBRA_LIFETIMEBOUND;
 
+  // The render settings of the frame rendered last, with its products, as
+  // Session::synced gave them while it was in progress; empty before.
+  [[nodiscard]] const RenderSettings& settings() const UMBRA_LIFETIMEBOUND;
+
   // The session, for what the methods above do not reach.
   [[nodiscard]] Session& session() UMBRA_LIFETIMEBOUND;
 
   // The .usda file that holds the stage's root layer.
   [[nodiscard]] const std::filesystem::path& scene() const UMBRA_LIFETIMEBOUND;
+
+  // The identity of the session's stage, as a render node computes it to
+  // join a coordinator's run: the session's layers digested by
+  // render::IdentityOf (include/umbra/render/stage_identity.h). Fails as
+  // Session::Layers and render::IdentityOf do.
+  [[nodiscard]] std::expected<render::StageIdentity, core::Error> Identity()
+      const;
 
   // The directory the products' relative files resolve against, which
   // holds scene() too.
@@ -115,10 +127,10 @@ class StageRender {
   std::unique_ptr<WholePasses> passes_;
   // Null until Open has opened it.
   std::unique_ptr<Session> UMBRA_NULLABLE session_;
+  // See settings().
+  RenderSettings settings_;
 };
 
 }  // namespace umbra::delegate
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_TESTS_DELEGATE_STAGE_RENDER_H_

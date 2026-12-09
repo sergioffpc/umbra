@@ -13,8 +13,7 @@
 // the placeholder integrator does not shade with it, and shows only its
 // color where a ray meets its shape.
 
-#ifndef UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
-#define UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
@@ -168,5 +167,3 @@ struct GpuCamera {
 }  // namespace umbra::device::gpu::backend
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_GPU_BACKEND_LIGHT_H_

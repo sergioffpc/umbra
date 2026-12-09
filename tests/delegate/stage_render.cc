@@ -57,6 +57,7 @@
 #include "umbra/ext/ocio/ocio.h"
 #include "umbra/ext/usd/usd.h"
 #include "umbra/render/render_vars.h"
+#include "umbra/render/stage_identity.h"
 
 // Defined when ThreadSanitizer instruments the build, under which OpenUSD's
 // work runs on one thread (see InitializeLibraries).
@@ -179,15 +180,14 @@ class WholePasses final : public device::ProductPasses {
       films = films_.at(index);
     }
     ProductPlanes kept;
-    static_cast<void>(
-        films->Take([&kept](std::span<const device::FilmVar> planes,
-                            const device::PassRanges& ranges) {
-          for (const device::FilmVar& plane : planes) {
-            kept.planes[plane.source].assign(plane.pixels.begin(),
-                                             plane.pixels.end());
-          }
-          kept.ranges = ranges;
-        }));
+    static_cast<void>(films->Take([&kept](const device::FilmBuffers& film,
+                                          const device::PassRanges& ranges) {
+      for (const device::FilmVar& plane : film.vars) {
+        kept.planes[plane.source].assign(plane.pixels.begin(),
+                                         plane.pixels.end());
+      }
+      kept.ranges = ranges;
+    }));
     const std::scoped_lock lock(mutex_);
     rendered_[index] = std::move(kept);
   }
@@ -294,7 +294,8 @@ std::expected<void, Error> StageRender::RenderFrame(
   if (auto started = session().StartFrame(frame); !started.has_value()) {
     return std::unexpected(started.error());
   }
-  passes_->Begin(session().synced().products);
+  settings_ = session().synced();
+  passes_->Begin(settings_.products);
   if (auto committed = session().CommitFrame(); !committed.has_value()) {
     return std::unexpected(committed.error());
   }
@@ -306,7 +307,7 @@ std::span<const float> StageRender::Pixels(std::string_view var,
   if (session_ == nullptr) {
     return {};
   }
-  const std::vector<RenderProduct>& products = session_->settings().products;
+  const std::vector<RenderProduct>& products = settings_.products;
   const ProductPlanes* const UMBRA_NULLABLE planes = passes_->Rendered(product);
   if (product >= products.size() || planes == nullptr) {
     return {};
@@ -332,7 +333,18 @@ Session& StageRender::session() {
   return *session_;
 }
 
+const RenderSettings& StageRender::settings() const { return settings_; }
+
 const std::filesystem::path& StageRender::scene() const { return scene_; }
+
+std::expected<render::StageIdentity, core::Error> StageRender::Identity()
+    const {
+  // Open sets it before handing the render out.
+  return session_->Layers().and_then(
+      [](const std::vector<render::LayerSource>& layers) {
+        return render::IdentityOf(layers);
+      });
+}
 
 const std::filesystem::path& StageRender::directory() const {
   return directory_;

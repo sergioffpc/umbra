@@ -1,11 +1,28 @@
 # linux/arm64 is a native target, tuned to the Apple M2
 
+This decision is revised by docs/adr/0057-linux-arm64-is-tuned-to-the-apple-m1.md,
+under which `linux/arm64` is built with `-mcpu=apple-m1` and the Apple M1 is
+supported, and its baseline in turn by
+docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md, under which it is
+built with `-march=armv8.2-a+fp16+dotprod+rcpc` and generic tuning.
+
+Its section "Devices on arm64 are CPUs only" is superseded by
+docs/adr/0062-gpu-devices-on-both-architectures.md, under which the GPU
+module, the NVIDIA stack of the images and the GPU backends of the
+dependencies are built on arm64 as on amd64.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md, under
 which the release image is `linux/amd64` only. umbra gains a second target,
 `linux/arm64`, built and tested natively beside `linux/amd64`. The use case
 is the release image running in Podman on a Mac with Apple silicon,
 natively, without Rosetta. Everything else ADR 0005 decides stands: one
 chiseled image, its contract, and how it is signed and attested.
+
+This decision was revised for the penumbra image (#635): an image that
+compiles nothing, as the penumbra image installs a Python wheel and its
+pinned dependencies, may build its arm64 image under QEMU, since emulation
+costs it little and tests nothing of the hardware. The section "No
+emulation" holds for every image that compiles, and for CI.
 
 ## Two targets, each with one baseline
 

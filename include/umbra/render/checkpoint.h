@@ -11,7 +11,7 @@
 //
 // A run is one `umbra render` over its frames. It is pending while it loads
 // the stage, running from its first commit, and ends completed, every frame
-// written, or cancelled, nothing of the frames in progress kept; it may also
+// written, or cancelled, nothing of the frame in progress kept; it may also
 // stop suspended, with a checkpoint to resume from, or fail. Two requests
 // move it from running: suspend and cancel, which the process's signals
 // make (RunControl): SIGTERM and SIGTSTP suspend at once, while SIGINT
@@ -19,19 +19,21 @@
 // changes how.
 //
 // What a run has rendered of a frame in progress is the films of its
-// products: for each render var a device renders, the running mean of the
-// samples of the passes rendered so far, and which passes those are
-// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+// products: for each pixel, the samples rendered of it so far, and for each
+// render var a device renders, the running mean of those samples, and which
+// passes those are
+// (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+// docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 // Pass s draws sample s of every pixel's sequence, so the passes a film
 // holds say exactly which samples its means average, and a resumed run
 // renders the others: its images are those of a run that never stopped, up
-// to the rounding of the merge. A checkpoint is therefore, for each frame in
-// progress, at most two, the oldest first, each product's film with the
-// ranges of its passes: a product rendered holds all its passes, a product
-// rendering those rendered so far, and a product not started none.
+// to the rounding of the merge. A checkpoint is therefore, for the frame in
+// progress, the one frame the coordinator renders
+// (docs/adr/0036-frames-render-one-after-another.md), each product's film
+// with the ranges of its passes: a product rendered holds all its passes, a
+// product rendering those rendered so far, and a product not started none.
 
-#ifndef UMBRA_RENDER_CHECKPOINT_H_
-#define UMBRA_RENDER_CHECKPOINT_H_
+#pragma once
 
 #include <array>
 #include <atomic>
@@ -53,7 +55,7 @@ enum class RunStop : std::uint8_t {
   kNone,
   // Stop with a checkpoint, to be resumed: SIGTERM, SIGTSTP.
   kSuspend,
-  // Stop with nothing of the frames in progress kept: SIGINT, confirmed by
+  // Stop with nothing of the frame in progress kept: SIGINT, confirmed by
   // a second (include/umbra/coordinator/cancel_confirmation.h).
   kCancel,
 };
@@ -159,6 +161,11 @@ struct CheckpointProduct {
   std::uint32_t samples_per_pixel = 0;
   // The passes its means average.
   device::PassRanges ranges;
+  // The count plane of its film: each pixel's samples, the weight of its
+  // means in a fold (see include/umbra/device/film.h), one float per pixel
+  // of the data window, the pixels row by row from its top left; all 0 for
+  // a product of no pass.
+  std::vector<float> samples;
   // The vars the devices render, in the order of its render buffers.
   std::vector<CheckpointVar> vars;
 };
@@ -189,5 +196,3 @@ struct CheckpointFrame {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_CHECKPOINT_H_

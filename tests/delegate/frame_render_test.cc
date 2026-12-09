@@ -45,6 +45,7 @@
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
@@ -101,6 +102,17 @@ class Signal {
 using BatchHook =
     std::function<void(const device::FrameParameters&, device::PassBatch)>;
 
+// The layout of the devices' films: one pixel, its count then its one
+// value.
+device::FilmLayout OnePixel() {
+  device::FilmLayout layout;
+  layout.storage.at(0) = {.offset = 1, .channels = 1};
+  layout.count = 1;
+  layout.pixels = 1;
+  layout.floats = 2;
+  return layout;
+}
+
 // A device that renders each pass s as the value s, in batches of its own
 // size, into a film of one value, calling a hook after each batch, and
 // failing the product whose frame parameters are `fails`, if any.
@@ -146,8 +158,10 @@ class PassDevice final : public device::Device {
     }
     const auto mean =
         static_cast<float>(sum / static_cast<double>(held.passes()));
-    return film.Write(1, held, [mean](std::span<float> into) {
-      into.front() = mean;
+    const auto count = static_cast<float>(held.passes());
+    return film.Write(OnePixel(), held, [count, mean](std::span<float> into) {
+      into.front() = count;
+      into.back() = mean;
       return std::expected<void, Error>();
     });
   }
@@ -316,12 +330,15 @@ struct Merged {
   std::uint64_t passes = 0;
 };
 
-// Merges `product`'s films as the render pass does.
-Merged Merge(const Product& product) {
-  device::FilmLayout layout;
-  layout.count = 1;
-  layout.floats = 1;
+// Takes `product`'s films as the render pass does.
+Merged Take(Product& product) {
   Merged merged;
+  for (const device::HostFilm& film : product.films) {
+    film.Read([&merged](const device::FilmView& view) {
+      merged.passes += view.passes;
+    });
+  }
+  float count = 0.0F;
   const std::array<device::FilmVar, 1> vars{
       device::FilmVar{
           .source = device::VarSource::kColor,
@@ -329,18 +346,16 @@ Merged Merge(const Product& product) {
           .channels = 1,
       },
   };
-  device::MergeFilms(product.films, layout, vars, &merged.ranges);
-  for (const device::HostFilm& film : product.films) {
-    film.Read([&merged](const device::FilmView& view) {
-      merged.passes += view.passes;
-    });
-  }
+  device::TakeFilms(product.films, OnePixel(),
+                    {.counts = std::span(&count, 1), .vars = vars},
+                    &merged.ranges);
   return merged;
 }
 
-// Expects that `product`, of `passes` passes, merged each of them once.
-void ExpectEveryPassOnce(const Product& product, std::uint32_t passes) {
-  const Merged merged = Merge(product);
+// Expects that `product`, of `passes` passes, merged each of them once;
+// takes its films.
+void ExpectEveryPassOnce(Product& product, std::uint32_t passes) {
+  const Merged merged = Take(product);
   EXPECT_EQ(merged.ranges, (device::PassRanges{{.first = 0, .end = passes}}));
   EXPECT_EQ(merged.passes, passes);
   // The mean of 0 to n − 1.
@@ -785,6 +800,7 @@ TEST(FramePipelineDeathTest, AFrameAddedBeforeTheOneBeforeIsFinishedAborts) {
 
   EXPECT_DEATH(
       {
+        const core::testing::LogToStderr said;
         FramePipeline pipeline(devices);
         frames.Add(pipeline, 0);
         frames.Add(pipeline, 1);

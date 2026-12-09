@@ -4,7 +4,7 @@
 // How the coordinator counts a product frame's progress from heartbeats and
 // films; the reasons are in include/umbra/coordinator/product_progress.h.
 // Each change recomputes the one render node's unsent passes and moves the
-// total, and the phase, by the difference.
+// phase by the difference.
 
 #include "umbra/coordinator/product_progress.h"
 
@@ -23,16 +23,13 @@ void ProductProgress::Update(std::uint32_t render_node, const Change& change) {
   const std::uint64_t before = folded_ + sender.Unsent();
   change(sender);
   const std::uint64_t after = folded_ + sender.Unsent();
+  if (phase_ == nullptr) {
+    return;
+  }
   if (after >= before) {
-    passes_ += after - before;
-    if (phase_ != nullptr) {
-      phase_->Add(after - before);
-    }
+    phase_->Add(after - before);
   } else {
-    passes_ -= before - after;
-    if (phase_ != nullptr) {
-      phase_->Remove(before - after);
-    }
+    phase_->Remove(before - after);
   }
 }
 

@@ -33,8 +33,7 @@
 // count the CUDA bridge keeps of every buffer it allocated
 // (src/device/gpu/backend/device.h).
 
-#ifndef UMBRA_DEVICE_HELD_PRIMS_H_
-#define UMBRA_DEVICE_HELD_PRIMS_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -118,5 +117,3 @@ template <typename Value, typename T, typename Id, typename ValueOf>
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_HELD_PRIMS_H_

@@ -18,8 +18,7 @@
 // stays where it was placed: binding changes where new pages go, not where
 // old ones lie.
 
-#ifndef UMBRA_CORE_MEMORY_POLICY_H_
-#define UMBRA_CORE_MEMORY_POLICY_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -63,5 +62,3 @@ void RestoreThreadMemory(const MemoryPolicy& policy);
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_MEMORY_POLICY_H_

@@ -95,15 +95,18 @@ core::LogLevel GpuThreshold() {
   return shown == kLevels.end() ? core::LogLevel::kError : *shown;
 }
 
-// A module status as the result of a loader call: ok, or kUnavailable with
-// the status's message, up to its terminating NUL.
+// A module status as the result of a loader call: ok, or an error with the
+// status's message, up to its terminating NUL: kResourceExhausted when the
+// module ran out of memory, kUnavailable otherwise.
 std::expected<void, Error> ResultOf(const ModuleStatus& status) {
   if (status.outcome == ModuleOutcome::kOk) {
     return {};
   }
   const auto* const end = std::ranges::find(status.message, '\0');
-  return std::unexpected(
-      Error(ErrorCode::kUnavailable, std::string(status.message.begin(), end)));
+  return std::unexpected(Error(status.outcome == ModuleOutcome::kOutOfMemory
+                                   ? ErrorCode::kResourceExhausted
+                                   : ErrorCode::kUnavailable,
+                               std::string(status.message.begin(), end)));
 }
 
 // The first line of a file, without its newline, or empty when it cannot be
@@ -194,9 +197,9 @@ class ModuleBackedDevice final : public device::Device {
       return prepared;
     }
     // The module planned the same layout: prepare_render fails without one.
-    const std::uint64_t floats =
-        device::PlanFilm(frame).value_or(device::FilmLayout()).floats;
-    device::FilmHandOff hand_off(frame, film);
+    const device::FilmLayout layout =
+        device::PlanFilm(frame).value_or(device::FilmLayout());
+    device::FilmHandOff hand_off(frame, layout, film);
     // Has the module copy its film into the span it is given.
     const auto copy = [this](std::span<float> into) {
       return ResultOf(api_->copy_film(held_, into));
@@ -209,13 +212,13 @@ class ModuleBackedDevice final : public device::Device {
               !launched.has_value()) {
             return launched;
           }
-          return hand_off.AfterBatch(batch, floats, copy);
+          return hand_off.AfterBatch(batch, copy);
         },
-        [&] { return hand_off.BeforeWait(floats, copy); });
+        [&] { return hand_off.BeforeWait(copy); });
     if (!result.has_value()) {
       return result;
     }
-    return hand_off.AtTheEnd(floats, copy);
+    return hand_off.AtTheEnd(copy);
   }
 
  private:

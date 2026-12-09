@@ -102,10 +102,11 @@ set(CLANG_BOOTSTRAP_EXTRA_DEPS runtimes CACHE STRING "")
 set(BOOTSTRAP_LLVM_ENABLE_PROJECTS "clang;clang-tools-extra;lld;lldb;bolt" CACHE STRING "")
 set(BOOTSTRAP_LLVM_ENABLE_RUNTIMES "compiler-rt;libcxx;libcxxabi;libunwind" CACHE STRING "")
 # The host's backend, which compiles umbra and its dependencies and with
-# which OSL JIT-compiles shaders, and on amd64 NVPTX, with which OSL compiles
-# them for OptiX. arm64 has no GPU.
+# which OSL JIT-compiles shaders, and NVPTX, with which OSL compiles them for
+# OptiX, on amd64 and arm64 alike
+# (docs/adr/0062-gpu-devices-on-both-architectures.md).
 if(umbra_triple MATCHES "^aarch64-")
-  set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "AArch64" CACHE STRING "")
+  set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "AArch64;NVPTX" CACHE STRING "")
 else()
   set(BOOTSTRAP_LLVM_TARGETS_TO_BUILD "X86;NVPTX" CACHE STRING "")
 endif()

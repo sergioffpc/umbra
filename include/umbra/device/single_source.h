@@ -24,8 +24,7 @@
 // proves. Its types are plain data of a fixed size, so that a GPU reads
 // them as the host wrote them, byte for byte.
 
-#ifndef UMBRA_DEVICE_SINGLE_SOURCE_H_
-#define UMBRA_DEVICE_SINGLE_SOURCE_H_
+#pragma once
 
 #include "umbra/core/safety.h"
 
@@ -53,5 +52,3 @@ UMBRA_ASSUME_NONNULL_BEGIN
 // NOLINTEND(cppcoreguidelines-macro-usage)
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_SINGLE_SOURCE_H_

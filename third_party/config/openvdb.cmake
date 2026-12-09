@@ -52,9 +52,9 @@ else()
 endif()
 
 # NanoVDB: grids converted from OpenVDB's on the CPU, in parallel on oneTBB,
-# and, on amd64, its CUDA headers (device grids, GPU builders). Its CUDA
-# path finds CCCL in the CUDA toolkit and links the static CUDA runtime
-# (patches/). arm64 has no GPU, and no CUDA.
+# and its CUDA headers (device grids, GPU builders), on amd64 and arm64
+# alike. Its CUDA path finds CCCL in the CUDA toolkit and links the static
+# CUDA runtime (patches/).
 set(OPENVDB_BUILD_NANOVDB ON CACHE BOOL "")
 set(USE_NANOVDB ON CACHE BOOL "")
 set(NANOVDB_BUILD_TOOLS OFF CACHE BOOL "")
@@ -62,11 +62,7 @@ set(NANOVDB_BUILD_UNITTESTS OFF CACHE BOOL "")
 set(NANOVDB_BUILD_EXAMPLES OFF CACHE BOOL "")
 set(NANOVDB_BUILD_PYTHON_MODULE OFF CACHE BOOL "")
 set(NANOVDB_USE_OPENVDB ON CACHE BOOL "")
-if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
-  set(NANOVDB_USE_CUDA OFF CACHE BOOL "")
-else()
-  set(NANOVDB_USE_CUDA ON CACHE BOOL "")
-endif()
+set(NANOVDB_USE_CUDA ON CACHE BOOL "")
 set(NANOVDB_USE_TBB ON CACHE BOOL "")
 set(NANOVDB_USE_ZLIB ON CACHE BOOL "")
 set(NANOVDB_USE_BLOSC OFF CACHE BOOL "")

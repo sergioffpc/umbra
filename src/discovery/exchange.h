@@ -7,8 +7,7 @@
 // heard to the state machine. Announcer (include/umbra/discovery/
 // announcer.h) and Finder (include/umbra/discovery/finder.h) share it.
 
-#ifndef UMBRA_DISCOVERY_EXCHANGE_H_
-#define UMBRA_DISCOVERY_EXCHANGE_H_
+#pragma once
 
 #include <chrono>
 #include <expected>
@@ -50,5 +49,3 @@ using MessageSink = std::function<void(const ext::mdns::Message& message,
 }  // namespace umbra::discovery::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_EXCHANGE_H_

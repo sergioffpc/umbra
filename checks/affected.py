@@ -10,8 +10,8 @@ affects every translation unit below its directory.
 
 Only tracked sources of the repository count: generated sources in the build
 tree are not analysed. Only umbra's own code is linted: the translation units
-of apps/ and src/, and through them the headers of include/; the tests and
-benchmarks are left out.
+of apps/umbra/ and src/, and through them the headers of include/; the tests
+and benchmarks are left out, as is apps/penumbra/, which is Python.
 
 Usage: python3 -m checks.affected [-p BUILD_DIR] [PATH...]
 """
@@ -29,7 +29,7 @@ from checks import sources
 
 DEFAULT_BUILD_DIR = git.REPO_ROOT / "build" / "debug"
 # The directories whose translation units are linted.
-LINTED_DIRS = ("apps/", "src/")
+LINTED_DIRS = ("apps/umbra/", "src/")
 QUOTED_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 PUBLIC_INCLUDE_DIR = "include"
 TIDY_CONFIG = ".clang-tidy"

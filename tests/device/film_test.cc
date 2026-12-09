@@ -5,15 +5,18 @@
 // indexing of its pixels, the running mean its pixels hold, and the
 // placeholder integrator's pixel, the base colors of its samples' hits.
 //
-// The layout is right when every plane starts where the one before ends
-// and takes w·h·c floats, and when a pixel's index counts row by row from
-// the data window's top left, overscan included: then a plane and its
-// render buffer hold a pixel at the same index. A pixel's value is right
-// when it is the mean of its samples, each of weight 1, which is what
-// filter importance sampling makes the Monte Carlo estimate, whether they
-// come in one batch of passes or in several, taken in by the running mean;
-// the tests trace with a stand-in whose hits they choose, so the mean is
-// known.
+// The layout is right when the count plane, one float per pixel, starts
+// the film, every var's plane starts where the one before ends and takes
+// w·h·c floats with its var's fold kind, and when a pixel's index counts
+// row by row from the data window's top left, overscan included: then a
+// plane and its render buffer hold a pixel at the same index. No layout is
+// made for a var of ranked entries, which nothing folds yet, nor for more
+// samples than a count holds. A pixel's value is right when it is the mean
+// of its samples, each of weight 1, which is what filter importance
+// sampling makes the Monte Carlo estimate, whether they come in one batch
+// of passes or in several, taken in by the running mean weighted by the
+// pixel's own count; the tests trace with a stand-in whose hits they
+// choose, so the mean is known.
 
 #include "umbra/device/film.h"
 
@@ -61,8 +64,9 @@ FilmLayout Planned(const FrameParameters& frame) {
   return *layout;
 }
 
-// Each plane starts where the one before ends: 4×3 pixels of 4, 1 and 3
-// channels give offsets 0, 48 and 60, and 96 floats in all.
+// The count plane starts the film, and each plane starts where the one
+// before ends: 4×3 pixels of 4, 1 and 3 channels give offsets 12, 60 and
+// 72, and 108 floats in all.
 TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   const std::array vars = {
       VarOf(VarSource::kColor, 4),
@@ -73,14 +77,41 @@ TEST(PlanFilmTest, LaysThePlanesOutOneAfterAnother) {
   const FilmLayout layout = Planned(
       FrameOf({.x_min = -1, .y_min = -1, .x_end = 3, .y_end = 2}, vars));
   ASSERT_EQ(layout.Planes().size(), 3U);
-  EXPECT_EQ(layout.storage.at(0).offset, 0U);
-  EXPECT_EQ(layout.storage.at(1).offset, 48U);
-  EXPECT_EQ(layout.storage.at(2).offset, 60U);
-  EXPECT_EQ(layout.floats, 96U);
+  EXPECT_EQ(layout.pixels, 12U);
+  EXPECT_EQ(FilmLayout::CountPlane().offset, 0U);
+  EXPECT_EQ(layout.storage.at(0).offset, 12U);
+  EXPECT_EQ(layout.storage.at(1).offset, 60U);
+  EXPECT_EQ(layout.storage.at(2).offset, 72U);
+  EXPECT_EQ(layout.floats, 108U);
   for (std::size_t index = 0; index < vars.size(); ++index) {
     EXPECT_EQ(layout.storage.at(index).source, vars.at(index).source);
     EXPECT_EQ(layout.storage.at(index).channels, vars.at(index).channels);
+    EXPECT_EQ(layout.storage.at(index).fold, FoldKind::kMean);
   }
+}
+
+// A var of ranked entries has no fold yet (#574): no film holds one, so
+// that no fold meets a plane it cannot fold.
+TEST(PlanFilmTest, RefusesAVarOfRankedEntries) {
+  std::array vars = {VarOf(VarSource::kColor, 4), VarOf(VarSource::kDepth, 1)};
+  vars.at(1).fold = FoldKind::kRankedEntries;
+  EXPECT_FALSE(PlanFilm(FrameOf({.x_end = 2, .y_end = 2}, vars)).has_value());
+}
+
+// A count is a float32: exact up to 2²⁴ samples, so a product of more has
+// no film.
+TEST(PlanFilmTest, CountsAtMostTheSamplesAFloatHoldsExactly) {
+  const std::array vars = {VarOf(VarSource::kColor, 4)};
+  FrameParameters frame = FrameOf({.x_end = 2, .y_end = 2}, vars);
+  frame.samples_per_pixel = static_cast<std::uint32_t>(kMostSamplesCounted);
+  EXPECT_TRUE(PlanFilm(frame).has_value());
+  frame.samples_per_pixel += 1;
+  EXPECT_FALSE(PlanFilm(frame).has_value());
+  EXPECT_EQ(SamplesOf(static_cast<float>(kMostSamplesCounted)),
+            kMostSamplesCounted);
+  EXPECT_EQ(SamplesOf(1e30F), kMostSamplesCounted);
+  EXPECT_EQ(SamplesOf(-3.0F), 0U);
+  EXPECT_EQ(SamplesOf(std::nanf("")), 0U);
 }
 
 TEST(PlanFilmTest, TakesNoFloatsForAnEmptyWindow) {
@@ -88,6 +119,7 @@ TEST(PlanFilmTest, TakesNoFloatsForAnEmptyWindow) {
   const FilmLayout layout =
       Planned(FrameOf({.x_min = 2, .y_min = 2, .x_end = 1, .y_end = 4}, vars));
   EXPECT_EQ(layout.Planes().size(), 1U);
+  EXPECT_EQ(layout.pixels, 0U);
   EXPECT_EQ(layout.floats, 0U);
 }
 
@@ -165,9 +197,11 @@ TEST(AccumulatePixelTest, TakesInTheChannelsEachVarTakesAndZeroBeyond) {
       .depth = 5.0F,
       .normal = {0.0F, 1.0F, 0.0F},
   };
-  // The first batch: the film takes the value as it is.
+  // The first batch: the film takes the value as it is, and the pixel
+  // counts its samples.
   AccumulatePixel(value, {.before = 0, .batch = 2}, 1, layout, film);
   const std::vector<float> expected = {
+      -1.0F, 2.0F,                            // counts
       -1.0F, -1.0F, -1.0F, 0.1F, 0.2F, 0.3F,  // color
       -1.0F, -1.0F, 5.0F,  0.0F,              // depth
       -1.0F, -1.0F, -1.0F, 0.0F, 1.0F, 0.0F,  // normal
@@ -185,7 +219,18 @@ TEST(AccumulatePixelTest, AveragesALaterBatchIn) {
                   {.before = 0, .batch = 4}, 0, layout, film);
   AccumulatePixel({.color = {}, .albedo = {}, .depth = 4.0F, .normal = {}},
                   {.before = 4, .batch = 4}, 0, layout, film);
-  EXPECT_EQ(film, std::vector<float>{3.0F});
+  EXPECT_EQ(film, (std::vector<float>{8.0F, 3.0F}));
+}
+
+// Each pixel weighs what it holds by its own count, not by the film's
+// passes: a pixel of 1 sample of 4 takes a batch of 3 samples of 0 to 1.
+TEST(AccumulatePixelTest, WeighsWhatAPixelHoldsByItsOwnCount) {
+  const std::array vars = {VarOf(VarSource::kDepth, 1)};
+  const FilmLayout layout = Planned(FrameOf({.x_end = 1, .y_end = 1}, vars));
+  std::vector<float> film = {1.0F, 4.0F};
+  AccumulatePixel({.color = {}, .albedo = {}, .depth = 0.0F, .normal = {}},
+                  {.before = 9, .batch = 3}, 0, layout, film);
+  EXPECT_EQ(film, (std::vector<float>{4.0F, 1.0F}));
 }
 
 // A camera that looks down -Z through a 4×4 image.

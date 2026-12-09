@@ -12,8 +12,7 @@
 // CPU and traces rays through them with SIMD instructions; the CPU device
 // traces two levels of them. See src/device/cpu/trace.h.
 
-#ifndef UMBRA_EXT_EMBREE_EMBREE_H_
-#define UMBRA_EXT_EMBREE_EMBREE_H_
+#pragma once
 
 #include <expected>
 #include <string_view>
@@ -27,7 +26,7 @@ namespace umbra::ext::embree {
 
 // Initializes Embree for the process: creates its device, routes the device's
 // errors into umbra's log, and logs the version at debug level. Call it once
-// at startup, after core::ConfigureLogging, and before any CPU device is
+// at startup, after core::SetLogSink, and before any CPU device is
 // made; a second call does nothing. Fails with kUnavailable when the device
 // cannot be created (an unsupported CPU, say).
 [[nodiscard]] std::expected<void, core::Error> Initialize();
@@ -43,5 +42,3 @@ namespace umbra::ext::embree {
 }  // namespace umbra::ext::embree
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_EMBREE_EMBREE_H_

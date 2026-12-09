@@ -36,7 +36,10 @@
 // dome whose texture does not resolve, warn and render without them; a var
 // umbra does not render is left out with a warning; and the debug lines of the
 // USD component break down the load, the sync and the commit of a stage that
-// holds every kind of prim, with no warning.
+// holds every kind of prim, with no warning. One more checks the delegate's
+// edge: an exception thrown inside OpenUSD while the render plan is read
+// comes back as an error, not through the caller, which is built without
+// exceptions.
 //
 // The stages are in centimeters (metersPerUnit = 0.01), so that every
 // distance the buffers hold, in meters, checks the conversion from the
@@ -47,7 +50,10 @@
 #include <gtest/gtest.h>
 #include <pxr/base/gf/vec3d.h>
 #include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/notice.h>
 #include <pxr/base/tf/token.h>
+#include <pxr/base/tf/weakBase.h>
+#include <pxr/base/tf/weakPtr.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/pxr.h>
@@ -56,6 +62,7 @@
 #include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/attribute.h>
 #include <pxr/usd/usd/common.h>
+#include <pxr/usd/usd/notice.h>
 #include <pxr/usd/usd/prim.h>
 #include <pxr/usd/usd/stage.h>
 
@@ -70,13 +77,17 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "diagnostics_capture.h"
 #include "stage_render.h"
+#include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/render/render_product.h"
 
 namespace umbra::delegate {
 namespace {
@@ -269,6 +280,15 @@ TEST(SessionTest,
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 1), 0.0F, kRounding);
     EXPECT_NEAR(normal.at((pixel * kNormalChannels) + 2), 1.0F, kRounding);
   }
+}
+
+// A stage that names no RenderSettings prim, opened with none given, is
+// refused with the render's wording, which says how to name one.
+TEST(SessionTest, AStageThatNamesNoSettingsIsRefused) {
+  const auto opened = StageRender::Open("#usda 1.0\n");
+  ASSERT_FALSE(opened.has_value());
+  EXPECT_EQ(opened.error().code(), core::ErrorCode::kInvalidArgument);
+  EXPECT_EQ(opened.error().message(), render::kNoSettingsMessage);
 }
 
 // A view with nothing in it: every ray meets nothing, so every pixel is
@@ -977,11 +997,12 @@ TEST(SessionTest, MeshesOfABrokenTopologyAreLeftOut) {
                             (1000, 1000, -250)]
     })"));
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  EXPECT_TRUE(lines.contains("warning: 3 meshes are invalid, dropped"))
+  EXPECT_TRUE(logged.TextAt(core::LogLevel::kWarning)
+                  .contains("3 meshes are invalid, dropped"))
       << lines;
   for (const float value : PixelsOf(**render, "depth")) {
     EXPECT_EQ(value, std::numeric_limits<float>::infinity());
@@ -1206,11 +1227,11 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
   }
   core::LogFilter filter;
   filter.SetThreshold(core::LogComponent::kUsd, core::LogLevel::kDebug);
-  ASSERT_TRUE(core::ConfigureLogging(filter).has_value());
-  ::testing::internal::CaptureStderr();
+  std::optional<core::testing::LogCapture> logged(std::in_place, filter);
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
-  ASSERT_TRUE(core::ConfigureLogging(core::LogFilter()).has_value());
+  const std::string lines = logged->Text();
+  const std::size_t warnings = logged->CountAt(core::LogLevel::kWarning);
+  logged.reset();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   for (const std::string_view expected :
        {"sync: ", "meshes", "materials", "lights",
@@ -1218,7 +1239,7 @@ TEST(SessionTest, DebugLinesBreakDownTheLoadTheSyncAndTheCommit) {
         "MaterialX", "1 mesh on displayColor"}) {
     EXPECT_TRUE(lines.contains(expected)) << expected << " in:\n" << lines;
   }
-  EXPECT_FALSE(lines.contains("warning: ")) << lines;
+  EXPECT_EQ(warnings, 0U) << lines;
   const std::vector<float> albedo = PixelsOf(**render, "albedo");
   ASSERT_EQ(albedo.size(), kResolution * kResolution * kNormalChannels);
   EXPECT_NEAR(albedo.at(IndexOf(kMiddle, kMiddle, kNormalChannels)), kAlbedo,
@@ -1299,12 +1320,12 @@ TEST(SessionTest, ALightOfABrokenIesProfileWarnsAndRenders) {
     std::ofstream ies((*render)->directory() / "broken.ies");
     ies << "not a photometric file\n";
   }
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
-  EXPECT_TRUE(lines.contains("warning: ")) << lines;
-  EXPECT_TRUE(lines.contains("broken.ies")) << lines;
+  EXPECT_TRUE(logged.TextAt(core::LogLevel::kWarning).contains("broken.ies"))
+      << lines;
 }
 
 // A point instancer whose copy moves across the middle column during the
@@ -1369,9 +1390,9 @@ TEST(SessionTest, AVarNotRenderedIsLeftOutWithAWarning) {
     })");
   auto render = StageRender::Open(stage);
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   EXPECT_TRUE(lines.contains("1 render var not supported")) << lines;
   EXPECT_TRUE(lines.contains("motionVector")) << lines;
@@ -1389,11 +1410,52 @@ TEST(SessionTest, ADomeOfATextureThatDoesNotResolveWarnsAndRenders) {
         token inputs:texture:format = "latlong"
     })"));
   ASSERT_TRUE(render.has_value()) << render.error().message();
-  ::testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto frame = (*render)->RenderFrame();
-  const std::string lines = ::testing::internal::GetCapturedStderr();
+  const std::string lines = logged.Text();
   ASSERT_TRUE(frame.has_value()) << frame.error().message();
   EXPECT_TRUE(lines.contains("missing.exr does not resolve")) << lines;
+}
+
+// Throws from inside OpenUSD whenever a stage's contents change, as a
+// stage does when it loads a prim: what a failure deep in OpenUSD looks
+// like to the code that called it.
+class ThrowingListener : public pxr::TfWeakBase {
+ public:
+  // Starts listening to every stage.
+  ThrowingListener() {
+    key_ = pxr::TfNotice::Register(pxr::TfCreateWeakPtr(this),
+                                   &ThrowingListener::Throw);
+  }
+  ThrowingListener(const ThrowingListener&) = delete;
+  ThrowingListener& operator=(const ThrowingListener&) = delete;
+  ThrowingListener(ThrowingListener&&) = delete;
+  ThrowingListener& operator=(ThrowingListener&&) = delete;
+  ~ThrowingListener() { pxr::TfNotice::Revoke(key_); }
+
+ private:
+  // Throws, whatever the notice.
+  void Throw(const pxr::UsdNotice::StageContentsChanged& /*notice*/) {
+    throw std::runtime_error("listener failed");
+  }
+
+  // The registration Revoke ends.
+  pxr::TfNotice::Key key_;
+};
+
+// An exception thrown inside OpenUSD while the plan is read, as it loads
+// the settings' prim, comes back as an error that carries its message:
+// the delegate catches at its edge, so that the program that asked, built
+// without exceptions, reports it instead of terminating.
+TEST(SessionTest, AnExceptionInsideOpenUsdReadingThePlanIsAnError) {
+  auto render = StageRender::Open(OrthographicStageWith(""));
+  ASSERT_TRUE(render.has_value()) << render.error().message();
+  const ThrowingListener listener;
+  const auto plan = ReadRenderPlan((*render)->scene().string(), "");
+  ASSERT_FALSE(plan.has_value());
+  EXPECT_EQ(plan.error().code(), core::ErrorCode::kInternal);
+  EXPECT_TRUE(plan.error().message().contains("listener failed"))
+      << plan.error().message();
 }
 
 }  // namespace

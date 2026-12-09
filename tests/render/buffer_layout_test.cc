@@ -22,7 +22,9 @@
 #include <utility>
 #include <vector>
 
+#include "umbra/device/image.h"
 #include "umbra/render/render_product.h"
+#include "umbra/render/render_vars.h"
 
 namespace umbra::render {
 namespace {
@@ -65,6 +67,24 @@ TEST(LayoutOfTest, GivesABufferPerVarInItsOrderOverTheDataWindow) {
       {.source = RenderVarSource::kDepth, .channels = 1},
   };
   EXPECT_EQ(layout.slots, expected);
+}
+
+// Every buffer says how its plane of a film folds, as its source's row of
+// kRenderVars does: every source a device renders today is a running mean
+// (docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+TEST(LayoutOfTest, GivesEachBufferItsSourcesFoldKind) {
+  const RenderProduct product = Product({
+      Var("denoised", RenderVarSource::kDenoisedColor, 4),
+      Var("depth", RenderVarSource::kDepth, 1),
+  });
+
+  const BufferLayout layout = LayoutOf(product);
+
+  ASSERT_FALSE(layout.slots.empty());
+  for (const BufferSlot& slot : layout.slots) {
+    EXPECT_EQ(slot.fold, RenderVarOf(slot.source).fold);
+    EXPECT_EQ(slot.fold, device::FoldKind::kMean);
+  }
 }
 
 TEST(LayoutOfTest, AddsTheDenoiseInputsTheProductHasNoVarOf) {

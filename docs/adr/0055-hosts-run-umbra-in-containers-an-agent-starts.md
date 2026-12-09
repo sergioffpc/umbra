@@ -18,7 +18,12 @@ run directory.
   file of SQLite by default, or any database SQLAlchemy reaches, such as
   PostgreSQL or MySQL, by its URL. Only the engine connects to it. The
   engine serves a JSON API over HTTP with FastAPI, whose Pydantic models
-  are the contract with the agents and the command line. It keeps each
+  are the contract with the agents, the command line and any other client.
+  The part the command line uses is public, documented by the OpenAPI
+  description the engine serves
+  (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md); the agents'
+  part is internal to a release, since an engine and its agents are of one
+  version. It keeps each
   invocation's output in a file of its own, not in the database, and
   forgets a finished job, with its output, after a retention period.
 - **The agent**, `penumbra agent`, runs on every host, as a container

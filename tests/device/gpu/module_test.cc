@@ -366,9 +366,10 @@ Buffers Render(device::Device& device) {
   EXPECT_EQ(passes.taken(), passes.count());
   const auto layout = device::PlanFilm(frame);
   EXPECT_TRUE(layout.has_value());
-  EXPECT_EQ(
-      device::MergeFilms(films, layout.value_or(device::FilmLayout()), vars),
-      passes.count());
+  std::vector<float> counts(layout.has_value() ? layout->pixels : 0, 0.0F);
+  EXPECT_EQ(device::TakeFilms(films, layout.value_or(device::FilmLayout()),
+                              {.counts = counts, .vars = vars}),
+            passes.count());
   return buffers;
 }
 

@@ -16,8 +16,7 @@
 // (include/umbra/device/gpu/module_abi.h); this header holds them apart from
 // the Device interface so that the module's ABI includes them alone.
 
-#ifndef UMBRA_DEVICE_FRAME_PARAMETERS_H_
-#define UMBRA_DEVICE_FRAME_PARAMETERS_H_
+#pragma once
 
 #include <cstdint>
 #include <span>
@@ -56,7 +55,7 @@ struct Shutter {
 
 // A render var a device renders, and the render buffer it fills. The
 // render buffer is host memory the render pass owns, which no device
-// writes: the render pass merges the devices' films into it (MergeFilms).
+// writes: the render pass merges the devices' films into it (TakeFilms).
 struct FilmVar {
   // The quantity the var holds (see include/umbra/device/image.h).
   VarSource source = VarSource::kColor;
@@ -67,6 +66,9 @@ struct FilmVar {
   // the render product's file, which may be fewer or more than the var's
   // quantity has (see include/umbra/device/film.h).
   std::uint32_t channels = 1;
+  // How its plane folds, as the product's layout gives it (see FoldKind in
+  // include/umbra/device/film.h).
+  FoldKind fold = FoldKind::kMean;
 };
 
 // What a device renders a render product with, besides its render data:
@@ -109,5 +111,3 @@ struct FrameParameters {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_FRAME_PARAMETERS_H_

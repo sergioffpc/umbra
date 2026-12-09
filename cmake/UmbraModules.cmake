@@ -12,8 +12,11 @@
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
 # sources in src/<module>/. Its public headers are include/umbra/<module>/,
-# included as "umbra/<module>/<header>.h". A module sees only its own headers
-# and those of the modules in DEPENDS; LINK names other (third-party) targets.
+# included as "umbra/<module>/<header>.h". A module sees its own headers and
+# those of the modules in DEPENDS, which it links publicly, since its public
+# headers include theirs: so it sees their dependencies' headers too, and
+# includes only those of DEPENDS by review. LINK names other (third-party)
+# targets.
 # A module nested in another is named by its path, as device/cpu: its target
 # is umbra_device_cpu and its alias umbra::device::cpu, and the modules that
 # see its parent's headers see its own too, since they lie under them.
@@ -59,6 +62,16 @@
 # its tests legitimately need more, with a comment saying why; one that
 # passes it gets UMBRA_TEST_TIMEOUT_SIGNAL, on which main() prints the stacks of its threads,
 # and is killed UMBRA_TEST_STACKS_SECONDS later.
+#
+#   umbra_add_test_support(<module> SOURCES <file>... [DEPENDS <module>...])
+#
+# Adds the static library umbra_<module>_test_support from sources under
+# tests/<module>/: a test double or helper that the tests of several modules,
+# or the benchmarks, share, such as cluster's transport in memory. Its
+# headers are included by name, from tests/<module>/. Only tests and
+# benchmarks link it: no code in src/, include/ or apps/ exists only for the
+# tests (Testing policy in CONTRIBUTING.md), and `forge lint --only modules`
+# fails when any other target reaches it.
 #
 #   umbra_add_benchmark(<name> [SOURCES <file>...] [DEPENDS <module>...])
 #
@@ -233,6 +246,21 @@ function(umbra_add_test name)
                          PROPERTIES ${properties})
   endif()
   umbra_add_coverage_object(${name})
+endfunction()
+
+function(umbra_add_test_support module)
+  cmake_parse_arguments(PARSE_ARGV 1 arg "" "" "SOURCES;DEPENDS")
+  set(directory "${PROJECT_SOURCE_DIR}/tests/${module}")
+  if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL directory)
+    message(FATAL_ERROR "test support lives in tests/<module>")
+  endif()
+  string(REPLACE "/" "_" name "${module}")
+  set(target umbra_${name}_test_support)
+  add_library(${target} STATIC ${arg_SOURCES})
+  target_include_directories(${target} PUBLIC "${directory}")
+  umbra_module_targets(dependencies ${arg_DEPENDS})
+  target_link_libraries(${target} PUBLIC ${dependencies})
+  umbra_apply_settings(${target})
 endfunction()
 
 function(umbra_add_benchmark name)

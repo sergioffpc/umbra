@@ -9,8 +9,7 @@
 // (include/umbra/ext/usd/settings_prim.h). The stage itself is
 // include/umbra/ext/usd/stage.h's.
 
-#ifndef UMBRA_EXT_USD_SCENE_H_
-#define UMBRA_EXT_USD_SCENE_H_
+#pragma once
 
 #include <expected>
 #include <memory>
@@ -27,16 +26,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::usd {
 
-// One layer a stage used, as a digest of the stage reads it
+// One layer a stage used or names through value clips (UsedLayersOf,
+// include/umbra/ext/usd/stage.h), as a digest of the stage reads it
 // (include/umbra/render/stage_identity.h): the file that holds it, or its
 // text when no regular file does, as for an anonymous layer or one inside
-// a package.
+// a package. A clip whose asset path does not resolve has neither.
 struct UsedLayer {
-  // Its identifier: its path, or an anonymous layer's tag.
+  // Its identifier: its path, or an anonymous layer's tag; for a clip, its
+  // resolved path, or its asset path as authored when it does not resolve.
   std::string identifier;
   // The file that holds it; empty when no regular file does.
   std::string file;
-  // Its text, when no file holds it; empty otherwise.
+  // Its text, when no file holds it and it can be read; empty otherwise.
   std::string text;
 };
 
@@ -55,12 +56,13 @@ class Scene {
   ~Scene();
 
   // See SettingsPathOf.
-  [[nodiscard]] std::expected<std::string, core::Error> SettingsPath(
-      std::string_view given) const;
+  [[nodiscard]] std::expected<std::optional<std::string>, core::Error>
+  SettingsPath(std::string_view given) const;
 
   // See ReadRenderSettings.
   [[nodiscard]] std::expected<SettingsPrim, core::Error> ReadSettings(
-      std::string_view path, std::optional<double> time_code) const;
+      std::string_view path, std::optional<double> time_code,
+      std::string_view samples_name) const;
 
   // The stage's timeCodesPerSecond.
   [[nodiscard]] double time_codes_per_second() const;
@@ -79,5 +81,3 @@ class Scene {
 }  // namespace umbra::ext::usd
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_USD_SCENE_H_

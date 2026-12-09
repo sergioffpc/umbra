@@ -7,8 +7,7 @@
 // crash report of apps/umbra (apps/umbra/crash_report.h) still runs and
 // reports the overflow.
 
-#ifndef UMBRA_CORE_SIGNAL_STACK_H_
-#define UMBRA_CORE_SIGNAL_STACK_H_
+#pragma once
 
 #include "umbra/core/safety.h"
 
@@ -28,5 +27,3 @@ void ConfigureThreadSignalStack();
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_SIGNAL_STACK_H_

@@ -9,8 +9,7 @@
 // devices take them in, and include/umbra/device/host_film.h for the films
 // that carry them.
 
-#ifndef UMBRA_DEVICE_PASS_RANGES_H_
-#define UMBRA_DEVICE_PASS_RANGES_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -61,8 +60,6 @@ class PassRanges {
   }
   // The passes it holds, the sum of its ranges' sizes.
   [[nodiscard]] std::uint64_t passes() const { return passes_; }
-  // The ranges it has room for before adding a batch allocates.
-  [[nodiscard]] std::size_t capacity() const { return ranges_.capacity(); }
 
   // Whether both hold the same passes.
   friend bool operator==(const PassRanges& left, const PassRanges& right);
@@ -77,5 +74,3 @@ class PassRanges {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_PASS_RANGES_H_

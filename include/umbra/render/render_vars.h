@@ -84,8 +84,7 @@
 // the `name` of its row in kRenderVars, which is also the sourceName of
 // its raw var.
 
-#ifndef UMBRA_RENDER_RENDER_VARS_H_
-#define UMBRA_RENDER_RENDER_VARS_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -136,6 +135,10 @@ struct RenderVarTraits {
   std::uint32_t channels = 0;
   // Whether the denoise of a denoised var reads it.
   DenoiseRole denoise = DenoiseRole::kNone;
+  // How its plane of a film folds with another film's: every source's
+  // vars are running means; Cryptomatte's and a deep pixel's will be
+  // ranked entries (see FoldKind in include/umbra/device/image.h).
+  device::FoldKind fold = device::FoldKind::kMean;
 };
 
 // Every source's traits, in the order of RenderVarSource, so that
@@ -278,5 +281,3 @@ inline constexpr std::uint32_t kMaxChannels = 4;
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_RENDER_VARS_H_

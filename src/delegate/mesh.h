@@ -58,8 +58,7 @@
 // normal weighted by its area. A subdivision surface's normals are its limit
 // surface's.
 
-#ifndef UMBRA_DELEGATE_MESH_H_
-#define UMBRA_DELEGATE_MESH_H_
+#pragma once
 
 #include <Imath/ImathVec.h>
 #include <pxr/base/tf/token.h>
@@ -229,5 +228,3 @@ enum class PrimvarIndices : std::uint8_t {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_MESH_H_

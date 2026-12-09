@@ -90,10 +90,19 @@ and what it does between two batches, is not on it
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
-render product's data window, with the ranges of passes it holds. The
-devices' films are merged into partial films, and the coordinator folds
-those into the product's film, each weighted by its count of passes
-(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
+render product's data window, with each pixel's count of those samples and
+the ranges of passes it holds. The devices' films are merged into partial
+films, and the coordinator folds those into the product's film, each pixel
+weighted by its counts, each render var as its fold kind says
+(docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md,
+docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
+
+**Fold kind**:
+How a render var's plane of a film folds with another film's, pixel by
+pixel: as running means, each float alone, or as ranked entries, a pixel's
+K keys and their means combined by key and the K highest kept. Each var of
+a product's layout declares it, and no fold splits a pixel
+(docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md).
 
 **Pass ranges**:
 Which sample passes a film's means average, as sorted, disjoint half-open
@@ -142,7 +151,9 @@ the same build, and a run is resumed by the build that suspended it
 **Coordinator**:
 What orchestrates a render, `umbra render`: it reads the render settings,
 hands out blocks of sample passes, folds the films, denoises and writes. It
-has no devices, runs no sync and holds no scene; with `--cluster` it
+has no devices and runs no sync; it opens the stage only to read the render
+settings of every frame and digest its layers, and closes it before the run
+begins, so it holds no scene while the run renders; with `--cluster` it
 announces its cluster by mDNS
 (docs/adr/0035-only-the-render-node-renders.md,
 docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md).
@@ -160,7 +171,8 @@ _Avoid:_ worker, node, server
 
 **Stage identity**:
 What makes two processes render the same scene: the SHA-1 of each layer of
-the stage, by its identifier, and of the OpenColorIO config its colors
+the stage, its value clips' layers and manifests included, by its
+identifier, and of the OpenColorIO config its colors
 convert through. A coordinator accepts a render node only when the identity
 of the stage it opened is its own, and a checkpoint records the layers'
 digests (docs/adr/0035-only-the-render-node-renders.md).
@@ -180,6 +192,61 @@ keeps every render node's films within a tenth of its time, from 1 s to
 60 s, and sends it with each block
 (docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md).
 _Avoid:_ partial-film interval
+
+## The render farm
+
+**Engine**:
+penumbra's daemon, `penumbra engine`, one per render farm: it holds the
+queue, the hosts and the history of every invocation in its database, and
+serves them over HTTP to the agents and to clients. It never connects to a
+host (docs/adr/0054-penumbra-is-umbras-render-farm-manager.md,
+docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ server, scheduler, master
+
+**Agent**:
+`penumbra agent`, a container on each host: it introduces the host to the
+engine, asks it for work, runs each task it is given as a container of
+umbra's release image through the host's podman, sends a heartbeat with
+its output, and stops its task after F seconds without the engine
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ worker, daemon, client
+
+**Host**:
+A machine of a render farm whose agent runs tasks, one at a time: enabled,
+disabled by hand, or quarantined after K faults of its own in a row
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ node, worker, render node, for this
+
+**Job**:
+What a user submits to a render farm: a scene and the options of `umbra
+render` that choose its frames and where they go, resolved and split into
+tasks, and pinned to one image of umbra by digest. A job is not a run: it
+is many runs, one per task
+(docs/adr/0054-penumbra-is-umbras-render-farm-manager.md).
+_Avoid:_ run, render, for this
+
+**Task**:
+A chunk of a job's consecutive frames, rendered as one run,
+`umbra render --frames=a..b`, in a run directory of its own, named as
+umbra names it, `<a>-<b>` or `<a>-<b>x<step>`: queued, running, completed,
+failed, stopped or cancelled. What its run directory holds decides whether
+it is queued again (docs/adr/0056-a-tasks-run-directory-decides-its-state.md).
+_Avoid:_ chunk, frame, for this
+
+**Invocation**:
+One process of a task on one host, a container its agent starts: a task
+suspended and resumed, retried, or lost with its host and queued again has
+several. Each ends exited, with its exit status, lost, or faulted, when its
+host could not run it
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ attempt, execution
+
+**Farm token**:
+The secret the engine, its agents and its clients share, sent as a bearer
+token on every call of the engine's API, from `PENUMBRA_TOKEN` or a file
+only its owner can read
+(docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md).
+_Avoid:_ cluster token, for this
 
 ## What umbra renders
 
@@ -302,7 +369,7 @@ the host ahead of them, so a render node has two at most
 _Avoid:_ frame in flight
 
 **Checkpoint**:
-The one file that holds a run's frames in progress, their films and the
+The one file that holds a run's frame in progress, its films and the
 passes they hold, with the run's identity, from which a suspended or
 failed run is resumed; written every 15 minutes while the run renders, and
 as it suspends
@@ -329,13 +396,13 @@ _Avoid:_ pause, for a run that ends its process
 
 **Cancel**:
 Stopping a running run for good: its devices finish the batch each renders,
-nothing of its frames in progress is written, and its checkpoint is deleted
+nothing of its frame in progress is written, and its checkpoint is deleted
 (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md).
 _Avoid:_ abort, kill
 
 **Phase**:
 One part of umbra's work that it times and reports: loading the stage, the
-sync, the commit, for each render product its render, merge, denoise and
+sync, the commit, for each render product its render, denoise and
 write, and the write of each checkpoint; and, in `umbra encode`, measuring
 a product's frames and encoding them. Loading the stage happens once; the
 sync, the commit and the products' phases once per frame

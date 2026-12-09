@@ -1,5 +1,7 @@
 # Render nodes are reached over one TCP connection, local or remote, and `umbra render` forks its own
 
+Revised by docs/adr/0057-the-protocol-has-no-version-of-its-own.md: the
+handshake checks the build alone, the protocol having no version.
 Revised by docs/adr/0040-the-coordinator-chooses-each-render-nodes-t.md:
 T no longer depends on where a render node connected from, and
 `--film-interval` is gone; the coordinator chooses each render node's T

@@ -24,8 +24,7 @@
 // quarter of them lie below, Q₃ the value three quarters lie below. Two
 // medians whose IQR bands overlap are not told apart by the run.
 
-#ifndef UMBRA_BENCHMARKS_MICRO_H_
-#define UMBRA_BENCHMARKS_MICRO_H_
+#pragma once
 
 #include <benchmark/benchmark.h>
 
@@ -85,5 +84,3 @@ class AllocationCount {
 }  // namespace umbra::bench
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_MICRO_H_

@@ -10,8 +10,7 @@
 // The camera matrices are for row vectors, in meters: see
 // include/umbra/device/render_data.h.
 
-#ifndef UMBRA_RENDER_PRODUCT_FILE_H_
-#define UMBRA_RENDER_PRODUCT_FILE_H_
+#pragma once
 
 #include <expected>
 #include <optional>
@@ -46,5 +45,3 @@ namespace umbra::render {
 }  // namespace umbra::render
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_RENDER_PRODUCT_FILE_H_

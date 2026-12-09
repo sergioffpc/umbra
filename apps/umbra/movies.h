@@ -30,8 +30,7 @@
 // its first var of the color, whatever their prims are named. The implicit
 // product's one var is color.
 
-#ifndef UMBRA_APPS_UMBRA_MOVIES_H_
-#define UMBRA_APPS_UMBRA_MOVIES_H_
+#pragma once
 
 #include <expected>
 #include <filesystem>
@@ -84,5 +83,3 @@ struct PlannedMovie {
 }  // namespace umbra
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_MOVIES_H_

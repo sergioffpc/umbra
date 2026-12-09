@@ -4,8 +4,7 @@
 // The version of umbra, which `umbra version` prints and the release
 // process checks against git-cliff's and the branch's.
 
-#ifndef UMBRA_CORE_VERSION_H_
-#define UMBRA_CORE_VERSION_H_
+#pragma once
 
 #include <string_view>
 
@@ -22,5 +21,3 @@ std::string_view Version();
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_VERSION_H_

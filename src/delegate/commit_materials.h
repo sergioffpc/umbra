@@ -6,8 +6,7 @@
 // as its neutral material network (see src/delegate/material.h); a prim
 // whose network does not translate reaches them as the fallback material.
 
-#ifndef UMBRA_DELEGATE_COMMIT_MATERIALS_H_
-#define UMBRA_DELEGATE_COMMIT_MATERIALS_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -120,5 +119,3 @@ class Materials {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_MATERIALS_H_

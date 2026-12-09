@@ -13,11 +13,12 @@
 // batch size, and a product renders exactly its samples per pixel only if
 // the last batch is cut there; the render stops at the first failure. The
 // merge is right when each value is the mean of the films' means weighted
-// by their passes, which is the mean of every sample, when a device that
+// by their counts of its pixel, which is the mean of every sample of the
+// pixel, and each count the sum of theirs, when a device that
 // rendered nothing is left out, and when the films are taken in a fixed
-// order, so the same counts give the same bits. A checkpoint merges copies
-// of the films taken while the devices render: the ranges of passes it
-// records are right when they are exactly the passes its means average.
+// order, so the same counts give the same bits. Taken while the devices
+// render, from the copies of their films, the ranges of passes a take
+// gives are right when they are exactly the passes its means average.
 // A product a resumed run takes up from its checkpoint
 // (docs/adr/0026-a-run-is-suspended-to-a-checkpoint.md) is right when every
 // pass reaches the merge exactly once, those its checkpoint's film holds
@@ -78,10 +79,8 @@ Batches TakeAll(PassCounter& passes, std::uint32_t size) {
   return batches;
 }
 
-// A log of room for 2 batches handed 3 keeps the first 2, and its time is
-// that of all 3: a log smaller than the product's passes still times the
-// whole render.
-TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
+// A log of room for 2 batches handed 3 keeps the first 2.
+TEST(BatchLogTest, KeepsTheFirstBatchesOnceFull) {
   BatchLog log(2);
   log.Allocate();
   for (std::uint32_t first = 0; first < 3; ++first) {
@@ -89,7 +88,6 @@ TEST(BatchLogTest, KeepsTheFirstBatchesOnceFullAndTimesThemAll) {
   }
   ASSERT_EQ(log.records().size(), 2U);
   EXPECT_EQ(log.records()[1].first, 1U);
-  EXPECT_EQ(log.time(), std::chrono::seconds(3));
 }
 
 // A feed that hands out `passes` passes one batch at a time, and before
@@ -248,16 +246,22 @@ TEST(PassCounterTest, StopsAtTheFirstBatchItFailsToRender) {
   EXPECT_EQ(batches, (Batches{{0, 1}, {1, 2}}));
 }
 
-// The layout of one 2-channel plane over a window of 2 × 1 pixels: 4 floats.
+// The pixels of TwoPixels, and the floats of its one var's plane.
+constexpr std::size_t kPixels = 2;
+constexpr std::size_t kMeans = 4;
+
+// The layout of a film over a window of 2 × 1 pixels: its count plane, 2
+// floats, then one 2-channel plane, 4 floats.
 FilmLayout TwoPixels() {
   FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = 0,
+      .offset = kPixels,
       .channels = 2,
       .source = VarSource::kColor,
   };
   layout.count = 1;
-  layout.floats = 4;
+  layout.pixels = kPixels;
+  layout.floats = kPixels + kMeans;
   return layout;
 }
 
@@ -266,62 +270,128 @@ FilmVar ColorOf(std::span<float> buffer) {
   return {.source = VarSource::kColor, .pixels = buffer, .channels = 2};
 }
 
-// Writes `means`, the mean of `passes` passes, into `film`.
-void WriteFilm(HostFilm& film, const std::vector<float>& means,
-               std::uint64_t passes) {
+// The render buffers of a film of TwoPixels: each pixel's count, and the
+// color's means, all `value`. They never move, since `vars` views `color`.
+struct Buffers {
+  explicit Buffers(float value)
+      : counts(kPixels, value), color(kMeans, value), vars{ColorOf(color)} {}
+  Buffers(const Buffers&) = delete;
+  Buffers& operator=(const Buffers&) = delete;
+  Buffers(Buffers&&) = delete;
+  Buffers& operator=(Buffers&&) = delete;
+  ~Buffers() = default;
+
+  // The buffers as a merge writes them.
+  [[nodiscard]] FilmBuffers View() { return {.counts = counts, .vars = vars}; }
+
+  std::vector<float> counts;
+  std::vector<float> color;
+  std::array<FilmVar, 1> vars;
+};
+
+// A film of TwoPixels: the pixels' counts, `counts`, then `means`.
+std::vector<float> FilmOf(const std::array<float, kPixels>& counts,
+                          const std::vector<float>& means) {
+  std::vector<float> film(counts.begin(), counts.end());
+  film.insert(film.end(), means.begin(), means.end());
+  return film;
+}
+
+// Writes into `film` a film of TwoPixels of `passes` passes: `counts`, the
+// samples of each pixel, then `means`.
+void WriteFilm(HostFilm& film, const std::array<float, kPixels>& counts,
+               const std::vector<float>& means, std::uint64_t passes) {
+  const std::vector<float> floats = FilmOf(counts, means);
   const auto written = film.Write(
-      means.size(),
+      TwoPixels(),
       PassRanges{{.first = 0, .end = static_cast<std::uint32_t>(passes)}},
       [&](std::span<float> into) {
-        std::ranges::copy(means, into.begin());
+        std::ranges::copy(floats, into.begin());
         return std::expected<void, core::Error>();
       });
   EXPECT_TRUE(written.has_value());
 }
 
+// Writes `means`, the mean of `passes` passes in each pixel, into `film`.
+void WriteFilm(HostFilm& film, const std::vector<float>& means,
+               std::uint64_t passes) {
+  const auto count = static_cast<float>(passes);
+  WriteFilm(film, {count, count}, means, passes);
+}
+
 // A film of 1 pass whose values are 4 and one of 3 passes whose values are
 // 0 hold 4 samples whose mean is 1: the merge weighs each film by its
 // passes.
-TEST(MergeFilmsTest, WeighsEachFilmByItsPasses) {
+TEST(TakeFilmsTest, WeighsEachFilmByItsPasses) {
   std::array<HostFilm, 2> films;
   WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
   WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
-  std::vector<float> buffer(4, -1.0F);
-  const std::array vars = {ColorOf(buffer)};
+  Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), vars), 4U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 4U);
 
-  EXPECT_EQ(buffer, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
+  EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
+  EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
+}
+
+// Films whose pixels hold different counts merge each pixel weighted by its
+// own: the first pixel 1 sample of 4 and 3 of 0, a mean of 1; the second 3
+// samples of 4 and 1 of 0, a mean of 3. Every pixel's count is the sum.
+TEST(TakeFilmsTest, WeighsEachPixelByItsCount) {
+  std::array<HostFilm, 2> films;
+  WriteFilm(films.at(0), {1.0F, 3.0F}, {4.0F, 8.0F, 4.0F, 8.0F}, 3);
+  WriteFilm(films.at(1), {3.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.0F}, 3);
+  Buffers buffers(-1.0F);
+
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 6U);
+
+  EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 2.0F, 3.0F, 6.0F}));
+  EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
 }
 
 // A device that took no pass holds nothing worth merging, whatever its film
 // holds: the merge is the other film, bit for bit.
-TEST(MergeFilmsTest, LeavesOutAFilmOfNoPass) {
+TEST(TakeFilmsTest, LeavesOutAFilmOfNoPass) {
   std::array<HostFilm, 3> films;
   WriteFilm(films.at(0), {9.0F, 9.0F, 9.0F, 9.0F}, 0);
   WriteFilm(films.at(1), {0.1F, 0.2F, 0.3F, 0.4F}, 5);
-  std::vector<float> buffer(4, -1.0F);
-  const std::array vars = {ColorOf(buffer)};
+  Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), vars), 5U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 5U);
 
-  EXPECT_EQ(buffer, (std::vector<float>{0.1F, 0.2F, 0.3F, 0.4F}));
+  EXPECT_EQ(buffers.color, (std::vector<float>{0.1F, 0.2F, 0.3F, 0.4F}));
+  EXPECT_EQ(buffers.counts, (std::vector<float>{5.0F, 5.0F}));
 }
 
 // No pass at all leaves the render buffers as they were.
-TEST(MergeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
+TEST(TakeFilmsTest, LeavesTheBuffersWithoutAnyPass) {
   std::array<HostFilm, 2> films;
-  std::vector<float> buffer(4, -1.0F);
-  const std::array vars = {ColorOf(buffer)};
+  Buffers buffers(-1.0F);
 
-  EXPECT_EQ(MergeFilms(films, TwoPixels(), vars), 0U);
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 0U);
 
-  EXPECT_EQ(buffer, std::vector<float>(4, -1.0F));
+  EXPECT_EQ(buffers.color, std::vector<float>(kMeans, -1.0F));
+  EXPECT_EQ(buffers.counts, std::vector<float>(kPixels, -1.0F));
+}
+
+// A take empties the films: a second take finds no pass, and leaves the
+// render buffers as the first left them.
+TEST(TakeFilmsTest, TakesEachFilmOnce) {
+  std::array<HostFilm, 2> films;
+  WriteFilm(films.at(0), {4.0F, 4.0F, 8.0F, -4.0F}, 1);
+  WriteFilm(films.at(1), {0.0F, 0.0F, 0.0F, 0.0F}, 3);
+  Buffers buffers(-1.0F);
+  ASSERT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 4U);
+
+  EXPECT_EQ(TakeFilms(films, TwoPixels(), buffers.View()), 0U);
+
+  EXPECT_EQ(buffers.color, (std::vector<float>{1.0F, 1.0F, 2.0F, -1.0F}));
+  EXPECT_EQ(buffers.counts, (std::vector<float>{4.0F, 4.0F}));
 }
 
 // The films are merged in their order: the same films in the same order
 // give the same bits, the first film's values the running mean's start.
-TEST(MergeFilmsTest, MergesTheFilmsInTheirOrder) {
+TEST(TakeFilmsTest, MergesTheFilmsInTheirOrder) {
   const std::vector<float> first = {0.1F, 0.7F, 1.3F, 2.9F};
   const std::vector<float> second = {0.3F, 0.11F, 5.0F, 0.01F};
   const std::vector<float> third = {7.0F, 0.33F, 0.2F, 1.7F};
@@ -331,10 +401,9 @@ TEST(MergeFilmsTest, MergesTheFilmsInTheirOrder) {
         WriteFilm(films.at(0), *order.at(0), 3);
         WriteFilm(films.at(1), *order.at(1), 5);
         WriteFilm(films.at(2), *order.at(2), 7);
-        std::vector<float> buffer(4, 0.0F);
-        const std::array vars = {ColorOf(buffer)};
-        static_cast<void>(MergeFilms(films, TwoPixels(), vars));
-        return buffer;
+        Buffers buffers(0.0F);
+        static_cast<void>(TakeFilms(films, TwoPixels(), buffers.View()));
+        return buffers.color;
       };
 
   const std::vector<float> once = merged({&first, &second, &third});
@@ -352,10 +421,10 @@ TEST(MergeFilmsTest, MergesTheFilmsInTheirOrder) {
 // A copy that fails leaves the film with no pass, so the merge skips it.
 TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   HostFilm film;
-  WriteFilm(film, {1.0F, 2.0F}, 4);
+  WriteFilm(film, {1.0F, 2.0F, 3.0F, 4.0F}, 4);
 
-  const auto written =
-      film.Write(2, PassRanges{{.first = 0, .end = 8}}, [](std::span<float>) {
+  const auto written = film.Write(
+      TwoPixels(), PassRanges{{.first = 0, .end = 8}}, [](std::span<float>) {
         return std::expected<void, core::Error>(std::unexpected(
             core::Error(core::ErrorCode::kUnavailable, "copy failed")));
       });
@@ -366,12 +435,13 @@ TEST(HostFilmTest, HoldsNoPassAfterAFailedCopy) {
   EXPECT_EQ(passes, 0U);
 }
 
-// Every request numbers the films that answer it, from 1.
+// Every request is numbered, from 1.
 TEST(CopyRequestTest, NumbersEveryRequest) {
   CopyRequest copies;
   EXPECT_EQ(copies.generation(), 0U);
-  EXPECT_EQ(copies.Raise(), 1U);
-  EXPECT_EQ(copies.Raise(), 2U);
+  copies.Raise();
+  EXPECT_EQ(copies.generation(), 1U);
+  copies.Raise();
   EXPECT_EQ(copies.generation(), 2U);
 }
 
@@ -396,12 +466,15 @@ TEST(PassRangesTest, MergesTouchingRangesInAnyOrder) {
 // A product may ask for any samples per pixel the protocol carries, far
 // more than a machine could hold a range for each: the hand-off's memory
 // follows the ranges its film gains, batch after batch, not the passes
-// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md).
+// asked for (docs/adr/0003-no-allocations-on-the-hot-path.md): one that made
+// room for every pass asked for would run out of memory here, and the
+// host's film gets the ranges the device rendered.
 TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   FrameParameters frame;
   frame.samples_per_pixel = 0xFFFFFFFFU;
   HostFilm host;
-  FilmHandOff hand_off(frame, host);
+  const FilmLayout layout = TwoPixels();
+  FilmHandOff hand_off(frame, layout, host);
   const auto copy = [](std::span<float> into) {
     std::ranges::fill(into, 0.5F);
     return std::expected<void, core::Error>();
@@ -411,14 +484,20 @@ TEST(FilmHandOffTest, HoldsRoomForTheRangesItGainsNotThePassesAskedFor) {
   for (const PassBatch batch :
        {PassBatch{.first = 0, .end = 4}, PassBatch{.first = 12, .end = 16},
         PassBatch{.first = 24, .end = 28}}) {
-    ASSERT_TRUE(hand_off.AfterBatch(batch, 2, copy).has_value());
+    ASSERT_TRUE(hand_off.AfterBatch(batch, copy).has_value());
   }
 
-  EXPECT_EQ(hand_off.ranges(), (PassRanges{{.first = 0, .end = 4},
-                                           {.first = 12, .end = 16},
-                                           {.first = 24, .end = 28}}));
-  // Room for a few ranges, whatever the samples per pixel.
-  EXPECT_LE(hand_off.ranges().capacity(), 64U);
+  ASSERT_TRUE(hand_off.AtTheEnd(copy).has_value());
+
+  PassRanges ranges;
+  host.Read([&](const FilmView& view) {
+    if (view.ranges != nullptr) {
+      ranges = *view.ranges;
+    }
+  });
+  EXPECT_EQ(ranges, (PassRanges{{.first = 0, .end = 4},
+                                {.first = 12, .end = 16},
+                                {.first = 24, .end = 28}}));
 }
 
 // A stopped counter hands out no more passes: a device's loop ends after
@@ -442,18 +521,34 @@ TEST(PassCounterTest, HandsOutNothingOnceStopped) {
   EXPECT_TRUE(passes.Take(1).IsEmpty());
 }
 
-// The sample of `pass` at `value`, one of a film's floats: distinct for
+// The sample of `pass` at `value`, one of a film's means: distinct for
 // every pass, so a mean tells which passes it averages.
 float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
-// A checkpoint taken while two devices render: the host raises copy
-// requests as the devices take batches, and merges whatever copies their
-// films hold. The ranges the merge gives are exactly the passes its means
-// average, every copy of every film: as many passes, and the mean of
-// SampleOf over them.
-TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
+// Renders `batch` into `film`, a film of TwoPixels that holds `held` passes,
+// as a device does: each mean the running mean of SampleOf over its passes,
+// and each pixel's count the passes it then holds.
+void RenderBatch(std::vector<float>& film, std::uint64_t held,
+                 PassBatch batch) {
+  const std::span<float> means = std::span(film).subspan(kPixels);
+  for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
+    const PassCounts counts{.before = held + (pass - batch.first), .batch = 1};
+    for (std::size_t value = 0; value < means.size(); ++value) {
+      means[value] = UpdateMean(means[value], SampleOf(pass, value), counts);
+    }
+  }
+  std::ranges::fill(std::span(film).first(kPixels),
+                    static_cast<float>(held + batch.size()));
+}
+
+// Films taken while two devices render: the host raises copy requests as
+// the devices take batches, and takes whatever copies their films hold.
+// The ranges each take gives are exactly the passes its means average,
+// every copy of every film: as many passes, and the mean of SampleOf over
+// them; and the takes together hold every pass.
+TEST(TakeFilmsTest, GivesTheRangesOfTheMeansItTakesWhileDevicesRender) {
   constexpr std::uint32_t kPasses = 4096;
   PassCounter passes(kPasses);
   CopyRequest copies;
@@ -461,10 +556,9 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   frame.copies = &copies;
   std::array<HostFilm, 2> films;
   const FilmLayout layout = TwoPixels();
-  const std::size_t floats = layout.floats;
   const auto device = [&](HostFilm& host, std::uint32_t size) {
-    FilmHandOff hand_off(frame, host);
-    std::vector<float> film(floats, 0.0F);
+    FilmHandOff hand_off(frame, layout, host);
+    std::vector<float> film(layout.floats, 0.0F);
     BatchLog unrecorded;
     const auto copy = [&](std::span<float> into) {
       std::ranges::copy(film, into.begin());
@@ -473,32 +567,29 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
     const std::expected<void, core::Error> rendered = passes.ForEachBatch(
         size, unrecorded,
         [&](PassBatch batch) -> std::expected<void, core::Error> {
-          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
-            const PassCounts counts{
-                .before = hand_off.passes() + (pass - batch.first),
-                .batch = 1,
-            };
-            for (std::size_t value = 0; value < floats; ++value) {
-              film.at(value) =
-                  UpdateMean(film.at(value), SampleOf(pass, value), counts);
-            }
-          }
-          return hand_off.AfterBatch(batch, floats, copy);
+          RenderBatch(film, hand_off.passes(), batch);
+          return hand_off.AfterBatch(batch, copy);
         });
     EXPECT_TRUE(rendered.has_value());
-    EXPECT_TRUE(hand_off.AtTheEnd(floats, copy).has_value());
+    EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
-  // Checks the merge of what the films hold now.
+  // Every pass a take gave.
+  PassRanges all;
+  // Checks the take of what the films hold now.
   const auto check = [&] {
-    std::vector<float> buffer(floats, 0.0F);
-    const std::array vars = {ColorOf(buffer)};
+    Buffers buffers(0.0F);
+    const std::vector<float>& buffer = buffers.color;
     PassRanges ranges;
-    const std::uint64_t merged = MergeFilms(films, layout, vars, &ranges);
+    const std::uint64_t merged =
+        TakeFilms(films, layout, buffers.View(), &ranges);
     ASSERT_EQ(ranges.passes(), merged);
+    all.Add(ranges);
     if (merged == 0) {
       return;
     }
-    for (std::size_t value = 0; value < floats; ++value) {
+    EXPECT_EQ(buffers.counts,
+              std::vector<float>(kPixels, static_cast<float>(merged)));
+    for (std::size_t value = 0; value < kMeans; ++value) {
       double sum = 0.0;
       for (const PassBatch& range : ranges.ranges()) {
         for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
@@ -520,8 +611,6 @@ TEST(MergeFilmsTest, GivesTheRangesOfTheMeansItMergesWhileDevicesRender) {
   }
 
   check();
-  PassRanges all;
-  static_cast<void>(MergeFilms(films, layout, {}, &all));
   EXPECT_EQ(all, (PassRanges{{.first = 0, .end = kPasses}}));
 }
 
@@ -576,13 +665,12 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   frame.copies = &requests;
   std::array<HostFilm, 2> films;
   const FilmLayout layout = TwoPixels();
-  const std::size_t floats = layout.floats;
-  std::vector<float> buffer(floats, 0.0F);
+  std::vector<float> buffer(kMeans, 0.0F);
   const std::array vars = {ColorOf(buffer)};
   PartialFilms partial(films, layout, vars, requests);
   const auto device = [&](HostFilm& host, std::uint32_t size) {
-    FilmHandOff hand_off(frame, host);
-    std::vector<float> film(floats, -1.0F);
+    FilmHandOff hand_off(frame, layout, host);
+    std::vector<float> film(layout.floats, -1.0F);
     BatchLog unrecorded;
     const auto copy = [&](std::span<float> into) {
       std::ranges::copy(film, into.begin());
@@ -591,46 +679,40 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
     const std::expected<void, core::Error> rendered = passes.ForEachBatch(
         size, unrecorded,
         [&](PassBatch batch) -> std::expected<void, core::Error> {
-          for (std::uint32_t pass = batch.first; pass < batch.end; ++pass) {
-            const PassCounts counts{
-                .before = hand_off.passes() + (pass - batch.first),
-                .batch = 1,
-            };
-            for (std::size_t value = 0; value < floats; ++value) {
-              film.at(value) =
-                  UpdateMean(film.at(value), SampleOf(pass, value), counts);
-            }
-          }
-          return hand_off.AfterBatch(batch, floats, copy);
+          RenderBatch(film, hand_off.passes(), batch);
+          return hand_off.AfterBatch(batch, copy);
         });
     EXPECT_TRUE(rendered.has_value());
-    EXPECT_TRUE(hand_off.AtTheEnd(floats, copy).has_value());
+    EXPECT_TRUE(hand_off.AtTheEnd(copy).has_value());
   };
   // The coordinator's film, and the passes it holds, which the devices'
   // threads fold into, one at a time.
   std::mutex folding;
-  std::vector<float> folded(floats, 0.0F);
-  const std::array folded_vars = {ColorOf(folded)};
+  Buffers folded(0.0F);
   PassRanges folded_ranges;
   std::uint64_t folded_passes = 0;
   std::uint64_t partial_films = 0;
-  const FilmSink send = [&](std::span<const FilmVar> planes,
-                            const PassRanges& ranges) {
+  const FilmSink send = [&](const FilmBuffers& film, const PassRanges& ranges) {
     const std::scoped_lock lock(folding);
     ++partial_films;
-    ASSERT_EQ(planes.size(), 1U);
-    for (std::size_t value = 0; value < floats; ++value) {
-      EXPECT_NEAR(planes.front().pixels[value], MeanOf(ranges, value), 1e-3);
+    ASSERT_EQ(film.vars.size(), 1U);
+    for (const float count : film.counts) {
+      EXPECT_EQ(count, static_cast<float>(ranges.passes()));
+    }
+    for (std::size_t value = 0; value < kMeans; ++value) {
+      EXPECT_NEAR(film.vars.front().pixels[value], MeanOf(ranges, value), 1e-3);
     }
     PassRanges all = folded_ranges;
     all.Add(ranges);
     EXPECT_EQ(all.passes(), folded_ranges.passes() + ranges.passes())
         << "a pass in two partial films";
     folded_ranges = all;
-    // The film's means, laid out as the layout's one plane.
-    const std::span<const float> means = planes.front().pixels;
-    folded_passes += MergeFilm({.means = means, .passes = ranges.passes()},
-                               folded_passes, layout, folded_vars);
+    // The film as it goes on the wire: its counts, then its one plane.
+    std::vector<float> floats(film.counts.begin(), film.counts.end());
+    floats.insert(floats.end(), film.vars.front().pixels.begin(),
+                  film.vars.front().pixels.end());
+    folded_passes += MergeFilm({.means = floats, .passes = ranges.passes()},
+                               folded_passes, layout, folded.View());
   };
 
   EveryFewBatches schedule(
@@ -647,25 +729,31 @@ TEST(PartialFilmsTest, FoldToTheMeanOfEveryPassWeightedByTheirCounts) {
   EXPECT_GT(partial_films, 1U);
   EXPECT_EQ(folded_passes, kPasses);
   EXPECT_EQ(folded_ranges, (PassRanges{{.first = 0, .end = kPasses}}));
-  for (std::size_t value = 0; value < floats; ++value) {
-    EXPECT_NEAR(folded.at(value), MeanOf(folded_ranges, value), 1e-3);
+  EXPECT_EQ(folded.counts,
+            std::vector<float>(kPixels, static_cast<float>(kPasses)));
+  for (std::size_t value = 0; value < kMeans; ++value) {
+    EXPECT_NEAR(folded.color.at(value), MeanOf(folded_ranges, value), 1e-3);
   }
 }
 
 // A device that hands its film over twice before the host takes it: the
-// host holds one film of both hand-overs, weighted by their passes, and
-// the take leaves it with none.
+// host holds one film of both hand-overs, each pixel weighted by its counts,
+// and the take leaves it with none.
 TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
   HostFilm film;
-  const auto filled = [](float value) {
-    return [value](std::span<float> into) {
-      std::ranges::fill(into, value);
+  // A film of `passes` passes in each pixel, every mean `value`.
+  const auto filled = [](float passes, float value) {
+    return [passes, value](std::span<float> into) {
+      std::ranges::fill(into.first(kPixels), passes);
+      std::ranges::fill(into.subspan(kPixels), value);
       return std::expected<void, core::Error>();
     };
   };
-  ASSERT_TRUE(film.Add(4, PassRanges{{.first = 0, .end = 1}}, filled(4.0F))
+  ASSERT_TRUE(film.Add(TwoPixels(), PassRanges{{.first = 0, .end = 1}},
+                       filled(1.0F, 4.0F))
                   .has_value());
-  ASSERT_TRUE(film.Add(4, PassRanges{{.first = 1, .end = 4}}, filled(0.0F))
+  ASSERT_TRUE(film.Add(TwoPixels(), PassRanges{{.first = 1, .end = 4}},
+                       filled(3.0F, 0.0F))
                   .has_value());
   std::vector<float> means;
   PassRanges ranges;
@@ -676,20 +764,20 @@ TEST(HostFilmTest, AddsAHandOverToWhatItHolds) {
   std::uint64_t left = 1;
   film.Read([&](const FilmView& view) { left = view.passes; });
 
-  EXPECT_EQ(means, (std::vector<float>(4, 1.0F)));
+  EXPECT_EQ(means, FilmOf({4.0F, 4.0F}, std::vector<float>(kMeans, 1.0F)));
   EXPECT_EQ(ranges, (PassRanges{{.first = 0, .end = 4}}));
   EXPECT_EQ(left, 0U);
 }
 
 // A device copies its film after the batch that follows a request, once
-// per request, stamped with the request it answers: a batch with no new
-// request copies nothing.
+// per request: a batch with no new request copies nothing.
 TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
   CopyRequest copies;
   FrameParameters frame;
   frame.copies = &copies;
   HostFilm host;
-  FilmHandOff hand_off(frame, host);
+  const FilmLayout layout = TwoPixels();
+  FilmHandOff hand_off(frame, layout, host);
   int copied = 0;
   const auto copy = [&copied](std::span<float> into) {
     ++copied;
@@ -697,17 +785,16 @@ TEST(FilmHandOffTest, CopiesOncePerRequestItAnswers) {
     return std::expected<void, core::Error>();
   };
 
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, 1, copy).has_value());
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 0, .end = 2}, copy).has_value());
   const int unasked = copied;
-  const std::uint64_t request = copies.Raise();
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, 1, copy).has_value());
+  copies.Raise();
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 2, .end = 4}, copy).has_value());
   const int answered = copied;
-  ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, 1, copy).has_value());
+  ASSERT_TRUE(hand_off.AfterBatch({.first = 4, .end = 6}, copy).has_value());
 
   EXPECT_EQ(unasked, 0);
   EXPECT_EQ(answered, 1);
   EXPECT_EQ(copied, 1);
-  EXPECT_EQ(host.request(), request);
 }
 
 // A product of 10 passes whose checkpoint holds the first 6 takes the 4
@@ -771,7 +858,7 @@ struct StopAfter {
 void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
                    std::uint32_t size, StopAfter& stop) {
   const FilmLayout layout = TwoPixels();
-  std::vector<double> sums(layout.floats, 0.0);
+  std::vector<double> sums(kMeans, 0.0);
   PassRanges ranges;
   BatchLog unrecorded;
   const std::expected<void, std::string> result =
@@ -789,12 +876,15 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
         return std::expected<void, std::string>();
       });
   EXPECT_TRUE(result.has_value());
-  EXPECT_TRUE(film.Write(layout.floats, ranges,
+  EXPECT_TRUE(film.Write(layout, ranges,
                          [&](std::span<float> into) {
                            const auto count =
                                static_cast<double>(ranges.passes());
+                           std::ranges::fill(into.first(kPixels),
+                                             static_cast<float>(count));
                            std::ranges::transform(
-                               sums, into.begin(), [count](double sum) {
+                               sums, into.subspan(kPixels).begin(),
+                               [count](double sum) {
                                  return static_cast<float>(sum / count);
                                });
                            return std::expected<void, core::Error>();
@@ -806,9 +896,11 @@ void RenderResumed(PassCounter& passes, HostFilm& film, Tally& tally,
 // of `means`, which average the passes of `held`.
 void WriteHeld(HostFilm& film, const std::vector<float>& means,
                const PassRanges& held) {
-  EXPECT_TRUE(film.Write(means.size(), held,
+  const auto count = static_cast<float>(held.passes());
+  const std::vector<float> floats = FilmOf({count, count}, means);
+  EXPECT_TRUE(film.Write(TwoPixels(), held,
                          [&](std::span<float> into) {
-                           std::ranges::copy(means, into.begin());
+                           std::ranges::copy(floats, into.begin());
                            return std::expected<void, core::Error>();
                          })
                   .has_value());
@@ -832,10 +924,9 @@ std::vector<float> Resume(const std::vector<float>& means,
     const std::jthread second(
         [&] { RenderResumed(passes, films.at(1), tally, 5, never); });
   }
-  std::vector<float> buffer(TwoPixels().floats, 0.0F);
-  const std::array vars = {ColorOf(buffer)};
-  static_cast<void>(MergeFilms(films, TwoPixels(), vars, &merged));
-  return buffer;
+  Buffers buffers(0.0F);
+  static_cast<void>(TakeFilms(films, TwoPixels(), buffers.View(), &merged));
+  return buffers.color;
 }
 
 // Checks that every pass reached the merge exactly once, between `held`,
@@ -874,16 +965,17 @@ TEST(ResumeTest, ASuspendedProductResumesToTheImageOfOneThatNeverStopped) {
     const std::jthread other(
         [&] { RenderResumed(first, suspended.at(1), before, 5, suspend); });
   }
-  std::vector<float> checkpoint(TwoPixels().floats, 0.0F);
-  const std::array vars = {ColorOf(checkpoint)};
+  Buffers checkpoint(0.0F);
   PassRanges held;
-  static_cast<void>(MergeFilms(suspended, TwoPixels(), vars, &held));
+  static_cast<void>(
+      TakeFilms(suspended, TwoPixels(), checkpoint.View(), &held));
   ASSERT_GT(held.passes(), 0U);
   ASSERT_LT(held.passes(), kResumedPasses);
 
   Tally after{};
   PassRanges merged;
-  const std::vector<float> means = Resume(checkpoint, held, after, merged);
+  const std::vector<float> means =
+      Resume(checkpoint.color, held, after, merged);
 
   ExpectEveryPassOnce(after, held, merged, means);
 }
@@ -897,7 +989,7 @@ TEST(ResumeTest, ACrashedProductResumesToTheImageOfOneThatNeverStopped) {
       {.first = 305, .end = 900},
       {.first = 911, .end = 1200},
   };
-  std::vector<float> checkpoint(TwoPixels().floats, 0.0F);
+  std::vector<float> checkpoint(kMeans, 0.0F);
   for (std::size_t value = 0; value < checkpoint.size(); ++value) {
     double sum = 0.0;
     for (const PassBatch& range : held.ranges()) {

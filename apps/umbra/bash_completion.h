@@ -23,8 +23,7 @@
 //     and .usdz files and the directories that may hold them, for a
 //     <scene>.
 
-#ifndef UMBRA_APPS_UMBRA_BASH_COMPLETION_H_
-#define UMBRA_APPS_UMBRA_BASH_COMPLETION_H_
+#pragma once
 
 #include <span>
 #include <string>
@@ -45,5 +44,3 @@ namespace umbra::cli {
 }  // namespace umbra::cli
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_BASH_COMPLETION_H_

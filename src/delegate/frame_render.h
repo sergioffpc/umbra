@@ -42,8 +42,7 @@
 // finished is stopped, each device finishes the batch it renders, and no
 // device commits a frame or starts a product it has not.
 
-#ifndef UMBRA_DELEGATE_FRAME_RENDER_H_
-#define UMBRA_DELEGATE_FRAME_RENDER_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -116,7 +115,9 @@ class ProductEvents {
   // `device` moves to the frame: it commits the frame's change set to its
   // render data. Called once per device, on its thread, before it starts
   // any of the frame's products; an error halts the render, but
-  // kResourceExhausted, which has the device sit the frame out. Out of the
+  // kResourceExhausted, which has the device sit the frame out: it ran out
+  // of memory, at this commit or an earlier one
+  // (src/delegate/frames_in_progress.h). Out of the
   // hot path: it may allocate. Commits nothing by default.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       device::Device& /*device*/) {
@@ -199,5 +200,3 @@ class FramePipeline {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_FRAME_RENDER_H_

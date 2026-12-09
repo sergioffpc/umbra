@@ -49,8 +49,7 @@
 // context records (benchmarks/main.cc) says what a sample computes: a series
 // timed with one integrator is never compared with one timed with another.
 
-#ifndef UMBRA_BENCHMARKS_DEVICE_RENDER_THROUGHPUT_H_
-#define UMBRA_BENCHMARKS_DEVICE_RENDER_THROUGHPUT_H_
+#pragma once
 
 #include <benchmark/benchmark.h>
 
@@ -95,5 +94,3 @@ void RenderThroughputCases(benchmark::Benchmark* benchmark);
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_BENCHMARKS_DEVICE_RENDER_THROUGHPUT_H_

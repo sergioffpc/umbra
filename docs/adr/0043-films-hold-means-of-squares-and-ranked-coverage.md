@@ -2,7 +2,14 @@
 
 This decision revises
 docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md, under
-which every render var is the mean of its samples.
+which every render var is the mean of its samples. It is revised by
+docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md, under
+which every fold weighs each pixel by its own count of samples rather than
+by passes, a Cryptomatte var declares that it folds as ranked entries, and
+no chunk of a partial film splits a pixel's entries.
+
+It is decided and not built: a film holds the mean of each var's samples
+alone, and umbra renders no variance and no Cryptomatte var.
 
 A film holds, for every render var of a product, the running mean of each
 pixel's samples with the number of passes behind it (ADR 0021). That is what

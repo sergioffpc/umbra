@@ -35,8 +35,7 @@
 // its commit with; the CPU and GPU devices word it alike
 // (include/umbra/device/held_prims.h).
 
-#ifndef UMBRA_DEVICE_ID_TABLE_H_
-#define UMBRA_DEVICE_ID_TABLE_H_
+#pragma once
 
 #include <algorithm>
 #include <concepts>
@@ -91,8 +90,9 @@ struct IdError {
 using IdStatus = std::expected<void, IdError>;
 
 // The prims of one kind a device holds, by id: a value of T for each id it
-// holds, below size(). A value stays where it is, at the same address,
-// until its id is removed, whatever the table does with the other ids.
+// holds, among those it has room for (Reserve). A value stays where it is, at
+// the same address, until its id is removed, whatever the table does with the
+// other ids.
 template <typename T, typename Id>
 class IdTable {
  public:
@@ -124,12 +124,6 @@ class IdTable {
   IdTable& operator=(IdTable&&) noexcept = default;
   ~IdTable() = default;
 
-  // The number of ids it has room for: every id it holds is below it. It
-  // counts free slots too, not the values held.
-  [[nodiscard]] std::uint32_t size() const {
-    return static_cast<std::uint32_t>(slots_.size());
-  }
-
   // Makes room for every id below `count`. It never shrinks. Every value
   // held stays at its address.
   void Reserve(std::uint32_t count) {
@@ -138,11 +132,11 @@ class IdTable {
     }
   }
 
-  // Whether it holds `key`; false for an id not below size().
+  // Whether it holds `key`; false for an id it has no room for.
   [[nodiscard]] bool Contains(Id key) const { return Find(key) != nullptr; }
 
-  // What it holds under `key`; null when it holds nothing there, or `key`
-  // is not below size(). The pointer stays valid until `key` is removed or
+  // What it holds under `key`; null when it holds nothing there, or has no
+  // room for `key`. The pointer stays valid until `key` is removed or
   // the table cleared.
   [[nodiscard]] T* UMBRA_NULLABLE Find(Id key) UMBRA_LIFETIMEBOUND {
     const auto index = std::to_underlying(key);
@@ -153,7 +147,7 @@ class IdTable {
     return index < slots_.size() ? slots_.at(index).get() : nullptr;
   }
 
-  // Holds `value` under `key`, which must be below size() and free. Fails
+  // Holds `value` under `key`, which it must have room for and be free. Fails
   // with kOutOfRange or kAddedHeld, and then holds what it held.
   [[nodiscard]] IdStatus Add(Id key, T value) {
     const auto index = std::to_underlying(key);
@@ -220,7 +214,7 @@ class IdTable {
   void Clear() { slots_.clear(); }
 
  private:
-  // One slot per id below size(), by id: null when the id is free, else the
+  // One slot per id it has room for, by id: null when the id is free, else the
   // value held under it, at an address of its own.
   std::vector<std::unique_ptr<T>> slots_;
 };
@@ -349,5 +343,3 @@ template <typename T, typename ViewOf>
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_ID_TABLE_H_

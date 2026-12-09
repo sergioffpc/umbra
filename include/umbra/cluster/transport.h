@@ -4,7 +4,7 @@
 // How a coordinator and a render node connect: the one connection a render
 // node opens to its coordinator, how it opens, and the interfaces of the
 // transports that open it, over TCP (include/umbra/cluster/tcp_transport.h)
-// or in memory (include/umbra/cluster/in_memory_transport.h)
+// or, in the tests, in memory (tests/cluster/in_memory_transport.h)
 // (docs/adr/0037-render-nodes-are-reached-over-one-tcp-connection.md, ADR
 // 0024).
 //
@@ -17,42 +17,40 @@
 // The handshake. The render node opens it, and the coordinator only
 // listens, so it needs to know no render node in advance. The connection
 // opens with two greetings, the render node's hello and the coordinator's
-// welcome, each the magic "UMBR", the protocol version of the end that
-// sends it (include/umbra/cluster/message.h), the connection's role, a
-// session id and the Build of umbra that sends it:
+// welcome, each the magic "UMBR", the connection's role, a session id and
+// the Build of umbra that sends it:
 //
 //   render node                            coordinator
-//   hello   (version, control, 0,        ───►  checks the version and the
-//            build)                            build, gives the next
-//                                              session id, counting up
-//                                              from 1
-//           ◄───  welcome (version, control, id, build)
-//   checks the version and the build
+//   hello   (control, 0, build)    ───►  checks the build, gives the next
+//                                        session id, counting up from 1
+//           ◄───  welcome (control, id, build)
+//   checks the build
 //
-// Both ends check the version and the build. A cluster runs one build of
-// umbra, the same version built from the same commit, since two builds may
-// compute a sample pass differently and a film of passes from two builds
-// is an image of neither
-// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the build, more
-// than the protocol version, tells two builds apart. A
-// coordinator that finds the render node's version or build differs answers
-// with its own and a session id of 0, and closes the connection; each end
-// then fails with an error that names both versions, or both builds. The
-// frame's header and the greetings are laid out alike in every build, so
-// any two builds get that far. The magic refuses a peer that is
-// not umbra before its bytes are read as a version.
+// Both ends check the build. A cluster runs one build of umbra, the same
+// version built from the same commit, since two builds may compute a
+// sample pass differently and a film of passes from two builds is an image
+// of neither (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the
+// build is all two ends compare, the protocol having no version of its own
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). A coordinator
+// that finds the render node's build differs answers with its own and a
+// session id of 0, and closes the connection; each end then fails with an
+// error that names both builds. The frame's header and the greetings are
+// laid out alike in every build, so any two builds get that far. The magic
+// refuses a peer that is not umbra before its bytes are read as a
+// greeting.
 //
 // After the welcome, each end proves it holds the cluster token, or both
 // agree that neither has one: the coordinator's challenge, the render
 // node's answer and the coordinator's verdict
 // (include/umbra/cluster/token.h). Only then is the Link given.
 //
-// A Listener is the coordinator's side, a Dialer the render node's. The logic
-// of a cluster runs over either transport alike: over TCP between machines, and
-// in memory, in one process and deterministic, with no network.
+// A Listener is the coordinator's side, which the logic of a cluster runs
+// over whatever the transport: over TCP between machines, and, in the tests,
+// in memory, in one process and deterministic, with no network. The render
+// node's side opens its connection over TCP
+// (include/umbra/cluster/tcp_transport.h).
 
-#ifndef UMBRA_CLUSTER_TRANSPORT_H_
-#define UMBRA_CLUSTER_TRANSPORT_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -165,33 +163,6 @@ class Listener {
   Listener() = default;
 };
 
-// The render node's side of a transport: it opens the connection to a
-// coordinator.
-class Dialer {
- public:
-  Dialer(const Dialer&) = delete;
-  Dialer& operator=(const Dialer&) = delete;
-  Dialer(Dialer&&) = delete;
-  Dialer& operator=(Dialer&&) = delete;
-  virtual ~Dialer() = default;
-
-  // Opens the connection to the coordinator at `coordinator`, with its
-  // greetings, and gives the Link. Fails
-  // with kFailedPrecondition when the coordinator is of another build or
-  // protocol version, which the error names, both its and this umbra's, or
-  // when the two ends' cluster tokens do not prove each other, saying why:
-  // the render node would be refused on every try. Fails with kUnavailable when
-  // the coordinator cannot be reached, does not answer within
-  // kHandshakeTimeout, or refuses the render node otherwise.
-  [[nodiscard]] virtual std::expected<Link, core::Error> Connect(
-      const Endpoint& coordinator) = 0;
-
- protected:
-  Dialer() = default;
-};
-
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_TRANSPORT_H_

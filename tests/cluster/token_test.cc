@@ -3,7 +3,7 @@
 //
 // Tests of the cluster token (include/umbra/cluster/token.h): how its text
 // is checked, and its challenge-response over the transport in memory
-// (include/umbra/cluster/in_memory_transport.h). A cluster with a token
+// (tests/cluster/in_memory_transport.h). A cluster with a token
 // must let in exactly the machines that hold it: the right token joins;
 // a wrong one, a token on one end alone, and an answer replayed from an
 // earlier connection are refused, each end naming why, so that a person
@@ -27,8 +27,9 @@
 #include <utility>
 
 #include "authentication.h"
+#include "diagnostics_capture.h"
 #include "handshake.h"
-#include "umbra/cluster/in_memory_transport.h"
+#include "in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
@@ -60,8 +61,7 @@ ClusterToken TokenOf(std::string_view text) {
 // The hello of a render node of this umbra.
 Greeting ThisHello() {
   return {
-      .version = kProtocolVersion,
-      .role = ConnectionRole::kControl,
+      .role = kControlRole,
       .session = 0,
       .build = ThisBuild(),
   };
@@ -130,10 +130,10 @@ TEST(ClusterTokenTest, JoinsWithoutATokenOnEitherEnd) {
 // tokens differ, and the coordinator warns that the proof is wrong.
 TEST(ClusterTokenTest, RefusesAWrongToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node =
       network.ConnectHolding(kCoordinator, TokenOf(kOtherTokenText));
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
@@ -149,9 +149,9 @@ TEST(ClusterTokenTest, RefusesAWrongToken) {
 // the render node says how to set it.
 TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
   InMemoryNetwork network(TokenOf(kTokenText));
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node = network.ConnectHolding(kCoordinator, std::nullopt);
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);
@@ -170,10 +170,10 @@ TEST(ClusterTokenTest, RefusesARenderNodeWithoutAToken) {
 // The coordinator refuses it too, and says why.
 TEST(ClusterTokenTest, RefusesACoordinatorWithoutAToken) {
   InMemoryNetwork network;
-  testing::internal::CaptureStderr();
+  const core::testing::LogCapture logged;
   const auto render_node =
       network.ConnectHolding(kCoordinator, TokenOf(kTokenText));
-  const std::string warning = testing::internal::GetCapturedStderr();
+  const std::string warning = logged.Text();
 
   ASSERT_FALSE(render_node.has_value());
   EXPECT_EQ(render_node.error().code(), ErrorCode::kFailedPrecondition);

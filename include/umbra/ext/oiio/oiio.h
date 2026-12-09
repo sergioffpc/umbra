@@ -23,8 +23,7 @@
 // digests contents with OpenImageIO's SHA-1, as the checkpoint's identity of
 // a run does with its layers.
 
-#ifndef UMBRA_EXT_OIIO_OIIO_H_
-#define UMBRA_EXT_OIIO_OIIO_H_
+#pragma once
 
 #include <array>
 #include <cstddef>
@@ -46,7 +45,7 @@ namespace umbra::ext::oiio {
 
 // Initializes OpenImageIO for the process: parallel loops on oneTBB, no
 // OpenEXR thread pool, and its version logged at debug. Call it once at
-// startup, after core::ConfigureLogging. Fails with kUnavailable when
+// startup, after core::SetLogSink. Fails with kUnavailable when
 // OpenImageIO rejects a setting.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
@@ -248,5 +247,3 @@ ReadMultipartExr(std::string_view file);
 }  // namespace umbra::ext::oiio
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OIIO_OIIO_H_

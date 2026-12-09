@@ -10,7 +10,8 @@
 
 - type: one of TYPES;
 - scope: optional; a module (a directory directly under src/) or one of
-  FIXED_SCOPES;
+  FIXED_SCOPES, among them penumbra, the application of apps/penumbra, and
+  release, the release's images and assets;
 - description: English (ASCII), imperative, starting with a lowercase letter,
   no trailing period;
 - header: at most MAX_HEADER_LENGTH characters;
@@ -53,7 +54,7 @@ TYPES = (
     "chore",
     "revert",
 )
-FIXED_SCOPES = ("deps", "ci", "devcontainer", "lint")
+FIXED_SCOPES = ("deps", "ci", "devcontainer", "lint", "penumbra", "release")
 MAX_HEADER_LENGTH = 72
 AUTOSQUASH_PREFIXES = ("fixup! ", "squash! ", "amend! ")
 SCISSORS = "------------------------ >8 ------------------------"

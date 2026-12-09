@@ -34,8 +34,7 @@
 // kSpeed, on every hardware thread: values fixed for every movie, at which
 // artifacts do not show on renders, and with no option to change them.
 
-#ifndef UMBRA_MOVIE_ENCODE_H_
-#define UMBRA_MOVIE_ENCODE_H_
+#pragma once
 
 #include <array>
 #include <chrono>
@@ -121,5 +120,3 @@ struct Encoded {
 }  // namespace umbra::movie
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_MOVIE_ENCODE_H_

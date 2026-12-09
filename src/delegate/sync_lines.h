@@ -23,8 +23,7 @@
 // equal to it, which also shows one mesh refined on one thread
 // (src/delegate/sync_counter.h).
 
-#ifndef UMBRA_DELEGATE_SYNC_LINES_H_
-#define UMBRA_DELEGATE_SYNC_LINES_H_
+#pragma once
 
 #include <string>
 
@@ -62,5 +61,3 @@ namespace umbra::delegate::internal {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_SYNC_LINES_H_

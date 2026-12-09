@@ -47,9 +47,6 @@ using ::umbra::ext::mdns::Instance;
 using ::umbra::ext::mdns::Ipv4Address;
 using ::umbra::ext::mdns::Message;
 
-// The protocol version the render node of the tests speaks.
-constexpr std::uint32_t kProtocol = 1;
-
 // The TTL of an announced SRV record (RFC 6762, section 10).
 constexpr seconds kSrvTtl{120};
 
@@ -63,25 +60,22 @@ constexpr Ipv4Address kSecondAddress{.octets = {10, 0, 0, 7}};
 constexpr Ipv4Address kOtherAddress{.octets = {192, 168, 1, 8}};
 
 // The instance of `cluster` served by `host` on `port`, whose TXT record
-// gives `protocol`.
-Instance MakeInstance(std::string cluster, std::string host, std::uint16_t port,
-                      std::string protocol) {
+// gives umbra's version as a coordinator announces it.
+Instance MakeInstance(std::string cluster, std::string host,
+                      std::uint16_t port) {
   return {
+      .service_type = std::string(kServiceType),
       .name = std::move(cluster),
       .host = std::move(host),
       .port = port,
       .addresses = {kCoordinatorAddress},
-      .txt =
-          {
-              {.key = "proto", .value = std::move(protocol)},
-              {.key = "umbra", .value = "0.1.0"},
-          },
+      .txt = {{.key = "umbra", .value = "0.1.0"}},
   };
 }
 
-// The coordinator of the cluster `render`, of the render node's protocol.
+// The coordinator of the cluster `render`.
 Instance RenderCoordinator() {
-  return MakeInstance("render", "render-01", 41234, "1");
+  return MakeInstance("render", "render-01", 41234);
 }
 
 // `bytes`, as the socket that heard them decodes them; an empty query when
@@ -119,7 +113,7 @@ Coordinator ExpectedCoordinator() {
 // A browser of the cluster `render` that has found its coordinator at
 // `now`, which is ready at once.
 Browser FoundAt(Clock::time_point now) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
   const std::vector<BrowseEvent> events = browser.Receive(
       Announcement(RenderCoordinator()), kCoordinatorAddress, now);
   EXPECT_EQ(events.size(), 1U);
@@ -138,7 +132,7 @@ Coordinator ReadyAt(const Browser& browser, Clock::time_point now) {
 // until they are an hour apart (section 5.2). A coordinator that starts
 // later announces itself unsolicited, so slow queries lose nothing.
 TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
   Clock::time_point now = browser.Deadline();
   EXPECT_GE(now, kStart + milliseconds(20));
   EXPECT_LE(now, kStart + milliseconds(120));
@@ -168,7 +162,7 @@ TEST(BrowserTest, QueriesBackOffFromOneSecondToAnHour) {
 TEST(BrowserTest, FirstQueryWaitIsRandom) {
   std::vector<Clock::time_point> firsts;
   for (std::uint64_t seed = 0; seed < 16; ++seed) {
-    const Browser browser("render", kProtocol, seed, kStart);
+    const Browser browser("render", seed, kStart);
     firsts.push_back(browser.Deadline());
     EXPECT_GE(firsts.back(), kStart + milliseconds(20));
     EXPECT_LE(firsts.back(), kStart + milliseconds(120));
@@ -180,7 +174,7 @@ TEST(BrowserTest, FirstQueryWaitIsRandom) {
 // coordinator: its SRV record gives the host and port, and the source of
 // the message is the address to connect to. It is ready at once.
 TEST(BrowserTest, FindsTheCoordinatorOfItsCluster) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
   const Clock::time_point heard = kStart + seconds(1);
 
   const std::vector<BrowseEvent> events = browser.Receive(
@@ -199,7 +193,7 @@ TEST(BrowserTest, FindsTheCoordinatorOfItsCluster) {
 // Instance labels compare without regard to ASCII case (RFC 1034, section
 // 3.1): the cluster `Render` is the cluster `render`.
 TEST(BrowserTest, ClusterNamesIgnoreCase) {
-  Browser browser("Render", kProtocol, 7, kStart);
+  Browser browser("Render", 7, kStart);
 
   const std::vector<BrowseEvent> events = browser.Receive(
       Announcement(RenderCoordinator()), kCoordinatorAddress, kStart);
@@ -211,20 +205,20 @@ TEST(BrowserTest, ClusterNamesIgnoreCase) {
 // Several clusters share a network: a render node hears every announcement of
 // `_umbra._tcp`, and ignores every coordinator but its own cluster's.
 TEST(BrowserTest, IgnoresAnotherClustersCoordinator) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
 
-  EXPECT_TRUE(browser
-                  .Receive(Announcement(MakeInstance("lighting", "render-02",
-                                                     5000, "1")),
-                           kOtherAddress, kStart)
-                  .empty());
+  EXPECT_TRUE(
+      browser
+          .Receive(Announcement(MakeInstance("lighting", "render-02", 5000)),
+                   kOtherAddress, kStart)
+          .empty());
 
   EXPECT_FALSE(browser.Ready(kStart).has_value());
 }
 
 // Queries change nothing: the render node learns only from responses.
 TEST(BrowserTest, IgnoresQueries) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
 
   EXPECT_TRUE(browser
                   .Receive(Heard(ext::mdns::EncodeProbe(RenderCoordinator())),
@@ -234,13 +228,20 @@ TEST(BrowserTest, IgnoresQueries) {
   EXPECT_FALSE(browser.Ready(kStart).has_value());
 }
 
-// A coordinator whose `proto` differs from the render node's speaks another
-// protocol: the render node does not connect to it, and says so once per
-// coordinator, for one warning rather than one per announcement (ADR 0024).
-TEST(BrowserTest, ReportsAnotherProtocolOnceAndDoesNotConnect) {
-  Browser browser("render", kProtocol, 7, kStart);
-  const Message announcement =
-      Announcement(MakeInstance("render", "render-01", 41234, "2"));
+// The records do not decide whether a render node and a coordinator pair;
+// the handshake does, by their builds
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md). So a
+// coordinator whose TXT record holds what the render node does not read,
+// here the `proto` of a build before that decision and another umbra
+// version, is found once and offered at once, as any other.
+TEST(BrowserTest, OffersACoordinatorWhateverItsTxtRecordHolds) {
+  Browser browser("render", 7, kStart);
+  Instance instance = RenderCoordinator();
+  instance.txt = {
+      {.key = "proto", .value = "3"},
+      {.key = "umbra", .value = "0.2.1"},
+  };
+  const Message announcement = Announcement(instance);
 
   const std::vector<BrowseEvent> first =
       browser.Receive(announcement, kCoordinatorAddress, kStart);
@@ -248,11 +249,10 @@ TEST(BrowserTest, ReportsAnotherProtocolOnceAndDoesNotConnect) {
       browser.Receive(announcement, kCoordinatorAddress, kStart + seconds(1));
 
   ASSERT_EQ(first.size(), 1U);
-  EXPECT_EQ(first.at(0).kind, BrowseEventKind::kMismatch);
-  EXPECT_EQ(first.at(0).protocol, "2");
+  EXPECT_EQ(first.at(0).kind, BrowseEventKind::kFound);
   EXPECT_EQ(first.at(0).coordinator, ExpectedCoordinator());
   EXPECT_TRUE(again.empty());
-  EXPECT_FALSE(browser.Ready(kStart + seconds(1)).has_value());
+  EXPECT_EQ(browser.Ready(kStart + seconds(1)), ExpectedCoordinator());
 }
 
 // A coordinator that ends its run withdraws its records at a TTL of 0
@@ -276,11 +276,10 @@ TEST(BrowserTest, ForgetsACoordinatorThatSaysGoodbye) {
 TEST(BrowserTest, KeepsItsCoordinatorOnAnotherMachinesGoodbye) {
   Browser browser = FoundAt(kStart);
 
-  EXPECT_TRUE(
-      browser
-          .Receive(Goodbye(MakeInstance("render", "render-02", 5000, "1")),
-                   kOtherAddress, kStart + seconds(5))
-          .empty());
+  EXPECT_TRUE(browser
+                  .Receive(Goodbye(MakeInstance("render", "render-02", 5000)),
+                           kOtherAddress, kStart + seconds(5))
+                  .empty());
 
   EXPECT_EQ(ReadyAt(browser, kStart + seconds(5)), ExpectedCoordinator());
 }
@@ -334,7 +333,7 @@ Clock::time_point QueryUntilHourly(Browser& browser) {
 // is first queried until its continuous queries are an hour apart, so that
 // every query due in the TTL is a refresh.
 TEST(BrowserTest, RefreshesTheCoordinatorAt80To95PercentOfItsTtl) {
-  Browser browser("render", kProtocol, 7, kStart);
+  Browser browser("render", 7, kStart);
   const Clock::time_point heard = QueryUntilHourly(browser);
   ASSERT_EQ(browser
                 .Receive(Announcement(RenderCoordinator()), kCoordinatorAddress,
@@ -403,9 +402,9 @@ TEST(BrowserTest, ACoordinatorThatRefusedIsNotOfferedAgain) {
 
   browser.Refused();
   const Clock::time_point replaced = kStart + seconds(120);
-  static_cast<void>(browser.Receive(
-      Announcement(MakeInstance("render", "render-02", 5000, "1")),
-      kOtherAddress, replaced));
+  static_cast<void>(
+      browser.Receive(Announcement(MakeInstance("render", "render-02", 5000)),
+                      kOtherAddress, replaced));
   EXPECT_EQ(ReadyAt(browser, replaced).host, "render-02");
 }
 
@@ -420,9 +419,9 @@ TEST(BrowserTest, ANewCoordinatorIsTriedAtOnce) {
   }
   now += seconds(1);
 
-  const std::vector<BrowseEvent> events = browser.Receive(
-      Announcement(MakeInstance("render", "render-02", 5000, "1")),
-      kOtherAddress, now);
+  const std::vector<BrowseEvent> events =
+      browser.Receive(Announcement(MakeInstance("render", "render-02", 5000)),
+                      kOtherAddress, now);
 
   ASSERT_EQ(events.size(), 1U);
   EXPECT_EQ(events.at(0).kind, BrowseEventKind::kFound);
@@ -482,7 +481,7 @@ TEST(BrowserTest, ServesTheNextCoordinatorAfterAGoodbye) {
             1U);
 
   const Clock::time_point next = kStart + seconds(40);
-  const Instance successor = MakeInstance("render", "render-01", 41300, "1");
+  const Instance successor = MakeInstance("render", "render-01", 41300);
   const std::vector<BrowseEvent> events =
       browser.Receive(Announcement(successor), kCoordinatorAddress, next);
 

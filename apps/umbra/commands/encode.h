@@ -16,8 +16,7 @@
 //    directories and none missing, and that no movie's file exists.
 // 3. Encode each movie in two passes, each ending with its summary line.
 
-#ifndef UMBRA_APPS_UMBRA_COMMANDS_ENCODE_H_
-#define UMBRA_APPS_UMBRA_COMMANDS_ENCODE_H_
+#pragma once
 
 #include <array>
 
@@ -62,5 +61,3 @@ int Encode(const cli::ParsedCommand& encode);
 }  // namespace umbra::commands
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_APPS_UMBRA_COMMANDS_ENCODE_H_

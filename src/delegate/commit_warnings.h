@@ -9,8 +9,7 @@
 // readable. A render of many frames commits once a frame, so the ledger
 // keeps every warning logged and a later commit logs only what is new.
 
-#ifndef UMBRA_DELEGATE_COMMIT_WARNINGS_H_
-#define UMBRA_DELEGATE_COMMIT_WARNINGS_H_
+#pragma once
 
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
@@ -109,5 +108,3 @@ void ReportUnsupported(std::string_view type, const Tally& tally,
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_COMMIT_WARNINGS_H_

@@ -1,5 +1,12 @@
 # Deep pixels hold a fixed number of ranked surfaces
 
+It is decided and not built: umbra writes no deep image.
+
+Revised by docs/adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md:
+a deep var declares that it folds as ranked entries, its entries are
+weighted by each pixel's count of samples rather than by passes, and no
+chunk of a partial film splits a pixel's entries.
+
 A deep OpenEXR image holds, per pixel, a list of samples, each with its
 depth, front and back, its color and its opacity (#588). Compositing then
 merges renders by depth, a character with fog rendered apart, without the

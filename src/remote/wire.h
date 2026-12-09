@@ -34,8 +34,7 @@
 // that a connection sends one after another without copying them together
 // (include/umbra/cluster/connection.h, SendParts).
 
-#ifndef UMBRA_REMOTE_WIRE_H_
-#define UMBRA_REMOTE_WIRE_H_
+#pragma once
 
 #include <algorithm>
 #include <array>
@@ -86,14 +85,6 @@ class WireWriter {
     Copy(std::as_bytes(std::span(text)));
   }
 
-  // Writes `items`: their count, then their bytes, viewed in place when
-  // they are many.
-  template <WireNumber T>
-  void PutArray(std::span<const T> items UMBRA_LIFETIME_CAPTURE_BY_THIS) {
-    Put<std::uint64_t>(items.size());
-    View(std::as_bytes(items));
-  }
-
   // Writes `bytes` as they are, with no count, viewed in place when they
   // are many: the elements of an array whose count was written apart, or
   // an array of structs whose encoder checks, as it compiles, that their
@@ -110,9 +101,6 @@ class WireWriter {
     return parts_;
   }
 
-  // The bytes written so far.
-  [[nodiscard]] std::uint64_t size() const { return size_; }
-
  private:
   // The fewest bytes an array has to be viewed in place rather than
   // copied: below it, a part of its own costs more than the copy.
@@ -121,7 +109,6 @@ class WireWriter {
   // Appends `bytes` to the chunk being written.
   void Copy(std::span<const std::byte> bytes) {
     chunk_.insert(chunk_.end(), bytes.begin(), bytes.end());
-    size_ += bytes.size();
   }
 
   // Appends `bytes` as a part of its own when they are many, after the
@@ -133,7 +120,6 @@ class WireWriter {
     }
     Close();
     parts_.push_back(bytes);
-    size_ += bytes.size();
   }
 
   // Ends the chunk being written, as a part, when it holds anything.
@@ -154,8 +140,6 @@ class WireWriter {
   std::vector<std::byte> chunk_;
   // The parts, chunks and arrays viewed in place, in order.
   std::vector<std::span<const std::byte>> parts_;
-  // See size().
-  std::uint64_t size_ = 0;
 };
 
 // The fields of a payload as they are read, in the order they were
@@ -202,26 +186,6 @@ class WireReader {
     std::string text(bytes.size(), '\0');
     std::ranges::copy(bytes, std::as_writable_bytes(std::span(text)).begin());
     return text;
-  }
-
-  // The next array of T, as PutArray wrote it.
-  template <WireNumber T>
-  [[nodiscard]] std::vector<T> GetArray() {
-    return GetElements<T>(Get<std::uint64_t>());
-  }
-
-  // The next `count` elements of T, written by PutBytes with their count
-  // apart.
-  template <WireNumber T>
-  [[nodiscard]] std::vector<T> GetElements(std::uint64_t count) {
-    if (count > rest_.size() / sizeof(T)) {
-      Fail();
-      return {};
-    }
-    std::vector<T> items(static_cast<std::size_t>(count));
-    std::ranges::copy(Take(count * sizeof(T)),
-                      std::as_writable_bytes(std::span(items)).begin());
-    return items;
   }
 
   // The next count of items each written as at least `least_bytes` bytes,
@@ -279,5 +243,3 @@ class WireReader {
 }  // namespace umbra::remote::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_WIRE_H_

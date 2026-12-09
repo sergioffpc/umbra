@@ -7,8 +7,7 @@
 // (docs/adr/0017-ext-is-a-thin-layer-over-each-dependency.md); see
 // src/device/gpu/backend/pipeline.h for what the objects are.
 
-#ifndef UMBRA_EXT_OPTIX_OWNERS_H_
-#define UMBRA_EXT_OPTIX_OWNERS_H_
+#pragma once
 
 #include <optix_types.h>
 
@@ -82,5 +81,3 @@ using Pipeline = core::HandleOwner<OptixPipeline, DestroyPipeline>;
 }  // namespace umbra::ext::optix
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPTIX_OWNERS_H_

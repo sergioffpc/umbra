@@ -5,6 +5,17 @@ calls what" is superseded, since any module may call a dependency directly.
 ADR 0032 lists the modules there are today; the table below keeps the
 modules this decision drew.
 
+Revised by #657: the errors of the GPU module and of the CUDA and OptiX
+bridges stay messages, but out of memory is told apart, since a device
+that runs out of memory at its commit sits out the rest of the run
+(docs/adr/0036-frames-render-one-after-another.md) where any other failure
+stops it. Each of the two bridges says whether a message of its own is
+out of memory (`IsOutOfMemory`), by the error's name it wrote into it, and
+the module's status carries it across the ABI as an outcome of its own,
+`ModuleOutcome::kOutOfMemory`, which the loader turns into
+`kResourceExhausted`. The Embree bridge turns `RTC_ERROR_OUT_OF_MEMORY`
+into `kResourceExhausted`.
+
 `src/ext/` holds umbra's bridges to third-party libraries. Over time they
 also took in umbra's own logic. The render delegate grew inside the OpenUSD
 bridge, the CPU device inside the Embree bridge, and the denoise inside the

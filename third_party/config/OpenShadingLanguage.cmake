@@ -24,15 +24,10 @@ set(STOP_ON_WARNING OFF CACHE BOOL "")
 set(BUILD_MISSING_DEPS OFF CACHE BOOL "")
 set(BUILD_MISSING_ROBINMAP OFF CACHE BOOL "")
 
-# GPU, on amd64 only (arm64 has none): shaders compiled by LLVM's NVPTX
-# backend to PTX, linked into OptiX programs, with the CUDA runtime static.
-# Requires the embedded LLVM bitcode of the shadeops and fast math, both
-# defaults.
-if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
-  set(OSL_USE_OPTIX OFF CACHE BOOL "")
-else()
-  set(OSL_USE_OPTIX ON CACHE BOOL "")
-endif()
+# GPU, on amd64 and arm64 alike: shaders compiled by LLVM's NVPTX backend to
+# PTX, linked into OptiX programs, with the CUDA runtime static. Requires the
+# embedded LLVM bitcode of the shadeops and fast math, both defaults.
+set(OSL_USE_OPTIX ON CACHE BOOL "")
 set(CUDA_PREFER_STATIC_LIBS ON CACHE BOOL "")
 set(USE_LLVM_BITCODE ON CACHE BOOL "")
 set(USE_FAST_MATH ON CACHE BOOL "")
@@ -46,7 +41,7 @@ set(CUDA_TARGET_ARCH sm_120 CACHE STRING "")
 # when the CPU supports it and the renderer allows FMA in the JIT
 # (llvm_jit_fma).
 #
-# CPU on arm64: one point at a time only, under the layer's -mcpu. OSL's
+# CPU on arm64: one point at a time only, under the layer's -march. OSL's
 # SIMD options and its batched shading are built for x86-64 ISAs only.
 if(UMBRA_DEPS_PROCESSOR STREQUAL "aarch64")
   set(USE_SIMD "" CACHE STRING "")

@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright The Umbra Authors
 //
-// Tests of the pixel filter (see include/umbra/device/pixel_filter.h): its
-// density and the sampling of offsets from it.
+// Tests of the pixel filter (see include/umbra/device/pixel_filter.h): the
+// sampling of offsets from its density.
 //
 // Filter importance sampling gives each sample a weight of 1 only if the
 // offsets are distributed exactly with the filter's normalized density. So
-// the tests check the density is one (integrates to 1, is 0 beyond the
-// width, is symmetric, and peaks at 1 / (a₀ W) as Blackman-Harris does),
-// and that sampling inverts its cumulative distribution: the density's
-// integral, by an independent midpoint rule, up to the offset drawn from u
-// is u. Together these show the offsets follow the density.
+// the tests check that sampling inverts its cumulative distribution: the
+// density's integral up to the offset drawn from u, by a midpoint rule over
+// the density the tests compute themselves from the Blackman-Harris window,
+// is u. That shows the offsets follow the density.
 
 #include "umbra/device/pixel_filter.h"
 
 #include <Imath/ImathVec.h>
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <numbers>
+
 namespace umbra::device {
 namespace {
+
+// The density of the filter's distribution along one axis, per pixel, at
+// `offset` pixels from the center, w(x/W + 1/2) / (a₀ W) within the width
+// and 0 beyond, from the four-term Blackman-Harris window's coefficients
+// (Harris 1978), apart from the header's.
+double Density(double offset) {
+  constexpr double kA0 = 0.35875;
+  constexpr double kA1 = 0.48829;
+  constexpr double kA2 = 0.14128;
+  constexpr double kA3 = 0.01168;
+  constexpr double kWidth = 1.5;
+  if (std::fabs(offset) > 0.5 * kWidth) {
+    return 0.0;
+  }
+  const double phase = 2.0 * std::numbers::pi * ((offset / kWidth) + 0.5);
+  const double window = kA0 - (kA1 * std::cos(phase)) +
+                        (kA2 * std::cos(2.0 * phase)) -
+                        (kA3 * std::cos(3.0 * phase));
+  return window / (kA0 * kWidth);
+}
 
 // The integral of the filter's density from -0.75 to `offset`, by the
 // midpoint rule.
@@ -28,8 +50,7 @@ double Integral(float offset) {
   const double step = (static_cast<double>(offset) - low) / kSteps;
   double sum = 0.0;
   for (int index = 0; index < kSteps; ++index) {
-    const double point = low + ((index + 0.5) * step);
-    sum += static_cast<double>(PixelFilterDensity(static_cast<float>(point)));
+    sum += Density(low + ((index + 0.5) * step));
   }
   return sum * step;
 }
@@ -39,25 +60,9 @@ TEST(PixelFilterTest, IsOnePointFiveWide) {
   EXPECT_FLOAT_EQ(kPixelFilterWidth, 1.5F);
 }
 
-// A density: its integral over the width is 1.
-TEST(PixelFilterDensityTest, IntegratesToOne) {
+// The density the tests integrate is one: its integral over the width is 1.
+TEST(PixelFilterTest, DensityIntegratesToOne) {
   EXPECT_NEAR(Integral(0.75F), 1.0, 1e-6);
-}
-
-TEST(PixelFilterDensityTest, PeaksAtTheCenterAsBlackmanHarris) {
-  // Blackman-Harris is 1 at its center and integrates to a0 = 0.35875
-  // over its width.
-  EXPECT_NEAR(PixelFilterDensity(0.0F), 1.0 / (0.35875 * 1.5), 1e-5);
-}
-
-TEST(PixelFilterDensityTest, IsZeroBeyondItsWidth) {
-  EXPECT_EQ(PixelFilterDensity(0.76F), 0.0F);
-  EXPECT_EQ(PixelFilterDensity(-0.76F), 0.0F);
-  EXPECT_EQ(PixelFilterDensity(3.0F), 0.0F);
-}
-
-TEST(PixelFilterDensityTest, IsSymmetric) {
-  EXPECT_FLOAT_EQ(PixelFilterDensity(0.3F), PixelFilterDensity(-0.3F));
 }
 
 // Even at the ends of [0, 1], where the density is near 0 and a Newton

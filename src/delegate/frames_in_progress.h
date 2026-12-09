@@ -41,8 +41,7 @@
 // The frames are finished in the order they began, each ending as it is
 // finished.
 
-#ifndef UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
-#define UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_
+#pragma once
 
 #include <pxr/imaging/hd/renderPassState.h>
 
@@ -116,8 +115,6 @@ class FrameInProgress final : public ProductEvents {
   // Frees the host copies if it has not: no device holds the frame by then.
   ~FrameInProgress() override;
 
-  // See time_.
-  [[nodiscard]] std::optional<double> time() const { return time_; }
   // See statistics_.
   [[nodiscard]] render::FrameStatistics& statistics() { return statistics_; }
   [[nodiscard]] const render::FrameStatistics& statistics() const {
@@ -176,9 +173,11 @@ class FrameInProgress final : public ProductEvents {
   }
 
   // `device` moves to the frame: it commits the change set, which is
-  // timed and counted, or sits the frame out when its render data does not
-  // fit it (kResourceExhausted, counted as committed). On the device's
-  // thread.
+  // timed and counted, or sits the frame out, counted as committed, when it
+  // runs out of memory as it commits it (kResourceExhausted). A device that
+  // ran out sits out the rest of the run: it is retired, and every later
+  // frame fails its commit with kResourceExhausted at once, without giving
+  // it the change set. On the device's thread.
   [[nodiscard]] std::expected<void, core::Error> Commit(
       device::Device& device) override;
   // ProductEvents': each tells the product's render pass. Finished also
@@ -204,8 +203,6 @@ class FrameInProgress final : public ProductEvents {
 
   // What made it, which outlives it.
   FramesInProgress* owner_;
-  // Its time code; none for the default time.
-  std::optional<double> time_;
   // Its figures, which its phases fill as each ends; see
   // Session::statistics.
   render::FrameStatistics statistics_;
@@ -241,7 +238,18 @@ inline constexpr std::size_t kFramesInProgress = 2;
 
 // The frames in progress of a session, the oldest first: kFramesInProgress at
 // most. Each is begun, finished and ended in that order on the calling
-// thread.
+// thread. They keep, for the whole run, which devices ran out of memory
+// as they committed a frame (FrameInProgress::Commit).
+//
+// Why such a device sits out the rest of the run, rather than the one frame.
+// Its commit stopped halfway: it holds a part of the frame's render data,
+// and the next frame's change set gives only what changed since the frame it
+// missed. To render again it would need every prim whole, as on a first
+// frame, which nothing on the host holds by then: the host copies are freed
+// once every device has committed a frame, a device that sat it out
+// counted (docs/adr/0013-devices-render-from-their-own-memory.md), and the
+// next sync converts only the prims that changed. With the same scene, a
+// device that did not fit one frame is likely not to fit the next either.
 class FramesInProgress {
  public:
   // Frames rendered on `devices`, which outlive it, whose host copies
@@ -297,10 +305,25 @@ class FramesInProgress {
     std::unique_ptr<FrameInProgress> frame;
   };
 
+  // Whether a device takes the frames' change sets, or ran out of memory
+  // as it committed one and sits out the rest of the run.
+  enum class Standing : std::uint8_t { kInRun, kRetired };
+
+  // Retires `device`, one of devices_, for the rest of the run.
+  void Retire(const device::Device& device) UMBRA_EXCLUDES(standings_mutex_);
+  // Whether `device`, one of devices_, is retired.
+  [[nodiscard]] bool IsRetired(const device::Device& device) const
+      UMBRA_EXCLUDES(standings_mutex_);
+
   // The devices every frame commits to and renders on.
   std::span<device::Device* const> devices_;
   // See the constructor.
   std::function<void()> free_host_copies_;
+  // Guards standings_: each device's thread reads and writes its own, but
+  // the vector is one.
+  mutable std::mutex standings_mutex_;
+  // The standing of each device, in the devices' order.
+  std::vector<Standing> standings_ UMBRA_GUARDED_BY(standings_mutex_);
   // Guards everything below.
   mutable std::mutex mutex_;
   // The frames in progress, the oldest first.
@@ -310,5 +333,3 @@ class FramesInProgress {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_FRAMES_IN_PROGRESS_H_

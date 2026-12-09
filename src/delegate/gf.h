@@ -15,8 +15,7 @@
 // Everything widens to double, so that composing and interpolating
 // transforms loses no precision before render data narrows what it needs.
 
-#ifndef UMBRA_DELEGATE_GF_H_
-#define UMBRA_DELEGATE_GF_H_
+#pragma once
 
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathQuat.h>
@@ -119,5 +118,3 @@ Imath::M44d ImathOf(const Matrix& matrix) {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_GF_H_

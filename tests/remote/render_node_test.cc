@@ -41,8 +41,8 @@
 #include <utility>
 #include <vector>
 
+#include "in_memory_transport.h"
 #include "umbra/cluster/connection.h"
-#include "umbra/cluster/in_memory_transport.h"
 #include "umbra/cluster/message.h"
 #include "umbra/cluster/transport.h"
 #include "umbra/core/error.h"
@@ -124,19 +124,22 @@ float SampleOf(std::uint32_t pass, std::size_t value) {
   return static_cast<float>((pass * 7U) % 13U) + static_cast<float>(value);
 }
 
-// The floats of the stage's one product's film: 2 pixels of a 2-channel
-// color.
-constexpr std::size_t kFloats = 4;
+// The stage's one product's film: 2 pixels, their counts, then the means of
+// a 2-channel color, 4 floats.
+constexpr std::size_t kPixels = 2;
+constexpr std::size_t kMeans = 4;
+constexpr std::size_t kFloats = kPixels + kMeans;
 
 // The layout of that film.
 device::FilmLayout LayoutOfFilm() {
   device::FilmLayout layout;
   layout.storage.at(0) = {
-      .offset = 0,
+      .offset = kPixels,
       .channels = 2,
       .source = device::VarSource::kColor,
   };
   layout.count = 1;
+  layout.pixels = kPixels;
   layout.floats = kFloats;
   return layout;
 }
@@ -165,7 +168,7 @@ struct ProductRender {
         partial(hosts, layout, vars, requests) {}
 
   device::FilmLayout layout = LayoutOfFilm();
-  std::vector<float> buffer = std::vector<float>(kFloats, 0.0F);
+  std::vector<float> buffer = std::vector<float>(kMeans, 0.0F);
   std::array<device::FilmVar, 1> vars;
   device::CopyRequest requests;
   std::array<device::HostFilm, 1> hosts;
@@ -254,7 +257,7 @@ class FakeStage final : public NodeStage {
     frame.partial_films = committed_.schedule;
     gate_->Wait();
     device::PassCounter counter(rendering_.samples, *committed_.feed);
-    device::FilmHandOff hand_off(frame, render.hosts.front());
+    device::FilmHandOff hand_off(frame, render.layout, render.hosts.front());
     std::vector<float> film(kFloats, -1.0F);
     const auto copy = [&film](std::span<float> into) {
       std::ranges::copy(film, into.begin());
@@ -269,14 +272,17 @@ class FakeStage final : public NodeStage {
                 .before = hand_off.passes() + (pass - batch.first),
                 .batch = 1,
             };
-            for (std::size_t value = 0; value < kFloats; ++value) {
-              film.at(value) = device::UpdateMean(
-                  film.at(value), SampleOf(pass, value), counts);
+            for (std::size_t value = 0; value < kMeans; ++value) {
+              float& mean = film.at(kPixels + value);
+              mean = device::UpdateMean(mean, SampleOf(pass, value), counts);
             }
           }
+          std::ranges::fill(
+              std::span(film).first(kPixels),
+              static_cast<float>(hand_off.passes() + batch.size()));
           clock_->Advance(rendering_.pass_time * batch.size());
           watch_->rendered += batch.size();
-          auto handed = hand_off.AfterBatch(batch, kFloats, copy);
+          auto handed = hand_off.AfterBatch(batch, copy);
           if (watch_->waits_for_films) {
             AwaitSent(render.partial);
           }
@@ -290,10 +296,10 @@ class FakeStage final : public NodeStage {
               watch_->hand_over != nullptr) {
             watch_->hand_over->Wait();
           }
-          return hand_off.BeforeWait(kFloats, copy);
+          return hand_off.BeforeWait(copy);
         });
     if (rendered.has_value()) {
-      rendered = hand_off.AtTheEnd(kFloats, copy);
+      rendered = hand_off.AtTheEnd(copy);
     }
     passes_->Finished(0);
     // Its partial films and render buffer are done with from here: the
@@ -817,17 +823,21 @@ std::vector<device::PassRanges> RangesOf(const std::vector<Film>& films) {
 }
 
 // Expects each of `films` to hold the mean of SampleOf over exactly its
-// passes: whole passes, each in one film.
+// passes, and each pixel's count to be those passes: whole passes, each in
+// one film.
 void ExpectMeansOfTheirPasses(const std::vector<Film>& films) {
   for (const Film& film : films) {
-    for (std::size_t value = 0; value < kFloats; ++value) {
+    for (std::size_t pixel = 0; pixel < kPixels; ++pixel) {
+      EXPECT_EQ(film.means.at(pixel), static_cast<float>(film.ranges.passes()));
+    }
+    for (std::size_t value = 0; value < kMeans; ++value) {
       double sum = 0.0;
       for (const device::PassBatch& range : film.ranges.ranges()) {
         for (std::uint32_t pass = range.first; pass < range.end; ++pass) {
           sum += static_cast<double>(SampleOf(pass, value));
         }
       }
-      EXPECT_NEAR(film.means.at(value),
+      EXPECT_NEAR(film.means.at(kPixels + value),
                   sum / static_cast<double>(film.ranges.passes()), 1e-4);
     }
   }

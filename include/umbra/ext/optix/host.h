@@ -10,8 +10,7 @@
 // src/device/gpu/backend/pipeline.h for what a pipeline, a program group,
 // the SBT and an acceleration structure are.
 
-#ifndef UMBRA_EXT_OPTIX_HOST_H_
-#define UMBRA_EXT_OPTIX_HOST_H_
+#pragma once
 
 #include <cuda.h>
 #include <optix_types.h>
@@ -247,5 +246,3 @@ template <typename... Args>
 }  // namespace umbra::ext::optix
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPTIX_HOST_H_

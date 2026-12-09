@@ -14,8 +14,7 @@
 // and keeps them, so the change set lives exactly as long as the builder
 // and the host copies.
 
-#ifndef UMBRA_DELEGATE_VIEWS_H_
-#define UMBRA_DELEGATE_VIEWS_H_
+#pragma once
 
 #include <optional>
 #include <span>
@@ -205,5 +204,3 @@ class ChangeSetBuilder {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_VIEWS_H_

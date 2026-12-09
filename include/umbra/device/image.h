@@ -53,8 +53,7 @@
 // The aperture's offset is not conformed: it shifts the conformed
 // aperture's center as it shifted the original's.
 
-#ifndef UMBRA_DEVICE_IMAGE_H_
-#define UMBRA_DEVICE_IMAGE_H_
+#pragma once
 
 #include <array>
 #include <cstdint>
@@ -100,6 +99,17 @@ enum class VarSource : std::uint8_t {
   // The diffuse reflectance of the first hit, from 0 to 1 per channel, for
   // the denoiser: its base color (include/umbra/device/base_color.h).
   kAlbedo,
+};
+
+// How a render var's plane of a film folds with the same plane of another
+// film of the product, pixel by pixel; include/umbra/device/film.h owns
+// the folds and explains each kind.
+enum class FoldKind : std::uint8_t {
+  // Each float is a running mean, and folds alone.
+  kMean,
+  // A pixel's floats are K ranked entries, and fold together; no film holds
+  // one yet.
+  kRankedEntries,
 };
 
 // Whether a render product integrates the shutter, or the frame's instant
@@ -168,14 +178,6 @@ struct Image {
       AspectRatioConformPolicy::kExpandAperture;
 };
 
-// The NDC (UsdRender's: y up from the bottom) of the center of the pixel at
-// `column` and `row` of an image of `resolution` pixels, width then height:
-// ((i + 1/2) / R_w, 1 − (j + 1/2) / R_h). Any column and row, overscan
-// included.
-[[nodiscard]] std::array<double, 2> PixelCenterNdc(
-    const std::array<std::int32_t, 2>& resolution, std::int32_t column,
-    std::int32_t row);
-
 // The pixels of an image of `resolution` whose centers lie in
 // `data_window_ndc` (xmin, ymin, xmax, ymax, in NDC), its edges included:
 // beyond the image where the window overscans it. Empty when no center lies
@@ -208,5 +210,3 @@ struct ConformedAperture {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_IMAGE_H_

@@ -15,8 +15,7 @@
 //   Topology", ACM Transactions on Graphics 32(3), 2013,
 //   doi:10.1145/2487228.2487235; the VDB tree of grids this layer wraps.
 
-#ifndef UMBRA_EXT_OPENVDB_OPENVDB_H_
-#define UMBRA_EXT_OPENVDB_OPENVDB_H_
+#pragma once
 
 #include <expected>
 
@@ -29,11 +28,9 @@ namespace umbra::ext::openvdb {
 
 // Initializes OpenVDB for the process: registers its grid types and logs its
 // version at debug. Fails with kUnavailable when OpenVDB throws. Call it once
-// at startup, after core::ConfigureLogging.
+// at startup, after core::SetLogSink.
 [[nodiscard]] std::expected<void, core::Error> Initialize();
 
 }  // namespace umbra::ext::openvdb
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_EXT_OPENVDB_OPENVDB_H_

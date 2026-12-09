@@ -304,18 +304,4 @@ std::string FormatRenderDevices(const Hardware& hardware,
   return text;
 }
 
-std::string DeviceModel(const Hardware& hardware, const RenderDevice& device) {
-  if (device.kind == DeviceKind::kCpu) {
-    const auto node =
-        std::ranges::find(hardware.cpus, device.index, &CpuNode::node);
-    return node == hardware.cpus.end() ? std::string() : node->model;
-  }
-  if (!hardware.gpus.has_value()) {
-    return {};
-  }
-  const auto gpu =
-      std::ranges::find(hardware.gpus->gpus, device.index, &GpuDevice::ordinal);
-  return gpu == hardware.gpus->gpus.end() ? std::string() : gpu->name;
-}
-
 }  // namespace umbra::devices

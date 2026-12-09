@@ -13,10 +13,11 @@ import pathlib
 from checks import git
 from checks import report
 
-# .cu is CUDA device code (CUDA kernels and OptiX programs), compiled by nvcc.
-DEVICE_SUFFIXES = (".cu",)
+# .cu is CUDA device code (CUDA kernels and OptiX programs), compiled by nvcc;
+# .cuh is a header of it.
+DEVICE_SUFFIXES = (".cu", ".cuh")
 CPP_SUFFIXES = (".h", ".cc", ".h.in", ".cc.in") + DEVICE_SUFFIXES
-HEADER_SUFFIXES = (".h", ".h.in")
+HEADER_SUFFIXES = (".h", ".h.in", ".cuh")
 # Files that carry an SPDX header: code, build and tool configuration.
 SOURCE_SUFFIXES = CPP_SUFFIXES + (
     ".py",

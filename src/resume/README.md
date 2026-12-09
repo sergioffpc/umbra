@@ -9,7 +9,7 @@ contents decide what the run does
 finds the run directory, classifies it as empty, resumable or refused, and
 tells a run that has not completed by its checkpoint; it deletes nothing
 in it but the checkpoint of a run that ends. It writes the
-checkpoint of the frames in progress as one multipart OpenEXR file, reads it
+checkpoint of the frame in progress as one multipart OpenEXR file, reads it
 back, and refuses a resume whose run changed, naming what changed. What a
 checkpoint holds is the render module's
 (`include/umbra/render/checkpoint.h`); this module owns the file. It
@@ -34,7 +34,7 @@ Public headers (`include/umbra/resume/`):
   and `CheckFrameTokens`, which refuses a run of several frames whose
   products would write each frame over the last.
 - `checkpoint_file.h`: the file's layout, one part per render var of each
-  product of each frame in progress, with the run's identity in every
+  product of the frame in progress, with the run's identity in every
   header; `WriteCheckpoint`, beside the old file and renamed over it;
   `RemoveCheckpoint`; and the parts of the identity the program gathers,
   `CanonicalScenePath`; the layers' digests are the render module's

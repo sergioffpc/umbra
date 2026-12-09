@@ -56,8 +56,7 @@
 // with, and the render node schedules its films by the T of the last block
 // it received (include/umbra/remote/protocol.h).
 
-#ifndef UMBRA_COORDINATOR_FILM_INTERVAL_H_
-#define UMBRA_COORDINATOR_FILM_INTERVAL_H_
+#pragma once
 
 #include <chrono>
 #include <cstddef>
@@ -131,5 +130,3 @@ class FilmCosts {
 }  // namespace umbra::coordinator
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_COORDINATOR_FILM_INTERVAL_H_

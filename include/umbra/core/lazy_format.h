@@ -6,8 +6,7 @@
 // of a call's error this way, so that a call that succeeds formats nothing
 // (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
-#ifndef UMBRA_CORE_LAZY_FORMAT_H_
-#define UMBRA_CORE_LAZY_FORMAT_H_
+#pragma once
 
 #include <format>
 #include <string>
@@ -47,5 +46,3 @@ class LazyFormat {
 }  // namespace umbra::core
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CORE_LAZY_FORMAT_H_

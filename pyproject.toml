@@ -10,3 +10,6 @@ pyink-indentation = 4
 
 [tool.isort]
 profile = "google"
+# apps/penumbra is a project of its own, whose package and tests are
+# first-party.
+known_first_party = ["penumbra", "tests"]

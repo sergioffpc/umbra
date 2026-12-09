@@ -2,9 +2,19 @@
 // Copyright The Umbra Authors
 //
 // The messages a coordinator and its render nodes exchange
-// (docs/adr/0022-remote-devices-are-reached-over-tcp.md): the version of
-// the protocol they speak, and the kind of every message with the largest
-// payload it may carry.
+// (docs/adr/0022-remote-devices-are-reached-over-tcp.md): the kind of
+// every message, with the largest payload it may carry.
+//
+// The protocol has no version of its own. Every machine of a cluster runs
+// one build of umbra, and the greetings refuse a peer of another build by
+// the build they carry
+// (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md), so both ends of a
+// connection that gets past them are the same code. Any change to the
+// kinds, their numbers or their payloads takes nothing but a new build
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md); only the
+// frame's header, the numbers of kHello and kWelcome and the greeting's
+// layout stay the same in every build, so that two builds can read each
+// other's greeting and refuse each other.
 //
 // Every message is framed by its length and its kind
 // (include/umbra/cluster/frame.h). A receiver reads the kind and the length
@@ -14,8 +24,7 @@
 // one enumerator here and one row in MaxPayload and MessageKindName; the
 // compiler rejects a switch that misses it.
 
-#ifndef UMBRA_CLUSTER_MESSAGE_H_
-#define UMBRA_CLUSTER_MESSAGE_H_
+#pragma once
 
 #include <cstdint>
 #include <optional>
@@ -27,34 +36,21 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::cluster {
 
-// The version of the protocol this umbra speaks: its frames, its kinds of
-// message and their payloads. A coordinator and a render node of different
-// versions refuse each other when their connections open
-// (include/umbra/cluster/transport.h). The protocol is internal to a build
-// of umbra, every machine of a cluster running the same one, and the
-// handshake refuses a peer of another build by the build its greeting
-// carries (docs/adr/0031-a-cluster-runs-one-build-of-umbra.md); the version
-// still changes when no message of a run crosses unchanged, so that a
-// refusal names what differs. 2 is the run of a coordinator that hands
-// out passes to render nodes that open the stage themselves
-// (include/umbra/remote/protocol.h); 3 adds the proofs of the cluster
-// token after the greetings (include/umbra/cluster/token.h).
-inline constexpr std::uint32_t kProtocolVersion = 3;
-
 // The most bytes of each of the two strings of a build in a greeting, its
 // version and its commit: far above a version's "MAJOR.MINOR.PATCH" and a
 // commit's hash of 64 hexadecimal digits, "-dirty" after it, or "unknown".
 inline constexpr std::uint64_t kMaxBuildFieldBytes = 128;
 
-// The largest payload of a greeting: four little-endian 32-bit fields, the
-// magic, the protocol version, the connection's role and the session id,
-// then the build of umbra that sends it, its version and its commit, each a
+// The largest payload of a greeting: three 32-bit fields, the magic, then
+// the connection's role and the session id, each little-endian, then the
+// build of umbra that sends it, its version and its commit, each a
 // little-endian 32-bit length and at most kMaxBuildFieldBytes bytes
 // (src/cluster/handshake.h). Every build lays it out alike, the fixed
 // fields first and the build after them, so that two builds can tell each
-// other theirs.
+// other theirs; it is one of the formats that outlive a build
+// (docs/adr/0057-the-protocol-has-no-version-of-its-own.md).
 inline constexpr std::uint64_t kMaxGreetingBytes =
-    16 + (2 * (4 + kMaxBuildFieldBytes));
+    12 + (2 * (4 + kMaxBuildFieldBytes));
 
 // The bytes of a nonce of the token's challenge and answer: 256 bits from
 // the system's random generator, far beyond the 128 that make two of a
@@ -96,10 +92,10 @@ enum class MessageKind : std::uint32_t {
   // it is and what the connection is for. A greeting, of at most
   // kMaxGreetingBytes.
   kHello = 1,
-  // The coordinator's answer to a hello: its own protocol version and
-  // build, and the render node's session id. A greeting, of at most
-  // kMaxGreetingBytes; when the versions or the builds differ, the session
-  // id is 0 and the coordinator closes the connection after it.
+  // The coordinator's answer to a hello: its own build, and the render
+  // node's session id. A greeting, of at most kMaxGreetingBytes; when the
+  // builds differ, the session id is 0 and the coordinator closes the
+  // connection after it.
   kWelcome = 2,
   // A render node's first message once it has the run: its machine, its
   // devices and the identity of the stage it opened.
@@ -177,5 +173,3 @@ enum class MessageKind : std::uint32_t {
 }  // namespace umbra::cluster
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_CLUSTER_MESSAGE_H_

@@ -2,8 +2,9 @@
 // Copyright The Umbra Authors
 //
 // Tests of the image plane's coordinates (see
-// include/umbra/device/image.h): pixel centers in UsdRender's NDC, and
-// the pixels a data window covers.
+// include/umbra/device/image.h): the pixels a data window covers, by
+// their centers in UsdRender's NDC. A sample's own NDC, with its y flipped,
+// is checked by the rays the camera casts (camera_rays_test.cc).
 //
 // A data window covers the pixels whose centers lie in it, edges included,
 // with NDC's y up and pixel rows down. On an 8×4 image, whose centers sit
@@ -72,17 +73,6 @@ TEST(PixelWindowOfTest, IsEmptyWhenNoCenterLiesInTheWindow) {
 // A window whose xmax is below its xmin holds no center.
 TEST(PixelWindowOfTest, IsEmptyForAnInvertedWindow) {
   EXPECT_TRUE(PixelWindowOf(kResolution, {0.75F, 0.0F, 0.25F, 1.0F}).IsEmpty());
-}
-
-// The top left pixel's center is near v = 1, the bottom right's near 0.
-TEST(PixelCenterNdcTest, FlipsYFromTheTop) {
-  const std::array<double, 2> top_left = PixelCenterNdc(kResolution, 0, 0);
-  const std::array<double, 2> bottom_right = PixelCenterNdc(kResolution, 7, 3);
-
-  EXPECT_DOUBLE_EQ(top_left.at(0), 0.0625);
-  EXPECT_DOUBLE_EQ(top_left.at(1), 0.875);
-  EXPECT_DOUBLE_EQ(bottom_right.at(0), 0.9375);
-  EXPECT_DOUBLE_EQ(bottom_right.at(1), 0.125);
 }
 
 }  // namespace

@@ -74,8 +74,7 @@
 //   2019; chapter 7, the discriminant from the closest point, and the
 //   roots from q.
 
-#ifndef UMBRA_DEVICE_LIGHT_SHAPES_H_
-#define UMBRA_DEVICE_LIGHT_SHAPES_H_
+#pragma once
 
 #include <Imath/ImathBox.h>
 #include <Imath/ImathVec.h>
@@ -408,5 +407,3 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline ShapeHit Intersect(
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_LIGHT_SHAPES_H_

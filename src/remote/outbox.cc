@@ -2,20 +2,26 @@
 // Copyright The Umbra Authors
 //
 // How a render node's sends interleave on its connection. What they are,
-// and why small messages go out between a film's chunks, is in
-// src/remote/outbox.h.
+// and why small messages go out between a film's chunks and on a thread of
+// their own, is in src/remote/outbox.h.
 //
-// 1. A post while no film goes out is sent on the caller's thread, as it
-//    would be without an outbox: the connection serializes whole messages.
-// 2. Once a film begins, posts are queued under the lock, and the film's
-//    thread sends them, outside the lock, before each of the film's
-//    messages.
-// 3. When the film's last message is out, the film's thread empties the
-//    queue and marks the film done in one step under the lock, so that a
-//    post never lands in a queue nobody empties.
+// 1. A post queues the message under the lock and counts it, and wakes the
+//    outbox's thread: the poster never touches the connection.
+// 2. The outbox's thread takes the messages one at a time, in order, sends
+//    each outside the lock, and counts it sent: one thread sends them all,
+//    so they leave in the order they were posted.
+// 3. Before each of a film's messages, the film's thread waits until the
+//    messages sent reach those posted by then: what was posted before goes
+//    first, and what is posted meanwhile waits for the next of the film's
+//    messages, so that a steady stream of posts cannot hold a film back.
+//    The connection serializes whole messages, so a post may go out while
+//    the film's message is sent, never in the middle of one.
+// 4. As the outbox is destroyed, its thread sends what is left, then
+//    stops.
 
 #include "outbox.h"
 
+#include <cstdint>
 #include <expected>
 #include <mutex>
 #include <optional>
@@ -23,19 +29,26 @@
 
 #include "umbra/core/error.h"
 #include "umbra/core/log.h"
+#include "umbra/core/thread_setup.h"
 #include "umbra/remote/protocol.h"
 
 namespace umbra::remote {
 
-std::expected<void, core::Error> Outbox::Post(Message message) {
+Outbox::~Outbox() {
   {
     const std::scoped_lock lock(mutex_);
-    if (film_state_ == Film::kGoing) {
-      posted_.push_back(std::move(message));
-      return {};
-    }
+    stopping_ = Stopping::kYes;
   }
-  return message(*connection_);
+  changed_.notify_all();
+}
+
+void Outbox::Post(Message message) {
+  {
+    const std::scoped_lock lock(mutex_);
+    posted_.push_back(std::move(message));
+    ++posted_count_;
+  }
+  changed_.notify_all();
 }
 
 std::expected<void, core::Error> Outbox::SendFilm(FilmSender film) {
@@ -51,42 +64,52 @@ std::expected<void, core::Error> Outbox::SendFilm(FilmSender film) {
   }
 }
 
-void Outbox::Begin(FilmSender film) {
-  film_.emplace(std::move(film));
-  const std::scoped_lock lock(mutex_);
-  film_state_ = Film::kGoing;
-}
+void Outbox::Begin(FilmSender film) { film_.emplace(std::move(film)); }
 
 std::expected<bool, core::Error> Outbox::SendNext() {
-  SendPosted(Film::kGoing);
+  AwaitSent();
   auto sent = film_.has_value() ? film_->SendNext(*connection_)
                                 : std::expected<bool, core::Error>(true);
-  const bool done = !sent.has_value() || *sent;
-  if (done) {
+  if (!sent.has_value() || *sent) {
     film_.reset();
-    SendPosted(Film::kNone);
   }
   return sent;
 }
 
-void Outbox::SendPosted(Film then) {
-  while (auto next = TakePosted(then)) {
+void Outbox::SendPosted() {
+  core::ConfigureThread("outbox");
+  while (auto next = AwaitPosted()) {
     if (auto sent = (*next)(*connection_); !sent.has_value()) {
       UMBRA_LOG_DEBUG(kCluster, "a message posted not sent: {}",
                       sent.error().message());
     }
+    {
+      const std::scoped_lock lock(mutex_);
+      ++sent_count_;
+    }
+    changed_.notify_all();
   }
 }
 
-std::optional<Outbox::Message> Outbox::TakePosted(Film then) {
+std::optional<Outbox::Message> Outbox::AwaitPosted() {
   const std::scoped_lock lock(mutex_);
+  while (posted_.empty() && stopping_ == Stopping::kNo) {
+    changed_.wait(mutex_);
+  }
   if (posted_.empty()) {
-    film_state_ = then;
     return std::nullopt;
   }
   Message next = std::move(posted_.front());
   posted_.pop_front();
   return next;
+}
+
+void Outbox::AwaitSent() {
+  const std::scoped_lock lock(mutex_);
+  const std::uint64_t posted = posted_count_;
+  while (sent_count_ < posted) {
+    changed_.wait(mutex_);
+  }
 }
 
 }  // namespace umbra::remote

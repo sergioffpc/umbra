@@ -19,8 +19,7 @@
 //   https://www.rfc-editor.org/rfc/rfc6762; the addresses of a machine on
 //   several links (section 15).
 
-#ifndef UMBRA_DISCOVERY_ANNOUNCER_H_
-#define UMBRA_DISCOVERY_ANNOUNCER_H_
+#pragma once
 
 #include <cstddef>
 #include <cstdint>
@@ -48,10 +47,6 @@ struct Service {
   // The TCP port the coordinator listens on for its render nodes' control
   // connections, from 1 to 65535.
   std::uint16_t port = 0;
-  // The version of the protocol of
-  // docs/adr/0022-remote-devices-are-reached-over-tcp.md the coordinator
-  // speaks, which the TXT record's `proto` gives.
-  std::uint32_t protocol = 0;
 };
 
 // A coordinator's claim to its cluster's name, announced from a thread of
@@ -145,5 +140,3 @@ class Announcer {
 }  // namespace umbra::discovery
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DISCOVERY_ANNOUNCER_H_

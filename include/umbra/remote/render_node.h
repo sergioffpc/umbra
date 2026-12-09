@@ -17,16 +17,20 @@
 // frame in progress, which it is announced next, and it syncs that frame
 // straight from the load. Once accepted, it renders each frame the coordinator
 // announces (kFrame): it commits the frame, synced already, on every device,
-// each device that the frame's render data does not fit sitting it out
-// (kCommitted), then asks for blocks of passes (kBlockRequest) and feeds them
-// to its devices through one feed per product frame
+// each device that ran out of memory at this commit or an earlier one
+// sitting it out (kCommitted), then asks for blocks of passes (kBlockRequest)
+// and feeds them to its devices through one feed per product frame
 // (include/umbra/remote/blocks.h). Its devices take batches from the feeds as
 // from a local counter, product after product, and it sends back partial films
 // of each product frame, each the merge of what its devices rendered since the
 // last: it says one is due (kFilmReady) and sends it once the coordinator lets
 // it (kFilmSend), header then chunks (kFilmHeader, kFilmChunk), its block
 // requests going out between two chunks; the coordinator folds it into its
-// own (include/umbra/coordinator/film_fold.h).
+// own (include/umbra/coordinator/film_fold.h). A device decides whether to
+// ask for passes or a film between two of its batches, on its own thread,
+// under the render node's lock over its feeds, but never sends: what it asks
+// for is queued, and a thread of the render node's sends it, so that a
+// stalled connection never stalls a device.
 //
 // Frames one after another, one synced ahead. The coordinator announces
 // frame N+1 once every pass of N is folded, so no device ever holds two
@@ -120,8 +124,7 @@
 // delegate's, behind NodeStage, so that this module holds no Hydra; the
 // caller opens it, through OpenSession with the feeds this service gives.
 
-#ifndef UMBRA_REMOTE_RENDER_NODE_H_
-#define UMBRA_REMOTE_RENDER_NODE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -260,5 +263,3 @@ enum class RunEnd : std::uint8_t {
 }  // namespace umbra::remote
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_REMOTE_RENDER_NODE_H_

@@ -1,5 +1,8 @@
 # Render vars are named as Hydra names them, and hold the channels they need
 
+It is decided and not built: umbra's raw sources are still `color`,
+`depth`, `normal` and `albedo`, and a var holds at most four channels.
+
 A UsdRender RenderVar says where its quantity comes from: a `sourceType` of
 `raw` names a quantity of the renderer, `lpe` a light path expression and
 `primvar` a primvar, and its `sourceName` says which. Raw source names are

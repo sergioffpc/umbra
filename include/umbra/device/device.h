@@ -34,13 +34,12 @@
 // balances the load without measuring anything (see
 // include/umbra/device/pass_counter.h). Each device's film holds the
 // running mean of the samples it rendered, and the devices' films are
-// merged, each weighted by its passes, into the mean of all the samples
+// merged, each pixel weighted by its counts, into the mean of all the samples
 // (see include/umbra/device/host_film.h): on a render node, into the
 // partial films it sends its coordinator
 // (include/umbra/device/product_passes.h).
 
-#ifndef UMBRA_DEVICE_DEVICE_H_
-#define UMBRA_DEVICE_DEVICE_H_
+#pragma once
 
 #include <cstdint>
 #include <expected>
@@ -104,11 +103,13 @@ class Device {
   // Copies what `changes` gives into its own memory and builds or updates
   // its render data from it, dropping what it built from the prims removed.
   // It reads `changes` only during the call. Fails with kResourceExhausted
-  // when the frame's render data does not fit its memory: it then sits the
-  // frame out, rendering none of its products, which is no error, and
-  // takes the next frame's change set as the change from this frame's, so
-  // that it keeps the record of what `changes` gave, if not its render
-  // data. Fails with the cause when it cannot otherwise: the render then
+  // when it runs out of memory as it commits them, which is no error of the
+  // render: it may then hold a part of the frame's render data, which no
+  // later change set can complete, so it sits out the rest of the run,
+  // given no change set and no pass again
+  // (docs/adr/0036-frames-render-one-after-another.md). It may drop what it
+  // holds then, and the CPU device does; whatever it keeps goes as it is
+  // destroyed. Fails with the cause when it cannot otherwise: the render then
   // stops.
   [[nodiscard]] virtual std::expected<void, core::Error> Commit(
       const ChangeSet& changes) = 0;
@@ -122,7 +123,8 @@ class Device {
   // Renders the render product `frame` describes, from what it committed:
   // takes batches of passes from `passes` until none is left and renders
   // each into its own film, as a running mean over the passes it renders,
-  // then writes its film and its count of passes into `film`, once after
+  // then writes its film, each pixel's count included, and the ranges of
+  // its passes into `film`, once after
   // its last batch and, whenever `frame`'s copy request asks, after the
   // batch it is rendering
   // (docs/adr/0021-frames-render-in-sample-passes-from-one-counter.md).
@@ -138,5 +140,3 @@ class Device {
 }  // namespace umbra::device
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DEVICE_DEVICE_H_

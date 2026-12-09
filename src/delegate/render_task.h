@@ -21,8 +21,7 @@
 // and the render vars a buffer holds are explained in
 // include/umbra/render/render_vars.h.
 
-#ifndef UMBRA_DELEGATE_RENDER_TASK_H_
-#define UMBRA_DELEGATE_RENDER_TASK_H_
+#pragma once
 
 #include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -163,5 +162,3 @@ class RenderTask final : public pxr::HdTask {
 }  // namespace umbra::delegate::internal
 
 UMBRA_ASSUME_NONNULL_END
-
-#endif  // UMBRA_DELEGATE_RENDER_TASK_H_
