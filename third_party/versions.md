@@ -139,11 +139,12 @@ inside an application under the CUDA EULA (Attachment A). The shared
 
 | Name | Version | Source | License |
 |---|---|---|---|
-| CUDA Toolkit components (nvcc, crt, libnvvm, cudart) | 13.5.37 (CUDA 13.5.0) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
-| CUDA developer tools (cuobjdump, nvdisasm) | 13.5.37 (CUDA 13.5.0) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
-| CUDA developer tools (compute-sanitizer, cuda-gdb) | 13.5.25 (CUDA 13.5.0) | NVIDIA CUDA redist archives | CUDA Toolkit EULA (cuda-gdb: GPL-3.0-or-later, with its source in `/opt/cuda/extras/`) |
+| CUDA Toolkit components (nvcc, crt, libnvvm) | 13.5.79 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
+| CUDA Toolkit components (cudart) | 13.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
+| CUDA developer tools (cuobjdump, nvdisasm) | 13.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
+| CUDA developer tools (compute-sanitizer, cuda-gdb) | 13.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA (cuda-gdb: GPL-3.0-or-later, with its source in `/opt/cuda/extras/`) |
 | CCCL | 13.3.5.0.6 | NVIDIA CUDA redist archives | CCCL EULA |
-| cuRAND headers (no libraries) | 10.4.5.25 (CUDA 13.5.0) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
+| cuRAND headers (no libraries) | 10.4.5.76 (CUDA 13.5.1) | NVIDIA CUDA redist archives | CUDA Toolkit EULA |
 | OptiX headers | 9.1.0 | `NVIDIA/optix-dev` release archive | NVIDIA DesignWorks SDK license (BSD-3-Clause for some headers) |
 
 ## Prebuilt tools
