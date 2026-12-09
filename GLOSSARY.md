@@ -87,6 +87,27 @@ allocates. How a device divides a batch of sample passes among its threads,
 and what it does between two batches, is not on it
 (docs/adr/0003-no-allocations-on-the-hot-path.md).
 
+**Wavefront path tracer**:
+umbra's integrator: a path tracer split into wavefront stages joined by
+path queues, each stage processing a whole queue at a time, on every
+device (docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ megakernel, which runs a path's every step in one function
+
+**Wavefront stage**:
+One step of the wavefront path tracer, run over a whole path queue:
+generating camera rays, intersecting, shading, tracing shadow rays, or
+accumulating into the film. Each is written once for CPU and GPU devices,
+except intersection (Embree, OptiX) and OSL shading
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ stage alone, which is the USD stage; kernel, which is a GPU's
+
+**Path queue**:
+The paths waiting for a wavefront stage, each with its state (its ray,
+throughput, wavelengths and bounce), in the device's own memory, allocated
+outside the hot path
+(docs/adr/0011-a-wavefront-path-tracer-with-single-source-stages.md).
+_Avoid:_ queue alone, which is the render farm's
+
 **Film**:
 Where a device renders its sample passes, in its own memory: the running
 mean, in float32, of the samples it has rendered of every render var over a
