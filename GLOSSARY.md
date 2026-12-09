@@ -330,6 +330,35 @@ Open Image Denoise from its color, albedo and normal, on the whole image
 once the devices have rendered it, with the color's alpha
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
+**Variance**:
+The render var `variance`: how uncertain each pixel's color still is, as
+the variance of the pixel's mean, which falls toward 0 as its samples
+accumulate; `relativeVariance` is that over the square of the mean, the
+noise as a share of the pixel's brightness
+(docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md).
+_Avoid:_ sample variance (the spread of single samples, which does not fall)
+
+**Cryptomatte**:
+The render vars `cryptoObject` and `cryptoMaterial`: for each pixel, the K
+objects or materials its samples meet first, each by an ID hashed from its
+USD path and with its coverage, the share of the pixel's samples that met
+it, and a manifest naming every ID, so a compositor picks a matte by name
+(docs/adr/0043-films-hold-means-of-squares-and-ranked-coverage.md).
+_Avoid:_ ID matte, object ID pass
+
+**Projection**:
+How a camera maps the directions it sees to points of its image: the
+thin lens's perspective or orthographic, or a panoramic latlong or fisheye
+whose rays leave one point in every direction it covers
+(docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md).
+
+**Omni-directional stereo**:
+A stereo pair of panoramic images, one product per eye from one camera,
+whose rays leave a circle around the eye, each across its own direction,
+so that every direction is seen with the eyes apart
+(docs/adr/0049-a-camera-is-a-thin-lens-or-a-lens-prescription.md).
+_Avoid:_ ODS (in prose), stereo camera
+
 **Shutter**:
 The interval of time a frame integrates, from the camera's `shutter:open` to
 its `shutter:close`, relative to the frame; none when the render settings
@@ -337,8 +366,14 @@ disable motion blur (docs/adr/0012-umbra-is-a-hydra-renderer.md).
 
 **Motion sample**:
 The value of a transform or of a mesh's points at one of the equally spaced
-times within the shutter, for a prim that moves
+times within the shutter, for a prim that moves, or, for motion vectors when
+motion blur is disabled, within the frame and the next
 (docs/adr/0012-umbra-is-a-hydra-renderer.md).
+
+**Motion vector**:
+The render var `motionVector`: where on screen what a pixel shows is
+moving, in pixels per frame toward the next, +X right and +Y up, from the
+first hit's velocity at the sample's time, the camera's motion included.
 
 **Run**:
 One `umbra render` over its frames, from its first frame to its last,

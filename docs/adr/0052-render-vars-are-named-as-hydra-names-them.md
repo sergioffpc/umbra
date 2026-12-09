@@ -11,8 +11,8 @@ and a var holds at most four channels.
 
 The roadmap adds raw quantities and options of vars: motion vectors
 (#599), variance (#616), Cryptomatte (#574), wavelength bands (#615), the
-count of dropped samples (#600), the shadow catcher (#579), a camera's
-spectral response (#596) and deep pixels (#588). Each issue proposes names
+shadow catcher (#579), a camera's spectral response (#596) and deep pixels
+(#588). Each issue proposes names
 of its own, and several need more than four channels: Cryptomatte's six
 pairs are twelve, sixteen bands are sixteen.
 
