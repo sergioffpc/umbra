@@ -171,6 +171,9 @@ SHELL ["/bin/bash", "-o", "errexit", "-o", "nounset", "-o", "pipefail", "-c"]
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
+# tar running as root keeps the owners the archive records; --no-same-owner
+# makes the files root's, so that rootless podman, which maps only the user's
+# /etc/subuid range, can pull the image (see the NVIDIA stage).
 RUN case "${TARGETARCH}" in \
     amd64) readonly SUFFIX="" SHA256="${ISPC_SHA256_AMD64}" ;; \
     arm64) readonly SUFFIX=.aarch64 SHA256="${ISPC_SHA256_ARM64}" ;; \
@@ -181,7 +184,8 @@ RUN case "${TARGETARCH}" in \
     "https://github.com/ispc/ispc/releases/download/v${ISPC_VERSION}/${ARCHIVE}"; \
   echo "${SHA256}  /tmp/${ARCHIVE}" | sha256sum -c -; \
   install -d /opt/ispc; \
-  tar -xzf "/tmp/${ARCHIVE}" -C /opt/ispc --strip-components=1; \
+  tar -xzf "/tmp/${ARCHIVE}" -C /opt/ispc --strip-components=1 \
+    --no-same-owner; \
   rm "/tmp/${ARCHIVE}"
 
 # Python lint and format tools, pinned with hashes in docker/python-tools.txt.
@@ -275,6 +279,12 @@ WORKDIR /tmp/nvidia
 # fetch COMPONENT VERSION ARG downloads the redist archive of a CUDA
 # component for the target to COMPONENT.tar.xz and verifies it against the
 # SHA-256 of ARG_SHA256_<ARCH>.
+#
+# NVIDIA's archives record the UID and GID of NVIDIA's build user
+# (717200024), and tar running as root keeps the owners it reads, so those
+# would reach the image. Rootless podman can only map the UIDs of the user's
+# /etc/subuid range (65536 by default) and fails to pull an image with a file
+# owned outside it. --no-same-owner makes every extracted file root's.
 RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
   readonly OPTIX=https://github.com/NVIDIA/optix-dev/archive/refs/tags; \
   case "${TARGETARCH}" in \
@@ -305,11 +315,13 @@ RUN readonly REDIST=https://developer.download.nvidia.com/compute/cuda/redist; \
   install -d /opt/cuda/optix; \
   for component in cuda_nvcc cuda_crt libnvvm cuda_cudart cccl \
     cuda_cuobjdump cuda_nvdisasm cuda_sanitizer_api cuda_gdb; do \
-    tar -xJf "${component}.tar.xz" -C /opt/cuda --strip-components=1; \
+    tar -xJf "${component}.tar.xz" -C /opt/cuda --strip-components=1 \
+      --no-same-owner; \
   done; \
   tar -xJf libcurand.tar.xz -C /opt/cuda --strip-components=1 \
-    --wildcards '*/include/*'; \
-  tar -xzf optix.tar.gz -C /opt/cuda/optix --strip-components=1; \
+    --no-same-owner --wildcards '*/include/*'; \
+  tar -xzf optix.tar.gz -C /opt/cuda/optix --strip-components=1 \
+    --no-same-owner; \
   rm -rf /tmp/nvidia
 WORKDIR /
 # nvcc links from lib64/, as in the toolkit installers; the archives use lib/.
