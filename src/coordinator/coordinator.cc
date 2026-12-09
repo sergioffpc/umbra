@@ -10,8 +10,9 @@
 //    so that none gives up on a welcome while the stage opens.
 // 1. Open the stage, with every payload loaded as a render node loads it,
 //    find the RenderSettings prim the render uses, and compute the stage's
-//    identity: the digests of the layers it used, read as the render
-//    delegate reads a render node's, and of the color configuration.
+//    identity: the digests of the layers it used and its value clips
+//    name, read as the render delegate reads a render node's
+//    (ext::usd::UsedLayersOf), and of the color configuration.
 // 2. Read the settings at every frame's time code, and reserve each
 //    product's two films (FilmFold) for its largest frame: the floats of
 //    the planes of the vars a device renders, as the render delegate lays

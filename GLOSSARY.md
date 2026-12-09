@@ -169,7 +169,8 @@ _Avoid:_ worker, node, server
 
 **Stage identity**:
 What makes two processes render the same scene: the SHA-1 of each layer of
-the stage, by its identifier, and of the OpenColorIO config its colors
+the stage, its value clips' layers and manifests included, by its
+identifier, and of the OpenColorIO config its colors
 convert through. A coordinator accepts a render node only when the identity
 of the stage it opened is its own, and a checkpoint records the layers'
 digests (docs/adr/0035-only-the-render-node-renders.md).

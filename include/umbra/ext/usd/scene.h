@@ -26,16 +26,18 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::ext::usd {
 
-// One layer a stage used, as a digest of the stage reads it
+// One layer a stage used or names through value clips (UsedLayersOf,
+// include/umbra/ext/usd/stage.h), as a digest of the stage reads it
 // (include/umbra/render/stage_identity.h): the file that holds it, or its
 // text when no regular file does, as for an anonymous layer or one inside
-// a package.
+// a package. A clip whose asset path does not resolve has neither.
 struct UsedLayer {
-  // Its identifier: its path, or an anonymous layer's tag.
+  // Its identifier: its path, or an anonymous layer's tag; for a clip, its
+  // resolved path, or its asset path as authored when it does not resolve.
   std::string identifier;
   // The file that holds it; empty when no regular file does.
   std::string file;
-  // Its text, when no file holds it; empty otherwise.
+  // Its text, when no file holds it and it can be read; empty otherwise.
   std::string text;
 };
 
