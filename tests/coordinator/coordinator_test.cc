@@ -59,6 +59,7 @@
 #include "diagnostics_capture.h"
 #include "fake_render_node.h"
 #include "in_memory_transport.h"
+#include "layer_registry.h"
 #include "stage_render.h"
 #include "umbra/cluster/connection.h"
 #include "umbra/cluster/message.h"
@@ -79,6 +80,7 @@
 #include "umbra/device/product_passes.h"
 #include "umbra/device/transforms.h"
 #include "umbra/ext/oiio/oiio.h"
+#include "umbra/ext/usd/scene.h"
 #include "umbra/remote/liveness.h"
 #include "umbra/remote/protocol.h"
 #include "umbra/remote/render_node.h"
@@ -1600,6 +1602,76 @@ TEST_F(CoordinatorTest, FailsWithoutAClusterOnceTheRenderNodeAwaitedIsGone) {
       << figures.error().message();
   EXPECT_EQ(asked, 3);
   EXPECT_FALSE(std::filesystem::exists(out / "beauty.exr"));
+}
+
+// The coordinator opens the stage, payloads loaded, only to read the
+// settings of every frame and digest the layers, and closes it before the
+// run begins, so that it never holds a composed scene beside a render
+// node's. Its scene's payload, which no other stage of the test opens, is
+// then gone from OpenUSD's layer registry by the time the run asks after
+// the render node it awaits, which it does only once the run has begun.
+TEST_F(CoordinatorTest, ClosesTheStageBeforeTheRunBegins) {
+  auto local = StageRender::Open(kStage);
+  ASSERT_TRUE(local.has_value()) << local.error().message();
+  const std::filesystem::path directory = (*local)->directory() / "closed";
+  std::filesystem::create_directories(directory);
+  const std::filesystem::path payload = directory / "ball.usda";
+  std::ofstream(payload) << R"(#usda 1.0
+(
+    defaultPrim = "ball"
+)
+
+def Sphere "ball"
+{
+    double radius = 1
+}
+)";
+  const std::filesystem::path scene = directory / "scene.usda";
+  std::string text(kStage);
+  const std::string ball = "    def Sphere \"ball\"\n";
+  const std::size_t at = text.find(ball);
+  ASSERT_NE(at, std::string::npos);
+  text.insert(
+      at, "    def \"payloaded\" (payload = @./ball.usda@)\n    {\n    }\n\n");
+  std::ofstream(scene) << text;
+  // The payload's path names the layer the stage loads: open while a stage
+  // of the scene is, and closed with it.
+  {
+    const auto held = ext::usd::Scene::Open(scene.string());
+    ASSERT_TRUE(held.has_value()) << held.error().message();
+    ASSERT_TRUE(test_support::LayerIsOpen(payload.string()));
+  }
+  ASSERT_FALSE(test_support::LayerIsOpen(payload.string()));
+
+  cluster::InMemoryNetwork network;
+  std::optional<bool> payload_open;
+  const auto figures = Coordinate(
+      network,
+      {
+          .scene = scene.string(),
+          .settings = {},
+          .directory = directory.string(),
+          .frames = {std::nullopt},
+          .display = nullptr,
+          .writing = {},
+          .frame_ended = {},
+          .cluster = Cluster::kNo,
+          .checkpoints = std::nullopt,
+          .control = nullptr,
+          .awaited =
+              [&payload_open, &payload] {
+                if (!payload_open.has_value()) {
+                  payload_open = test_support::LayerIsOpen(payload.string());
+                }
+                return Awaited::kGone;
+              },
+      },
+      StillClock());
+  ASSERT_FALSE(figures.has_value());
+  EXPECT_TRUE(figures.error().message().contains("ended without joining it"))
+      << figures.error().message();
+  ASSERT_TRUE(payload_open.has_value());
+  EXPECT_FALSE(*payload_open);
 }
 
 // A render node on its way into a run without a cluster, connected and

@@ -10,10 +10,12 @@ products through `render`. It runs over the connections of `cluster`, and
 depends on `core`, `cluster`, `device`, `remote`, `render`, `resume`,
 `ext::usd`, `ext::json`, for the report's line, and `ext::oiio`, for the
 compression its writes report.
-It opens the stage, reads its render settings and the layers it used, for
-their digests, through `ext::usd`'s `Scene`, which keeps OpenUSD's headers
-inside the bridge, so it is built without exceptions and RTTI, as every
-module but the bridges and the render delegate; it must reach no Hydra
+It opens the stage, reads its render settings at every frame and the
+layers it used, for their digests, through `ext::usd`'s `Scene`, and closes
+it before the run begins, so that it holds no scene while the run renders.
+`Scene` keeps OpenUSD's headers inside the bridge, so it is built without
+exceptions and RTTI, as every module but the bridges and the render
+delegate; it must reach no Hydra
 library, no render delegate and no device's backend, which
 `forge lint --only modules` checks.
 

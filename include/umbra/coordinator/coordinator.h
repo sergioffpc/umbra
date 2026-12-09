@@ -3,9 +3,12 @@
 //
 // The coordinator of a distributed render: what orchestrates it, with no
 // devices, no sync and no scene of its own. It reads the render settings
-// without Hydra, hands out the sample passes of each product frame to the
-// render nodes that ask, folds the partial films they send back into one
-// film per product frame, denoises and writes the products. The render
+// without Hydra, of every frame at the start, with the stage's identity,
+// and then closes the stage, before any render node is sent the run, so
+// that its composed scene never sits in memory beside a render node's. It
+// hands out the sample passes of each product frame to the render nodes
+// that ask, folds the partial films they send back into one film per
+// product frame, denoises and writes the products. The render
 // nodes open the stage themselves and render on their devices
 // (include/umbra/remote/render_node.h); the messages between them are in
 // include/umbra/remote/protocol.h.
@@ -17,13 +20,13 @@
 // on. It then joins (kJoin) with the identity of the stage it opened: the
 // digest of each layer it used, and of its color configuration
 // (include/umbra/render/stage_identity.h). The coordinator computed its own
-// as it opened the stage, and accepts the render node (kAccepted) only when
-// the two are the same; otherwise the render node would render another
-// scene, and a film of its passes folded with the others' would be an
-// image of neither. So it refuses it (kRefused), saying what differs, warns
-// naming the render node and the difference, and closes its connection. A
-// render node that cannot open the stage leaves (kLeave), saying why,
-// which the coordinator warns of as of a refusal. One of another build is
+// as it read the stage, payloads loaded, before closing it, and accepts the
+// render node (kAccepted) only when the two are the same; otherwise the render
+// node would render another scene, and a film of its passes folded with the
+// others' would be an image of neither. So it refuses it (kRefused), saying
+// what differs, warns naming the render node and the difference, and closes its
+// connection. A render node that cannot open the stage leaves (kLeave), saying
+// why, which the coordinator warns of as of a refusal. One of another build is
 // refused before, by the greetings
 // (include/umbra/cluster/transport.h). An accepted render node is
 // announced the current frame (kFrame), which it syncs straight from the
