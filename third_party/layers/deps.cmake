@@ -247,6 +247,13 @@ ExternalProject_Add(libsodium
 ExternalProject_Add_StepDependencies(libsodium configure
   "${CMAKE_CURRENT_LIST_DIR}/../config/libsodium.cmake")
 
+# The environment of the installs into <prefix>/tsan below, which stages them
+# under the staging directory when there is one.
+set(umbra_tsan_install_env "")
+if(UMBRA_STAGING_DIR)
+  set(umbra_tsan_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
+endif()
+
 # A second libtbb, instrumented with ThreadSanitizer, for the tsan preset of
 # umbra, in its own prefix <prefix>/tsan (include/, lib/, lib/cmake/TBB/).
 # ThreadSanitizer cannot see the synchronization of an uninstrumented libtbb,
@@ -261,10 +268,6 @@ ExternalProject_Add_StepDependencies(libsodium configure
 # stay as they are.
 ExternalProject_Get_Property(oneTBB BINARY_DIR)
 set(umbra_tbb_tsan_dir "${BINARY_DIR}-tsan")
-set(umbra_tbb_tsan_install_env "")
-if(UMBRA_STAGING_DIR)
-  set(umbra_tbb_tsan_install_env "DESTDIR=${UMBRA_STAGING_DIR}")
-endif()
 ExternalProject_Add_Step(oneTBB tsan
   COMMENT "Building the ThreadSanitizer libtbb"
   COMMAND ${CMAKE_COMMAND} -S <SOURCE_DIR> -B "${umbra_tbb_tsan_dir}"
@@ -283,8 +286,50 @@ ExternalProject_Add_Step(oneTBB tsan
           ${umbra_deps_hwloc_args}
           -C "${CMAKE_CURRENT_LIST_DIR}/../config/oneTBB.cmake"
   COMMAND ${CMAKE_COMMAND} --build "${umbra_tbb_tsan_dir}"
-  COMMAND ${CMAKE_COMMAND} -E env ${umbra_tbb_tsan_install_env}
+  COMMAND ${CMAKE_COMMAND} -E env ${umbra_tsan_install_env}
           ${CMAKE_COMMAND} --install "${umbra_tbb_tsan_dir}"
+  DEPENDEES install
+  USES_TERMINAL TRUE)
+
+# A second libembree4, instrumented with ThreadSanitizer, in the same prefix
+# <prefix>/tsan (lib/, include/embree4/, lib/cmake/embree-<version>/), built
+# against the libtbb above, which RUNPATH $ORIGIN finds next to it. Embree's
+# BVH builds run on oneTBB tasks through oneTBB's inline code, compiled into
+# libembree4: uninstrumented, the waits that order a build's tasks are
+# invisible, and TSan reports races on the task group contexts and wait
+# contexts the builds keep on a pool thread's stack, against whatever umbra
+# runs next on that thread. Instrumented, TSan sees those waits.
+#
+# Like the libtbb above, it leaves the ThreadSanitizer runtime to the
+# executable. Embree links with --no-undefined, which would refuse the
+# runtime's symbols: -z undefs, at the end of the link line where the
+# standard libraries go, comes after it and lifts it.
+#
+# It is a step of the embree project, as the libtbb above is of oneTBB's,
+# and runs after oneTBB's whole project, that step included.
+ExternalProject_Get_Property(embree BINARY_DIR)
+set(umbra_embree_tsan_dir "${BINARY_DIR}-tsan")
+ExternalProject_Add_Step(embree tsan
+  COMMENT "Building the ThreadSanitizer libembree4"
+  COMMAND ${CMAKE_COMMAND} -S <SOURCE_DIR> -B "${umbra_embree_tsan_dir}"
+          -G "${CMAKE_GENERATOR}"
+          -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+          "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+          "-DCMAKE_AR=${CMAKE_AR}"
+          "-DCMAKE_RANLIB=${CMAKE_RANLIB}"
+          ${umbra_deps_cmake_args}
+          "-DCMAKE_PREFIX_PATH=${UMBRA_STAGING_DIR}${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_INSTALL_PREFIX=${CMAKE_INSTALL_PREFIX}/tsan"
+          "-DCMAKE_C_FLAGS=${umbra_deps_arch_flag} -fsanitize=thread"
+          "-DCMAKE_CXX_FLAGS=${umbra_deps_arch_flag} -stdlib=libc++ -fsanitize=thread"
+          "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -fsanitize=thread"
+          "-DCMAKE_CXX_STANDARD_LIBRARIES=-Wl,-z,undefs"
+          -DCMAKE_EXPORT_COMPILE_COMMANDS=OFF
+          -C "${CMAKE_CURRENT_LIST_DIR}/../config/embree.cmake"
+  COMMAND ${CMAKE_COMMAND} --build "${umbra_embree_tsan_dir}"
+  COMMAND ${CMAKE_COMMAND} -E env ${umbra_tsan_install_env}
+          ${CMAKE_COMMAND} --install "${umbra_embree_tsan_dir}"
   DEPENDEES install
   USES_TERMINAL TRUE)
 

@@ -18,25 +18,11 @@
 #   # <library>: <report and why it is a false positive>.
 #   called_from_lib:<library file name>   (or race:<its namespace>::)
 #
-# oneTBB is the exception: its synchronization is in libtbb while the code
-# that relies on it is inlined into umbra, so the tsan preset links a libtbb
-# instrumented with ThreadSanitizer (see cmake/UmbraSanitizers.cmake) instead
-# of suppressing anything.
-
-# Embree: its builds run on oneTBB tasks through oneTBB's headers inlined
-# into libembree4, which is not instrumented, so TSan does not see the waits
-# that order them and reports races on the task group contexts Embree keeps
-# on its stack (in tbb::detail::r1::destroy against bind_to). Every frame of
-# such a report below umbra's commit is Embree's or oneTBB's.
-race:embree::
-# On arm64 the same report, freeing the context as umbra releases the
-# scene, names no embree:: frame: oneTBB's task_group destructor is inlined
-# into libembree4's scene.cpp. umbra uses no task_group of its own.
-race:tbb::detail::d2::task_group_base::~task_group_base
-# Also on arm64, the context's own destructor is inlined into libembree4's
-# acceln.cpp, and its free in a worker races the waiter that reads it. umbra
-# keeps no task_group_context of its own.
-race:tbb::detail::d1::task_group_context::~task_group_context
+# oneTBB and Embree are the exception: oneTBB's synchronization is in libtbb
+# while the code that relies on it is inlined into umbra and into Embree's
+# builds, so the tsan preset links a libtbb and a libembree4 instrumented with
+# ThreadSanitizer (see cmake/UmbraSanitizers.cmake) instead of suppressing
+# anything.
 
 # compute-sanitizer: `python3 -m forge check --preset tsan --label REGEX` runs
 # the tests under NVIDIA's compute-sanitizer, which injects this library into
