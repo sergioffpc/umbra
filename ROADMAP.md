@@ -31,17 +31,20 @@ order of the work.
 
 ### 0.1.0: the foundations
 
-Released on 2026-11-25: the `umbra` executable, which lists the render
-devices, renders on them, and prints its version and help, logging its
-diagnostics to stderr and stopping with a fatal error on a CPU below its
-baseline; the toolchain and pinned dependencies, the devcontainer, the git
-hooks and CI that check every commit, the signed release image, and the
-Developer Certificate of Origin.
+**Released on 2026-11-25.**
+
+The `umbra` executable, which lists the render devices, renders on them,
+and prints its version and help, logging its diagnostics to stderr and
+stopping with a fatal error on a CPU below its baseline; the toolchain and
+pinned dependencies, the devcontainer, the git hooks and CI that check
+every commit, the signed release image, and the Developer Certificate of
+Origin.
 
 ### [0.2.0: the command line settles](https://github.com/sergioffpc/umbra/milestone/8)
 
-Released on 2026-12-06, with the fixes of 0.2.1 on 2026-12-07: the run
-directory decides what a run does
+**Released on 2026-12-06; 0.2.1 on 2026-12-07.**
+
+The run directory decides what a run does
 ([#563](https://github.com/sergioffpc/umbra/issues/563)), the coordinator chooses the film interval
 ([#565](https://github.com/sergioffpc/umbra/issues/565)), `umbra join` names a render node ([#569](https://github.com/sergioffpc/umbra/issues/569)), a movie is never
 overwritten ([#567](https://github.com/sergioffpc/umbra/issues/567)), tev is named as a URL ([#562](https://github.com/sergioffpc/umbra/issues/562)), and Ctrl-C is
@@ -49,9 +52,10 @@ confirmed and Ctrl-Z explained ([#568](https://github.com/sergioffpc/umbra/issue
 
 ### [0.3.0: penumbra, umbra's render farm manager](https://github.com/sergioffpc/umbra/milestone/7)
 
-Released on 2026-12-09. Jobs split into chunks of frames, queued first
-in, first out, and run as containers of umbra's release image by an agent
-on each host
+**Released on 2026-12-09.**
+
+Jobs split into chunks of frames, queued first in, first out, and run as
+containers of umbra's release image by an agent on each host
 ([ADR 0054](docs/adr/0054-penumbra-is-umbras-render-farm-manager.md),
 [ADR 0055](docs/adr/0055-hosts-run-umbra-in-containers-an-agent-starts.md),
 [ADR 0056](docs/adr/0056-a-tasks-run-directory-decides-its-state.md)).
