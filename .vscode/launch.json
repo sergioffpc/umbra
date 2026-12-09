@@ -11,6 +11,11 @@
 // outside quotes: `settings set -- target.run-args` (`--` keeps the
 // arguments that start with `-` for umbra). Empty, umbra gets no argument,
 // and lldb says in the debug console that `settings set` takes more.
+//
+// umbra runs in the integrated terminal, not in the debug console: the
+// console is no terminal, and shows each redraw of the progress line, a
+// carriage return and the clear of a line, as a line of its own. The
+// terminal also gives umbra its width, to which it cuts that line.
 {
   "version": "0.2.0",
   "configurations": [
@@ -21,7 +26,8 @@
       "preLaunchTask": "build: debug",
       "program": "${workspaceFolder}/build/debug/bin/umbra",
       "preRunCommands": ["settings set -- target.run-args ${input:args}"],
-      "cwd": "${workspaceFolder}"
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
     },
     {
       "name": "umbra (release)",
@@ -30,7 +36,8 @@
       "preLaunchTask": "build: release",
       "program": "${workspaceFolder}/build/release/bin/umbra",
       "preRunCommands": ["settings set -- target.run-args ${input:args}"],
-      "cwd": "${workspaceFolder}"
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
     }
   ],
   "inputs": [
