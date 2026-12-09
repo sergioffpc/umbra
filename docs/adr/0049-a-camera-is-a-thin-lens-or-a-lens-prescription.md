@@ -81,3 +81,57 @@ which ADR 0016 measures in pixels per meter.
 - The `umbra:` attributes of the projection, the prescription, the iris, the tilt and the
   readout, and how a prescription's magnification is computed, are the
   issues' to settle.
+
+## Panoramic projections as written (#575)
+
+- A camera's projection is one of five: Hydra's perspective and
+  orthographic, of the thin lens, and three panoramic ones, `latlong`
+  (equirectangular), `fisheyeEquidistant` (radius proportional to the
+  angle from the axis) and `fisheyeEquisolid` (to twice its half-angle's
+  sine). "Spherical" is another name of the latlong and is not a sixth.
+- UsdGeomCamera's `projection` allows only perspective and orthographic,
+  and Hydra hands it on as an enum of those two, so a panoramic projection
+  is the camera's `umbra:projection` attribute. A camera that authors both
+  `projection` and `umbra:projection` is refused, naming the camera, before
+  the render begins: one stage says one projection, and neither silently
+  wins. Authored is what counts, since `projection` always has its
+  fallback; the check reads the stage, where umbra already reads the
+  render settings, because Hydra does not tell authored from fallback. An
+  unknown value is refused alike.
+- `umbra:fieldOfView`, in degrees: a latlong's horizontal angle, 360 when
+  absent, its vertical one following from the image's aspect so that every
+  pixel spans the same angle both ways (above 180 is refused); a fisheye's
+  angle across its image circle, 180 when absent and at most 360, the
+  circle inscribed in the image's shorter side, with no ray, a color of 0
+  and an alpha of 0 outside it.
+- A latlong image follows OpenEXR's latitude-longitude convention, that of
+  a dome light's latlong texture, in the camera's frame, and its header
+  carries `envmap` latlong: rendered from a camera posed as a dome light,
+  it lights the scene back unrotated. A fisheye looks down the camera's −Z
+  with +Y up.
+- With no plane of the film to measure along, a panoramic camera's
+  clipping range is a distance along each ray from the eye, the same in
+  every direction, and its `depth` var is that distance mapped linearly
+  from near at 0 to far at 1.
+
+## Omni-directional stereo (#576)
+
+- A perspective stereo pair is two cameras on the stage and two products:
+  UsdRender already says it, and the convergence is each camera's
+  `horizontalApertureOffset`, an off-axis shift. umbra reads no stereo rig.
+- A panoramic stereo pair cannot be two cameras: each direction needs the
+  eyes apart across that direction, so every ray leaves its own point.
+  Omni-directional stereo does so: a ray leaves the circle of radius half
+  the interocular distance around the eye, at the point across its
+  horizontal direction, to the left or the right as its eye says. It
+  applies to every panoramic projection.
+- The distance is the camera's `umbra:interocularDistance`, in scene
+  units, 0.064 m when absent; the eye is the product's
+  `umbra:stereoEye`, `left` or `right`, since one camera serves both eyes.
+  A product without it renders the center; on a camera that is not
+  panoramic it is refused before the render begins.
+- Toward the zenith and the nadir a ray has no horizontal direction, and
+  the eyes would turn abruptly about it: the distance is scaled by the
+  cosine of the ray's elevation, merging the eyes smoothly at the poles,
+  with no parameter.
+- The clipping range and the `depth` var measure from each ray's origin.
