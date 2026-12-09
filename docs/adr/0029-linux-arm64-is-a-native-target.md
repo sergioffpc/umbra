@@ -6,6 +6,11 @@ supported, and its baseline in turn by
 docs/adr/0060-linux-arm64-is-built-for-armv8-2-a.md, under which it is
 built with `-march=armv8.2-a+fp16+dotprod+rcpc` and generic tuning.
 
+Its section "Devices on arm64 are CPUs only" is superseded by
+docs/adr/0062-gpu-devices-on-both-architectures.md, under which the GPU
+module, the NVIDIA stack of the images and the GPU backends of the
+dependencies are built on arm64 as on amd64.
+
 This decision revises docs/adr/0005-releases-are-a-chiseled-image.md, under
 which the release image is `linux/amd64` only. umbra gains a second target,
 `linux/arm64`, built and tested natively beside `linux/amd64`. The use case

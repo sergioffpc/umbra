@@ -44,8 +44,8 @@ README's Status).
 | Constraint | Why |
 | --- | --- |
 | Linux on x86-64, at `x86-64-v3` (AVX2, FMA, BMI2) | The platform built, tested and released. |
-| Linux on arm64, at Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`, the Neoverse N1's features, generic tuning), CPU devices only | umbra and its dependency layers build natively there, for Podman on Apple silicon and for arm64 servers ([0029](adr/0029-linux-arm64-is-a-native-target.md), [0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). |
-| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional, on x86-64 | The GPU device runs on CUDA and OptiX 9.1, which are not built for arm64. |
+| Linux on arm64, at Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`, the Neoverse N1's features, generic tuning) | umbra and its dependency layers build natively there, for Podman on Apple silicon and for arm64 servers ([0029](adr/0029-linux-arm64-is-a-native-target.md), [0060](adr/0060-linux-arm64-is-built-for-armv8-2-a.md)). |
+| An NVIDIA GPU of compute capability `sm_120` or newer, with a driver of R590 or newer, is optional, on x86-64 and arm64 | The GPU device runs on CUDA and OptiX 9.1, built for both ([0062](adr/0062-gpu-devices-on-both-architectures.md)). Apple silicon has none: macOS has no NVIDIA driver, and Podman's virtual machine passes no GPU through. |
 | Scenes enter only through Hydra | umbra has no scene format of its own ([0006](adr/0006-scenes-enter-through-hydra.md), [0012](adr/0012-umbra-is-a-hydra-renderer.md)). |
 | An LLVM-only toolchain: clang, libc++, compiler-rt, libunwind, lld | No binary depends on a GCC runtime; nvcc compiles device code only, with clang as its host compiler. |
 | C++23, without exceptions or RTTI outside the bridges and the render delegate | Errors are values (`std::expected`); the libraries that need exceptions are wrapped ([0017](adr/0017-ext-is-a-thin-layer-over-each-dependency.md)). |
@@ -241,7 +241,7 @@ breaks any of these rules, and on a cycle.
 | `remote` | The render node of [0035](adr/0035-only-the-render-node-renders.md): `ServeRun`, which opens the stage itself through a `NodeStage` its caller opens with the render delegate, joins with the stage's identity, or leaves saying why it cannot open it, syncs each frame while the one before renders and commits it once announced, checking its products against the announcement, asks for passes while it holds fewer than its devices, feeds them to its devices through one `BlockFeed` per product frame, and sends a partial film of each product frame every T, that of the last block it received, made by swap and zero, in chunks once the coordinator lets it, its other messages going out between two chunks, and at once when a device waits for passes; it leaves cleanly, its films sent first, on `kStop`, when asked to stop or when a device fails; once a frame is over it sends its figures of it (`render_node_figures.h`), each device's time waiting for work included; and the messages it exchanges with the coordinator (`protocol.h`). | [src/remote/README.md](../src/remote/README.md) |
 | `device` | The `Device` interface and the frame parameters, the views of render data and change sets it is handed and the check of a change set, the pass counter, the hand-off and merge of the devices' films, and the rendering code every device shares (camera rays, pixel filter, sampler, film). | [src/device/README.md](../src/device/README.md) |
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
-| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 only: an arm64 build has no GPU devices. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
+| `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
 | `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP. The tests run it in memory too, with no network, over a test double that lives with them (`tests/cluster/in_memory_transport.h`, the library `umbra_cluster_test_support`), which no production target links. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
 | `core` | The foundation: version and build information, errors, the log and the progress of each phase, timed once, which it reports to sinks the app installs and never writes itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)), the number formats the app shows them with, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, and the safety macros. | [src/core/README.md](../src/core/README.md) |
@@ -1342,11 +1342,12 @@ user's.
  ┌──────────────────────────────────┬──────────────────────────────────┐
  │ linux/amd64 image                │ linux/arm64 image                │
  │ x86-64-v3                        │ armv8.2-a+fp16+dotprod+rcpc      │
- │ libumbra-gpu.so                  │ no GPU module                    │
+ │ libumbra-gpu.so                  │ libumbra-gpu.so                  │
  │ signed, provenance, SBOM         │ signed, provenance, SBOM         │
  └────────────────┬─────────────────┴────────────────┬─────────────────┘
                   │                                  │
-                  ▼ pulled on Linux x86-64 hosts     ▼ pulled by Podman on Macs
+                  ▼ pulled on Linux x86-64 hosts     ▼ pulled on Linux arm64 hosts,
+                                                       and by Podman on Macs
 
  host: Linux x86-64-v3 ─────────────────────────────────────────────────┐
  │                                                                      │
@@ -1372,7 +1373,8 @@ user's.
  │  Podman machine: Linux arm64 virtual machine                         │
  │  ┌────────────────────────────────────────────────────────────────┐  │
  │  │ container of the linux/arm64 image  (chiseled Ubuntu)          │  │
- │  │ /opt/umbra/bin/umbra, /opt/umbra/lib/ without libumbra-gpu.so  │  │
+ │  │ /opt/umbra/bin/umbra, /opt/umbra/lib/ with libumbra-gpu.so,    │  │
+ │  │ which finds no GPU: the VM passes none through                 │  │
  │  └───────────────┬────────────────────────────────────────────────┘  │
  │                  │ -v "$PWD:/work"                                   │
  │                  ▼                                                   │
@@ -1416,7 +1418,9 @@ user's.
   ([0029](adr/0029-linux-arm64-is-a-native-target.md)). Each platform image
   is signed with cosign and carries its SLSA provenance and SPDX SBOM; the
   manifest list, which the tags name, is signed and carries its SLSA
-  provenance. The arm64 image has no GPU module, and so no CUDA runtime.
+  provenance. Both platform images carry the GPU module, with the CUDA
+  runtime linked into it
+  ([0062](adr/0062-gpu-devices-on-both-architectures.md)).
 - **The GitHub Release** of each `vX.Y.Z` tag carries no build of umbra: its notes
   are the version's section of `CHANGELOG.md`, and its assets the Sigstore
   bundles of the manifest list's build provenance
@@ -1445,9 +1449,12 @@ user's.
   architecture. Before any library initializes, umbra checks
   that the CPU has every feature of its target's baseline, from CPUID on
   x86-64 and from the kernel's HWCAP bits on arm64, and stops with a fatal
-  line that names what is missing instead of an illegal instruction. On
-  arm64 the devices are CPUs only: no GPU module is built, `umbra devices`
-  lists no GPU, and `--devices=gpu0` is a usage error.
+  line that names what is missing instead of an illegal instruction. The
+  toolchain image carries the NVIDIA development stack on both, from the
+  redist archives of `linux-x86_64` and `linux-sbsa`, and LLVM's NVPTX
+  backend; the GPU module and the dependencies' GPU backends are built on
+  both, and CI compiles them on both without running them
+  ([0062](adr/0062-gpu-devices-on-both-architectures.md)).
 - **CPU devices**: one per NUMA node. Each binds the memory policy of its
   oneTBB arena's threads to its node, so its copies, BVHs, film and
   everything else its batches read live in the node's memory; Docker's

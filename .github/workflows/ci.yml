@@ -271,10 +271,10 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-debug-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
-      # (AUTO) builds the GPU module there; its tests need a GPU and run on
-      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
-      # runtime, nor the CUDA driver unless it is a module loaded at run time.
+      # The image carries nvcc and the OptiX headers on both architectures,
+      # so UMBRA_GPU (AUTO) builds the GPU module; its tests need a GPU and
+      # run on GPU hosts only. No binary needs a GCC runtime, nor the CUDA
+      # driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset debug
 
@@ -339,10 +339,10 @@ jobs:
           path: ~/.cache/ccache
           key: ccache-${{ matrix.arch }}-${{ needs.image.outputs.ref }}-release-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # The amd64 image carries nvcc and the OptiX headers, so UMBRA_GPU
-      # (AUTO) builds the GPU module there; its tests need a GPU and run on
-      # GPU hosts only. arm64 builds no GPU module. No binary needs a GCC
-      # runtime, nor the CUDA driver unless it is a module loaded at run time.
+      # The image carries nvcc and the OptiX headers on both architectures,
+      # so UMBRA_GPU (AUTO) builds the GPU module; its tests need a GPU and
+      # run on GPU hosts only. No binary needs a GCC runtime, nor the CUDA
+      # driver unless it is a module loaded at run time.
       - name: Build tree
         run: python3 -m forge audit --preset release
 
@@ -351,8 +351,8 @@ jobs:
   # deps image, without publishing it, and checks its contract and that it
   # starts, without network: every run loads the libraries umbra links, and
   # devices and render also initialize each dependency, which loads
-  # OpenUSD's plugins, and on amd64 load the GPU module, which without a GPU
-  # reports CUDA's error. The runners have no GPU, so the GPU path is not
+  # OpenUSD's plugins, and load the GPU module, which without a GPU reports
+  # CUDA's error. The runners have no GPU, so the GPU path is not
   # checked. Then the assets of the GitHub Release that it can make without
   # publishing, the image's SBOM and the release notes, are written and kept
   # as an artifact of the run. The penumbra image is built and checked
@@ -875,9 +875,8 @@ jobs:
 
       # The target graph (modules, executables, tests) must be acyclic. CMake
       # accepts cycles between static libraries, so forge checks the graph
-      # that CMake writes. arm64's graph is amd64's without the GPU module,
-      # which arm64 does not build, so it is acyclic when amd64's is: amd64
-      # alone checks it.
+      # that CMake writes. arm64's graph is amd64's, so it is acyclic when
+      # amd64's is: amd64 alone checks it.
       - name: Module graph
         if: matrix.arch == 'amd64'
         run: python3 -m forge lint --only modules

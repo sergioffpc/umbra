@@ -54,16 +54,17 @@ machine's architecture:
 | Platform | CPUs | Devices |
 | --- | --- | --- |
 | `linux/amd64` | x86-64 with AVX2, FMA and BMI2 (`x86-64-v3`) | CPUs and NVIDIA GPUs |
-| `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs only |
+| `linux/arm64` | Armv8.2-A with FP16, DotProd and RCPC (`-march=armv8.2-a+fp16+dotprod+rcpc`): Apple M1 and later, Ampere Altra, AWS Graviton2 and later, NVIDIA Grace | CPUs and NVIDIA GPUs |
 
 The arm64 image needs Armv8.2-A with FP16, DotProd and RCPC, which the
 Neoverse N1 has: an older arm64 CPU, such as the Cortex-A72 of AWS Graviton and the Raspberry Pi 4,
 lacks some, and umbra stops on it with a fatal error that names what is
-missing. It has no GPU module: CUDA is
-not built for arm64, so `umbra devices` lists CPU devices only. Both images
-run natively, never under emulation. The entrypoint is `umbra`, which runs as
-user and group 65532 in `/work`, the directory to mount scenes and outputs
-on:
+missing. Both images carry the GPU module: an arm64 server or workstation
+with an NVIDIA GPU, such as an Ampere Altra with an RTX 50 series card,
+renders on it as an amd64 machine does. A Mac has no NVIDIA GPU, so there
+`umbra devices` lists CPU devices only. Both images run natively, never
+under emulation. The entrypoint is `umbra`, which runs as user and group
+65532 in `/work`, the directory to mount scenes and outputs on:
 
 ```sh
 docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z devices
@@ -71,8 +72,8 @@ docker run --rm -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \
   render scene.usda
 ```
 
-On amd64, with the NVIDIA Container Toolkit installed, `--gpus all` gives
-the container the GPU and its driver:
+On a host with an NVIDIA GPU, amd64 or arm64, with the NVIDIA Container
+Toolkit installed, `--gpus all` gives the container the GPU and its driver:
 
 ```sh
 docker run --rm --gpus all -v "$PWD:/work" ghcr.io/sergioffpc/umbra:X.Y.Z \

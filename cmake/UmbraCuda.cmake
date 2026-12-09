@@ -10,9 +10,9 @@
 #   ON    always, failing when they are missing;
 #   OFF   never: umbra then builds with permissive dependencies only.
 #
-# On arm64 the module is never built, and ON fails: CUDA is not built for
-# arm64, whose devices are CPUs only
-# (docs/adr/0029-linux-arm64-is-a-native-target.md).
+# The three mean the same on amd64 and arm64: an NVIDIA GPU does not depend
+# on the CPU it is plugged into, and nvcc is built for both
+# (docs/adr/0062-gpu-devices-on-both-architectures.md).
 #
 # UMBRA_GPU_ENABLED tells the rest of the build whether it is on.
 #
@@ -48,12 +48,7 @@ if(NOT UMBRA_GPU MATCHES "^(AUTO|ON|OFF)$")
 endif()
 
 set(UMBRA_GPU_ENABLED OFF)
-if(CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64")
-  if(UMBRA_GPU STREQUAL "ON")
-    message(FATAL_ERROR "UMBRA_GPU is ON, but arm64 has no GPU module")
-  endif()
-  message(STATUS "GPU module: off (arm64 has no GPU devices)")
-elseif(NOT UMBRA_GPU STREQUAL "OFF")
+if(NOT UMBRA_GPU STREQUAL "OFF")
   find_program(UMBRA_NVCC NAMES nvcc
                HINTS "$ENV{CUDAToolkit_ROOT}/bin" /opt/cuda/bin)
   find_path(UMBRA_OPTIX_INCLUDE_DIR NAMES optix.h
@@ -86,10 +81,13 @@ if(UMBRA_GPU_ENABLED)
   # that nvcc's front end does not know. CUDA sources predefine the include
   # guards of those headers, so that nvcc's host pass never reads them, and
   # are compiled without F16C, so that half.h takes its conversions without
-  # intrinsics. The C++ targets keep their -march and the intrinsics.
-  add_compile_options(
-    "$<$<COMPILE_LANGUAGE:CUDA>:-D__X86INTRIN_H;-D__IMMINTRIN_H>"
-    $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-mno-f16c>)
+  # intrinsics. The C++ targets keep their -march and the intrinsics. On
+  # arm64 half.h includes no intrinsics header, and clang has no -mno-f16c.
+  if(CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
+    add_compile_options(
+      "$<$<COMPILE_LANGUAGE:CUDA>:-D__X86INTRIN_H;-D__IMMINTRIN_H>"
+      $<$<COMPILE_LANGUAGE:CUDA>:-Xcompiler=-mno-f16c>)
+  endif()
   find_package(CUDAToolkit REQUIRED)
 
   add_library(umbra_optix INTERFACE)

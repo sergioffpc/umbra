@@ -28,7 +28,7 @@ would need a backend of its own:
 - **Apple**, through Metal. Vulkan ray tracing does not reach it: MoltenVK
   does not implement the ray tracing extensions. And umbra runs in Linux
   containers, which on macOS get no GPU from the VM (see
-  docs/adr/0029-linux-arm64-is-a-native-target.md). A Metal backend would
+  docs/adr/0062-gpu-devices-on-both-architectures.md). A Metal backend would
   run outside the container, on macOS, a deployment umbra does not have.
 
 Every backend also brings its own dependency stack into the images of both

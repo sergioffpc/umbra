@@ -130,7 +130,8 @@ the archive of each architecture, amd64 and arm64, by version and SHA-256.
 Not submodules, and so not on the license allow-list: the NVIDIA development
 stack of the GPU module, downloaded by the `nvidia` stage of
 `docker/toolchain.Dockerfile`, which pins each archive by version and SHA-256.
-They are taken for amd64 only: arm64 has no GPU module.
+They are taken for both architectures, the `linux-x86_64` archives on amd64
+and the `linux-sbsa` ones on arm64, one version with a SHA-256 for each.
 They are not redistributable, which is why the `umbra-toolchain` image, and
 the `umbra-deps` image built on it, are private packages. Only the CUDA runtime ends up in what umbra ships: `libcudart_static.a`,
 linked into `libumbra-gpu.so` and into OpenSubdiv's osdGPU, is redistributable
