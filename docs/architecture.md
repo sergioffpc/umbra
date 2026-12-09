@@ -104,6 +104,7 @@ own, and other operating systems or GPU vendors.
 | The hot path never allocates, locks or blocks ([0003](adr/0003-no-allocations-on-the-hot-path.md)) | Allocation happens at the commit; render functions are `[[clang::nonblocking]]`, checked by clang and by RealtimeSanitizer. |
 | A frame renders in sample passes taken from one counter ([0021](adr/0021-frames-render-in-sample-passes-from-one-counter.md)), and frames one after another ([0036](adr/0036-frames-render-one-after-another.md)) | Devices of any speed share the work of a product without a scheduler, and a display shows the whole image as its samples accumulate. |
 | Films count samples per pixel, and each var folds by its kind ([0058](adr/0058-films-count-samples-per-pixel-and-fold-by-kind.md)) | Every film, partial film and checkpoint starts with a count plane, each pixel's samples, the weight of every fold and merge of it; each var of `render`'s layout says whether it folds as running means or as ranked entries, and every fold dispatches on it; a partial film's chunks end on a pixel, so that no fold splits a pixel's floats. |
+| The path tracer is a wavefront of single-source stages ([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)) | Decided and not built: the integrator is a placeholder. Its stages, joined by path queues in each device's memory, are written once for clang and nvcc; only intersection (Embree, OptiX) and OSL shading differ per backend. |
 | Subdivision surfaces are diced in the sync ([0016](adr/0016-subdivision-surfaces-are-diced-in-the-sync.md)) | Devices only ever receive triangles. |
 | Materials cross as neutral networks ([0008](adr/0008-materials-cross-as-neutral-networks.md)) | A material reaches the devices as nodes, parameters and connections, with no type of OpenUSD, MaterialX or OSL. |
 | Colors are converted to ACEScg ([0007](adr/0007-spectral-rendering-from-acescg.md)) | OpenColorIO converts every color as the scene syncs, from the color space it was authored in. |
@@ -1627,7 +1628,10 @@ converts at that crossing ([0019](adr/0019-imath-is-the-math-framework.md)).
 The code every device runs (camera rays, pixel filter, sampler, film, light
 shapes) is written once, marked `UMBRA_HOST_DEVICE`, and compiled by clang
 for the CPU devices and by nvcc for the GPU module, so the CPU and GPU
-devices render the same image.
+devices render the same image. The path tracer will be written so too, as
+wavefront stages joined by path queues, with intersection and OSL shading
+the only stages each backend implements apart
+([0011](adr/0011-a-wavefront-path-tracer-with-single-source-stages.md)).
 
 ### Determinism
 
