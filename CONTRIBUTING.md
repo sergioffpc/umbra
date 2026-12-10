@@ -341,6 +341,25 @@ its own: it sets `DISPLAY` and copies the X server's cookie into
 `~/.Xauthority`, so tev opens with no further setup. The same display gives
 the terminal a clipboard, through `xclip`.
 
+On a GNOME Wayland session, XWayland's cookie carries no display number,
+and the extension, which copies the cookie of `$DISPLAY` alone, copies
+none: the container has no `~/.Xauthority`, and tev fails with
+"Authorization required" and "Could not initialize GLFW". Have every login
+name the display in the cookie, with
+`~/.config/autostart/xauth-display.desktop` on the host:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Name the X display in XWayland's cookie
+Exec=sh -c 'xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(xauth list | awk "NR == 1 {print \\$3}")"'
+X-GNOME-Autostart-Phase=Applications
+NoDisplay=true
+```
+
+Log in again, then reconnect the devcontainer (Dev Containers: Reload
+Window). A new login writes a new cookie: reload the window after each.
+
 For a pure Wayland session, or X11 without the extension's forwarding, the
 devcontainer does not mount the display: the mount would stop it from
 starting on a host without one. Give your rootless Podman containers your
