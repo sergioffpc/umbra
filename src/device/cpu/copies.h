@@ -12,16 +12,20 @@
 // copies in place (see src/device/cpu/trace.h), and the copy of a
 // prototype is split by the groups of members an update replaces, so that
 // an update of its points copies only its points. See
-// include/umbra/device/change_set.h for the change flags.
+// include/umbra/device/change_set.h for the change flags. The copies are
+// the one place a CPU device allocates through an arena of its own; why,
+// and why nowhere else, is in
+// docs/adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md.
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
-#include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,56 +37,135 @@ UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu::internal {
 
-// Memory that holds copies of arrays: each stays where it is, so that the
-// views into it stay valid, until the storage is cleared or destroyed.
+// Memory that holds copies of arrays, a monotonic arena: it allocates
+// chunks and hands out arrays from them, and frees them all at once. Each
+// array stays where it is, so that the views into it stay valid, until the
+// storage is cleared or destroyed, and starts at a multiple of
+// kBufferAlignment. A group of members an update replaces together has a
+// storage of its own (see PrototypeCopy), whose small arrays share a
+// chunk: a commit of many small prims makes about one allocation per group
+// rather than one per array. How it lays them out is in
+// src/device/cpu/copies.cc.
 class UMBRA_OWNER Storage {
  public:
+  Storage() = default;
+  Storage(const Storage&) = delete;
+  Storage& operator=(const Storage&) = delete;
+  // The chunks move with their arrays, which stay where they are; the
+  // storage moved from holds nothing, as a vector moved from is empty.
+  Storage(Storage&& other) noexcept
+      : chunks_(std::move(other.chunks_)),
+        open_(std::exchange(other.open_, {})),
+        open_size_(std::exchange(other.open_size_, 0)),
+        bytes_(std::exchange(other.bytes_, 0)) {}
+  Storage& operator=(Storage&& other) noexcept {
+    if (this != &other) {
+      chunks_ = std::move(other.chunks_);
+      open_ = std::exchange(other.open_, {});
+      open_size_ = std::exchange(other.open_size_, 0);
+      bytes_ = std::exchange(other.bytes_, 0);
+    }
+    return *this;
+  }
+  ~Storage() = default;
+
   // A copy of `values`, valid until Clear; empty, with no allocation, when
-  // `values` is. T must be one of the pools' element types.
+  // `values` is.
   template <typename T>
   [[nodiscard]] std::span<const T> Keep(std::span<const T> values)
       UMBRA_LIFETIMEBOUND {
     if (values.empty()) {
       return {};
     }
-    return Own(std::vector<T>(values.begin(), values.end()));
+    // Copied into the bytes as they are, with no value written first. A
+    // trivial copy constructor copies an object's bytes, so such elements
+    // are copied as the array's bytes, at once.
+    const std::span<T> copy = Array<T>(values.size());
+    if constexpr (std::is_trivially_copy_constructible_v<T>) {
+      std::ranges::copy(std::as_bytes(values),
+                        std::as_writable_bytes(copy).begin());
+    } else {
+      std::ranges::uninitialized_copy(values, copy);
+    }
+    return copy;
   }
 
   // A copy of `text`, valid until Clear; empty when `text` is.
   [[nodiscard]] std::string_view Keep(std::string_view text)
       UMBRA_LIFETIMEBOUND;
 
-  // `values`, which it takes, valid until Clear.
-  template <typename T>
-  [[nodiscard]] std::span<const T> Own(std::vector<T> values)
+  // The copy `copy_one` makes of each of `values`, in an array valid until
+  // Clear; empty, with no allocation, when `values` is. `copy_one` may keep
+  // the arrays its copy points to in this storage.
+  template <typename From, typename CopyOne,
+            typename T = std::invoke_result_t<const CopyOne&, const From&>>
+  [[nodiscard]] std::span<const T> KeepEach(std::span<const From> values,
+                                            const CopyOne& copy_one)
       UMBRA_LIFETIMEBOUND {
-    bytes_ += values.capacity() * sizeof(T);
-    // A vector's elements stay where they are when it moves.
-    return std::get<Pool<T>>(pools_).emplace_back(std::move(values));
+    if (values.empty()) {
+      return {};
+    }
+    const std::span<T> copies = Array<T>(values.size());
+    auto out = copies.begin();
+    for (const From& value : values) {
+      std::construct_at(std::to_address(out), copy_one(value));
+      ++out;
+    }
+    return copies;
   }
 
-  // Frees every copy: every view into the storage dangles after it.
+  // Frees every chunk: every view into the storage dangles after it.
   void Clear();
 
-  // The bytes of the arrays it holds, as allocated: those of the copies,
-  // not the pools' own bookkeeping.
+  // The bytes of the chunks it holds, as allocated, the room left in the
+  // open one included.
   [[nodiscard]] std::uint64_t bytes() const { return bytes_; }
 
  private:
-  // The arrays of one element type, each kept whole: the outer vector may
-  // move them, but their elements stay put.
-  template <typename T>
-  using Pool = std::vector<std::vector<T>>;
+  // A chunk's bytes, which no value is written to before an array is
+  // copied in, and their owner.
+  // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays): owns raw bytes.
+  // NOLINTBEGIN(modernize-avoid-c-arrays): owns raw bytes.
+  using ChunkBytes = std::byte[];
+  // NOLINTEND(modernize-avoid-c-arrays)
+  // NOLINTEND(cppcoreguidelines-avoid-c-arrays)
+  using Chunk = std::unique_ptr<ChunkBytes>;
 
-  // One pool per element type the views of render data hold.
-  std::tuple<Pool<char>, Pool<device::Float3>, Pool<device::Triangle>,
-             Pool<std::uint32_t>, Pool<std::int32_t>, Pool<float>,
-             Pool<Imath::M44d>, Pool<device::Primvar>, Pool<device::Instance>,
-             Pool<std::span<const device::Float3>>, Pool<device::MaterialId>,
-             Pool<device::MaterialNode>, Pool<device::Parameter>,
-             Pool<device::Connection>, Pool<std::string_view>,
-             Pool<device::LightId>>
-      pools_;
+  // The bytes of the first chunk it opens, and of the largest: enough for
+  // the arrays of a small prim, and a bound on the room a storage leaves
+  // unused.
+  static constexpr std::size_t kFirstChunk = 256;
+  static constexpr std::size_t kLargestChunk = std::size_t{64} << 10U;
+
+  // The bytes of an array of `count` elements of T, `count` above 0, with
+  // no element made yet. T is trivially destructible, since Clear frees
+  // the chunks without destroying what they hold.
+  template <typename T>
+  [[nodiscard]] std::span<T> Array(std::size_t count) {
+    static_assert(std::is_trivially_destructible_v<T>);
+    static_assert(alignof(T) <= device::kBufferAlignment);
+    const std::span<std::byte> bytes = Bytes(count * sizeof(T));
+    // SAFETY: Bytes gives count * sizeof(T) bytes that no other array
+    // holds, at a multiple of kBufferAlignment, which alignof(T) divides.
+    UMBRA_UNSAFE_BUFFER_BEGIN
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    return {reinterpret_cast<T*>(bytes.data()), count};
+    UMBRA_UNSAFE_BUFFER_END
+  }
+
+  // A new chunk of `size` bytes, kept until Clear.
+  std::span<std::byte> NewChunk(std::size_t size);
+
+  // `size` bytes at a multiple of kBufferAlignment, from the open chunk, a
+  // new open chunk, or a chunk of their own.
+  std::span<std::byte> Bytes(std::size_t size);
+
+  // Every chunk it allocated.
+  std::vector<Chunk> chunks_;
+  // The bytes of the open chunk no array holds yet.
+  std::span<std::byte> open_;
+  // The bytes of the open chunk; 0 before it opens one.
+  std::size_t open_size_ = 0;
   // See bytes().
   std::uint64_t bytes_ = 0;
 };
