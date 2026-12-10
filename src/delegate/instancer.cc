@@ -25,7 +25,6 @@
 
 #include "instancer.h"
 
-#include <Imath/ImathMatrix.h>
 #include <Imath/ImathQuat.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/matrix4f.h>
@@ -69,16 +68,19 @@
 #include "umbra/core/number_format.h"
 #include "umbra/core/plural.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
 namespace {
 
-// The elements of `value`, an array of one of Ts, each made a matrix by
+// The elements of `value`, an array of one of Ts, each made a transform by
 // `make`; none for a value of another type, which then places nothing.
 template <typename... Ts, typename Make>
-std::vector<Imath::M44d> Matrices(const pxr::VtValue& value, const Make& make) {
-  std::vector<Imath::M44d> matrices;
+std::vector<WorldToWorld> Matrices(const pxr::VtValue& value,
+                                   const Make& make) {
+  std::vector<WorldToWorld> matrices;
   const auto take = [&]<typename T> {
     if (!value.IsHolding<pxr::VtArray<T>>()) {
       return false;
@@ -114,7 +116,7 @@ constexpr std::array kParts = {
 
 // One part of the placement of each instance, as a transform, by instance
 // index.
-using PartTransforms = std::vector<Imath::M44d>;
+using PartTransforms = std::vector<WorldToWorld>;
 // The samples of each part, in the order of kParts.
 using PartSamples = std::array<TimedSamples<PartTransforms>, kParts.size()>;
 
@@ -157,7 +159,7 @@ PartTransforms RotationsOf(const pxr::VtValue& value,
           ++zeros;
         }
         // Imath's normalized gives the identity for a zero quaternion.
-        return quaternion.normalized().toMatrix44();
+        return WorldToWorld::FromImath(quaternion.normalized().toMatrix44());
       });
   if (zeros > 0) {
     UMBRA_LOG_WARNING(kUsd, "{}: {} zero instance {} taken as the identity",
@@ -176,20 +178,20 @@ PartTransforms TransformsOf(Part part, const pxr::VtValue& value,
   switch (part) {
     case Part::kTransforms:
       return Matrices<pxr::GfMatrix4d, pxr::GfMatrix4f>(
-          value, [](const auto& matrix) { return ImathOf(matrix); });
+          value, [](const auto& matrix) {
+            return TransformOf<math::World, math::World>(matrix);
+          });
     case Part::kScales:
       return Matrices<pxr::GfVec3f, pxr::GfVec3d, pxr::GfVec3h>(
-          value, [](const auto& scale) -> Imath::M44d {
-            return Imath::M44d().setScale(ImathOf(scale));
-          });
+          value, [](const auto& scale) { return ScaleOf<math::World>(scale); });
     case Part::kRotations:
       return RotationsOf(value, prim_id);
     case Part::kTranslations:
       break;
   }
   return Matrices<pxr::GfVec3f, pxr::GfVec3d, pxr::GfVec3h>(
-      value, [](const auto& translation) -> Imath::M44d {
-        return Imath::M44d().setTranslation(ImathOf(translation));
+      value, [](const auto& translation) {
+        return TranslationOf<math::World>(translation);
       });
 }
 
@@ -238,7 +240,7 @@ bool HasChangingCount(const PartSamples& samples) {
 
 // The transform of each instance, from the parts of its placement at one
 // time. An instance a part is too short for has the identity in it.
-std::vector<Imath::M44d> InstanceTransforms(
+PartTransforms InstanceTransforms(
     const std::array<PartTransforms, kParts.size()>& parts) {
   std::size_t count = 0;
   for (const PartTransforms& part : parts) {
@@ -246,10 +248,10 @@ std::vector<Imath::M44d> InstanceTransforms(
   }
   // Row vectors: multiplying on the right applies each part after the
   // ones before it, X, then S, R and T.
-  std::vector<Imath::M44d> transforms(count, Imath::M44d());
+  PartTransforms transforms(count, WorldToWorld());
   for (const PartTransforms& part : parts) {
     for (std::size_t i = 0; i < part.size(); ++i) {
-      transforms.at(i) *= part.at(i);
+      transforms.at(i) = transforms.at(i) * part.at(i);
     }
   }
   return transforms;
@@ -259,11 +261,11 @@ std::vector<Imath::M44d> InstanceTransforms(
 // frame: each part blended between its bracketing samples, then composed.
 // Parts are blended apart rather than the composed transform, so that a
 // rotation part turns along its arc.
-std::vector<Imath::M44d> InstanceTransformsAt(const PartSamples& samples,
-                                              double time) {
+PartTransforms InstanceTransformsAt(const PartSamples& samples, double time) {
   std::array<PartTransforms, kParts.size()> parts;
   for (std::size_t part = 0; part < kParts.size(); ++part) {
-    parts.at(part) = ValueAt(samples.at(part), time, BlendTransformArrays);
+    parts.at(part) = ValueAt(samples.at(part), time,
+                             BlendTransformArrays<math::World, math::World>);
   }
   return InstanceTransforms(parts);
 }
@@ -271,19 +273,19 @@ std::vector<Imath::M44d> InstanceTransformsAt(const PartSamples& samples,
 // The motion samples of each instance's transform: `count` equally spaced
 // over `shutter`, or one when it does not move: every instance that moves
 // gets the same count.
-std::vector<TransformMotion> InstanceMotion(const PartSamples& samples,
-                                            const host::Shutter& shutter,
-                                            std::size_t count) {
-  std::vector<TransformMotion> motion;
+std::vector<TransformMotion<math::World, math::World>> InstanceMotion(
+    const PartSamples& samples, const host::Shutter& shutter,
+    std::size_t count) {
+  std::vector<TransformMotion<math::World, math::World>> motion;
   for (std::size_t index = 0; index < count; ++index) {
-    const std::vector<Imath::M44d> transforms =
+    const PartTransforms transforms =
         InstanceTransformsAt(samples, UniformTime(shutter, index, count));
     motion.resize(std::max(motion.size(), transforms.size()));
     for (std::size_t instance = 0; instance < transforms.size(); ++instance) {
       motion.at(instance).push_back(transforms.at(instance));
     }
   }
-  for (TransformMotion& instance : motion) {
+  for (TransformMotion<math::World, math::World>& instance : motion) {
     CollapseStill(instance);
   }
   return motion;
@@ -354,8 +356,9 @@ bool HasPrimvar(const std::vector<host::Primvar>& primvars,
 
 // `inner` placed by `outer`: their transforms composed, inner × outer
 // sample by sample, and the primvars of `outer` that `inner` does not give.
-FlatInstance Compose(const FlatInstance& inner, const FlatInstance& outer) {
-  FlatInstance composed{
+FlatInstance<math::World> Compose(const FlatInstance<math::World>& inner,
+                                  const FlatInstance<math::World>& outer) {
+  FlatInstance<math::World> composed{
       .transforms = ComposeMotion(inner.transforms, outer.transforms),
       .primvars = inner.primvars,
   };
@@ -369,12 +372,13 @@ FlatInstance Compose(const FlatInstance& inner, const FlatInstance& outer) {
 
 // Every instance of `inner` placed by each of `outer`: |outer| × |inner|
 // instances, outer-major.
-std::vector<FlatInstance> Flatten(const std::vector<FlatInstance>& inner,
-                                  const std::vector<FlatInstance>& outer) {
-  std::vector<FlatInstance> flattened;
+std::vector<FlatInstance<math::World>> Flatten(
+    const std::vector<FlatInstance<math::World>>& inner,
+    const std::vector<FlatInstance<math::World>>& outer) {
+  std::vector<FlatInstance<math::World>> flattened;
   flattened.reserve(outer.size() * inner.size());
-  for (const FlatInstance& placement : outer) {
-    for (const FlatInstance& instance : inner) {
+  for (const FlatInstance<math::World>& placement : outer) {
+    for (const FlatInstance<math::World>& instance : inner) {
       flattened.push_back(Compose(instance, placement));
     }
   }
@@ -420,8 +424,9 @@ void InstancerPrim::SampleMotion(pxr::HdSceneDelegate& delegate) {
     shutter = {};
     parts = SampleParts(delegate, GetId(), shutter);
   }
-  const Imath::M44d frame = ImathOf(delegate.GetInstancerTransform(GetId()));
-  const TimedSamples<Imath::M44d> transform =
+  const WorldToWorld frame = TransformOf<math::World, math::World>(
+      delegate.GetInstancerTransform(GetId()));
+  const TimedSamples<WorldToWorld> transform =
       SampleTransform(delegate, GetId(), frame, shutter);
   // One count for the instancer's transform and all its parts, so that the
   // instances' samples line up with each other and with I.
@@ -451,8 +456,8 @@ std::size_t InstancerPrim::CountInstances() const {
   return count;
 }
 
-FlatInstance InstancerPrim::Instance(std::size_t index) const {
-  FlatInstance instance;
+FlatInstance<math::World> InstancerPrim::Instance(std::size_t index) const {
+  FlatInstance<math::World> instance;
   instance.transforms =
       index < instance_transforms_.size()
           ? ComposeMotion(instance_transforms_.at(index), transform_)
@@ -465,9 +470,9 @@ FlatInstance InstancerPrim::Instance(std::size_t index) const {
   return instance;
 }
 
-std::vector<FlatInstance> InstancerPrim::OwnInstances(
+std::vector<FlatInstance<math::World>> InstancerPrim::OwnInstances(
     const pxr::SdfPath& prototype) const {
-  std::vector<FlatInstance> instances;
+  std::vector<FlatInstance<math::World>> instances;
   if (visibility_ == Visibility::kInvisible) {
     return instances;
   }
@@ -491,48 +496,80 @@ const InstancerPrim* UMBRA_NULLABLE InstancerPrim::Parent() const {
       GetDelegate()->GetRenderIndex().GetInstancer(GetParentId()));
 }
 
-std::vector<FlatInstance> InstancerPrim::Instances(
+std::vector<FlatInstance<math::World>> InstancerPrim::Instances(
     const pxr::SdfPath& prototype) const {
-  std::vector<FlatInstance> instances = OwnInstances(prototype);
+  std::vector<FlatInstance<math::World>> instances = OwnInstances(prototype);
   // Each parent places every instance of the level below once for each of
   // its own instances of that level's instancer.
   const InstancerPrim* level = this;
   for (const InstancerPrim* parent = Parent();
        parent != nullptr && !instances.empty();
        level = parent, parent = parent->Parent()) {
-    const std::vector<FlatInstance> outer =
+    const std::vector<FlatInstance<math::World>> outer =
         parent->OwnInstances(level->GetId());
     instances = Flatten(instances, outer);
   }
   return instances;
 }
 
-Placement PlaceInstances(pxr::HdSceneDelegate& delegate,
-                         const pxr::SdfPath& prim_id,
-                         const pxr::SdfPath& instancer_id,
-                         const host::Shutter& shutter) {
-  const SampledTransform prim_to_instance =
-      SampleTransformMotion(delegate, prim_id, shutter);
-  Placement placement{.instances = {}, .outcome = prim_to_instance.outcome};
+namespace {
+
+// The instances of the prim at `prim_id` that the instancer at
+// `instancer_id` places, within the world, after syncing it and its
+// parents: one, the identity, when `instancer_id` is empty.
+std::vector<FlatInstance<math::World>> InstancesPlacing(
+    pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
+    const pxr::SdfPath& instancer_id) {
+  std::vector<FlatInstance<math::World>> instances;
   if (instancer_id.IsEmpty()) {
-    placement.instances.emplace_back();
-  } else {
-    pxr::HdRenderIndex& index = delegate.GetRenderIndex();
-    pxr::HdInstancer::_SyncInstancerAndParents(index, instancer_id);
-    // Instancers are all umbra's: the delegate creates no other.
-    if (const auto* const instancer = dynamic_cast<const InstancerPrim*>(
-            index.GetInstancer(instancer_id));
-        instancer != nullptr) {
-      placement.instances = instancer->Instances(prim_id);
-    }
+    instances.emplace_back();
+    return instances;
   }
+  pxr::HdRenderIndex& index = delegate.GetRenderIndex();
+  pxr::HdInstancer::_SyncInstancerAndParents(index, instancer_id);
+  // Instancers are all umbra's: the delegate creates no other.
+  if (const auto* const instancer =
+          dynamic_cast<const InstancerPrim*>(index.GetInstancer(instancer_id));
+      instancer != nullptr) {
+    instances = instancer->Instances(prim_id);
+  }
+  return instances;
+}
+
+}  // namespace
+
+template <typename Space>
+Placement<Space> PlaceInstances(pxr::HdSceneDelegate& delegate,
+                                const pxr::SdfPath& prim_id,
+                                const pxr::SdfPath& instancer_id,
+                                const host::Shutter& shutter) {
+  const SampledTransform<Space, math::World> prim_to_world =
+      SampleTransformMotion<Space>(delegate, prim_id, shutter);
+  Placement<Space> placement{
+      .instances = {},
+      .outcome = prim_to_world.outcome,
+  };
+  std::vector<FlatInstance<math::World>> instances =
+      InstancesPlacing(delegate, prim_id, instancer_id);
   // P, the prim's own transform, applies first: P × the instance's.
-  for (FlatInstance& instance : placement.instances) {
-    instance.transforms =
-        ComposeMotion(prim_to_instance.motion, instance.transforms);
-    CollapseStill(instance.transforms);
+  placement.instances.reserve(instances.size());
+  for (FlatInstance<math::World>& instance : instances) {
+    FlatInstance<Space>& placed =
+        placement.instances.emplace_back(FlatInstance<Space>{
+            .transforms =
+                ComposeMotion(prim_to_world.motion, instance.transforms),
+            .primvars = std::move(instance.primvars),
+        });
+    CollapseStill(placed.transforms);
   }
   return placement;
 }
+
+template Placement<math::Object> PlaceInstances<math::Object>(
+    pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
+    const pxr::SdfPath& instancer_id, const host::Shutter& shutter);
+template Placement<math::Light> PlaceInstances<math::Light>(
+    pxr::HdSceneDelegate& delegate, const pxr::SdfPath& prim_id,
+    const pxr::SdfPath& instancer_id, const host::Shutter& shutter);
 
 }  // namespace umbra::delegate::internal

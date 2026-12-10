@@ -17,7 +17,6 @@
 
 #include "camera_prim.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/range1f.h>
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -35,6 +34,7 @@
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
 #include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 #include "umbra/render/frame_statistics.h"
 
 namespace umbra::delegate::internal {
@@ -57,14 +57,19 @@ void CameraPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
   };
   // A fallback camera, which has no path, has no samples to give.
   transform_samples_ =
-      SampleTransform(*scene_delegate, GetId(), ImathOf(GetTransform()),
+      SampleTransform(*scene_delegate, GetId(), CameraToWorld(),
                       GetId().IsEmpty() ? host::Shutter{} : shutter);
   changed_ = Changed::kYes;
   CountSync(counter_, GetId());
 }
 
+math::Transformd<math::Camera, math::World> CameraPrim::CameraToWorld() const {
+  return TransformOf<math::Camera, math::World>(GetTransform());
+}
+
 host::Camera CameraPrim::Converted(
-    std::span<const Imath::M44d> camera_to_world) const {
+    std::span<const math::Transformd<math::Camera, math::World>>
+        camera_to_world) const {
   // Lengths are in scene units, the apertures and focal length too once
   // Hydra has read them: UsdGeomCamera authors those in tenths of a scene
   // unit, and usdImaging divides them by 10 as it hands them to Hydra.
@@ -99,19 +104,20 @@ host::Camera CameraPrim::Converted(
 
 void CameraPrim::Place(const host::Shutter& shutter) {
   const SampledTransform camera_to_world =
-      ResampleTransform(transform_samples_, ImathOf(GetTransform()), shutter);
+      ResampleTransform(transform_samples_, CameraToWorld(), shutter);
   motion_outcome_ = camera_to_world.outcome;
   camera_ = Converted(camera_to_world.motion);
 }
 
 host::Camera CameraPrim::Sampled(const host::Shutter& shutter) const {
   return Converted(
-      ResampleTransform(transform_samples_, ImathOf(GetTransform()), shutter)
-          .motion);
+      ResampleTransform(transform_samples_, CameraToWorld(), shutter).motion);
 }
 
 host::Camera CameraPrim::AtFrame() const {
-  const std::array<Imath::M44d, 1> at_frame{ImathOf(GetTransform())};
+  const std::array<math::Transformd<math::Camera, math::World>, 1> at_frame{
+      CameraToWorld(),
+  };
   return Converted(at_frame);
 }
 

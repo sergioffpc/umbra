@@ -16,12 +16,16 @@
 
 #include "ies_tilt.h"
 
-#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <format>
 #include <string>
 #include <string_view>
+
+#include "gf.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -65,29 +69,42 @@ TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
   EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 120.0), 0.8F);
 }
 
-// Transforms for row vectors (see include/umbra/math/transform.h): the
-// third row is the image of +Z.
-constexpr Imath::M44d kIdentity{};
+// A light's placement in the world, as the delegate samples it.
+using LightToWorld = math::Transformd<math::Light, math::World>;
+
+// The transform for row vectors whose numbers, row-major, are `numbers`
+// (see include/umbra/math/transform.h): the third row is the image of +Z.
+LightToWorld Rows(const std::array<double, 16>& numbers) {
+  return TransformOfRows<math::Light, math::World>(numbers);
+}
+
+constexpr LightToWorld kIdentity;
 
 // A rotation by 90 degrees about X: -Z turns to +Y.
-constexpr Imath::M44d kRotateXBy90{
-    1.0, 0.0,  0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
-    0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+constexpr std::array<double, 16> kRotateXBy90{
+    1.0, 0.0,  0.0, 0.0,  //
+    0.0, 0.0,  1.0, 0.0,  //
+    0.0, -1.0, 0.0, 0.0,  //
+    0.0, 0.0,  0.0, 1.0,
 };
 
 // A rotation by -90 degrees about X: -Z turns to -Y. Scaled by 2 and
 // translated, which change nothing.
-constexpr Imath::M44d kRotateXByMinus90{
-    2.0, 0.0, 0.0, 0.0, 0.0, 0.0, -2.0, 0.0,
-    0.0, 2.0, 0.0, 0.0, 5.0, 6.0, 7.0,  1.0,
+constexpr std::array<double, 16> kRotateXByMinus90{
+    2.0, 0.0, 0.0,  0.0,  //
+    0.0, 0.0, -2.0, 0.0,  //
+    0.0, 2.0, 0.0,  0.0,  //
+    5.0, 6.0, 7.0,  1.0,
 };
 
 // A rotation by 60 degrees about Y: -Z turns to (-sin 60, 0, -cos 60).
 constexpr double kCos60 = 0.5;
 constexpr double kSin60 = 0.8660254037844386;
-constexpr Imath::M44d kRotateYBy60{
-    kCos60, 0.0, -kSin60, 0.0, 0.0, 0.0, 1.0, 0.0,
-    kSin60, 0.0, kCos60,  0.0, 0.0, 0.0, 0.0, 1.0,
+constexpr std::array<double, 16> kRotateYBy60{
+    kCos60, 0.0, -kSin60, 0.0,  //
+    0.0,    0.0, 1.0,     0.0,  //
+    kSin60, 0.0, kCos60,  0.0,  //
+    0.0,    0.0, 0.0,     1.0,
 };
 
 // An unrotated light's -Z axis is the down direction of a Z-up stage.
@@ -103,20 +120,22 @@ TEST(IesInclinationTest, IsLevelForAnUnrotatedLightOnAYUpStage) {
 // Rotations whose inclination is known by hand, one of them scaled and
 // translated: the nadir is a direction, so only the rotation counts.
 TEST(IesInclinationTest, FollowsTheLightsRotation) {
-  EXPECT_NEAR(IesInclination(kRotateXBy90, UpAxis::kY), 180.0, 1e-9);
-  EXPECT_NEAR(IesInclination(kRotateXByMinus90, UpAxis::kY), 0.0, 1e-9);
-  EXPECT_NEAR(IesInclination(kRotateYBy60, UpAxis::kZ), 60.0, 1e-9);
-  EXPECT_NEAR(IesInclination(kRotateYBy60, UpAxis::kY), 90.0, 1e-9);
+  EXPECT_NEAR(IesInclination(Rows(kRotateXBy90), UpAxis::kY), 180.0, 1e-9);
+  EXPECT_NEAR(IesInclination(Rows(kRotateXByMinus90), UpAxis::kY), 0.0, 1e-9);
+  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kZ), 60.0, 1e-9);
+  EXPECT_NEAR(IesInclination(Rows(kRotateYBy60), UpAxis::kY), 90.0, 1e-9);
 }
 
 // A degenerate matrix gives 0 rather than the NaN of acos(0 / 0).
 TEST(IesInclinationTest, IsZeroWhenTheNadirHasNoLength) {
   // Flattened along Z.
-  constexpr Imath::M44d kFlat{
-      1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
-      0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+  constexpr std::array<double, 16> kFlat{
+      1.0, 0.0, 0.0, 0.0,  //
+      0.0, 1.0, 0.0, 0.0,  //
+      0.0, 0.0, 0.0, 0.0,  //
+      0.0, 0.0, 0.0, 1.0,
   };
-  EXPECT_EQ(IesInclination(kFlat, UpAxis::kY), 0.0);
+  EXPECT_EQ(IesInclination(Rows(kFlat), UpAxis::kY), 0.0);
 }
 
 // The header of a profile, before its TILT line.

@@ -20,8 +20,6 @@
 
 #include <Imath/ImathBox.h>
 #include <Imath/ImathBoxAlgo.h>
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
 
 #include <algorithm>
 #include <cmath>
@@ -37,6 +35,7 @@
 #include "umbra/device/render_data.h"
 #include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal::subdivision {
 namespace {
@@ -46,15 +45,19 @@ namespace {
 Imath::Box3d BoundsOf(std::span<const device::Float3> points) {
   Imath::Box3d box;
   for (const device::Float3& point : points) {
-    box.extendBy(Imath::V3d(point.value.ToImath()));
+    box.extendBy(math::Pointd<math::Object>(point.value).ToImath());
   }
   return box;
 }
 
-// The squared distance from `point` to `box`, in square meters: 0 inside
-// it. Squared, to compare without a square root.
-double SquaredDistance(const Imath::V3d& point, const Imath::Box3d& box) {
-  return (point - Imath::closestPointInBox(point, box)).length2();
+// The squared distance from `point` to `box`, in world space, in square
+// meters: 0 inside it. Squared, to compare without a square root.
+double SquaredDistance(const math::Pointd<math::World>& point,
+                       const Imath::Box3d& box) {
+  const math::Vectord<math::World> offset =
+      point - math::Pointd<math::World>::FromImath(
+                  Imath::closestPointInBox(point.ToImath(), box));
+  return Dot(offset, offset);
 }
 
 // Of every position of the camera in `eyes`, which isn't empty, the one
@@ -63,12 +66,14 @@ double SquaredDistance(const Imath::V3d& point, const Imath::Box3d& box) {
 // bounds of the transformed box's corners, so it may be larger than the
 // transformed points' bounds: the distance errs short, towards finer
 // dicing.
-Viewpoint ClosestEye(const Imath::Box3d& bounds,
-                     const Imath::M44d& object_to_world,
-                     std::span<const Imath::V3d> eyes, double& least) {
-  const Imath::Box3d world = Imath::affineTransform(bounds, object_to_world);
-  const auto eye =
-      std::ranges::min_element(eyes, {}, [&world](const Imath::V3d& position) {
+Viewpoint ClosestEye(
+    const Imath::Box3d& bounds,
+    const math::Transformd<math::Object, math::World>& object_to_world,
+    std::span<const math::Pointd<math::World>> eyes, double& least) {
+  const Imath::Box3d world =
+      Imath::affineTransform(bounds, object_to_world.ToImath());
+  const auto eye = std::ranges::min_element(
+      eyes, {}, [&world](const math::Pointd<math::World>& position) {
         return SquaredDistance(position, world);
       });
   least = SquaredDistance(*eye, world);
@@ -77,16 +82,18 @@ Viewpoint ClosestEye(const Imath::Box3d& bounds,
 
 }  // namespace
 
-double PixelLength(const ImageScale& scale, const Imath::V3d& eye,
-                   const Imath::V3d& from, const Imath::V3d& until) {
-  const double length = (until - from).length();
+double PixelLength(const ImageScale& scale,
+                   const math::Pointd<math::World>& eye,
+                   const math::Pointd<math::World>& from,
+                   const math::Pointd<math::World>& until) {
+  const double length = Length(until - from);
   if (scale.projection == device::Projection::kOrthographic) {
     return length * scale.pixels_per_unit;
   }
   // The nearer end, so that the segment is not underestimated; the near
   // plane, and failing that the least positive double, keep d above 0.
   const double distance = std::max({
-      std::min((from - eye).length(), (until - eye).length()),
+      std::min(Length(from - eye), Length(until - eye)),
       scale.near,
       std::numeric_limits<double>::min(),
   });
@@ -107,7 +114,7 @@ Viewpoint ClosestViewpoint(
     std::span<
         const std::span<const math::Transformd<math::Object, math::World>>>
         instances,
-    std::span<const Imath::V3d> eyes) {
+    std::span<const math::Pointd<math::World>> eyes) {
   Viewpoint closest;
   if (eyes.empty()) {
     return closest;
@@ -121,7 +128,7 @@ Viewpoint ClosestViewpoint(
        instances | std::views::join) {
     double squared = 0.0;
     const Viewpoint viewpoint =
-        ClosestEye(bounds, object_to_world.ToImath(), eyes, squared);
+        ClosestEye(bounds, object_to_world, eyes, squared);
     if (squared < least) {
       least = squared;
       closest = viewpoint;
@@ -186,7 +193,8 @@ DicingView DicingViewOf(const host::Camera& camera,
   };
   for (const math::Transformd<math::Camera, math::World>& camera_to_world :
        camera.camera_to_world) {
-    view.eyes.push_back(camera_to_world.ToImath().translation());
+    // Where it carries the camera's origin, the eye.
+    view.eyes.push_back(camera_to_world(math::Pointd<math::Camera>()));
   }
   return view;
 }

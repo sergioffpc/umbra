@@ -23,38 +23,39 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
+#include <array>
 #include <span>
 
+#include "gf.h"
 #include "host_copy.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
 #include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::delegate::internal {
 
-// The motion samples of a transform in the stage's units converted to
-// meters, one for one: the translation of each, the first three numbers of
-// its last row, is multiplied by `meters_per_unit` (k above), and its
-// linear part and last column are kept, so it maps points in meters to
-// points in meters, typed as a transform from `Space` to the world.
-// Allocates the copy it returns; the delegate calls it in
-// the sync, never in the render's hot path.
+// The motion samples of a transform from `Space` to the world in the
+// stage's units converted to meters, one for one: the translation of each,
+// the first three numbers of its last row, is multiplied by
+// `meters_per_unit` (k above), and its linear part and last column are
+// kept, so it maps points in meters to points in meters. Allocates the copy
+// it returns; the delegate calls it in the sync, never in the render's hot
+// path.
 template <typename Space>
 [[nodiscard]] host::HostBuffer<math::Transformd<Space, math::World>>
-TransformsInMeters(std::span<const Imath::M44d> transforms,
-                   double meters_per_unit) {
+TransformsInMeters(
+    std::span<const math::Transformd<Space, math::World>> transforms,
+    double meters_per_unit) {
   host::HostBuffer<math::Transformd<Space, math::World>> converted;
   converted.reserve(transforms.size());
-  for (Imath::M44d transform : transforms) {
-    for (double& component :
-         std::span(std::span(transform.x).back()).first<3>()) {
+  for (const math::Transformd<Space, math::World>& transform : transforms) {
+    std::array<double, 16> numbers = math::RowMajor<double>(transform);
+    for (double& component : std::span(numbers).subspan<12, 3>()) {
       component *= meters_per_unit;
     }
-    converted.push_back(
-        math::Transformd<Space, math::World>::FromImath(transform));
+    converted.push_back(TransformOfRows<Space, math::World>(numbers));
   }
   return converted;
 }

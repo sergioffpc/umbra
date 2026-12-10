@@ -24,7 +24,6 @@
 
 #include "mesh.h"
 
-#include <Imath/ImathVec.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
 #include <pxr/base/vt/types.h>
@@ -236,14 +235,15 @@ HostBuffer<host::Float3> InMeters(const pxr::VtVec3fArray& source,
 }
 
 // `source`, points of a motion sample in the stage's units, in meters.
-HostBuffer<host::Float3> InMeters(std::span<const Imath::V3f> source,
-                                  double meters_per_unit) {
+HostBuffer<host::Float3> InMeters(
+    std::span<const math::Pointf<math::Object>> source,
+    double meters_per_unit) {
   const auto scale = static_cast<float>(meters_per_unit);
   HostBuffer<host::Float3> points;
   points.reserve(source.size());
-  for (const Imath::V3f& point : source) {
+  for (const math::Pointf<math::Object>& point : source) {
     points.push_back({
-        .value = math::Pointf<math::Object>::FromImath(point * scale),
+        .value = {point.x() * scale, point.y() * scale, point.z() * scale},
         .padding = 0.0F,
     });
   }
@@ -255,22 +255,23 @@ HostBuffer<host::Float3> InMeters(std::span<const Imath::V3f> source,
 // from `points` at one time.
 host::Primvar SmoothNormals(const HostBuffer<host::Float3>& points,
                             const HostBuffer<host::Triangle>& triangles) {
-  std::vector<Imath::V3f> sums(points.size(), Imath::V3f(0.0F));
+  // Sums of normals, not normalized yet: vectors.
+  std::vector<math::Vectorf<math::Object>> sums(points.size());
   for (const auto& [first, second, third] : triangles) {
-    const Imath::V3f origin = points.at(first).value.ToImath();
+    const math::Pointf<math::Object>& origin = points.at(first).value;
     // Not normalized: its length, twice the triangle's area, is the weight.
-    const Imath::V3f normal =
-        (points.at(second).value.ToImath() - origin)
-            .cross(points.at(third).value.ToImath() - origin);
+    const math::Vectorf<math::Object> normal = Cross(
+        points.at(second).value - origin, points.at(third).value - origin);
     for (const std::uint32_t vertex : {first, second, third}) {
-      sums.at(vertex) += normal;
+      sums.at(vertex) = sums.at(vertex) + normal;
     }
   }
   HostBuffer<float> numbers;
   numbers.reserve(sums.size() * 3);
-  for (const Imath::V3f& sum : sums) {
-    const Imath::V3f normal = sum.normalized();
-    numbers.insert(numbers.end(), {normal.x, normal.y, normal.z});
+  for (const math::Vectorf<math::Object>& sum : sums) {
+    const math::Vectorf<math::Object> normal =
+        math::Normalf<math::Object>::Along(sum).AsVector();
+    numbers.insert(numbers.end(), {normal.x(), normal.y(), normal.z()});
   }
   return {
       .name = "normals",
@@ -383,10 +384,11 @@ std::expected<HostBuffer<host::Float3>, std::string> PointsInMeters(
 }
 
 std::vector<HostBuffer<host::Float3>> MotionInMeters(
-    std::span<const std::vector<Imath::V3f>> motion, double meters_per_unit) {
+    std::span<const std::vector<math::Pointf<math::Object>>> motion,
+    double meters_per_unit) {
   std::vector<HostBuffer<host::Float3>> samples;
   samples.reserve(motion.size());
-  for (const std::vector<Imath::V3f>& sample : motion) {
+  for (const std::vector<math::Pointf<math::Object>>& sample : motion) {
     samples.push_back(InMeters(sample, meters_per_unit));
   }
   return samples;
@@ -429,7 +431,8 @@ std::expected<ConvertedMesh, std::string> ConvertMesh(const SourceMesh& source,
 }
 
 std::expected<std::vector<HostBuffer<host::Float3>>, std::string> ConvertPoints(
-    const pxr::VtValue& points, std::span<const std::vector<Imath::V3f>> motion,
+    const pxr::VtValue& points,
+    std::span<const std::vector<math::Pointf<math::Object>>> motion,
     double meters_per_unit) {
   if (!motion.empty()) {
     return MotionInMeters(motion, meters_per_unit);

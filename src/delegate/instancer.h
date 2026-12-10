@@ -38,6 +38,15 @@
 // the nesting into one level, each flat instance with its composed
 // transform, since devices take one level of instances.
 //
+// In which space. P places the prim's object, or its light, in the world,
+// as Hydra gives it: a transform from the object's space to the world. Mᵢ,
+// I and those of the instancers above then move what P placed, as many
+// times as there are instances, without leaving the world: the spaces
+// between them are no coordinate space a value is ever in
+// (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md), so
+// each is typed from the world to the world, and the composition ends in a
+// transform from the object's space to the world.
+//
 // Each of these transforms may move within the shutter, and they are
 // composed motion sample by motion sample: see src/delegate/motion.h. An
 // instance's own primvars take the place of its prototype's of the same
@@ -46,7 +55,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/imaging/hd/changeTracker.h>
 #include <pxr/imaging/hd/instancer.h>
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -65,6 +73,8 @@
 #include "motion_samples.h"
 #include "sync_counter.h"
 #include "umbra/core/safety.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -72,11 +82,20 @@ namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
 
-// An instance of a prototype, through every level of instancing above it.
+// A transform within the world: an instancer's, an instance's, or a part
+// of an instance's placement (see "In which space" above).
+using WorldToWorld = math::Transformd<math::World, math::World>;
+
+// An instance of a prototype, through every level of instancing above it,
+// placing what is in `From`: the world, for an instancer's instances, or
+// the prim's own space once its transform P is composed in.
+template <typename From>
 struct FlatInstance {
-  // The instance-to-world transform, in scene units, for row vectors, one
-  // per motion sample: those of the instancers, composed.
-  TransformMotion transforms{Imath::M44d()};
+  // In scene units, one per motion sample: those of the instancers,
+  // composed.
+  TransformMotion<From, math::World> transforms{
+      math::Transformd<From, math::World>(),
+  };
   // Its own primvars, one value each: the innermost instancer's first.
   std::vector<host::Primvar> primvars;
 };
@@ -98,7 +117,7 @@ class InstancerPrim final : public pxr::HdInstancer {
   // The instances it places of `prototype`, an rprim or an instancer,
   // flattened through its parents: one for each instance of each parent.
   // None when it or a parent is invisible.
-  [[nodiscard]] std::vector<FlatInstance> Instances(
+  [[nodiscard]] std::vector<FlatInstance<math::World>> Instances(
       const pxr::SdfPath& prototype) const;
 
   // Whether Hydra synced it: whether an rprim it places was synced. Hydra
@@ -121,10 +140,10 @@ class InstancerPrim final : public pxr::HdInstancer {
   // The instance at `index`, of this level alone, in its parent's space:
   // Mᵢ · I, and its primvars at `index`. Only I when its placement primvars
   // are too short for `index`.
-  [[nodiscard]] FlatInstance Instance(std::size_t index) const;
+  [[nodiscard]] FlatInstance<math::World> Instance(std::size_t index) const;
   // The instances of this level alone of `prototype`, in its parent's space,
   // by Hydra's instance indices; none when it is invisible.
-  [[nodiscard]] std::vector<FlatInstance> OwnInstances(
+  [[nodiscard]] std::vector<FlatInstance<math::World>> OwnInstances(
       const pxr::SdfPath& prototype) const;
   // The instancer that places it, or none at the top level.
   [[nodiscard]] const InstancerPrim* UMBRA_NULLABLE Parent() const;
@@ -143,35 +162,39 @@ class InstancerPrim final : public pxr::HdInstancer {
   Visibility visibility_ = Visibility::kVisible;
   // See motion_outcome().
   MotionOutcome motion_outcome_ = MotionOutcome::kSampled;
-  // I: its own transform, instancer-to-parent, in scene units, one per
-  // motion sample.
-  TransformMotion transform_{Imath::M44d()};
-  // Mᵢ: the transform of each instance, in the instancer's space, by index,
-  // one per motion sample, in scene units.
-  std::vector<TransformMotion> instance_transforms_;
+  // I: its own transform, which places its instances in its parent's
+  // instances or in the world, in scene units, one per motion sample.
+  TransformMotion<math::World, math::World> transform_{WorldToWorld()};
+  // Mᵢ: the transform of each instance, by index, one per motion sample, in
+  // scene units.
+  std::vector<TransformMotion<math::World, math::World>> instance_transforms_;
   // The primvars given per instance, every instance's value in each, by
   // instance index; the placement primvars are not among them.
   std::vector<host::Primvar> primvars_;
 };
 
-// The instances of a prim, and what sampling did with its own transform.
+// The instances of a prim whose own space is `Space`, and what sampling did
+// with its own transform.
+template <typename Space>
 struct Placement {
-  // Prim-to-world, in scene units; one when not instanced.
-  std::vector<FlatInstance> instances;
+  // In scene units; one when not instanced.
+  std::vector<FlatInstance<Space>> instances;
   // What sampling the prim's own transform P did.
   MotionOutcome outcome = MotionOutcome::kSampled;
 };
 
-// The instances of the prim at `prim_id`, those the instancer at
-// `instancer_id` places, or one of its own when `instancer_id` is empty, each
-// with its prim-to-world transform, in scene units, sampled over `shutter`
-// (one sample when it does not move), and its own primvars. None when the
-// instancer or a parent is invisible. Syncs the instancer and its parents
-// first.
-[[nodiscard]] Placement PlaceInstances(pxr::HdSceneDelegate& delegate,
-                                       const pxr::SdfPath& prim_id,
-                                       const pxr::SdfPath& instancer_id,
-                                       const host::Shutter& shutter);
+// The instances of the prim at `prim_id`, whose own space is `Space`, those
+// the instancer at `instancer_id` places, or one of its own when
+// `instancer_id` is empty, each with its transform into the world, in scene
+// units, sampled over `shutter` (one sample when it does not move), and its
+// own primvars. None when the instancer or a parent is invisible. Syncs the
+// instancer and its parents first. Defined for a mesh's object and a
+// light.
+template <typename Space>
+[[nodiscard]] Placement<Space> PlaceInstances(pxr::HdSceneDelegate& delegate,
+                                              const pxr::SdfPath& prim_id,
+                                              const pxr::SdfPath& instancer_id,
+                                              const host::Shutter& shutter);
 
 // Whether the host copies of instances keep their primvars: a mesh's do,
 // for its materials; a light's do not, having no material to read them.
@@ -182,11 +205,11 @@ enum class KeepPrimvars : std::uint8_t { kNo, kYes };
 // their primvars when `primvars` is kYes.
 template <typename Space>
 [[nodiscard]] std::vector<host::Placement<Space>> HostInstances(
-    std::span<const FlatInstance> instances, double meters_per_unit,
+    std::span<const FlatInstance<Space>> instances, double meters_per_unit,
     KeepPrimvars primvars) {
   std::vector<host::Placement<Space>> converted;
   converted.reserve(instances.size());
-  for (const FlatInstance& instance : instances) {
+  for (const FlatInstance<Space>& instance : instances) {
     converted.push_back({
         .to_world =
             TransformsInMeters<Space>(instance.transforms, meters_per_unit),

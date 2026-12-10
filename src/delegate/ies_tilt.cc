@@ -29,9 +29,6 @@
 
 #include "ies_tilt.h"
 
-#include <Imath/ImathMatrix.h>
-#include <Imath/ImathVec.h>
-
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -50,6 +47,10 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 namespace umbra::delegate::internal {
 namespace {
@@ -290,16 +291,18 @@ std::expected<IesTilt, std::string> ParseIesTiltFile(std::string_view text) {
   return ParseData(text, Rest::kNothing);
 }
 
-double IesInclination(const Imath::M44d& light_to_world, UpAxis up_axis) {
-  // The nadir, -Z, in world space.
-  Imath::V3d nadir(0.0);
-  light_to_world.multDirMatrix(Imath::V3d(0.0, 0.0, -1.0), nadir);
-  const double length = nadir.length();
+double IesInclination(
+    const math::Transformd<math::Light, math::World>& light_to_world,
+    UpAxis up_axis) {
+  // The nadir, -Z, a vector: the translation does not move it.
+  const math::Vectord<math::World> nadir =
+      light_to_world(math::Vectord<math::Light>(0.0, 0.0, -1.0));
+  const double length = Length(nadir);
   if (!(length > 0.0)) {
     return 0.0;
   }
   // The nadir's component along the down direction.
-  const double down = -(up_axis == UpAxis::kY ? nadir.y : nadir.z);
+  const double down = -(up_axis == UpAxis::kY ? nadir.y() : nadir.z());
   // Clamped, since rounding may push the cosine just beyond ±1, where acos
   // is NaN.
   const double cosine = std::clamp(down / length, -1.0, 1.0);

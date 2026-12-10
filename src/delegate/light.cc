@@ -29,7 +29,6 @@
 
 #include "light.h"
 
-#include <Imath/ImathMatrix.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/token.h>
@@ -331,14 +330,15 @@ host::Light::Dome Reader::Dome() {
       .texture = Texture(),
       .format = DomeFormat(
           params_->Get(pxr::HdLightTokens->textureFormat, pxr::TfToken())),
-      .orientation = Imath::M44d(),
+      .orientation = {},
       .portals = {},
   };
   // A DomeLight_1 aligns its pole as its poleAxis says, with the stage's
   // up axis for "scene"; a DomeLight's pole is +Y.
   const pxr::VtValue offset = params_->Value(pxr::HdLightTokens->domeOffset);
   if (offset.IsHolding<pxr::GfMatrix4d>()) {
-    dome.orientation = ImathOf(offset.UncheckedGet<pxr::GfMatrix4d>());
+    dome.orientation = TransformOf<math::Light, math::Light>(
+        offset.UncheckedGet<pxr::GfMatrix4d>());
   }
   return dome;
 }
@@ -510,7 +510,7 @@ namespace {
 // light whose IES profile is `profile`, on a stage whose up axis is
 // `up_axis`: 1 for each when the profile has no TILT data.
 host::HostBuffer<float> TiltFactors(
-    std::span<const FlatInstance> instances,
+    std::span<const FlatInstance<math::Light>> instances,
     const std::optional<host::IesProfile>& profile,
     const host::Shutter& shutter, UpAxis up_axis) {
   host::HostBuffer<float> factors;
@@ -522,7 +522,7 @@ host::HostBuffer<float> TiltFactors(
   // profile's tilt factor scales the instance's emission for the whole
   // shutter.
   factors.reserve(instances.size());
-  for (const FlatInstance& instance : instances) {
+  for (const FlatInstance<math::Light>& instance : instances) {
     factors.push_back(IesTiltFactor(
         *profile->tilt,
         IesInclination(TransformAtFrame(instance.transforms, shutter),
@@ -677,8 +677,8 @@ void LightPrim::Place(const host::Shutter& shutter,
   if (state_ != LightState::kConverted) {
     return;
   }
-  const Placement placement =
-      PlaceInstances(*delegate_, GetId(), GetInstancerId(), shutter);
+  const Placement<math::Light> placement = PlaceInstances<math::Light>(
+      *delegate_, GetId(), GetInstancerId(), shutter);
   motion_outcome_ = placement.outcome;
   instance_count_ = placement.instances.size();
   // A light's instances carry no primvars: nothing on a light reads them.
