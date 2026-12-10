@@ -74,23 +74,15 @@
 #pragma once
 
 #include <pxr/base/tf/token.h>
-#include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialNetworkInterface.h>
-#include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/pxr.h>
-#include <pxr/usd/sdf/assetPath.h>
 #include <pxr/usd/sdf/path.h>
 
-#include <cstdint>
 #include <expected>
-#include <optional>
-#include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include "host_copy.h"
-#include "sync_counter.h"
 #include "umbra/core/error.h"
 #include "umbra/core/safety.h"
 
@@ -99,28 +91,6 @@ UMBRA_ASSUME_NONNULL_BEGIN
 namespace umbra::delegate::internal {
 
 namespace pxr = PXR_NS;
-
-// The color space of a USD color that authors none: scene-linear Rec.709,
-// by its name in OpenColorIO's CG config, as USD assumes of an untagged
-// color.
-inline constexpr std::string_view kDefaultColorSpace = "lin_rec709_scene";
-
-// Converts `rgb`, RGB triples one after another, in place into ACEScg from
-// the color space `color_space`, kDefaultColorSpace when empty. Fails as
-// ext::ocio::ConvertToAcescg does.
-[[nodiscard]] std::expected<void, core::Error> ConvertColorToAcescg(
-    const pxr::TfToken& color_space, std::span<float> rgb);
-
-// The primvar a prim's display color is: a color3f per prim, face or
-// vertex, in the color space its colorSpace metadata names.
-inline constexpr std::string_view kDisplayColor = "displayColor";
-
-// The names of umbra's own materials, which no prim path can be, since a
-// path starts with '/': the keys they are held by in the ledger.
-// The key of the fallback material (see FallbackMaterial).
-inline constexpr std::string_view kFallbackMaterial = "fallback";
-// The key of the display color material (see DisplayColorMaterial).
-inline constexpr std::string_view kDisplayColorMaterial = "displayColor";
 
 // A texture whose file does not resolve: its node renders its fallback.
 struct UnresolvedTexture {
@@ -159,49 +129,6 @@ struct TranslatedMaterial {
 [[nodiscard]] std::expected<TranslatedMaterial, core::Error> TranslateMaterial(
     const pxr::HdMaterialNetworkInterface& network);
 
-// A Material prim, synced: its network for MaterialX or the universal
-// render context, translated.
-class MaterialPrim final : public pxr::HdMaterial {
- public:
-  // Counts its sync into `counter`, unless it is a fallback prim.
-  MaterialPrim(const pxr::SdfPath& prim_id,
-               SyncCounter* UMBRA_NULLABLE counter);
-
-  // Every bit: a material translates its whole network at each sync.
-  [[nodiscard]] pxr::HdDirtyBits GetInitialDirtyBitsMask() const override;
-  // Translates its network (HdSprim's contract), unless it is a fallback
-  // prim.
-  void Sync(pxr::HdSceneDelegate* scene_delegate,
-            pxr::HdRenderParam* UMBRA_NULLABLE render_param,
-            pxr::HdDirtyBits* dirty_bits) override;
-
-  // Its translation once synced, or the error that stops the render.
-  [[nodiscard]] const std::expected<TranslatedMaterial, core::Error>&
-  translation() const UMBRA_LIFETIMEBOUND {
-    return translation_;
-  }
-  // Its network, its host copy, when it translates; none otherwise.
-  [[nodiscard]] const host::MaterialNetwork* UMBRA_NULLABLE
-  network() const UMBRA_LIFETIMEBOUND;
-  // Whether it synced since its host copy was last committed.
-  [[nodiscard]] bool IsChanged() const { return changed_ == Changed::kYes; }
-  // Frees its host copy, once committed: it is then as before its sync.
-  void FreeHostCopy();
-
- private:
-  // Whether it synced since its host copy was last committed: the commit
-  // takes only the materials that did.
-  enum class Changed : std::uint8_t { kNo, kYes };
-
-  // Where it counts its syncs; null for a fallback prim, which translates
-  // nothing.
-  SyncCounter* UMBRA_NULLABLE counter_;
-  // See Changed.
-  Changed changed_ = Changed::kNo;
-  // See translation(): "not synced" before a sync and after the commit.
-  std::expected<TranslatedMaterial, core::Error> translation_;
-};
-
 // The render contexts of the material networks umbra takes, the first
 // authored chosen: MaterialX ("mtlx"), then the universal one, where
 // UsdPreviewSurface networks are.
@@ -210,44 +137,6 @@ class MaterialPrim final : public pxr::HdMaterial {
 // The shader source types umbra takes, in the order Hydra prefers them for
 // a shader that has several: MaterialX ("mtlx"), then OSL.
 [[nodiscard]] const pxr::TfTokenVector& ShaderSourceTypes();
-
-// The fallback material: an 18% gray diffuse, Lambert's BRDF of albedo
-// 0.18 in ACEScg (MaterialX's Oren-Nayar at roughness 0) into a surface.
-[[nodiscard]] host::MaterialNetwork FallbackMaterial();
-
-// The material of meshes without one that have a display color: a
-// UsdPreviewSurface whose diffuseColor is their displayColor primvar, 18%
-// gray where it has none. The primvar is converted into ACEScg at the
-// mesh's sync (see ConvertDisplayColor).
-[[nodiscard]] host::MaterialNetwork DisplayColorMaterial();
-
-// The absolute file `asset` resolves to, through Ar, or none when it does
-// not resolve. Fails with kInvalidArgument, naming `owner`, when it is
-// inside a package (.usdz), which is not a file.
-[[nodiscard]] std::expected<std::optional<std::string>, core::Error>
-ResolveAsset(const pxr::SdfAssetPath& asset, const pxr::SdfPath& owner);
-
-// Whether the texels of `file` are sRGB, by USD's convention: as its
-// metadata says, or else when it is 8-bit with 3 or 4 channels. The first
-// tile of a UDIM set tells. Opens the file's header, so it is not cheap;
-// false when the file does not open.
-[[nodiscard]] bool IsSrgb(const std::string& file);
-
-// The color space of the texels of the texture `file`, by its name in the
-// OpenColorIO config: `authored`, else `fallback`. auto becomes sRGB or
-// raw, as the file tells. Fails with why when the config has no such color
-// space.
-[[nodiscard]] std::expected<std::string, std::string> TextureColorSpace(
-    const pxr::TfToken& authored, const std::string& file,
-    std::string_view fallback);
-
-// Converts the displayColor of `primvars`, those of the prim at `prim_id`,
-// if any, into ACEScg from the color space Hydra gives it,
-// kDefaultColorSpace when none; drops it, with a warning, when it does not
-// convert.
-void ConvertDisplayColor(pxr::HdSceneDelegate& delegate,
-                         const pxr::SdfPath& prim_id,
-                         std::vector<host::Primvar>& primvars);
 
 }  // namespace umbra::delegate::internal
 

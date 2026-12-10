@@ -110,7 +110,7 @@
 #include "ies_tilt.h"
 #include "ledger.h"
 #include "light.h"
-#include "material.h"
+#include "material_prim.h"
 #include "render_task.h"
 #include "sync_counter.h"
 #include "sync_lines.h"

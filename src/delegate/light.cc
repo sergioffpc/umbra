@@ -61,12 +61,13 @@
 #include <variant>
 #include <vector>
 
+#include "asset.h"
+#include "color_space.h"
 #include "gf.h"
 #include "host_copy.h"
 #include "ies_profile.h"
 #include "ies_tilt.h"
 #include "instancer.h"
-#include "material.h"
 #include "motion.h"
 #include "scene_index.h"
 #include "sync_counter.h"

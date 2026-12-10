@@ -104,6 +104,7 @@
 #include "instancer.h"
 #include "light.h"
 #include "material.h"
+#include "material_prim.h"
 #include "mesh_prim.h"             // IWYU pragma: export
 #include "render_settings_prim.h"  // IWYU pragma: export
 #include "sync_counter.h"

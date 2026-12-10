@@ -33,6 +33,8 @@
 #include "hydra.h"
 #include "ledger.h"
 #include "material.h"
+#include "material_prim.h"
+#include "own_materials.h"
 #include "umbra/core/plural.h"
 #include "umbra/device/render_data.h"
 
