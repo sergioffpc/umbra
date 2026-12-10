@@ -20,6 +20,8 @@ from checks import git
 from checks import report
 from checks import sources
 
+# The rule that names the formatting's failures.
+RULE = "formatting"
 TOOLS = ("clang-format", "git-clang-format", "pyink", "isort")
 # The C++ suffixes as git-clang-format matches them: by the last extension,
 # so ".cc.in" becomes "in". Without the list it also formats its defaults,
@@ -98,7 +100,10 @@ def check_files(paths: Sequence[str]) -> int:
             ("Python", ["pyink", "--check", "--diff", "--quiet", *python]),
         ]
     errors = [
-        f"{kind} sources are not formatted (run python3 -m forge format)"
+        report.Failure(
+            RULE,
+            f"{kind} sources are not formatted (run python3 -m forge format)",
+        )
         for kind, command in checks
         if git.call(command).returncode
     ]
@@ -109,19 +114,20 @@ def check_python(
     path: str,
     text: str,
     remedy: str = "run python3 -m forge format",
-    label: str | None = None,
-) -> list[str]:
+    line: int | None = None,
+) -> list[report.Failure]:
     """Checks that Python source is formatted, without changing any file.
 
     Args:
         path: An existing file, relative to the repository root; it selects
             the configuration (isort skips files that do not exist).
         text: The content to check.
-        remedy: How to fix the content, appended to each error.
-        label: What the messages call the content; ``path`` when None.
+        remedy: How to fix the content, appended to each message.
+        line: The line of the file where the content starts, when it is
+            embedded in it; None when it is the whole file.
 
     Returns:
-        The human-readable errors; empty when the content is formatted.
+        The failures; empty when the content is formatted.
     """
     checks = (
         (
@@ -142,7 +148,7 @@ def check_python(
         ),
     )
     return [
-        f"{label or path}: {problem} ({remedy})"
+        report.Failure(RULE, f"{problem} ({remedy})", path, line)
         for problem, command in checks
         if git.call(command, stdin=text).returncode
     ]
@@ -172,10 +178,13 @@ def check_staged_cpp() -> int:
     print(output, file=sys.stderr)
     return report.fail(
         "staged C++ changes are not formatted",
-        [
-            "run python3 -m forge format (or git clang-format) and stage the"
-            " result"
-        ],
+        report.messages(
+            RULE,
+            [
+                "run python3 -m forge format (or git clang-format) and stage"
+                " the result"
+            ],
+        ),
     )
 
 

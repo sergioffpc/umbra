@@ -57,10 +57,14 @@ def main() -> int:
     if missing:
         return report.fail(
             "cannot check the staged files",
-            [
-                "not found on PATH: " + ", ".join(missing),
-                "commit from the devcontainer, the only supported environment",
-            ],
+            report.messages(
+                "pre-commit",
+                [
+                    "not found on PATH: " + ", ".join(missing),
+                    "commit from the devcontainer, the only supported"
+                    " environment",
+                ],
+            ),
         )
     status = formatting.check_staged_cpp()
     status = formatting.check_staged_python(staged) or status

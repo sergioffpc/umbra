@@ -47,7 +47,9 @@ def rule_files() -> list[pathlib.Path]:
     return sorted(RULES_DIR.glob("umbra-*.query"))
 
 
-def query(translation_unit: str, build_dir: pathlib.Path) -> tuple[str, str]:
+def query(
+    translation_unit: str, build_dir: pathlib.Path
+) -> tuple[str, report.Failure | None]:
     """Runs every rule over one translation unit.
 
     Args:
@@ -55,19 +57,21 @@ def query(translation_unit: str, build_dir: pathlib.Path) -> tuple[str, str]:
         build_dir: The build tree holding compile_commands.json.
 
     Returns:
-        clang-query's standard output, and an error message when it failed
-        (empty otherwise).
+        clang-query's standard output, and the failure of the run when it
+        failed (None otherwise).
     """
     files = [arg for path in rule_files() for arg in ("-f", str(path))]
     result = git.call(
         ["clang-query", "-p", str(build_dir), *files, translation_unit],
         capture=True,
     )
-    error = ""
+    error = None
     if result.returncode:
-        error = (
-            f"{translation_unit}: clang-query exited with status "
-            f"{result.returncode}: {result.stderr.strip()}"
+        error = report.Failure(
+            "clang-query",
+            f"clang-query exited with status {result.returncode}: "
+            f"{result.stderr.strip()}",
+            translation_unit,
         )
     return result.stdout, error
 
@@ -98,25 +102,28 @@ def is_suppressed(path: str, line: int, rule: str) -> bool:
     return nolint.suppresses(current, previous, rule)
 
 
-def violations(output: str) -> set[str]:
+def violations(output: str) -> set[report.Failure]:
     """Returns the unsuppressed matches in umbra's code of clang-query output.
 
     Args:
         output: clang-query's standard output.
 
     Returns:
-        One ``path:line:column: message [rule]`` error per match.
+        One failure per match, whose prose reads
+        ``path:line:column: message [rule]``.
     """
     errors = set()
     for match in MATCH.finditer(output):
         path = own_path(match.group("file"))
         line = int(match.group("line"))
         rule = match.group("rule")
-        column = match.group("column")
+        column = int(match.group("column"))
         if path is None or is_suppressed(path, line, rule):
             continue
         message = MESSAGES.get(rule, "matched")
-        errors.add(f"{path}:{line}:{column}: {message} [{rule}]")
+        errors.add(
+            report.Failure(rule, message, path, line, column, tagged=True)
+        )
     return errors
 
 
@@ -130,7 +137,7 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
     Returns:
         The process exit status: 0 when no rule matches, 1 otherwise.
     """
-    errors: set[str] = set()
+    errors: set[report.Failure] = set()
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for output, error in pool.map(
             lambda tu: query(tu, build_dir), translation_units
@@ -138,7 +145,7 @@ def run(translation_units: Sequence[str], build_dir: pathlib.Path) -> int:
             errors |= violations(output)
             if error:
                 errors.add(error)
-    return report.fail("clang-query rules violated", sorted(errors))
+    return report.fail("clang-query rules violated", sorted(errors, key=str))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

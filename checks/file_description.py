@@ -11,13 +11,17 @@ only that the block is there, never what it says: review judges that.
 The scope is umbra's own C++: ``src/``, ``include/``, ``apps/umbra/``,
 ``tests/`` and ``benchmarks/``; ``apps/penumbra/`` is Python.
 
-Usage: python3 -m checks.file_description [--staged] [PATH...]
+Usage: python3 -m checks.file_description [--staged] [--json FILE] [PATH...]
 """
 
 from collections.abc import Sequence
 import sys
 
+from checks import report
 from checks import sources
+
+# The rule that names this validator's failures.
+RULE = "file_description"
 
 SCOPE = ("src/", "include/", "apps/umbra/", "tests/", "benchmarks/")
 SPDX = "SPDX-License-Identifier:"
@@ -45,7 +49,7 @@ def header_comment(text: str) -> list[str]:
     return lines
 
 
-def validate(path: str, text: str) -> list[str]:
+def validate(path: str, text: str) -> list[report.Failure]:
     """Validates that a file opens with a description block.
 
     Args:
@@ -53,11 +57,16 @@ def validate(path: str, text: str) -> list[str]:
         text: The content of the file.
 
     Returns:
-        The human-readable errors; empty when the block is present.
+        The failures; empty when the block is present.
     """
     error = [
-        f"{path}:1: no description block after the SPDX header: continue "
-        "its comment with a bare '//' line, then the file's description"
+        report.Failure(
+            RULE,
+            "no description block after the SPDX header: continue its comment "
+            "with a bare '//' line, then the file's description",
+            path,
+            1,
+        )
     ]
     comment = header_comment(text)
     spdx = next(

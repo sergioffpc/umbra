@@ -30,7 +30,13 @@ The compilation database is this module's: it comes from the debug preset,
 which ``run`` configures (``cmake --preset debug``) so the database is
 current. Another build tree given with -p must already have one.
 
-Usage: python3 -m checks.lint [-p BUILD_DIR] [--since BASE | PATH...]
+Each tool prints its findings as it always does, and they are read back from
+its output as failures (see ``checks.report``): a clang-tidy diagnostic's rule
+is its check, a pylint message's its symbol, an actionlint error's its rule.
+With --json FILE they are also written as JSON records.
+
+Usage: python3 -m checks.lint [-p BUILD_DIR] [--json FILE]
+                              [--since BASE | PATH...]
 """
 
 import argparse
@@ -80,6 +86,30 @@ WIDE_PATHS = (
     "checks/lint.py",
 )
 BUILD_FILE = "CMakeLists.txt"
+
+# The rule of the failures of the lint itself: a tool or a compilation
+# database that is missing.
+RULE = "lint"
+# A clang-tidy diagnostic: ``file:line:column: error: message [checks]``,
+# where the checks are the check's name and, under WarningsAsErrors,
+# ``-warnings-as-errors``.
+CLANG_TIDY = re.compile(
+    r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
+    r"(?:warning|error): (?P<message>.*?)(?: \[(?P<rule>[^\]\s]+)\])?$",
+    re.MULTILINE,
+)
+# A pylint message: ``file:line:column: C0114: message (symbol)``.
+PYLINT = re.compile(
+    r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
+    r"[A-Z]\d+: (?P<message>.*) \((?P<rule>[a-z0-9-]+)\)$",
+    re.MULTILINE,
+)
+# An actionlint error: ``file:line:column: message [rule]``.
+ACTIONLINT = re.compile(
+    r"^(?P<file>[^\s:][^:\n]*):(?P<line>\d+):(?P<column>\d+): "
+    r"(?P<message>.*) \[(?P<rule>[a-z0-9-]+)\]$",
+    re.MULTILINE,
+)
 
 TOOLS = (
     "cmake",
@@ -158,6 +188,38 @@ def prepare_clang_tidy_cache() -> ClangTidyCache:
     )
 
 
+def findings(
+    pattern: re.Pattern[str], output: str, tool: str
+) -> list[report.Failure]:
+    """Returns the findings a tool printed, as failures.
+
+    Args:
+        pattern: Matches one finding, with the groups file, line, column,
+            message and rule.
+        output: The tool's standard output.
+        tool: The rule of a finding that names none.
+
+    Returns:
+        The failures, in order, each once: clang-tidy prints a header's
+        finding once per translation unit that includes it.
+    """
+    found = {}
+    for match in pattern.finditer(output):
+        checks = (match.group("rule") or "").split(",")
+        rule = next(
+            (check for check in checks if check and check[0] != "-"), tool
+        )
+        failure = report.Failure(
+            rule,
+            match.group("message"),
+            sources.repository_path(match.group("file")),
+            int(match.group("line")),
+            int(match.group("column")),
+        )
+        found[failure] = None
+    return list(found)
+
+
 def is_wide(path: str) -> bool:
     """Returns whether a change to the file may change any lint finding."""
     return posixpath.basename(path) == BUILD_FILE or any(
@@ -228,12 +290,17 @@ def ensure_compile_database(build_dir: pathlib.Path) -> int:
     if build_dir.resolve() == affected.DEFAULT_BUILD_DIR:
         status = git.call(["cmake", "--preset", "debug"], quiet=True).returncode
         return report.exit_status(
-            "cannot configure the debug preset", "cmake --preset debug", status
+            "cannot configure the debug preset",
+            "cmake --preset debug",
+            status,
+            rule="cmake",
         )
     database = build_dir / "compile_commands.json"
     return report.fail(
         "cannot lint the C++ sources",
-        [] if database.is_file() else [f"{database} does not exist"],
+        report.messages(
+            RULE, [] if database.is_file() else [f"{database} does not exist"]
+        ),
     )
 
 
@@ -267,16 +334,25 @@ def clang_tidy(
         *cache.arguments,
         *patterns,
     ]
-    status = git.call(command, env=cache.environment).returncode
+    result = git.tee(command, env=cache.environment)
     return report.exit_status(
-        "clang-tidy found problems", "run-clang-tidy", status
+        "clang-tidy found problems",
+        "run-clang-tidy",
+        result.returncode,
+        rule="clang-tidy",
+        findings=findings(CLANG_TIDY, result.stdout, "clang-tidy"),
     )
 
 
 def pylint(paths: Sequence[str]) -> int:
     """Runs pylint (configured by .pylintrc) over Python files."""
-    status = git.call(["pylint", "--score=n", *paths]).returncode
-    return report.exit_status("pylint found problems", "pylint", status)
+    result = git.tee(["pylint", "--score=n", *paths])
+    return report.exit_status(
+        "pylint found problems",
+        "pylint",
+        result.returncode,
+        findings=findings(PYLINT, result.stdout, "pylint"),
+    )
 
 
 def embedded_python(scripts: Sequence[embedded.Script]) -> int:
@@ -298,12 +374,12 @@ def embedded_python(scripts: Sequence[embedded.Script]) -> int:
             script.path,
             script.code,
             "format it as pyink and isort would",
-            script.name,
+            script.line,
         )
     ]
     status = report.fail("embedded Python is not formatted", errors)
     for script in scripts:
-        result = git.call(
+        result = git.tee(
             ["pylint", "--score=n", "--from-stdin", script.path],
             stdin=script.aligned(),
         )
@@ -312,6 +388,7 @@ def embedded_python(scripts: Sequence[embedded.Script]) -> int:
                 f"pylint found problems in {script.name}",
                 "pylint",
                 result.returncode,
+                findings=findings(PYLINT, result.stdout, "pylint"),
             )
             or status
         )
@@ -320,8 +397,13 @@ def embedded_python(scripts: Sequence[embedded.Script]) -> int:
 
 def actionlint(paths: Sequence[str]) -> int:
     """Runs actionlint (and shellcheck through it) over workflows."""
-    status = git.call(["actionlint", *paths]).returncode
-    return report.exit_status("actionlint found problems", "actionlint", status)
+    result = git.tee(["actionlint", *paths])
+    return report.exit_status(
+        "actionlint found problems",
+        "actionlint",
+        result.returncode,
+        findings=findings(ACTIONLINT, result.stdout, "actionlint"),
+    )
 
 
 def run(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
@@ -339,10 +421,13 @@ def run(paths: Sequence[str] | None, build_dir: pathlib.Path) -> int:
     if missing:
         return report.fail(
             "cannot lint",
-            [
-                "not found on PATH: " + ", ".join(missing),
-                "lint in the devcontainer, the only supported environment",
-            ],
+            report.messages(
+                RULE,
+                [
+                    "not found on PATH: " + ", ".join(missing),
+                    "lint in the devcontainer, the only supported environment",
+                ],
+            ),
         )
     if ensure_compile_database(build_dir):
         return 1
@@ -398,21 +483,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="PATH",
         help="changed file relative to the repository root (default: all)",
     )
+    report.add_json_argument(parser)
     args = parser.parse_args(argv)
-    if args.since is None:
-        return run(args.paths or None, args.build_dir)
-    if args.paths:
+    if args.since is not None and args.paths:
         parser.error("--since takes no PATH")
-    changed = changed_since(args.since)
+    with report.json_records(args.json):
+        return lint(args.since, args.paths, args.build_dir)
+
+
+def lint(
+    since: str | None, paths: Sequence[str], build_dir: pathlib.Path
+) -> int:
+    """Lints what the command line names.
+
+    Args:
+        since: The commit whose changes up to HEAD are linted; None to lint
+            the paths.
+        paths: The changed files; every file when empty.
+        build_dir: The build tree holding compile_commands.json.
+
+    Returns:
+        The process exit status: 0 when every linter passes, 1 otherwise.
+    """
+    if since is None:
+        return run(paths or None, build_dir)
+    changed = changed_since(since)
     wide = [path for path in changed if is_wide(path)]
     if wide:
         print(f"{wide[0]} changed: linting every file.")
-        return run(None, args.build_dir)
+        return run(None, build_dir)
     print(
-        f"Linting what the {len(changed)} paths changed since {args.since}"
+        f"Linting what the {len(changed)} paths changed since {since}"
         " affect."
     )
-    return run(with_dependents(changed), args.build_dir)
+    return run(with_dependents(changed), build_dir)
 
 
 if __name__ == "__main__":

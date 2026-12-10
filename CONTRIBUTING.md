@@ -392,6 +392,8 @@ python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check --penumbra     # penumbra's tests
 python3 -m forge check --all          # everything to run before a pull request
+python3 -m forge lint --json lint.json        # the failures as JSON records too
+python3 -m forge check --junit junit.xml      # the tests' JUnit report too
 ```
 
 forge has one command per domain, and each way to run a command is one of
@@ -417,6 +419,35 @@ every test.
 commands, each with its flavors, those only CI runs marked `(CI)`, and
 `python3 -m forge help <command>` (or `<command> --help`) says what each
 flavor does and derives, with its options and an example.
+
+The checks print their failures for a person, and on request write them for
+a program too. `lint --json FILE` (`-` for stdout) writes every failure of
+the lint, whichever check found it, as a JSON array of records, empty when
+nothing failed; lint stops at the first of its checks that fails, so the
+records are those of the checks that ran. A record has four fields:
+
+- `file`: the path from the repository root, or `null`;
+- `line`: the line, from 1, or `null`;
+- `rule`: the validator's or the check's own name: a validator's module
+  name, such as `spdx`, `nolint`, `branch_name` or `commit_message`,
+  `formatting`, a clang-tidy check such as `bugprone-unused-return-value`, a
+  clang-query rule such as `umbra-bool-parameter`, a pylint symbol or an
+  actionlint rule; a tool that failed without a finding is named by the
+  tool, such as `clang-tidy` or `unittest`;
+- `message`: what is wrong.
+
+A failure about no file or no line, such as a branch name, a commit message
+or a whole kind of sources not formatted, has `null` there. What is printed
+on stderr, and the exit status, are the same with and without the option;
+with `-`, stdout holds the records alone, and what the tools print there
+goes to stderr. A validator run alone takes the same option and writes the
+same records: `python3 -m checks.<validator> --json FILE`, and
+`checks.conventions` for every file validator. `check --junit FILE` has
+ctest write its JUnit report of the run: one result per test, with its
+output, a test that timed out or crashed included. `lint --summary FILE` and
+`check --summary FILE` turn the records or the report into a Markdown table
+of the failures, each with its file and line, in a CI job's summary or
+printed.
 
 `python3 -m forge completion bash` prints the bash script that completes
 the commands, their flavors and options, and the values of the options with
@@ -451,11 +482,13 @@ reporting a read-only token and the scans of the vulnerabilities workflow,
 which the scanners' own actions run. A step that checks an image runs the forge
 command inside it, with `docker run` on a read-only mount of the checkout and
 `python3 -B`, so that nothing is written there. The build jobs run
-`check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, then
-`audit` on their build tree; `coverage` runs `coverage`, then
-`coverage --summary`; `bench` runs `bench --suite smoke`,
+`check --preset` with `debug`, `release`, `asan`, `tsan` and `rtsan`, with
+`--junit`, then `audit` on their build tree, and when the tests fail,
+`check --summary` and the JUnit report as an artifact; `coverage` runs
+`coverage`, then `coverage --summary`; `bench` runs `bench --suite smoke`,
 `bench --suite quick`, `bench --baseline` and `bench --compare`; `lint` runs
-`lint`, which checks the formatting too, and `lint --only modules`;
+`lint --json`, which checks the formatting too, and `lint --only modules`,
+and when the lint fails, `lint --summary` and the records as an artifact;
 `penumbra` runs `check --penumbra`; the
 other jobs run the commands
 that check what CI checks, such as `deps --pin`, `deps --third-party`,
