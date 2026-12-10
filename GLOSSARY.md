@@ -486,6 +486,14 @@ finding them in the run directory through the stage's render settings
 docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ export, transcode, render (which makes the frames)
 
+**Reference image**:
+An image the repository keeps of a reference scene, `tests/references/`,
+rendered on the CPU device by the release build and accepted in review;
+the reference tests render the scene again and compare it with the image,
+pixel by pixel, within a tolerance (CONTRIBUTING.md, Testing policy).
+_Avoid:_ golden image, baseline (which is a benchmark's); reference alone,
+beside the reference color space
+
 ## Geometry
 
 **Coordinate space**:

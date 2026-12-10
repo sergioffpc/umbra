@@ -71,8 +71,9 @@ jobs:
       # request whose head is the branch: its branch name (Dependabot's
       # dependabot/<ecosystem>/<dependency> branches are exempt), its title
       # (features and bugfixes are squash-merged: the title becomes the commit
-      # header on develop) and its commits. Without one, the checks are
-      # skipped.
+      # header on develop), its commits, and its description, which names
+      # every reference image it changes (tests/references/*.exr). Without
+      # one, the checks are skipped.
       - name: Pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -271,6 +272,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # A reference test that fails leaves the render, the reference and
+      # their difference in the build tree, kept for tev.
+      - name: Upload the failed reference images
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-debug-${{ matrix.arch }}
+          path: build/debug/reference-failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
@@ -351,6 +363,17 @@ jobs:
         with:
           name: junit-release-${{ matrix.arch }}
           path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # A reference test that fails leaves the render, the reference and
+      # their difference in the build tree, kept for tev.
+      - name: Upload the failed reference images
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-release-${{ matrix.arch }}
+          path: build/release/reference-failures/
           if-no-files-found: ignore
           retention-days: 14
 
@@ -563,6 +586,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # A reference test that fails leaves the render, the reference and
+      # their difference in the build tree, kept for tev.
+      - name: Upload the failed reference images
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-asan-${{ matrix.arch }}
+          path: build/asan/reference-failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
@@ -643,6 +677,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      # A reference test that fails leaves the render, the reference and
+      # their difference in the build tree, kept for tev.
+      - name: Upload the failed reference images
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-tsan-${{ matrix.arch }}
+          path: build/tsan/reference-failures/
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Compiler cache statistics
         if: always()
         run: ccache --show-stats
@@ -720,6 +765,17 @@ jobs:
         with:
           name: junit-rtsan-${{ matrix.arch }}
           path: build/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # A reference test that fails leaves the render, the reference and
+      # their difference in the build tree, kept for tev.
+      - name: Upload the failed reference images
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-rtsan-${{ matrix.arch }}
+          path: build/rtsan/reference-failures/
           if-no-files-found: ignore
           retention-days: 14
 

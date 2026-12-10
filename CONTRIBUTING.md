@@ -120,7 +120,7 @@ of the repository:
 | --- | --- |
 | `apps/umbra/` | The `umbra` executable: `main.cc` with the global options and the dispatch to a command, `command_line.{h,cc}` the parser, `commands/` one file per command with its options and its run, `render` with its request (`render_request`) and its plan (`run_plan`) beside it, and beside them the parts the commands share (devices, frames, intervals, report, tev, movies, the render node's stage); the run directory and the checkpoint file are the module `resume` (`src/resume/`) |
 | `apps/penumbra/` | penumbra, umbra's render farm manager: a Python project (`pyproject.toml`), its package `penumbra/`, its dependencies pinned by hash (`requirements.txt`) and its tests (`tests/`, unittest modules `*_test.py`). CMake does not configure it, and the C++ checks leave it out |
-| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/` |
+| `tests/<module>/` | GoogleTest tests, mirroring the module tree of `src/`, and the test doubles and helpers they share, which never live in `src/`, `include/` or `apps/` (see [Testing policy](#testing-policy)). Most bridges of `src/ext/` have no tests of their own: the tests of the modules that call them exercise them. A bridge's code that two modules share, such as the OpenUSD bridge's render settings reader, is tested under `tests/ext/<dependency>/`. `tests/references/` holds the reference scenes, their reference images and the tests that compare them |
 | `examples/` | Example USD scenes to render |
 | `fuzz/` | libFuzzer targets of the network parsers, with their seed corpora |
 | `benchmarks/<module>/` | Google Benchmark benchmarks, informative only, mirroring the module tree; `benchmarks/fixtures/` holds their synthetic scenes |
@@ -391,6 +391,7 @@ python3 -m forge bench                # run the benchmarks, file the results
 python3 -m forge bench --compare HEAD~1 HEAD   # compare two commits' results
 python3 -m forge format               # format the C++ and Python sources
 python3 -m forge check --penumbra     # penumbra's tests
+python3 -m forge check --references   # rewrite the reference images
 python3 -m forge check --all          # everything to run before a pull request
 python3 -m forge lint --json lint.json        # the failures as JSON records too
 python3 -m forge check --junit junit.xml      # the tests' JUnit report too
@@ -1075,6 +1076,37 @@ double focus_distance = 0.0;
   (`USD_ASSIGN_PROTOTYPES_DETERMINISTICALLY=1`), and reads back the files it
   wrote. A test that needs mDNS takes the first interface with IPv4
   multicast but loopback, or `UMBRA_TEST_INTERFACE`, and skips without one.
+- The reference image tests, `tests/references/` (`umbra_reference_tests`),
+  are end-to-end tests too: each scene there, `<scene>.usda`, is rendered
+  by the built `umbra` on the CPU device and compared, pixel by pixel, with
+  its reference, `<scene>.exr` beside it, which the repository keeps. A
+  pixel fails when, in any channel, |rendered − reference| > absolute
+  tolerance + relative tolerance × |reference|, and the test fails when any
+  pixel does, or when the two differ in a channel, the resolution or the
+  data window. The tolerances are stated once, in
+  `tests/references/reference_image.h`, with the measurement that justifies
+  them; they cover the rounding that another architecture or preset
+  changes, not a change of what is rendered. The references are rendered
+  by the release preset, on the CPU, and one reference serves amd64 and
+  arm64 and every preset; the GPU is compared with the CPU, not with a
+  reference. A failure says how many pixels failed, the greatest error and
+  its pixel, and writes the render, the reference and their difference
+  under the build tree, `build/<preset>/reference-failures/<scene>/`
+  (`rendered.exr`, `reference.exr`, and `difference.exr` when the two have
+  the same channels and windows): open them with
+  `tev` (see [Viewing images](#viewing-images)). In CI they are an artifact
+  of the job, `reference-failures-<preset>-<arch>`.
+  `python3 -m forge check --references` renders every scene again with the
+  release preset and rewrites its reference; nothing else writes one, no
+  test and no hook, and the same commit on the same machine writes the same
+  bytes. A scene renders one frame of one product, small, about 64×64
+  pixels, and with one sample per pixel: a frame of several sample passes
+  folds them as running means in films whose passes depend on the run's
+  timing, so its last bits vary from run to run, and its reference would
+  change at every rewrite. A feature that
+  moves pixels adds a scene of its own, with its reference. The
+  references' budget, which `checks/reference_budget.py` validates among
+  the shared validators, is 64 KiB a file and 1 MiB in all.
 - penumbra (`apps/penumbra/`) is an application of its own, in Python, and
   has tests of its own: unittest modules `*_test.py` in
   `apps/penumbra/tests/`, which `python3 -m forge check --penumbra` runs
@@ -1688,6 +1720,14 @@ A pull request keeps the documents in step with the code it changes:
   when an ADR it cites does not exist or has another title, and when an
   ADR is in no entry of its index. A pull request that adds an ADR adds it
   to the index, under each module it governs.
+- When it changes a reference image (`tests/references/*.exr`; see
+  [Testing policy](#testing-policy)), its description names each one by its
+  path and says why it changed, with the old image, the new one and their
+  difference attached as PNG, since GitHub shows no EXR: rewrite the
+  references with `python3 -m forge check --references`, and look at each
+  before committing it. CI's `conventions` job fails a pull request that
+  changes a reference its description does not name; editing the
+  description runs it again.
 
 Every pull request must pass the checks the rulesets require:
 conventions, image, third-party and `gate`, which passes only when lint
