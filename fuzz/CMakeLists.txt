@@ -98,6 +98,7 @@ set(umbra_fuzz_cluster_sources
 # send through the connection of src/cluster.
 set(umbra_fuzz_remote_sources
   "${PROJECT_SOURCE_DIR}/src/device/pass_ranges.cc"
+  "${PROJECT_SOURCE_DIR}/src/remote/figures_wire.cc"
   "${PROJECT_SOURCE_DIR}/src/remote/protocol.cc")
 # The directories of the parsers' private headers.
 set(umbra_fuzz_private_dirs

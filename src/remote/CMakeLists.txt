@@ -5,6 +5,7 @@ umbra_add_module(
   remote
   SOURCES
   blocks.cc
+  figures_wire.cc
   frame_feeds.cc
   frame_service.cc
   outbox.cc
