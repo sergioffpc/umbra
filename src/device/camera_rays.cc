@@ -47,6 +47,8 @@
 #include "umbra/device/frame_parameters.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 namespace umbra::device {
 namespace {
@@ -213,9 +215,14 @@ CameraModel MakeCameraModel(const Camera& camera,
   SetLens(camera, frame.depth_of_field, model);
   const std::span<const Imath::M44d> transforms = camera.camera_to_world.first(
       std::min(camera.camera_to_world.size(), kMaxCameraSamples));
+  // The render data's transforms, in double, narrowed to the kernels'
+  // float.
   std::ranges::transform(
       transforms, model.camera_to_world.begin(),
-      [](const Imath::M44d& transform) { return Imath::M44f(transform); });
+      [](const Imath::M44d& transform) {
+        return math::Transformf<math::Camera, math::World>(
+            math::Transformd<math::Camera, math::World>::FromImath(transform));
+      });
   model.samples =
       static_cast<std::uint32_t>(std::max<std::size_t>(transforms.size(), 1));
   return model;

@@ -10,7 +10,7 @@ The GPU device is a module loaded at run time (`libumbra-gpu.so`) behind the
 `Device` interface. In principle a second module could sit beside it. Most
 of that module, though, is OptiX: the pipeline and its programs, the
 acceleration structures and the launch. Only the code in
-`include/umbra/device/single_source.h` (camera rays, the film, the
+`include/umbra/core/single_source.h` (camera rays, the film, the
 placeholder pixel) compiles for both the CPU and CUDA. Each other vendor
 would need a backend of its own:
 

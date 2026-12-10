@@ -14,7 +14,7 @@
 //    which reaches √3 from its center, stays within its cell, turned by
 //    random Euler angles and moved to its cell's center. With row vectors,
 //    its object-to-world transform reads in that order: scale · rotation ·
-//    translation (see include/umbra/device/transforms.h).
+//    translation (see include/umbra/math/transform.h).
 // 3. The Scene constructor gives each triangle its own source face, places
 //    the prototype once per transform, and writes the change set that adds
 //    it and the camera.

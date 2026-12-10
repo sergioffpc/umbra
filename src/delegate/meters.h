@@ -14,7 +14,7 @@
 // scale by k; angles, normals, directions and texture coordinates do not.
 //
 // A transform needs care. Transforms are affine, for row vectors
-// (see include/umbra/device/transforms.h): a point p maps to p L + t, with L
+// (see include/umbra/math/transform.h): a point p maps to p L + t, with L
 // the 3×3 linear part, which is unitless, and t the translation, in units.
 // With the object-space points already scaled, p_m = k p, the world-space
 // point in meters is k (p L + t) = p_m L + k t. So a transform in meters

@@ -27,6 +27,7 @@ umbra_add_module(
   product_passes.cc
   DEPENDS
   core
+  math
   LINK
   Imath::Imath
   OpenQMC::OpenQMC)

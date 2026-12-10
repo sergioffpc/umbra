@@ -50,7 +50,7 @@
 // is the same in object and world space. Since camera rays have a unit
 // direction in world space (include/umbra/device/camera_rays.h), t is the
 // hit's distance in meters. A normal n found in object space reaches world
-// space as (M⁻¹)ᵀ·n (see include/umbra/device/transforms.h). The graph is
+// space as (M⁻¹)ᵀ·n (see include/umbra/math/transform.h). The graph is
 // at most three levels deep, IAS, motion transform, GAS, and the pipeline's
 // stacks are sized for that depth. Motion blur itself, the shutter and how
 // a transform's samples are spaced, is explained in src/delegate/motion.h.

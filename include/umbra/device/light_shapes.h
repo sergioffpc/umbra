@@ -26,7 +26,7 @@
 // o + t·d with o its origin and d its direction. An affine map keeps
 // ratios along a line, so the hit at t in the light's space is the hit at
 // the same t in the world, as long as d is not renormalized (see
-// include/umbra/device/transforms.h). That is why d may have any length
+// include/umbra/math/transform.h). That is why d may have any length
 // and t is in units of d: a unit world direction gives world distances in
 // meters, even through a scaled light.
 //
@@ -85,8 +85,8 @@
 #include <variant>
 
 #include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

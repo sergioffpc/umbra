@@ -486,6 +486,59 @@ finding them in the run directory through the stage's render settings
 docs/adr/0030-a-run-writes-into-its-own-directory.md).
 _Avoid:_ export, transcode, render (which makes the frames)
 
+## Geometry
+
+**Coordinate space**:
+A frame, an origin and three right-handed axes in meters, in which a
+point, a vector or a normal is given by its coordinates. umbra has five:
+world, object, camera, light and shading (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+_Avoid:_ coordinate system, frame of reference, basis
+
+**World space**:
+The stage's frame once its units are meters, in which every prim is placed
+and every ray of a render travels.
+
+**Object space**:
+A prototype's own frame, in which its points are authored; each instance
+places it in world space.
+_Avoid:_ local space, model space
+
+**Camera space**:
+The camera's frame: its origin at the center of the lens, looking down its
+−Z axis, +X to the right of the image and +Y up.
+_Avoid:_ view space, eye space
+
+**Light space**:
+A light's own frame, in which its shape is centered at the origin.
+
+**Shading space**:
+The frame of a surface at a point, its normal along an axis, in which a
+BSDF is written.
+_Avoid:_ tangent space, for this
+
+**Point**:
+A position in a coordinate space. Two points do not add; their difference
+is a vector.
+
+**Vector**:
+A displacement in a coordinate space, of any length: the difference of two
+points, or a ray's direction before it is normalized. A transform carries
+it without the translation.
+
+**Direction**:
+A vector of unit length.
+
+**Normal**:
+The unit vector perpendicular to a surface at a point. A transform carries
+it by the inverse transpose of its linear part, so that it stays
+perpendicular to the surface, not as it carries a vector.
+
+**Transform**:
+An affine map from one coordinate space to another, for row vectors, which
+carries the points, vectors and normals of the one into the other; two
+compose left to right (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+_Avoid:_ matrix, for this
+
 ## Color
 
 **Reference color space**:
@@ -781,7 +834,8 @@ and its FTZ and DAZ modes (include/umbra/core/floating_point.h).
 **NDC**:
 Normalized device coordinates: positions on an image or a screen window,
 scaled so the window spans 0 to 1 on each axis
-(include/umbra/device/camera_rays.h).
+(include/umbra/device/camera_rays.h). Not a coordinate space: the camera's
+projection onto its image is not affine.
 
 **NEON**:
 Arm's SIMD instruction set on 128-bit registers, Advanced SIMD; a name, not

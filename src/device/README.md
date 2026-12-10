@@ -145,12 +145,14 @@ Public headers (`include/umbra/device/`):
   window, the pixels whose centers lie in its dataWindowNDC, the quantity
   each of its render vars holds (color, depth, normal and albedo), and how a
   camera's aperture conforms to it.
-- `transforms.h`: what umbra does with Imath's transforms that Imath has
-  no function for: `TransformPoint`, a point's affine image, single-source,
+- `transforms.h`: `TransformPoint`, a point's affine image, single-source,
   and `RowMajor`, a transform's numbers row by row, which Embree's, OptiX's
-  and OpenEXR's layouts are built from.
-- `camera_rays.h`: the camera model a device makes once per product, and
-  `GenerateRay`, single-source, the ray through a pixel at its samples: the
+  and OpenEXR's layouts are built from, named for the code that still names
+  Imath's transforms; both are `umbra::math`'s (`src/math/README.md`).
+- `camera_rays.h`: the camera model a device makes once per product, its
+  camera-to-world transforms typed from camera to world space, and
+  `GenerateRay`, single-source, the ray through a pixel at its samples, a
+  point and a vector in world space: the
   pixel filter's offset, the point of a thin lens and the time within the
   shutter. `CameraToNdc` gives OpenEXR's worldToNDC.
 - `pixel_filter.h`: the pixel filter, single-source: Blackman-Harris, 1.5
@@ -181,12 +183,9 @@ Public headers (`include/umbra/device/`):
   surface's color input times its weight, which the devices resolve for
   each material at each commit and the placeholder integrator gives each
   hit; the fallback material's 18% gray when it has no single value.
-- `single_source.h`: `UMBRA_HOST_DEVICE`, which marks the functions written
-  once for the CPU and the GPU: clang compiles them for the CPU devices, and
-  nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares those of the hot
-  path `[[clang::nonblocking]]` for clang, and nothing for nvcc. `single_source_check.cu` calls them from a
+- `single_source_check.cu` calls the single-source functions from a
   kernel, for nvcc to compile them whenever the GPU module builds; nothing
-  runs it.
+  runs it. What marks them is core's `single_source.h`.
 - `change_set_check.h`: `ChangeSetCheck`, which the render delegate's
   committer runs on each change set, before any device commits it, when the
   device component logs at debug level. It checks the change set against

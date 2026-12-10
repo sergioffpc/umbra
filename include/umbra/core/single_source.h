@@ -11,9 +11,9 @@
 // rounding and in edge cases, and the two devices' sample passes of one
 // image would not agree. So the code of the hot path that does not depend on a
 // device's ray-tracing library is written once, in headers, as inline
-// functions on plain data: CameraModel, LightShape, FilmLayout and Imath's
-// types, whose functions Imath itself marks IMATH_HOSTDEVICE. clang
-// compiles them into the CPU devices, and nvcc into the GPU devices'
+// functions on plain data: CameraModel, LightShape, FilmLayout, umbra::math's
+// types and Imath's, whose functions Imath itself marks IMATH_HOSTDEVICE.
+// clang compiles them into the CPU devices, and nvcc into the GPU devices'
 // kernels, where src/device/single_source_check.cu keeps them compiling.
 //
 // Single-source code holds to what a GPU kernel can run: no exceptions, no

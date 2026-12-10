@@ -31,6 +31,8 @@
 #include "umbra/device/device.h"
 #include "umbra/device/image.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 namespace umbra::device {
 namespace {
@@ -113,6 +115,18 @@ void ExpectVector(const Imath::V3f& actual, const Imath::V3f& expected) {
   EXPECT_NEAR(actual.x, expected.x, 1e-6F);
   EXPECT_NEAR(actual.y, expected.y, 1e-6F);
   EXPECT_NEAR(actual.z, expected.z, 1e-6F);
+}
+
+// See the vector overload: the coordinates of a world point.
+void ExpectVector(const math::Pointf<math::World>& actual,
+                  const Imath::V3f& expected) {
+  ExpectVector(actual.ToImath(), expected);
+}
+
+// See the vector overload: the components of a world vector.
+void ExpectVector(const math::Vectorf<math::World>& actual,
+                  const Imath::V3f& expected) {
+  ExpectVector(actual.ToImath(), expected);
 }
 
 // The ray of `samples` at pixel (`column`, `row`) of `frame`.
@@ -312,7 +326,7 @@ TEST(GenerateRayTest, FocusesEveryLensSampleOnOnePoint) {
     const CameraRay ray = RayAt(LensCamera(), frame, 0, 0, samples);
     // The pinhole ray of the corner, (-1, 1, -1), meets the plane in focus at
     // (-10, 10, -10).
-    const float distance = -10.0F / ray.direction.z;
+    const float distance = -10.0F / ray.direction.z();
     ExpectVector(ray.origin + (distance * ray.direction),
                  {-10.0F, 10.0F, -10.0F});
   }

@@ -101,7 +101,7 @@ Imath::V3f WorldNormal(RTCScene top, unsigned int instance, float time,
   const Imath::V3f& y_axis = columns.y_axis;
   const Imath::V3f& z_axis = columns.z_axis;
   // Normals transform by the cofactor matrix of the linear part A, its
-  // inverse transpose times det A (see include/umbra/device/transforms.h).
+  // inverse transpose times det A (see include/umbra/math/transform.h).
   // For A with columns a, b and c, the cofactor matrix's columns are b×c,
   // c×a and a×b, so the normal is n_x·(b×c) + n_y·(c×a) + n_z·(a×b): three
   // cross products and no division on the hot path. det A's scale, and its

@@ -65,7 +65,7 @@ TEST(IesTiltFactorTest, IsConstantForASingleAngle) {
   EXPECT_FLOAT_EQ(IesTiltFactor(tilt, 120.0), 0.8F);
 }
 
-// Transforms for row vectors (see include/umbra/device/transforms.h): the
+// Transforms for row vectors (see include/umbra/math/transform.h): the
 // third row is the image of +Z.
 constexpr Imath::M44d kIdentity{};
 

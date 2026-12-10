@@ -25,7 +25,7 @@ umbra_add_loadable_module(umbra_device_gpu_backend
           "${PROJECT_SOURCE_DIR}/src/device/film.cc"
           "${PROJECT_SOURCE_DIR}/src/device/held_prims.cc"
           "${PROJECT_SOURCE_DIR}/src/device/image.cc"
-  HEADERS core device
+  HEADERS core device math
   LINK umbra::ext::cuda umbra::ext::optix Imath::Imath OpenQMC::OpenQMC)
 set_target_properties(umbra_device_gpu_backend PROPERTIES
   OUTPUT_NAME umbra-gpu

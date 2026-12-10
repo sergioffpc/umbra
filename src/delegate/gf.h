@@ -10,7 +10,7 @@
 // Gf and Imath agree on conventions, so the conversion copies numbers and
 // never reorders them: both store matrices row-major and transform row
 // vectors, p' = p M, the translation in the last row
-// (see include/umbra/device/transforms.h); both write a quaternion
+// (see include/umbra/math/transform.h); both write a quaternion
 // q = r + v as its real part r and its imaginary vector v = (i, j, k).
 // Everything widens to double, so that composing and interpolating
 // transforms loses no precision before render data narrows what it needs.

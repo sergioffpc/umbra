@@ -33,7 +33,7 @@ namespace umbra::ext::embree {
 // for column vectors: the same numbers in order, row by row. A row-vector
 // matrix M maps p·M; its transpose Mᵀ maps the column vector Mᵀ·p to the
 // same point, and Mᵀ stored by columns is M stored by rows. Narrowed to
-// float, Embree's precision; see include/umbra/device/transforms.h.
+// float, Embree's precision; see include/umbra/math/transform.h.
 [[nodiscard]] std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix);
 
 // `bounds` as Embree's, min and max corners, in the same space; Embree's

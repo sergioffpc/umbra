@@ -75,6 +75,19 @@ APART: dict[str, tuple[str, ...]] = {
     "umbra_remote": HYDRA + ("umbra_delegate",),
     "umbra_resume": HYDRA + ("umbra_delegate",),
     "umbra_core": BELOW_DELEGATE,
+    # umbra's math types, under every module: Imath and core only.
+    "umbra_math": BELOW_DELEGATE
+    + BRIDGES
+    + (
+        "umbra_cluster",
+        "umbra_coordinator",
+        "umbra_device*",
+        "umbra_discovery",
+        "umbra_movie",
+        "umbra_remote",
+        "umbra_render",
+        "umbra_resume",
+    ),
     "umbra_render": BELOW_DELEGATE,
     "umbra_device": BELOW_DELEGATE + BRIDGES,
     "umbra_device_cpu": BELOW_DELEGATE,

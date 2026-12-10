@@ -59,7 +59,7 @@
 #include <cstdint>
 
 #include "umbra/core/safety.h"
-#include "umbra/device/single_source.h"
+#include "umbra/core/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
