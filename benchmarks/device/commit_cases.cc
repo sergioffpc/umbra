@@ -94,6 +94,45 @@ class MovedPoints {
   ChangeSet changes_;
 };
 
+// The scene of the copy case: `count` prototypes, each the prototype of a
+// scene under an id and a path of its own, and the scene's camera. Every
+// prototype's views point into the scene's arrays, which a device copies
+// once per prototype as it would distinct meshes. It points into its own
+// members, so it is neither copied nor moved.
+class ManyPrototypes {
+ public:
+  ManyPrototypes(const fixtures::Scene& scene, std::uint32_t count) {
+    const Prototype& prototype = scene.changes().prototypes.added.front();
+    paths_.reserve(count);
+    prototypes_.reserve(count);
+    for (std::uint32_t index = 0; index < count; ++index) {
+      paths_.push_back("/Bench/Mesh" + std::to_string(index));
+      Prototype& added = prototypes_.emplace_back(prototype);
+      added.id = PrototypeId{index};
+      added.path = paths_.back();
+    }
+    changes_.ids = {.prototypes = count, .cameras = 1};
+    changes_.prototypes.added = prototypes_;
+    changes_.cameras.added = scene.changes().cameras.added;
+  }
+  ManyPrototypes(const ManyPrototypes&) = delete;
+  ManyPrototypes& operator=(const ManyPrototypes&) = delete;
+  ManyPrototypes(ManyPrototypes&&) = delete;
+  ManyPrototypes& operator=(ManyPrototypes&&) = delete;
+  ~ManyPrototypes() = default;
+
+  // The change set to commit; valid while this and the scene live.
+  [[nodiscard]] const ChangeSet& changes() const { return changes_; }
+
+ private:
+  // The path of each prototype.
+  std::vector<std::string> paths_;
+  // The prototypes, their paths views of paths_.
+  std::vector<Prototype> prototypes_;
+  // Views of the members above and of the scene's camera.
+  ChangeSet changes_;
+};
+
 // The scene of `kind` at the sizes of `state`'s arguments.
 fixtures::Scene MakeScene(const benchmark::State& state, SceneKind kind) {
   if (kind == SceneKind::kCloud) {
@@ -216,6 +255,53 @@ void RunCommitCase(benchmark::State& state, const DeviceMaker& make,
   }
 }
 
+// Times the copy of the first commit of `state.range(0)` prototypes, each a
+// cloud of `state.range(1)` triangles, on a new device of `make` per
+// iteration: the commit's copy_time is the iteration's time.
+void RunCopyCase(benchmark::State& state, const DeviceMaker& make) {
+  const auto count = static_cast<std::uint32_t>(state.range(0));
+  const fixtures::Scene scene =
+      fixtures::Cloud(static_cast<std::uint32_t>(state.range(1)));
+  const ManyPrototypes prototypes(scene, count);
+  const std::array<const ChangeSet*, 1> commit = {&prototypes.changes()};
+
+  if (MakeAndCommit(state, make, commit) == nullptr) {
+    return;
+  }
+
+  std::chrono::duration<double> commit_time{};
+  std::uint64_t held_bytes = 0;
+  for (auto _ : state) {
+    std::unique_ptr<Device> device = MakeAndCommit(state, make, {});
+    if (device == nullptr) {
+      return;
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const std::expected<void, core::Error> committed =
+        device->Commit(prototypes.changes());
+    const std::chrono::duration<double> elapsed =
+        std::chrono::steady_clock::now() - start;
+    if (!committed.has_value()) {
+      state.SkipWithError(std::string(committed.error().message()));
+      return;
+    }
+    const CommitFigures figures = device->last_commit();
+    if (figures.structures_rebuilt != count) {
+      state.SkipWithError("the commit did not build every prototype");
+      return;
+    }
+    state.SetIterationTime(figures.copy_time.count());
+    commit_time += elapsed;
+    held_bytes = figures.held_bytes;
+  }
+
+  state.counters["commit_seconds"] = benchmark::Counter(
+      commit_time.count(), benchmark::Counter::kAvgIterations);
+  state.counters["held_bytes"] = benchmark::Counter(
+      static_cast<double>(held_bytes), benchmark::Counter::kDefaults,
+      benchmark::Counter::kIs1024);
+}
+
 // A scene and the sizes it runs at, as a case's name gives them.
 struct Sizes {
   // The scene.
@@ -246,6 +332,14 @@ constexpr benchmark::IterationCount kFullIterations = 3;
 // which its fixed iterations then override.
 constexpr double kWarmUpSeconds = 1e-9;
 constexpr double kMinSeconds = 0.5;
+
+// The prototypes of the copy case at a quick size and at a full one, and
+// the triangles of each: a scene of many small meshes, as a set dressed
+// with props, whose copy makes many small arrays rather than a few large
+// ones.
+constexpr std::int64_t kQuickPrototypes = 10'000;
+constexpr std::int64_t kFullPrototypes = 100'000;
+constexpr std::int64_t kPrototypeTriangles = 12;
 
 // Every scene at every size; see commit_cases.h.
 std::vector<Sizes> AllSizes() {
@@ -307,6 +401,21 @@ bool RegisterCommitCases(std::string_view prefix, const DeviceMaker& make) {
         registered->Args(args);
       }
     }
+  }
+
+  benchmark::Benchmark* copy = benchmark::RegisterBenchmark(
+      std::string(prefix) + "Copy/prototypes",
+      [make](benchmark::State& state) { RunCopyCase(state, make); });
+  copy->ArgNames({"prototypes", "triangles"})
+      ->UseManualTime()
+      ->Iterations(kQuickIterations)
+      ->MinTime(kMinSeconds)
+      ->MinWarmUpTime(kWarmUpSeconds)
+      ->Unit(benchmark::kMillisecond)
+      ->Apply(bench::Micro)
+      ->Args({kQuickPrototypes, kPrototypeTriangles});
+  if (bench::FullSuite()) {
+    copy->Args({kFullPrototypes, kPrototypeTriangles});
   }
   return true;
 }

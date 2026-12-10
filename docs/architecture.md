@@ -1518,6 +1518,20 @@ reaches across the machine
 ([0013](adr/0013-devices-render-from-their-own-memory.md)). Dense ids per
 kind of prim let every device hold its prims in flat tables.
 
+No allocator is passed around: no type is parametrized by one and no
+function takes one
+([0064](adr/0064-allocation-is-placed-by-the-thread-and-counted-by-the-device.md)).
+Allocations use the C library's allocator. Where they land is the
+thread's memory policy: a CPU device binds its arena's threads to its
+node, so what they allocate and first touch is on the node. What a device
+holds is counted by the device: its copies count their own bytes, Embree's
+memory monitor counts Embree's, and a GPU counts its CUDA buffers, all
+into `held_bytes`. A CPU device keeps the copy of each group of a prim's
+members an update replaces together in a monotonic arena
+(`src/device/cpu/copies.h`), which hands its arrays out of a few chunks
+and frees them at once, so that a commit of many small prims makes one
+allocation per group rather than one per array.
+
 ### The hot path
 
 The hot path is the integrator, from a pixel's camera ray to its color in

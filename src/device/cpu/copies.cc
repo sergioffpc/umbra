@@ -6,10 +6,16 @@
 //
 // How:
 //
-// 1. Each array a view points to is copied into a std::vector, which a
-//    Storage keeps in the pool of its element type: the vector's elements
-//    stay where they are as the pool grows, so the span into it stays
-//    valid.
+// 1. Each array a view points to is copied into a Storage, a monotonic
+//    arena: it bumps a pointer through the chunk it has open, and opens a
+//    new chunk, twice the size of the last up to kLargestChunk, when the
+//    array does not fit. An array larger than that new chunk would be gets
+//    a chunk of its own, sized to it, so that a large mesh's arrays waste
+//    nothing. An array never moves once copied, so the span into it stays
+//    valid until the storage is cleared, which frees every chunk at once.
+//    A chunk is allocated and first written by the thread that copies into
+//    it, a thread of the device's arena, so its pages land on the device's
+//    node.
 // 2. Views that hold views (instances and their primvars, motion samples
 //    of points, material nodes and their parameters) are copied from the
 //    inside out, each level's array kept after its elements are copied.
@@ -17,20 +23,22 @@
 //    update clears and copies again only the groups its flags name. Points
 //    are copied with the topology too, since a new topology comes with its
 //    points.
-// 4. Each storage counts the bytes of the arrays it keeps, so a copy can
-//    say what it copied, and the device what it holds.
+// 4. Each storage counts the bytes of the chunks it allocates, the room
+//    left in the open one included, so a copy can say what it copied, and
+//    the device what it holds.
 
 #include "copies.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
-#include <utility>
 #include <variant>
-#include <vector>
 
+#include "umbra/core/safety.h"
 #include "umbra/device/change_set.h"
 #include "umbra/device/render_data.h"
 
@@ -55,27 +63,22 @@ device::Primvar CopyPrimvar(const device::Primvar& primvar, Storage& storage) {
 // Copies of `primvars`, and the array of them, in `storage`.
 std::span<const device::Primvar> CopyPrimvars(
     std::span<const device::Primvar> primvars, Storage& storage) {
-  std::vector<device::Primvar> copies;
-  copies.reserve(primvars.size());
-  for (const device::Primvar& primvar : primvars) {
-    copies.push_back(CopyPrimvar(primvar, storage));
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(primvars, [&storage](const device::Primvar& primvar) {
+    return CopyPrimvar(primvar, storage);
+  });
 }
 
 // Copies of `instances`, each with its transforms, one per motion sample,
 // and its primvars, in `storage`.
 std::span<const device::Instance> CopyInstances(
     std::span<const device::Instance> instances, Storage& storage) {
-  std::vector<device::Instance> copies;
-  copies.reserve(instances.size());
-  for (const device::Instance& instance : instances) {
-    copies.push_back({
-        .object_to_world = storage.Keep(instance.object_to_world),
-        .primvars = CopyPrimvars(instance.primvars, storage),
-    });
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(
+      instances, [&storage](const device::Instance& instance) {
+        return device::Instance{
+            .object_to_world = storage.Keep(instance.object_to_world),
+            .primvars = CopyPrimvars(instance.primvars, storage),
+        };
+      });
 }
 
 // Copies of the points of each motion sample, and the array of their
@@ -83,12 +86,10 @@ std::span<const device::Instance> CopyInstances(
 std::span<const std::span<const device::Float3>> CopyPoints(
     std::span<const std::span<const device::Float3>> samples,
     Storage& storage) {
-  std::vector<std::span<const device::Float3>> copies;
-  copies.reserve(samples.size());
-  for (const std::span<const device::Float3> sample : samples) {
-    copies.push_back(storage.Keep(sample));
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(
+      samples, [&storage](const std::span<const device::Float3> sample) {
+        return storage.Keep(sample);
+      });
 }
 
 // Replaces `copy`'s topology group (kTopology) with `prototype`'s.
@@ -131,12 +132,9 @@ void CopyMaterials(const device::Prototype& prototype, PrototypeCopy& copy) {
 // Copies of `texts`, and the array of them, in `storage`.
 std::span<const std::string_view> CopyTexts(
     std::span<const std::string_view> texts, Storage& storage) {
-  std::vector<std::string_view> copies;
-  copies.reserve(texts.size());
-  for (const std::string_view text : texts) {
-    copies.push_back(storage.Keep(text));
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(texts, [&storage](const std::string_view text) {
+    return storage.Keep(text);
+  });
 }
 
 // Whether T is a span of constant elements: the parameter values that point
@@ -168,64 +166,87 @@ device::ParameterValue CopyValue(const device::ParameterValue& value,
 // Copies of a node's `parameters`, names and values, in `storage`.
 std::span<const device::Parameter> CopyParameters(
     std::span<const device::Parameter> parameters, Storage& storage) {
-  std::vector<device::Parameter> copies;
-  copies.reserve(parameters.size());
-  for (const device::Parameter& parameter : parameters) {
-    copies.push_back({
-        .name = storage.Keep(parameter.name),
-        .value = CopyValue(parameter.value, storage),
-    });
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(parameters,
+                          [&storage](const device::Parameter& parameter) {
+                            return device::Parameter{
+                                .name = storage.Keep(parameter.name),
+                                .value = CopyValue(parameter.value, storage),
+                            };
+                          });
 }
 
 // Copies of a node's `connections`, in `storage`; the node they come from
 // is an index, copied as it is.
 std::span<const device::Connection> CopyConnections(
     std::span<const device::Connection> connections, Storage& storage) {
-  std::vector<device::Connection> copies;
-  copies.reserve(connections.size());
-  for (const device::Connection& connection : connections) {
-    copies.push_back({
-        .input = storage.Keep(connection.input),
-        .node = connection.node,
-        .output = storage.Keep(connection.output),
-    });
-  }
-  return storage.Own(std::move(copies));
+  return storage.KeepEach(connections,
+                          [&storage](const device::Connection& connection) {
+                            return device::Connection{
+                                .input = storage.Keep(connection.input),
+                                .node = connection.node,
+                                .output = storage.Keep(connection.output),
+                            };
+                          });
 }
 
 // Copies of a material network's `nodes`, each with its shader, parameters
 // and connections, in `storage`.
 std::span<const device::MaterialNode> CopyNodes(
     std::span<const device::MaterialNode> nodes, Storage& storage) {
-  std::vector<device::MaterialNode> copies;
-  copies.reserve(nodes.size());
-  for (const device::MaterialNode& node : nodes) {
-    copies.push_back({
+  return storage.KeepEach(nodes, [&storage](const device::MaterialNode& node) {
+    return device::MaterialNode{
         .name = storage.Keep(node.name),
         .kind = node.kind,
         .shader = storage.Keep(node.shader),
         .parameters = CopyParameters(node.parameters, storage),
         .connections = CopyConnections(node.connections, storage),
-    });
-  }
-  return storage.Own(std::move(copies));
+    };
+  });
 }
 
 }  // namespace
 
 std::string_view Storage::Keep(std::string_view text) {
-  if (text.empty()) {
-    return {};
-  }
   const std::span<const char> kept =
-      Own(std::vector<char>(text.begin(), text.end()));
+      Keep(std::span<const char>(text.data(), text.size()));
   return {kept.data(), kept.size()};
 }
 
+std::span<std::byte> Storage::NewChunk(std::size_t size) {
+  // operator new's own alignment already meets the arrays'.
+  static_assert(__STDCPP_DEFAULT_NEW_ALIGNMENT__ >= device::kBufferAlignment);
+  const Chunk& chunk =
+      chunks_.emplace_back(std::make_unique_for_overwrite<ChunkBytes>(size));
+  bytes_ += size;
+  // SAFETY: the chunk just allocated holds `size` bytes.
+  UMBRA_UNSAFE_BUFFER_BEGIN
+  return {chunk.get(), size};
+  UMBRA_UNSAFE_BUFFER_END
+}
+
+std::span<std::byte> Storage::Bytes(std::size_t size) {
+  const std::size_t aligned =
+      (size + device::kBufferAlignment - 1) & ~(device::kBufferAlignment - 1);
+  if (aligned > open_.size()) {
+    const std::size_t grown =
+        open_size_ == 0 ? kFirstChunk : std::min(2 * open_size_, kLargestChunk);
+    if (aligned > grown) {
+      // An array larger than the open chunk would be gets a chunk of its
+      // own, and the open chunk stays open for the small arrays after it.
+      return NewChunk(aligned);
+    }
+    open_ = NewChunk(grown);
+    open_size_ = grown;
+  }
+  const std::span<std::byte> bytes = open_.first(aligned);
+  open_ = open_.subspan(aligned);
+  return bytes;
+}
+
 void Storage::Clear() {
-  std::apply([](auto&... pools) { (pools.clear(), ...); }, pools_);
+  chunks_.clear();
+  open_ = {};
+  open_size_ = 0;
   bytes_ = 0;
 }
 

@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// Tests of how a CPU device counts its copies of the prims a change set
+// gives (src/device/cpu/copies.h) into the figures of its commit
+// (include/umbra/device/commit_figures.h). The copies live in arenas, one
+// per group of members an update replaces together, which allocate chunks
+// and hand out arrays from them: small arrays share a chunk, and an array
+// larger than a chunk gets one of its own. The counts are right when every
+// array a commit copies is in copied_bytes and in held_bytes, whatever its
+// size, when an update copies only the groups its flags name, and when a
+// removed prototype's copies leave held_bytes.
+
+#include <Imath/ImathMatrix.h>
+#include <gtest/gtest.h>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+#include "umbra/device/change_set.h"
+#include "umbra/device/commit_figures.h"
+#include "umbra/device/cpu/cpu_device.h"
+#include "umbra/device/render_data.h"
+#include "umbra/ext/embree/embree.h"
+
+namespace umbra::device::cpu {
+namespace {
+
+// The triangles of the mesh: its points, three per triangle, take 384 KiB,
+// six times the largest chunk an arena opens for small arrays, and its
+// triangles 96 KiB.
+constexpr std::uint32_t kTriangles = 8192;
+
+// A mesh of kTriangles small triangles side by side along x, each with
+// points of its own, placed once, its arrays the change set's views point
+// into. As a change set's arrays, it is neither copied nor moved.
+class Mesh {
+ public:
+  Mesh() : face_vertex_counts_(kTriangles, 3) {
+    points_.reserve(std::size_t{kTriangles} * 3);
+    for (std::uint32_t triangle = 0; triangle < kTriangles; ++triangle) {
+      const auto x = static_cast<float>(triangle) * 0.01F;
+      const auto first = static_cast<std::uint32_t>(points_.size());
+      points_.push_back({.value = {x, 0.0F, 0.0F}, .padding = 0.0F});
+      points_.push_back({.value = {x + 0.01F, 0.0F, 0.0F}, .padding = 0.0F});
+      points_.push_back({.value = {x, 0.01F, 0.0F}, .padding = 0.0F});
+      triangles_.push_back({first, first + 1, first + 2});
+      source_faces_.push_back(triangle);
+    }
+    samples_.at(0) = points_;
+    prototype_.id = PrototypeId{0};
+    prototype_.path = "/Mesh";
+    prototype_.points = samples_;
+    prototype_.triangles = triangles_;
+    prototype_.source_faces = source_faces_;
+    prototype_.face_vertex_counts = face_vertex_counts_;
+    prototype_.instances = instances_;
+  }
+  Mesh(const Mesh&) = delete;
+  Mesh& operator=(const Mesh&) = delete;
+  Mesh(Mesh&&) = delete;
+  Mesh& operator=(Mesh&&) = delete;
+  ~Mesh() = default;
+
+  // The mesh as a prototype; valid while this lives.
+  [[nodiscard]] const Prototype& prototype() const { return prototype_; }
+
+  // The bytes of its points, and of its topology: its triangles, source
+  // faces and face vertex counts.
+  [[nodiscard]] std::uint64_t point_bytes() const {
+    return points_.size() * sizeof(Float3);
+  }
+  [[nodiscard]] std::uint64_t topology_bytes() const {
+    return (triangles_.size() * sizeof(Triangle)) +
+           ((source_faces_.size() + face_vertex_counts_.size()) *
+            sizeof(std::uint32_t));
+  }
+
+ private:
+  // Three points per triangle, shared by none other.
+  std::vector<Float3> points_;
+  // The one motion sample of the points, a view of points_.
+  std::array<std::span<const Float3>, 1> samples_;
+  // Indices into points_.
+  std::vector<Triangle> triangles_;
+  // Each triangle its own source face: i for triangle i.
+  std::vector<std::uint32_t> source_faces_;
+  // 3 for every source face.
+  std::vector<std::uint32_t> face_vertex_counts_;
+  // The one instance's object-to-world transform, the identity.
+  std::array<Imath::M44d, 1> placement_{};
+  // The one instance, a view of placement_.
+  std::array<Instance, 1> instances_{
+      Instance{.object_to_world = placement_, .primvars = {}}};
+  // Views of the members above.
+  Prototype prototype_;
+};
+
+// The change set that adds `prototype` to a device that holds nothing.
+ChangeSet Added(const Prototype& prototype) {
+  ChangeSet changes;
+  changes.ids = {.prototypes = 1};
+  changes.prototypes.added = std::span(&prototype, 1);
+  return changes;
+}
+
+// A commit copies every array of the prototype, the large ones too, and
+// the device holds them after it.
+TEST(CpuCopiesTest, CountsEveryArrayCopiedAndHeld) {
+  ASSERT_TRUE(ext::embree::Initialize().has_value());
+  const Mesh mesh;
+  CpuDevice device(0);
+  ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
+
+  const CommitFigures figures = device.last_commit();
+  const std::uint64_t arrays = mesh.point_bytes() + mesh.topology_bytes();
+  EXPECT_GE(figures.copied_bytes, arrays);
+  EXPECT_GE(figures.held_bytes, figures.copied_bytes);
+}
+
+// An update of the points copies the points alone, not the topology the
+// device keeps.
+TEST(CpuCopiesTest, CopiesOnlyThePointsOfAPointsUpdate) {
+  ASSERT_TRUE(ext::embree::Initialize().has_value());
+  const Mesh mesh;
+  CpuDevice device(0);
+  ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
+
+  std::array<UpdatedPrototype, 1> updates;
+  updates.at(0).prototype.id = PrototypeId{0};
+  updates.at(0).prototype.path = mesh.prototype().path;
+  updates.at(0).prototype.points = mesh.prototype().points;
+  updates.at(0).changes = ChangeFlags::kPoints;
+  ChangeSet update;
+  update.ids = {.prototypes = 1};
+  update.prototypes.updated = updates;
+  ASSERT_TRUE(device.Commit(update).has_value());
+
+  const std::uint64_t copied = device.last_commit().copied_bytes;
+  EXPECT_GE(copied, mesh.point_bytes());
+  EXPECT_LT(copied, mesh.point_bytes() + mesh.topology_bytes());
+}
+
+// Removing the prototype frees its copies: the device holds at least their
+// bytes less.
+TEST(CpuCopiesTest, ReleasesTheCopiesOfARemovedPrototype) {
+  ASSERT_TRUE(ext::embree::Initialize().has_value());
+  const Mesh mesh;
+  CpuDevice device(0);
+  ASSERT_TRUE(device.Commit(Added(mesh.prototype())).has_value());
+  const std::uint64_t held = device.last_commit().held_bytes;
+
+  const std::array<PrototypeId, 1> removed = {PrototypeId{0}};
+  ChangeSet removal;
+  removal.ids = {.prototypes = 1};
+  removal.prototypes.removed = removed;
+  ASSERT_TRUE(device.Commit(removal).has_value());
+
+  EXPECT_LE(device.last_commit().held_bytes,
+            held - mesh.point_bytes() - mesh.topology_bytes());
+}
+
+}  // namespace
+}  // namespace umbra::device::cpu
