@@ -23,6 +23,12 @@
 //     up (see include/umbra/device/camera_rays.h).
 //   - Light space: a light's own frame, in which its shape is centered at
 //     the origin (see include/umbra/device/light_shapes.h).
+//   - Dome space: the frame of a dome light's texture, its top pole along
+//     +Y, in which the directions its texture is looked up with are given.
+//     A texture maps in a frame of its own, with its pole fixed; the
+//     stage aligns that pole with its up axis, and the dome's orientation
+//     carries this frame into the dome's light space
+//     (see include/umbra/device/light.h).
 //   - Shading space: the frame of a surface at a point, its normal along
 //     an axis, in which a BSDF is written. It arrives with the path
 //     tracer, and has no tag yet.
@@ -55,6 +61,9 @@ struct Camera {};
 
 // Light space: a light's own frame, its shape centered at the origin.
 struct Light {};
+
+// Dome space: a dome light's texture's frame, its top pole along +Y.
+struct Dome {};
 
 }  // namespace umbra::math
 

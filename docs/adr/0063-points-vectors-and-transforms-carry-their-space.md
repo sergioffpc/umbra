@@ -41,9 +41,15 @@ those mistakes fail to compile.
    for CUDA, by clang and by nvcc. It depends on Imath and `core` only, and
    every module may depend on it. It is not `ext/imath`, because `device`
    depends on no bridge, and a bridge holds nothing of how umbra renders.
-4. **Five coordinate spaces: world, object, camera, light and shading.**
-   The four that have values in the code are tags today: `World`, `Object`,
-   `Camera` and `Light`. The shading space's tag, and the frame that
+4. **Six coordinate spaces: world, object, camera, light, dome and
+   shading.** The five that have values in the code are tags today:
+   `World`, `Object`, `Camera`, `Light` and `Dome`. The dome's space is
+   the frame of a dome light's texture, its top pole along +Y: a texture
+   maps in a frame of its own, which the stage's alignment of the pole
+   with its up axis joins to the light's space, and so the dome's
+   orientation is a `Transform<Dome, Light>`. Folding it into the light's
+   space would make that space mean something else for a dome than for
+   every other light. The shading space's tag, and the frame that
    carries a direction into it and back, arrive with the path tracer. NDC
    is not a tagged space: world-to-NDC is a projection, not an affine
    transform. The instancer's prim-to-instance intermediate is not a space

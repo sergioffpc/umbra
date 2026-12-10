@@ -21,7 +21,6 @@
 
 #include "umbra/device/change_set_check.h"
 
-#include <Imath/ImathMatrix.h>
 #include <gtest/gtest.h>
 
 #include <array>
@@ -766,7 +765,7 @@ Light::Dome DomeGuidedBy(std::span<const LightId> portals) {
   return {
       .texture = std::nullopt,
       .format = DomeTextureFormat::kAutomatic,
-      .orientation = Imath::M44d(),
+      .orientation = math::Transformd<math::Dome, math::Light>(),
       .portals = portals,
   };
 }

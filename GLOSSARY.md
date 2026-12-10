@@ -519,6 +519,12 @@ _Avoid:_ view space, eye space
 **Light space**:
 A light's own frame, in which its shape is centered at the origin.
 
+**Dome space**:
+The frame of a dome light's texture, its top pole along +Y, in which the
+directions its texture is looked up with are given. The dome's orientation
+carries it into the dome's light space, aligning its pole with the stage's
+up axis when the stage asks for it.
+
 **Shading space**:
 The frame of a surface at a point, its normal along an axis, in which a
 BSDF is written.

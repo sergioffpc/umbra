@@ -9,8 +9,6 @@
 
 #pragma once
 
-#include <Imath/ImathMatrix.h>
-
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -24,6 +22,8 @@
 #include "umbra/device/emission.h"
 #include "umbra/device/instance.h"
 #include "umbra/device/prim_id.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -127,7 +127,7 @@ struct Light {
     // its texture maps as its format says, to the light's space: the
     // alignment of its pole with the stage's up axis, when the stage asks
     // for it.
-    Imath::M44d orientation;
+    math::Transformd<math::Dome, math::Light> orientation;
     // The portals that guide its sampling: lights the device holds, whose
     // shape is a Portal.
     std::span<const LightId> portals;

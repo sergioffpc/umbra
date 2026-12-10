@@ -55,6 +55,9 @@ using ObjectVector = Vectorf<Object>;
 using ObjectNormal = Normalf<Object>;
 using ObjectToWorld = Transformf<Object, World>;
 using WorldToCamera = Transformf<World, Camera>;
+using DomeVector = Vectorf<Dome>;
+using LightVector = Vectorf<Light>;
+using DomeToLight = Transformf<Dome, Light>;
 
 // What compiles.
 static_assert(Subtractable<WorldPoint, WorldPoint>);
@@ -68,6 +71,7 @@ static_assert(Appliable<ObjectToWorld, ObjectPoint>);
 static_assert(Appliable<ObjectToWorld, ObjectVector>);
 static_assert(Appliable<ObjectToWorld, ObjectNormal>);
 static_assert(Composable<ObjectToWorld, WorldToCamera>);
+static_assert(Appliable<DomeToLight, DomeVector>);
 
 // Two points do not add: the sum would depend on where the origin is.
 static_assert(!Addable<WorldPoint, WorldPoint>);
@@ -82,6 +86,10 @@ static_assert(!Dottable<WorldVector, ObjectVector>);
 static_assert(!Dottable<WorldNormal, ObjectVector>);
 static_assert(!std::is_convertible_v<ObjectPoint, WorldPoint>);
 static_assert(!std::is_constructible_v<WorldPoint, ObjectPoint>);
+// A direction of a dome's texture is not one of its light's space.
+static_assert(!Addable<DomeVector, LightVector>);
+static_assert(!Dottable<DomeVector, LightVector>);
+static_assert(!std::is_convertible_v<DomeVector, LightVector>);
 
 // A transform applies only to values of the space it starts from, and
 // composes only with one that starts where it ends.
@@ -90,6 +98,7 @@ static_assert(!Appliable<ObjectToWorld, WorldVector>);
 static_assert(!Appliable<ObjectToWorld, WorldNormal>);
 static_assert(!Composable<WorldToCamera, ObjectToWorld>);
 static_assert(!std::is_convertible_v<ObjectToWorld, WorldToCamera>);
+static_assert(!Appliable<DomeToLight, LightVector>);
 
 // A normal is not a vector: it adds to nothing, and is not taken for one.
 static_assert(!Addable<WorldPoint, WorldNormal>);
