@@ -200,6 +200,11 @@ own, and other operating systems or GPU vendors.
 │          framed messages, handshake, cluster token; TCP or memory    │
 └──────────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────────┐
+│ math  points, vectors, normals and transforms typed by their         │
+│       coordinate space, over Imath; header-only and single-source    │
+│       (used by all but core)                                         │
+└──────────────────────────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────────┐
 │ core  version and build information, errors, log and progress,       │
 │       number formats, IO figures of a phase, system figures, CPU     │
 │       topology, NUMA memory policy, floating-point configuration,    │
@@ -217,7 +222,11 @@ is what it depends on, and review checks it; the graph itself is checked by
 on `device`, never the reverse. The bridges depend on `core` and on one
 another, and `ext::embree` on `device` too, for the light shapes it
 converts into Embree's user geometry; `device` itself depends on no bridge,
-so `device/cpu`, which depends on both, closes no cycle. No OpenUSD lies
+so `device/cpu`, which depends on both, closes no cycle. `math` is
+header-only, an interface library that compiles nothing of its own: it
+depends on Imath and `core` alone, reaches no bridge and no other module,
+and every module may depend on it
+([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)). No OpenUSD lies
 below the render delegate ([0019](adr/0019-imath-is-the-math-framework.md)):
 `core`, `render`, `device` and the devices' backends reach neither
 OpenUSD's libraries nor `ext::usd` nor `delegate`. The coordinator reaches
@@ -244,8 +253,9 @@ breaks any of these rules, and on a cycle.
 | `device/cpu` | The CPU device, one per NUMA node: Embree's BVHs built in the node's memory, rendered on a oneTBB arena bound to the node. | [src/device/cpu/README.md](../src/device/cpu/README.md) |
 | `device/gpu` | The GPU device: a loader linked into umbra, and the module `libumbra-gpu.so`, over CUDA and OptiX, loaded at run time. Built on x86-64 and arm64 alike. | [src/device/gpu/README.md](../src/device/gpu/README.md) |
 | `ext` | The bridges that make third-party libraries ergonomic for umbra, one thin layer over each library bridged. | [src/ext/README.md](../src/ext/README.md) |
+| `math` | umbra's math types ([0063](adr/0063-points-vectors-and-transforms-carry-their-space.md)): the coordinate spaces as tags, `World`, `Object`, `Camera` and `Light`; a `Point`, a `Vector` and a `Normal` typed by their space and scalar, with the algebra that has a meaning and none that has not, so that a value in the wrong space, or a normal transformed as a vector, does not compile; and a `Transform<From, To>`, which carries each kind as it transforms, a normal by the cofactor matrix. Every operation forwards to Imath's; the types convert to and from Imath by name, where migrated code meets code that still names Imath's types. Header-only and single-source, compiled by clang and nvcc. The camera rays use it today. | [src/math/README.md](../src/math/README.md) |
 | `cluster` | The transport between a coordinator and its render nodes: each render node's one connection, the framing of their messages by length and kind, and the handshake that refuses a peer of another build of umbra, naming both, then has each end prove it holds the cluster token, through `ext::sodium` ([0038](adr/0038-render-nodes-and-coordinators-prove-a-shared-token.md)); over TCP. The tests run it in memory too, with no network, over a test double that lives with them (`tests/cluster/in_memory_transport.h`, the library `umbra_cluster_test_support`), which no production target links. A coordinator listens for its render nodes through its `TcpListener`, on the loopback too whatever other address it is given, and announces its port; `coordinator` accepts their connections and runs the render over them. | [src/cluster/README.md](../src/cluster/README.md) |
-| `core` | The foundation: version and build information, errors, the log and the progress of each phase, timed once, which it reports to sinks the app installs and never writes itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)), the number formats the app shows them with, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, and the safety macros. | [src/core/README.md](../src/core/README.md) |
+| `core` | The foundation: version and build information, errors, the log and the progress of each phase, timed once, which it reports to sinks the app installs and never writes itself ([0061](adr/0061-core-reports-diagnostics-the-app-presents-them.md)), the number formats the app shows them with, the IO figures of a phase and the system figures a run's hints read, CPU topology, NUMA memory policy, floating-point configuration and what every thread sets up first, the safety macros, and the macros that mark single-source code. | [src/core/README.md](../src/core/README.md) |
 
 ### Level 2: inside the render delegate
 

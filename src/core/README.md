@@ -61,6 +61,12 @@ Public headers (`include/umbra/core/`):
   back, and the node a page lies on, through the kernel's system calls. A
   CPU device binds the threads of its arena to its node (see
   `docs/adr/0013-devices-render-from-their-own-memory.md`).
+- `single_source.h`: `UMBRA_HOST_DEVICE`, which marks the functions written
+  once for the CPU and the GPU: clang compiles them for the CPU devices, and
+  nvcc for the GPU devices. `UMBRA_NONBLOCKING` declares those of the hot
+  path `[[clang::nonblocking]]` for clang, and nothing for nvcc. It is
+  core's so that `umbra::math`, which depends on core alone, marks its
+  functions with it too.
 - `wrapping.h`: wrapping multiply, the only intentional overflow.
 - `floating_point.h`: the per-thread FTZ/DAZ (FZ on arm64) configuration.
 - `signal_stack.h`: each thread's alternate signal stack, on which the

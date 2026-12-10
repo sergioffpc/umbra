@@ -16,7 +16,7 @@
 // there. Memory grows with the instances' transforms, not their triangles.
 //
 // Where an instance is. Transforms are affine, for row vectors (see
-// include/umbra/device/transforms.h), so p M₁ M₂ applies M₁ first. An
+// include/umbra/math/transform.h), so p M₁ M₂ applies M₁ first. An
 // instancer gives each of its instances a placement from its per-instance
 // primvars, hydra:instanceTransforms, instanceScales, instanceRotations
 // (quaternions, made unit length when they are not; a zero one is the

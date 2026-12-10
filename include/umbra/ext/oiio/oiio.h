@@ -96,7 +96,7 @@ struct ExrImage {
   std::span<const ExrLayer> layers;
   // worldToCamera and worldToNDC, row-major for row vectors: the camera
   // that rendered it, from world space to camera space and to normalized
-  // device coordinates (see include/umbra/device/transforms.h).
+  // device coordinates (see include/umbra/math/transform.h).
   std::array<float, 16> world_to_camera{};
   std::array<float, 16> world_to_ndc{};
   // The width of a pixel over its height, as displayed.

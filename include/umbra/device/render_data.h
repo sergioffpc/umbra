@@ -34,7 +34,7 @@
 // Transforms are Imath's M44d, affine and for row vectors: a point p, a row
 // [p 1], maps to [p 1]·M, so the translation, in meters, is the last row and
 // a chain of transforms reads left to right, object-to-world = local ·
-// parent (see include/umbra/device/transforms.h for the mathematics;
+// parent (see include/umbra/math/transform.h for the mathematics;
 // docs/adr/0019-imath-is-the-math-framework.md).
 //
 // The layout is a structure of arrays: each attribute is one array, read in

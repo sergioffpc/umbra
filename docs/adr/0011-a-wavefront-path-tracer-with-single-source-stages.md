@@ -51,7 +51,7 @@ Humphreys, *Physically Based Rendering*, 4th edition, 2023, chapter 15).
 ### Single-source stages
 
 - Each stage is written once, as `UMBRA_HOST_DEVICE` C++
-  (`include/umbra/device/single_source.h`): `__host__ __device__` under
+  (`include/umbra/core/single_source.h`): `__host__ __device__` under
   nvcc. On a CPU device, a stage iterates over its queue on the device's
   oneTBB arena; on a GPU, it is a CUDA kernel.
 - Two stages have one implementation per backend, behind the same queues:

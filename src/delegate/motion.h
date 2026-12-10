@@ -36,7 +36,7 @@
 // average of the rotations by 0 and by π about z is diag(0, 0, 1), which
 // flattens the object onto the axis). umbra therefore
 // splits each affine transform M (for row vectors, see
-// include/umbra/device/transforms.h) into its parts,
+// include/umbra/math/transform.h) into its parts,
 //
 //   M = [ S R  0 ]
 //       [  t   1 ],

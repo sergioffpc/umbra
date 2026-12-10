@@ -11,7 +11,7 @@
 // Camera space. A camera has its own right-handed frame, in meters: its
 // origin is the center of its lens, it looks down its -Z axis, +X is to
 // the right of the image and +Y up. Its camera-to-world transform, affine
-// and for row vectors (see include/umbra/device/transforms.h), places that
+// and for row vectors (see include/umbra/math/transform.h), places that
 // frame in the world, one transform per motion sample.
 //
 // The pinhole camera. Every ray passes through one point, the center of
@@ -108,7 +108,6 @@
 
 #pragma once
 
-#include <Imath/ImathFun.h>
 #include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 
@@ -120,11 +119,13 @@
 #include <numbers>
 
 #include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
 #include "umbra/device/image.h"
 #include "umbra/device/pixel_filter.h"
 #include "umbra/device/render_data.h"
-#include "umbra/device/single_source.h"
-#include "umbra/device/transforms.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/transform.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
@@ -147,7 +148,8 @@ struct CameraModel {
   Projection projection = Projection::kPerspective;
   // The camera-to-world transform, for row vectors, one per motion sample,
   // equally spaced over the shutter: `samples` of them.
-  std::array<Imath::M44f, kMaxCameraSamples> camera_to_world{};
+  std::array<math::Transformf<math::Camera, math::World>, kMaxCameraSamples>
+      camera_to_world{};
   // How many of camera_to_world are the camera's, from 1 to
   // kMaxCameraSamples.
   std::uint32_t samples = 1;
@@ -212,11 +214,10 @@ struct CameraSamples {
 // A ray in world space, in meters, with a direction of unit length.
 struct CameraRay {
   // Where it leaves the camera: the lens point, the lens's center for a
-  // pinhole, or the screen point for an orthographic camera, in world
-  // space.
-  Imath::V3f origin{0.0F};
-  // Its direction, in world space, of unit length.
-  Imath::V3f direction{0.0F};
+  // pinhole, or the screen point for an orthographic camera.
+  math::Pointf<math::World> origin;
+  // Its direction, of unit length.
+  math::Vectorf<math::World> direction;
   // The distances along it, in meters, at which it crosses the near and
   // the far clipping planes: it sees only what lies from t_min to t_max.
   float t_min = 0.0F;
@@ -256,8 +257,8 @@ UMBRA_HOST_DEVICE inline Imath::V2f ConcentricDisk(const Imath::V2f& uniform)
 // The camera-to-world transform of `model` at `time`, from 0 when the
 // shutter opens to 1 when it closes: its motion samples interpolated
 // linearly, entry by entry, between the two that bracket it.
-UMBRA_HOST_DEVICE inline Imath::M44f CameraToWorld(
-    const CameraModel& model, float time) UMBRA_NONBLOCKING {
+UMBRA_HOST_DEVICE inline math::Transformf<math::Camera, math::World>
+CameraToWorld(const CameraModel& model, float time) UMBRA_NONBLOCKING {
   if (model.samples <= 1) {
     return model.camera_to_world.front();
   }
@@ -270,8 +271,8 @@ UMBRA_HOST_DEVICE inline Imath::M44f CameraToWorld(
   const std::uint32_t index = floor < last ? floor : last;
   // Device code has no at(); the index stays below `samples`.
   const auto* const before = std::next(model.camera_to_world.begin(), index);
-  return Imath::lerp(*before, *std::next(before),
-                     position - static_cast<float>(index));
+  return math::Lerp(*before, *std::next(before),
+                    position - static_cast<float>(index));
 }
 
 // The point of the screen window, in camera space, that the sample of
@@ -294,9 +295,9 @@ UMBRA_HOST_DEVICE inline Imath::V2f ScreenPoint(
 // A ray in camera space, its direction of any length.
 struct LocalRay {
   // On the plane z = 0, in meters.
-  Imath::V3f origin{0.0F};
+  math::Pointf<math::Camera> origin;
   // Towards -Z, not normalized: GenerateRay normalizes it once.
-  Imath::V3f direction{0.0F};
+  math::Vectorf<math::Camera> direction;
 };
 
 // The ray in camera space through `screen`, from the point of the lens at
@@ -312,18 +313,20 @@ UMBRA_HOST_DEVICE inline LocalRay CameraSpaceRay(
     };
   }
   // The pinhole ray's direction, to the screen point on the plane z = −1.
-  const Imath::V3f pinhole(screen.x, screen.y, -1.0F);
+  const math::Vectorf<math::Camera> pinhole(screen.x, screen.y, -1.0F);
   if (model.lens_radius <= 0.0F) {
-    return {.origin = Imath::V3f(0.0F), .direction = pinhole};
+    return {.origin = {}, .direction = pinhole};
   }
   const Imath::V2f disk = ConcentricDisk(lens);
-  const Imath::V3f origin(model.lens_radius * disk.x,
-                          model.lens_radius * disk.y, 0.0F);
+  const math::Pointf<math::Camera> origin(model.lens_radius * disk.x,
+                                          model.lens_radius * disk.y, 0.0F);
   // Towards where the pinhole ray meets the plane in focus, P = d·pinhole,
   // on the plane z = −d.
+  const math::Pointf<math::Camera> in_focus =
+      math::Pointf<math::Camera>() + (model.focus_distance * pinhole);
   return {
       .origin = origin,
-      .direction = (model.focus_distance * pinhole) - origin,
+      .direction = in_focus - origin,
   };
 }
 
@@ -344,20 +347,21 @@ UMBRA_HOST_DEVICE [[nodiscard]] inline CameraRay GenerateRay(
   const LocalRay local = CameraSpaceRay(
       model, ScreenPoint(model, column, row, samples.filter), samples.lens);
   // Normalized in camera space, so that its z gives the clipping distances.
-  const Imath::V3f direction = local.direction.normalized();
+  const math::Vectorf<math::Camera> direction =
+      math::Normalized(local.direction);
   const float time = model.motion_blur == MotionBlur::kEnabled
                          ? samples.time
                          : model.frame_time;
-  const Imath::M44f camera_to_world = CameraToWorld(model, time);
-  Imath::V3f world_direction(0.0F);
-  camera_to_world.multDirMatrix(direction, world_direction);
+  const math::Transformf<math::Camera, math::World> camera_to_world =
+      CameraToWorld(model, time);
+  const math::Vectorf<math::World> world_direction = camera_to_world(direction);
   // How much the transform lengthens a unit vector along the ray: distances
   // along it grow by as much in the world.
-  const float scale = world_direction.length();
+  const float scale = math::Length(world_direction);
   // The clipping planes are across the camera's axis, from its origin.
-  const float axial = -direction.z;
+  const float axial = -direction.z();
   return {
-      .origin = TransformPoint(camera_to_world, local.origin),
+      .origin = camera_to_world(local.origin),
       .direction = (1.0F / scale) * world_direction,
       .t_min = scale * model.near / axial,
       .t_max = scale * model.far / axial,

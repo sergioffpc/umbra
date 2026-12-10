@@ -113,8 +113,8 @@
 #include <span>
 
 #include "umbra/core/safety.h"
+#include "umbra/core/single_source.h"
 #include "umbra/device/camera_rays.h"
-#include "umbra/device/single_source.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 

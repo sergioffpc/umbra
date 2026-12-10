@@ -793,17 +793,27 @@ clang-tidy families and the function limits below) or different
 
 ### Math
 
-Review checks these rules; no tool does.
+Review checks these rules; no tool does yet.
 
-- Imath is the math framework. Vectors, points, colors, matrices,
-  quaternions, boxes and intervals are Imath's types (`V3f`, `M44d`,
-  `Color3f`, `Box3d`, ...), from the render delegate down to the devices'
-  single-source code, whose kernels compile Imath's `IMATH_HOSTDEVICE`
-  functions for the CPU and CUDA.
+- umbra's code names umbra's math types, `umbra::math`
+  (`include/umbra/math/`): a `Point`, a `Vector` and a `Normal` typed by
+  their coordinate space and scalar (`Pointf<World>`, `Vectord<Object>`),
+  and a `Transform<From, To>` between two spaces. A value of the wrong
+  space, or of the wrong kind, does not compile; never escape that with a
+  conversion to Imath and back. Imath is the framework underneath, named
+  only in `umbra::math` and in the bridges
+  (docs/adr/0063-points-vectors-and-transforms-carry-their-space.md).
+- The migration is in stages: the camera rays use `umbra::math` today, and
+  the rest of the code still names Imath's types. Where migrated code meets
+  code that is not, `FromImath` and `ToImath` mark the crossing. New code
+  for points, vectors, normals and transforms uses `umbra::math`; Imath's
+  other types (2D vectors, 3×3 matrices, colors, boxes, quaternions) stay
+  until the last stage.
 - Never write a math function or type that Imath already has: dot and
   cross products, normalization, `Imath::lerp`, `Imath::clamp`, transforms
-  of points and vectors, inverses, bounds. A helper Imath lacks is built on
-  Imath's types.
+  of points and vectors, inverses, bounds. Every operation of
+  `umbra::math` forwards to Imath's; a helper Imath lacks is built on
+  Imath's types, in `umbra::math`.
 - OpenUSD's Gf types stay at the Hydra boundary: the render delegate
   converts them to Imath where it reads them from Hydra, and computes only
   with Imath past that read.

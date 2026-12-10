@@ -63,14 +63,15 @@ namespace {
 // miss.
 device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
     [[clang::nonblocking]] {
-  const std::optional<Hit> hit = Intersect(held.top.get(), held.placements,
-                                           {
-                                               .origin = ray.origin,
-                                               .direction = ray.direction,
-                                               .time = ray.time,
-                                               .t_min = ray.t_min,
-                                               .t_max = ray.t_max,
-                                           });
+  const std::optional<Hit> hit =
+      Intersect(held.top.get(), held.placements,
+                {
+                    .origin = ray.origin.ToImath(),
+                    .direction = ray.direction.ToImath(),
+                    .time = ray.time,
+                    .t_min = ray.t_min,
+                    .t_max = ray.t_max,
+                });
   if (!hit.has_value()) {
     return {};
   }

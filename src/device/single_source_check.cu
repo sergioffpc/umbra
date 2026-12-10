@@ -5,7 +5,7 @@
 // rays, the pixel filter, the sampler, the light shapes and the film.
 // Nothing runs it. Single-source code is written once and compiled by clang
 // for the CPU devices and by nvcc for the GPU devices (see
-// include/umbra/device/single_source.h); a function that only the CPU
+// include/umbra/core/single_source.h); a function that only the CPU
 // calls would otherwise never meet nvcc, and could drift out of what nvcc
 // accepts unseen. Building this file makes the build fail as soon as one
 // of them does. Its arithmetic means nothing: each result feeds the output
@@ -34,8 +34,8 @@ __global__ void CallSingleSource(const CameraModel* model, const void* cache,
   const CameraRay ray =
       GenerateRay(*model, column, 0, DrawCameraSamples(sampler));
   const ShapeRay local{
-      .origin = ray.origin,
-      .direction = ray.direction,
+      .origin = ray.origin.ToImath(),
+      .direction = ray.direction.ToImath(),
       .t_min = ray.t_min,
       .t_max = ray.t_max,
   };

@@ -266,7 +266,7 @@ TEST(PlaceholderPixelTest, IsTheMeanOfItsSamples) {
   float towards = 0.0F;
   const auto trace = [&traced, &towards](const CameraRay& ray) {
     ++traced;
-    towards = ray.direction.z;
+    towards = ray.direction.z();
     // Half the hits at 1, half at 3, with normals along X and then Y.
     const bool first = traced % 2 == 1;
     return FirstHit{
@@ -349,7 +349,7 @@ std::array<float, 3> ColorOver(const PassBatch& passes) {
     return FirstHit{
         .distance = 1.0F,
         .normal = Imath::V3f(0.0F),
-        .base_color = (0.5F * ray.direction) + Imath::V3f(0.5F),
+        .base_color = (0.5F * ray.direction.ToImath()) + Imath::V3f(0.5F),
     };
   };
   const PixelValue value = PlaceholderPixel(sampling, 2, 1, trace);

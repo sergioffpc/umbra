@@ -43,6 +43,7 @@ include(UmbraCuda)
 enable_testing()
 
 add_subdirectory(src/core)
+add_subdirectory(src/math)
 add_subdirectory(src/device)
 add_subdirectory(src/ext/sodium)
 add_subdirectory(src/cluster)

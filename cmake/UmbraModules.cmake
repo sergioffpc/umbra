@@ -7,11 +7,12 @@
 # may include its headers directly (docs/adr/0001-onetbb-thread-pool.md);
 # executables get it through their modules.
 #
-#   umbra_add_module(<module> [EXCEPTIONS] SOURCES <file>...
+#   umbra_add_module(<module> [EXCEPTIONS] [SOURCES <file>...]
 #                    [DEPENDS <module>...] [LINK <target>...])
 #
 # Adds the static library umbra_<module> (alias umbra::<module>) from the
-# sources in src/<module>/. Its public headers are include/umbra/<module>/,
+# sources in src/<module>/; a module without SOURCES is header-only, an
+# interface library that compiles nothing of its own. Its public headers are include/umbra/<module>/,
 # included as "umbra/<module>/<header>.h". A module sees its own headers and
 # those of the modules in DEPENDS, which it links publicly, since its public
 # headers include theirs: so it sees their dependencies' headers too, and
@@ -117,11 +118,20 @@ function(umbra_define_module target alias header_dir)
   file(CREATE_LINK "${PROJECT_SOURCE_DIR}/include/umbra/${header_dir}"
        "${include_link}" SYMBOLIC)
 
+  umbra_module_targets(dependencies ${arg_DEPENDS})
+  if(NOT arg_SOURCES)
+    # Header-only: its includers compile it, with their own settings.
+    add_library(${target} INTERFACE)
+    add_library(${alias} ALIAS ${target})
+    target_include_directories(${target} INTERFACE "${include_root}")
+    umbra_map_coverage_headers(${target} INTERFACE "${include_root}")
+    target_link_libraries(${target} INTERFACE ${dependencies} ${arg_LINK})
+    return()
+  endif()
   add_library(${target} STATIC ${arg_SOURCES})
   add_library(${alias} ALIAS ${target})
   target_include_directories(${target} PUBLIC "${include_root}")
   umbra_map_coverage_headers(${target} PUBLIC "${include_root}")
-  umbra_module_targets(dependencies ${arg_DEPENDS})
   target_link_libraries(${target} PUBLIC ${dependencies} TBB::tbb ${arg_LINK})
   umbra_apply_settings(${target})
 endfunction()
@@ -147,7 +157,9 @@ function(umbra_add_module module)
   if(arg_EXCEPTIONS)
     umbra_enable_exceptions(umbra_${name})
   endif()
-  umbra_add_coverage_object(umbra_${name})
+  if(arg_SOURCES)
+    umbra_add_coverage_object(umbra_${name})
+  endif()
 endfunction()
 
 # Lets `target` see the public headers of `scope` the modules after it,

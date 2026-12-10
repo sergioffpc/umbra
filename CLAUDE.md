@@ -26,7 +26,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root, and the arch
 
 ## Math
 
-Imath is the math framework. Never write a math function or type that Imath already has; OpenUSD's Gf stays at the Hydra boundary and is converted to Imath on read. See **Math** in `CONTRIBUTING.md` and `docs/adr/0019-imath-is-the-math-framework.md`.
+umbra's code names umbra's math types (`umbra::math`: points, vectors, normals and transforms typed by their coordinate space); Imath is the framework underneath, named only in `umbra::math` and the bridges, and the migration to it is in stages. Never write a math function or type that Imath already has; OpenUSD's Gf stays at the Hydra boundary and is converted on read. See **Math** in `CONTRIBUTING.md`, `docs/adr/0019-imath-is-the-math-framework.md` and `docs/adr/0063-points-vectors-and-transforms-carry-their-space.md`.
 
 ## Documentation
 

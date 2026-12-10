@@ -13,7 +13,7 @@
 // renders each pixel's samples of a batch of passes with the single-source
 // placeholder pixel and takes their mean into the film's running mean with
 // the single-source film
-// (see include/umbra/device/single_source.h for code that compiles for the
+// (see include/umbra/core/single_source.h for code that compiles for the
 // CPU and CUDA alike). The other programs find the first hit: a triangle's,
 // or a light shape's, which an intersection program meets in the light's
 // own space. See pipeline.h for how OptiX runs these programs and traverses
@@ -66,10 +66,10 @@ __device__ device::FirstHit TraceRay(const device::CameraRay& ray) {
   unsigned int red = 0;
   unsigned int green = 0;
   unsigned int blue = 0;
-  optixTrace(params.top, Float3Of(ray.origin), Float3Of(ray.direction),
-             ray.t_min, ray.t_max, ray.time, OptixVisibilityMask(0xFF),
-             OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0, distance, normal_x,
-             normal_y, normal_z, red, green, blue);
+  optixTrace(params.top, Float3Of(ray.origin.ToImath()),
+             Float3Of(ray.direction.ToImath()), ray.t_min, ray.t_max, ray.time,
+             OptixVisibilityMask(0xFF), OPTIX_RAY_FLAG_DISABLE_ANYHIT, 0, 1, 0,
+             distance, normal_x, normal_y, normal_z, red, green, blue);
   return {
       .distance = __uint_as_float(distance),
       .normal =
@@ -130,7 +130,7 @@ __device__ Imath::V3f TriangleBaseColor() {
 // a distance in meters, since camera rays have a unit direction in world
 // space. The normal reaches world space by the inverse transpose of the
 // instance's transform at the ray's time
-// (include/umbra/device/transforms.h), and is flipped when it points along
+// (include/umbra/math/transform.h), and is flipped when it points along
 // the ray, so the geometric normal faces the viewer whichever way the
 // triangle winds. `color` is the base color of what it hit.
 __device__ void ReportHit(float3 normal, const Imath::V3f& color) {

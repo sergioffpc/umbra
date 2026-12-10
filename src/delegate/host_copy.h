@@ -202,7 +202,7 @@ struct MaterialNetwork {
 // A placement of a mesh or of a light.
 struct Instance {
   // The object-to-world transform, in meters, one per motion sample, for
-  // row vectors (include/umbra/device/transforms.h): more than one only
+  // row vectors (include/umbra/math/transform.h): more than one only
   // when it moves within the shutter (src/delegate/motion.h).
   HostBuffer<Imath::M44d> object_to_world;
   // Its own primvars, constant, one value each: they take the place of the
