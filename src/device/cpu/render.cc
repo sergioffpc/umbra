@@ -53,23 +53,21 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/image.h"
 #include "umbra/device/sampler.h"
-#include "umbra/math/spaces.h"
-#include "umbra/math/values.h"
+#include "umbra/math/direction.h"
 
 namespace umbra::device::cpu::internal {
 namespace {
 
 // The first hit of `ray` in what `held` traces: its distance in meters,
-// since a camera ray's direction is of unit length, its normal in world
-// space and the base color of what it meets; FirstHit's no-hit value on a
-// miss.
+// since a camera ray's direction is of unit length, its normal and the base
+// color of what it meets; FirstHit's no-hit value on a miss.
 device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
     [[clang::nonblocking]] {
   const std::optional<Hit> hit =
       Intersect(held.top.get(), held.placements,
                 {
-                    .origin = ray.origin.ToImath(),
-                    .direction = ray.direction.ToImath(),
+                    .origin = ray.origin,
+                    .direction = ray.direction.AsVector(),
                     .time = ray.time,
                     .t_min = ray.t_min,
                     .t_max = ray.t_max,
@@ -79,7 +77,7 @@ device::FirstHit TraceFirstHit(const Held& held, const device::CameraRay& ray)
   }
   return {
       .distance = hit->distance,
-      .normal = math::Normalf<math::World>::FromImath(hit->normal),
+      .normal = hit->normal,
       .base_color = BaseColorOf(held, *hit),
   };
 }

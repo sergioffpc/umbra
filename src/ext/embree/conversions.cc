@@ -5,31 +5,23 @@
 // include/umbra/ext/embree/conversions.h for what each means; the CPU
 // device's use of them is in src/device/cpu/trace.h.
 //
-// How: each converts field by field. The matrix is umbra's row-major
-// numbers (math::imath::RowMajor), and the lanes of a packet a span over
-// Embree's valid mask.
+// How: each converts field by field, and the lanes of a packet are a span
+// over Embree's valid mask.
 
 #include "umbra/ext/embree/conversions.h"
 
 #include <Imath/ImathBox.h>
-#include <Imath/ImathMatrix.h>
 #include <Imath/ImathVec.h>
 #include <embree4/rtcore_common.h>
 #include <embree4/rtcore_geometry.h>
 #include <embree4/rtcore_ray.h>
 
-#include <array>
 #include <span>
 
 #include "umbra/core/safety.h"
 #include "umbra/device/light_shapes.h"
-#include "umbra/math/transform.h"
 
 namespace umbra::ext::embree {
-
-std::array<float, 16> EmbreeMatrix(const Imath::M44d& matrix) {
-  return math::imath::RowMajor<float>(matrix);
-}
 
 RTCBounds EmbreeBounds(const Imath::Box3f& bounds) {
   return {

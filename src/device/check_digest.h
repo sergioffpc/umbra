@@ -176,13 +176,14 @@ class Digester {
     }
   }
 
-  // A matrix, row by row.
+  // A matrix, row by row: a dome light's orientation, from a frame that is
+  // none of umbra::math's spaces (include/umbra/device/light.h).
   void Hash(const Imath::M44d& matrix) { hasher_.Value(matrix); }
 
-  // A transform, as its matrix.
+  // A transform, as its matrix, row by row.
   template <typename From, typename To>
   void Hash(const math::Transformd<From, To>& transform) {
-    Hash(transform.ToImath());
+    hasher_.Value(math::RowMajor<double>(transform));
   }
 
   // A point: its x, y and z.

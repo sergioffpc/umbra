@@ -17,8 +17,6 @@
 
 #pragma once
 
-#include <Imath/ImathVec.h>
-
 #include <cstdint>
 #include <expected>
 #include <memory>
@@ -35,19 +33,22 @@
 #include "umbra/device/host_film.h"
 #include "umbra/device/pass_counter.h"
 #include "umbra/device/render_data.h"
+#include "umbra/math/spaces.h"
+#include "umbra/math/values.h"
 
 UMBRA_ASSUME_NONNULL_BEGIN
 
 namespace umbra::device::cpu {
 
-// A ray in world space, r(t) = origin + t·direction for t in [t_min,
-// t_max]. Its direction need not be of unit length: distances along it are
-// in units of its direction, the same in every instance's object space.
+// A ray, r(t) = origin + t·direction for t in [t_min, t_max]. Its direction
+// is a vector, not a direction: distances along it are in units of its
+// length, the same in every instance's object space (see
+// src/device/cpu/trace.h).
 struct Ray {
-  // Where it starts, in meters, in world space.
-  Imath::V3f origin{0.0F};
-  // Where it goes, in world space; never zero.
-  Imath::V3f direction{0.0F};
+  // Where it starts, in meters.
+  math::Pointf<math::World> origin;
+  // Where it goes; never zero.
+  math::Vectorf<math::World> direction;
   // When it is cast, from 0 when the shutter opens to 1 when it closes: the
   // time at which moving instances and points are interpolated.
   float time = 0.0F;
@@ -81,9 +82,9 @@ struct Hit {
   // The distance along the ray, in units of its direction: in meters when
   // the direction is of unit length.
   float distance = 0.0F;
-  // The geometric normal there, in world space, of unit length, facing the
-  // ray.
-  Imath::V3f normal{0.0F};
+  // The geometric normal there, facing the ray.
+  math::Normalf<math::World> normal =
+      math::Normalf<math::World>::Along(math::Vectorf<math::World>());
   // The material of a prototype's triangle; none for a light, or for a
   // prototype that has no material.
   std::optional<device::MaterialId> material;
