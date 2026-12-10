@@ -42,6 +42,8 @@
 #include <vector>
 
 #include "film_display.h"
+#include "frame_measures.h"
+#include "frame_passes.h"
 #include "members.h"
 #include "product_film.h"
 #include "umbra/cluster/connection.h"
@@ -75,7 +77,7 @@ Error Lost(std::string_view message) {
 }  // namespace
 
 std::expected<FrameEnd, Error> FrameRun::Run() {
-  StartTakingLive();
+  measures_.StartTakingLive();
   while (true) {
     const auto ended = Round();
     if (!ended.has_value()) {
@@ -87,7 +89,9 @@ std::expected<FrameEnd, Error> FrameRun::Run() {
   }
 }
 
-std::vector<RenderNodeFrame> FrameRun::Result() {
+std::vector<RenderNodeFrame> FrameRun::Result() { return measures_.Result(); }
+
+std::vector<RenderNodeFrame> FrameMeasures::Result() {
   std::vector<RenderNodeFrame> nodes;
   for (const Member* const member : members_->accepted()) {
     const auto taking = taking_.find(member->figures.number);
@@ -112,7 +116,7 @@ std::vector<RenderNodeFrame> FrameRun::Result() {
   return nodes;
 }
 
-void FrameRun::StartTakingLive() {
+void FrameMeasures::StartTakingLive() {
   for (const Member* const member : members_->accepted()) {
     if (member->IsLive()) {
       StartTaking(*member);
@@ -149,7 +153,7 @@ std::expected<std::optional<FrameEnd>, Error> FrameRun::Round() {
 }
 
 std::expected<void, Error> FrameRun::CheckSomeDeviceFits() const {
-  if (IsStopping() || !members_->HasLive() || members_->HasJoining()) {
+  if (passes_.IsStopping() || !members_->HasLive() || members_->HasJoining()) {
     return {};
   }
   const auto unfit = [](const Member* member) {
@@ -172,8 +176,8 @@ std::expected<void, Error> FrameRun::BeginRound() {
   if (auto settled = (*settle_)(); !settled.has_value()) {
     return settled;
   }
-  Advance();
-  return StartFree();
+  passes_.Advance();
+  return passes_.StartFree();
 }
 
 std::expected<void, Error> FrameRun::Listen() {
@@ -208,7 +212,7 @@ std::optional<FrameEnd> FrameRun::Stop() {
 
 void FrameRun::StartSuspending() {
   suspending_ = Suspending::kYes;
-  waiting_requests_.clear();
+  passes_.DropWaitingRequests();
   UMBRA_LOG_INFO(kCluster,
                  "Suspending: each render node sends its films and leaves");
   for (Member* const member : members_->accepted()) {
@@ -229,7 +233,7 @@ void FrameRun::AbandonIfTheAwaitedIsGone() {
       "without joining it");
 }
 
-bool FrameRun::IsStopping() const {
+bool FramePasses::IsStopping() const {
   return control_ != nullptr && control_->requested() != render::RunStop::kNone;
 }
 
@@ -241,7 +245,7 @@ void FrameRun::CheckpointIfDue() {
   checkpoints_->WriteLater(CheckpointOf(announced_->time_code, *films_));
 }
 
-void FrameRun::StartTaking(const Member& member) {
+void FrameMeasures::StartTaking(const Member& member) {
   const cluster::Connection& connection = *member.link.control;
   taking_.try_emplace(member.figures.number,
                       Taking{
@@ -261,7 +265,7 @@ void FrameRun::StartTaking(const Member& member) {
                       });
 }
 
-void FrameRun::StopTaking(const Member& member, Taking& taking) {
+void FrameMeasures::StopTaking(const Member& member, Taking& taking) {
   const cluster::Connection& connection = *member.link.control;
   NodeMeasures& measures = taking.measures;
   measures.received_bytes =
@@ -289,7 +293,7 @@ void FrameRun::StopTaking(const Member& member, Taking& taking) {
   taking.open = Open::kNo;
 }
 
-std::optional<std::uint32_t> FrameRun::FitOf(const Member& member) const {
+std::optional<std::uint32_t> FrameMeasures::FitOf(const Member& member) const {
   for (const remote::CommittedFrame& committed : member.figures.commits) {
     if (committed.frame == frame_) {
       return static_cast<std::uint32_t>(
@@ -300,7 +304,7 @@ std::optional<std::uint32_t> FrameRun::FitOf(const Member& member) const {
   return std::nullopt;
 }
 
-FrameRun::Taking& FrameRun::TakingOf(const Member& member) {
+FrameMeasures::Taking& FrameMeasures::TakingOf(const Member& member) {
   StartTaking(member);
   return taking_.at(member.figures.number);
 }
@@ -310,8 +314,8 @@ void FrameRun::Handle(const MemberEvent& event) {
     case MemberEvent::Kind::kNone:
       return;
     case MemberEvent::Kind::kJoined:
-      StartTaking(*event.member);
-      Retime();
+      measures_.StartTaking(*event.member);
+      measures_.Retime();
       if (suspending_ == Suspending::kYes) {
         members_->SendEmpty(*event.member, MessageKind::kStop);
       } else {
@@ -338,7 +342,7 @@ void FrameRun::Announce(Member& member) const {
   members_->Send(member, *announced_);
 }
 
-std::expected<void, Error> FrameRun::StartFree() {
+std::expected<void, Error> FramePasses::StartFree() {
   for (std::size_t index = 0; index < films_->size(); ++index) {
     ProductFilm& film = *films_->at(index);
     if (film.fold != nullptr || !previous_->IsFree(index)) {
@@ -364,7 +368,7 @@ std::expected<void, Error> FrameRun::StartFree() {
   return {};
 }
 
-std::expected<void, Error> FrameRun::Resumed(ProductFilm& film) {
+std::expected<void, Error> FramePasses::Resumed(ProductFilm& film) {
   if (film.resumed == nullptr) {
     return {};
   }
@@ -384,7 +388,7 @@ std::expected<void, Error> FrameRun::Resumed(ProductFilm& film) {
   return {};
 }
 
-void FrameRun::AnswerWaiting() {
+void FramePasses::AnswerWaiting() {
   const std::vector<WaitingFilm> waiting = std::exchange(waiting_, {});
   for (const WaitingFilm& film : waiting) {
     Member* const sender = members_->Find(film.sender);
@@ -405,17 +409,17 @@ std::expected<void, Fault> FrameRun::Act(Member& member,
     case MessageKind::kCommitted:
       return Committed(member, received.payload);
     case MessageKind::kBlockRequest:
-      return Answer(member, received.payload);
+      return passes_.Answer(member, received.payload);
     case MessageKind::kFilmReady:
-      return Authorize(member, received.payload);
+      return passes_.Authorize(member, received.payload);
     case MessageKind::kFilmHeader:
-      return Begin(member, received.payload);
+      return passes_.Begin(member, received.payload);
     case MessageKind::kFilmChunk:
-      return Take(member, received.payload);
+      return passes_.Take(member, received.payload);
     case MessageKind::kLeave:
       return Left(member, received.payload);
     case MessageKind::kHeartbeat:
-      return Hear(member, received.payload);
+      return passes_.Hear(member, received.payload);
     case MessageKind::kFigures:
       return Figures(member, received.payload);
     default:
@@ -507,16 +511,16 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
     return;
   }
   member.figures.gone = std::string(why);
-  Taking& taking = TakingOf(member);
-  StopTaking(member, taking);
+  FrameMeasures::Taking& taking = measures_.TakingOf(member);
+  FrameMeasures::StopTaking(member, taking);
   taking.loss = loss;
   taking.gone = std::string(why);
   members_->Remove(member);
-  Retime();
-  taking.measures.passes_returned += ReturnHeld(member);
+  measures_.Retime();
+  taking.measures.passes_returned += passes_.ReturnHeld(member);
   UMBRA_LOG_DEBUG(kCluster, "leave: {}, {}, {} passes returned", member.Name(),
                   why, taking.measures.passes_returned);
-  AnswerWaitingRequests();
+  passes_.AnswerWaitingRequests();
   if (members_->HasLive() || suspending_ == Suspending::kYes) {
     return;
   }
@@ -528,7 +532,7 @@ void FrameRun::Gone(Member& member, std::string_view why, Loss loss) {
   UMBRA_LOG_INFO(kCluster, "Waiting for a render node to join");
 }
 
-std::uint64_t FrameRun::ReturnHeld(const Member& member) {
+std::uint64_t FramePasses::ReturnHeld(const Member& member) {
   const std::uint32_t number = member.figures.number;
   std::uint64_t passes = 0;
   for (const std::unique_ptr<ProductFilm>& film : *films_) {
@@ -551,7 +555,7 @@ std::uint64_t FrameRun::ReturnHeld(const Member& member) {
   return passes;
 }
 
-std::expected<void, Fault> FrameRun::Answer(
+std::expected<void, Fault> FramePasses::Answer(
     Member& member, std::span<const std::byte> payload) {
   const auto request = remote::ReadPassRequest(payload);
   if (!request.has_value()) {
@@ -563,7 +567,7 @@ std::expected<void, Fault> FrameRun::Answer(
   return {};
 }
 
-void FrameRun::Serve(Member& member) {
+void FramePasses::Serve(Member& member) {
   if (IsStopping()) {
     return;
   }
@@ -580,7 +584,7 @@ void FrameRun::Serve(Member& member) {
   }
 }
 
-void FrameRun::TellEnded(Member& member) {
+void FramePasses::TellEnded(Member& member) {
   for (const std::unique_ptr<ProductFilm>& film : *films_) {
     if (film->ended == ProductFilm::Told::kYes &&
         told_ended_.emplace(member.figures.number, film->figures.product)
@@ -590,7 +594,7 @@ void FrameRun::TellEnded(Member& member) {
   }
 }
 
-ProductFilm* UMBRA_NULLABLE FrameRun::HandBlock(Member& member) {
+ProductFilm* UMBRA_NULLABLE FramePasses::HandBlock(Member& member) {
   for (const std::unique_ptr<ProductFilm>& film : *films_) {
     if (film->ended == ProductFilm::Told::kYes) {
       continue;
@@ -605,7 +609,7 @@ ProductFilm* UMBRA_NULLABLE FrameRun::HandBlock(Member& member) {
   return nullptr;
 }
 
-void FrameRun::SendEnd(Member& member, const ProductFilm& film) {
+void FramePasses::SendEnd(Member& member, const ProductFilm& film) {
   members_->Send(member, remote::PassBlock{
                              .product =
                                  {
@@ -617,7 +621,7 @@ void FrameRun::SendEnd(Member& member, const ProductFilm& film) {
                          });
 }
 
-void FrameRun::AnswerWaitingRequests() {
+void FramePasses::AnswerWaitingRequests() {
   const std::vector<std::uint32_t> waiting =
       std::exchange(waiting_requests_, {});
   for (const std::uint32_t number : waiting) {
@@ -627,8 +631,8 @@ void FrameRun::AnswerWaitingRequests() {
   }
 }
 
-std::uint32_t FrameRun::BlockSize(const Member& member,
-                                  const ProductFilm& film) const {
+std::uint32_t FramePasses::BlockSize(const Member& member,
+                                     const ProductFilm& film) const {
   const auto rate =
       pace_->rates.find({member.figures.number, film.figures.product});
   if (rate == pace_->rates.end()) {
@@ -644,8 +648,8 @@ std::uint32_t FrameRun::BlockSize(const Member& member,
   return static_cast<std::uint32_t>(std::clamp(passes, 1.0, kMost));
 }
 
-void FrameRun::Hand(Member& member, ProductFilm& film,
-                    device::PassBatch passes) {
+void FramePasses::Hand(Member& member, ProductFilm& film,
+                       device::PassBatch passes) {
   const std::uint32_t number = member.figures.number;
   const auto now = (*pace_->clock)();
   film.since.try_emplace(number, now);
@@ -660,7 +664,7 @@ void FrameRun::Hand(Member& member, ProductFilm& film,
           ? std::string("no rate yet")
           : std::format("at {:.3g} passes/s", rate->second),
       interval.interval.count(), film.ledger->PassesLeft());
-  CountInterval(TakingOf(member), interval);
+  FrameMeasures::CountInterval(measures_->TakingOf(member), interval);
   members_->Send(member, remote::PassBlock{
                              .product =
                                  {
@@ -672,13 +676,14 @@ void FrameRun::Hand(Member& member, ProductFilm& film,
                          });
 }
 
-void FrameRun::CountInterval(Taking& taking, const FilmInterval& interval) {
+void FrameMeasures::CountInterval(Taking& taking,
+                                  const FilmInterval& interval) {
   taking.interval_seconds += interval.interval.count();
   ++taking.blocks;
   NoteHeld(taking, interval);
 }
 
-void FrameRun::NoteHeld(Taking& taking, const FilmInterval& interval) {
+void FrameMeasures::NoteHeld(Taking& taking, const FilmInterval& interval) {
   std::optional<FilmInterval>& held = taking.measures.film_interval_held;
   if (interval.IsHeld() &&
       (!held.has_value() || interval.wanted > held->wanted)) {
@@ -686,21 +691,21 @@ void FrameRun::NoteHeld(Taking& taking, const FilmInterval& interval) {
   }
 }
 
-void FrameRun::End(ProductFilm& film) {
+void FramePasses::End(ProductFilm& film) {
   film.ended = ProductFilm::Told::kYes;
   for (Member* const member : members_->accepted()) {
     if (!member->IsLive()) {
       continue;
     }
     SendEnd(*member, film);
-    if (FitOf(*member).has_value()) {
+    if (measures_->FitOf(*member).has_value()) {
       told_ended_.emplace(member->figures.number, film.figures.product);
     }
   }
   AnswerWaitingRequests();
 }
 
-std::expected<ProductFilm*, Fault> FrameRun::FilmOf(
+std::expected<ProductFilm*, Fault> FramePasses::FilmOf(
     remote::ProductFrame product) const {
   if (product.frame != frame_ || product.product >= films_->size()) {
     return std::unexpected(
@@ -710,7 +715,7 @@ std::expected<ProductFilm*, Fault> FrameRun::FilmOf(
   return films_->at(product.product).get();
 }
 
-std::expected<void, Fault> FrameRun::Authorize(
+std::expected<void, Fault> FramePasses::Authorize(
     Member& member, std::span<const std::byte> payload) {
   const auto ready = remote::ReadFilmReady(payload);
   if (!ready.has_value()) {
@@ -734,7 +739,7 @@ std::expected<void, Fault> FrameRun::Authorize(
   return {};
 }
 
-void FrameRun::Ready(Member& member, remote::ProductFrame product) {
+void FramePasses::Ready(Member& member, remote::ProductFrame product) {
   FilmFold& fold = *films_->at(product.product)->fold;
   if (fold.Ready(member.figures.number) == FilmFold::Answer::kWait) {
     return;
@@ -742,14 +747,14 @@ void FrameRun::Ready(Member& member, remote::ProductFrame product) {
   Grant(member, product);
 }
 
-void FrameRun::Grant(Member& member, remote::ProductFrame product) {
+void FramePasses::Grant(Member& member, remote::ProductFrame product) {
   ProductFilm& film = *films_->at(product.product);
   film.granted = (*pace_->clock)();
   film.folding = {};
   members_->Send(member, remote::FilmGrant{.product = product});
 }
 
-void FrameRun::GrantNext(const ProductFilm& film) {
+void FramePasses::GrantNext(const ProductFilm& film) {
   const std::optional<std::uint32_t> next = film.fold->GrantNext();
   if (!next.has_value()) {
     return;
@@ -759,8 +764,8 @@ void FrameRun::GrantNext(const ProductFilm& film) {
   }
 }
 
-std::expected<void, Fault> FrameRun::Begin(const Member& member,
-                                           std::span<const std::byte> payload) {
+std::expected<void, Fault> FramePasses::Begin(
+    const Member& member, std::span<const std::byte> payload) {
   auto head = remote::ReadFilmHead(payload);
   if (!head.has_value()) {
     return std::unexpected(Fault(head.error().message()));
@@ -792,8 +797,8 @@ std::expected<void, Fault> FrameRun::Begin(const Member& member,
   return {};
 }
 
-std::expected<void, Fault> FrameRun::Take(Member& member,
-                                          std::span<const std::byte> payload) {
+std::expected<void, Fault> FramePasses::Take(
+    Member& member, std::span<const std::byte> payload) {
   const auto chunk = remote::ReadFilmChunk(payload);
   if (!chunk.has_value()) {
     return std::unexpected(Fault(chunk.error().message()));
@@ -822,19 +827,19 @@ std::expected<void, Fault> FrameRun::Take(Member& member,
   return {};
 }
 
-void FrameRun::Folded(Member& member, ProductFilm& into,
-                      remote::ProductFrame product, std::uint64_t before) {
+void FramePasses::Folded(Member& member, ProductFilm& into,
+                         remote::ProductFrame product, std::uint64_t before) {
   const std::uint32_t number = member.figures.number;
   UMBRA_LOG_DEBUG(kCluster, "fold: {}, {} of {} passes, {} films, from {}",
                   into.product.file, into.fold->folded().passes(),
                   into.product.samples_per_pixel, into.fold->films(),
                   member.Name());
   into.ledger->Folded(number, into.arriving);
-  NodeMeasures& measures = TakingOf(member).measures;
+  NodeMeasures& measures = measures_->TakingOf(member).measures;
   measures.passes += into.arriving.passes();
   ++measures.films;
-  Measure(member, into);
-  Cost(member, into);
+  measures_->Measure(member, into);
+  measures_->Cost(member, into);
   into.progress.Folded(number, into.fold->folded().passes() - before);
   if (product.product == shown_ && shown_film_.has_value()) {
     shown_film_.value().Show(into.fold->film());
@@ -846,7 +851,7 @@ void FrameRun::Folded(Member& member, ProductFilm& into,
   }
 }
 
-void FrameRun::Measure(const Member& member, ProductFilm& film) {
+void FrameMeasures::Measure(const Member& member, ProductFilm& film) {
   const auto now = (*pace_->clock)();
   const auto since = film.since.try_emplace(member.figures.number, now).first;
   const std::chrono::duration<double> elapsed = now - since->second;
@@ -864,7 +869,7 @@ void FrameRun::Measure(const Member& member, ProductFilm& film) {
                   member.Name(), film.figures.product, rate);
 }
 
-void FrameRun::Cost(Member& member, const ProductFilm& film) {
+void FrameMeasures::Cost(Member& member, const ProductFilm& film) {
   const std::chrono::duration<double> cost = (*pace_->clock)() - film.granted;
   member.film_costs.Add(film.figures.product, cost);
   Taking& taking = TakingOf(member);
@@ -874,7 +879,7 @@ void FrameRun::Cost(Member& member, const ProductFilm& film) {
   Retime();
 }
 
-void FrameRun::Retime() {
+void FrameMeasures::Retime() {
   const auto live = static_cast<std::size_t>(
       std::ranges::count_if(members_->accepted(), &Member::IsLive));
   for (Member* const member : members_->accepted()) {
@@ -891,7 +896,8 @@ void FrameRun::Retime() {
   }
 }
 
-void FrameRun::LogInterval(const Member& member, const FilmInterval& chosen) {
+void FrameMeasures::LogInterval(const Member& member,
+                                const FilmInterval& chosen) {
   const std::string held = chosen.IsHeld() ? std::format(", held from {:.3g} s",
                                                          chosen.wanted.count())
                                            : std::string();
@@ -902,8 +908,8 @@ void FrameRun::LogInterval(const Member& member, const FilmInterval& chosen) {
                   chosen.interval.count(), held);
 }
 
-std::expected<void, Fault> FrameRun::Hear(const Member& member,
-                                          std::span<const std::byte> payload) {
+std::expected<void, Fault> FramePasses::Hear(
+    const Member& member, std::span<const std::byte> payload) {
   const auto heartbeat = remote::ReadHeartbeat(payload);
   if (!heartbeat.has_value()) {
     return std::unexpected(Fault(heartbeat.error().message()));
@@ -920,7 +926,7 @@ std::expected<void, Fault> FrameRun::Hear(const Member& member,
   return {};
 }
 
-void FrameRun::Advance() {
+void FramePasses::Advance() {
   while (shown_ < films_->size()) {
     ProductFilm& film = *films_->at(shown_);
     if (turn_ == Turn::kWaiting) {
@@ -936,7 +942,7 @@ void FrameRun::Advance() {
   }
 }
 
-void FrameRun::StartShowing(const ProductFilm& film) {
+void FramePasses::StartShowing(const ProductFilm& film) {
   turn_ = Turn::kShowing;
   film.phase->ShowLine();
   if (display_ == nullptr) {

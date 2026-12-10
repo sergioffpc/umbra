@@ -6,7 +6,7 @@
 // films its partial films fold into (include/umbra/coordinator/film_fold.h),
 // laid out as a render node's device lays out its film (device::PlanFilm),
 // so that a partial film folds plane by plane. How a run hands out its
-// passes and folds its films is frame_run.h's; how it writes a product
+// passes and folds its films is frame_passes.h's; how it writes a product
 // frame folded whole, frame_write.h's.
 //
 // A frame of the run's checkpoint is taken from its product frames: each
