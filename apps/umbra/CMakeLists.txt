@@ -26,6 +26,7 @@ umbra_add_executable(umbra
                              commands/encode.cc
                              commands/help.cc commands/join.cc
                              commands/list_devices.cc commands/render.cc
+                             commands/render_request.cc commands/run_plan.cc
                              commands/version.cc
                              cpu_check.cc crash_report.cc device_listing.cc devices.cc
                              frames.cc movies.cc node_stage.cc

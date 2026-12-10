@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How a Material prim syncs: see src/delegate/material_prim.h.
+
+#include "material_prim.h"
+
+#include <pxr/imaging/hd/dataSource.h>
+#include <pxr/imaging/hd/dataSourceMaterialNetworkInterface.h>
+#include <pxr/imaging/hd/material.h>
+#include <pxr/imaging/hd/materialNetworkSchema.h>
+#include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/renderDelegate.h>
+#include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/imaging/hd/types.h>
+#include <pxr/usd/sdf/path.h>
+
+#include <cstddef>
+#include <expected>
+
+#include "host_copy.h"
+#include "material.h"
+#include "scene_index.h"
+#include "sync_counter.h"
+#include "umbra/core/log.h"
+#include "umbra/core/safety.h"
+#include "umbra/render/frame_statistics.h"
+
+namespace umbra::delegate::internal {
+namespace {
+
+// The translation of a material prim before it syncs, and after its host
+// copy is committed: no network.
+TranslatedMaterial NotSynced() {
+  return {
+      .network = std::unexpected("not synced"),
+      .unresolved = {},
+      .unsupported_terminals = {},
+  };
+}
+
+}  // namespace
+
+MaterialPrim::MaterialPrim(const pxr::SdfPath& prim_id,
+                           SyncCounter* UMBRA_NULLABLE counter)
+    : pxr::HdMaterial(prim_id), counter_(counter), translation_(NotSynced()) {}
+
+void MaterialPrim::FreeHostCopy() {
+  translation_ = NotSynced();
+  changed_ = Changed::kNo;
+}
+
+pxr::HdDirtyBits MaterialPrim::GetInitialDirtyBitsMask() const {
+  return pxr::HdMaterial::AllDirty;
+}
+
+void MaterialPrim::Sync(pxr::HdSceneDelegate* scene_delegate,
+                        pxr::HdRenderParam* UMBRA_NULLABLE /*render_param*/,
+                        pxr::HdDirtyBits* dirty_bits) {
+  const SyncTimer timer(counter_, render::PrimType::kMaterial);
+  *dirty_bits = pxr::HdMaterial::Clean;
+  // A fallback prim translates nothing.
+  if (counter_ == nullptr) {
+    return;
+  }
+  const pxr::HdContainerDataSourceHandle prim =
+      PrimDataSource(*scene_delegate, GetId());
+  // The network of the first render context of MaterialRenderContexts the
+  // material authors.
+  const pxr::HdMaterialNetworkSchema schema =
+      pxr::HdMaterialSchema::GetFromParent(prim).GetMaterialNetwork(
+          MaterialRenderContexts());
+  if (schema.IsDefined()) {
+    const pxr::HdDataSourceMaterialNetworkInterface network(
+        GetId(), schema.GetContainer(), prim);
+    translation_ = TranslateMaterial(network);
+  } else {
+    translation_ = TranslatedMaterial{
+        .network = std::unexpected("no MaterialX or universal surface"),
+        .unresolved = {},
+        .unsupported_terminals = {},
+    };
+  }
+  changed_ = Changed::kYes;
+  counter_->Add(1);
+  if (const host::MaterialNetwork* synced = network(); synced != nullptr) {
+    const std::size_t nodes = synced->nodes.size();
+    UMBRA_LOG_TRACE(kUsd, "synced {} ({} node{})", GetId().GetString(), nodes,
+                    nodes == 1 ? "" : "s");
+  } else {
+    UMBRA_LOG_TRACE(kUsd, "synced {}", GetId().GetString());
+  }
+}
+
+const host::MaterialNetwork* UMBRA_NULLABLE MaterialPrim::network() const {
+  if (!translation_.has_value() || !translation_->network.has_value()) {
+    return nullptr;
+  }
+  return &*translation_->network;
+}
+
+}  // namespace umbra::delegate::internal

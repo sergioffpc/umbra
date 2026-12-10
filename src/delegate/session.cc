@@ -4,11 +4,7 @@
 // How a session opens a stage and renders its frames through Hydra. The
 // sync-then-commit model each frame follows is in src/delegate/hydra.h.
 //
-// 1. ReadRenderPlan opens the stage without its payloads, finds the
-//    RenderSettings prim, loads its prim and its products' alone, in case
-//    payloads hold them, and reads its products' names through UsdRender
-//    and the stage's time codes; nothing of Hydra is involved.
-//    OpenSession opens the stage again, through the OpenUSD bridge, as the
+// 1. OpenSession opens the stage, through the OpenUSD bridge, as the
 //    phase "Loading stage", reads the IO it waited on and caused
 //    (include/umbra/core/io_wait.h), sums its layers' bytes on disk and
 //    finds the RenderSettings prim; Hydra is not built yet.
@@ -72,15 +68,11 @@
 #include <pxr/imaging/hdsi/sceneGlobalsSceneIndex.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/sdf/path.h>
-#include <pxr/usd/usd/common.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usd/timeCode.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
-#include <pxr/usd/usdRender/product.h>
-#include <pxr/usd/usdRender/settings.h>
-#include <pxr/usd/usdRender/var.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
@@ -102,7 +94,6 @@
 #include <vector>
 
 #include "commit.h"
-#include "commit_products.h"
 #include "edge.h"
 #include "frames_in_progress.h"
 #include "host_copy.h"
@@ -110,8 +101,9 @@
 #include "ies_tilt.h"
 #include "ledger.h"
 #include "light.h"
-#include "material.h"
+#include "material_prim.h"
 #include "render_task.h"
+#include "settings_path.h"
 #include "sync_counter.h"
 #include "sync_lines.h"
 #include "umbra/core/error.h"
@@ -122,12 +114,9 @@
 #include "umbra/delegate/render_settings.h"
 #include "umbra/device/device.h"
 #include "umbra/device/product_passes.h"
-#include "umbra/ext/usd/render_settings.h"
 #include "umbra/ext/usd/scene.h"
-#include "umbra/ext/usd/settings_prim.h"
 #include "umbra/ext/usd/stage.h"
 #include "umbra/render/frame_statistics.h"
-#include "umbra/render/render_product.h"
 
 namespace umbra::delegate {
 
@@ -275,23 +264,6 @@ std::expected<pxr::UsdStageRefPtr, Error> LoadStage(
     UMBRA_LOG_TRACE(kUsd, "layer {}", layer->GetIdentifier());
   }
   return stage;
-}
-
-// The RenderSettings prim the render uses: see ext::usd::SettingsPathOf.
-// Fails with kInvalidArgument and render::kNoSettingsMessage when neither
-// `given` nor the stage names one.
-std::expected<pxr::SdfPath, Error> SettingsPath(const pxr::UsdStage& stage,
-                                                std::string_view given) {
-  return ext::usd::SettingsPathOf(stage, given)
-      .and_then([](const std::optional<std::string>& path)
-                    -> std::expected<pxr::SdfPath, Error> {
-        if (!path.has_value()) {
-          return std::unexpected(
-              Error(ErrorCode::kInvalidArgument,
-                    std::string(render::kNoSettingsMessage)));
-        }
-        return pxr::SdfPath(*path);
-      });
 }
 
 // The implicit surfaces (capsules, cones, cubes, cylinders, planes and
@@ -561,61 +533,6 @@ class CountingInto {
   internal::SyncCounter* counter_;
 };
 
-// The time codes `stage` spans: see RenderPlan::time_codes.
-std::optional<TimeCodes> TimeCodesOf(const pxr::UsdStage& stage) {
-  return ext::usd::TimeCodesOf(stage).transform([](ext::usd::TimeCodes codes) {
-    return TimeCodes{.start = codes.start, .end = codes.end};
-  });
-}
-
-// The orderedVars of `product`, each with its source as the render reads
-// it: a var without a sourceName is the quantity it is named after. Each
-// var's prim is loaded first, without its descendants, in case a payload
-// holds it.
-std::vector<PlannedVar> PlannedVars(pxr::UsdStage& stage,
-                                    const pxr::UsdRenderProduct& product) {
-  pxr::SdfPathVector targets;
-  product.GetOrderedVarsRel().GetForwardedTargets(&targets);
-  std::vector<PlannedVar> vars;
-  vars.reserve(targets.size());
-  for (const pxr::SdfPath& target : targets) {
-    stage.Load(target, pxr::UsdLoadWithoutDescendants);
-    const pxr::UsdRenderVar var(stage.GetPrimAtPath(target));
-    std::string source_name;
-    var.GetSourceNameAttr().Get(&source_name);
-    pxr::TfToken source_type;
-    var.GetSourceTypeAttr().Get(&source_type);
-    std::string name = target.GetName();
-    const auto source = internal::SourceOf(
-        source_type, source_name.empty() ? name : source_name);
-    vars.push_back({.name = std::move(name), .source = source});
-  }
-  return vars;
-}
-
-// Each product `settings` renders, in its order, with its productName as
-// authored, its frame tokens unexpanded, and its vars. Each product's prim
-// is loaded first, without its descendants, in case a payload holds it.
-std::vector<PlannedProduct> PlannedProducts(
-    pxr::UsdStage& stage, const pxr::UsdRenderSettings& settings) {
-  pxr::SdfPathVector targets;
-  settings.GetProductsRel().GetForwardedTargets(&targets);
-  std::vector<PlannedProduct> products;
-  products.reserve(targets.size());
-  for (const pxr::SdfPath& target : targets) {
-    stage.Load(target, pxr::UsdLoadWithoutDescendants);
-    const pxr::UsdRenderProduct product(stage.GetPrimAtPath(target));
-    pxr::TfToken name;
-    product.GetProductNameAttr().Get(&name);
-    products.push_back({
-        .path = target.GetString(),
-        .name = name.GetString(),
-        .vars = PlannedVars(stage, product),
-    });
-  }
-  return products;
-}
-
 }  // namespace
 
 const render::FrameStatistics& Session::statistics() const {
@@ -723,35 +640,6 @@ std::vector<LayerSource> LayersOf(const pxr::UsdStage& stage) {
   return sources;
 }
 
-// See delegate::ReadRenderPlan.
-std::expected<RenderPlan, Error> ReadRenderPlanOf(std::string_view path,
-                                                  std::string_view settings) {
-  const auto stage =
-      ext::usd::OpenStage(std::string(path), ext::usd::Payloads::kUnloaded);
-  if (!stage.has_value()) {
-    return std::unexpected(stage.error());
-  }
-  const auto settings_path = SettingsPath(**stage, settings);
-  if (!settings_path.has_value()) {
-    return std::unexpected(settings_path.error());
-  }
-  // A payload may hold the settings: their prim is loaded, alone.
-  (*stage)->Load(*settings_path, pxr::UsdLoadWithoutDescendants);
-  const pxr::UsdRenderSettings prim =
-      pxr::UsdRenderSettings::Get(*stage, *settings_path);
-  if (!prim) {
-    return std::unexpected(
-        Error(ErrorCode::kNotFound, std::format("no RenderSettings prim at {}",
-                                                settings_path->GetString())));
-  }
-  return RenderPlan{
-      .settings = settings_path->GetName(),
-      .settings_path = settings_path->GetString(),
-      .products = PlannedProducts(**stage, prim),
-      .time_codes = TimeCodesOf(**stage),
-  };
-}
-
 // See delegate::OpenSession.
 std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
     std::string_view path, const LoadOptions& options,
@@ -761,7 +649,7 @@ std::expected<std::unique_ptr<Session>, Error> OpenSessionOf(
   if (!stage.has_value()) {
     return std::unexpected(stage.error());
   }
-  const auto settings = SettingsPath(**stage, options.settings);
+  const auto settings = internal::SettingsPath(**stage, options.settings);
   if (!settings.has_value()) {
     return std::unexpected(settings.error());
   }
@@ -800,12 +688,6 @@ std::expected<std::vector<LayerSource>, Error> Session::Layers() const {
       "OpenUSD", [&] -> std::expected<std::vector<LayerSource>, Error> {
         return LayersOf(*state_->stage);
       });
-}
-
-std::expected<RenderPlan, Error> ReadRenderPlan(std::string_view path,
-                                                std::string_view settings) {
-  return internal::AtEdge("OpenUSD",
-                          [&] { return ReadRenderPlanOf(path, settings); });
 }
 
 std::expected<std::unique_ptr<Session>, Error> OpenSession(

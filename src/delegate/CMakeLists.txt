@@ -27,7 +27,9 @@ umbra_add_module(
   delegate
   EXCEPTIONS
   SOURCES
+  asset.cc
   camera_prim.cc
+  color_space.cc
   commit.cc
   commit_cameras.cc
   commit_description.cc
@@ -48,12 +50,15 @@ umbra_add_module(
   instancer.cc
   light.cc
   material.cc
+  material_prim.cc
   mesh.cc
   mesh_prim.cc
   motion.cc
   motion_samples.cc
+  own_materials.cc
   primvar.cc
   render_pass.cc
+  render_plan.cc
   render_settings_prim.cc
   render_task.cc
   scene_index.cc

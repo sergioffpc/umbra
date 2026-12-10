@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright The Umbra Authors
+//
+// How the delegate reads the color space of a color or a texture: see
+// src/delegate/color_space.h.
+
+#include "color_space.h"
+
+#include <pxr/base/tf/token.h>
+#include <pxr/imaging/hio/image.h>
+#include <pxr/usd/usdShade/udimUtils.h>
+
+#include <expected>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+
+#include "umbra/core/error.h"
+#include "umbra/ext/ocio/ocio.h"
+
+namespace umbra::delegate::internal {
+namespace {
+
+using ::umbra::core::Error;
+
+// The first file of `file`: the first tile of a UDIM set (a path with
+// <UDIM> in it, which stands for 1001, 1002, ...), the file itself
+// otherwise; none when a UDIM set has no tile.
+std::optional<std::string> FirstFile(const std::string& file) {
+  if (!pxr::UsdShadeUdimUtils::IsUdimIdentifier(file)) {
+    return file;
+  }
+  const auto tiles =
+      pxr::UsdShadeUdimUtils::ResolveUdimTilePaths(file, pxr::SdfLayerHandle());
+  if (tiles.empty()) {
+    return std::nullopt;
+  }
+  return tiles.front().first;
+}
+
+}  // namespace
+
+bool IsSrgb(const std::string& file) {
+  const std::optional<std::string> first = FirstFile(file);
+  if (!first.has_value()) {
+    return false;
+  }
+  // Hio applies USD's convention when the file's metadata does not say.
+  const pxr::HioImageSharedPtr image = pxr::HioImage::OpenForReading(*first);
+  return image != nullptr && image->IsColorSpaceSRGB();
+}
+
+std::expected<std::string, std::string> TextureColorSpace(
+    const pxr::TfToken& authored, const std::string& file,
+    std::string_view fallback) {
+  std::string name =
+      authored.IsEmpty() ? std::string(fallback) : authored.GetString();
+  if (name == "auto") {
+    name = IsSrgb(file) ? "sRGB" : "raw";
+  }
+  // UsdUVTexture's sourceColorSpace names sRGB as no config does.
+  if (name == "sRGB") {
+    name = "srgb_texture";
+  }
+  return ext::ocio::ColorSpaceName(name).transform_error(
+      [](const Error& error) { return std::string(error.message()); });
+}
+
+std::expected<void, Error> ConvertColorToAcescg(const pxr::TfToken& color_space,
+                                                std::span<float> rgb) {
+  return ext::ocio::ConvertToAcescg(
+      color_space.IsEmpty() ? kDefaultColorSpace : color_space.GetString(),
+      rgb);
+}
+
+}  // namespace umbra::delegate::internal

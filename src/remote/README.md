@@ -75,7 +75,9 @@ messages and goes through the frames on a thread of its own, and the
 heartbeat; `outbox.h`, what a render node sends on
 its one connection, a film at a time, the small messages posted meanwhile
 (block requests, heartbeats) sent between two of its chunks, all of them on
-the outbox's own thread, so that no device waits on a send; `wire.h`, the
+the outbox's own thread, so that no device waits on a send;
+`figures_wire.h`, how a render node's figures of a frame are laid out in
+a payload, for the two messages that carry them; `wire.h`, the
 little-endian writer and reader the payloads are built with, which views
 large arrays in place instead of copying them.
 

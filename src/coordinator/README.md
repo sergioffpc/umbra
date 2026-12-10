@@ -109,11 +109,18 @@ the display's own between two folds, since the films swap at every fold;
 `product_film.h`, `ProductFilm`, a product frame on the coordinator, its
 ledger of passes and its films, the frame of the run's checkpoint taken
 from them and the resume of a product frame from one; `frame_run.h`,
-`FrameRun`, one frame of the run as the coordinator hands out its passes
-and folds its partial films, round by round; `frame_write.h`,
+`FrameRun`, one frame of the run as its rounds go, each acting on one
+event among the render nodes, until the frame ends; `frame_passes.h`,
+`FramePasses`, the passes of one frame, from the block that hands each
+out to the partial film that folds it; `frame_measures.h`,
+`FrameMeasures`, what the coordinator measures of each render node over
+one frame, from which its blocks are sized and its entry of the frame's
+report is made; `frame_write.h`,
 `FrameWrite`, the denoise and write of a frame folded whole, on a thread
 of its own while the next frame renders; `run.h`, `Run`, the run once it
 is prepared, its frames one after another, each handed out, written while
 the next renders, then reported. `coordinator.cc` holds `Coordinate` and
 the run's preparation: the stage's opening and reading, the films'
-reservation and where the run starts.
+reservation and where the run starts. `frame_run.cc`, `frame_passes.cc`
+and `frame_measures.cc` each define the class of the header of their
+name.

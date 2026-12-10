@@ -3,10 +3,10 @@
 """Runs every file validator.
 
 The validators check SPDX headers, the NOLINT format, SAFETY comments,
-assume-nonnull headers, #pragma once in headers and namespaces matching
-their directory. This module validates the given files, all tracked files
-when none is given, or with --staged the staged content of the staged files
-(the pre-commit hook).
+assume-nonnull headers, #pragma once in headers, namespaces matching their
+directory and the limits of lines of sources and headers. This module
+validates the given files, all tracked files when none is given, or with
+--staged the staged content of the staged files (the pre-commit hook).
 
 Usage: python3 -m checks.conventions [--staged] [PATH...]
 """
@@ -15,6 +15,7 @@ from collections.abc import Sequence
 import sys
 
 from checks import assume_nonnull
+from checks import file_length
 from checks import namespace
 from checks import nolint
 from checks import pragma_once
@@ -31,6 +32,7 @@ VALIDATORS = (
     ("header without assume-nonnull", assume_nonnull),
     ("header not included once by #pragma once", pragma_once),
     ("namespace does not match the directory", namespace),
+    ("file over its limit of lines", file_length),
 )
 
 

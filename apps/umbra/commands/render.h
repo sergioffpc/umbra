@@ -93,7 +93,8 @@
 // error a render would report, when it would not.
 //
 // 1. Check its options before anything slow, so a usage error costs
-//    nothing: --devices=none without --cluster among them.
+//    nothing: --devices=none without --cluster among them
+//    (apps/umbra/commands/render_request.cc).
 // 2. Open the sockets it listens on: on the loopback alone, or, with
 //    --cluster, on --interface's address or every address, and the loopback,
 //    with the mDNS sockets of its announcement.
@@ -101,7 +102,8 @@
 //    child closes the sockets, ignores the terminal's signals and runs the
 //    render node, which connects over the loopback and ends once its
 //    connection closes.
-// 4. Start oneTBB and initialize the libraries. Read the render's plan from
+// 4. Start oneTBB and initialize the libraries. Read the render's plan
+//    (apps/umbra/commands/run_plan.cc, which prints it for --dry-run) from
 //    the scene's layers, without their payloads: its frames, refused when
 //    there are several and a product's name has no frame token, and its run
 //    directory, classified as empty or resumable, or refused when it holds
