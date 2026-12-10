@@ -117,7 +117,7 @@ auto CopyOf(const RenderState& state) {
 // Logs, at debug level, the NUMA node of `what`, which `device` allocated
 // and touched at `address`.
 void LogNode(std::string_view device, std::string_view what,
-             const void* address) {
+             const void* const address) {
   if (!core::IsLogEnabled(core::LogComponent::kDevice,
                           core::LogLevel::kDebug)) {
     return;

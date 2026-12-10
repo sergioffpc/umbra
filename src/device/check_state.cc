@@ -28,7 +28,7 @@ namespace {
 
 // The portals of a light's shape: a dome's.
 std::vector<LightId> PortalsOf(const Light::Shape& shape) {
-  const auto* dome = std::get_if<Light::Dome>(&shape);
+  const auto* const dome = std::get_if<Light::Dome>(&shape);
   return dome == nullptr
              ? std::vector<LightId>()
              : std::vector<LightId>(dome->portals.begin(), dome->portals.end());
@@ -52,7 +52,7 @@ std::string KeyOf(const Record& record) {
 template <PrimId Id>
 std::string KeyOf(const State& state, Id prim) {
   const auto find = [prim](const auto& table) -> std::string {
-    const auto* record = table.Find(prim);
+    const auto* const record = table.Find(prim);
     return record == nullptr ? std::string() : KeyOf(*record);
   };
   if constexpr (std::is_same_v<Id, PrototypeId>) {

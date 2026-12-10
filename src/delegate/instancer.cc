@@ -538,7 +538,7 @@ Placement PlaceInstances(pxr::HdSceneDelegate& delegate,
     pxr::HdRenderIndex& index = delegate.GetRenderIndex();
     pxr::HdInstancer::_SyncInstancerAndParents(index, instancer_id);
     // Instancers are all umbra's: the delegate creates no other.
-    if (const auto* instancer = dynamic_cast<const InstancerPrim*>(
+    if (const auto* const instancer = dynamic_cast<const InstancerPrim*>(
             index.GetInstancer(instancer_id));
         instancer != nullptr) {
       placement.instances = instancer->Instances(prim_id);

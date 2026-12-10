@@ -114,14 +114,16 @@ std::string_view CpuDevice::name() const { return state_->name; }
 std::expected<void, Error> CpuDevice::Commit(const device::ChangeSet& changes) {
   State& state = *state_;
   internal::RenderState& render = *state.render;
-  RTCDevice UMBRA_NULLABLE embree = state.embree;
+  const RTCDevice UMBRA_NULLABLE embree = state.embree;
   if (embree == nullptr) {
     return std::unexpected(
         Error(ErrorCode::kInternal, "Embree is not initialized"));
   }
   // Not null: checked above.
-  RTCDevice device = embree;
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const RTCDevice device = embree;
   Status status;
+  // NOLINTNEXTLINE(misc-misplaced-const): the const handle, captured.
   state.arena.Execute([&state, &render, &changes, device, &status] {
     status = internal::Commit(render.held, changes, device, state.name,
                               state.last_commit);

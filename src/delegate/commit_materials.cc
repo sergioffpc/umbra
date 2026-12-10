@@ -228,7 +228,7 @@ void Materials::RemoveUnread() {
 }
 
 std::optional<device::MaterialId> Materials::DisplayColorId() const {
-  const HeldMaterial* held =
+  const HeldMaterial* const held =
       ledger_->materials.Find(std::string(kDisplayColorMaterial));
   if (held == nullptr) {
     return std::nullopt;

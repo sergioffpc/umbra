@@ -121,8 +121,10 @@ std::expected<std::vector<Interface>, Error> FindInterfaces(
       continue;
     }
     // An AF_INET address is a sockaddr_in behind the generic sockaddr.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-    const auto* address = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* const address =
+        reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     interfaces.push_back({.name = entry->ifa_name, .address = *address});
   }
   if (interfaces.empty()) {
@@ -218,8 +220,10 @@ std::expected<bool, Error> IsOwnAddress(Ipv4Address address) {
       continue;
     }
     // An AF_INET address is a sockaddr_in behind the generic sockaddr.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-    const auto* own = reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): see above.
+    const auto* const own =
+        reinterpret_cast<const sockaddr_in*>(entry->ifa_addr);
+    // NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
     if (AddressOf(*own) == address) {
       return true;
     }
@@ -281,7 +285,7 @@ std::expected<std::optional<Datagram>, Error> Socket::Receive() const {
   // The address is written as the generic sockaddr the call takes, which
   // an AF_INET socket fills as a sockaddr_in.
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): see above.
-  auto* generic_source = reinterpret_cast<sockaddr*>(&source);
+  auto* const generic_source = reinterpret_cast<sockaddr*>(&source);
   const auto received = recvfrom(descriptor_, bytes.data(), bytes.size(), 0,
                                  generic_source, &source_size);
   if (received < 0) {

@@ -75,7 +75,7 @@ constexpr auto kPrefixes = std::to_array<Prefix>({
 
 // OpenColorIO's logging function: one line per call, with its level in a
 // prefix, which umbra's own line replaces.
-void LogFromOcio(const char* message) {
+void LogFromOcio(const char* const message) {
   std::string_view text(message);
   LogLevel level = LogLevel::kDebug;
   for (const Prefix& prefix : kPrefixes) {

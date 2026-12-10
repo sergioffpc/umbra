@@ -692,7 +692,7 @@ void LightPrim::Place(const host::Shutter& shutter,
 }
 
 void LightPrim::AssignPortals(std::span<const device::LightId> ids) {
-  if (auto* dome = std::get_if<host::Light::Dome>(&light_.shape)) {
+  if (auto* const dome = std::get_if<host::Light::Dome>(&light_.shape)) {
     dome->portals.assign(ids.begin(), ids.end());
   }
 }

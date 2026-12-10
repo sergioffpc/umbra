@@ -96,7 +96,7 @@ void SetPoints(RTCGeometry geometry, const device::Prototype& prototype) {
 void AttachTriangles(RTCDevice device, RTCScene scene,
                      const device::Prototype& prototype, BvhKind kind) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return;
   }
@@ -125,7 +125,7 @@ const device::LightShape& ShapeOf(void* UMBRA_NULLABLE user)
 
 // Embree's bounds function of a light geometry: the box of its one
 // primitive, in the light's own space, which Embree's BVH holds.
-void LightBounds(const RTCBoundsFunctionArguments* args) {
+void LightBounds(const RTCBoundsFunctionArguments* const args) {
   *args->bounds_o =
       EmbreeBounds(device::BoundsOf(ShapeOf(args->geometryUserPtr)));
 }
@@ -134,7 +134,7 @@ void LightBounds(const RTCBoundsFunctionArguments* args) {
 // each valid ray of the packet, carried into the light's own space by
 // Embree, the analytic intersection with the shape; a hit nearer than the
 // ray's tfar shortens tfar and becomes the ray's hit.
-void LightIntersect(const RTCIntersectFunctionNArguments* args)
+void LightIntersect(const RTCIntersectFunctionNArguments* const args)
     [[clang::nonblocking]] {
   const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
   RTCRayN* const rays = RTCRayHitN_RayN(args->rayhit, args->N);
@@ -161,7 +161,7 @@ void LightIntersect(const RTCIntersectFunctionNArguments* args)
 // shadow ray needs only whether something lies within its [tnear, tfar],
 // not what is nearest, and Embree's convention for "occluded" is a tfar of
 // −∞.
-void LightOccluded(const RTCOccludedFunctionNArguments* args)
+void LightOccluded(const RTCOccludedFunctionNArguments* const args)
     [[clang::nonblocking]] {
   const device::LightShape& shape = ShapeOf(args->geometryUserPtr);
   unsigned int lane = 0;
@@ -180,7 +180,7 @@ void LightOccluded(const RTCOccludedFunctionNArguments* args)
 Status AttachLight(RTCDevice device, RTCScene scene,
                    device::LightShape& shape) {
   const Geometry owner(rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return std::unexpected(BuildError(device, "a light"));
   }
@@ -239,7 +239,8 @@ Status RefitPrototype(RTCDevice device, const Scene& scene,
   }
   // Geometry 0, as AttachTriangles attached it. The new points replace the
   // buffers; committing the dynamic scene refits rather than rebuilds.
-  RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
+  // NOLINTNEXTLINE(misc-misplaced-const): the handle is never reseated.
+  const RTCGeometry geometry = rtcGetGeometry(scene.get(), 0);
   SetPoints(geometry, prototype);
   rtcCommitGeometry(geometry);
   rtcCommitScene(scene.get());
@@ -272,7 +273,7 @@ void TopLevel::Add(const Scene& bvh, const device::Instance& instance,
     return;
   }
   const Geometry owner(rtcNewGeometry(device_, RTC_GEOMETRY_TYPE_INSTANCE));
-  RTCGeometry UMBRA_NULLABLE const geometry = owner.get();
+  const RTCGeometry UMBRA_NULLABLE geometry = owner.get();
   if (geometry == nullptr) {
     return;
   }

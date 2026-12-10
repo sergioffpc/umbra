@@ -471,7 +471,8 @@ void CountHostCopies(const internal::SyncedPrims& prims,
   }
   for (const internal::MaterialPrim* const material :
        prims.materials | std::views::values) {
-    if (const internal::host::MaterialNetwork* network = material->network();
+    if (const internal::host::MaterialNetwork* const network =
+            material->network();
         network != nullptr) {
       internal::host::AddBytes(*network, bytes);
     }

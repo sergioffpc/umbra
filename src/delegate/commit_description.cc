@@ -135,7 +135,7 @@ std::size_t CountOnDisplayColor(
 void InsertTextureIds(const device::MaterialNode& node,
                       std::set<device::TextureId>& read) {
   for (const device::Parameter& parameter : node.parameters) {
-    if (const auto* texture =
+    if (const auto* const texture =
             std::get_if<device::TextureId>(&parameter.value)) {
       read.insert(*texture);
     }

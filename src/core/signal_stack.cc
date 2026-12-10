@@ -48,8 +48,8 @@ class SignalStack {
         (static_cast<unsigned>(current.ss_flags) & SS_DISABLE) == 0) {
       return;
     }
-    void* mapping = mmap(nullptr, Size(), PROT_READ | PROT_WRITE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    void* const mapping = mmap(nullptr, Size(), PROT_READ | PROT_WRITE,
+                               MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
     if (mapping == MAP_FAILED) {
       return;
     }

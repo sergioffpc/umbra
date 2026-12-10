@@ -127,26 +127,26 @@ struct LightShape {
 // shapes as it commits them.
 [[nodiscard]] inline std::optional<LightShape> ShapeOf(
     const Light::Shape& shape) {
-  if (const auto* sphere = std::get_if<Light::Sphere>(&shape)) {
+  if (const auto* const sphere = std::get_if<Light::Sphere>(&shape)) {
     return LightShape{
         .kind = LightShapeKind::kSphere,
         .radius = static_cast<float>(sphere->radius),
     };
   }
-  if (const auto* rect = std::get_if<Light::Rect>(&shape)) {
+  if (const auto* const rect = std::get_if<Light::Rect>(&shape)) {
     return LightShape{
         .kind = LightShapeKind::kRect,
         .width = static_cast<float>(rect->width),
         .height = static_cast<float>(rect->height),
     };
   }
-  if (const auto* disk = std::get_if<Light::Disk>(&shape)) {
+  if (const auto* const disk = std::get_if<Light::Disk>(&shape)) {
     return LightShape{
         .kind = LightShapeKind::kDisk,
         .radius = static_cast<float>(disk->radius),
     };
   }
-  if (const auto* cylinder = std::get_if<Light::Cylinder>(&shape)) {
+  if (const auto* const cylinder = std::get_if<Light::Cylinder>(&shape)) {
     return LightShape{
         .kind = LightShapeKind::kCylinder,
         .radius = static_cast<float>(cylinder->radius),

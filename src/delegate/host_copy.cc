@@ -115,11 +115,11 @@ void AddBytes(std::span<const Instance> instances,
 void AddBytes(const Light& light, render::HostCopyStatistics& bytes) {
   std::uint64_t held =
       sizeof(Light) + light.path.size() + BytesOf(light.tilt_factors);
-  if (const auto* rect = std::get_if<Light::Rect>(&light.shape);
+  if (const auto* const rect = std::get_if<Light::Rect>(&light.shape);
       rect != nullptr && rect->texture.has_value()) {
     held += BytesOf(*rect->texture);
   }
-  if (const auto* dome = std::get_if<Light::Dome>(&light.shape);
+  if (const auto* const dome = std::get_if<Light::Dome>(&light.shape);
       dome != nullptr) {
     held += BytesOf(dome->portals) +
             (dome->texture.has_value() ? BytesOf(*dome->texture) : 0U);

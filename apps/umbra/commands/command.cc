@@ -233,7 +233,7 @@ std::expected<std::optional<cluster::ClusterToken>, Error> ParseToken(
     const cli::ParsedCommand& command,
     const std::optional<std::string_view>& cluster) {
   // NOLINTNEXTLINE(concurrency-mt-unsafe): read at startup, before threads.
-  const char* variable = std::getenv(kClusterTokenVariable);
+  const char* const variable = std::getenv(kClusterTokenVariable);
   if (command.Count("cluster-token-file") > 0) {
     if (!cluster.has_value()) {
       return std::unexpected(

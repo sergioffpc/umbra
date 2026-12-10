@@ -170,9 +170,9 @@ std::vector<Proposed> ProposedFor(const Message& message,
         !EqualsIgnoringCase(record.name, name)) {
       continue;
     }
-    if (const auto* srv = std::get_if<SrvData>(&record.data)) {
+    if (const auto* const srv = std::get_if<SrvData>(&record.data)) {
       proposed.push_back(SrvRecord(*srv));
-    } else if (const auto* txt = std::get_if<TxtData>(&record.data)) {
+    } else if (const auto* const txt = std::get_if<TxtData>(&record.data)) {
       proposed.push_back(TxtRecord(txt->entries));
     }
   }
@@ -202,10 +202,10 @@ std::optional<Claim> ClaimOf(const Message& message, std::string_view name,
     if (!claim.has_value()) {
       claim = Claim{.records = {}, .rival = {.host = {}, .address = source}};
     }
-    if (const auto* srv = std::get_if<SrvData>(&record.data)) {
+    if (const auto* const srv = std::get_if<SrvData>(&record.data)) {
       claim->rival.host = FirstLabel(srv->target);
       claim->records.push_back(SrvRecord(*srv));
-    } else if (const auto* txt = std::get_if<TxtData>(&record.data)) {
+    } else if (const auto* const txt = std::get_if<TxtData>(&record.data)) {
       claim->records.push_back(TxtRecord(txt->entries));
     }
   }
@@ -230,7 +230,7 @@ std::vector<Proposed> OwnRecords(const ext::mdns::Instance& instance) {
 // at `name`, with at least half its TTL left: a known answer.
 bool HasKnownAnswer(const Message& message, std::string_view name) {
   return std::ranges::any_of(message.records, [&](const auto& record) {
-    const auto* ptr = std::get_if<PtrData>(&record.data);
+    const auto* const ptr = std::get_if<PtrData>(&record.data);
     return ptr != nullptr && record.section == Section::kAnswer &&
            EqualsIgnoringCase(record.name, kServiceType) &&
            EqualsIgnoringCase(ptr->target, name) && record.ttl >= kPtrTtl / 2;

@@ -78,7 +78,7 @@ std::expected<Announcer::Encoded, Error> EncodeFor(const Socket& socket,
   auto probe = ext::mdns::EncodeProbe(instance);
   auto announcement = ext::mdns::EncodeAnnouncement(instance);
   auto goodbye = ext::mdns::EncodeGoodbye(instance);
-  for (const auto* encoded : {&probe, &announcement, &goodbye}) {
+  for (const auto* const encoded : {&probe, &announcement, &goodbye}) {
     if (!encoded->has_value()) {
       return std::unexpected(encoded->error());
     }

@@ -97,7 +97,7 @@ class Values {
     const std::string_view digits =
         token.starts_with('+') ? token.substr(1) : token;
     T value{};
-    const char* last = std::to_address(digits.end());
+    const char* const last = std::to_address(digits.end());
     const auto [end, error] =
         std::from_chars(std::to_address(digits.begin()), last, value);
     if (error != std::errc() || end != last) {
